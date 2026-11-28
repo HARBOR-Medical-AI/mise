@@ -15,24 +15,49 @@ jest.unstable_mockModule('@fnndsc/brasa', () => ({
 }));
 const { oneShotPrompt_ask, CONSENT_PURPOSE } = await import('../src/core/cliSurface.js');
 
+/** Holds every stdout write's completion for `ms`, noting when the question is written. */
+function stdout_hold(ms: number): { seen: { asked: boolean }; restore: () => void } {
+  const seen: { asked: boolean } = { asked: false };
+  const spy = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]): boolean => {
+    if (String(chunk).includes('Allow? ')) seen.asked = true;
+    const callback: unknown = rest.find((one: unknown) => typeof one === 'function');
+    if (typeof callback === 'function') setTimeout(callback as () => void, ms);
+    return false;
+  }) as typeof process.stdout.write);
+  return { seen, restore: (): void => { spy.mockRestore(); } };
+}
+
 describe('one-shot consent, armed only once the question is written', () => {
-  it('keys that arrive during the question\'s write are no answer; the answer after it is', async () => {
+  it('keys that arrive while the question\'s write is held (across turns of the loop) are no answer; a fresh answer after is', async () => {
     const input: PassThrough = new PassThrough();
-    let typed: boolean = false;
-    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown): boolean => {
-      if (!typed && String(chunk).includes('Allow? ')) {
-        typed = true;
-        input.write('y\n');
-      }
-      return true;
-    }) as typeof process.stdout.write);
+    const held = stdout_hold(60);
     const asking: Promise<string> = oneShotPrompt_ask({ message: 'Allow? ', purpose: CONSENT_PURPOSE }, input);
-    await new Promise((r) => setTimeout(r, 100));
-    const sawWrite: boolean = typed;
+    while (!held.seen.asked) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    input.write('y\n');
+    await new Promise((r) => setTimeout(r, 300));
     input.write('n\n');
     const answer: string = await asking;
-    stdout.mockRestore();
-    expect(sawWrite).toBe(true);
+    held.restore();
     expect(answer).toBe('n');
+  });
+
+  it('withdrawn between being drawn and being armed, with keys typed meanwhile, it fails and touches nothing after', async () => {
+    const input: PassThrough = new PassThrough();
+    // As on a terminal, where readline edits its line (and so would clear the half-typed key when it armed).
+    const wasTty: boolean | undefined = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+    const held = stdout_hold(150);
+    const gone: AbortController = new AbortController();
+    const asking: Promise<string> = oneShotPrompt_ask({ message: 'Allow? ', purpose: CONSENT_PURPOSE, signal: gone.signal }, input);
+    while (!held.seen.asked) await new Promise((r) => setTimeout(r, 5));
+    input.write('y');
+    await new Promise((r) => setTimeout(r, 20));
+    gone.abort();
+    await expect(asking).rejects.toThrow('withdrawn');
+    // Past the moment it would have armed: nothing is written to the closed interface (that would throw).
+    await new Promise((r) => setTimeout(r, 400));
+    held.restore();
+    Object.defineProperty(process.stdout, 'isTTY', { value: wasTty, configurable: true });
   });
 });

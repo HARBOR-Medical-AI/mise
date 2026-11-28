@@ -255,26 +255,25 @@ describe('persistent prompting (REPL interface)', () => {
     rl.close();
   });
 
-  it('REPL: keys that queue while the consent question is being written do not answer it; an answer after it is ready does', async () => {
+  it('REPL: keys that arrive while the consent question\'s write is held (across turns of the loop) do not answer it; a fresh answer after it does', async () => {
     const realReadline = jest.requireActual('readline') as typeof import('readline');
-    const { PassThrough } = await import('node:stream');
+    const { PassThrough, Writable } = await import('node:stream');
     const input = new PassThrough();
-    // An output whose write is held while keys arrive: they come in during the question's own write.
-    const output = new PassThrough();
-    output.resume();
-    const write = output.write.bind(output);
-    let typed: boolean = false;
-    output.write = ((chunk: unknown, ...rest: unknown[]): boolean => {
-      if (!typed && String(chunk).includes('Allow? ')) {
-        typed = true;
-        input.write('y\r');
-      }
-      return (write as (...args: unknown[]) => boolean)(chunk, ...rest);
-    }) as typeof output.write;
+    // An output that holds each write's completion for 60 ms, as a terminal that is not draining does.
+    let asked: boolean = false;
+    const output = new Writable({
+      write(chunk: Buffer, _encoding: unknown, callback: () => void): void {
+        if (String(chunk).includes('Allow? ')) asked = true;
+        setTimeout(callback, 60);
+      },
+    });
     const rl = realReadline.createInterface({ input, output, terminal: true });
     const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent' });
-    await new Promise((r) => setTimeout(r, 150));
-    expect(typed).toBe(true);
+    // Once the question is being written, and well past a turn of the loop, keys arrive while its write is held.
+    while (!asked) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    input.write('y\r');
+    await new Promise((r) => setTimeout(r, 400));
     input.write('n\r');
     expect(await asking).toBe('n');
     rl.close();

@@ -198,8 +198,10 @@ function visibleQuestion_put(rl: readline.Interface, request: PromptRequest, sho
 /**
  * Puts a question whose answer counts only once it has been written and the input that arrived meanwhile has been
  * read: readline takes its answer from the moment it is asked, before it writes the question, so keys that queued
- * while the question was being written (a write the terminal held) would otherwise answer it. A line submitted
- * before then is no answer (the question is put again); a line half typed before then is cleared.
+ * while the question was being written (a write the terminal held) would otherwise answer it. The answer is armed
+ * when the question's write has completed (a write queued behind it calls back then) and the loop has read what
+ * arrived meanwhile. A line submitted before then is no answer (the question is put again); a line half typed before
+ * then is cleared. A question withdrawn or closed before then arms nothing and touches nothing.
  *
  * @param rl - The interface.
  * @param message - The question.
@@ -209,26 +211,62 @@ function visibleQuestion_put(rl: readline.Interface, request: PromptRequest, sho
 function questionArmed_put(rl: readline.Interface, message: string, signal: AbortSignal | undefined, taker: (answer: string) => void): void {
   const input: unknown = Reflect.get(rl, 'input');
   const stream: NodeJS.ReadableStream | null = typeof input === 'object' && input !== null && 'on' in input ? input as NodeJS.ReadableStream : null;
-  let armed: boolean = false;
-  let early: boolean = false;
-  const chunk_hear = (): void => { early = true; };
+  const state: ArmState = { armed: false, early: false, over: false };
+  const chunk_hear = (): void => { state.early = true; };
+  const arm_cancel = (): void => {
+    state.over = true;
+    stream?.off('data', chunk_hear);
+  };
   stream?.on('data', chunk_hear);
+  rl.once('close', arm_cancel);
+  signal?.addEventListener('abort', arm_cancel, { once: true });
   const question_ask = (): void => {
     rl.question(message, signal !== undefined ? { signal } : {}, (answer: string): void => {
-      if (armed) taker(answer);
-      else question_ask();
+      if (state.armed) taker(answer);
+      else if (!state.over) question_ask();
     });
   };
   question_ask();
-  // Input that queued during the write is read in the loop's poll, before this.
-  setImmediate((): void => {
-    armed = true;
-    stream?.off('data', chunk_hear);
-    if (early && rl.terminal) {
-      rl.write(null, { ctrl: true, name: 'e' });
-      rl.write(null, { ctrl: true, name: 'u' });
-    }
+  writeDone_await(rl, (): void => {
+    // Input that queued during the write is read in the loop's poll, before this.
+    setImmediate((): void => {
+      if (state.over) return;
+      state.armed = true;
+      stream?.off('data', chunk_hear);
+      rl.off('close', arm_cancel);
+      signal?.removeEventListener('abort', arm_cancel);
+      if (state.early && rl.terminal) {
+        rl.write(null, { ctrl: true, name: 'e' });
+        rl.write(null, { ctrl: true, name: 'u' });
+      }
+    });
   });
+}
+
+/** Where an armed question stands. */
+interface ArmState {
+  /** Its answer counts. */
+  armed: boolean;
+  /** Input arrived before it was armed. */
+  early: boolean;
+  /** Withdrawn or closed before it was armed: it arms nothing. */
+  over: boolean;
+}
+
+/**
+ * Calls back once everything an interface has written so far has been written out: an empty write queued behind it
+ * completes after it. An interface with no writable output calls back at once.
+ *
+ * @param rl - The interface.
+ * @param written - Called when it has.
+ */
+function writeDone_await(rl: readline.Interface, written: () => void): void {
+  const output: unknown = Reflect.get(rl, 'output');
+  if (typeof output !== 'object' || output === null || typeof Reflect.get(output, 'write') !== 'function') {
+    written();
+    return;
+  }
+  (output as NodeJS.WritableStream).write('', (): void => { written(); });
 }
 
 /**
