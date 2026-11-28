@@ -60,4 +60,16 @@ describe('one-shot consent, armed only once the question is written', () => {
     held.restore();
     Object.defineProperty(process.stdout, 'isTTY', { value: wasTty, configurable: true });
   });
+
+  it('a question that cannot be written is refused at once, not left open', async () => {
+    const input: PassThrough = new PassThrough();
+    const spy = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]): boolean => {
+      const callback: unknown = rest.find((one: unknown) => typeof one === 'function');
+      if (typeof callback === 'function') setTimeout(() => { (callback as (error?: Error) => void)(String(chunk).length === 0 ? new Error('the terminal went away') : undefined); }, 5);
+      return true;
+    }) as typeof process.stdout.write);
+    const asking: Promise<string> = oneShotPrompt_ask({ message: 'Allow? ', purpose: CONSENT_PURPOSE }, input);
+    await expect(asking).rejects.toThrow('could not be shown');
+    spy.mockRestore();
+  });
 });

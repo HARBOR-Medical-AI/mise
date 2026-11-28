@@ -190,7 +190,16 @@ function visibleQuestion_put(rl: readline.Interface, request: PromptRequest, sho
       resolve(promptAnswer_take(answer, shown.fallback));
     };
     // The person's word for what a session may run here is taken only once the question is on the screen.
-    if (request.purpose === CONSENT_PURPOSE) questionArmed_put(rl, shown.message, abandon.signal, answer_take);
+    // A question that could not be shown is refused, and the terminal given back.
+    const question_fail = (error: Error): void => {
+      request.signal?.removeEventListener('abort', question_withdraw);
+      rl.off('SIGINT', onInterrupt);
+      question_openSet(false);
+      terminalState_mark('busy');
+      abandon.abort();
+      reject(error);
+    };
+    if (request.purpose === CONSENT_PURPOSE) questionArmed_put(rl, shown.message, abandon.signal, answer_take, question_fail);
     else rl.question(shown.message, { signal: abandon.signal }, answer_take);
   });
 }
@@ -207,8 +216,9 @@ function visibleQuestion_put(rl: readline.Interface, request: PromptRequest, sho
  * @param message - The question.
  * @param signal - readline's withdrawal of the question, if any.
  * @param taker - Takes the answer.
+ * @param failer - Takes the failure when the question could not be written (it is then refused, never left open).
  */
-function questionArmed_put(rl: readline.Interface, message: string, signal: AbortSignal | undefined, taker: (answer: string) => void): void {
+function questionArmed_put(rl: readline.Interface, message: string, signal: AbortSignal | undefined, taker: (answer: string) => void, failer: (error: Error) => void): void {
   const input: unknown = Reflect.get(rl, 'input');
   const stream: NodeJS.ReadableStream | null = typeof input === 'object' && input !== null && 'on' in input ? input as NodeJS.ReadableStream : null;
   const state: ArmState = { armed: false, early: false, over: false };
@@ -227,7 +237,13 @@ function questionArmed_put(rl: readline.Interface, message: string, signal: Abor
     });
   };
   question_ask();
-  writeDone_await(rl, (): void => {
+  writeDone_await(rl, (error: Error | null): void => {
+    if (error !== null) {
+      if (state.over) return;
+      arm_cancel();
+      failer(new Error(`the question could not be shown: ${error.message}`));
+      return;
+    }
     // Input that queued during the write is read in the loop's poll, before this.
     setImmediate((): void => {
       if (state.over) return;
@@ -254,19 +270,20 @@ interface ArmState {
 }
 
 /**
- * Calls back once everything an interface has written so far has been written out: an empty write queued behind it
- * completes after it. An interface with no writable output calls back at once.
+ * Calls back once everything an interface has written so far has been written out (an empty write queued behind it
+ * completes after it), or with the error when the output failed. An interface with no writable output calls back at
+ * once.
  *
  * @param rl - The interface.
- * @param written - Called when it has.
+ * @param written - Called when it has, with the output's error or null.
  */
-function writeDone_await(rl: readline.Interface, written: () => void): void {
+function writeDone_await(rl: readline.Interface, written: (error: Error | null) => void): void {
   const output: unknown = Reflect.get(rl, 'output');
   if (typeof output !== 'object' || output === null || typeof Reflect.get(output, 'write') !== 'function') {
-    written();
+    written(null);
     return;
   }
-  (output as NodeJS.WritableStream).write('', (): void => { written(); });
+  (output as NodeJS.WritableStream).write('', (error?: Error | null): void => { written(error ?? null); });
 }
 
 /**
@@ -364,7 +381,13 @@ function oneShotLine_read(rl: readline.Interface, message: string, done: () => v
       rl.close();
       resolve(answer);
     };
-    if (armed) questionArmed_put(rl, message, undefined, answer_take);
+    if (armed) {
+      questionArmed_put(rl, message, undefined, answer_take, (error: Error): void => {
+        answered = true;
+        rl.close();
+        reject(error);
+      });
+    }
     else rl.question(message, answer_take);
   });
 }

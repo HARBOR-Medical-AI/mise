@@ -279,6 +279,22 @@ describe('persistent prompting (REPL interface)', () => {
     rl.close();
   });
 
+  it('REPL: a consent question that cannot be written is refused at once, not left open', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough, Writable } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new Writable({
+      write(chunk: Buffer, _encoding: unknown, callback: (error?: Error | null) => void): void {
+        callback(String(chunk).length === 0 ? new Error('the terminal went away') : null);
+      },
+    });
+    output.on('error', () => undefined);
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent' });
+    await expect(asking).rejects.toThrow('could not be shown');
+    rl.close();
+  });
+
   it('a question that is not consent still takes an answer typed as it is written (no change for ordinary prompts)', async () => {
     const realReadline = jest.requireActual('readline') as typeof import('readline');
     const { PassThrough } = await import('node:stream');
