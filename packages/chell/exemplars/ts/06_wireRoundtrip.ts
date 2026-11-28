@@ -19,6 +19,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 import { CalypsoDaemon, daemonSurface_create, DaemonSink } from '@fnndsc/calypso';
+import { backend_get, builtinCommand_names } from '@fnndsc/brasa/core';
 import {
   engine_create,
   segment_pipeThrough,
@@ -78,6 +79,11 @@ async function realEngine_roundtrip(): Promise<void> {
     },
     token: TOKEN,
     port: 0,
+    // The words this engine runs, as a launched daemon says them at attach: the attached chell routes a pipeline
+    // segment to this machine only where its own catalogue and this list agree.
+    engineCommands_list: (): readonly string[] => builtinCommand_names(),
+    // And the backend it runs over, as a launched daemon says it: this engine is ChRIS's.
+    backend: backend_get().id,
   });
   sinkForDaemon = new DaemonSink(daemon);
   surface_set(daemonSurface_create(daemon));
@@ -147,8 +153,9 @@ async function capability_roundtrip(): Promise<void> {
           const answer: string = await surface_get().prompt({ message: 'Password: ', hidden: true });
           return [{ status: 'ok', rendered: `answered:${answer}\n` }];
         }
-        if (line === 'revise') {
-          const edit: LocalEditResult = await surface_get().localEdit({ content: 'draft text', extension: '.txt' });
+        // A line that asks to edit a file it names: the attached chell opens its editor for that line only.
+        if (line === 'edit notes.txt') {
+          const edit: LocalEditResult = await surface_get().localEdit({ content: 'draft text', extension: '.txt', named: 'notes.txt' });
           return [{ status: 'ok', rendered: `edited:${edit.changed}:${edit.content}\n` }];
         }
         return [{ status: 'error', rendered: '' }];
@@ -180,7 +187,7 @@ async function capability_roundtrip(): Promise<void> {
   check('the hidden prompt reached the client', promptMessage === 'Password: ' && promptHidden);
   check('the answer threaded back to the engine', rendered_join(askEnvelopes) === 'answered:sekrit\n');
 
-  const editEnvelopes: CommandEnvelope[] = await client.line_execute('revise');
+  const editEnvelopes: CommandEnvelope[] = await client.line_execute('edit notes.txt');
   check('the edit content reached the client', editContent === 'draft text' && editExtension === '.txt');
   check('the edited result threaded back to the engine', rendered_join(editEnvelopes) === 'edited:true:REVISED TEXT\n');
 
