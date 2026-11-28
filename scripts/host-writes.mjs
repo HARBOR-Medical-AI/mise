@@ -237,6 +237,11 @@ function call_judge(checker, node, found, packages) {
     // A call on `any` (a cast process, a globalThis typed any): its name is all there is to read.
     const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ts.isIdentifier(node.expression) ? node.expression.text : null;
     if (name !== null && ['getBuiltinModule', 'binding', 'dlopen', 'require'].includes(name)) site(`${name}(unresolved)`);
+    // A computed or cast callee nothing resolves (`(process as any)[k](…)`, `(Reflect.get(p, k) as any)(…)`,
+    // `(f.constructor as any)(code)`): what it reaches cannot be read, so it is a site to review.
+    let callee = node.expression;
+    while (ts.isParenthesizedExpression(callee) || ts.isAsExpression(callee) || ts.isNonNullExpression(callee)) callee = callee.expression;
+    if (name === null && (ts.isElementAccessExpression(callee) || ts.isCallExpression(callee) || ts.isPropertyAccessExpression(callee))) site('a call nothing resolves');
     return;
   }
   const home = home_read(reached.declaration);
@@ -249,11 +254,19 @@ function call_judge(checker, node, found, packages) {
     found.refusals.push(`${found.file}: the vm module (code from a string is not read by this lint)`);
     return;
   }
-  if (home.pkg === 'node' && reached.name === 'Worker' && node.arguments?.[1] && /\beval\s*:\s*true\b/.test(node.arguments[1].getText())) {
+  if (home.pkg === 'node' && ts.isNewExpression(node) && (reached.name === 'Worker' || owner === 'Worker') && node.arguments?.[1] && /\beval\s*:\s*true\b/.test(node.arguments[1].getText())) {
     found.refusals.push(`${found.file}: a Worker with eval`);
     return;
   }
-  if (home.pkg === 'node' && (owner === 'Require' || owner === 'RequireFunction' || (reached.name === 'require' && owner === null))) {
+  // A Worker runs code this lint reads only when it names a file of the repository by a literal: a `data:` URL or
+  // a path outside it is refused; a source handed in (a seam) is a site to review.
+  if (home.pkg === 'node' && ts.isNewExpression(node) && (reached.name === 'Worker' || owner === 'Worker') && !workerSource_isLiteral(node.arguments?.[0])) {
+    const given = node.arguments?.[0];
+    if (given !== undefined && (ts.isIdentifier(given) || ts.isPropertyAccessExpression(given))) site('Worker(a source handed in)');
+    else found.refusals.push(`${found.file}: a Worker on code this lint does not read (a data: URL, or a path not written out)`);
+    return;
+  }
+  if (home.pkg === 'node' && (owner === 'Require' || owner === 'RequireFunction' || owner === 'Module' || (reached.name === 'require' && owner === null))) {
     module_judge(literal_read(specifier), 'require', site, found);
     return;
   }
@@ -331,6 +344,24 @@ function fond_judge(node, reached, home, found) {
  * @param node - An identifier or an export declaration.
  * @param found - Where sites go.
  */
+/**
+ * Whether a Worker's source is a file of the repository written out: a relative literal, or
+ * `new URL('<relative literal>', import.meta.url)`; never a `data:` URL.
+ *
+ * @param argument - The Worker's first argument.
+ * @returns True when it is.
+ */
+function workerSource_isLiteral(argument) {
+  if (!argument) return false;
+  const relative = (text) => text !== null && /^\.{1,2}\//.test(text);
+  if (ts.isStringLiteralLike(argument)) return relative(argument.text);
+  if (ts.isNewExpression(argument) && argument.expression.getText() === 'URL') {
+    const [first, second] = argument.arguments ?? [];
+    return first !== undefined && ts.isStringLiteralLike(first) && relative(first.text) && second?.getText() === 'import.meta.url';
+  }
+  return false;
+}
+
 function value_judge(checker, node, found) {
   if (ts.isExportDeclaration(node)) {
     const name = literal_read(node.moduleSpecifier);

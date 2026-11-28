@@ -195,6 +195,10 @@
     "count": 1,
     "reason": "GATED: The engine-disk read (disk_readText) runs only after hostDisk_refusal('play') returns null; the session-filesystem read comes first."
   },
+  "packages/brasa/src/chris/universeLayout.ts::layout_runInWorker::Worker(a source handed in)": {
+    "count": 1,
+    "reason": "a test seam: a check hands in a worker file that misbehaves; the session's own worker is ../universe/layoutWorker.js, read by this lint"
+  },
   "packages/brasa/src/core/argumentKinds.ts::hostPaths_list::import(node:fs)": {
     "count": 1,
     "reason": "GATED: hostPaths_list (readdir for hostPath completion) is only called when surface_get().capabilities.engineFilesystem is true."

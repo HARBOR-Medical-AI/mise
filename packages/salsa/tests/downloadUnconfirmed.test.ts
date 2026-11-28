@@ -14,9 +14,7 @@ jest.mock('@fnndsc/fond', () => {
   return {
     ...actual,
     placedFile_write: jest.fn(async () => {
-      const error: Error & { code?: string } = new Error('publication unconfirmed: the name holds another file; it was left as it is');
-      error.code = actual.PUBLICATION_UNCONFIRMED;
-      throw error;
+      throw new actual.UnconfirmedPublication('publication unconfirmed: the name holds another file; it was left as it is');
     }),
   };
 });

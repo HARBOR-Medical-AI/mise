@@ -64,6 +64,10 @@ const CASES = [
   ['a write handed on as a value', "import { unlinkSync } from 'node:fs';\nexport function f(paths: string[]): void { paths.forEach(unlinkSync); }", 'fs.unlinkSync(handed on)'],
   ['a write through Reflect.apply', "import * as fs from 'node:fs';\nexport function f(): void { Reflect.apply(fs.writeFileSync, undefined, ['/x', 'y']); }", 'fs.writeFileSync(handed on)'],
   ['getBuiltinModule on any', "export function f(): unknown { return (process as any).getBuiltinModule('node:fs'); }", 'getBuiltinModule(unresolved)'],
+  ['a computed call on a cast process', "export function f(k: string): unknown { return (process as any)[k]('fs'); }", 'a call nothing resolves'],
+  ['the Function constructor through a cast', "export function f(code: string): unknown { return ((() => 0).constructor as any)(code)(); }", 'a call nothing resolves'],
+  ['mainModule.require', "export function f(): unknown { return process.mainModule?.require('fs'); }", 'require(fs)'],
+  ['a Worker on a data: URL', "import { Worker } from 'node:worker_threads';\nexport function f(): unknown { return new Worker(new URL('data:text/javascript,0')); }", 'a Worker on code this lint does not read'],
   ['a heap snapshot', "import { writeHeapSnapshot } from 'node:v8';\nexport function f(): void { writeHeapSnapshot('/x'); }", 'v8.writeHeapSnapshot'],
 ];
 

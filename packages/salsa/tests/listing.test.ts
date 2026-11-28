@@ -39,4 +39,18 @@ describe('the walk', () => {
     expect(listed.refused.map((one) => one.path)).toEqual(['/s/../escape']);
     expect(groupMock).not.toHaveBeenCalledWith(expect.anything(), '/s/../escape');
   });
+
+  it('never walks an empty, `.` or `..` folder row, at the store root too: only the valid sibling', async () => {
+    groupMock.mockReset();
+    groupMock.mockImplementation(async (asset: string, folder: string) => {
+      if (folder === '/' && asset === 'dirs') return group_answer([{ path: '/' }, { path: '/.' }, { path: '/..' }, { path: '/ok' }]);
+      if (folder === '/ok' && asset === 'files') return group_answer([{ fname: '/ok/a.dcm', fsize: 1 }]);
+      return group_answer([]);
+    });
+    const listed = await files_listRecursiveChecked('/');
+    expect(listed.rows.map((row) => `${row.type}:${row.relative}`).sort()).toEqual(['dir:ok', 'file:ok/a.dcm']);
+    expect(listed.refused.map((one) => one.path).sort()).toEqual(['/', '/.', '/..']);
+    const walked: string[] = groupMock.mock.calls.map((call: unknown[]) => String(call[1]));
+    expect([...new Set(walked)].sort()).toEqual(['/', '/ok']);
+  });
 });

@@ -519,10 +519,21 @@ describe('local editing', () => {
         fs.rmSync(base, { recursive: true, force: true });
       });
 
+      it('keeps a name with a `\\` one name on POSIX: never a folder, never beside', async () => {
+        if (process.platform === 'win32') return;
+        const fs = await import('fs');
+        const path = await import('path');
+        const { base, into, beside } = await folders_make();
+        const result = await cliSurface_create().fileDeliver({ path: '/remote/x', filename: 'a\\..\\..\\beside\\x.txt', destination: into });
+        expect(result.location).toBe(path.join(into, 'a\\..\\..\\beside\\x.txt'));
+        expect(fs.readdirSync(into)).toEqual(['a\\..\\..\\beside\\x.txt']);
+        expect(fs.readdirSync(beside)).toEqual([]);
+        fs.rmSync(base, { recursive: true, force: true });
+      });
+
       it.each([
         ['../beside/x.txt', "has a '..' part"],
         ['a/../../beside/x.txt', "has a '..' part"],
-        ['a\\..\\..\\beside\\x.txt', "has a '..' part"],
         ['', 'an empty name'],
       ])('refuses %j, writes nothing, and says why', async (filename: string, why: string) => {
         const fs = await import('fs');

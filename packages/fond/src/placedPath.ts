@@ -135,8 +135,15 @@ const RECORDS: WeakMap<PlacedPath, PlaceRecord> = new WeakMap();
 /** The code of the error a writer throws when it published a file but could not confirm it: never to be retried. */
 export const PUBLICATION_UNCONFIRMED: string = 'PUBLICATION_UNCONFIRMED';
 
-/** A file published but not confirmed: never to be written again by the caller. */
-class UnconfirmedPublication extends Error {
+/**
+ * A file published but not confirmed: never to be written again by the caller.
+ *
+ * @example
+ * ```ts
+ * if (error instanceof UnconfirmedPublication) summary.failedCount++; // not retried
+ * ```
+ */
+export class UnconfirmedPublication extends Error {
   /** Its code, for callers in other packages. */
   public readonly code: string = PUBLICATION_UNCONFIRMED;
 }
@@ -153,7 +160,8 @@ class UnconfirmedPublication extends Error {
  * ```
  */
 export function publication_isUnconfirmed(error: unknown): boolean {
-  return error instanceof Error && Reflect.get(error, 'code') === PUBLICATION_UNCONFIRMED;
+  // By its class, not its code: an error from elsewhere that carries the code is an ordinary failure, retried.
+  return error instanceof UnconfirmedPublication;
 }
 
 /** Names a temporary file of the writer starts with; refused when they arrive from elsewhere. */
@@ -255,7 +263,7 @@ function code_read(error: unknown): string {
  */
 function folder_hold(folder: string): RootRecord | string {
   try {
-    const real: string = realpathSync(folder);
+    const real: string = realpathSync.native(folder);
     const stood: Stats = statSync(real);
     if (!stood.isDirectory()) return `${JSON.stringify(folder)} is not a folder`;
     return { real, dev: stood.dev, ino: stood.ino };
@@ -274,7 +282,7 @@ function root_prove(root: RootRecord): void {
   let real: string;
   let stood: Stats;
   try {
-    real = realpathSync(root.real);
+    real = realpathSync.native(root.real);
     stood = statSync(root.real);
   } catch (error: unknown) {
     throw new Error(`refused: the destination ${JSON.stringify(root.real)} could not be looked at (${code_read(error)}); nothing was written`);
@@ -295,7 +303,7 @@ function folder_prove(root: RootRecord, folder: string): void {
   let stood: Stats;
   try {
     stood = lstatSync(folder);
-    real = realpathSync(folder);
+    real = realpathSync.native(folder);
   } catch (error: unknown) {
     throw new Error(`refused: ${JSON.stringify(folder)} could not be looked at (${code_read(error)}); nothing was written`);
   }
@@ -410,8 +418,11 @@ export function placed_child(parent: PlacedPath, name: string): Placing {
   const shown: string = JSON.stringify(name);
   if (name.length === 0) return { ok: false, reason: 'refused: an empty name' };
   if (path.posix.isAbsolute(name)) return { ok: false, reason: `refused: ${shown} is an absolute path, not a name` };
-  const parts: string[] = name.split(/[\\/]/);
+  // Parts are split at `/` only: a `\\` inside a ChRIS name is part of that name on POSIX, never a folder, and refused
+  // on Windows, where it would be one.
+  const parts: string[] = name.split('/');
   for (const part of parts) {
+    if (capabilities.platform === 'win32' && part.includes('\\')) return { ok: false, reason: `refused: ${shown} has a \\, which this machine reads as a folder` };
     const judged: string | null = namePart_judge(part, capabilities.platform);
     if (judged !== null) return { ok: false, reason: `refused: ${shown} ${judged}` };
     if (part.startsWith(PART_PREFIX)) return { ok: false, reason: `refused: ${shown}: a name this machine keeps for its own unfinished files` };
@@ -554,12 +565,20 @@ export async function placedFile_write(placed: PlacedPath, given: NodeJS.Readabl
   const handle: FileHandle = await fileOpen(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK, 0o600);
   let held: Stats | null = null;
   let published: boolean = false;
+  let open: boolean = true;
+  const handle_close = async (): Promise<void> => {
+    if (!open) return;
+    open = false;
+    await handle.close();
+  };
   try {
     held = await handle.stat();
     temporary_prove(record.root, folder, temporary, held);
     const written: number = await stream_writeThrough(source, handle, how);
     await handle.sync();
     await handle.chmod(mode);
+    // Closed before the commit: nothing of the write itself can fail once it is published.
+    await handle_close();
     // The last moment before the commit: a cancel since, or a changed place, publishes nothing.
     if (how.signal?.aborted === true) throw new Error('cancelled: the write was stopped before it was published');
     temporary_prove(record.root, folder, temporary, held);
@@ -570,11 +589,12 @@ export async function placedFile_write(placed: PlacedPath, given: NodeJS.Readabl
     return written;
   } catch (error: unknown) {
     if (published) throw error;
+    await handle_close().catch((): void => {
+      // The write failed already; a failed close of its temporary adds nothing to say.
+    });
     const cleanup: string | null = held === null ? 'the file being written could not be looked at' : madeFile_remove(record.root, folder, temporary, held);
     if (cleanup === null) throw error;
     throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${cleanup}`);
-  } finally {
-    await handle.close();
   }
 }
 

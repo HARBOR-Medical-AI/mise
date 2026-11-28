@@ -236,6 +236,20 @@ describe('the writer\'s commit point and mode', () => {
   });
 });
 
+describe('a `\\` in a name', () => {
+  it('is part of the name on POSIX, and refused on Windows', () => {
+    if (process.platform === 'win32') return;
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    expect(placed_take(placed_child(root, 'June\\report.csv')).place).toBe(path.join(dest, 'June\\report.csv'));
+    const restore: () => void = placedCapabilities_set({ platform: 'win32' });
+    try {
+      expect(placed_child(root, 'June\\report.csv').ok).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+});
+
 describe('folders', () => {
   it('are made owner-only part by part, and a part that turns out to be a link is refused', () => {
     const root: PlacedPath = placed_take(operatorFolder_place(dest, false));

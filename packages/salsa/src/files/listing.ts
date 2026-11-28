@@ -124,7 +124,7 @@ export function listedRow_name(folder: string, row: string): string | null {
   // The structure of a row: one name directly inside its folder (no `/`, no NUL, not `.` or `..`). What a name may
   // be on the machine a file is written to is judged where it is placed there (fond), not here: a copy inside
   // CUBE keeps every name CUBE holds.
-  if (name.includes('/') || name.includes('\0')) return null;
+  if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\0')) return null;
   return name;
 }
 

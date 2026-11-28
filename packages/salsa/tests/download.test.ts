@@ -122,6 +122,68 @@ describe('one place, one file', () => {
 });
 
 describe('names and clashes on this machine', () => {
+  it('a `\\` in a CUBE name stays one name on POSIX, direct or nested, never a folder', async () => {
+    if (process.platform === 'win32') return;
+    isDirMock.mockImplementation(async (remote: string) => remote === '/cube/s');
+    listMock.mockResolvedValue(rows_answer([['/cube/s/June\\report.csv', 'June\\report.csv', 'file']]));
+    streamMock.mockImplementation(async (remote: string) => bytes_answer(remote));
+    await download_one('/cube/s', tmpDir, { force: true, onNotice: () => undefined });
+    await download_one('/cube/June\\direct.csv', tmpDir, { force: true, onNotice: () => undefined });
+    expect(fs.readFileSync(path.join(tmpDir, 's', 'June\\report.csv'), 'utf8')).toBe('/cube/s/June\\report.csv');
+    expect(fs.readFileSync(path.join(tmpDir, 'June\\direct.csv'), 'utf8')).toBe('/cube/June\\direct.csv');
+    expect(fs.existsSync(path.join(tmpDir, 's', 'June'))).toBe(false);
+    expect(fs.existsSync(path.join(tmpDir, 'June'))).toBe(false);
+  });
+
+  it('an error from elsewhere carrying the unconfirmed code is an ordinary failure, retried', async () => {
+    isDirMock.mockResolvedValue(false);
+    let calls = 0;
+    streamMock.mockImplementation(async () => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error('a stream that says so'), { code: 'PUBLICATION_UNCONFIRMED' });
+      return bytes_answer('second');
+    });
+    const summary = await download_many(['/cube/retry.dcm'], tmpDir, { force: true, onNotice: () => undefined });
+    expect([summary.transferredCount, summary.failedCount]).toEqual([1, 0]);
+    expect(fs.readFileSync(path.join(tmpDir, 'retry.dcm'), 'utf8')).toBe('second');
+  });
+
+  it('a close that fails before the commit is retried once and published once', async () => {
+    isDirMock.mockResolvedValue(false);
+    streamMock.mockImplementation(async () => bytes_answer('once'));
+    // The writer's handle: its close fails once, after it closed (as an EIO reported late does).
+    const fsp = jest.requireActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const realOpen = fsp.open;
+    let failed = false;
+    let publishedAtFailure: boolean | null = null;
+    const spy = jest.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof realOpen>) => {
+      const handle = await realOpen(...args);
+      const realClose = handle.close.bind(handle);
+      Object.defineProperty(handle, 'close', {
+        value: async (): Promise<void> => {
+          await realClose();
+          if (!failed) {
+            failed = true;
+            // Closed before the commit: nothing is published when the close fails.
+            publishedAtFailure = fs.existsSync(path.join(tmpDir, 'once.dcm'));
+            throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
+          }
+        },
+      });
+      return handle;
+    });
+    try {
+      const summary = await download_many(['/cube/once.dcm'], tmpDir, { force: true, onNotice: () => undefined });
+      expect([summary.transferredCount, summary.failedCount]).toEqual([1, 0]);
+      expect(streamMock).toHaveBeenCalledTimes(2);
+      expect(publishedAtFailure).toBe(false);
+      expect(fs.readFileSync(path.join(tmpDir, 'once.dcm'), 'utf8')).toBe('once');
+      expect(fs.readdirSync(tmpDir).filter((name: string) => name.startsWith('.mise-part-'))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('an ordinary colon in a CUBE name downloads on POSIX (Windows rules apply only on Windows)', async () => {
     if (process.platform === 'win32') return;
     isDirMock.mockResolvedValue(true);

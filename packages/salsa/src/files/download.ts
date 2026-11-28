@@ -205,11 +205,10 @@ function place_take(plan: BatchPlan, remote: string, placed: PlacedPath, kind: '
  */
 function placeClash_find(taken: ReadonlyMap<string, 'file' | 'folder'>, place: string, kind: 'file' | 'folder'): string | null {
   const there: 'file' | 'folder' | undefined = taken.get(place);
-  if (kind === 'file' && there !== undefined) return `goes to ${JSON.stringify(place)}`;
+  if (kind === 'file' && there !== undefined) return there === 'file' ? `goes to ${JSON.stringify(place)}` : `puts something below ${JSON.stringify(place)}`;
   if (kind === 'folder' && there === 'file') return `writes a file at ${JSON.stringify(place)}`;
-  if (kind === 'file') {
-    for (const key of taken.keys()) if (key.startsWith(`${place}/`)) return `puts something below ${JSON.stringify(place)}`;
-  }
+  // Something below a place marks it a folder (place_take records every folder on the way), so a file there is
+  // seen by the lookup above.
   for (let at: string = place.slice(0, place.lastIndexOf('/')); at.length > 0; at = at.slice(0, at.lastIndexOf('/'))) {
     if (taken.get(at) === 'file') return `writes a file at ${JSON.stringify(at)}`;
   }
