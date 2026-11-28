@@ -3,7 +3,7 @@
  * terminal, the terminal passing straight to the next in line, and request ids remembered by digest.
  */
 import { describe, it, expect, jest } from '@jest/globals';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -65,6 +65,26 @@ describe('l for a delivery', () => {
     expect(questions[2]).not.toContain('l = yes');
     expect(written).toEqual(['/home/u/X/a.txt', '/home/u/X/b.txt', '/home/u/X/c.txt']);
     expect(sent.filter((one) => one.type === 'deliverError').map((one) => one.deliverId)).toEqual(['d3']);
+  });
+});
+
+describe('one place, however it is spelled', () => {
+  it('two deliveries of one file to two spellings of one folder: the second is refused, the first stands', async () => {
+    const out: string = mkdtempSync(join(tmpdir(), 'desk-out-'));
+    const alias: string = `${out}-alias`;
+    symlinkSync(out, alias);
+    try {
+      const { desk, questions, sent, written } = desk_make(['l']);
+      desk.line_open('1', 'play fetch.sh', NOTHING, []);
+      await desk.deliver_run('d1', '1', { path: '/home/u/X/a.txt', filename: 'a.txt', destination: out, source: '/home/u/X' });
+      await desk.deliver_run('d2', '1', { path: '/home/u/X/a.txt', filename: 'a.txt', destination: alias, source: '/home/u/X' });
+      expect(written).toEqual(['/home/u/X/a.txt']);
+      // One scope by real path: the second is not asked again, and is refused as written already.
+      expect(questions).toHaveLength(1);
+      expect(String(sent.find((one) => one.deliverId === 'd2')?.reason)).toContain('written already');
+    } finally {
+      unlinkSync(alias);
+    }
   });
 });
 

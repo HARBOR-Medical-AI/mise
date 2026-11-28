@@ -156,8 +156,8 @@
     "reason": "reviewed: publishes a complete anchor by renaming the staging folder to its name; both berth-owned paths"
   },
   "packages/brasa/src/builtins/berth/berth.ts::anchor_run::fs.rmSync": {
-    "count": 3,
-    "reason": "reviewed: clears the berth's own staging folder (.partial-<name>) before and after a download, and lets a refreshed anchor's old copy go; berth-owned paths under its anchors, no CUBE name"
+    "count": 1,
+    "reason": "reviewed: lets a refreshed anchor's old copy go once the new one stands; a berth-owned path under its anchors, no CUBE name in it"
   },
   "packages/brasa/src/builtins/berth/berth.ts::clear_run::fs.rmSync": {
     "count": 1,
@@ -170,6 +170,10 @@
   "packages/brasa/src/builtins/berth/berth.ts::folder_empty::fs.rmSync": {
     "count": 1,
     "reason": "reviewed: empties a berth-owned folder (close)"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::stagingFolder_clear::fs.rmSync": {
+    "count": 1,
+    "reason": "reviewed: clears the berth's own staging folder (.partial-<name>) under its anchors: what a download left, or what a refused plan or a failed download made; a berth-owned path, no CUBE name in it"
   },
   "packages/brasa/src/builtins/berth/berthRecord.ts::berthRecord_write::fs.writeFileSync": {
     "count": 1,
@@ -231,6 +235,10 @@
     "count": 1,
     "reason": "LOCAL-ONLY: segment_pipeThrough is imported only by chell's local CLI surface (chell/src/core/cliSurface.ts:397, pipeSegment) and an exemplar; the engine reaches it only through surface.pipeSegment, which a daemon surface replaces (calypso launch.ts:133-134) and dispatch.ts:489 guards with capability_require('pipeSegments')."
   },
+  "packages/calypso/src/daemon/consoleSession.ts::surface_spawn::child_process.spawn(handed on)": {
+    "count": 1,
+    "reason": "LOCAL-ONLY: surface_spawn starts `chell --remote ... --attach` on the daemon's own terminal when the person who launched calypso presses Enter in its console loop; argv is the daemon's identity/url, token via env, no session line involved."
+  },
   "packages/calypso/src/daemon/hostControl.ts::hostPipe_run::child_process.spawn": {
     "count": 1,
     "reason": "GATED: hostShell_run and hostPipe_run are reached only through launch.ts surface hooks: shellCommand runs hostShell_run only when policy.tiers.has('shell') (launch.ts:141-147) and pipeSegment runs hostPipe_run only when policy.tiers.has('pipes') (launch.ts:134); capabilities pipeSegments/engineFilesystem/tasks set at launch.ts:106,112,116."
@@ -283,12 +291,12 @@
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
-  "packages/chell/src/core/history.ts::history_open::fs.open": {
-    "count": 1,
-    "reason": "chell's own owner-only history file"
-  },
   "packages/chell/src/core/history.ts::history_open::fs(unresolved)": {
     "count": 2,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::history_open::fs.open": {
+    "count": 1,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_open::node:fs/promises(unresolved)": {
@@ -303,16 +311,16 @@
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
+  "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
+    "count": 3,
+    "reason": "chell's own owner-only history file"
+  },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.mkdir": {
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.open": {
     "count": 1,
-    "reason": "chell's own owner-only history file"
-  },
-  "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
-    "count": 3,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::node:fs/promises(unresolved)": {
@@ -379,11 +387,11 @@
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
-  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.init": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.Omelette": {
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
-  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.Omelette": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.init": {
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
@@ -471,11 +479,11 @@
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
-  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpoint_save::fs.rm": {
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpointFeed_save::fs.rm": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
-  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpointFeed_save::fs.rm": {
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpoint_save::fs.rm": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
@@ -534,6 +542,10 @@
   "packages/cumin/src/io/node_io.ts::writePrivate::fs.unlink": {
     "count": 1,
     "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/fond/src/hostPlace.ts::bytes_writeAll::fs.writeSync(handed on)": {
+    "count": 1,
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::folder_remove::fs.rmSync": {
     "count": 1,
@@ -711,15 +723,15 @@
     "count": 1,
     "reason": "OWN-STATE: smoke-venv stamp under the cluster's own store folder."
   },
-  "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
-    "count": 1,
-    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
-  },
   "packages/stratus/src/scripts/library.ts::gitConfig_read::child_process.spawnSync": {
     "count": 1,
     "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },
   "packages/stratus/src/scripts/library.ts::gitProtocols_configured::child_process.spawnSync": {
+    "count": 1,
+    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
+  },
+  "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
     "count": 1,
     "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },

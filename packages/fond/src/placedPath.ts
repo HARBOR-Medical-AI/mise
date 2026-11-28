@@ -44,6 +44,7 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, constants as fsConstants, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, type Stats } from 'node:fs';
 import { open as fileOpen, type FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
+import { Readable } from 'node:stream';
 
 import { namePart_judge } from './hostPlace.js';
 
@@ -130,6 +131,30 @@ export interface PlacedCapabilities {
 
 /** The records of every token fond has made. */
 const RECORDS: WeakMap<PlacedPath, PlaceRecord> = new WeakMap();
+
+/** The code of the error a writer throws when it published a file but could not confirm it: never to be retried. */
+export const PUBLICATION_UNCONFIRMED: string = 'PUBLICATION_UNCONFIRMED';
+
+/** A file published but not confirmed: never to be written again by the caller. */
+class UnconfirmedPublication extends Error {
+  /** Its code, for callers in other packages. */
+  public readonly code: string = PUBLICATION_UNCONFIRMED;
+}
+
+/**
+ * Whether an error is a writer's publication that could not be confirmed (written, so never to be written again).
+ *
+ * @param error - The error.
+ * @returns True when it is.
+ *
+ * @example
+ * ```ts
+ * if (publication_isUnconfirmed(error)) return { unconfirmed: String(error) };
+ * ```
+ */
+export function publication_isUnconfirmed(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, 'code') === PUBLICATION_UNCONFIRMED;
+}
 
 /** Names a temporary file of the writer starts with; refused when they arrive from elsewhere. */
 export const PART_PREFIX: string = '.mise-part-';
@@ -501,7 +526,7 @@ export interface PlacedWrite {
  * after it a failed check is reported as publication unconfirmed.
  *
  * @param placed - The file's token.
- * @param source - The bytes.
+ * @param given - The bytes: a stream, or the bytes whole.
  * @param how - The final mode, the signal, the byte counter.
  * @returns The bytes written.
  * @throws {Error} When refused, or when the write failed.
@@ -511,7 +536,9 @@ export interface PlacedWrite {
  * await placedFile_write(child.placed, stream, { mode: 0o600, signal });
  * ```
  */
-export async function placedFile_write(placed: PlacedPath, source: NodeJS.ReadableStream, how: PlacedWrite): Promise<number> {
+export async function placedFile_write(placed: PlacedPath, given: NodeJS.ReadableStream | Uint8Array, how: PlacedWrite): Promise<number> {
+  // Bytes whole (a projection, a pipeline) are written as one chunk.
+  const source: NodeJS.ReadableStream = given instanceof Uint8Array ? Readable.from([given]) : given;
   const record: PlaceRecord = record_read(placed);
   // Owner-only, whatever a caller passes: only these two modes are written.
   const mode: number = how.mode;
@@ -532,7 +559,7 @@ export async function placedFile_write(placed: PlacedPath, source: NodeJS.Readab
     temporary_prove(record.root, folder, temporary, held);
     const written: number = await stream_writeThrough(source, handle, how);
     await handle.sync();
-    await handle.chmod(how.mode);
+    await handle.chmod(mode);
     // The last moment before the commit: a cancel since, or a changed place, publishes nothing.
     if (how.signal?.aborted === true) throw new Error('cancelled: the write was stopped before it was published');
     temporary_prove(record.root, folder, temporary, held);
@@ -567,7 +594,8 @@ function publication_prove(root: RootRecord, folder: string, target: string, hel
     const now: Stats = lstatSync(target);
     if (now.dev !== held.dev || now.ino !== held.ino) throw new Error('the name holds another file');
   } catch (error: unknown) {
-    throw new Error(`publication unconfirmed: ${JSON.stringify(target)}: ${error instanceof Error ? error.message : String(error)}; it was left as it is`);
+    // A distinct outcome: the write was published, so a caller must not write it again.
+    throw new UnconfirmedPublication(`publication unconfirmed: ${JSON.stringify(target)}: ${error instanceof Error ? error.message : String(error)}; it was left as it is`);
   }
 }
 

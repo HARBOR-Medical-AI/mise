@@ -121,6 +121,28 @@ describe('one place, one file', () => {
   });
 });
 
+describe('names and clashes on this machine', () => {
+  it('an ordinary colon in a CUBE name downloads on POSIX (Windows rules apply only on Windows)', async () => {
+    if (process.platform === 'win32') return;
+    isDirMock.mockResolvedValue(true);
+    listMock.mockResolvedValue(rows_answer([['/cube/s/12:30:00.dcm', '12:30:00.dcm', 'file']]));
+    streamMock.mockImplementation(async () => bytes_answer('t'));
+    const summary = await download_one('/cube/s', tmpDir, { force: true, onNotice: () => undefined });
+    expect(summary.transferredCount).toBe(1);
+    expect(fs.readFileSync(path.join(tmpDir, 's', '12:30:00.dcm'), 'utf8')).toBe('t');
+  });
+
+  it('a file and a folder planned at one place: the first kept, the second refused, nothing fetched twice', async () => {
+    isDirMock.mockImplementation(async (remote: string) => remote === '/B/series/map');
+    listMock.mockResolvedValue(rows_answer([['/B/series/map/image.dcm', 'image.dcm', 'file']]));
+    streamMock.mockImplementation(async (remote: string) => bytes_answer(remote));
+    const summary = await download_many(['/A/series/map', '/B/series/map'], tmpDir, { force: true, onNotice: () => undefined });
+    expect(fs.readFileSync(path.join(tmpDir, 'series', 'map'), 'utf8')).toBe('/A/series/map');
+    expect(streamMock).toHaveBeenCalledTimes(1);
+    expect([summary.transferredCount, summary.failedCount]).toEqual([1, 1]);
+  });
+});
+
 describe('the transfer contract', () => {
   it('emits byte progress for a single-file download', async () => {
     const destination = path.join(tmpDir, 'out.dcm');

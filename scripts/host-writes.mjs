@@ -55,14 +55,20 @@ const FS_READS = new Set([
 const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']);
 const PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
 const CODE_MODULES = new Set(['vm', 'node:vm']);
+/** Node modules besides fs whose functions write a file (a heap snapshot, a report, a database). */
+const WRITER_MODULES = new Set(['v8', 'node:v8', 'sqlite', 'node:sqlite']);
 const PROCESS_METHODS = new Set(['getBuiltinModule', 'binding', 'dlopen']);
 
-/** fond's operator origin: where it may be called, and with what. */
+/** fond's operator origin: each reviewed call, by file, enclosing function, callee and argument, with its count. */
 const OPERATOR_SITES = [
-  { file: 'packages/salsa/src/files/download.ts', args: ['destination'] },
-  { file: 'packages/brasa/src/builtins/berth/berth.ts', args: ['folder'] },
-  { file: 'packages/chell/src/core/deliveryPlace.ts', args: ['resolved'] },
-  { file: 'packages/fond/src/placedPath.ts', args: ['path.dirname(target)'] },
+  { file: 'packages/salsa/src/files/download.ts', fn: 'remoteFile_download', callee: 'operatorFolder_place', arg: 'destination', count: 1 },
+  { file: 'packages/salsa/src/files/download.ts', fn: 'remoteFile_download', callee: 'operatorFile_place', arg: 'destination', count: 1 },
+  { file: 'packages/salsa/src/files/download.ts', fn: 'remoteFolder_download', callee: 'operatorFolder_place', arg: 'destination', count: 2 },
+  { file: 'packages/salsa/src/files/download.ts', fn: 'download_many', callee: 'operatorFolder_place', arg: 'destination', count: 2 },
+  { file: 'packages/brasa/src/builtins/berth/berth.ts', fn: 'filePlaces_plan', callee: 'operatorFolder_place', arg: 'folder', count: 2 },
+  { file: 'packages/chell/src/core/deliveryPlace.ts', fn: 'deliveryPlacement_resolve', callee: 'operatorFile_place', arg: 'resolved', count: 1 },
+  { file: 'packages/chell/src/core/deliveryPlace.ts', fn: 'deliveryPlacement_resolve', callee: 'operatorFolder_place', arg: 'resolved', count: 1 },
+  { file: 'packages/fond/src/placedPath.ts', fn: 'operatorFile_place', callee: 'operatorFolder_place', arg: 'path.dirname(target)', count: 1 },
 ];
 const OPERATOR_FUNCTIONS = new Set(['operatorFolder_place', 'operatorFile_place']);
 const SEAM_FUNCTIONS = new Set(['placedCapabilities_set']);
@@ -227,7 +233,12 @@ function call_judge(checker, node, found, packages) {
       return;
     }
   }
-  if (!reached) return;
+  if (!reached) {
+    // A call on `any` (a cast process, a globalThis typed any): its name is all there is to read.
+    const name = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : ts.isIdentifier(node.expression) ? node.expression.text : null;
+    if (name !== null && ['getBuiltinModule', 'binding', 'dlopen', 'require'].includes(name)) site(`${name}(unresolved)`);
+    return;
+  }
   const home = home_read(reached.declaration);
   const owner = owner_read(reached.declaration);
   if (home.lib && (reached.name === 'eval' || owner === 'FunctionConstructor' || reached.name === 'FunctionConstructor')) {
@@ -260,6 +271,14 @@ function call_judge(checker, node, found, packages) {
   if (home.module !== null && PROCESS_MODULES.has(home.module)) {
     // Starting a program; a started one's own methods (on, once, kill) start nothing.
     if (owner === null) site(`child_process.${reached.name}`);
+    return;
+  }
+  if (home.module !== null && WRITER_MODULES.has(home.module)) {
+    if (/write|snapshot|^DatabaseSync$|^open$/i.test(reached.name) || owner === 'DatabaseSync') site(`${home.module.replace(/^node:/, '')}.${reached.name}`);
+    return;
+  }
+  if (home.pkg === 'node' && owner === 'ProcessReport' && /^write/.test(reached.name)) {
+    site(`process.report.${reached.name}`);
     return;
   }
   if (home.pkg !== null && home.pkg !== 'node' && packages[home.pkg] === 'writer') {
@@ -299,7 +318,7 @@ function module_judge(name, how, site, found) {
 function fond_judge(node, reached, home, found) {
   const repoFile = home.file.split('/packages/').pop();
   if (home.file.endsWith('fond/src/placedPath.ts') || home.file.includes('/fond/dist/placedPath')) {
-    if (OPERATOR_FUNCTIONS.has(reached.name)) found.operatorCalls.push({ fn: reached.name, arg: node.arguments[0]?.getText() ?? '', line: node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1 });
+    if (OPERATOR_FUNCTIONS.has(reached.name)) found.operatorCalls.push({ fn: reached.name, within: enclosing_name(node), arg: node.arguments[0]?.getText() ?? '', line: node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1 });
     if (SEAM_FUNCTIONS.has(reached.name)) found.refusals.push(`${found.file}: calls ${reached.name}, the writer's test seam (tests only)`);
   }
   if (LISTING_FUNCTIONS.has(reached.name) && repoFile !== undefined) found.listing = true;
@@ -328,6 +347,14 @@ function value_judge(checker, node, found) {
   const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   const declaration = target.valueDeclaration ?? target.declarations?.[0];
   if (!declaration) return;
+  // A write function handed on as a value (forEach(unlinkSync), Reflect.apply(fs.writeFileSync, …)): a site where
+  // it is handed on, since where it is called cannot be read.
+  if (ts.isFunctionDeclaration(declaration) || ts.isMethodSignature(declaration)) {
+    const home = home_read(declaration);
+    const handedOn = !(ts.isPropertyAccessExpression(parent) && parent.name === node && ts.isCallExpression(parent.parent) && parent.parent.expression === parent);
+    if (handedOn && home.module !== null && FS_MODULES.has(home.module) && !FS_READS.has(target.name)) found.sites.push(`${found.file}::${enclosing_name(node)}::fs.${target.name}(handed on)`);
+    if (handedOn && home.module !== null && PROCESS_MODULES.has(home.module)) found.sites.push(`${found.file}::${enclosing_name(node)}::child_process.${target.name}(handed on)`);
+  }
   // A whole module (`import * as fs`, a default fs import) used as a value: what it does cannot be read.
   if (ts.isSourceFile(declaration) || ts.isModuleDeclaration(declaration)) {
     const home = home_read(declaration);
@@ -391,6 +418,26 @@ export function file_read(program, base, file, packages) {
 }
 
 /**
+ * Checks the manifests themselves: every count a non-negative whole number, every package a reader or a writer, so
+ * a malformed entry cannot make the comparisons meaningless.
+ *
+ * @param baseline - The reviewed sites.
+ * @param packages - The package classification.
+ * @param atBase - The baseline at the base, or null.
+ * @returns The faults.
+ */
+function manifest_check(baseline, packages, atBase) {
+  const faults = [];
+  for (const [where, list] of [[BASELINE_FILE, baseline], [`${BASELINE_FILE} at the base`, atBase ?? {}]]) {
+    for (const [site, entry] of Object.entries(list)) {
+      if (typeof entry !== 'object' || entry === null || !Number.isSafeInteger(entry.count) || entry.count < 0) faults.push(`${where}: ${site} has no whole, non-negative count`);
+    }
+  }
+  for (const [name, kind] of Object.entries(packages)) if (kind !== 'reader' && kind !== 'writer') faults.push(`${PACKAGES_FILE}: ${name} is ${JSON.stringify(kind)}, not reader or writer`);
+  return faults;
+}
+
+/**
  * Reads the whole repository and judges it against the baseline, the package list and the base.
  *
  * @param base - The repository root.
@@ -400,8 +447,9 @@ export function file_read(program, base, file, packages) {
  * @returns The faults, and the sites counted.
  */
 export function repo_judge(base, baseline, packages, atBase = null) {
-  const faults = [];
+  const faults = [...manifest_check(baseline, packages, atBase)];
   const counts = new Map();
+  const operatorCounts = new Map();
   const files = sources_list(base);
   const program = program_make(base, files);
   for (const file of files) {
@@ -410,12 +458,18 @@ export function repo_judge(base, baseline, packages, atBase = null) {
     for (const site of found.sites) counts.set(site, (counts.get(site) ?? 0) + 1);
     for (const name of found.packages) if (!(name in packages)) faults.push(`${file}: imports ${name}, a package not yet classified (${PACKAGES_FILE}: reader or writer)`);
     for (const call of found.operatorCalls) {
-      const allowed = OPERATOR_SITES.find((one) => one.file === file);
-      if (!allowed || !allowed.args.includes(call.arg)) faults.push(`${file}:${call.line}: ${call.fn}(${call.arg}) is not a declared operator site (fond's operator origin is for the destination the operator named)`);
+      const key = `${file}::${call.within}::${call.fn}::${call.arg}`;
+      operatorCounts.set(key, (operatorCounts.get(key) ?? 0) + 1);
+      const allowed = OPERATOR_SITES.find((one) => one.file === file && one.fn === call.within && one.callee === call.fn && one.arg === call.arg);
+      if (!allowed) faults.push(`${file}:${call.line}: ${call.fn}(${call.arg}) in ${call.within} is not a declared operator site (fond's operator origin is for the destination the operator named)`);
     }
     if (found.listing) {
       for (const site of new Set(found.sites)) if (!(baseline[site]?.reason ?? '').startsWith('reviewed:')) faults.push(`${site}: a module that reads CUBE listings writes the host outside fond's writers (a reviewed exemption needs a "reviewed:" reason)`);
     }
+  }
+  for (const one of OPERATOR_SITES) {
+    const seen = operatorCounts.get(`${one.file}::${one.fn}::${one.callee}::${one.arg}`) ?? 0;
+    if (seen > one.count) faults.push(`${one.file}: ${one.callee}(${one.arg}) in ${one.fn} is called ${seen} times, ${one.count} reviewed`);
   }
   for (const [site, count] of counts) {
     const listed = baseline[site];

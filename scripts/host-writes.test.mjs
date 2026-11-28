@@ -61,6 +61,10 @@ const CASES = [
   ['a required package not classified', "export function f(): unknown { return require('tar'); }", 'imports tar, a package not yet classified'],
   ['the operator origin under another name', "import { operatorFolder_place as here } from '@fnndsc/fond';\nexport function f(wire: { destination: string }): unknown { return here(wire.destination, true); }", 'is not a declared operator site'],
   ['the operator origin through a namespace', "import * as fond from '@fnndsc/fond';\nexport function f(wire: { destination: string }): unknown { return fond.operatorFile_place(wire.destination); }", 'is not a declared operator site'],
+  ['a write handed on as a value', "import { unlinkSync } from 'node:fs';\nexport function f(paths: string[]): void { paths.forEach(unlinkSync); }", 'fs.unlinkSync(handed on)'],
+  ['a write through Reflect.apply', "import * as fs from 'node:fs';\nexport function f(): void { Reflect.apply(fs.writeFileSync, undefined, ['/x', 'y']); }", 'fs.writeFileSync(handed on)'],
+  ['getBuiltinModule on any', "export function f(): unknown { return (process as any).getBuiltinModule('node:fs'); }", 'getBuiltinModule(unresolved)'],
+  ['a heap snapshot', "import { writeHeapSnapshot } from 'node:v8';\nexport function f(): void { writeHeapSnapshot('/x'); }", 'v8.writeHeapSnapshot'],
 ];
 
 // A re-export in one module and a call in another: the call is a site.

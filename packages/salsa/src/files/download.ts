@@ -31,7 +31,7 @@
 import { Readable } from 'node:stream';
 
 import { TRANSFER_JOBS_DEFAULT, errorStack, transferPool_run, type StackMessage, type TransferPoolResult, type TransferSettled } from '@fnndsc/cumin';
-import { PART_PREFIX, localPath_kind, namePart_judge, operatorFile_place, operatorFolder_place, placedFile_write, placedFolder_make, placed_child, placed_parent, type LocalKind, type PlacedPath, type Placing } from '@fnndsc/fond';
+import { localPath_kind, publication_isUnconfirmed, operatorFile_place, operatorFolder_place, placedFile_write, placedFolder_make, placed_child, placed_parent, type LocalKind, type PlacedPath, type Placing } from '@fnndsc/fond';
 
 import { fileIds_memoRun } from './fileLookup.js';
 import { fileContent_getBinaryStream, files_path_isDirectory } from './index.js';
@@ -160,8 +160,8 @@ interface BatchPlan {
   files: PlannedFile[];
   /** Names refused. */
   refused: RefusedRemote[];
-  /** Every local place this batch writes, each once. */
-  taken: Set<string>;
+  /** Every local place this batch writes, each once, as a file or a folder (a file's folders are folders). */
+  taken: Map<string, 'file' | 'folder'>;
 }
 
 /** A folder to make, and the store path it stands for. */
@@ -179,15 +179,41 @@ interface PlannedFolder {
  * @param plan - The plan.
  * @param remote - The store path.
  * @param placed - Its place.
+ * @param kind - A file, or a folder.
  * @returns True when taken; false when refused (said in the plan).
  */
-function place_take(plan: BatchPlan, remote: string, placed: PlacedPath): boolean {
-  if (plan.taken.has(placed.place)) {
-    plan.refused.push({ remote, reason: `another file of this download already goes to ${JSON.stringify(placed.place)}` });
+function place_take(plan: BatchPlan, remote: string, placed: PlacedPath, kind: 'file' | 'folder' = 'file'): boolean {
+  const clash: string | null = placeClash_find(plan.taken, placed.place, kind);
+  if (clash !== null) {
+    plan.refused.push({ remote, reason: `another part of this download already ${clash}` });
     return false;
   }
-  plan.taken.add(placed.place);
+  plan.taken.set(placed.place, kind);
+  // A file or folder's folders are folders: a file at one of them later is a clash.
+  for (let at: string = placed.place.slice(0, placed.place.lastIndexOf('/')); at.length > 0 && !plan.taken.has(at); at = at.slice(0, at.lastIndexOf('/'))) plan.taken.set(at, 'folder');
   return true;
+}
+
+/**
+ * Whether a place clashes with what a batch already takes, first come first kept: a file where anything is, or
+ * where something is below it; a folder where a file is, or below a file.
+ *
+ * @param taken - The places taken.
+ * @param place - The place.
+ * @param kind - What would be there.
+ * @returns What it clashes with, said, or null.
+ */
+function placeClash_find(taken: ReadonlyMap<string, 'file' | 'folder'>, place: string, kind: 'file' | 'folder'): string | null {
+  const there: 'file' | 'folder' | undefined = taken.get(place);
+  if (kind === 'file' && there !== undefined) return `goes to ${JSON.stringify(place)}`;
+  if (kind === 'folder' && there === 'file') return `writes a file at ${JSON.stringify(place)}`;
+  if (kind === 'file') {
+    for (const key of taken.keys()) if (key.startsWith(`${place}/`)) return `puts something below ${JSON.stringify(place)}`;
+  }
+  for (let at: string = place.slice(0, place.lastIndexOf('/')); at.length > 0; at = at.slice(0, at.lastIndexOf('/'))) {
+    if (taken.get(at) === 'file') return `writes a file at ${JSON.stringify(at)}`;
+  }
+  return null;
 }
 
 /**
@@ -196,7 +222,7 @@ function place_take(plan: BatchPlan, remote: string, placed: PlacedPath): boolea
  * @returns It.
  */
 function plan_make(): BatchPlan {
-  return { folders: [], files: [], refused: [], taken: new Set() };
+  return { folders: [], files: [], refused: [], taken: new Map() };
 }
 
 /** A CUBE file opened for reading. */
@@ -284,13 +310,34 @@ async function remoteStream_open(remotePath: string): Promise<RemoteBytes> {
  * @param signal - The pool's signal.
  * @returns The bytes written (CUBE's size when it gave one).
  */
-async function plannedFile_fetch(file: PlannedFile, signal: AbortSignal): Promise<number> {
+async function plannedFile_fetch(file: PlannedFile, signal: AbortSignal): Promise<FetchOutcome> {
   const { stream, size } = await remoteStream_open(file.remote);
   const folder: PlacedPath | null = placed_parent(file.placed);
   if (folder !== null) placedFolder_make(folder);
-  const written: number = await placedFile_write(file.placed, stream, { mode: 0o600, signal });
-  return size ?? written;
+  try {
+    const written: number = await placedFile_write(file.placed, stream, { mode: 0o600, signal });
+    return { bytes: size ?? written };
+  } catch (error: unknown) {
+    // Published, but not confirmed: never tried again (a second write would publish twice); said to the caller.
+    if (publication_isUnconfirmed(error)) return { unconfirmed: error instanceof Error ? error.message : String(error) };
+    throw error;
+  }
 }
+
+/** A file fetched and written. */
+interface FetchBytes {
+  /** Its bytes. */
+  bytes: number;
+}
+
+/** A file published but not confirmed. */
+interface FetchUnconfirmed {
+  /** Why. */
+  unconfirmed: string;
+}
+
+/** What fetching one file came to: its bytes, or a publication that could not be confirmed. */
+type FetchOutcome = FetchBytes | FetchUnconfirmed;
 
 /**
  * Counts the refused names of a plan into the summary, each said once.
@@ -318,20 +365,22 @@ function refusals_count(plan: BatchPlan, options: DownloadOptions, summary: Down
  */
 async function files_fetch(files: readonly PlannedFile[], options: DownloadOptions, summary: DownloadSummary, label: string): Promise<void> {
   let settledCount: number = 0;
-  const file_settle = (settled: TransferSettled<PlannedFile, number>): void => {
+  const file_settle = (settled: TransferSettled<PlannedFile, FetchOutcome>): void => {
       settledCount++;
-      if (settled.ok) {
+      if (settled.ok && 'bytes' in settled.value) {
         summary.transferredCount++;
-        summary.transferSize += settled.value;
+        summary.transferSize += settled.value.bytes;
       } else {
+        // Failed after its retry, or published but not confirmed (never retried).
         summary.failedCount++;
         summary.failedPaths.push(settled.item.remote);
-        notice_say(options, `Error downloading ${settled.item.remote}: ${settled.reason}`, 'err');
+        const reason: string = settled.ok ? ('unconfirmed' in settled.value ? settled.value.unconfirmed : '') : settled.reason;
+        notice_say(options, `Error downloading ${settled.item.remote}: ${reason}`, 'err');
       }
       options.onProgress?.({ operation: 'download', kind: 'transfer', phase: 'transferring', label, current: settledCount, total: files.length, percent: files.length === 0 ? 100 : (settledCount / files.length) * 100, unit: 'files', status: 'running' });
   };
   // One listing per folder for the whole transfer: each file's id comes from its folder's listing, made once.
-  const result: TransferPoolResult<PlannedFile, number> = await fileIds_memoRun(() => transferPool_run(files, plannedFile_fetch, {
+  const result: TransferPoolResult<PlannedFile, FetchOutcome> = await fileIds_memoRun(() => transferPool_run(files, plannedFile_fetch, {
     jobs: options.jobs ?? TRANSFER_JOBS_DEFAULT,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
     onSettled: file_settle,
@@ -347,8 +396,8 @@ async function files_fetch(files: readonly PlannedFile[], options: DownloadOptio
  */
 function remoteName_read(remote: string): string | null {
   const name: string | undefined = remote.replace(/\/+$/, '').split('/').pop();
-  if (name === undefined || name.includes('\\') || name.startsWith(PART_PREFIX)) return null;
-  return namePart_judge(name, 'linux') === null && namePart_judge(name, 'win32') === null ? name : null;
+  // The structure only; what it may be here is judged where it is placed (fond, for this machine).
+  return name === undefined || name === '' || name === '.' || name === '..' || name.includes('\0') ? null : name;
 }
 
 /**
@@ -367,8 +416,9 @@ async function folderRows_plan(remote: string, folder: PlacedPath, plan: BatchPl
       plan.refused.push({ remote: row.path, reason: placing.reason });
       continue;
     }
-    if (row.type === 'dir') plan.folders.push({ remote: row.path, placed: placing.placed });
-    else if (place_take(plan, row.path, placing.placed)) plan.files.push({ remote: row.path, placed: placing.placed });
+    if (row.type === 'dir') {
+      if (place_take(plan, row.path, placing.placed, 'folder')) plan.folders.push({ remote: row.path, placed: placing.placed });
+    } else if (place_take(plan, row.path, placing.placed)) plan.files.push({ remote: row.path, placed: placing.placed });
   }
 }
 
@@ -596,6 +646,7 @@ async function source_plan(source: string, name: string | null, root: PlacedPath
     if (place_take(plan, source, placing.placed)) plan.files.push({ remote: source, placed: placing.placed });
     return;
   }
+  if (!place_take(plan, source, placing.placed, 'folder')) return;
   plan.folders.push({ remote: source, placed: placing.placed });
   await folderRows_plan(source, placing.placed, plan);
 }

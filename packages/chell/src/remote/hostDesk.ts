@@ -283,7 +283,8 @@ export class HostDesk {
       // writer proves its root's identity again.
       const now: DeliveryPlacement = deliveryPlacement_resolve(request.destination, request.filename);
       if (now.placed.place !== placement.placed.place || now.folder !== placement.folder) throw new Error(`refused: where ${text_quote(request.filename)} would be written changed while it was being approved; nothing was written`);
-      this.place_reserve(line, place, request.filename);
+      // Reserved by its real path: two spellings of one place are one place.
+      this.place_reserve(line, placement.placed.place, request.filename);
       const placed: PlacedDelivery = { ...request, place, placed: placement.placed };
       const result: FileDeliverResult = await this.options.file_deliver(placed);
       this.options.message_send({ type: 'deliverResult', deliverId, location: result.location, bytes: result.bytes });
@@ -748,6 +749,8 @@ function deliveryScope_read(placement: DeliveryPlacement, request: FileDeliverRe
   const from: string = path.posix.normalize(request.path);
   const inside: boolean = (from === root && path.posix.basename(root) === request.filename) || from === `${root === '/' ? '' : root}/${request.filename}`;
   if (!inside) return null;
-  const here: string = placement.folder === null ? `file\u0000${placement.place}` : `folder\u0000${placement.folder}`;
+  // Where it goes here by real path: two spellings of one folder are one scope.
+  const real: string = placement.placed.place;
+  const here: string = placement.folder === null ? `file\u0000${real}` : `folder\u0000${real.slice(0, real.length - request.filename.length - 1)}`;
   return `${here}\u0000${root}`;
 }

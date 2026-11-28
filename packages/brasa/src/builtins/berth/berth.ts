@@ -40,11 +40,10 @@
  */
 import { existsSync, readdirSync, renameSync, rmSync, statSync, type Dirent } from 'node:fs';
 import { join, posix } from 'node:path';
-import { Readable } from 'node:stream';
 
 import chalk from 'chalk';
 import { transferPool_run, type TransferFailure, type TransferPoolResult } from '@fnndsc/cumin/transfer-pool';
-import { operatorFolder_place, placedFile_write, placedFolder_make, placed_child, placed_parent, size_format, type PlacedPath, type Placing } from '@fnndsc/fond';
+import { operatorFolder_place, publication_isUnconfirmed, placedFile_write, placedFolder_make, placed_child, placed_parent, size_format, type PlacedPath, type Placing } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
@@ -190,23 +189,36 @@ async function nodeFinished_check(source: AnchorSource): Promise<void> {
  *
  * @param file - The file to read.
  * @param placed - Its place.
- * @param bytes_add - Told the bytes as they arrive, and told them back (negative) when the attempt fails.
+ * @param tally - Told the bytes as they arrive, and told them back (negative) when the attempt fails.
  * @param signal - The transfer pool's signal: a cancel stops the stream where it is.
+ * @returns Null when written; the reason when it was published but not confirmed (not to be retried).
  * @throws {Error} When the file cannot be read or written.
  */
-async function file_download(file: RemoteFile, placed: PlacedPath, bytes_add: (count: number) => void, signal: AbortSignal): Promise<void> {
+async function file_download(file: RemoteFile, placed: PlacedPath, tally: (count: number) => void, signal: AbortSignal): Promise<string | null> {
   let counted: number = 0;
   try {
     const folder: PlacedPath | null = placed_parent(placed);
     if (folder !== null) placedFolder_make(folder);
     const bytes: RemoteBytes = await remoteFile_open(file.source);
-    const stream: NodeJS.ReadableStream = Buffer.isBuffer(bytes.stream) ? Readable.from([bytes.stream]) : bytes.stream;
-    await placedFile_write(placed, stream, { mode: 0o400, signal, bytes_add: (count: number): void => { counted += count; bytes_add(count); } });
+    await placedFile_write(placed, bytes.stream, { mode: 0o400, signal, bytes_add: (count: number): void => { counted += count; tally(count); } });
+    return null;
   } catch (error: unknown) {
+    // Published but not confirmed: never tried again; the anchor fails with it, and its staging folder goes.
+    if (publication_isUnconfirmed(error)) return error instanceof Error ? error.message : String(error);
     // A retry counts its bytes again: the progress takes this attempt's back.
-    bytes_add(-counted);
+    tally(-counted);
     throw error;
   }
+}
+
+/**
+ * Clears the berth's own staging folder for an anchor (`.partial-<name>` under its anchors): what a download left,
+ * or what a refused plan or a failed download made.
+ *
+ * @param partial - The staging folder.
+ */
+function stagingFolder_clear(partial: string): void {
+  rmSync(partial, { recursive: true, force: true });
 }
 
 /**
@@ -230,16 +242,26 @@ function filePlaces_plan(files: readonly RemoteFile[], folder: string): Map<stri
   const root: Placing = operatorFolder_place(folder, false);
   if (!root.ok) throw new Error(root.reason);
   const places: Map<string, PlacedPath> = new Map<string, PlacedPath>();
-  const taken: Set<string> = new Set<string>();
+  // Each file's place, and the folders on its way: a file where another file's folder is, or the reverse, clashes.
+  const filesAt: Set<string> = new Set<string>();
+  const foldersAt: Set<string> = new Set<string>();
   const refused: string[] = [];
   for (const file of files) {
     const placed: Placing = placed_child(root.placed, file.name);
-    if (!placed.ok) refused.push(placed.reason);
-    else if (taken.has(placed.placed.place)) refused.push(`${JSON.stringify(file.name)}: another file of this anchor already goes to ${JSON.stringify(placed.placed.place)}`);
-    else {
-      taken.add(placed.placed.place);
-      places.set(file.name, placed.placed);
+    if (!placed.ok) {
+      refused.push(placed.reason);
+      continue;
     }
+    const place: string = placed.placed.place;
+    const above: string[] = [];
+    for (let at: string = place.slice(0, place.lastIndexOf('/')); at.length > root.placed.place.length; at = at.slice(0, at.lastIndexOf('/'))) above.push(at);
+    if (filesAt.has(place) || foldersAt.has(place) || above.some((at: string): boolean => filesAt.has(at))) {
+      refused.push(`${JSON.stringify(file.name)}: another file of this anchor already stands at or around ${JSON.stringify(place)}`);
+      continue;
+    }
+    filesAt.add(place);
+    for (const at of above) foldersAt.add(at);
+    places.set(file.name, placed.placed);
   }
   if (refused.length > 0) {
     throw new Error(`${count_say(refused.length, 'file')} of ${files.length} cannot be placed: ${refused.join('; ')}`);
@@ -266,16 +288,18 @@ async function files_download(files: readonly RemoteFile[], places: ReadonlyMap<
   });
   commandCancellation_enable();
   const signal: AbortSignal | undefined = commandCancellation_signalGet();
-  const result: TransferPoolResult<RemoteFile, void> = await remoteFiles_memoRun(() => transferPool_run(files,
-    (file: RemoteFile, poolSignal: AbortSignal): Promise<void> => file_download(file, places.get(file.name) as PlacedPath,
+  const result: TransferPoolResult<RemoteFile, string | null> = await remoteFiles_memoRun(() => transferPool_run(files,
+    (file: RemoteFile, poolSignal: AbortSignal): Promise<string | null> => file_download(file, places.get(file.name) as PlacedPath,
       (count: number): void => { current += count; progress('transferring'); }, poolSignal),
     { jobs, ...(signal !== undefined ? { signal } : {}) }));
   if (result.cancelled.length > 0) {
     throw new Error(`cancelled with ${count_say(result.cancelled.length, 'file')} not downloaded`);
   }
-  if (result.failed.length > 0) {
-    const named: string = result.failed.map((failure: TransferFailure<RemoteFile>): string => `${failure.item.name} (${failure.reason})`).join(', ');
-    throw new Error(`${count_say(result.failed.length, 'file')} of ${files.length} failed: ${named}`);
+  // A publication that could not be confirmed fails the anchor like a failed file, but was never tried twice.
+  const unconfirmed: string[] = result.done.filter((done) => done.value !== null).map((done): string => `${done.item.name} (${String(done.value)})`);
+  if (result.failed.length > 0 || unconfirmed.length > 0) {
+    const named: string = [...result.failed.map((failure: TransferFailure<RemoteFile>): string => `${failure.item.name} (${failure.reason})`), ...unconfirmed].join(', ');
+    throw new Error(`${count_say(result.failed.length + unconfirmed.length, 'file')} of ${files.length} failed: ${named}`);
   }
   progress('complete');
 }
@@ -373,11 +397,13 @@ async function anchor_run(request: AnchorRequest): Promise<CommandEnvelope> {
   // What a download left behind is cleared first, and every name is placed
   // before the anchor that stands is let go: a listing with a name that
   // cannot be placed refuses the refresh with the old copy still there.
-  rmSync(partial, { recursive: true, force: true });
+  stagingFolder_clear(partial);
   let filePlaces: Map<string, PlacedPath>;
   try {
     filePlaces = filePlaces_plan(files, partial);
   } catch (error: unknown) {
+    // The staging folder the plan made is the berth's own: it goes with the refused plan.
+    stagingFolder_clear(partial);
     throw new BerthRefusal(`anchor: ${name}: ${error instanceof Error ? error.message : String(error)}; nothing anchored${standing !== null ? ', and the anchor that stands is kept' : ''}`);
   }
   if (standing !== null) {
@@ -388,7 +414,7 @@ async function anchor_run(request: AnchorRequest): Promise<CommandEnvelope> {
   try {
     await files_download(files, filePlaces, name, jobs.jobs);
   } catch (error: unknown) {
-    rmSync(partial, { recursive: true, force: true });
+    stagingFolder_clear(partial);
     throw new BerthRefusal(`anchor: ${name}: ${error instanceof Error ? error.message : String(error)}; nothing anchored`);
   }
   renameSync(partial, final);

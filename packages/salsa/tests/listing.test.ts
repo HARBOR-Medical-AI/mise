@@ -18,9 +18,11 @@ describe('the listing rule', () => {
   it('a row is one plain name directly inside its folder, in either store spelling', () => {
     expect(listedRow_name('/home/me/x', 'home/me/x/a.dcm')).toBe('a.dcm');
     expect(listedRow_name('home/me/x', '/home/me/x/a.dcm')).toBe('a.dcm');
-    for (const row of ['/home/me/x/../y', '/home/me/x/a/b', '/home/me/xa', '/home/me/x/', '/home/me/x/a\\b', '/home/me/x/a\0b', '/home/me/x/.mise-part-0123', '/home/me/x/CON', '/etc/passwd']) {
+    for (const row of ['/home/me/x/../y', '/home/me/x/a/b', '/home/me/xa', '/home/me/x/', '/home/me/x/a\0b', '/etc/passwd']) {
       expect(listedRow_name('/home/me/x', row)).toBeNull();
     }
+    // What a name may be where it is written is fond's to judge at placement: the listing keeps CUBE's own names.
+    for (const name of ['a\\b', 'CON', '12:30:00.dcm']) expect(listedRow_name('/home/me/x', `/home/me/x/${name}`)).toBe(name);
   });
 });
 
@@ -33,8 +35,8 @@ describe('the walk', () => {
       return group_answer([]);
     });
     const listed = await files_listRecursiveChecked('/s');
-    expect(listed.rows.map((row) => `${row.type}:${row.relative}`).sort()).toEqual(['dir:sub', 'file:a.dcm', 'file:sub/b.dcm']);
-    expect(listed.refused.map((one) => one.path).sort()).toEqual(['/s/../escape', '/s/x\\..\\..\\y']);
+    expect(listed.rows.map((row) => `${row.type}:${row.relative}`).sort()).toEqual(['dir:sub', 'file:a.dcm', 'file:sub/b.dcm', 'file:x\\..\\..\\y']);
+    expect(listed.refused.map((one) => one.path)).toEqual(['/s/../escape']);
     expect(groupMock).not.toHaveBeenCalledWith(expect.anything(), '/s/../escape');
   });
 });
