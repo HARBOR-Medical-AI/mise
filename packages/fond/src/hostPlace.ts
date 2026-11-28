@@ -122,14 +122,14 @@ function path_within(inner: string, outer: string): boolean {
 export function wireName_place(folder: string, name: string): HostPlace {
   const shown: string = JSON.stringify(name);
   if (name.length === 0) return { ok: false, reason: 'an empty name' };
-  if (name.includes('\0')) return { ok: false, reason: `${shown} holds a NUL` };
-  if (path.posix.isAbsolute(name) || path.win32.isAbsolute(name) || /^[A-Za-z]:/.test(name)) {
+  if (path.posix.isAbsolute(name) || (process.platform === 'win32' && (path.win32.isAbsolute(name) || /^[A-Za-z]:/.test(name)))) {
     return { ok: false, reason: `${shown} is an absolute path, not a name` };
   }
   const parts: string[] = name.split(/[\\/]/);
   for (const part of parts) {
-    if (part === '') return { ok: false, reason: `${shown} has an empty part` };
-    if (part === '.' || part === '..') return { ok: false, reason: `${shown} has a '${part}' part` };
+    const judged: string | null = namePart_judge(part, process.platform);
+    if (judged !== null) return { ok: false, reason: `${shown} ${judged}` };
+    if (part.startsWith('.mise-part-')) return { ok: false, reason: `${shown}: a name this machine keeps for its own unfinished files` };
   }
   const root: string = path.resolve(folder);
   const place: string = path.join(root, ...parts);
@@ -146,6 +146,36 @@ export function wireName_place(folder: string, name: string): HostPlace {
     return { ok: false, reason: `${shown} passes through a link that leads outside ${root}` };
   }
   return { ok: true, place };
+}
+
+/** Names Windows keeps for devices, with or without an extension. */
+const WINDOWS_DEVICE: RegExp = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/**
+ * Whether one part of a name that arrived is an ordinary file or folder name on this platform: not empty, not `.`
+ * or `..`, no NUL; on Windows also no reserved device name, no `:` (a drive or an alternate data stream), none of
+ * `<>"|?*`, no trailing dot or space. An ordinary colon in a POSIX name is allowed.
+ *
+ * @param part - One part.
+ * @param platform - The platform the file is written on.
+ * @returns Null when it is ordinary, else why not.
+ *
+ * @example
+ * ```ts
+ * namePart_judge('T:map.nii', 'linux'); // null
+ * namePart_judge('CON', 'win32');       // 'has "CON", a name Windows keeps for a device'
+ * ```
+ */
+export function namePart_judge(part: string, platform: NodeJS.Platform): string | null {
+  const shown: string = JSON.stringify(part);
+  if (part === '') return 'has an empty part';
+  if (part === '.' || part === '..') return `has a '${part}' part`;
+  if (part.includes('\0')) return 'holds a NUL';
+  if (platform !== 'win32') return null;
+  if (WINDOWS_DEVICE.test(part)) return `has ${shown}, a name Windows keeps for a device`;
+  if (/[<>:"|?*]/.test(part) || /[\u0000-\u001f]/.test(part)) return `has ${shown}, which holds a character Windows does not allow in a name`;
+  if (/[. ]$/.test(part)) return `has ${shown}, which ends with a dot or a space (Windows drops them)`;
+  return null;
 }
 
 /** A name a private temporary file may take: a plain name, never a path, `..` or NUL. */

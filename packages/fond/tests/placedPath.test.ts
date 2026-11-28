@@ -1,0 +1,200 @@
+/**
+ * @file Places for what arrives, and the one writer: names stay under the operator's folder, links and swapped
+ * folders are refused, nothing outside is opened for writing, a cancel leaves the prior file, files are owner-only.
+ */
+import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { PassThrough, Readable } from 'node:stream';
+
+import { namePart_judge } from '../src/hostPlace.js';
+import { operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
+
+/** The temporary folder each test works in (its own), from the test runner's TMPDIR. */
+let top: string;
+/** The operator's destination inside it. */
+let dest: string;
+
+beforeEach(() => {
+  top = mkdtempSync(path.join(process.env['TMPDIR'] ?? '/tmp', 'fond-placed-'));
+  dest = path.join(top, 'dest');
+  mkdirSync(dest);
+});
+
+afterEach(() => {
+  rmSync(top, { recursive: true, force: true });
+});
+
+/** The token of a placing that must have succeeded. */
+function placed_take(placing: Placing): PlacedPath {
+  if (!placing.ok) throw new Error(placing.reason);
+  return placing.placed;
+}
+
+/** A stream of one text. */
+function text_stream(text: string): Readable {
+  return Readable.from([Buffer.from(text)]);
+}
+
+/** Leftover temporary files in a folder. */
+function parts_left(folder: string): string[] {
+  return readdirSync(folder).filter((name: string): boolean => name.startsWith('.mise-part-'));
+}
+
+describe('names that arrive', () => {
+  it('land under the operator\'s folder; climbing, absolute, empty and reserved names are refused', () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    expect(placed_take(placed_child(root, 'anat/t1.nii')).place).toBe(path.join(dest, 'anat/t1.nii'));
+    for (const name of ['../x', 'a/../../x', '', 'a//b', '.', '.mise-part-0123']) {
+      expect(placed_child(root, name).ok).toBe(false);
+    }
+  });
+
+  it('an ordinary colon is a name on POSIX; Windows device names, streams and trailing dots are not names there', () => {
+    expect(namePart_judge('T:map.nii', 'linux')).toBeNull();
+    for (const part of ['CON', 'nul.txt', 'a:stream', 'x.', 'x ']) expect(namePart_judge(part, 'win32')).not.toBeNull();
+  });
+
+  it('a link standing on the way inside the destination is refused when the name is placed', () => {
+    mkdirSync(path.join(top, 'outside'));
+    symlinkSync(path.join(top, 'outside'), path.join(dest, 'feed'));
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    expect(placed_child(root, 'feed/pwn').ok).toBe(false);
+  });
+
+  it('a missing destination is made from its nearest existing folder; only the operator\'s own parts are made', () => {
+    const made: PlacedPath = placed_take(operatorFolder_place(path.join(top, 'new/deeper'), true));
+    expect(statSync(made.place).isDirectory()).toBe(true);
+    const file: PlacedPath = placed_take(operatorFile_place(path.join(top, 'other/notes.txt')));
+    expect(file.place).toBe(path.join(top, 'other/notes.txt'));
+    expect(statSync(path.join(top, 'other')).isDirectory()).toBe(true);
+  });
+});
+
+describe('the writer', () => {
+  it('writes only through a place fond made: a lookalike or a copy is refused', async () => {
+    const real: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'f'));
+    await expect(placedFile_write({ place: path.join(top, 'escaped') }, text_stream('x'), { mode: 0o600 })).rejects.toThrow('not a place fond made');
+    await expect(placedFile_write({ ...real }, text_stream('x'), { mode: 0o600 })).rejects.toThrow('not a place fond made');
+    expect(() => { Object.assign(real, { place: '/' }); }).toThrow();
+    expect(existsSync(path.join(top, 'escaped'))).toBe(false);
+  });
+
+  it('writes owner-only (0600, or 0400 read-only), replacing a wider file narrower, and leaves no temporary file', async () => {
+    writeFileSync(path.join(dest, 'wide'), 'old');
+    chmodSync(path.join(dest, 'wide'), 0o644);
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    expect(await placedFile_write(placed_take(placed_child(root, 'wide')), text_stream('new'), { mode: 0o600 })).toBe(3);
+    expect(readFileSync(path.join(dest, 'wide'), 'utf8')).toBe('new');
+    expect(statSync(path.join(dest, 'wide')).mode & 0o777).toBe(0o600);
+    await placedFile_write(placed_take(placed_child(root, 'kept')), text_stream('k'), { mode: 0o400 });
+    expect(statSync(path.join(dest, 'kept')).mode & 0o777).toBe(0o400);
+    expect(parts_left(dest)).toEqual([]);
+  });
+
+  it('a link at the name is replaced, never followed: the file it points at is untouched', async () => {
+    writeFileSync(path.join(top, 'secret'), 'ORIGINAL');
+    symlinkSync(path.join(top, 'secret'), path.join(dest, 'f'));
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await placedFile_write(placed_take(placed_child(root, 'f')), text_stream('new'), { mode: 0o600 });
+    expect(readFileSync(path.join(top, 'secret'), 'utf8')).toBe('ORIGINAL');
+    expect(readFileSync(path.join(dest, 'f'), 'utf8')).toBe('new');
+  });
+
+  it('a hard link at the name is replaced: the file it shares stays as it was', async () => {
+    writeFileSync(path.join(top, 'secret'), 'ORIGINAL');
+    linkSync(path.join(top, 'secret'), path.join(dest, 'f'));
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await placedFile_write(placed_take(placed_child(root, 'f')), text_stream('new'), { mode: 0o600 });
+    expect(readFileSync(path.join(top, 'secret'), 'utf8')).toBe('ORIGINAL');
+  });
+
+  it('a folder swapped for a link after it was placed is refused; the outside file is untouched', async () => {
+    mkdirSync(path.join(dest, 'sub'));
+    mkdirSync(path.join(top, 'outside'));
+    writeFileSync(path.join(top, 'outside/f'), 'ORIGINAL');
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const placed: PlacedPath = placed_take(placed_child(root, 'sub/f'));
+    rmSync(path.join(dest, 'sub'), { recursive: true });
+    symlinkSync(path.join(top, 'outside'), path.join(dest, 'sub'));
+    await expect(placedFile_write(placed, text_stream('PWNED'), { mode: 0o600 })).rejects.toThrow('refused');
+    expect(readFileSync(path.join(top, 'outside/f'), 'utf8')).toBe('ORIGINAL');
+    expect(parts_left(path.join(top, 'outside'))).toEqual([]);
+  });
+
+  it('the destination moved away with a link left at its old name is refused', async () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const placed: PlacedPath = placed_take(placed_child(root, 'f'));
+    renameSync(dest, path.join(top, 'elsewhere'));
+    symlinkSync(path.join(top, 'elsewhere'), dest);
+    await expect(placedFile_write(placed, text_stream('x'), { mode: 0o600 })).rejects.toThrow('no longer the folder it was');
+    expect(existsSync(path.join(top, 'elsewhere/f'))).toBe(false);
+  });
+
+  it('a folder, a special file, or a file this account may not write at the name is refused', async () => {
+    mkdirSync(path.join(dest, 'dir'));
+    writeFileSync(path.join(dest, 'locked'), 'old');
+    chmodSync(path.join(dest, 'locked'), 0o444);
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await expect(placedFile_write(placed_take(placed_child(root, 'dir')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('not a plain file');
+    await expect(placedFile_write(placed_take(placed_child(root, 'locked')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('may not be written');
+    if (spawnSync('mkfifo', [path.join(dest, 'fifo')]).status === 0) {
+      await expect(placedFile_write(placed_take(placed_child(root, 'fifo')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('not a plain file');
+    }
+    expect(readFileSync(path.join(dest, 'locked'), 'utf8')).toBe('old');
+  });
+
+  it('a cancel or a failed stream before publication leaves the prior file and no temporary file', async () => {
+    writeFileSync(path.join(dest, 'f'), 'PRIOR');
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const gone: AbortController = new AbortController();
+    const slow: PassThrough = new PassThrough();
+    const writing: Promise<number> = placedFile_write(placed_take(placed_child(root, 'f')), slow, { mode: 0o600, signal: gone.signal });
+    slow.write('partial');
+    setTimeout(() => { gone.abort(); }, 10);
+    await expect(writing).rejects.toThrow();
+    const failing: PassThrough = new PassThrough();
+    const failed: Promise<number> = placedFile_write(placed_take(placed_child(root, 'f')), failing, { mode: 0o600 });
+    setTimeout(() => { failing.destroy(new Error('the connection dropped')); }, 10);
+    await expect(failed).rejects.toThrow('the connection dropped');
+    expect(readFileSync(path.join(dest, 'f'), 'utf8')).toBe('PRIOR');
+    expect(parts_left(dest)).toEqual([]);
+  });
+
+  it('is refused where the platform cannot refuse a link, and where a folder would give the file inherited access', async () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const restore: () => void = placedCapabilities_set({ noFollow: false });
+    await expect(placedFile_write(placed_take(placed_child(root, 'a')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('cannot refuse a link');
+    restore();
+    const restoreAcl: () => void = placedCapabilities_set({ inheritableAllow_read: (): boolean => true });
+    await expect(placedFile_write(placed_take(placed_child(root, 'b')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('inherited ACL');
+    restoreAcl();
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  it('a Linux default ACL granting another user gives that user no effective access to a written file', async () => {
+    if (process.platform !== 'linux' || spawnSync('setfacl', ['-m', 'd:u:65534:rwx', dest]).status !== 0) {
+      // setfacl absent, or the filesystem has no ACLs: nothing to prove here (said, not hidden).
+      console.warn('placedPath: default-ACL case skipped (no setfacl or no ACL support here)');
+      return;
+    }
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await placedFile_write(placed_take(placed_child(root, 'f')), text_stream('x'), { mode: 0o600 });
+    const acl: string = spawnSync('getfacl', ['-cn', path.join(dest, 'f')], { encoding: 'utf8' }).stdout;
+    expect(acl).toMatch(/mask::---/);
+  });
+});
+
+describe('folders', () => {
+  it('are made owner-only part by part, and a part that turns out to be a link is refused', () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    placedFolder_make(placed_take(placed_child(root, 'a/b')));
+    expect(statSync(path.join(dest, 'a/b')).mode & 0o777).toBe(0o700);
+    mkdirSync(path.join(top, 'outside'));
+    const placed: PlacedPath = placed_take(placed_child(root, 'c/d'));
+    symlinkSync(path.join(top, 'outside'), path.join(dest, 'c'));
+    expect(() => { placedFolder_make(placed); }).toThrow('refused');
+    expect(existsSync(path.join(top, 'outside/d'))).toBe(false);
+  });
+});

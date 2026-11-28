@@ -49,14 +49,20 @@ describe('wireName_place, by what the name says', () => {
     ['a\\..\\x', "has a '..' part"],
     ['./x', "has a '.' part"],
     ['/etc/x', 'is an absolute path'],
-    ['\\\\server\\share\\x', 'is an absolute path'],
-    ['C:\\x', 'is an absolute path'],
-    ['C:x', 'is an absolute path'],
+    // A Windows UNC path splits into empty parts here; a drive letter is a Windows path only on Windows.
+    ['\\\\server\\share\\x', 'has an empty part'],
+    ['.mise-part-0123', 'its own unfinished files'],
     ['a//b', 'has an empty part'],
     ['a/', 'has an empty part'],
     ['a\0b', 'holds a NUL'],
   ])('refuses %j', (name: string, why: string) => {
     expect(reason_of(wireName_place(folder, name))).toContain(why);
+  });
+
+  it('takes an ordinary colon as part of a name on POSIX (a drive letter only on Windows)', () => {
+    if (process.platform === 'win32') return;
+    expect(wireName_place(folder, 'C:x')).toEqual({ ok: true, place: path.join(folder, 'C:x') });
+    expect(wireName_place(folder, 'T:map.nii')).toEqual({ ok: true, place: path.join(folder, 'T:map.nii') });
   });
 
   it('refuses an empty name', () => {
