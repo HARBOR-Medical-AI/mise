@@ -1,0 +1,598 @@
+{
+  "apps/argus/src/features/view/documentEngines.ts::<module>::package:@asciidoctor/core": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/creds.ts::oci_import::fs.chmodSync": {
+    "count": 3,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/creds.ts::oci_import::fs.copyFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/creds.ts::oci_import::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/creds.ts::oci_import::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/grants.ts::file_write::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/grants.ts::file_write::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/grants.ts::file_write::fs.rename": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/grants.ts::file_write::fs.rm": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::dir_make::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::dir_open::fs.openSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::identityFile_read::fs.openSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::identityFile_write::fs.openSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::identityFile_write::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::identityFile_write::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::identityFile_write::fs.writeSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::open_chmod::fs.fchmodSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/host/processHost.ts::spawn_real::child_process.childSpawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/launcher/main.ts::launcher_start::fs.chmodSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/launcher/main.ts::launcher_start::fs.unlinkSync": {
+    "count": 2,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::folder_hold::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::folder_hold::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::held_run::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::maintenance_run::fs.rm": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::mark_raise::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::mark_raise::fs.rm": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::mark_raise::fs.writeFile": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::ownFile_read::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::temps_sweep::fs.rm": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::version_empty::fs.rename": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::version_empty::fs.writeFile": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::version_publish::fs.link": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::version_publish::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "apps/porter/src/tokens.ts::version_publish::fs.rm": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::anchor_run::fs.renameSync": {
+    "count": 1,
+    "reason": "reviewed: publishes a complete anchor by renaming the staging folder to its name; both berth-owned paths"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::anchor_run::fs.rmSync": {
+    "count": 3,
+    "reason": "reviewed: clears the berth's own staging folder (.partial-<name>) before and after a download, and lets a refreshed anchor's old copy go; berth-owned paths under its anchors, no CUBE name"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::clear_run::fs.rmSync": {
+    "count": 1,
+    "reason": "reviewed: clear removes the berth's anchors folder contents"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::drop_run::fs.rmSync": {
+    "count": 1,
+    "reason": "reviewed: drop removes an anchor the berth made, by its name under the anchors folder"
+  },
+  "packages/brasa/src/builtins/berth/berth.ts::folder_empty::fs.rmSync": {
+    "count": 1,
+    "reason": "reviewed: empties a berth-owned folder (close)"
+  },
+  "packages/brasa/src/builtins/berth/berthRecord.ts::berthRecord_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/builtins/berth/berthRecord.ts::git_ask::child_process.execFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/builtins/res/manifestRead.ts::disk_readText::import(node:fs/promises)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/argumentKinds.ts::hostPaths_list::import(node:fs)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/dispatch.ts::redirect_execute::fs.appendFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/dispatch.ts::redirect_execute::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/runner.ts::folder_make::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/runner.ts::job_start::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/core/runner.ts::log_append::fs.appendFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/brasa/src/lib/pipe.ts::segment_pipeThrough::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/calypso/src/daemon/hostControl.ts::hostPipe_run::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/calypso/src/daemon/hostControl.ts::hostShell_run::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/calypso/src/daemon/terminals.ts::ptySpawn_load::import(computed)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/calypso/src/daemon/token.ts::token_writeFile::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/config/settings.ts::settings_save::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/config/settings.ts::settings_save::fs.writeFile": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/cliSurface.ts::localEdit_run::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/cliSurface.ts::shellCommand_run::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::history_appendPrivate::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::history_open::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::history_open::fs(unresolved)": {
+    "count": 3,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::history_readPrivate::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::fs.mkdir": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
+    "count": 2,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorDefault_clear::fs.unlinkSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorDefault_write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorDefault_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorFile_remove::fs.unlinkSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.chmodSync": {
+    "count": 2,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/commands/fs/upload.ts::files_uploadWithProgress::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/commands/fs/upload.ts::localFiles_scan::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/commands/fs/upload.ts::walkDir::fs(unresolved)": {
+    "count": 2,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/index.ts::<module>::package:omelette": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/man/renderer.ts::<module>::package:asciidoctor": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/man/renderer.ts::browser_open::child_process.exec": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/man/renderer.ts::browser_open::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::<module>::package:open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::dir_walk::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::localFS_scan::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::mermaid_renderInBrowser::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::mermaid_renderServerSide::child_process.execFile": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/chili/src/path/pathCommand.ts::mermaid_renderServerSide::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::folder_remove::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_read::fs.openSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_take::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_take::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_write::fs.chmodSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_write::fs.fsyncSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_write::fs.openSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_write::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFile_write::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::ownFolder_settle::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::privateTemp_write::fs.chmodSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::privateTemp_write::fs.mkdtempSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::privateTemp_write::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/hostPlace.ts::privateTemp_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::macAcl_inheritableAllow::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::madeFile_remove::fs.unlinkSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::madeFolder_remove::fs.rmdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::placedFile_write::fs.open": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::placedFile_write::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/fond/src/placedPath.ts::placedFolder_make::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/salsa/src/plugins/plugin_docker.ts::docker_run::child_process.execFile": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/chris/secrets.ts::secrets_write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/chris/secrets.ts::secrets_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/cluster/state.ts::clustersRoot_settle::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/cluster/state.ts::create::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/cluster/state.ts::secret_write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/installer/account.ts::keep::fs.chmodSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/installer/account.ts::keep::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/installer/account.ts::keep::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kept/specStore.ts::declare::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kept/specStore.ts::file_remove::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.renameSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kube/chris.ts::hostRun_spawn::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kube/chris.ts::smoke::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/kube/chris.ts::smoke::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::gitConfig_read::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::gitProtocols_configured::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::mine_derive::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::source_add::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::source_add::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::source_remove::fs.rmSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::sources_write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/scripts/library.ts::sources_write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/session.ts::cwd_save::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/session.ts::cwd_save::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vfs/scripts.ts::folder_list::fs(unresolved)": {
+    "count": 4,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vfs/scripts.ts::item_make::fs(unresolved)": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vfs/scripts.ts::write::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vfs/scripts.ts::write::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vm/keep.ts::vmKept_restore::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vm/keep.ts::vmKept_restore::fs.writeFileSync": {
+    "count": 2,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vm/remote.ts::run::child_process.spawn": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vm/state.ts::key_ensure::child_process.spawnSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/stratus/src/vm/state.ts::key_ensure::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/trek/src/cli.ts::fileDumpSlot_make::fs.mkdirSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  },
+  "packages/trek/src/cli.ts::fileDumpSlot_make::fs.writeFileSync": {
+    "count": 1,
+    "reason": "existing before B4 (review when touched)"
+  }
+}

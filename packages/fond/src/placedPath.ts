@@ -261,13 +261,22 @@ function folder_prove(root: RootRecord, folder: string): void {
   if (!stood.isDirectory() || stood.isSymbolicLink() || real !== folder) throw new Error(`refused: ${JSON.stringify(folder)} is not a folder of its own inside the destination; nothing was written`);
 }
 
+/** The nearest standing folder on a path's way, and the operator's parts below it still to be made. */
+interface AnchoredRoot {
+  /** The folder, held. */
+  root: RootRecord;
+  /** The parts below it that do not yet stand. */
+  missing: string[];
+}
+
 /**
- * Creates the operator's own missing folders, from the nearest existing ancestor down, each proved.
+ * The nearest folder that stands on the way to a path, and the operator's own parts below it that do not yet
+ * (made later, each proved, by the writer's folder maker): nothing is created here.
  *
- * @param target - The folder the operator named, absolute.
- * @returns The held folder, or the reason.
+ * @param target - The path the operator named, absolute.
+ * @returns The held folder and the missing parts, or the reason.
  */
-function operatorFolder_settle(target: string): RootRecord | string {
+function operatorAnchor_hold(target: string): AnchoredRoot | string {
   const missing: string[] = [];
   let existing: string = target;
   for (;;) {
@@ -282,28 +291,22 @@ function operatorFolder_settle(target: string): RootRecord | string {
       existing = parent;
     }
   }
-  const anchor: RootRecord | string = folder_hold(existing);
-  if (typeof anchor === 'string') return anchor;
-  let current: string = anchor.real;
   for (const part of missing) {
-    const next: string = path.join(current, part);
-    try {
-      mkdirSync(next, { mode: 0o700 });
-      folder_prove(anchor, next);
-    } catch (error: unknown) {
-      return error instanceof Error && error.message.startsWith('refused') ? error.message : `${JSON.stringify(next)} could not be made (${code_read(error)})`;
-    }
-    current = next;
+    const judged: string | null = namePart_judge(part, capabilities.platform);
+    if (judged !== null) return `${JSON.stringify(part)} ${judged}`;
   }
-  return folder_hold(current);
+  const root: RootRecord | string = folder_hold(existing);
+  return typeof root === 'string' ? root : { root, missing };
 }
 
 /**
- * Places the folder the operator named as a download's destination: created (and its missing parents) when
- * `create` says so, then held by identity and real spelling as the root every name under it chains to.
+ * Places the folder the operator named as a download's destination. Its nearest standing folder is held by
+ * identity and real spelling as the root every name under it chains to; when `create` allows, the operator's
+ * missing folders are part of the place, made later (each proved) by `placedFolder_make` or the writer. Nothing is
+ * created here.
  *
  * @param operand - The destination as the operator typed it.
- * @param create - Whether a missing folder (and missing parents) may be made.
+ * @param create - Whether a missing folder (and missing parents) may be part of the place.
  * @returns The folder's token, or why not.
  *
  * @example
@@ -313,9 +316,15 @@ function operatorFolder_settle(target: string): RootRecord | string {
  */
 export function operatorFolder_place(operand: string, create: boolean): Placing {
   const target: string = path.resolve(operand);
-  const held: RootRecord | string = create ? operatorFolder_settle(target) : folder_hold(target);
-  if (typeof held === 'string') return { ok: false, reason: `refused: ${held}; nothing was written` };
-  return { ok: true, placed: token_mint({ root: held, parts: [] }) };
+  if (!create) {
+    const held: RootRecord | string = folder_hold(target);
+    if (typeof held === 'string') return { ok: false, reason: `refused: ${held}; nothing was written` };
+    return { ok: true, placed: token_mint({ root: held, parts: [] }) };
+  }
+  const anchored: AnchoredRoot | string = operatorAnchor_hold(target);
+  if (typeof anchored === 'string') return { ok: false, reason: `refused: ${anchored}; nothing was written` };
+  if (anchored.missing.length === 0 && !statSync(anchored.root.real).isDirectory()) return { ok: false, reason: `refused: ${JSON.stringify(target)} is not a folder; nothing was written` };
+  return { ok: true, placed: token_mint({ root: anchored.root, parts: anchored.missing }) };
 }
 
 /**
@@ -337,7 +346,8 @@ export function operatorFile_place(operand: string): Placing {
   if (judged !== null) return { ok: false, reason: `refused: the destination ${JSON.stringify(name)} ${judged}; nothing was written` };
   const folder: Placing = operatorFolder_place(path.dirname(target), true);
   if (!folder.ok) return folder;
-  return { ok: true, placed: token_mint({ root: record_read(folder.placed).root, parts: [name] }) };
+  const record: PlaceRecord = record_read(folder.placed);
+  return { ok: true, placed: token_mint({ root: record.root, parts: [...record.parts, name] }) };
 }
 
 /**
@@ -358,6 +368,7 @@ export function placed_child(parent: PlacedPath, name: string): Placing {
   const record: PlaceRecord = record_read(parent);
   const shown: string = JSON.stringify(name);
   if (name.length === 0) return { ok: false, reason: 'refused: an empty name' };
+  if (path.posix.isAbsolute(name)) return { ok: false, reason: `refused: ${shown} is an absolute path, not a name` };
   const parts: string[] = name.split(/[\\/]/);
   for (const part of parts) {
     const judged: string | null = namePart_judge(part, capabilities.platform);
@@ -380,6 +391,23 @@ export function placed_child(parent: PlacedPath, name: string): Placing {
     if (!last && (stood.isSymbolicLink() || !stood.isDirectory())) return { ok: false, reason: `refused: ${shown} passes through ${JSON.stringify(current)}, which is not a folder of its own` };
   }
   return { ok: true, placed: token_mint({ root: record.root, parts: all }) };
+}
+
+/**
+ * The folder a placed file or folder is in, as a place (null for the operator's root itself).
+ *
+ * @param placed - The place.
+ * @returns Its folder's token, or null.
+ *
+ * @example
+ * ```ts
+ * const folder: PlacedPath | null = placed_parent(file);
+ * ```
+ */
+export function placed_parent(placed: PlacedPath): PlacedPath | null {
+  const record: PlaceRecord = record_read(placed);
+  if (record.parts.length === 0) return null;
+  return token_mint({ root: record.root, parts: record.parts.slice(0, -1) });
 }
 
 /**
@@ -590,6 +618,30 @@ function madeFile_remove(temporary: string, held: Stats): void {
     if (now.dev === held.dev && now.ino === held.ino) unlinkSync(temporary);
   } catch {
     // Gone, or not ours: left as it is.
+  }
+}
+
+/** What stands at a local path, as a download's planning asks it: a file, a folder, something else, or nothing. */
+export type LocalKind = 'file' | 'folder' | 'other' | null;
+
+/**
+ * What stands at a local path (following a link, as a destination the operator named is followed), for a
+ * download's planning: nothing is opened or changed.
+ *
+ * @param local - The path.
+ * @returns Its kind, or null when nothing stands there.
+ *
+ * @example
+ * ```ts
+ * if (localPath_kind('./out') === 'file') refuse();
+ * ```
+ */
+export function localPath_kind(local: string): LocalKind {
+  try {
+    const stood: Stats = statSync(local);
+    return stood.isFile() ? 'file' : stood.isDirectory() ? 'folder' : 'other';
+  } catch {
+    return null;
   }
 }
 

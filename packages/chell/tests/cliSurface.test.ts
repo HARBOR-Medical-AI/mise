@@ -549,7 +549,7 @@ describe('local editing', () => {
         const path = await import('path');
         const { base, into, beside } = await folders_make();
         fs.symlinkSync(beside, path.join(into, 'sub'));
-        await expect(cliSurface_create().fileDeliver({ path: '/remote/x', filename: 'sub/x.txt', destination: into })).rejects.toThrow('a link that leads outside');
+        await expect(cliSurface_create().fileDeliver({ path: '/remote/x', filename: 'sub/x.txt', destination: into })).rejects.toThrow('not a folder of its own');
         expect(fs.readdirSync(beside)).toEqual([]);
         fs.rmSync(base, { recursive: true, force: true });
       });

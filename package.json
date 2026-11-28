@@ -47,7 +47,9 @@
     "lint:aegis": "node scripts/aegis-lint.mjs",
     "docs:keys": "node scripts/keys-doc.mjs",
     "lint:orrery": "node scripts/orrery-layers.mjs",
-    "lint:hostgate": "node scripts/host-gate.mjs"
+    "lint:hostgate": "node scripts/host-gate.mjs",
+    "lint:host-writes": "node scripts/host-writes.mjs",
+    "test:host-writes": "node scripts/host-writes.test.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.9",

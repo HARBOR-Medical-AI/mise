@@ -242,7 +242,6 @@ describe('chili\'s words that touch the host\'s disk', () => {
     /** Each file that imports `fs`, and the top-level word (or the reason) that accounts for it. */
     const ACCOUNTED: Readonly<Record<string, string>> = {
       'path/pathCommand.ts': 'path',
-      'commands/fs/download.ts': 'path',
       'commands/fs/upload.ts': 'chefs',
       'commands/fs/create.ts': 'inode',
       'commands/fs/touch.ts': 'chefs touch takes no file; the kernel\'s own touch calls it and gates --withContentsFromFile itself',

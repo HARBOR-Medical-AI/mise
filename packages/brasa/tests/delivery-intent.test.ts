@@ -10,13 +10,8 @@ import { cuminMock_install } from './support/cuminMock.js';
 // `download`'s module reaches the store, the transfer and the session; none
 // of it runs here. Its declaration is what is under test, so the rest is
 // stood in for, as download-builtin.test.ts does. The line parser is real.
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/download.js', () => ({
-  files_downloadWithProgress: jest.fn(),
-  files_downloadManyWithProgress: jest.fn(),
-  bytes_format: (bytes: number): string => `${bytes} B`,
-}));
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ storePath_resolve: async (input: string): Promise<string> => input }));
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: async (): Promise<boolean> => false, files_listRecursive: async () => [] }));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: async (): Promise<boolean> => false, download_one: jest.fn(), download_many: jest.fn(), deliveryRows_list: async () => ({ rows: [], refused: [] }) }));
 jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({ directory_archive: async () => null }));
 cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),

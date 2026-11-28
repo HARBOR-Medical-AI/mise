@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { namePart_judge } from '../src/hostPlace.js';
-import { operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
 
 /** The temporary folder each test works in (its own), from the test runner's TMPDIR. */
 let top: string;
@@ -63,12 +63,18 @@ describe('names that arrive', () => {
     expect(placed_child(root, 'feed/pwn').ok).toBe(false);
   });
 
-  it('a missing destination is made from its nearest existing folder; only the operator\'s own parts are made', () => {
+  it('a missing destination is anchored at its nearest existing folder: nothing is made until it is written', async () => {
     const made: PlacedPath = placed_take(operatorFolder_place(path.join(top, 'new/deeper'), true));
+    expect(existsSync(path.join(top, 'new'))).toBe(false);
+    placedFolder_make(made);
     expect(statSync(made.place).isDirectory()).toBe(true);
     const file: PlacedPath = placed_take(operatorFile_place(path.join(top, 'other/notes.txt')));
     expect(file.place).toBe(path.join(top, 'other/notes.txt'));
-    expect(statSync(path.join(top, 'other')).isDirectory()).toBe(true);
+    expect(existsSync(path.join(top, 'other'))).toBe(false);
+    const folder: PlacedPath | null = placed_parent(file);
+    if (folder !== null) placedFolder_make(folder);
+    await placedFile_write(file, text_stream('n'), { mode: 0o600 });
+    expect(readFileSync(path.join(top, 'other/notes.txt'), 'utf8')).toBe('n');
   });
 });
 

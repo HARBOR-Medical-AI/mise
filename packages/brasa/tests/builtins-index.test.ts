@@ -1,7 +1,7 @@
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { ChrisIdentity, CommandEnvelope, Result } from '@fnndsc/cumin';
-import type { DownloadSummary } from '@fnndsc/chili/commands/fs/download.js';
+import type { DownloadSummary } from '@fnndsc/salsa';
 import type { ShellArguments } from '../src/lib/parser.js';
 
 // Mock dependencies BEFORE imports
@@ -223,6 +223,7 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
 // Mock salsa
 const isDirectoryMock = jest.fn(async (): Promise<boolean> => false);
 const listRecursiveMock = jest.fn(async (): Promise<unknown[]> => []);
+const deliveryRowsMock = jest.fn(async (): Promise<{ rows: unknown[]; refused: unknown[] }> => ({ rows: [], refused: [] }));
 const archiveMock = jest.fn(async (): Promise<unknown> => null);
 jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({
   directory_archive: archiveMock,
@@ -245,6 +246,9 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   dicomFiles_sample: jest.fn(),
   files_path_isDirectory: isDirectoryMock,
   files_listRecursive: listRecursiveMock,
+  download_one: mockChefsDownload,
+  download_many: mockChefsDownloadMany,
+  deliveryRows_list: deliveryRowsMock,
   retrieveTask_make: (info: Record<string, unknown>) => ({ ...info, syntheticQueryId: null, retrieveId: null, status: 'pending', actualFiles: 0, lastProgressFiles: 0, lastProgressTime: 0, startTime: 0, lonkConfirmed: false, cubePathDir: null }),
   retrieveTasks_fire: jest.fn(),
   retrieveTasks_skipComplete: jest.fn(async () => 0),
@@ -394,11 +398,6 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/rm.js', () => ({ files_rm: mockChefsRm, RmOptions: {}, RmResult: {} }));
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/cp.js', () => ({ files_cp: jest.fn() }));
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/mv.js', () => ({ files_mv: jest.fn() }));
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/download.js', () => ({
-  files_downloadWithProgress: mockChefsDownload,
-  files_downloadManyWithProgress: mockChefsDownloadMany,
-  bytes_format: (n: number) => `${n} B`,
-}));
 
 const DOWNLOAD_SUMMARY: DownloadSummary = {
   transferredCount: 1,
@@ -903,8 +902,7 @@ describe('Builtins - Core Functions', () => {
       expect(mockChefsDownload).not.toHaveBeenCalled();
     });
 
-    it('should invoke chili download helper', async () => {
-      const downloadModule = await import('@fnndsc/chili/commands/fs/download.js');
+    it('should invoke salsa\'s download', async () => {
       await localSurface();
 
       await builtin_download(['/remote/file.txt', './local.txt']);
@@ -974,11 +972,10 @@ describe('Builtins - Core Functions', () => {
       }));
       await deliveringSurface(deliver as never, true, true);
       isDirectoryMock.mockResolvedValueOnce(true);
-      listRecursiveMock.mockResolvedValueOnce([
-        { path: '/remote/series/a.dcm', type: 'file', size: 10 },
-        { path: '/remote/series/sub', type: 'dir' },
-        { path: '/remote/series/sub/b.dcm', type: 'file', size: 10 },
-      ]);
+      deliveryRowsMock.mockResolvedValueOnce({ rows: [
+        { path: '/remote/series/a.dcm', relative: 'a.dcm', type: 'file', size: 10 },
+        { path: '/remote/series/sub/b.dcm', relative: 'sub/b.dcm', type: 'file', size: 10 },
+      ], refused: [] });
 
       const envelope = await builtin_download(['/remote/series', '/scans']);
 

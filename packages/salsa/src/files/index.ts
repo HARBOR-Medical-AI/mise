@@ -22,62 +22,13 @@ import {
   runtimeOutput_err,
 } from "@fnndsc/cumin";
 import { ChrisPathNode } from "@fnndsc/cumin";
+import { files_listRecursive, type FsItem } from './listing.js';
 import { fileContent_getPipeline, fileContent_getPipelineBinary } from './pipeline_content';
 import { fileContent_getRegular, fileContent_getRegularBinary, fileContent_getRegularStream } from './regular_content';
 import { fileContent_getPACS, fileContent_getPACSBinary } from './pacs_content';
 import { vfsDispatcher } from '../vfs/dispatcher.js';
 
-/**
- * Represents a file or directory item in a recursive listing.
- */
-export interface FsItem {
-  path: string;
-  type: 'file' | 'dir';
-  size?: number;
-}
-
-/**
- * Recursively lists all files and directories under a given ChRIS path.
- *
- * @param rootPath - The starting directory path.
- * @returns A Promise resolving to an array of FsItem objects.
- */
-export async function files_listRecursive(rootPath: string): Promise<FsItem[]> {
-  let items: FsItem[] = [];
-
-  // 1. List files in current directory
-  const filesGroup: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = await files_getGroup('files', rootPath);
-  if (filesGroup) {
-    const fileResults: FilteredResourceData | null = await filesGroup.asset.resources_getAll();
-    if (fileResults && fileResults.tableData) {
-      fileResults.tableData.forEach((f: Record<string, unknown>) => {
-        items.push({
-          path: (f['fname'] as string) || '', // fname is the full path
-          type: 'file',
-          size: (f['fsize'] as number) || 0
-        });
-      });
-    }
-  }
-
-  // 2. List subdirectories
-  const dirsGroup: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = await files_getGroup('dirs', rootPath);
-  if (dirsGroup) {
-    const dirResults: FilteredResourceData | null = await dirsGroup.asset.resources_getAll();
-    if (dirResults && dirResults.tableData) {
-      for (const d of dirResults.tableData) {
-        const dirPath: string = d.path as string;
-        items.push({ path: dirPath, type: 'dir' });
-        
-        // Recurse
-        const subItems: FsItem[] = await files_listRecursive(dirPath);
-        items = items.concat(subItems);
-      }
-    }
-  }
-
-  return items;
-}
+export { files_listRecursive, files_listRecursiveChecked, listedRow_name, storePath_bare, type CheckedListing, type FsItem, type ListedRow, type RefusedRow } from './listing.js';
 
 /**
  * Recursively copies a directory from source to destination within ChRIS.

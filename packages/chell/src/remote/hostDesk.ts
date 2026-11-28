@@ -277,8 +277,12 @@ export class HostDesk {
         : await this.consent_require(lineId, refused.reason, refused.askable, 'deliver', `write the file ${text_quote(request.filename)} from the session's ${text_quote(request.path)} (its source ${text_quote(request.source ?? 'not named')}${scope === null ? ', which it is not inside' : ''}) to ${text_quote(place)} on this machine`, scope ?? undefined, scope === null);
       if (line === undefined) throw new Error(refused?.reason ?? 'refused: no line');
       this.line_require(line);
+      // The place approved is the place written: resolved again after the answer, and refused if it now means
+      // something else (a folder made, removed or swapped meanwhile).
+      const now: DeliveryPlacement = deliveryPlacement_resolve(request.destination, request.filename);
+      if (now.place !== place || now.folder !== placement.folder) throw new Error(`refused: where ${text_quote(request.filename)} would be written changed while it was being approved; nothing was written`);
       this.place_reserve(line, place, request.filename);
-      const placed: PlacedDelivery = { ...request, place };
+      const placed: PlacedDelivery = { ...request, place, placed: now.placed };
       const result: FileDeliverResult = await this.options.file_deliver(placed);
       this.options.message_send({ type: 'deliverResult', deliverId, location: result.location, bytes: result.bytes });
     } catch (error: unknown) {
