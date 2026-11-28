@@ -554,6 +554,26 @@ export function lineWords_read(args: readonly string[]): ShellWord[] {
 }
 
 /**
+ * Parses a line by a declaration and puts that declaration's grammar types on the arguments: the same one place the
+ * parse meets them that `declaredCommand_run` is, for a reader that wants the typed line without running it.
+ *
+ * @param declaration - The command's declaration.
+ * @param words - The words after the command name.
+ * @returns The typed arguments, or null when the line does not parse.
+ *
+ * @example
+ * ```ts
+ * const args = await declaredLine_parse(grepCommand, shellWords_tokenize('-i t1'));
+ * ```
+ */
+export async function declaredLine_parse<G extends CommandGrammar>(declaration: CommandDeclaration<G>, words: readonly ShellWord[]): Promise<CommandArguments<G> | null> {
+  const parsed: LineParse = await commandLine_parse(declaration, words);
+  if (!parsed.ok) return null;
+  // The parse built the object from this same grammar.
+  return parsed.args as CommandArguments<G>;
+}
+
+/**
  * Parses a line against its declaration and runs the handler on it; a bad
  * line is refused on the error channel, the handler never called.
  *

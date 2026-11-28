@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const mockVfsRead = jest.fn(async (_p: string): Promise<{ ok: boolean; value?: string; errno?: string }> => ({ ok: true, value: 'the note' }));
@@ -60,6 +60,11 @@ beforeEach(() => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
+// A refused edit sets the process's exit status, as the shell would; the test run's own status is not the edit's.
+afterEach(() => {
+  process.exitCode = undefined;
+});
+
 describe('builtin_edit', () => {
   it('reports usage with no file', async () => {
     const env = await builtin_edit([]);
@@ -108,7 +113,7 @@ describe('builtin_edit', () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'original', changed: false, opened: true });
     const env = await builtin_edit(['notes.txt']);
-    expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'original', extension: '.txt', path: '/home/chris/notes.txt' });
+    expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'original', extension: '.txt', path: '/home/chris/notes.txt', named: 'notes.txt' });
     expect(env.rendered).toContain('(opened in the editor)');
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -205,7 +210,7 @@ describe('builtin_edit on a projected file', () => {
     mockLocalEdit.mockResolvedValueOnce({ content: 'edited', changed: true });
     const env = await builtin_edit(['/proc/jobs/feed_12/note']);
     expect(mockVfsRead).toHaveBeenCalledWith('/proc/jobs/feed_12/note');
-    expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'the note', extension: '.txt', path: '/proc/jobs/feed_12/note' });
+    expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'the note', extension: '.txt', path: '/proc/jobs/feed_12/note', named: '/proc/jobs/feed_12/note' });
     expect(mockVfsWrite).toHaveBeenCalledWith('/proc/jobs/feed_12/note', 'edited');
     expect(env.status).toBe('ok');
     expect(mockCat).not.toHaveBeenCalled();

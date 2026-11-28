@@ -6,7 +6,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "/tmp"
+          "destination": "/tmp",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
         }
       ]
     },
@@ -15,7 +20,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./my scans"
+          "destination": "./my scans",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
         }
       ]
     },
@@ -24,7 +34,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./scans"
+          "destination": "./scans",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
         }
       ]
     },
@@ -33,7 +48,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./scans"
+          "destination": "./scans",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
         }
       ]
     },
@@ -42,7 +62,15 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./out dir"
+          "destination": "./out dir",
+          "sources": [
+            {
+              "operand": "/a/b"
+            },
+            {
+              "operand": "/c/d"
+            }
+          ]
         }
       ]
     },
@@ -51,33 +79,30 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./scans"
+          "destination": "./scans",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
         }
       ]
     },
     {
       "line": "download /a ./one && download /b ./two || download /c ./three",
-      "intents": [
-        {
-          "verb": "download",
-          "destination": "./one"
-        },
-        {
-          "verb": "download",
-          "destination": "./two"
-        },
-        {
-          "verb": "download",
-          "destination": "./three"
-        }
-      ]
+      "intents": []
     },
     {
       "line": "download /a ./out | wc -l",
       "intents": [
         {
           "verb": "download",
-          "destination": "./out"
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -86,7 +111,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "-odd"
+          "destination": "-odd",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -143,7 +173,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "$OUT"
+          "destination": "$OUT",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -152,7 +187,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./out"
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -161,7 +201,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./out"
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -170,7 +215,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./later"
+          "destination": "./later",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -179,11 +229,21 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./first"
+          "destination": "./first",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         },
         {
           "verb": "download",
-          "destination": "./second"
+          "destination": "./second",
+          "sources": [
+            {
+              "operand": "/b"
+            }
+          ]
         }
       ]
     },
@@ -192,7 +252,18 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "log"
+          "destination": "log",
+          "sources": [
+            {
+              "operand": "/a"
+            },
+            {
+              "operand": "./out"
+            },
+            {
+              "operand": ">"
+            }
+          ]
         }
       ]
     },
@@ -201,7 +272,12 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./out"
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
         }
       ]
     },
@@ -246,7 +322,88 @@
       "intents": [
         {
           "verb": "download",
-          "destination": "./first"
+          "destination": "./first",
+          "sources": [
+            {
+              "operand": "/a"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "line": "download /home/me/*.dcm ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": "./out",
+          "sources": [
+            {
+              "pattern": "/home/me/*.dcm"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "line": "download . ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": null,
+          "unbound": "its source \".\" names a place only the session knows: type the folder's path"
+        }
+      ]
+    },
+    {
+      "line": "download $F ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": null,
+          "unbound": "its source \"$F\" is written with a reference, whose value is not known here: type the path itself"
+        }
+      ]
+    },
+    {
+      "line": "download /home/me/scans ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/home/me/scans"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "line": "download /home/me/scan.dcm ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "/home/me/scan.dcm"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "line": "download scan.dcm ./out",
+      "intents": [
+        {
+          "verb": "download",
+          "destination": "./out",
+          "sources": [
+            {
+              "operand": "scan.dcm"
+            }
+          ]
         }
       ]
     }

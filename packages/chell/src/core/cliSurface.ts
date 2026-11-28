@@ -17,13 +17,21 @@ import * as readline from 'readline';
 import chalk from 'chalk';
 import { Writable } from 'stream';
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
-import { readFileSync, existsSync, statSync } from 'fs';
+import { readFileSync } from 'fs';
 import * as fs from 'fs/promises';
+import { ReadStream } from 'node:tty';
 import * as path from 'path';
 import type { Surface, SurfaceCapabilities, PromptRequest, LocalEditRequest, LocalEditResult } from '@fnndsc/brasa';
-import { segment_pipeThrough, file_read, wireName_place, type HostPlace, privateTemp_write, suffix_safe, type PrivateTemp } from '@fnndsc/brasa';
+import { segment_pipeThrough, file_read, privateTemp_write, suffix_safe, type PrivateTemp } from '@fnndsc/brasa';
 import { promptKind_derive, type FileDeliverRequest, type FileDeliverResult, type PromptKind } from '@fnndsc/menu';
-import { interrupt_pending, question_openSet, terminalState_mark, typeahead_take } from './lineDiscipline.js';
+import { deliveryPlace_resolve, type PlacedDelivery } from './deliveryPlace.js';
+import { interrupt_pending, question_openSet, terminalState_mark, typeahead_clear, typeahead_take } from './lineDiscipline.js';
+
+/**
+ * The purpose a question carries when it asks the person whether a session may run something on this machine: it
+ * is answered only by a line typed after it is shown, never by typed-ahead input.
+ */
+export const CONSENT_PURPOSE: string = 'chell.consent';
 
 /**
  * What a typed line means, given what an empty one stands for.
@@ -90,44 +98,233 @@ function persistentPrompt_ask(rl: readline.Interface, request: PromptRequest): P
     const shown: { message: string; fallback: string } = promptLine_render(request);
     // A line typed while the command ran is this question's answer, as a
     // terminal hands typed-ahead input to whatever reads next. A secret is
-    // never answered that way: it is typed when it is asked for.
+    // never answered that way: it is typed when it is asked for. Nor is the
+    // person's word for what a session may run here: only a line typed after
+    // the question is shown answers it, and what was typed ahead is dropped.
+    if (request.purpose === CONSENT_PURPOSE) return consentQuestion_ask(rl, request, shown);
     const ahead: string | undefined = typeahead_take();
     if (ahead !== undefined) {
       process.stdout.write(`${shown.message}${ahead}\n`);
       return Promise.resolve(promptAnswer_take(ahead, shown.fallback));
     }
-    question_openSet(true);
-    terminalState_mark('asking');
-    return new Promise((resolve: (answer: string) => void, reject: (error: Error) => void) => {
-      // Ctrl-C at a question abandons it, as Esc does in the transcript: the
-      // command that asked is told, and ends, rather than waiting on a line
-      // nobody will type.
-      const abandon: AbortController = new AbortController();
-      const onInterrupt = (): void => {
-        question_openSet(false);
-        terminalState_mark('busy');
-        process.stdout.write('\n');
-        abandon.abort();
-        reject(new Error('the operator abandoned the question'));
-      };
-      rl.once('SIGINT', onInterrupt);
-      rl.question(shown.message, { signal: abandon.signal }, (answer: string) => {
-        rl.off('SIGINT', onInterrupt);
-        question_openSet(false);
-        terminalState_mark('busy');
-        resolve(promptAnswer_take(answer, shown.fallback));
-      });
-    });
+    return visibleQuestion_put(rl, request, shown);
   }
+  return secretQuestion_put(rl, request);
+}
 
+/** A question as it is shown, and the answer an empty line gives. */
+interface ShownQuestion {
+  /** What is shown. */
+  message: string;
+  /** The answer an empty line gives. */
+  fallback: string;
+}
+
+/**
+ * Puts the person's question about what a session may run here: only once the terminal is quiet (what arrives
+ * before then, a stalled moment's keys included, was typed ahead), then with every line typed ahead and the line
+ * half typed at the prompt dropped, so only what is typed after the question is shown answers it.
+ *
+ * @param rl - The REPL's readline interface.
+ * @param request - The question.
+ * @param shown - Its text.
+ * @returns The answer.
+ * @throws {Error} When withdrawn, or when the terminal is still being typed into at the deadline.
+ */
+async function consentQuestion_ask(rl: readline.Interface, request: PromptRequest, shown: ShownQuestion): Promise<string> {
+  const input: unknown = Reflect.get(rl, 'input');
+  if (input instanceof ReadStream || (typeof input === 'object' && input !== null && 'on' in input)) await inputQuiet_wait(input as NodeJS.ReadableStream, request.signal);
+  typeahead_clear();
+  // (A terminal readline edits its line; one on a pipe holds none to clear, and consent is never asked there.)
+  if (rl.terminal) {
+    rl.write(null, { ctrl: true, name: 'e' });
+    rl.write(null, { ctrl: true, name: 'u' });
+  }
+  return visibleQuestion_put(rl, request, shown);
+}
+
+/**
+ * Puts a visible question on the REPL's interface.
+ *
+ * @param rl - The REPL's readline interface.
+ * @param request - The question.
+ * @param shown - Its text.
+ * @returns The answer.
+ */
+function visibleQuestion_put(rl: readline.Interface, request: PromptRequest, shown: ShownQuestion): Promise<string> {
+  question_openSet(true);
+  terminalState_mark('asking');
+  return new Promise((resolve: (answer: string) => void, reject: (error: Error) => void) => {
+    // Ctrl-C at a question abandons it, as Esc does in the transcript: the
+    // command that asked is told, and ends, rather than waiting on a line
+    // nobody will type.
+    const abandon: AbortController = new AbortController();
+    const onInterrupt = (): void => {
+      request.signal?.removeEventListener('abort', question_withdraw);
+      question_openSet(false);
+      terminalState_mark('busy');
+      process.stdout.write('\n');
+      abandon.abort();
+      reject(new Error('the operator abandoned the question'));
+    };
+    rl.once('SIGINT', onInterrupt);
+    // Withdrawn by whoever asked (its line ended): the question goes, and so does its answer.
+    const question_withdraw = (): void => {
+      rl.off('SIGINT', onInterrupt);
+      question_openSet(false);
+      terminalState_mark('busy');
+      process.stdout.write('\n');
+      abandon.abort();
+      reject(new Error('the question was withdrawn'));
+    };
+    if (request.signal?.aborted === true) {
+      question_withdraw();
+      return;
+    }
+    request.signal?.addEventListener('abort', question_withdraw, { once: true });
+    const answer_take = (answer: string): void => {
+      request.signal?.removeEventListener('abort', question_withdraw);
+      rl.off('SIGINT', onInterrupt);
+      question_openSet(false);
+      terminalState_mark('busy');
+      resolve(promptAnswer_take(answer, shown.fallback));
+    };
+    // The person's word for what a session may run here is taken only once the question is on the screen.
+    // A question that could not be shown is refused, and the terminal given back.
+    const question_fail = (error: Error): void => {
+      request.signal?.removeEventListener('abort', question_withdraw);
+      rl.off('SIGINT', onInterrupt);
+      question_openSet(false);
+      terminalState_mark('busy');
+      abandon.abort();
+      reject(error);
+    };
+    if (request.purpose === CONSENT_PURPOSE) questionArmed_put(rl, shown.message, abandon.signal, answer_take, question_fail);
+    else rl.question(shown.message, { signal: abandon.signal }, answer_take);
+  });
+}
+
+/**
+ * Puts a question whose answer counts only once it has been written and the input that arrived meanwhile has been
+ * read: readline takes its answer from the moment it is asked, before it writes the question, so keys that queued
+ * while the question was being written (a write the terminal held) would otherwise answer it. The answer is armed
+ * when the question's write has completed (a write queued behind it calls back then) and the loop has read what
+ * arrived meanwhile. A line submitted before then is no answer (the question is put again); a line half typed before
+ * then is cleared. A question withdrawn or closed before then arms nothing and touches nothing.
+ *
+ * @param rl - The interface.
+ * @param message - The question.
+ * @param signal - readline's withdrawal of the question, if any.
+ * @param taker - Takes the answer.
+ * @param failer - Takes the failure when the question could not be written (it is then refused, never left open).
+ */
+function questionArmed_put(rl: readline.Interface, message: string, signal: AbortSignal | undefined, taker: (answer: string) => void, failer: (error: Error) => void): void {
+  const input: unknown = Reflect.get(rl, 'input');
+  const stream: NodeJS.ReadableStream | null = typeof input === 'object' && input !== null && 'on' in input ? input as NodeJS.ReadableStream : null;
+  const state: ArmState = { armed: false, early: false, over: false };
+  const chunk_hear = (): void => { state.early = true; };
+  const arm_cancel = (): void => {
+    state.over = true;
+    stream?.off('data', chunk_hear);
+  };
+  stream?.on('data', chunk_hear);
+  rl.once('close', arm_cancel);
+  signal?.addEventListener('abort', arm_cancel, { once: true });
+  const question_ask = (): void => {
+    rl.question(message, signal !== undefined ? { signal } : {}, (answer: string): void => {
+      if (state.armed) taker(answer);
+      else if (!state.over) question_ask();
+    });
+  };
+  question_ask();
+  writeDone_await(rl, (error: Error | null): void => {
+    if (error !== null) {
+      if (state.over) return;
+      arm_cancel();
+      failer(new Error(`the question could not be shown: ${error.message}`));
+      return;
+    }
+    // Input that queued during the write is read in the loop's poll, before this.
+    setImmediate((): void => {
+      if (state.over) return;
+      state.armed = true;
+      stream?.off('data', chunk_hear);
+      rl.off('close', arm_cancel);
+      signal?.removeEventListener('abort', arm_cancel);
+      if (state.early && rl.terminal) {
+        rl.write(null, { ctrl: true, name: 'e' });
+        rl.write(null, { ctrl: true, name: 'u' });
+      }
+    });
+  });
+}
+
+/** Where an armed question stands. */
+interface ArmState {
+  /** Its answer counts. */
+  armed: boolean;
+  /** Input arrived before it was armed. */
+  early: boolean;
+  /** Withdrawn or closed before it was armed: it arms nothing. */
+  over: boolean;
+}
+
+/**
+ * Calls back once everything an interface has written so far has been written out (an empty write queued behind it
+ * completes after it), or with the error when the output failed. An interface with no writable output calls back at
+ * once.
+ *
+ * @param rl - The interface.
+ * @param written - Called when it has, with the output's error or null.
+ */
+function writeDone_await(rl: readline.Interface, written: (error: Error | null) => void): void {
+  const output: unknown = Reflect.get(rl, 'output');
+  if (typeof output !== 'object' || output === null || typeof Reflect.get(output, 'write') !== 'function') {
+    written(null);
+    return;
+  }
+  (output as NodeJS.WritableStream).write('', (error?: Error | null): void => { written(error ?? null); });
+}
+
+/**
+ * Puts a hidden question (a secret) on the REPL's interface: never answered from what was typed ahead, echo off,
+ * and nothing of it left in readline's editing state.
+ *
+ * @param rl - The REPL's readline interface.
+ * @param request - The question.
+ * @returns The answer.
+ */
+function secretQuestion_put(rl: readline.Interface, request: PromptRequest): Promise<string> {
   // `_writeToOutput` is readline's internal echo hook, absent from its
   // typings; replacing it is the supported folk technique for hidden input.
   const originalWrite: unknown = Reflect.get(rl, '_writeToOutput');
   Reflect.set(rl, '_writeToOutput', (_str: string): void => { /* suppress echo */ });
+  // What the person cut before the secret is theirs again after it; nothing cut from the secret survives it.
+  const editing_restore: () => void = editState_keep(rl);
 
   terminalState_mark('asking');
-  return new Promise((resolve: (answer: string) => void) => {
-    rl.question('', (answer: string) => {
+  return new Promise((resolve: (answer: string) => void, reject: (error: Error) => void) => {
+    // Withdrawn by whoever asked (the connection closed): the entry goes, unread, and echo comes back.
+    const abandon: AbortController = new AbortController();
+    const secret_withdraw = (): void => {
+      // Discarded whole while output is still muted, with no editing key: nothing is redrawn, killed or undoable.
+      entry_discard(rl);
+      abandon.abort();
+      entry_discard(rl);
+      editing_restore();
+      Reflect.set(rl, '_writeToOutput', originalWrite);
+      terminalState_mark('busy');
+      process.stdout.write('\n');
+      reject(new Error('the question was withdrawn'));
+    };
+    if (request.signal?.aborted === true) {
+      secret_withdraw();
+      return;
+    }
+    request.signal?.addEventListener('abort', secret_withdraw, { once: true });
+    rl.question('', { signal: abandon.signal }, (answer: string) => {
+      request.signal?.removeEventListener('abort', secret_withdraw);
+      editing_restore();
       Reflect.set(rl, '_writeToOutput', originalWrite);
       // readline keeps every line it reads for recall, a hidden one included:
       // a secret is taken out again, so the up arrow never brings it back.
@@ -166,9 +363,10 @@ function input_ended(input: NodeJS.ReadableStream): boolean {
  * @param rl - The interface, made for this one question.
  * @param message - The line to print.
  * @param done - What to do with the line typed, before it is resolved.
+ * @param armed - Whether the answer counts only once the question is on the screen (consent).
  * @returns The line typed.
  */
-function oneShotLine_read(rl: readline.Interface, message: string, done: () => void): Promise<string> {
+function oneShotLine_read(rl: readline.Interface, message: string, done: () => void, armed: boolean = false): Promise<string> {
   return new Promise((resolve: (answer: string) => void, reject: (error: Error) => void) => {
     let answered: boolean = false;
     rl.once('close', (): void => {
@@ -177,13 +375,174 @@ function oneShotLine_read(rl: readline.Interface, message: string, done: () => v
       process.stdout.write('\n');
       reject(new Error(INPUT_ENDED_REASON));
     });
-    rl.question(message, (answer: string): void => {
+    const answer_take = (answer: string): void => {
       answered = true;
       done();
       rl.close();
       resolve(answer);
-    });
+    };
+    if (armed) {
+      questionArmed_put(rl, message, undefined, answer_take, (error: Error): void => {
+        answered = true;
+        rl.close();
+        reject(error);
+      });
+    }
+    else rl.question(message, answer_take);
   });
+}
+
+/**
+ * Drops what an input already holds, unread, so only what is typed after a question answers it.
+ *
+ * @param input - The input.
+ */
+function input_drain(input: NodeJS.ReadableStream): void {
+  // (Node's types say read never gives null; a drained stream does.)
+  for (let chunk: unknown = input.read(); chunk !== null; chunk = input.read()) { /* dropped */ }
+}
+
+/** How long a terminal must be quiet before a consent question is put: what it held arrives before then. */
+const SETTLE_QUIET_MS: number = 40;
+/** The longest a consent question waits for a terminal to go quiet. */
+const SETTLE_MAX_MS: number = 1000;
+/** How often the quiet is looked at. */
+const SETTLE_TICK_MS: number = 10;
+/** A look later than this means the loop was busy, and nothing could be heard meanwhile. */
+const SETTLE_GAP_MS: number = 25;
+
+/**
+ * Drops what a terminal still holds for its reader: switched to raw mode, its line buffer (a whole line or half of
+ * one, typed before the question) is handed over at once, and everything arriving until it is quiet is dropped.
+ * Not a terminal: nothing to do.
+ *
+ * @param input - The input.
+ * @param signal - Withdraws the question: the drop stops, and the question fails.
+ * @returns When the terminal is quiet.
+ * @throws {Error} When withdrawn, or when the terminal is still being typed into at the deadline.
+ */
+async function terminalInput_settle(input: NodeJS.ReadableStream, signal?: AbortSignal): Promise<void> {
+  if (!(input instanceof ReadStream)) return;
+  const wasRaw: boolean = input.isRaw;
+  // Every chunk is dropped; its arrival only puts the question off.
+  const chunk_drop = (): void => undefined;
+  try {
+    input.setRawMode(true);
+    input.on('data', chunk_drop);
+    input.resume();
+    await inputQuiet_wait(input, signal);
+  } finally {
+    input.off('data', chunk_drop);
+    input.pause();
+    input.setRawMode(wasRaw);
+  }
+}
+
+/**
+ * Waits until nothing has arrived on an input for a moment: what arrives meanwhile is whoever reads the input's
+ * (dropped, or readline's typed-ahead lines, which the caller drops after).
+ *
+ * @param input - The input.
+ * @param signal - Withdraws the question.
+ * @returns When it is quiet.
+ * @throws {Error} When withdrawn, or when it is still being typed into at the deadline.
+ */
+async function inputQuiet_wait(input: NodeJS.ReadableStream, signal?: AbortSignal): Promise<void> {
+  const started: number = Date.now();
+  let last: number = started;
+  let tick: number = started;
+  const chunk_hear = (): void => { last = Date.now(); };
+  input.on('data', chunk_hear);
+  try {
+    while (Date.now() - last < SETTLE_QUIET_MS && Date.now() - started < SETTLE_MAX_MS && signal?.aborted !== true) {
+      await new Promise<void>((done: () => void): void => { setTimeout(done, SETTLE_TICK_MS); });
+      // Time the loop was busy elsewhere is not quiet observed: what arrived meanwhile is read only now, so the
+      // quiet interval starts again from here.
+      const now: number = Date.now();
+      if (now - tick > SETTLE_GAP_MS) last = now;
+      tick = now;
+    }
+  } finally {
+    input.off('data', chunk_hear);
+  }
+  withdrawal_check(signal);
+  if (Date.now() - last < SETTLE_QUIET_MS) throw new Error('refused: the terminal was still being typed into when the question was to be put; nothing was asked');
+}
+
+/**
+ * Refuses a question already withdrawn.
+ *
+ * @param signal - The withdrawal, if any.
+ * @throws {Error} When it has been withdrawn.
+ */
+function withdrawal_check(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw new Error('the question was withdrawn');
+}
+
+/**
+ * Reads one answer on an interface that a withdrawal closes: refused at once if already withdrawn, and the
+ * withdrawal listener removed once it settles.
+ *
+ * @param rl - The interface.
+ * @param signal - The withdrawal, if any.
+ * @param reader - Reads the answer.
+ * @returns The answer.
+ * @throws {Error} When withdrawn, or when reading fails.
+ */
+async function withdrawable_read(rl: readline.Interface, signal: AbortSignal | undefined, reader: () => Promise<string>): Promise<string> {
+  const question_withdraw = (): void => { rl.close(); };
+  if (signal?.aborted === true) {
+    rl.close();
+    throw new Error('the question was withdrawn');
+  }
+  signal?.addEventListener('abort', question_withdraw, { once: true });
+  try {
+    return await reader();
+  } catch (error: unknown) {
+    // (Read afresh: it is withdrawn while the answer is awaited.)
+    withdrawal_check(signal);
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', question_withdraw);
+  }
+}
+
+/**
+ * Keeps readline's kill ring (what was cut, for yanking back) as it is now, and returns the call that puts it back
+ * and empties the undo and redo history: a hidden entry leaves no editing state behind.
+ *
+ * @param rl - The interface.
+ * @returns The restore.
+ */
+function editState_keep(rl: readline.Interface): () => void {
+  const kept: Map<symbol, unknown> = new Map();
+  for (const key of Object.getOwnPropertySymbols(rl)) {
+    if (!KILL_STATE.has(key.description ?? '')) continue;
+    const value: unknown = Reflect.get(rl, key);
+    kept.set(key, Array.isArray(value) ? [...(value as unknown[])] : value);
+  }
+  return (): void => {
+    for (const [key, value] of kept) Reflect.set(rl, key, Array.isArray(value) ? [...(value as unknown[])] : value);
+    entry_discard(rl);
+  };
+}
+
+/** readline's own names for its kill ring and yank state. */
+const KILL_STATE: ReadonlySet<string> = new Set(['_killRing', '_killRingCursor', '_yanking']);
+
+/**
+ * Empties readline's entry and its undo and redo history, so a withdrawn secret can be neither shown nor recovered.
+ *
+ * @param rl - The interface.
+ */
+function entry_discard(rl: readline.Interface): void {
+  Reflect.set(rl, 'line', '');
+  Reflect.set(rl, 'cursor', 0);
+  for (const key of Object.getOwnPropertySymbols(rl)) {
+    if (key.description !== '_undoStack' && key.description !== '_redoStack') continue;
+    const stack: unknown = Reflect.get(rl, key);
+    if (Array.isArray(stack)) stack.length = 0;
+  }
 }
 
 /**
@@ -204,8 +563,16 @@ export async function oneShotPrompt_ask(request: PromptRequest, input: NodeJS.Re
   }
   if (!request.hidden) {
     const shown: { message: string; fallback: string } = promptLine_render(request);
+    // What was typed before a question about what a session may run is not its answer: dropped unread, what Node
+    // holds and, on a terminal, what the terminal still holds (a whole line or half of one).
+    if (request.purpose === CONSENT_PURPOSE) {
+      withdrawal_check(request.signal);
+      input_drain(input);
+      await terminalInput_settle(input, request.signal);
+    }
     const rl: readline.Interface = readline.createInterface({ input, output: process.stdout });
-    const answer: string = await oneShotLine_read(rl, shown.message, (): void => undefined);
+    const armed: boolean = request.purpose === CONSENT_PURPOSE;
+    const answer: string = await withdrawable_read(rl, request.signal, (): Promise<string> => oneShotLine_read(rl, shown.message, (): void => undefined, armed));
     return promptAnswer_take(answer, shown.fallback);
   }
 
@@ -216,7 +583,7 @@ export async function oneShotPrompt_ask(request: PromptRequest, input: NodeJS.Re
   });
   const rl: readline.Interface = readline.createInterface({ input, output: muted, terminal: true });
   process.stdout.write(request.message);
-  const secret: string = await oneShotLine_read(rl, '', (): void => { process.stdout.write('\n'); });
+  const secret: string = await withdrawable_read(rl, request.signal, (): Promise<string> => oneShotLine_read(rl, '', (): void => { process.stdout.write('\n'); }));
   return secret.trim();
 }
 
@@ -298,34 +665,6 @@ function shellCommand_run(command: string): Promise<number> {
  */
 export type BytesFetch = (path: string) => Promise<Buffer>;
 
-/**
- * Resolves where a delivered file should be written.
- *
- * A destination naming an existing directory receives the file under its
- * suggested name; anything else is taken as the filename itself. With no
- * destination the file lands in the working directory.
- *
- * The destination is the operator's own word and is taken as written. The
- * suggested name is not: it comes from the engine, which may be across a
- * wire, out of a listing a store made. It is placed inside the folder it
- * belongs in or refused (`wireName_place`): never absolute, never climbing
- * out with `..`, never through a link that leads elsewhere.
- *
- * @param destination - Where the operator asked for it, if they said.
- * @param filename - The suggested name.
- * @returns An absolute path to write.
- * @throws {Error} When the suggested name has no place inside the folder.
- */
-function destination_resolve(destination: string | undefined, filename: string): string {
-  const given: boolean = destination !== undefined && destination.length > 0;
-  const resolved: string = given ? path.resolve(destination as string) : process.cwd();
-  if (given && !(existsSync(resolved) && statSync(resolved).isDirectory())) {
-    return resolved;
-  }
-  const placed: HostPlace = wireName_place(resolved, filename);
-  if (!placed.ok) throw new Error(`refused: the name ${placed.reason}; nothing was written`);
-  return placed.place;
-}
 
 /**
  * Writes a delivered file to this machine's disk.
@@ -343,7 +682,8 @@ async function fileDeliver_run(
   request: FileDeliverRequest,
   bytes_fetch: BytesFetch,
 ): Promise<FileDeliverResult> {
-  const target: string = destination_resolve(request.destination, request.filename);
+  // The place a remote engine reserved for this file is the one written; otherwise resolved here, the same way.
+  const target: string = (request as PlacedDelivery).place ?? deliveryPlace_resolve(request.destination, request.filename);
   const bytes: Buffer = await bytes_fetch(request.path);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, bytes);

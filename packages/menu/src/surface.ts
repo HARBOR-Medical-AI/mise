@@ -102,6 +102,8 @@ export interface PromptRequest {
   purpose?: string;
   /** What it is about, by name (`vm`, `account`). */
   subject?: Record<string, string>;
+  /** Abandons the question (its answer is no longer wanted): the surface stops asking and the promise rejects. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -116,6 +118,8 @@ export interface LocalEditRequest {
   extension?: string;
   /** The file being edited; an editor that stays open saves back to it. */
   path?: string;
+  /** The file as the line typed it, quoting removed. */
+  named?: string;
 }
 
 /**

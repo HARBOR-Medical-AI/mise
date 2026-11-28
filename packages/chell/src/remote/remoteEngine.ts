@@ -16,11 +16,16 @@ import { serverMessage_parse, CONTRACT_VERSION, RequestBroker, type ServerMessag
 import type { CommandEnvelope } from '@fnndsc/cumin';
 import type { BrasaEngine, CompletionResult } from '@fnndsc/brasa';
 import { SERVER_MESSAGE_TYPES, type ClosingCause, type FileDeliverRequest, type FileDeliverResult } from '@fnndsc/menu';
-import { deliveryIntent_matches, deliveryIntents_read, envelope_deliver, sink_get, sink_set, surface_set, type DeliveryIntent, type OutputSink, type Surface } from '@fnndsc/brasa';
+import { builtinCommand_has, coreCommand_has, deliveryIntents_read, lineHostOperations_read, sourceIntents_settle, envelope_deliver, sink_get, sink_set, surface_set, type EngineRuns, type WordRoute, type LineHostOperations, type OutputSink, type Surface } from '@fnndsc/brasa';
+import type { LocalEditResult } from '@fnndsc/menu/surface';
+import { HeldOutput, closedMessage_settles, closedRequest_refusal } from './heldOutput.js';
+import { HostConsent, consentText_quote, type ConsentAsk } from './hostConsent.js';
+import { HostDesk, type HostDeskOptions } from './hostDesk.js';
 import { promptFromContext_render } from '../core/prompt/session.js';
 import { output_above } from '../core/lineDiscipline.js';
 import { terminalId_parse } from '../core/terminalId.js';
 import { HostPtyRelay, hostPtyTerminal_describe, type HostPtyDeclared, type HostPtyOutgoing, type HostPtyTerminal } from './hostPty.js';
+import { TerminalOwner } from './terminalOwner.js';
 
 /** Options for connecting a remote engine. */
 export interface RemoteEngineOptions {
@@ -35,7 +40,7 @@ export interface RemoteEngineOptions {
   /** The daemon says whether its own code on disk still matches what it runs. */
   onStale?: (stale: boolean) => void;
   /** Answers a prompt the daemon raised during a command (password, confirmation). */
-  onPrompt?: (message: string, hidden: boolean) => Promise<string>;
+  onPrompt?: (message: string, hidden: boolean, signal?: AbortSignal) => Promise<string>;
   /** Runs a pipeline segment on this machine and returns its output. */
   onPipe?: (command: string, input: Buffer) => Promise<Buffer>;
   /** Runs a host-shell command on this machine and returns its exit code. */
@@ -43,6 +48,13 @@ export interface RemoteEngineOptions {
   /** Opens content in this machine's editor and returns the edited result. */
   onEdit?: (content: string, extension: string | undefined) => Promise<{ content: string; changed: boolean }>;
   onDeliver?: (request: FileDeliverRequest) => Promise<FileDeliverResult>;
+  /**
+   * Puts a question to the person on this chell's terminal: what the session asks beyond what a line asked for.
+   * Absent where there is no terminal, and nothing is asked.
+   */
+  consentAsk?: ConsentAsk;
+  /** `--allow-host-requests`: the session may run anything it asks on this machine until it disconnects. */
+  allowHostRequests?: boolean;
   /**
    * This chell's terminal, when it has one: declared on attach, so a `!` the
    * daemon runs under host control gets a pty of its own drawn here.
@@ -85,13 +97,19 @@ export class RemoteEngine implements BrasaEngine {
   /** Message types from a newer daemon, each noted once then skipped. */
   private readonly unknownTypesSeen: Set<string> = new Set<string>();
   private readonly onSession: ((surface: string, envelope: CommandEnvelope) => void) | undefined;
-  private readonly onPrompt: ((message: string, hidden: boolean) => Promise<string>) | undefined;
+  private readonly onPrompt: ((message: string, hidden: boolean, signal?: AbortSignal) => Promise<string>) | undefined;
   private readonly onPipe: ((command: string, input: Buffer) => Promise<Buffer>) | undefined;
   private readonly onShell: ((command: string) => Promise<number>) | undefined;
   private readonly onEdit: ((content: string, extension: string | undefined) => Promise<{ content: string; changed: boolean }>) | undefined;
   private readonly onDeliver: ((request: FileDeliverRequest) => Promise<FileDeliverResult>) | undefined;
-  /** What each line in flight asked to have delivered here, by its request id. */
-  private readonly deliveryIntents: Map<string, DeliveryIntent[]> = new Map<string, DeliveryIntent[]>();
+  /** What the session asks this machine to run, checked against each line and the person's word (`hostDesk.ts`). */
+  private readonly desk: HostDesk;
+  /** The person's word for what no grant covers. */
+  private readonly consent: HostConsent;
+  /** What the session says, and this chell would note, while a question is put to the person. */
+  private readonly hold: HeldOutput;
+  /** Who holds this chell's terminal: a question, a command, the editor, a handed-over program, a prompt. */
+  private readonly owner: TerminalOwner = new TerminalOwner();
   private readonly onClosing: ((cause: ClosingCause) => void) | undefined;
   private readonly onStale: ((stale: boolean) => void) | undefined;
   /** Hands this terminal to a program on the daemon's pty, when this chell is in one. */
@@ -103,6 +121,19 @@ export class RemoteEngine implements BrasaEngine {
   private backendId: string | undefined;
   /** Calypso's declared host-control tiers (empty when off). */
   public hostControl: string[] = [];
+  /** Which words the session's engine runs itself, as it said at attach; null from a daemon that did not say. */
+  private engineRuns: EngineRuns = null;
+  /** Whether the connection has closed: a line read after it is not sent. */
+  private closed: boolean = false;
+  /** Aborted when the connection closes: withdraws the session's own questions. */
+  private readonly connectionGone: AbortController = new AbortController();
+  /** The session folder this chell last showed (the pushed prompt context); a relative download source binds under it. */
+  private sessionCwd: string | null = null;
+  /** Lines being read before they are sent, and those cancelled meanwhile (never sent). */
+  private readonly preparing: Set<string> = new Set<string>();
+  private readonly cancelledUnsent: Set<string> = new Set<string>();
+  /** Lines are read and sent in the order they were asked for. */
+  private sendOrder: Promise<void> = Promise.resolve();
   private nextId: number = 0;
   private activeExecuteId: string | undefined;
   /** Exit statuses the daemon sent with results, by request id, until the request reads them. */
@@ -135,6 +166,41 @@ export class RemoteEngine implements BrasaEngine {
     this.hostPty = hostPtyTerminal_describe(options.terminal) !== undefined
       ? new HostPtyRelay(options.terminal as HostPtyTerminal, (message: HostPtyOutgoing): void => { this.ws.send(JSON.stringify(message)); })
       : null;
+    this.consent = new HostConsent(options.consentAsk ?? null, options.allowHostRequests ?? false, this.owner);
+    // What the session said while a question was open is shown once it is answered, in order.
+    this.hold = new HeldOutput({
+      question_isOpen: (): boolean => this.consent.question_isOpen(),
+      message_handle: (payload: Buffer): void => { this.message_handle(payload, true); },
+      overflow_answer: (raw: unknown): boolean => this.desk.overflow_answer(raw),
+    });
+    this.consent.idle_set((): void => { this.hold.items_flush(); });
+    this.desk = new HostDesk({
+      message_send: (message: Record<string, unknown>): void => { this.ws.send(JSON.stringify(message)); },
+      consent: this.consent,
+      hostPty: this.hostPty,
+      owner: this.owner,
+      connection_fail: (reason: string): void => {
+        this.notice_show(chalk.red(`[!] ${reason}: closing the connection`));
+        this.close();
+      },
+      notice_show: (text: string): void => { this.notice_show(text); },
+      ...handlers_compose(options),
+    });
+  }
+
+  /**
+   * Whether this session may run anything it asks on this machine until it disconnects (`--allow-host-requests`,
+   * or `allow all` answered).
+   *
+   * @returns True when it may.
+   *
+   * @example
+   * ```ts
+   * if (remote.hostRequests_allAllowed()) say('this session may run anything it asks here');
+   * ```
+   */
+  public hostRequests_allAllowed(): boolean {
+    return this.consent.all_isAllowed();
   }
 
   /**
@@ -196,7 +262,10 @@ export class RemoteEngine implements BrasaEngine {
           engine.daemonStale = message.stale === true;
           engine.hostControl = message.hostControl ?? [];
           engine.backendId = message.backend;
+          engine.engineRuns = engineRoute_compose(message.backend, message.engineCommands);
           ws.on('message', (payload: Buffer) => engine.message_handle(payload));
+          // A closed connection's lines ask for nothing more here, and the terminal is this chell's again.
+          ws.on('close', (): void => { engine.line_retire(); });
           if (options.onClose) {
             ws.on('close', () => options.onClose?.());
           }
@@ -209,34 +278,92 @@ export class RemoteEngine implements BrasaEngine {
   /** @inheritdoc */
   public async line_execute(line: string): Promise<CommandEnvelope[]> {
     const id: string = String(this.nextId++);
+    // The line is this chell's from now: a cancel while it is read stops it before it is sent.
+    this.activeExecuteId = id;
+    this.preparing.add(id);
+    // What the line asks to have run here, read from the line itself (by the session's own words) before the
+    // daemon sees it: a request is run only against this, once. Lines are read and sent in order.
+    const reading: Promise<LineHostOperations> = this.sendOrder.then((): Promise<LineHostOperations> => lineHostOperations_read(line, this.engineRuns));
+    this.sendOrder = reading.then((): void => undefined, (): void => undefined);
+    let operations: LineHostOperations;
+    try {
+      operations = await reading;
+    } finally {
+      this.preparing.delete(id);
+    }
+    if (this.closed) throw new Error('the session closed before the line was sent');
+    if (this.cancelledUnsent.delete(id)) {
+      if (this.activeExecuteId === id) this.activeExecuteId = undefined;
+      return [];
+    }
     this.activeExecuteId = id;
     this.requestSinks.set(id, sink_get());
-    // What this line asks to have written here, read from the line itself
-    // before the daemon sees it: a delivery is honoured only against this.
-    this.deliveryIntents.set(id, deliveryIntents_read(line, this.backendId));
+    // What this line asks to have written here (its sources settled against the session folder shown now): a
+    // delivery is honoured only against this. Registered with its grants immediately before the line is sent.
+    this.desk.line_open(id, line, operations, sourceIntents_settle(deliveryIntents_read(line, this.backendId), this.sessionCwd));
+    let envelopes: CommandEnvelope[];
     try {
-      const envelopes: CommandEnvelope[] = await this.request<CommandEnvelope[]>('execute', { line }, id);
-      // A daemon that names no status leaves the envelopes to say it.
-      this.lastExit = this.resultExits.get(id) ?? (envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') ? 1 : 0);
-      const liveChannels: Set<'data' | 'err'> | undefined = this.liveEnvelopeChannels.get(id);
-      this.liveEnvelopeChannels.delete(id);
-      // Deliver to the active sink exactly as the in-process engine delivers
-      // live, so the REPL host renders remote output without any change.
-      for (const envelope of envelopes) {
-        envelope_deliver(liveChannels ? {
-          ...envelope,
-          rendered: liveChannels.has('data') ? '' : envelope.rendered,
-          renderedErr: liveChannels.has('err') ? undefined : envelope.renderedErr,
-        } : envelope);
-      }
-      return envelopes;
-    } finally {
-      if (this.activeExecuteId === id) this.activeExecuteId = undefined;
-      this.requestSinks.delete(id);
-      this.deliveryIntents.delete(id);
-      this.resultExits.delete(id);
+      envelopes = await this.request<CommandEnvelope[]>('execute', { line }, id);
+    } catch (error: unknown) {
+      // Retired at once; the failure is shown once no question is open, never over one, and never after the
+      // connection has closed (then the line ends with the disconnect, not the session's words).
+      this.line_settle(id);
+      await this.consent.idle_wait();
+      if (this.connection_isGone()) throw new Error(CLOSED_BEFORE_SHOWN);
+      throw error;
     }
+    // A daemon that names no status leaves the envelopes to say it.
+    this.lastExit = this.resultExits.get(id) ?? (envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') ? 1 : 0);
+    const liveChannels: Set<'data' | 'err'> | undefined = this.liveEnvelopeChannels.get(id);
+    this.liveEnvelopeChannels.delete(id);
+    this.line_settle(id);
+    // The line is retired at once; what it said is shown once no question is open, never over one, and never once
+    // the connection has closed.
+    await this.consent.idle_wait();
+    if (this.connection_isGone()) throw new Error(CLOSED_BEFORE_SHOWN);
+    // Deliver to the active sink exactly as the in-process engine delivers
+    // live, so the REPL host renders remote output without any change.
+    for (const envelope of envelopes) {
+      envelope_deliver(liveChannels ? {
+        ...envelope,
+        rendered: liveChannels.has('data') ? '' : envelope.rendered,
+        renderedErr: liveChannels.has('err') ? undefined : envelope.renderedErr,
+      } : envelope);
+    }
+    return envelopes;
   }
+
+  /**
+   * A line has its answer (or its failure): it is no longer this chell's active line, and it is retired at once.
+   *
+   * @param id - The line.
+   */
+  private line_settle(id: string): void {
+    this.liveEnvelopeChannels.delete(id);
+    if (this.activeExecuteId === id) this.activeExecuteId = undefined;
+    this.requestSinks.delete(id);
+    this.line_retire(id);
+    this.resultExits.delete(id);
+  }
+
+  /**
+   * Whether the connection has closed (read afresh: it closes while a question waits).
+   *
+   * @returns True once it has.
+   */
+  private connection_isGone(): boolean {
+    return this.connectionGone.signal.aborted;
+  }
+
+  /**
+   * Shows a note to the person, never over an open question (after it, within the same bound), never once closed.
+   *
+   * @param text - The note.
+   */
+  private notice_show(text: string): void {
+    this.hold.notice_show(text);
+  }
+
 
   /**
    * The exit status of the last line this surface ran on the daemon, as
@@ -254,8 +381,32 @@ export class RemoteEngine implements BrasaEngine {
   /** @inheritdoc */
   public line_cancel(): boolean {
     if (this.activeExecuteId === undefined) return false;
+    // Still being read: it is never sent.
+    if (this.preparing.has(this.activeExecuteId)) {
+      this.cancelledUnsent.add(this.activeExecuteId);
+      return true;
+    }
+    // A cancelled line asks for nothing more here, whatever the daemon still sends.
+    this.line_retire(this.activeExecuteId);
     this.ws.send(JSON.stringify({ type: 'cancel', id: this.activeExecuteId }));
     return true;
+  }
+
+  /**
+   * Retires everything a line may have done here, at once: its grants, its deliveries, and the terminal if it was
+   * handed to the line's program. Without a line, every line's (the connection closed).
+   *
+   * @param lineId - The line, or none for all.
+   */
+  private line_retire(lineId?: string): void {
+    if (lineId === undefined) {
+      this.closed = true;
+      // The session's own questions, waiting or open, are withdrawn: no answer goes to a closed connection.
+      this.connectionGone.abort();
+      // What the session said before it went is not replayed after.
+      this.hold.hold_close();
+    }
+    this.desk.line_retire(lineId);
   }
 
   /**
@@ -303,10 +454,18 @@ export class RemoteEngine implements BrasaEngine {
    * errors are surfaced.
    *
    * @param payload - The raw message bytes.
+   * @param fromHold - True when it was held behind a question and is handled now (it was received earlier).
    */
-  private message_handle(payload: Buffer): void {
+  private message_handle(payload: Buffer, fromHold: boolean = false): void {
     const raw: unknown = safeJson_parse(payload.toString());
     const parsed = serverMessage_parse(raw);
+    // A hand-over is claimed once, when it is received, bound to its line (before it may be held), so the program's
+    // end, which is never held, cancels it; a claim refused is answered at once, and a malformed one is not held.
+    const start: boolean = typeof raw === 'object' && raw !== null && Reflect.get(raw, 'type') === 'hostPtyStart';
+    if (!fromHold && start && !this.closed && parsed.ok && parsed.value?.type === 'hostPtyStart' && !this.desk.pty_receive(parsed.value)) return;
+    // While a question is put to the person, the terminal is the question's: what the session says waits, except
+    // a line's end (which answers its questions) and its requests (which wait their own turn).
+    if (!(start && !parsed.ok) && this.hold.message_take(payload, raw)) return;
     if (!parsed.ok || parsed.value === undefined) {
       // A well-formed message of a type this client does not know is a
       // newer daemon speaking a wider vocabulary — the open-world rule says
@@ -318,27 +477,38 @@ export class RemoteEngine implements BrasaEngine {
       const unknownType: string | undefined =
         rawType !== undefined && !SERVER_MESSAGE_TYPES.has(rawType) ? rawType : undefined;
       if (unknownType !== undefined) {
-        if (!this.unknownTypesSeen.has(unknownType)) {
-          this.unknownTypesSeen.add(unknownType);
-          console.error(chalk.dim(
-            `[i] The daemon sends '${unknownType}' messages this chell predates; ignoring them.`,
-          ));
+        // Each noted once, up to a bound, by at most its first characters, quoted: past the bound, further types
+        // are ignored without a note (and not remembered).
+        const named: string = unknownType.length > UNKNOWN_TYPE_CHARS ? `${unknownType.slice(0, UNKNOWN_TYPE_CHARS)}…` : unknownType;
+        if (!this.unknownTypesSeen.has(named) && this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX) {
+          this.unknownTypesSeen.add(named);
+          this.notice_show(chalk.dim(this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX
+            ? `[i] The daemon sends ${consentText_quote(named)} messages this chell predates; ignoring them.`
+            : '[i] The daemon sends more kinds of message this chell predates; ignoring them, and noting no more.'));
         }
         return;
       }
       // A malformed message is real protocol drift; dropping it silently
       // would leave any correlated pending request hanging unexplained.
-      console.error(chalk.yellow(`[!] Ignoring invalid message from calypso: ${parsed.ok ? 'empty payload' : (parsed.error ?? 'unparseable')}`));
+      this.notice_show(chalk.yellow(`[!] Ignoring invalid message from calypso: ${parsed.ok ? 'empty payload' : (parsed.error ?? 'unparseable')}`));
       return;
     }
     const message: ServerMessage = parsed.value;
+    // From the moment the connection closes, nothing more is shown and nothing more is run here: a waiting call
+    // settles, and a new request is refused with a fixed answer before anything looks at it.
+    if (this.closed) {
+      const refusal: Record<string, unknown> | null = closedRequest_refusal(message);
+      if (refusal !== null) this.ws.send(JSON.stringify(refusal));
+      if (refusal !== null || !closedMessage_settles(message.type)) return;
+    }
     switch (message.type) {
       case 'result':
-        if (message.exitCode !== undefined) this.resultExits.set(message.id, message.exitCode);
-        // The line is over the moment its result is read: what it asked to have
-        // delivered is forgotten here, before anything that waits on it runs, so
-        // a delivery read straight after the result finds nothing to match.
-        this.deliveryIntents.delete(message.id);
+        // Remembered only for a line in flight here.
+        if (message.exitCode !== undefined && this.requestSinks.has(message.id)) this.resultExits.set(message.id, message.exitCode);
+        // The line is over the moment its result is read: everything it asked to
+        // have done here is forgotten, before anything that waits on it runs, so
+        // a request read straight after the result finds nothing to match.
+        this.line_retire(message.id);
         this.requests.settle(this.ws, message.id, message.envelopes);
         break;
       case 'complete':
@@ -357,6 +527,8 @@ export class RemoteEngine implements BrasaEngine {
         // Render the daemon's context with this surface's own theme, so a
         // remote prompt looks the way the local operator configured it.
         this.latestPrompt = promptFromContext_render(message.context);
+        // The folder the person sees the session in: a relative download source of their next line is under it.
+        this.sessionCwd = message.context.cwd.startsWith('/') ? message.context.cwd : null;
         break;
       case 'progress':
         {
@@ -368,7 +540,8 @@ export class RemoteEngine implements BrasaEngine {
         sink_get().event_write?.(message.kind, message.data);
         break;
       case 'output':
-        if (message.channel === 'data' || message.channel === 'err') {
+        // Which channels streamed is remembered only for a line in flight here.
+        if ((message.channel === 'data' || message.channel === 'err') && this.requestSinks.has(message.id)) {
           const channels: Set<'data' | 'err'> = this.liveEnvelopeChannels.get(message.id) ?? new Set<'data' | 'err'>();
           channels.add(message.channel);
           this.liveEnvelopeChannels.set(message.id, channels);
@@ -376,34 +549,37 @@ export class RemoteEngine implements BrasaEngine {
         this.output_render(message.channel, message.chunk, message.id);
         break;
       case 'pipe':
-        void this.pipe_run(message.pipeId, message.command, message.input);
+        void this.desk.pipe_run(message.pipeId, message.command, message.input, message.lineId);
         break;
       case 'shell':
-        void this.shell_run(message.shellId, message.command);
+        void this.desk.shell_run(message.shellId, message.command, message.lineId);
         break;
       case 'edit':
-        void this.edit_run(message.editId, message.content, message.extension);
+        void this.desk.edit_run(message.editId, message.content, message.named, message.lineId);
         break;
       case 'deliver':
-        void this.deliver_run(message.deliverId, message.id, {
+        void this.desk.deliver_run(message.deliverId, message.id, {
           path: message.path,
           filename: message.filename,
           ...(message.destination !== undefined ? { destination: message.destination } : {}),
           ...(message.size !== undefined ? { size: message.size } : {}),
           ...(message.contentType !== undefined ? { contentType: message.contentType } : {}),
+          ...(message.source !== undefined ? { source: message.source } : {}),
         });
         break;
       case 'closing':
         this.onClosing?.(message.cause);
         break;
       case 'hostPtyStart':
-        this.hostPty?.start(message.ptyId);
+        void this.desk.hostPty_start(message.ptyId, message.lineId, message.command);
         break;
       case 'hostPtyData':
-        this.hostPty?.data(message.ptyId, message.data);
+        // A program not yet handed the terminal has what it writes kept for when it is.
+        if (!this.desk.pty_early(message.ptyId, message.data)) this.hostPty?.data(message.ptyId, message.data);
         break;
       case 'hostPtyExit':
         this.hostPty?.exit(message.ptyId);
+        this.desk.pty_end(message.ptyId);
         break;
       case 'consoleNote':
         // A note from the browser this console belongs to: above the line
@@ -417,7 +593,7 @@ export class RemoteEngine implements BrasaEngine {
       case 'error':
         if (message.id !== undefined) {
           // As at a result: an ended line asks for nothing more.
-          this.deliveryIntents.delete(message.id);
+          this.line_retire(message.id);
           this.requests.fail(this.ws, message.id, message.reason);
         }
         break;
@@ -442,142 +618,33 @@ export class RemoteEngine implements BrasaEngine {
         // input; an inability to prompt is a failure and reports as one.
         throw new Error('this surface cannot prompt');
       }
-      const answer: string = await this.onPrompt(message, hidden);
+      // The session's own question holds the terminal, after whoever holds it: nothing is asked over it, and a
+      // connection that closes meanwhile withdraws it, waiting or open.
+      const gone: AbortSignal = this.connectionGone.signal;
+      const terminal_release: () => void = await this.owner.terminal_take('prompt', gone);
+      let answer: string;
+      try {
+        answer = await this.onPrompt(message, hidden, gone);
+      } finally {
+        terminal_release();
+      }
+      if (this.connection_isGone()) return;
       this.ws.send(JSON.stringify({ type: 'promptAnswer', promptId, answer }));
     } catch (error: unknown) {
+      if (this.connection_isGone()) return;
       const reason: string = error instanceof Error ? error.message : String(error);
       this.ws.send(JSON.stringify({ type: 'promptError', promptId, reason }));
     }
   }
 
   /**
-   * Runs a pipeline segment the daemon asked for on this machine and returns
-   * its output. Data crosses the wire base64-encoded. With no pipe handler,
-   * returns the input unchanged so the pipeline does not hang.
+   * The sink a line's output goes to: the one it was sent from, else the active one.
    *
-   * @param pipeId - The pipe correlation id.
-   * @param command - The segment command line.
-   * @param input - The base64-encoded input bytes.
+   * @param id - The line, when known.
+   * @returns The sink.
    */
-  private async pipe_run(pipeId: string, command: string, input: string): Promise<void> {
-    const inputBytes: Buffer = Buffer.from(input, 'base64');
-    try {
-      if (!this.onPipe) {
-        // Passing input through unchanged would silently turn the segment
-        // into a no-op; an inability to run it is a failure.
-        throw new Error('this surface cannot run pipeline segments');
-      }
-      const output: Buffer = await this.onPipe(command, inputBytes);
-      this.ws.send(JSON.stringify({ type: 'pipeResult', pipeId, output: output.toString('base64') }));
-    } catch (error: unknown) {
-      const reason: string = error instanceof Error ? error.message : String(error);
-      this.ws.send(JSON.stringify({ type: 'pipeError', pipeId, reason }));
-    }
-  }
-
-  /**
-   * Runs a host-shell command the daemon delegated to this surface and returns
-   * only its exit status; the process owns this surface's terminal directly.
-   *
-   * @param shellId - Correlation id for the shell request.
-   * @param command - The shell command without the leading `!`.
-   */
-  private async shell_run(shellId: string, command: string): Promise<void> {
-    try {
-      if (!this.onShell) {
-        throw new Error('this surface cannot run shell commands');
-      }
-      const exitCode: number = await this.onShell(command);
-      this.ws.send(JSON.stringify({ type: 'shellResult', shellId, exitCode }));
-    } catch (error: unknown) {
-      const reason: string = error instanceof Error ? error.message : String(error);
-      this.ws.send(JSON.stringify({ type: 'shellError', shellId, reason }));
-    }
-  }
-
-  /**
-   * Opens content in this machine's editor (the daemon asked for it) and
-   * returns the edited result. With no edit handler, returns the content
-   * unchanged so the command does not hang.
-   *
-   * @param editId - The edit correlation id.
-   * @param content - The content to edit.
-   * @param extension - An optional filename extension.
-   */
-  private async edit_run(editId: string, content: string, extension: string | undefined): Promise<void> {
-    try {
-      if (!this.onEdit) {
-        // Returning the content unchanged would report a successful edit that
-        // never happened; an inability to edit is a failure.
-        throw new Error('this surface cannot edit');
-      }
-      const result: { content: string; changed: boolean } = await this.onEdit(content, extension);
-      this.ws.send(JSON.stringify({ type: 'editResult', editId, content: result.content, changed: result.changed }));
-    } catch (error: unknown) {
-      const reason: string = error instanceof Error ? error.message : String(error);
-      this.ws.send(JSON.stringify({ type: 'editError', editId, reason }));
-    }
-  }
-
-  /**
-   * Refuses a delivery this client did not ask for.
-   *
-   * The daemon names where on this machine a file is to be written. That is
-   * honoured only against one line: the line the daemon says is asking, by
-   * the id this client gave it, while that line is still in flight here;
-   * and only when the place named is the destination that line's own
-   * delivering command gave (`deliveryIntents_read`). Another line running
-   * beside it lends it nothing. A source path, a word of another command, a
-   * delivery after its line has ended, a destination written as a
-   * reference, or one the daemon made up are all refused, by name.
-   *
-   * A daemon that does not say which line is asking is refused: without the
-   * line, a delivery that is late cannot be told from one that was asked for.
-   * The refusal says the daemon is the older of the two.
-   *
-   * @param executeId - This client's id for the asking line, as the daemon gave it.
-   * @param request - The delivery the daemon asked for.
-   * @throws {Error} When that line is not in flight, or did not ask for a delivery to that place.
-   */
-  private delivery_require(executeId: string | undefined, request: FileDeliverRequest): void {
-    const where: string = request.destination !== undefined && request.destination.length > 0 ? JSON.stringify(request.destination) : 'the working directory';
-    const asked: string = `the session asked to write ${JSON.stringify(request.filename)} to ${where}`;
-    if (executeId === undefined) {
-      throw new Error(`refused: ${asked} and did not say which line asked for it, so it cannot be told from a delivery that is late or was never asked for; nothing was written. The session's daemon is older than this chell: upgrade the daemon`);
-    }
-    const intents: DeliveryIntent[] | undefined = this.deliveryIntents.get(executeId);
-    if (intents === undefined) throw new Error(`refused: ${asked} for a line that is not running here; nothing was written`);
-    if (intents.length === 0) throw new Error(`refused: ${asked}, and the line sent from here asks for no file; nothing was written`);
-    if (deliveryIntent_matches(intents, request.destination)) return;
-    const unbound: DeliveryIntent | undefined = intents.find((intent: DeliveryIntent): boolean => intent.unbound !== undefined);
-    if (unbound !== undefined) throw new Error(`refused: ${asked}, and the line sent from here cannot say where: ${unbound.unbound}; nothing was written`);
-    const named: string = intents.map((intent: DeliveryIntent): string => (intent.destination === null ? 'the working directory' : JSON.stringify(intent.destination))).join(', ');
-    throw new Error(`refused: ${asked}, and the line sent from here named ${named}; nothing was written`);
-  }
-
-  /**
-   * Places a file on this client's machine at the daemon's request.
-   *
-   * @param deliverId - The delivery correlation id.
-   * @param executeId - This client's id for the line the daemon says is asking; absent from an older daemon, whose delivery is refused.
-   * @param request - What to deliver and where the operator asked for it.
-   */
-  private async deliver_run(deliverId: string, executeId: string | undefined, request: FileDeliverRequest): Promise<void> {
-    try {
-      if (!this.onDeliver) {
-        // Reporting success for a file nobody received would be worse than
-        // failing: the operator would go looking for it.
-        throw new Error('this surface cannot receive a file');
-      }
-      this.delivery_require(executeId, request);
-      const result: FileDeliverResult = await this.onDeliver(request);
-      this.ws.send(JSON.stringify({
-        type: 'deliverResult', deliverId, location: result.location, bytes: result.bytes,
-      }));
-    } catch (error: unknown) {
-      const reason: string = error instanceof Error ? error.message : String(error);
-      this.ws.send(JSON.stringify({ type: 'deliverError', deliverId, reason }));
-    }
+  private sink_resolve(id: string | undefined): OutputSink {
+    return (id !== undefined ? this.requestSinks.get(id) : undefined) ?? sink_get();
   }
 
   /**
@@ -585,12 +652,8 @@ export class RemoteEngine implements BrasaEngine {
    *
    * @param channel - The sink channel the chunk belongs to.
    * @param chunk - The streamed text.
+   * @param id - The line it belongs to, when known.
    */
-  /** The sink a line's output goes to: the one it was sent from, else the active one. */
-  private sink_resolve(id: string | undefined): OutputSink {
-    return (id !== undefined ? this.requestSinks.get(id) : undefined) ?? sink_get();
-  }
-
   private output_render(channel: 'data' | 'err' | 'status', chunk: string, id?: string): void {
     const sink: OutputSink = this.sink_resolve(id);
     if (channel === 'data') {
@@ -609,7 +672,8 @@ export class RemoteEngine implements BrasaEngine {
    * @returns The current prompt string.
    */
   public promptLine(): string {
-    return this.latestPrompt;
+    // Said where the person looks, every line: this session may run anything it asks here.
+    return this.consent.all_isAllowed() ? `${chalk.red('[host: all allowed] ')}${this.latestPrompt}` : this.latestPrompt;
   }
 
   /**
@@ -636,6 +700,8 @@ export class RemoteEngine implements BrasaEngine {
    * Closes the connection.
    */
   public close(): void {
+    // Everything the connection's lines may do here ends as the close begins, not when the socket says so.
+    this.line_retire();
     this.ws.close();
   }
 }
@@ -653,4 +719,58 @@ function safeJson_parse(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The most kinds of unknown message noted on one connection. */
+const UNKNOWN_TYPES_MAX: number = 32;
+/** The most of an unknown message's type that is kept and shown. */
+const UNKNOWN_TYPE_CHARS: number = 64;
+
+/** How a line ends when its connection closed before its answer could be shown. */
+const CLOSED_BEFORE_SHOWN: string = 'the session disconnected before the line\'s answer was shown';
+
+/** The runners a desk is given: this chell's own handlers, each only when it has one. */
+type DeskHandlers = Pick<HostDeskOptions, 'segment_run' | 'shellCommand_run' | 'editor_open' | 'file_deliver'>;
+
+/**
+ * The desk's runners from this chell's own handlers.
+ *
+ * @param options - The engine's options.
+ * @returns The runners it has.
+ */
+function handlers_compose(options: RemoteEngineOptions): DeskHandlers {
+  const pipe_run = options.onPipe;
+  const shell_run = options.onShell;
+  const edit_run = options.onEdit;
+  const file_put = options.onDeliver;
+  return {
+    ...(pipe_run !== undefined ? { segment_run: (command: string, input: Buffer): Promise<Buffer> => pipe_run(command, input) } : {}),
+    ...(shell_run !== undefined ? { shellCommand_run: (command: string): Promise<number> => shell_run(command) } : {}),
+    ...(edit_run !== undefined ? { editor_open: (content: string, extension: string | undefined): Promise<LocalEditResult> => edit_run(content, extension) } : {}),
+    ...(file_put !== undefined ? { file_deliver: (request: FileDeliverRequest): Promise<FileDeliverResult> => file_put(request) } : {}),
+  };
+}
+
+/**
+ * Where the session's engine runs each word, as far as this chell can know it: both this chell's catalogue for the
+ * attached backend and the session's list must agree. This chell holds the core's catalogue and the ChRIS
+ * backend's; for any other backend a word outside the core is not known here, and a pipeline with it is put to the
+ * person rather than granted. A session that lists nothing grants no pipeline.
+ *
+ * @param backend - The attached session's backend.
+ * @param listed - The words the session says its engine runs.
+ * @returns The routing, or null.
+ */
+function engineRoute_compose(backend: string | undefined, listed: readonly string[] | undefined): EngineRuns {
+  if (listed === undefined) return null;
+  const words: Set<string> = new Set<string>(listed);
+  const catalogued: boolean = backend === 'chris';
+  return (word: string): WordRoute => {
+    const local: boolean = catalogued ? builtinCommand_has(word) : coreCommand_has(word);
+    const said: boolean = words.has(word);
+    if (local && said) return 'engine';
+    if (!local && !said && catalogued) return 'host';
+    // Disagreeing, or outside the core of a backend whose catalogue is not here.
+    return 'unknown';
+  };
 }

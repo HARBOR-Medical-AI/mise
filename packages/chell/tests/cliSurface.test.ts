@@ -70,6 +70,12 @@ beforeEach(() => {
   writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
 });
 
+
+/** Answers a readline question double the way readline takes it: `(query, cb)` or `(query, options, cb)`. */
+function answer_with(given: unknown[], answer: (cb: (a: string) => void) => void): void {
+  answer(given[given.length - 1] as (a: string) => void);
+}
+
 describe('cliSurface capabilities', () => {
   it('declares local input and editing, and a tty matching stdout', () => {
     const caps = cliSurface_create().capabilities;
@@ -174,12 +180,163 @@ describe('persistent prompting (REPL interface)', () => {
     expect(question_isOpen()).toBe(false);
     typeahead_push('not-a-password');
     const hidden = {
-      question: jest.fn((_p: string, cb: (a: string) => void) => cb('secret')),
+      question: jest.fn((_p: string, ...given: unknown[]) => answer_with(given, (cb: (a: string) => void) => cb('secret'))),
     } as unknown as import('readline').Interface;
     Reflect.set(hidden, '_writeToOutput', (): void => undefined);
     expect(await cliSurface_create(hidden).prompt({ message: 'Password: ', hidden: true })).toBe('secret');
     expect(typeahead_count()).toBe(1);
     typeahead_clear();
+  });
+
+  it('the person\'s word on what a session may run is never answered by a line typed ahead: it is dropped, and only a line typed after counts', async () => {
+    typeahead_clear();
+    typeahead_push('y');
+    const rl = {
+      // Answered a moment after it is asked, as a person does (an answer in the same turn is not yet one).
+      question: jest.fn((_p: string, _o: unknown, cb: (a: string) => void) => { setTimeout(() => { cb('n'); }, 5); }),
+      once: jest.fn(), off: jest.fn(),
+    } as unknown as import('readline').Interface;
+    const { CONSENT_PURPOSE } = await import('../src/core/cliSurface.js');
+    expect(await cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: CONSENT_PURPOSE })).toBe('n');
+    expect((rl.question as jest.Mock)).toHaveBeenCalled();
+    expect(typeahead_count()).toBe(0);
+  });
+
+  it('a secret withdrawn with the cursor mid-entry is neither printed nor recoverable, on a real terminal readline', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let shown: string = '';
+    output.on('data', (chunk: Buffer) => { shown += chunk.toString(); });
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const gone = new AbortController();
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Password: ', hidden: true, signal: gone.signal });
+    input.write('hunter2');
+    input.write('\u001b[D\u001b[D\u001b[D');
+    await new Promise((r) => setTimeout(r, 20));
+    gone.abort();
+    await expect(asking).rejects.toThrow('withdrawn');
+    stdout.mockRestore();
+    expect(shown).not.toMatch(/hun|ter|r2/);
+    expect(rl.line).toBe('');
+    // Neither yank (Ctrl-Y) nor undo (Ctrl-_ ) brings any of it back.
+    const after: Promise<string> = new Promise((resolve) => { rl.question('Next: ', resolve); });
+    input.write('\u0019\u001f\r');
+    expect(await after).toBe('');
+    expect(shown).not.toMatch(/hun|ter|r2/);
+    rl.close();
+  });
+
+  it('what is cut from a secret before it is withdrawn cannot be yanked back; what was cut before it can', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.resume();
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    // Something of the person's own, cut at an earlier question.
+    const earlier: Promise<string> = new Promise((resolve) => { rl.question('First: ', resolve); });
+    input.write('mine\u0015\r');
+    expect(await earlier).toBe('');
+    const gone = new AbortController();
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Password: ', hidden: true, signal: gone.signal });
+    // Typed, then cut (Ctrl-W and Ctrl-U), then withdrawn.
+    input.write('hunter2 x\u0017\u0015');
+    await new Promise((r) => setTimeout(r, 20));
+    gone.abort();
+    await expect(asking).rejects.toThrow('withdrawn');
+    stdout.mockRestore();
+    const after: Promise<string> = new Promise((resolve) => { rl.question('Next: ', resolve); });
+    input.write('\u0019\r');
+    expect(await after).toBe('mine');
+    rl.close();
+  });
+
+  it('REPL: keys that arrive while the consent question\'s write is held (across turns of the loop) do not answer it; a fresh answer after it does', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough, Writable } = await import('node:stream');
+    const input = new PassThrough();
+    // An output that holds each write's completion for 60 ms, as a terminal that is not draining does.
+    let asked: boolean = false;
+    const output = new Writable({
+      write(chunk: Buffer, _encoding: unknown, callback: () => void): void {
+        if (String(chunk).includes('Allow? ')) asked = true;
+        setTimeout(callback, 60);
+      },
+    });
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent' });
+    // Once the question is being written, and well past a turn of the loop, keys arrive while its write is held.
+    while (!asked) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    input.write('y\r');
+    await new Promise((r) => setTimeout(r, 400));
+    input.write('n\r');
+    expect(await asking).toBe('n');
+    rl.close();
+  });
+
+  it('REPL: a consent question that cannot be written is refused at once, not left open', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough, Writable } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new Writable({
+      write(chunk: Buffer, _encoding: unknown, callback: (error?: Error | null) => void): void {
+        callback(String(chunk).length === 0 ? new Error('the terminal went away') : null);
+      },
+    });
+    output.on('error', () => undefined);
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent' });
+    await expect(asking).rejects.toThrow('could not be shown');
+    rl.close();
+  });
+
+  it('a question that is not consent still takes an answer typed as it is written (no change for ordinary prompts)', async () => {
+    const realReadline = jest.requireActual('readline') as typeof import('readline');
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.resume();
+    const rl = realReadline.createInterface({ input, output, terminal: true });
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Name: ' });
+    input.write('alice\r');
+    expect(await asking).toBe('alice');
+    rl.close();
+  });
+
+  it('a line half typed at the prompt is not the start of a consent answer, on a real terminal readline', async () => {
+    const realReadline = await import('node:readline');
+    const { PassThrough } = await import('node:stream');
+    const input = new PassThrough();
+    const output = new PassThrough();
+    output.resume();
+    const rl = (jest.requireActual('readline') as typeof realReadline).createInterface({ input, output, terminal: true });
+    input.write('y');
+    await new Promise((r) => setTimeout(r, 10));
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent' });
+    // Typed once the question is shown (it is put when the terminal has been quiet a moment).
+    await new Promise((r) => setTimeout(r, 120));
+    input.write('n\n');
+    expect(await asking).toBe('n');
+    rl.close();
+  });
+
+  it('a question withdrawn by whoever asked closes, and its promise is refused', async () => {
+    typeahead_clear();
+    const { EventEmitter } = await import('events');
+    const rl = Object.assign(new EventEmitter(), {
+      question: jest.fn((_p: string, _o: { signal: AbortSignal }, _cb: (a: string) => void) => undefined),
+    }) as unknown as import('readline').Interface;
+    const withdraw: AbortController = new AbortController();
+    const asking: Promise<string> = cliSurface_create(rl).prompt({ message: 'Allow? ', purpose: 'chell.consent', signal: withdraw.signal });
+    expect(question_isOpen()).toBe(true);
+    withdraw.abort();
+    await expect(asking).rejects.toThrow('the question was withdrawn');
+    expect(question_isOpen()).toBe(false);
   });
 
   it('Ctrl-C at an open question abandons it: the asking command is told, and the question closes', async () => {
@@ -202,11 +359,11 @@ describe('persistent prompting (REPL interface)', () => {
     let suppressedDuringQuestion: boolean | undefined;
     const rl = {
       _writeToOutput: original,
-      question: jest.fn((_p: string, cb: (a: string) => void) => {
+      question: jest.fn((_p: string, ...given: unknown[]) => answer_with(given, (cb: (a: string) => void) => {
         // Capture whether the echo hook was swapped out while awaiting input.
         suppressedDuringQuestion = (rl as unknown as { _writeToOutput: unknown })._writeToOutput !== original;
         cb('secret');
-      }),
+      })),
     };
     const answer = await cliSurface_create(rl as unknown as import('readline').Interface)
       .prompt({ message: 'Password: ', hidden: true });
@@ -231,12 +388,12 @@ describe('persistent prompting (REPL interface)', () => {
       history: ['an earlier line'],
       _writeToOutput: jest.fn(),
       // readline keeps the line it read before it hands it over, as the real one does.
-      question: jest.fn((_p: string, cb: (a: string) => void) => { rl.history.unshift('hunter2'); cb('hunter2'); }),
+      question: jest.fn((_p: string, ...given: unknown[]) => answer_with(given, (cb: (a: string) => void) => { rl.history.unshift('hunter2'); cb('hunter2'); })),
     };
     expect(await cliSurface_create(rl as unknown as import('readline').Interface).prompt({ message: 'Password: ', hidden: true })).toBe('hunter2');
     expect(rl.history).toEqual(['an earlier line']);
     // An empty answer was never kept, and nothing else is taken.
-    rl.question.mockImplementation((_p: string, cb: (a: string) => void) => { cb(''); });
+    rl.question.mockImplementation((_p: string, ...given: unknown[]) => answer_with(given, (cb: (a: string) => void) => { cb(''); }));
     await cliSurface_create(rl as unknown as import('readline').Interface).prompt({ message: 'Password: ', hidden: true });
     expect(rl.history).toEqual(['an earlier line']);
   });

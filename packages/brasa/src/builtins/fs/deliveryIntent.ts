@@ -30,9 +30,9 @@ import { shellWords_tokenize, type ShellSegment, type ShellWord } from '../../li
 import { quoteOpen_find } from '../../lib/quoting.js';
 import { commandList_parse, type ListCommand } from '../../lib/semicolonParser.js';
 import { downloadCommand } from './download.js';
-import type { DeliveryIntent } from './deliveryMatch.js';
+import { storePath_normalise, type DeliveryIntent, type SourceIntent } from './deliveryMatch.js';
 
-export { deliveryIntent_matches, type DeliveryIntent } from './deliveryMatch.js';
+export { deliveryIntent_matches, deliverySource_matches, sourceIntents_settle, storePath_normalise, type DeliveredFile, type DeliveryIntent, type SourceIntent } from './deliveryMatch.js';
 
 /** A command that delivers, and the operand that names where. */
 interface DeliveringCommand {
@@ -42,6 +42,8 @@ interface DeliveringCommand {
   readonly declaration: CommandDeclaration;
   /** The name of its destination operand. */
   readonly operand: string;
+  /** The name of its source operand. */
+  readonly sourceOperand: string;
 }
 
 /**
@@ -52,7 +54,7 @@ interface DeliveringCommand {
  * no delivery.
  */
 const DELIVERING: ReadonlyArray<DeliveringCommand> = [
-  { backend: 'chris', declaration: downloadCommand, operand: 'destination' },
+  { backend: 'chris', declaration: downloadCommand, operand: 'destination', sourceOperand: 'source' },
 ];
 
 /**
@@ -70,15 +72,51 @@ function commandIntents_read(command: string, delivering_: ReadonlyArray<Deliver
   if (verb === undefined || delivering === undefined) return [];
   const placed: Map<string, ShellWord[]> | null = commandOperands_place(delivering.declaration, words.slice(1));
   if (placed === null) return [];
+  const sourceWords: ShellWord[] = placed.get(delivering.sourceOperand) ?? [];
+  const referenced: ShellWord | undefined = sourceWords.find(word_isReferenced);
+  if (referenced !== undefined) {
+    return [{ verb, destination: null, unbound: `its source ${JSON.stringify(referenced.value)} is written with a reference, whose value is not known here: type the path itself` }];
+  }
+  const sources: SourceIntent[] = sourceWords.map(sourceIntent_read);
+  const unresolved: SourceIntent | undefined = sources.find((one: SourceIntent): boolean => 'unresolved' in one);
+  if (unresolved !== undefined && 'unresolved' in unresolved) return [{ verb, destination: null, unbound: unresolved.unresolved }];
   const word: ShellWord | undefined = placed.get(delivering.operand)?.[0];
-  if (word === undefined) return [{ verb, destination: null }];
+  if (word === undefined) return [{ verb, destination: null, sources }];
   // A reference in the destination is expanded by the engine, across the
   // wire. Its spelling here is not a place, and must not become one because
   // the engine sends the same letters back. A quoted `'$x'` is plain text.
-  if ((word.segments ?? []).some((segment: ShellSegment): boolean => segment.ref !== null)) {
+  if (word_isReferenced(word)) {
     return [{ verb, destination: null, unbound: `its destination ${JSON.stringify(word.value)} is written with a reference, whose value is not known here: type the path itself` }];
   }
-  return [{ verb, destination: word.value }];
+  return [{ verb, destination: word.value, sources }];
+}
+
+/**
+ * Whether a word holds a reference the engine resolves (a quoted `'$x'` is plain text).
+ *
+ * @param word - The word.
+ * @returns True when it does.
+ */
+function word_isReferenced(word: ShellWord): boolean {
+  return (word.segments ?? []).some((segment: ShellSegment): boolean => segment.ref !== null);
+}
+
+/**
+ * How a delivered file is bound to one source word: by the operand as typed (quoting removed), which the root the
+ * engine resolved must be; by the operand's pattern when the engine expands it. A source whose place only the
+ * session knows (`.`, `..`, `~`, or a path climbing with `..`) binds nothing.
+ *
+ * @param word - A source word.
+ * @returns The binding, or why there is none.
+ */
+function sourceIntent_read(word: ShellWord): SourceIntent {
+  const spelled: string = word.pathnameExpansion ? word.globPattern : word.value;
+  const parts: string[] = spelled.split('/');
+  // `.`, `./` and `././` alike are the session folder itself: only the session knows it.
+  if (storePath_normalise(spelled) === '' || parts.includes('..') || parts[0] === '~') {
+    return { unresolved: `its source ${JSON.stringify(word.value)} names a place only the session knows: type the folder's path` };
+  }
+  return word.pathnameExpansion ? { pattern: spelled } : { operand: spelled };
 }
 
 /**
@@ -141,6 +179,8 @@ function lineIntents_read(line: string, delivering: ReadonlyArray<DeliveringComm
   if (quoteOpen_find(trimmed) !== null) return [];
   if (jobletLine_parse(trimmed) !== null) return [];
   const listed: ListCommand[] = commandList_parse(trimmed);
+  // A command in a conditional arm (after `&&` or `||`) may or may not run: it is bound to nothing.
+  if (listed.some((one: ListCommand): boolean => one.when !== 'always')) return [];
   if (listed.length > 1) return listed.flatMap((one: ListCommand): DeliveryIntent[] => lineIntents_read(one.command, delivering));
   if (assignment_parse(trimmed) !== null) return [];
   const segments: string[] = pipes_parse(trimmed);
