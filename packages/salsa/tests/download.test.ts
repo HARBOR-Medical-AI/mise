@@ -57,11 +57,11 @@ describe('where a CUBE name lands', () => {
     isDirMock.mockResolvedValue(false);
     streamMock.mockImplementation(async () => bytes_answer('x'));
     const summary = await download_many(['/cube/q/../data', '/cube/r/data'], tmpDir, { force: true, onNotice: () => undefined });
-    // The climbing parent is no name to place under: that source keeps its own name inside the destination.
+    // The climbing parent is no name to place under, so that source is refused (said once); its sibling lands.
     expect(fs.existsSync(path.join(top, 'data'))).toBe(false);
-    expect(fs.existsSync(path.join(tmpDir, 'data'))).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, 'data'))).toBe(false);
     expect(fs.existsSync(path.join(tmpDir, 'r', 'data'))).toBe(true);
-    expect(summary.transferredCount).toBe(2);
+    expect([summary.transferredCount, summary.failedCount]).toEqual([1, 1]);
   });
 
   it('a listing row a checked listing refused is counted failed and said once; the valid sibling lands', async () => {
@@ -99,6 +99,25 @@ describe('where a CUBE name lands', () => {
     const listed = await deliveryRows_list('/cube/s');
     expect(listed.rows.map((row: { relative: string }) => row.relative)).toEqual(['a']);
     expect(listed.refused).toEqual([{ remote: '/etc/passwd', reason: 'unrelated' }]);
+  });
+});
+
+describe('one place, one file', () => {
+  it('two sources that would land at one place: the second is refused and counted, never silently lost', async () => {
+    streamMock.mockImplementation(async (remote: string) => bytes_answer(remote));
+    const notices: string[] = [];
+    const summary = await download_many(['/studyA/series/image.dcm', '/studyB/series/image.dcm'], tmpDir, { force: true, onNotice: (message: string) => { notices.push(message); } });
+    expect([summary.transferredCount, summary.failedCount]).toEqual([1, 1]);
+    expect(fs.readFileSync(path.join(tmpDir, 'series', 'image.dcm'), 'utf8')).toBe('/studyA/series/image.dcm');
+    expect(notices.some((note: string) => note.startsWith('Refused /studyB/series/image.dcm') && note.includes('already goes to'))).toBe(true);
+  });
+
+  it('a listing naming one place twice: the second row is refused', async () => {
+    isDirMock.mockResolvedValue(true);
+    listMock.mockResolvedValue(rows_answer([['/cube/s/a', 'a', 'file'], ['/cube/s/a', 'a', 'file']]));
+    streamMock.mockImplementation(async () => bytes_answer('x'));
+    const summary = await download_one('/cube/s', tmpDir, { force: true, onNotice: () => undefined });
+    expect([summary.transferredCount, summary.failedCount]).toEqual([1, 1]);
   });
 });
 

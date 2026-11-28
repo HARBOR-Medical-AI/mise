@@ -31,7 +31,7 @@
 import { Readable } from 'node:stream';
 
 import { TRANSFER_JOBS_DEFAULT, errorStack, transferPool_run, type StackMessage, type TransferPoolResult, type TransferSettled } from '@fnndsc/cumin';
-import { localPath_kind, operatorFile_place, operatorFolder_place, placedFile_write, placedFolder_make, placed_child, placed_parent, type LocalKind, type PlacedPath, type Placing } from '@fnndsc/fond';
+import { PART_PREFIX, localPath_kind, namePart_judge, operatorFile_place, operatorFolder_place, placedFile_write, placedFolder_make, placed_child, placed_parent, type LocalKind, type PlacedPath, type Placing } from '@fnndsc/fond';
 
 import { fileIds_memoRun } from './fileLookup.js';
 import { fileContent_getBinaryStream, files_path_isDirectory } from './index.js';
@@ -154,12 +154,49 @@ export interface RefusedRemote {
 
 /** What a batch needs here: folders to make, files to fetch, names refused. */
 interface BatchPlan {
-  /** Folders to make. */
-  folders: PlacedPath[];
+  /** Folders to make, each with the store path it stands for. */
+  folders: PlannedFolder[];
   /** Files to fetch. */
   files: PlannedFile[];
   /** Names refused. */
   refused: RefusedRemote[];
+  /** Every local place this batch writes, each once. */
+  taken: Set<string>;
+}
+
+/** A folder to make, and the store path it stands for. */
+interface PlannedFolder {
+  /** Its store path. */
+  remote: string;
+  /** Its place. */
+  placed: PlacedPath;
+}
+
+/**
+ * Takes a local place for one file of a batch, once: a second file to the same place is refused (two sources
+ * that would land at one name never silently become one file).
+ *
+ * @param plan - The plan.
+ * @param remote - The store path.
+ * @param placed - Its place.
+ * @returns True when taken; false when refused (said in the plan).
+ */
+function place_take(plan: BatchPlan, remote: string, placed: PlacedPath): boolean {
+  if (plan.taken.has(placed.place)) {
+    plan.refused.push({ remote, reason: `another file of this download already goes to ${JSON.stringify(placed.place)}` });
+    return false;
+  }
+  plan.taken.add(placed.place);
+  return true;
+}
+
+/**
+ * A fresh plan.
+ *
+ * @returns It.
+ */
+function plan_make(): BatchPlan {
+  return { folders: [], files: [], refused: [], taken: new Set() };
 }
 
 /** A CUBE file opened for reading. */
@@ -310,7 +347,8 @@ async function files_fetch(files: readonly PlannedFile[], options: DownloadOptio
  */
 function remoteName_read(remote: string): string | null {
   const name: string | undefined = remote.replace(/\/+$/, '').split('/').pop();
-  return name === undefined || name === '' || name === '.' || name === '..' ? null : name;
+  if (name === undefined || name.includes('\\') || name.startsWith(PART_PREFIX)) return null;
+  return namePart_judge(name, 'linux') === null && namePart_judge(name, 'win32') === null ? name : null;
 }
 
 /**
@@ -329,8 +367,8 @@ async function folderRows_plan(remote: string, folder: PlacedPath, plan: BatchPl
       plan.refused.push({ remote: row.path, reason: placing.reason });
       continue;
     }
-    if (row.type === 'dir') plan.folders.push(placing.placed);
-    else plan.files.push({ remote: row.path, placed: placing.placed });
+    if (row.type === 'dir') plan.folders.push({ remote: row.path, placed: placing.placed });
+    else if (place_take(plan, row.path, placing.placed)) plan.files.push({ remote: row.path, placed: placing.placed });
   }
 }
 
@@ -434,10 +472,12 @@ async function remoteFolder_download(remote: string, destination: string, option
   if (target !== null && options.force !== true) {
     await confirmation_ask(options, target === 'folder' ? `Target directory exists (will merge contents): ${shown}. Continue? (y/N)` : `Local file exists at ${shown}. Overwrite? (y/N)`);
   }
-  const root: PlacedPath = placed_take(operatorFolder_place(destination, true));
+  // The operator's folder is made, then held by its own identity before any name from CUBE is placed under it.
+  placedFolder_make(placed_take(operatorFolder_place(destination, true)));
+  const root: PlacedPath = placed_take(operatorFolder_place(destination, false));
   const folder: PlacedPath = merge ? root : placed_take(placed_child(root, name));
   placedFolder_make(folder);
-  const plan: BatchPlan = { folders: [], files: [], refused: [] };
+  const plan: BatchPlan = plan_make();
   await folderRows_plan(remote, folder, plan);
   return batch_run(plan, options, summary, 'Downloading files');
 }
@@ -455,9 +495,12 @@ async function batch_run(plan: BatchPlan, options: DownloadOptions, summary: Dow
   summary.totalFiles = plan.files.length + plan.refused.length;
   for (const folder of plan.folders) {
     try {
-      placedFolder_make(folder);
+      placedFolder_make(folder.placed);
     } catch (error: unknown) {
-      notice_say(options, error instanceof Error ? error.message : String(error), 'err');
+      // A folder that could not be made is a failure, said and counted, like a file.
+      summary.failedCount++;
+      summary.failedPaths.push(folder.remote);
+      notice_say(options, `Error downloading ${folder.remote}: ${error instanceof Error ? error.message : String(error)}`, 'err');
     }
   }
   refusals_count(plan, options, summary);
@@ -490,15 +533,15 @@ export async function download_many(sources: readonly string[], destination: str
   options.onProgress?.({ operation: 'download', kind: 'transfer', phase: 'scanning', label: 'Scanning CFS files to download', status: 'running' });
   const standing: LocalKind = localPath_kind(destination);
   if (standing !== null && standing !== 'folder') throw new Error(`Wildcard download requires a local directory target: ${destination}`);
-  const root: PlacedPath = placed_take(operatorFolder_place(destination, true));
-  const plan: BatchPlan = { folders: [], files: [], refused: [] };
+  placedFolder_make(placed_take(operatorFolder_place(destination, true)));
+  const root: PlacedPath = placed_take(operatorFolder_place(destination, false));
+  const plan: BatchPlan = plan_make();
   const names: Map<string, string> = sharedNames_place(sources, options);
   for (const source of sources) await source_plan(source, names.get(source) ?? null, root, plan);
   if (options.force !== true) {
     const conflicts: number = plan.files.filter((file: PlannedFile): boolean => localPath_kind(file.placed.place) !== null).length;
     if (conflicts > 0) await confirmation_ask(options, `${String(conflicts)} local file(s) already exist below ${destination}. Overwrite? (y/N)`);
   }
-  placedFolder_make(root);
   return batch_run(plan, options, summary, 'Downloading matching files');
 }
 
@@ -516,8 +559,13 @@ function sharedNames_place(sources: readonly string[], options: DownloadOptions)
   sources.forEach((source: string, at: number): void => {
     const name: string | null = own[at] ?? null;
     if (name === null) return;
+    if (!shared.has(name)) {
+      names.set(source, name);
+      return;
+    }
+    // A shared name goes under its parent's; a source whose parent has no plain name has no place (refused).
     const parent: string | null = remoteName_read(source.replace(/\/+$/, '').split('/').slice(0, -1).join('/'));
-    names.set(source, shared.has(name) && parent !== null ? `${parent}/${name}` : name);
+    if (parent !== null) names.set(source, `${parent}/${name}`);
   });
   if (shared.size > 0) {
     const told: string = sources.filter((source: string): boolean => shared.has(remoteName_read(source) ?? '')).map((source: string): string => names.get(source) ?? source).join(', ');
@@ -536,7 +584,7 @@ function sharedNames_place(sources: readonly string[], options: DownloadOptions)
  */
 async function source_plan(source: string, name: string | null, root: PlacedPath, plan: BatchPlan): Promise<void> {
   if (name === null) {
-    plan.refused.push({ remote: source, reason: 'it has no plain name to be written by' });
+    plan.refused.push({ remote: source, reason: 'it has no plain name to be written by (nor a parent whose name it could go under)' });
     return;
   }
   const placing: Placing = placed_child(root, name);
@@ -545,10 +593,10 @@ async function source_plan(source: string, name: string | null, root: PlacedPath
     return;
   }
   if (!(await files_path_isDirectory(source))) {
-    plan.files.push({ remote: source, placed: placing.placed });
+    if (place_take(plan, source, placing.placed)) plan.files.push({ remote: source, placed: placing.placed });
     return;
   }
-  plan.folders.push(placing.placed);
+  plan.folders.push({ remote: source, placed: placing.placed });
   await folderRows_plan(source, placing.placed, plan);
 }
 

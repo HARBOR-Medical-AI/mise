@@ -10,10 +10,24 @@
  * @module
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { repo_judge } from './host-writes.mjs';
+
+// Inside the repository, so the type checker finds Node's types and the workspace packages.
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PACKAGES = {};
+
+/** A scratch repository with the case's files. */
+function scratch_make(files) {
+  const root = mkdtempSync(join(ROOT, '.host-writes-case-'));
+  for (const [name, code] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, 'packages/x/src', name)), { recursive: true });
+    writeFileSync(join(root, 'packages/x/src', name), code);
+  }
+  return root;
+}
 
 const CASES = [
   ['a named, aliased write import', "import { writeFileSync as put } from 'node:fs';\nexport function f(): void { put('/x', 'y'); }", 'case.ts::f::fs.writeFileSync'],
@@ -29,17 +43,37 @@ const CASES = [
   ['an unclassified package', "import tar from 'tar';\nexport const x = tar;", 'imports tar, a package not yet classified'],
   ['operatorFolder_place off its sites', "import { operatorFolder_place } from '@fnndsc/fond';\nexport function f(request: { destination: string }): unknown { return operatorFolder_place(request.destination, true); }", 'is not a declared operator site'],
   ['eval', "export function f(code: string): unknown { return eval(code); }", 'case.ts: eval'],
-  ['new Function', "export function f(code: string): unknown { return new Function(code); }", 'new Function'],
+  ['new Function', "export function f(code: string): unknown { return new Function(code); }", 'Function (code from a string'],
   ['a listing module that writes', "import { files_listRecursive } from '@fnndsc/salsa';\nimport { writeFileSync } from 'fs';\nexport async function f(): Promise<void> { await files_listRecursive('/x'); writeFileSync('/y', 'z'); }", 'a module that reads CUBE listings writes the host'],
+  // The spellings a syntax-only reading missed (stand-in, B4 round 1).
+  ['promises imported by name', "import { promises } from 'node:fs';\nexport async function f(): Promise<void> { await promises.writeFile('/x', 'y'); }", 'case.ts::f::fs.writeFile'],
+  ['fs.promises held in a variable', "import * as fs from 'fs';\nexport async function f(): Promise<void> { const q = fs.promises; await q.writeFile('/x', 'y'); }", 'case.ts::f::fs.writeFile'],
+  ['a write called through .call', "import { writeFileSync } from 'fs';\nexport function f(): void { writeFileSync.call(null, '/x', 'y'); }", 'case.ts::f::fs.writeFileSync'],
+  ['a write held in a variable', "import { createWriteStream } from 'fs';\nexport function f(): void { const w = createWriteStream; w('/x'); }", 'case.ts::f::fs.createWriteStream'],
+  ['createRequire called at once', "import { createRequire } from 'node:module';\nexport function f(): unknown { return createRequire(import.meta.url)('node:fs'); }", 'require(node:fs)'],
+  ['createRequire held', "import { createRequire } from 'node:module';\nconst req = createRequire(import.meta.url);\nexport function f(): unknown { return req('fs'); }", 'require(fs)'],
+  ['globalThis.process.getBuiltinModule', "export function f(): unknown { return globalThis.process.getBuiltinModule('node:fs'); }", 'process.getBuiltinModule'],
+  ['child_process destructured', "import * as cp from 'node:child_process';\nexport function f(): void { const { execSync } = cp; execSync('touch /x'); }", 'child_process.execSync'],
+  ['indirect eval', "export function f(code: string): unknown { return (0, eval)(code); }", 'eval'],
+  ['globalThis.eval', "export function f(code: string): unknown { return globalThis.eval(code); }", 'eval'],
+  ['Function without new', "export function f(code: string): unknown { return Function(code)(); }", 'Function'],
+  ['a dynamic import of vm', "export async function f(): Promise<unknown> { return import('node:vm'); }", 'the vm module'],
+  ['a required package not classified', "export function f(): unknown { return require('tar'); }", 'imports tar, a package not yet classified'],
+  ['the operator origin under another name', "import { operatorFolder_place as here } from '@fnndsc/fond';\nexport function f(wire: { destination: string }): unknown { return here(wire.destination, true); }", 'is not a declared operator site'],
+  ['the operator origin through a namespace', "import * as fond from '@fnndsc/fond';\nexport function f(wire: { destination: string }): unknown { return fond.operatorFile_place(wire.destination); }", 'is not a declared operator site'],
 ];
 
+// A re-export in one module and a call in another: the call is a site.
+const SPLIT = {
+  'save.ts': "export { writeFileSync as save } from 'node:fs';\n",
+  'case.ts': "import { save } from './save.js';\nexport function f(): void { save('/x', 'y'); }",
+};
+
 let failures = 0;
-for (const [name, code, expected] of CASES) {
-  const root = mkdtempSync(join(tmpdir(), 'host-writes-'));
+for (const [name, code, expected] of [...CASES, ['a re-export used elsewhere', SPLIT, 'case.ts::f::fs.writeFileSync']]) {
+  const root = scratch_make(typeof code === 'string' ? { 'case.ts': code } : code);
   try {
-    mkdirSync(join(root, 'packages/x/src'), { recursive: true });
-    writeFileSync(join(root, 'packages/x/src/case.ts'), code);
-    const { faults } = repo_judge(root, {}, {});
+    const { faults } = repo_judge(root, {}, PACKAGES);
     if (!faults.some((fault) => fault.includes(expected))) {
       failures++;
       console.error(`FAIL ${name}: no fault naming ${JSON.stringify(expected)}; got ${JSON.stringify(faults)}`);
@@ -51,20 +85,25 @@ for (const [name, code, expected] of CASES) {
 
 // A second identical write in the same function counts: one reviewed, two found.
 {
-  const root = mkdtempSync(join(tmpdir(), 'host-writes-'));
+  const root = scratch_make({ 'case.ts': "import { writeFileSync } from 'fs';\nexport function f(): void { writeFileSync('/a', '1'); writeFileSync('/b', '2'); }" });
   try {
-    mkdirSync(join(root, 'packages/x/src'), { recursive: true });
-    writeFileSync(join(root, 'packages/x/src/case.ts'), "import { writeFileSync } from 'fs';\nexport function f(): void { writeFileSync('/a', '1'); writeFileSync('/b', '2'); }");
-    const { faults } = repo_judge(root, { 'packages/x/src/case.ts::f::fs.writeFileSync': { count: 1, reason: 'one' } }, {});
+    const { faults } = repo_judge(root, { 'packages/x/src/case.ts::f::fs.writeFileSync': { count: 1, reason: 'one' } }, PACKAGES);
     if (!faults.some((fault) => fault.includes('2 calls, 1 reviewed'))) {
       failures++;
       console.error(`FAIL a duplicate call: ${JSON.stringify(faults)}`);
     }
     // And reads are not sites.
-    writeFileSync(join(root, 'packages/x/src/case.ts'), "import { readFileSync, statSync } from 'fs';\nexport function f(): void { readFileSync('/a'); statSync('/b'); }");
-    if (repo_judge(root, {}, {}).faults.length !== 0) {
+    writeFileSync(join(root, 'packages/x/src/case.ts'), "import { readFileSync, statSync } from 'fs';\nexport function f(): void { readFileSync('/a'); statSync('/b').isDirectory(); }");
+    if (repo_judge(root, {}, PACKAGES).faults.length !== 0) {
       failures++;
-      console.error('FAIL reads counted as writes');
+      console.error(`FAIL reads counted as writes: ${JSON.stringify(repo_judge(root, {}, PACKAGES).faults)}`);
+    }
+    // A reviewed list that grows past its base is a fault; one the base had is not.
+    writeFileSync(join(root, 'packages/x/src/case.ts'), "import { writeFileSync } from 'fs';\nexport function f(): void { writeFileSync('/a', '1'); }");
+    const grown = repo_judge(root, { 'packages/x/src/case.ts::f::fs.writeFileSync': { count: 1, reason: 'one' } }, PACKAGES, {});
+    if (!grown.faults.some((fault) => fault.includes('which the base did not list'))) {
+      failures++;
+      console.error(`FAIL growth past the base: ${JSON.stringify(grown.faults)}`);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

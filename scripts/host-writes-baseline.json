@@ -1,139 +1,155 @@
 {
-  "apps/argus/src/features/view/documentEngines.ts::<module>::package:@asciidoctor/core": {
+  "apps/argus/src/features/view/documentEngines.ts::documentHtml_build::package:@asciidoctor/core.convert": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "asciidoctor converts a document to an HTML string in memory for the viewer; no to_file, nothing written"
   },
   "apps/porter/src/creds.ts::oci_import::fs.chmodSync": {
     "count": 3,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter imports the operator's OCI configuration and key into porter's own owner-only state folder (copied, 0600)"
   },
   "apps/porter/src/creds.ts::oci_import::fs.copyFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter imports the operator's OCI configuration and key into porter's own owner-only state folder (copied, 0600)"
   },
   "apps/porter/src/creds.ts::oci_import::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter imports the operator's OCI configuration and key into porter's own owner-only state folder (copied, 0600)"
   },
   "apps/porter/src/creds.ts::oci_import::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter imports the operator's OCI configuration and key into porter's own owner-only state folder (copied, 0600)"
+  },
+  "apps/porter/src/grants.ts::file_write::FileHandle.writeFile": {
+    "count": 1,
+    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },
   "apps/porter/src/grants.ts::file_write::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },
   "apps/porter/src/grants.ts::file_write::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },
   "apps/porter/src/grants.ts::file_write::fs.rename": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },
   "apps/porter/src/grants.ts::file_write::fs.rm": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },
   "apps/porter/src/host/processHost.ts::dir_make::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::dir_open::fs.openSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::identityFile_read::fs.openSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::identityFile_write::fs.openSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::identityFile_write::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::identityFile_write::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::identityFile_write::fs.writeSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/host/processHost.ts::open_chmod::fs.fchmodSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
-  "apps/porter/src/host/processHost.ts::spawn_real::child_process.childSpawn": {
+  "apps/porter/src/host/processHost.ts::spawn_real::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
   "apps/porter/src/launcher/main.ts::launcher_start::fs.chmodSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "the launcher's own socket file: its mode set and a stale one removed"
   },
   "apps/porter/src/launcher/main.ts::launcher_start::fs.unlinkSync": {
     "count": 2,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "the launcher's own socket file: its mode set and a stale one removed"
+  },
+  "apps/porter/src/tokens.ts::folder_hold::FileHandle.chmod": {
+    "count": 1,
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::folder_hold::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::folder_hold::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::held_run::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::maintenance_run::fs.rm": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::mark_raise::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::mark_raise::fs.rm": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::mark_raise::fs.writeFile": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::ownFile_read::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::temps_sweep::fs.rm": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::version_empty::fs.rename": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::version_empty::fs.writeFile": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
+  },
+  "apps/porter/src/tokens.ts::version_publish::FileHandle.writeFile": {
+    "count": 1,
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::version_publish::fs.link": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::version_publish::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
   },
   "apps/porter/src/tokens.ts::version_publish::fs.rm": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "porter's owner-only token store and its maintenance marks, in its own state folder"
+  },
+  "apps/porter/src/versions.ts::installed_read::require(computed)": {
+    "count": 1,
+    "reason": "reads installed packages' package.json files to say their versions (a computed require of a known file)"
   },
   "packages/brasa/src/builtins/berth/berth.ts::anchor_run::fs.renameSync": {
     "count": 1,
@@ -157,442 +173,622 @@
   },
   "packages/brasa/src/builtins/berth/berthRecord.ts::berthRecord_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Writes berth.json into the berth's own outgoing folder."
   },
   "packages/brasa/src/builtins/berth/berthRecord.ts::git_ask::child_process.execFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Runs fixed program `git -C <outgoing folder>` (read-only status/rev queries, 5s timeout) in the berth's own outgoing folder; the program and folder are engine-named, no session word reaches argv."
   },
   "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Reads/atomically writes the berth state file inside the berth's own anchors folder (BERTH_STATE_FILE)."
   },
   "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Reads/atomically writes the berth state file inside the berth's own anchors folder (BERTH_STATE_FILE)."
   },
   "packages/brasa/src/builtins/res/manifestRead.ts::disk_readText::import(node:fs/promises)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: The engine-disk read (disk_readText) runs only after hostDisk_refusal('play') returns null; the session-filesystem read comes first."
   },
   "packages/brasa/src/core/argumentKinds.ts::hostPaths_list::import(node:fs)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: hostPaths_list (readdir for hostPath completion) is only called when surface_get().capabilities.engineFilesystem is true."
   },
   "packages/brasa/src/core/dispatch.ts::redirect_execute::fs.appendFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: redirect `>`/`>>` writes the host disk only after hostDisk_refusal('redirect ...') passes, before the command even runs."
   },
   "packages/brasa/src/core/dispatch.ts::redirect_execute::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: redirect `>`/`>>` writes the host disk only after hostDisk_refusal('redirect ...') passes, before the command even runs."
   },
   "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
   "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
   "packages/brasa/src/core/runner.ts::folder_make::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
   "packages/brasa/src/core/runner.ts::job_start::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
   "packages/brasa/src/core/runner.ts::log_append::fs.appendFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
+  },
+  "packages/brasa/src/core/version.ts::packageVersion_load::require(computed)": {
+    "count": 1,
+    "reason": "loads a package's own package.json to say its version (a computed require of a known file)"
   },
   "packages/brasa/src/lib/pipe.ts::segment_pipeThrough::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "LOCAL-ONLY: segment_pipeThrough is imported only by chell's local CLI surface (chell/src/core/cliSurface.ts:397, pipeSegment) and an exemplar; the engine reaches it only through surface.pipeSegment, which a daemon surface replaces (calypso launch.ts:133-134) and dispatch.ts:489 guards with capability_require('pipeSegments')."
   },
   "packages/calypso/src/daemon/hostControl.ts::hostPipe_run::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: hostShell_run and hostPipe_run are reached only through launch.ts surface hooks: shellCommand runs hostShell_run only when policy.tiers.has('shell') (launch.ts:141-147) and pipeSegment runs hostPipe_run only when policy.tiers.has('pipes') (launch.ts:134); capabilities pipeSegments/engineFilesystem/tasks set at launch.ts:106,112,116."
   },
   "packages/calypso/src/daemon/hostControl.ts::hostShell_run::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: hostShell_run and hostPipe_run are reached only through launch.ts surface hooks: shellCommand runs hostShell_run only when policy.tiers.has('shell') (launch.ts:141-147) and pipeSegment runs hostPipe_run only when policy.tiers.has('pipes') (launch.ts:134); capabilities pipeSegments/engineFilesystem/tasks set at launch.ts:106,112,116."
   },
   "packages/calypso/src/daemon/terminals.ts::ptySpawn_load::import(computed)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: a dynamic import of the fixed name 'node-pty' (held in a constant so a missing optional build fails softly), never a session word."
   },
   "packages/calypso/src/daemon/token.ts::token_writeFile::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Writes the attach token (mode 0600) to a path the daemon launcher names (discovery file); exported but no session verb calls it."
+  },
+  "packages/chell/src/config/settings.ts::settings_load::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "chell's own settings file under its config folder"
   },
   "packages/chell/src/config/settings.ts::settings_save::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own settings file under its config folder"
   },
   "packages/chell/src/config/settings.ts::settings_save::fs.writeFile": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own settings file under its config folder"
+  },
+  "packages/chell/src/config/settings.ts::settings_save::node:fs/promises(unresolved)": {
+    "count": 2,
+    "reason": "chell's own settings file under its config folder"
   },
   "packages/chell/src/core/cliSurface.ts::localEdit_run::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "runs a host command the person's own line asked for (or a session request a grant or the person allowed, B3.2), and $EDITOR on a private temporary copy"
   },
   "packages/chell/src/core/cliSurface.ts::shellCommand_run::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "runs a host command the person's own line asked for (or a session request a grant or the person allowed, B3.2), and $EDITOR on a private temporary copy"
+  },
+  "packages/chell/src/core/history.ts::history_appendPrivate::FileHandle.appendFile": {
+    "count": 1,
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_appendPrivate::fs(unresolved)": {
+    "count": 3,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::history_open::FileHandle.chmod": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_open::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_open::fs(unresolved)": {
-    "count": 3,
-    "reason": "existing before B4 (review when touched)"
+    "count": 2,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::history_open::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_readPrivate::fs(unresolved)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::FileHandle.chmod": {
+    "count": 1,
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.mkdir": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
+    "count": 3,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::node:fs/promises(unresolved)": {
     "count": 2,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/remote/doorFile.ts::doorDefault_clear::fs.unlinkSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorDefault_write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorDefault_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_remove::fs.unlinkSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.chmodSync": {
     "count": 2,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
-  "packages/chili/src/commands/fs/upload.ts::files_uploadWithProgress::fs(unresolved)": {
+  "packages/chili/src/commands/fs/upload.ts::directoryTargets_derive::node:fs/promises(unresolved)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
   },
-  "packages/chili/src/commands/fs/upload.ts::localFiles_scan::fs(unresolved)": {
+  "packages/chili/src/commands/fs/upload.ts::files_uploadWithProgress::node:fs/promises(unresolved)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
   },
-  "packages/chili/src/commands/fs/upload.ts::walkDir::fs(unresolved)": {
+  "packages/chili/src/commands/fs/upload.ts::localFiles_scan::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
+  },
+  "packages/chili/src/commands/fs/upload.ts::localPaths_expand::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
+  },
+  "packages/chili/src/commands/fs/upload.ts::uploadFile_send::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
+  },
+  "packages/chili/src/commands/fs/upload.ts::walkDir::node:fs/promises(unresolved)": {
     "count": 2,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Reads host files only from brasa `upload` after the engineFilesystem check (builtins/fs/upload.ts:119) or chili `path upload`/`chefs upload` (touches:'always'); berthCube.ts:401 also calls it on the berth's own outgoing folder (OWN-STATE)."
   },
-  "packages/chili/src/index.ts::<module>::package:omelette": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.?": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
-  "packages/chili/src/man/renderer.ts::<module>::package:asciidoctor": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.init": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
+  },
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.Omelette": {
+    "count": 1,
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
+  },
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.on": {
+    "count": 1,
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
+  },
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.setupShellInitFile": {
+    "count": 1,
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
+  },
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.tree": {
+    "count": 1,
+    "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
   "packages/chili/src/man/renderer.ts::browser_open::child_process.exec": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: browser_open reads the .adoc, writes tmpdir()/<topic>.html and execs xdg-open/open; reached only by `man doc --browser/-b`, which CHILI_HOST_WORDS touches."
   },
   "packages/chili/src/man/renderer.ts::browser_open::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: projectDir_get walks up from process.cwd() probing package.json to find the doc root (probe only, no session path)."
   },
-  "packages/chili/src/path/pathCommand.ts::<module>::package:open": {
+  "packages/chili/src/path/pathCommand.ts::chris_push::node:fs/promises(unresolved)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
   },
-  "packages/chili/src/path/pathCommand.ts::dir_walk::fs(unresolved)": {
-    "count": 1,
-    "reason": "existing before B4 (review when touched)"
+  "packages/chili/src/path/pathCommand.ts::dir_walk::node:fs/promises(unresolved)": {
+    "count": 2,
+    "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
   },
-  "packages/chili/src/path/pathCommand.ts::localFS_scan::fs(unresolved)": {
+  "packages/chili/src/path/pathCommand.ts::localFS_scan::node:fs/promises(unresolved)": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
   },
   "packages/chili/src/path/pathCommand.ts::mermaid_renderInBrowser::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
+  },
+  "packages/chili/src/path/pathCommand.ts::mermaid_renderInBrowser::package:open.open": {
+    "count": 1,
+    "reason": "opens a diagram chili rendered in the person's browser"
   },
   "packages/chili/src/path/pathCommand.ts::mermaid_renderServerSide::child_process.execFile": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: execFile('npx', ['mmdc',...]) and open(file) run only for `path scan --mermaid/--save`, refused by CHILI_HOST_WORDS."
   },
   "packages/chili/src/path/pathCommand.ts::mermaid_renderServerSide::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
+  },
+  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.chmod": {
+    "count": 2,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
+  },
+  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.mkdir": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
+  },
+  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
+  },
+  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::dir_ensure::fs.chmod": {
+    "count": 2,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::dir_ensure::fs.mkdir": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.chmod": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpoint_save::fs.rm": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpointFeed_save::fs.rm": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
+  },
+  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.chmod": {
+    "count": 2,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
+  },
+  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.mkdir": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
+  },
+  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
+  },
+  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
+  },
+  "packages/cumin/src/io/node_io.ts::mkdir::fs.mkdir": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::private_tighten::fs.chmod": {
+    "count": 2,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::remove::fs.unlink": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::write::fs.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::FileHandle.chmod": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::FileHandle.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::fs.chmod": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::fs.open": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/cumin/src/io/node_io.ts::writePrivate::fs.unlink": {
+    "count": 1,
+    "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
   },
   "packages/fond/src/hostPlace.ts::folder_remove::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_read::fs.openSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_take::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_take::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_write::fs.chmodSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_write::fs.fsyncSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_write::fs.openSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_write::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFile_write::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::ownFolder_settle::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::privateTemp_write::fs.chmodSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::privateTemp_write::fs.mkdtempSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::privateTemp_write::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/hostPlace.ts::privateTemp_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
   "packages/fond/src/placedPath.ts::macAcl_inheritableAllow::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: on macOS only, /bin/ls -lde <folder> (argument array, no shell) to read whether a destination folder holds an inheritable ACL allow entry before a file is written there."
   },
   "packages/fond/src/placedPath.ts::madeFile_remove::fs.unlinkSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
   },
   "packages/fond/src/placedPath.ts::madeFolder_remove::fs.rmdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
+  },
+  "packages/fond/src/placedPath.ts::placedFile_write::FileHandle.chmod": {
+    "count": 1,
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
+  },
+  "packages/fond/src/placedPath.ts::placedFile_write::FileHandle.sync": {
+    "count": 1,
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
   },
   "packages/fond/src/placedPath.ts::placedFile_write::fs.open": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
   },
   "packages/fond/src/placedPath.ts::placedFile_write::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
   },
   "packages/fond/src/placedPath.ts::placedFolder_make::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
+  },
+  "packages/fond/src/placedPath.ts::stream_writeThrough::FileHandle.write": {
+    "count": 1,
+    "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
+  },
+  "packages/salsa/src/pipelines/packages.ts::packages_save::fs.mkdir": {
+    "count": 1,
+    "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
+  },
+  "packages/salsa/src/pipelines/packages.ts::packages_save::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
+  },
+  "packages/salsa/src/pipelines/packages.ts::packages_save::fs.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
   },
   "packages/salsa/src/plugins/plugin_docker.ts::docker_run::child_process.execFile": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: docker runs only with a runner its caller passes: brasa's plugin add passes one only when hostProcess_refusal is null; chili's own command line trusts it at a person's own terminal (hostDocker_trust); salsa has no default that spawns."
   },
   "packages/stratus/src/chris/secrets.ts::secrets_write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: A VM's chris.json under the stratus VM store folder (VM name regex-validated)."
   },
   "packages/stratus/src/chris/secrets.ts::secrets_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: A VM's chris.json under the stratus VM store folder (VM name regex-validated)."
   },
   "packages/stratus/src/cluster/state.ts::clustersRoot_settle::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
   "packages/stratus/src/cluster/state.ts::create::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
   "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
   "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
   "packages/stratus/src/cluster/state.ts::secret_write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
   "packages/stratus/src/installer/account.ts::keep::fs.chmodSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Writes the Red Hat service-account env file at the path the daemon launch names (--redhat-account, default ~/.config/ocm/service-account.env); a session answers a question for its contents, never names the path, and an existing file is never replaced."
   },
   "packages/stratus/src/installer/account.ts::keep::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Writes the Red Hat service-account env file at the path the daemon launch names (--redhat-account, default ~/.config/ocm/service-account.env); a session answers a question for its contents, never names the path, and an existing file is never replaced."
   },
   "packages/stratus/src/installer/account.ts::keep::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Writes the Red Hat service-account env file at the path the daemon launch names (--redhat-account, default ~/.config/ocm/service-account.env); a session answers a question for its contents, never names the path, and an existing file is never replaced."
   },
   "packages/stratus/src/kept/specStore.ts::declare::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
   "packages/stratus/src/kept/specStore.ts::file_remove::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
   "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.renameSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
   "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
   "packages/stratus/src/kube/chris.ts::hostRun_spawn::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: hostRun_spawn (uv, helm/kubectl steps, chris_smoke) runs inside runner jobs, and JobRunner.job_start refuses without the tasks tier (brasa core/runner.ts:314); `chris deploy` also checks tasks_granted (commands/chris.ts:552). Program names and the smoke source are constants."
   },
   "packages/stratus/src/kube/chris.ts::smoke::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: smoke-venv stamp under the cluster's own store folder."
   },
   "packages/stratus/src/kube/chris.ts::smoke::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: smoke-venv stamp under the cluster's own store folder."
   },
   "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },
   "packages/stratus/src/scripts/library.ts::gitConfig_read::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },
   "packages/stratus/src/scripts/library.ts::gitProtocols_configured::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },
   "packages/stratus/src/scripts/library.ts::mine_derive::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/scripts/library.ts::source_add::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/scripts/library.ts::source_add::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/scripts/library.ts::source_remove::fs.rmSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/scripts/library.ts::sources_write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/scripts/library.ts::sources_write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Library root $XDG_STATE_HOME/stratus/scripts and scripts.json; clone names match SOURCE_NAME and are placed with wireName_place (clone_place :263-267)."
   },
   "packages/stratus/src/session.ts::cwd_save::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Working-directory file under $XDG_CONFIG_HOME/mise/stratus/<user@tenancy sanitized>/cwd."
   },
   "packages/stratus/src/session.ts::cwd_save::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
-  },
-  "packages/stratus/src/vfs/scripts.ts::folder_list::fs(unresolved)": {
-    "count": 4,
-    "reason": "existing before B4 (review when touched)"
-  },
-  "packages/stratus/src/vfs/scripts.ts::item_make::fs(unresolved)": {
-    "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: Working-directory file under $XDG_CONFIG_HOME/mise/stratus/<user@tenancy sanitized>/cwd."
   },
   "packages/stratus/src/vfs/scripts.ts::write::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: The /scripts mount reads/writes only inside the script library root: path segments are held with wireName_place (within_place :95-100), `..` and `.git` refused (:68-69), writes only under the writable `mine` folder."
   },
   "packages/stratus/src/vfs/scripts.ts::write::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: The /scripts mount reads/writes only inside the script library root: path segments are held with wireName_place (within_place :95-100), `..` and `.git` refused (:68-69), writes only under the writable `mine` folder."
   },
   "packages/stratus/src/vm/keep.ts::vmKept_restore::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: A VM's ssh/id_ed25519(.pub) under the stratus VM store folder (VM_NAME validated)."
   },
   "packages/stratus/src/vm/keep.ts::vmKept_restore::fs.writeFileSync": {
     "count": 2,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: A VM's ssh/id_ed25519(.pub) under the stratus VM store folder (VM_NAME validated)."
   },
   "packages/stratus/src/vm/remote.ts::run::child_process.spawn": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: spawn('ssh', ...) to a VM runs inside runner jobs (job_start refused without tasks, runner.ts:314) or tasks-gated verbs (chris user/passwd/plugin sync/deploy: commands/chris.ts:243,327,385,432,552); key and host come from the VM store."
   },
   "packages/stratus/src/vm/state.ts::key_ensure::child_process.spawnSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "GATED: ssh-keygen on the VM's own store key path; key_ensure is reached from job runs (vm/build.ts:145, vm/remote.ts:163, behind runner.ts:314) and `vm shell`, which requires capabilities.shellCommands (commands/vm.ts:1068)."
   },
   "packages/stratus/src/vm/state.ts::key_ensure::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "OWN-STATE: VM key files under the stratus VM store folder (VM_NAME validated)."
   },
   "packages/trek/src/cli.ts::fileDumpSlot_make::fs.mkdirSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "the trek game's own dump file, in the slot folder it keeps"
   },
   "packages/trek/src/cli.ts::fileDumpSlot_make::fs.writeFileSync": {
     "count": 1,
-    "reason": "existing before B4 (review when touched)"
+    "reason": "the trek game's own dump file, in the slot folder it keeps"
   }
 }

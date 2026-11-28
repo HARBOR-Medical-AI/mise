@@ -9,7 +9,8 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { namePart_judge } from '../src/hostPlace.js';
-import { operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { aclListing_inheritableAllow, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import * as fondIndex from '../src/index.js';
 
 /** The temporary folder each test works in (its own), from the test runner's TMPDIR. */
 let top: string;
@@ -189,6 +190,49 @@ describe('the writer', () => {
     await placedFile_write(placed_take(placed_child(root, 'f')), text_stream('x'), { mode: 0o600 });
     const acl: string = spawnSync('getfacl', ['-cn', path.join(dest, 'f')], { encoding: 'utf8' }).stdout;
     expect(acl).toMatch(/mask::---/);
+  });
+});
+
+describe('the writer\'s commit point and mode', () => {
+  it('a cancel that lands after the bytes but before the rename publishes nothing: the prior file stays', async () => {
+    writeFileSync(path.join(dest, 'f'), 'PRIOR');
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const gone: AbortController = new AbortController();
+    // The whole stream arrives, then the cancel, before the writer reaches the rename.
+    const source: Readable = new Readable({ read(): void { this.push(Buffer.from('NEW')); this.push(null); gone.abort(); } });
+    await expect(placedFile_write(placed_take(placed_child(root, 'f')), source, { mode: 0o600, signal: gone.signal })).rejects.toThrow('cancelled');
+    expect(readFileSync(path.join(dest, 'f'), 'utf8')).toBe('PRIOR');
+    expect(parts_left(dest)).toEqual([]);
+  });
+
+  it('writes only 0600 or 0400: any other mode a caller passes is refused before anything is written', async () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await expect(placedFile_write(placed_take(placed_child(root, 'f')), text_stream('x'), { mode: 0o4777 as 0o600 })).rejects.toThrow('0600 or 0400 only');
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  it('reads macOS ACL listings: an inheritable allow entry counts, a deny or a plain allow does not', () => {
+    const listing = (ace: string): string => `drwx------+ 3 me  staff  96 Nov 28 10:00 /Users/me/out\n ${ace}\n`;
+    expect(aclListing_inheritableAllow(listing('0: user:bob allow read,file_inherit'))).toBe(true);
+    expect(aclListing_inheritableAllow(listing('0: group:staff allow list,add_file,directory_inherit'))).toBe(true);
+    expect(aclListing_inheritableAllow(listing('0: group:everyone deny delete'))).toBe(false);
+    expect(aclListing_inheritableAllow(listing('0: user:bob allow read'))).toBe(false);
+    expect(aclListing_inheritableAllow('drwx------  3 me  staff  96 Nov 28 10:00 /Users/me/out\n')).toBe(false);
+  });
+
+  it('on macOS, a folder with an inheritable read grant refuses the write (native, macOS only)', async () => {
+    if (process.platform !== 'darwin') {
+      console.warn('placedPath: native macOS ACL case skipped (this host is not macOS)');
+      return;
+    }
+    expect(spawnSync('chmod', ['+a', 'user:nobody allow read,file_inherit', dest]).status).toBe(0);
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    await expect(placedFile_write(placed_take(placed_child(root, 'f')), text_stream('x'), { mode: 0o600 })).rejects.toThrow('inherited ACL');
+  });
+
+  it('keeps its capabilities seam off the package\'s public index', () => {
+    expect(Object.keys(fondIndex)).not.toContain('placedCapabilities_set');
+    expect(Object.keys(fondIndex)).toContain('placedFile_write');
   });
 });
 

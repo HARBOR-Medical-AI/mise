@@ -222,14 +222,24 @@ async function file_download(file: RemoteFile, placed: PlacedPath, bytes_add: (c
  * @throws {Error} Naming every file that has no place inside the folder.
  */
 function filePlaces_plan(files: readonly RemoteFile[], folder: string): Map<string, PlacedPath> {
-  const root: Placing = operatorFolder_place(folder, true);
+  // The staging folder is made (even for no files: an empty anchor is still an anchor), then held by its own
+  // identity before any listed name is placed under it.
+  const made: Placing = operatorFolder_place(folder, true);
+  if (!made.ok) throw new Error(made.reason);
+  placedFolder_make(made.placed);
+  const root: Placing = operatorFolder_place(folder, false);
   if (!root.ok) throw new Error(root.reason);
   const places: Map<string, PlacedPath> = new Map<string, PlacedPath>();
+  const taken: Set<string> = new Set<string>();
   const refused: string[] = [];
   for (const file of files) {
     const placed: Placing = placed_child(root.placed, file.name);
-    if (placed.ok) places.set(file.name, placed.placed);
-    else refused.push(placed.reason);
+    if (!placed.ok) refused.push(placed.reason);
+    else if (taken.has(placed.placed.place)) refused.push(`${JSON.stringify(file.name)}: another file of this anchor already goes to ${JSON.stringify(placed.placed.place)}`);
+    else {
+      taken.add(placed.placed.place);
+      places.set(file.name, placed.placed);
+    }
   }
   if (refused.length > 0) {
     throw new Error(`${count_say(refused.length, 'file')} of ${files.length} cannot be placed: ${refused.join('; ')}`);

@@ -23,6 +23,7 @@
  */
 
 import { errorStack, type ChRISEmbeddedResourceGroup, type ChrisPathNode, type FilteredResourceData } from '@fnndsc/cumin';
+import { PART_PREFIX, namePart_judge } from '@fnndsc/fond';
 
 import { files_getGroup } from './index.js';
 
@@ -121,7 +122,10 @@ export function listedRow_name(folder: string, row: string): string | null {
   const prefix: string = inside === '' ? '' : `${inside}/`;
   if (!named.startsWith(prefix)) return null;
   const name: string = named.slice(prefix.length);
-  if (name === '' || name === '.' || name === '..' || name.includes('/')) return null;
+  // One plain name for any machine it may be written on: no `/` or `\`, no NUL, not `.` or `..`, not a name a
+  // writer keeps for its unfinished files, and an ordinary name on Windows too.
+  if (name.includes('/') || name.includes('\\') || name.startsWith(PART_PREFIX)) return null;
+  if (namePart_judge(name, 'linux') !== null || namePart_judge(name, 'win32') !== null) return null;
   return name;
 }
 

@@ -279,10 +279,12 @@ export class HostDesk {
       this.line_require(line);
       // The place approved is the place written: resolved again after the answer, and refused if it now means
       // something else (a folder made, removed or swapped meanwhile).
+      // Compared by real path (a link swapped on the way changes it), and the token approved is the one written: the
+      // writer proves its root's identity again.
       const now: DeliveryPlacement = deliveryPlacement_resolve(request.destination, request.filename);
-      if (now.place !== place || now.folder !== placement.folder) throw new Error(`refused: where ${text_quote(request.filename)} would be written changed while it was being approved; nothing was written`);
+      if (now.placed.place !== placement.placed.place || now.folder !== placement.folder) throw new Error(`refused: where ${text_quote(request.filename)} would be written changed while it was being approved; nothing was written`);
       this.place_reserve(line, place, request.filename);
-      const placed: PlacedDelivery = { ...request, place, placed: now.placed };
+      const placed: PlacedDelivery = { ...request, place, placed: placement.placed };
       const result: FileDeliverResult = await this.options.file_deliver(placed);
       this.options.message_send({ type: 'deliverResult', deliverId, location: result.location, bytes: result.bytes });
     } catch (error: unknown) {

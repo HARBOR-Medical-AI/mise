@@ -167,7 +167,23 @@ export function placedCapabilities_set(given: Partial<PlacedCapabilities>): () =
 function macAcl_inheritableAllow(folder: string): boolean {
   const listing: SpawnSyncReturns<string> = spawnSync('/bin/ls', ['-lde', folder], { encoding: 'utf8' });
   if (listing.status !== 0) return true;
-  return listing.stdout.split('\n').some((line: string): boolean => /^\s*\d+:/.test(line) && /\ballow\b/.test(line) && /\b(file_inherit|directory_inherit)\b/.test(line));
+  return aclListing_inheritableAllow(listing.stdout);
+}
+
+/**
+ * Whether macOS's `ls -lde` listing of a folder shows an inheritable allow entry: an ACE line (`N: who allow
+ * rights`) whose rights include file_inherit or directory_inherit.
+ *
+ * @param listing - What `ls -lde` printed.
+ * @returns True when one is there.
+ *
+ * @example
+ * ```ts
+ * aclListing_inheritableAllow(' 0: user:bob allow read,file_inherit'); // true
+ * ```
+ */
+export function aclListing_inheritableAllow(listing: string): boolean {
+  return listing.split('\n').some((line: string): boolean => /^\s*\d+:/.test(line) && /\ballow\b/.test(line) && /\b(file_inherit|directory_inherit)\b/.test(line));
 }
 
 /**
@@ -497,6 +513,9 @@ export interface PlacedWrite {
  */
 export async function placedFile_write(placed: PlacedPath, source: NodeJS.ReadableStream, how: PlacedWrite): Promise<number> {
   const record: PlaceRecord = record_read(placed);
+  // Owner-only, whatever a caller passes: only these two modes are written.
+  const mode: number = how.mode;
+  if (mode !== 0o600 && mode !== 0o400) throw new Error('refused: a downloaded file is written 0600 or 0400 only; nothing was written');
   if (!capabilities.noFollow) throw new Error('refused: this platform cannot refuse a link where a file is written; nothing was written');
   if (record.parts.length === 0) throw new Error('refused: a folder is not a file to write; nothing was written');
   const folder: string = path.join(record.root.real, ...record.parts.slice(0, -1));
@@ -506,25 +525,49 @@ export async function placedFile_write(placed: PlacedPath, source: NodeJS.Readab
   standing_judge(target);
   const temporary: string = path.join(folder, `${PART_PREFIX}${randomBytes(8).toString('hex')}`);
   const handle: FileHandle = await fileOpen(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK, 0o600);
-  const held: Stats = await handle.stat();
+  let held: Stats | null = null;
   let published: boolean = false;
   try {
+    held = await handle.stat();
     temporary_prove(record.root, folder, temporary, held);
     const written: number = await stream_writeThrough(source, handle, how);
     await handle.sync();
     await handle.chmod(how.mode);
+    // The last moment before the commit: a cancel since, or a changed place, publishes nothing.
+    if (how.signal?.aborted === true) throw new Error('cancelled: the write was stopped before it was published');
     temporary_prove(record.root, folder, temporary, held);
     standing_judge(target);
     renameSync(temporary, target);
     published = true;
-    const now: Stats = lstatSync(target);
-    if (now.dev !== held.dev || now.ino !== held.ino) throw new Error(`publication unconfirmed: ${JSON.stringify(target)} is not the file just written; it was left as it is`);
+    publication_prove(record.root, folder, target, held);
     return written;
   } catch (error: unknown) {
-    if (!published) madeFile_remove(temporary, held);
-    throw error;
+    if (published) throw error;
+    const cleanup: string | null = held === null ? 'the file being written could not be looked at' : madeFile_remove(record.root, folder, temporary, held);
+    if (cleanup === null) throw error;
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${cleanup}`);
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * Proves a publication after the rename: the root unchanged, the folder its own, and the name holding the file just
+ * written. Anything else is reported as unconfirmed; the name is left as it is (nothing removed by path).
+ *
+ * @param root - The root.
+ * @param folder - The file's folder.
+ * @param target - Its name.
+ * @param held - What was written.
+ * @throws {Error} When the publication cannot be confirmed.
+ */
+function publication_prove(root: RootRecord, folder: string, target: string, held: Stats): void {
+  try {
+    folder_prove(root, folder);
+    const now: Stats = lstatSync(target);
+    if (now.dev !== held.dev || now.ino !== held.ino) throw new Error('the name holds another file');
+  } catch (error: unknown) {
+    throw new Error(`publication unconfirmed: ${JSON.stringify(target)}: ${error instanceof Error ? error.message : String(error)}; it was left as it is`);
   }
 }
 
@@ -607,17 +650,25 @@ function standing_judge(target: string): void {
 }
 
 /**
- * Removes a temporary file this writer made, only when its name still holds that file.
+ * Removes a temporary file this writer made, only while its folder is still inside the root and its name still
+ * holds that file; otherwise it is left, and the caller says so.
  *
+ * @param root - The root.
+ * @param folder - Its folder.
  * @param temporary - Its place.
  * @param held - What was made.
+ * @returns Null when removed (or already gone); else why it could not be.
  */
-function madeFile_remove(temporary: string, held: Stats): void {
+function madeFile_remove(root: RootRecord, folder: string, temporary: string, held: Stats): string | null {
   try {
+    folder_prove(root, folder);
     const now: Stats = lstatSync(temporary);
-    if (now.dev === held.dev && now.ino === held.ino) unlinkSync(temporary);
-  } catch {
-    // Gone, or not ours: left as it is.
+    if (now.dev !== held.dev || now.ino !== held.ino) return `its unfinished file ${JSON.stringify(temporary)} could not be confirmed as this write's, so it was left`;
+    unlinkSync(temporary);
+    return null;
+  } catch (error: unknown) {
+    if (code_read(error) === 'ENOENT') return null;
+    return `its unfinished file ${JSON.stringify(temporary)} could not be removed with certainty (${error instanceof Error ? error.message : String(error)})`;
   }
 }
 

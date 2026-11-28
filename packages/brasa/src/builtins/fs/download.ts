@@ -151,9 +151,16 @@ async function surfaceDownload_run(
 
   const delivered: string[] = [];
   const failed: string[] = [...refusedRows];
+  // Each name delivered once: a second file to the same name is refused, never written over the first.
+  const named: Set<string> = new Set<string>();
 
   for (const target of targets) {
     const filename: string = target.filename;
+    if (named.has(filename)) {
+      failed.push(chalk.red(`  ${target.path}: refused: another file of this download already goes to ${filename}`));
+      continue;
+    }
+    named.add(filename);
     try {
       const result: FileDeliverResult = await surface.fileDeliver({
         path: target.path,

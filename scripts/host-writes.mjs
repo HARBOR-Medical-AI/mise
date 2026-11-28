@@ -1,69 +1,79 @@
 #!/usr/bin/env node
 /**
- * @file Host-write ratchet: every place source code can change this machine's disk, start a program, or load
- * code it cannot be seen loading, is a reviewed call site.
+ * @file Host-write ratchet: every place source code can change this machine's disk, start a program, or run code
+ * it cannot be seen running, is a reviewed call site.
  *
  * What a download writes is placed and written by fond alone (packages/fond/src/placedPath.ts). Everything else
- * that writes the host (config, caches, tokens, state, staging) is listed here, one entry per concrete call, by
- * file, enclosing function and callee, with its count; any new one fails until it is listed with a reason. Read by
- * syntax, not by text:
+ * that writes the host (config, caches, tokens, state, staging) is listed here, one entry per call site, by file,
+ * enclosing function and callee, with its count and the reviewed purpose; a new one fails until it is listed, and
+ * the list itself is held to the change's base (scripts/lib/ratchetBase.mjs): an entry the base did not have, or a
+ * count above the base's, is reviewed on its own, never admitted by growing the list.
  *
- * - fs, fs/promises, node:fs, node:fs/promises in any import spelling (namespace, default, named, aliased),
- *   `require`, `createRequire(...)(...)`, `await import(...)`, `process.getBuiltinModule(...)`: a write call on
- *   such a binding is a site; any other use of the binding that is not a plain call of a reading function
- *   (computed access, passing it as a value) is a site too, since what it does cannot be read.
- * - Every child_process call is a site (a program can write anything).
- * - A computed module specifier, `process.binding`, `process.dlopen` are sites; `eval`, `new Function`, `vm` and a
- *   `Worker` with `eval: true` are refused outright.
- * - A third-party package must be on the reviewed list (scripts/host-writes-packages.json) as a non-writer or a
- *   writer; importing a writer is a site; an unlisted package fails until classified.
- * - `operatorFolder_place` / `operatorFile_place` (fond's operator origin) are called only from the declared
- *   sites, with the declared argument.
- * - A module that reads CUBE listings and has a host-write site that is not a reviewed exemption is reported:
- *   a download path must go through fond.
+ * Read with the TypeScript type checker, not by text: each call is resolved to the declaration it reaches (through
+ * aliases, re-exports, variables, destructuring, `.call`/`.apply`, `createRequire`, `globalThis`, element access),
+ * and judged by where that declaration lives:
  *
- * Run via `npm run lint:host-writes`; `--write-baseline` records today's sites (new ones need a reason added).
+ * - Node's fs, fs/promises (FileHandle methods included): a writing function is a site; a reading one is not.
+ * - child_process: every call is a site (a program can write anything).
+ * - `require` / a require made by `createRequire`, `import()`: a computed specifier is a site; a literal one names a
+ *   module (fs and child_process are sites, a package is classified).
+ * - `process.getBuiltinModule`, `process.binding`, `process.dlopen`: sites.
+ * - `eval`, `Function`, the vm module, a `Worker` with `eval: true`: refused.
+ * - A third-party package must be classified (scripts/host-writes-packages.json); a call into a writer package
+ *   is a site; an unclassified one fails.
+ * - Re-exporting an fs or child_process binding is a site; an fs module used as a value (passed, computed access)
+ *   is a site.
+ * - fond's operator origin (`operatorFolder_place`, `operatorFile_place`) is called only from its declared sites
+ *   with its declared argument; its capabilities seam (`placedCapabilities_set`) from no source file.
+ * - A module that reads CUBE listings and has a host-write site that is not a reviewed exemption is reported.
+ *
+ * Run via `npm run lint:host-writes`; `--write-baseline` records today's sites, keeping recorded purposes.
  *
  * @module
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, relative } from 'node:path';
+import { builtinModules, createRequire } from 'node:module';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { base_resolve, fileAtCommit_read } from './lib/ratchetBase.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const BASELINE = join(ROOT, 'scripts', 'host-writes-baseline.json');
-const PACKAGES = join(ROOT, 'scripts', 'host-writes-packages.json');
+const BASELINE_FILE = 'scripts/host-writes-baseline.json';
+const PACKAGES_FILE = 'scripts/host-writes-packages.json';
 
-/** fs functions that only read (a call of one of these is not a site). Anything else on an fs binding is. */
+/** fs functions (and FileHandle methods) that only read. */
 const FS_READS = new Set([
-  'access', 'accessSync', 'constants', 'createReadStream', 'exists', 'existsSync', 'fstat', 'fstatSync', 'lstat',
-  'lstatSync', 'opendir', 'opendirSync', 'read', 'readdir', 'readdirSync', 'readFile', 'readFileSync', 'readlink',
-  'readlinkSync', 'readSync', 'realpath', 'realpathSync', 'stat', 'statfs', 'statfsSync', 'statSync', 'watch',
-  'watchFile', 'unwatchFile', 'Dirent', 'Stats', 'promises', 'close', 'closeSync',
+  'access', 'accessSync', 'createReadStream', 'exists', 'existsSync', 'fstat', 'fstatSync', 'lstat', 'lstatSync',
+  'opendir', 'opendirSync', 'read', 'readdir', 'readdirSync', 'readFile', 'readFileSync', 'readlink', 'readlinkSync',
+  'readSync', 'readv', 'readvSync', 'realpath', 'realpathSync', 'stat', 'statfs', 'statfsSync', 'statSync', 'watch',
+  'watchFile', 'unwatchFile', 'close', 'closeSync', 'readLines', 'readableWebStream', 'glob', 'globSync', 'native',
 ]);
 const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']);
 const PROCESS_MODULES = new Set(['child_process', 'node:child_process']);
 const CODE_MODULES = new Set(['vm', 'node:vm']);
+const PROCESS_METHODS = new Set(['getBuiltinModule', 'binding', 'dlopen']);
 
 /** fond's operator origin: where it may be called, and with what. */
 const OPERATOR_SITES = [
   { file: 'packages/salsa/src/files/download.ts', args: ['destination'] },
   { file: 'packages/brasa/src/builtins/berth/berth.ts', args: ['folder'] },
   { file: 'packages/chell/src/core/deliveryPlace.ts', args: ['resolved'] },
+  { file: 'packages/fond/src/placedPath.ts', args: ['path.dirname(target)'] },
 ];
 const OPERATOR_FUNCTIONS = new Set(['operatorFolder_place', 'operatorFile_place']);
-/** Names whose import marks a module as reading CUBE listings. */
-const LISTING_NAMES = new Set(['files_listRecursive', 'files_listRecursiveChecked', 'files_path_isDirectory', 'FsItem', 'ListedRow', 'remoteTree_list', 'deliveryRows_list']);
+const SEAM_FUNCTIONS = new Set(['placedCapabilities_set']);
+/** Functions whose call marks a module as reading CUBE listings. */
+const LISTING_FUNCTIONS = new Set(['files_listRecursive', 'files_listRecursiveChecked', 'files_path_isDirectory', 'remoteTree_list', 'deliveryRows_list']);
 
 /**
- * The source files to read.
+ * The source files to read, relative to the root.
  *
  * @param base - The repository root.
- * @returns Their paths, relative to the root.
+ * @returns Their paths.
  */
 function sources_list(base) {
   const found = [];
@@ -75,7 +85,7 @@ function sources_list(base) {
       if (existsSync(src)) tree_walk(src, found);
     }
   }
-  return found.map((file) => relative(base, file)).sort();
+  return found.map((file) => relative(base, file).split(sep).join('/')).sort();
 }
 
 /**
@@ -100,15 +110,75 @@ function tree_walk(folder, found) {
  */
 function enclosing_name(node) {
   for (let at = node.parent; at; at = at.parent) {
-    if ((ts.isFunctionDeclaration(at) || ts.isMethodDeclaration(at) || ts.isFunctionExpression(at)) && at.name) return at.name.getText();
-    if ((ts.isArrowFunction(at) || ts.isFunctionExpression(at)) && at.parent && ts.isVariableDeclaration(at.parent)) return at.parent.name.getText();
-    if ((ts.isArrowFunction(at) || ts.isFunctionExpression(at)) && at.parent && ts.isPropertyAssignment(at.parent)) return at.parent.name.getText();
+    if ((ts.isFunctionDeclaration(at) || ts.isMethodDeclaration(at)) && at.name) return at.name.getText();
+    if ((ts.isArrowFunction(at) || ts.isFunctionExpression(at)) && at.parent && (ts.isVariableDeclaration(at.parent) || ts.isPropertyAssignment(at.parent))) return at.parent.name.getText();
+    if (ts.isFunctionExpression(at) && at.name) return at.name.getText();
   }
   return '<module>';
 }
 
 /**
- * The module a string literal names, when the node is one.
+ * Where a declaration lives: the ambient module it is declared in (`fs`, `child_process`…), the package of a
+ * node_modules file, or the repository file.
+ *
+ * @param declaration - The declaration.
+ * @returns Its home.
+ */
+function home_read(declaration) {
+  let module = null;
+  for (let at = declaration; at; at = at.parent) {
+    if (ts.isModuleDeclaration(at) && ts.isStringLiteral(at.name)) {
+      module = at.name.text;
+      break;
+    }
+  }
+  const file = declaration.getSourceFile().fileName.split(sep).join('/');
+  const inModules = file.lastIndexOf('/node_modules/');
+  let pkg = null;
+  if (inModules >= 0) {
+    const rest = file.slice(inModules + '/node_modules/'.length).split('/');
+    pkg = rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
+    if (pkg.startsWith('@types/')) pkg = pkg.slice('@types/'.length);
+  }
+  const lib = /\/typescript\/lib\/lib\.[^/]*\.d\.ts$/.test(file);
+  return { module, pkg, lib, file };
+}
+
+/**
+ * The declaration a call reaches: its resolved signature's, or (for `.call`, `.apply`) the function's own.
+ *
+ * @param checker - The checker.
+ * @param node - The call or new expression.
+ * @returns The declaration and the name it is known by, or null.
+ */
+function reached_read(checker, node) {
+  const callee = node.expression;
+  if (ts.isPropertyAccessExpression(callee) && ['call', 'apply'].includes(callee.name.text)) {
+    const signatures = checker.getTypeAtLocation(callee.expression).getCallSignatures();
+    const declaration = signatures[0]?.getDeclaration();
+    if (declaration) return { declaration, name: declaration.name?.getText() ?? callee.expression.getText() };
+  }
+  const signature = checker.getResolvedSignature(node);
+  const declaration = signature?.getDeclaration();
+  if (!declaration) return null;
+  let name = declaration.name?.getText();
+  if (!name && declaration.parent && ts.isInterfaceDeclaration(declaration.parent)) name = declaration.parent.name.text;
+  return { declaration, name: name ?? '?' };
+}
+
+/**
+ * The interface a member is declared in, when it is one (FileHandle, Require, Process).
+ *
+ * @param declaration - The declaration.
+ * @returns The interface's name, or null.
+ */
+function owner_read(declaration) {
+  const parent = declaration.parent;
+  return parent && (ts.isInterfaceDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name ? parent.name.text : null;
+}
+
+/**
+ * The module a string literal names.
  *
  * @param node - The node.
  * @returns The specifier, or null.
@@ -118,162 +188,273 @@ function literal_read(node) {
 }
 
 /**
- * Reads one file: its sites, its refusals, its packages, its operator calls, whether it reads listings.
+ * A bare package name from a specifier, or null for a relative, node or workspace one.
+ *
+ * @param specifier - The specifier.
+ * @returns The package.
+ */
+function package_name(specifier) {
+  if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('node:') || specifier.startsWith('@fnndsc/')) return null;
+  const parts = specifier.split('/');
+  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return builtinModules.includes(name) ? null : name;
+}
+
+/**
+ * Judges one call or new expression.
+ *
+ * @param checker - The checker.
+ * @param node - The node.
+ * @param found - Where sites, refusals and notes go.
+ * @param packages - The package classification.
+ */
+function call_judge(checker, node, found, packages) {
+  const site = (callee) => found.sites.push(`${found.file}::${enclosing_name(node)}::${callee}`);
+  const reached = reached_read(checker, node);
+  const specifier = node.arguments?.[0];
+  if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    module_judge(literal_read(specifier), 'import', site, found);
+    return;
+  }
+  // A class constructed by name (`new fs.WriteStream(…)`): judged by the class, whose constructor may be its base's.
+  if (ts.isNewExpression(node)) {
+    const named = checker.getSymbolAtLocation(node.expression);
+    const target = named && named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
+    const declaration = target?.declarations?.[0];
+    const home = declaration ? home_read(declaration) : null;
+    if (home?.module && FS_MODULES.has(home.module) && target.name === 'WriteStream') {
+      site('fs.WriteStream');
+      return;
+    }
+  }
+  if (!reached) return;
+  const home = home_read(reached.declaration);
+  const owner = owner_read(reached.declaration);
+  if (home.lib && (reached.name === 'eval' || owner === 'FunctionConstructor' || reached.name === 'FunctionConstructor')) {
+    found.refusals.push(`${found.file}: ${reached.name === 'eval' ? 'eval' : 'Function'} (code from a string is not read by this lint)`);
+    return;
+  }
+  if (home.module !== null && CODE_MODULES.has(home.module)) {
+    found.refusals.push(`${found.file}: the vm module (code from a string is not read by this lint)`);
+    return;
+  }
+  if (home.pkg === 'node' && reached.name === 'Worker' && node.arguments?.[1] && /\beval\s*:\s*true\b/.test(node.arguments[1].getText())) {
+    found.refusals.push(`${found.file}: a Worker with eval`);
+    return;
+  }
+  if (home.pkg === 'node' && (owner === 'Require' || owner === 'RequireFunction' || (reached.name === 'require' && owner === null))) {
+    module_judge(literal_read(specifier), 'require', site, found);
+    return;
+  }
+  if (home.pkg === 'node' && owner === 'Process' && PROCESS_METHODS.has(reached.name)) {
+    site(`process.${reached.name}`);
+    return;
+  }
+  if (home.module !== null && FS_MODULES.has(home.module)) {
+    // A module function (or a FileHandle method) that is not a read; the WriteStream constructor. Methods of
+    // what a read returns (Stats, Dirent, a watcher, a read stream) are not writes.
+    if (owner === 'WriteStream') site('fs.WriteStream');
+    else if ((owner === null || owner === 'FileHandle' || owner.endsWith('Fn')) && !FS_READS.has(reached.name) && !(owner?.endsWith('Fn') && /^(stat|lstat|readdir|realpath|readFile|readlink|exists|access)/i.test(owner))) site(`${owner === 'FileHandle' ? 'FileHandle' : 'fs'}.${reached.name}`);
+    return;
+  }
+  if (home.module !== null && PROCESS_MODULES.has(home.module)) {
+    // Starting a program; a started one's own methods (on, once, kill) start nothing.
+    if (owner === null) site(`child_process.${reached.name}`);
+    return;
+  }
+  if (home.pkg !== null && home.pkg !== 'node' && packages[home.pkg] === 'writer') {
+    site(`package:${home.pkg}.${reached.name}`);
+    return;
+  }
+  fond_judge(node, reached, home, found);
+}
+
+/**
+ * Judges a module a require or import names.
+ *
+ * @param name - The specifier, or null when computed.
+ * @param how - `require` or `import`.
+ * @param site - Adds a site.
+ * @param found - Where package notes go.
+ */
+function module_judge(name, how, site, found) {
+  if (name === null) {
+    site(`${how}(computed)`);
+    return;
+  }
+  if (FS_MODULES.has(name) || PROCESS_MODULES.has(name)) site(`${how}(${name})`);
+  if (CODE_MODULES.has(name)) found.refusals.push(`${found.file}: ${how}s the vm module`);
+  const pkg = package_name(name);
+  if (pkg !== null) found.packages.add(pkg);
+}
+
+/**
+ * Notes a call that reaches fond's operator origin, its seam, or a CUBE listing.
+ *
+ * @param node - The call.
+ * @param reached - What it reaches.
+ * @param home - Where that lives.
+ * @param found - Where notes go.
+ */
+function fond_judge(node, reached, home, found) {
+  const repoFile = home.file.split('/packages/').pop();
+  if (home.file.endsWith('fond/src/placedPath.ts') || home.file.includes('/fond/dist/placedPath')) {
+    if (OPERATOR_FUNCTIONS.has(reached.name)) found.operatorCalls.push({ fn: reached.name, arg: node.arguments[0]?.getText() ?? '', line: node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1 });
+    if (SEAM_FUNCTIONS.has(reached.name)) found.refusals.push(`${found.file}: calls ${reached.name}, the writer's test seam (tests only)`);
+  }
+  if (LISTING_FUNCTIONS.has(reached.name) && repoFile !== undefined) found.listing = true;
+}
+
+/**
+ * Judges a value use of an fs or child_process module, and a re-export of one of its bindings.
+ *
+ * @param checker - The checker.
+ * @param node - An identifier or an export declaration.
+ * @param found - Where sites go.
+ */
+function value_judge(checker, node, found) {
+  if (ts.isExportDeclaration(node)) {
+    const name = literal_read(node.moduleSpecifier);
+    if (name !== null && (FS_MODULES.has(name) || PROCESS_MODULES.has(name))) found.sites.push(`${found.file}::<module>::re-export(${name})`);
+    return;
+  }
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) return;
+  if (ts.isCallExpression(parent) && parent.expression === node) return;
+  if (ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) return;
+  if (ts.isTypeQueryNode(parent) || ts.isQualifiedName(parent) || ts.isTypeReferenceNode(parent)) return;
+  const symbol = checker.getSymbolAtLocation(node);
+  if (!symbol) return;
+  const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const declaration = target.valueDeclaration ?? target.declarations?.[0];
+  if (!declaration) return;
+  // A whole module (`import * as fs`, a default fs import) used as a value: what it does cannot be read.
+  if (ts.isSourceFile(declaration) || ts.isModuleDeclaration(declaration)) {
+    const home = home_read(declaration);
+    const name = ts.isModuleDeclaration(declaration) && ts.isStringLiteral(declaration.name) ? declaration.name.text : home.module;
+    if (name !== null && (FS_MODULES.has(name) || PROCESS_MODULES.has(name))) found.sites.push(`${found.file}::${enclosing_name(node)}::${name}(unresolved)`);
+  }
+}
+
+/**
+ * Builds the program over every source file.
  *
  * @param base - The repository root.
- * @param file - The file, relative.
- * @returns What it holds.
+ * @param files - The files, relative.
+ * @returns The program.
  */
-export function file_read(base, file) {
-  const text = readFileSync(join(base, file), 'utf8');
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const found = { sites: [], refusals: [], packages: new Set(), operatorCalls: [], listing: false };
-  const fsBindings = new Map(); // local name -> 'namespace' | function name
-  const processBindings = new Set();
-  const site_add = (node, callee) => { found.sites.push(`${file}::${enclosing_name(node)}::${callee}`); };
-  const binding_note = (moduleName, clause) => {
-    const fsModule = FS_MODULES.has(moduleName);
-    const processModule = PROCESS_MODULES.has(moduleName);
-    if (!clause) return;
-    if (clause.name) {
-      if (fsModule) fsBindings.set(clause.name.text, 'namespace');
-      if (processModule) processBindings.add(clause.name.text);
-    }
-    const named = clause.namedBindings;
-    if (!named) return;
-    if (ts.isNamespaceImport(named)) {
-      if (fsModule) fsBindings.set(named.name.text, 'namespace');
-      if (processModule) processBindings.add(named.name.text);
-      return;
-    }
-    for (const element of named.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      if (fsModule) fsBindings.set(element.name.text, imported);
-      if (processModule) processBindings.add(element.name.text);
-      if (LISTING_NAMES.has(imported)) found.listing = true;
-    }
-  };
-  const package_note = (specifier) => {
-    if (specifier.startsWith('.') || specifier.startsWith('node:') || specifier.startsWith('@fnndsc/') || specifier.startsWith('/')) return;
-    const parts = specifier.split('/');
-    const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-    if (require('node:module').builtinModules.includes(name)) return;
-    found.packages.add(name);
-  };
+function program_make(base, files) {
+  return ts.createProgram(files.map((file) => join(base, file)), {
+    noEmit: true, allowJs: false, skipLibCheck: true, strict: false, target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.ReactJSX,
+    types: ['node'], esModuleInterop: true, allowSyntheticDefaultImports: true, resolveJsonModule: true,
+  });
+}
+
+/**
+ * Reads one file of a program.
+ *
+ * @param program - The program.
+ * @param base - The repository root.
+ * @param file - The file, relative.
+ * @param packages - The package classification.
+ * @returns Its sites, refusals, packages, operator calls, and whether it reads listings.
+ */
+export function file_read(program, base, file, packages) {
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(join(base, file));
+  const found = { file, sites: [], refusals: [], packages: new Set(), operatorCalls: [], listing: false };
+  if (!source) return found;
   const visit = (node) => {
     if (ts.isImportDeclaration(node)) {
-      const moduleName = literal_read(node.moduleSpecifier);
-      if (moduleName !== null && !node.importClause?.isTypeOnly) {
-        binding_note(moduleName, node.importClause);
-        package_note(moduleName);
-        if (CODE_MODULES.has(moduleName)) found.refusals.push(`${file}: imports ${moduleName} (code from a string is not read by this lint)`);
+      const name = literal_read(node.moduleSpecifier);
+      if (name !== null && !node.importClause?.isTypeOnly) {
+        const pkg = package_name(name);
+        if (pkg !== null) found.packages.add(pkg);
+        if (CODE_MODULES.has(name)) found.refusals.push(`${file}: imports the vm module`);
       }
       return;
     }
-    if (ts.isCallExpression(node)) call_judge(node);
-    if (ts.isNewExpression(node)) new_judge(node);
-    if (ts.isIdentifier(node) && fsBindings.has(node.text) && fsBindings.get(node.text) === 'namespace') value_judge(node);
+    if (ts.isExportDeclaration(node)) value_judge(checker, node, found);
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) call_judge(checker, node, found, packages);
+    if (ts.isIdentifier(node)) value_judge(checker, node, found);
+    if (ts.isElementAccessExpression(node) && literal_read(node.argumentExpression) === null) {
+      const type = checker.getTypeAtLocation(node.expression);
+      const declaration = type.getSymbol()?.declarations?.[0];
+      const home = declaration ? home_read(declaration) : null;
+      if (home?.module && (FS_MODULES.has(home.module) || PROCESS_MODULES.has(home.module))) found.sites.push(`${file}::${enclosing_name(node)}::${home.module}(computed)`);
+    }
     ts.forEachChild(node, visit);
-  };
-  const call_judge = (node) => {
-    const callee = node.expression;
-    if (ts.isIdentifier(callee) && callee.text === 'eval') found.refusals.push(`${file}: eval`);
-    if (ts.isIdentifier(callee) && (callee.text === 'require' || callee.text === 'createRequire')) {
-      const name = literal_read(node.arguments[0]);
-      if (callee.text === 'require' && name === null) site_add(node, 'require(computed)');
-      if (name !== null && (FS_MODULES.has(name) || PROCESS_MODULES.has(name))) site_add(node, `require(${name})`);
-    }
-    if (callee.kind === ts.SyntaxKind.ImportKeyword) {
-      const name = literal_read(node.arguments[0]);
-      if (name === null) site_add(node, 'import(computed)');
-      else if (FS_MODULES.has(name) || PROCESS_MODULES.has(name)) site_add(node, `import(${name})`);
-      else package_note(name);
-    }
-    if (ts.isPropertyAccessExpression(callee) && callee.expression.getText() === 'process' && ['getBuiltinModule', 'binding', 'dlopen'].includes(callee.name.text)) site_add(node, `process.${callee.name.text}`);
-    if (ts.isIdentifier(callee) && fsBindings.has(callee.text)) {
-      const fn = fsBindings.get(callee.text);
-      if (fn !== 'namespace' && !FS_READS.has(fn)) site_add(node, `fs.${fn}`);
-    }
-    if (ts.isIdentifier(callee) && processBindings.has(callee.text)) site_add(node, `child_process.${callee.text}`);
-    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && processBindings.has(callee.expression.text)) site_add(node, `child_process.${callee.name.text}`);
-    if (ts.isIdentifier(callee) && OPERATOR_FUNCTIONS.has(callee.text)) found.operatorCalls.push({ fn: callee.text, arg: node.arguments[0]?.getText() ?? '', line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1 });
-  };
-  const new_judge = (node) => {
-    const name = node.expression.getText();
-    if (name === 'Function') found.refusals.push(`${file}: new Function`);
-    if (name === 'Worker' && node.arguments?.[1] && /eval\s*:\s*true/.test(node.arguments[1].getText())) found.refusals.push(`${file}: Worker with eval`);
-    if (/(^|\.)WriteStream$/.test(name)) site_add(node, 'fs.WriteStream');
-  };
-  const value_judge = (node) => {
-    const parent = node.parent;
-    if (ts.isImportClause(parent) || ts.isNamespaceImport(parent) || ts.isImportSpecifier(parent)) return;
-    // fs.readFileSync(...): a read; fs.writeFileSync(...), fs.promises.writeFile(...): a site.
-    if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
-      let member = parent.name.text;
-      let access = parent;
-      if (member === 'promises' && ts.isPropertyAccessExpression(access.parent) && access.parent.expression === access) {
-        access = access.parent;
-        member = access.name.text;
-      }
-      if (FS_READS.has(member)) return;
-      site_add(node, `fs.${member}`);
-      return;
-    }
-    // Anything else (computed access, passed as a value, spread): what it does cannot be read here.
-    site_add(node, 'fs(unresolved)');
   };
   visit(source);
   return found;
 }
 
 /**
- * Reads every source file and judges it against the baseline and the package list.
+ * Reads the whole repository and judges it against the baseline, the package list and the base.
  *
  * @param base - The repository root.
  * @param baseline - Reviewed sites: key -> { count, reason }.
  * @param packages - Reviewed packages: name -> 'reader' | 'writer'.
+ * @param atBase - The baseline at the change's base, or null when the base has none.
  * @returns The faults, and the sites counted.
  */
-export function repo_judge(base, baseline, packages) {
+export function repo_judge(base, baseline, packages, atBase = null) {
   const faults = [];
   const counts = new Map();
-  for (const file of sources_list(base)) {
-    const found = file_read(base, file);
+  const files = sources_list(base);
+  const program = program_make(base, files);
+  for (const file of files) {
+    const found = file_read(program, base, file, packages);
     faults.push(...found.refusals);
     for (const site of found.sites) counts.set(site, (counts.get(site) ?? 0) + 1);
-    for (const name of found.packages) {
-      if (!(name in packages)) faults.push(`${file}: imports ${name}, a package not yet classified (scripts/host-writes-packages.json: reader or writer)`);
-      else if (packages[name] === 'writer') counts.set(`${file}::<module>::package:${name}`, (counts.get(`${file}::<module>::package:${name}`) ?? 0) + 1);
-    }
+    for (const name of found.packages) if (!(name in packages)) faults.push(`${file}: imports ${name}, a package not yet classified (${PACKAGES_FILE}: reader or writer)`);
     for (const call of found.operatorCalls) {
-      // fond's own placing builds on its operator origin internally.
-      if (file === 'packages/fond/src/placedPath.ts') continue;
       const allowed = OPERATOR_SITES.find((one) => one.file === file);
       if (!allowed || !allowed.args.includes(call.arg)) faults.push(`${file}:${call.line}: ${call.fn}(${call.arg}) is not a declared operator site (fond's operator origin is for the destination the operator named)`);
     }
     if (found.listing) {
-      for (const site of new Set(found.sites)) {
-        if (!(baseline[site]?.reason ?? '').startsWith('reviewed:')) faults.push(`${site}: a module that reads CUBE listings writes the host outside fond's writers (a reviewed exemption needs a "reviewed:" reason)`);
-      }
+      for (const site of new Set(found.sites)) if (!(baseline[site]?.reason ?? '').startsWith('reviewed:')) faults.push(`${site}: a module that reads CUBE listings writes the host outside fond's writers (a reviewed exemption needs a "reviewed:" reason)`);
     }
   }
   for (const [site, count] of counts) {
     const listed = baseline[site];
-    if (!listed) faults.push(`${site}: a host write not yet reviewed (add it to scripts/host-writes-baseline.json with its reason)`);
+    if (!listed) faults.push(`${site}: a host write not yet reviewed (add it to ${BASELINE_FILE} with its purpose)`);
     else if (count > listed.count) faults.push(`${site}: ${count} calls, ${listed.count} reviewed`);
+    else if (!listed.reason || listed.reason.startsWith('existing before')) faults.push(`${site}: its entry says no reviewed purpose`);
+  }
+  if (atBase !== null) {
+    for (const [site, entry] of Object.entries(baseline)) {
+      const before = atBase[site];
+      if (!before) faults.push(`${site}: ${BASELINE_FILE} gains it, which the base did not list: a new host write is reviewed on its own, not admitted by growing the list`);
+      else if (entry.count > before.count) faults.push(`${site}: ${BASELINE_FILE} raises it from ${before.count} to ${entry.count}: reviewed on its own`);
+    }
   }
   return { faults, counts };
 }
 
 /** Runs the ratchet. */
 function main() {
-  const baseline = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
-  const packages = existsSync(PACKAGES) ? JSON.parse(readFileSync(PACKAGES, 'utf8')) : {};
-  const { faults, counts } = repo_judge(ROOT, baseline, packages);
+  const baseline = existsSync(join(ROOT, BASELINE_FILE)) ? JSON.parse(readFileSync(join(ROOT, BASELINE_FILE), 'utf8')) : {};
+  const packages = existsSync(join(ROOT, PACKAGES_FILE)) ? JSON.parse(readFileSync(join(ROOT, PACKAGES_FILE), 'utf8')) : {};
+  let atBase = null;
+  let baseNote = '';
+  if (!process.argv.includes('--write-baseline')) {
+    try {
+      const resolved = base_resolve(process.env, ROOT);
+      const text = fileAtCommit_read(resolved.sha, BASELINE_FILE, ROOT);
+      atBase = text === null ? null : JSON.parse(text);
+      baseNote = text === null ? `; the base (${resolved.how}, ${resolved.sha.slice(0, 8)}) has no list yet: this change brings it` : `; held to the base (${resolved.how}, ${resolved.sha.slice(0, 8)})`;
+    } catch (error) {
+      console.error(`host-writes: ${error.message}`);
+      process.exit(2);
+    }
+  }
+  const { faults, counts } = repo_judge(ROOT, baseline, packages, atBase);
   if (process.argv.includes('--write-baseline')) {
     const written = {};
-    for (const [site, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) written[site] = { count, reason: baseline[site]?.reason ?? 'existing before B4 (review when touched)' };
-    writeFileSync(BASELINE, `${JSON.stringify(written, null, 2)}\n`);
+    for (const [site, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) written[site] = { count, reason: baseline[site]?.reason ?? '' };
+    writeFileSync(join(ROOT, BASELINE_FILE), `${JSON.stringify(written, null, 2)}\n`);
     console.log(`host-writes: recorded ${counts.size} site(s)`);
     return;
   }
@@ -282,8 +463,7 @@ function main() {
     for (const fault of faults) console.error(`  ${fault}`);
     process.exit(1);
   }
-  const lower = [...counts].filter(([site, count]) => baseline[site] && count < baseline[site].count).length;
-  console.log(`host-writes: ${counts.size} reviewed host-write site(s) hold${lower > 0 ? `; ${lower} fell (lower them with --write-baseline)` : ''}`);
+  console.log(`host-writes: ${counts.size} reviewed host-write site(s) hold${baseNote}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

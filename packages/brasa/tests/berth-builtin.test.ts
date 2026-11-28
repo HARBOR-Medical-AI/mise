@@ -15,6 +15,8 @@ import { cuminMock_install } from './support/cuminMock.js';
 /** The fake CUBE: file paths with their bytes and the size the listing reports. */
 interface FakeFile { bytes: Buffer; size: number }
 const cubeFiles: Map<string, FakeFile> = new Map();
+/** Folders of the fake CUBE that stand and hold nothing. */
+const cubeEmpty: Set<string> = new Set();
 /** Links in the fake CUBE: path to target. */
 const cubeLinks: Map<string, string> = new Map();
 
@@ -41,6 +43,8 @@ function cubeFile_put(path: string, text: string, size?: number): void {
 function cubeFolder_list(folder: string): { ok: true; value: Array<{ name: string; type: string; size: number; owner: string; date: string; target?: string }> } | { ok: false } {
   const prefix: string = folder === '/' ? '/' : `${folder}/`;
   const entries: Map<string, { name: string; type: string; size: number; owner: string; date: string; target?: string }> = new Map();
+  if (cubeEmpty.has(folder)) return { ok: true, value: [] };
+  for (const empty of cubeEmpty) if (posix.dirname(empty) === folder) entries.set(posix.basename(empty), { name: posix.basename(empty), type: 'dir', size: 0, owner: 'alice', date: '' });
   for (const [path, file] of cubeFiles) {
     if (!path.startsWith(prefix)) continue;
     const rest: string[] = path.slice(prefix.length).split('/');
@@ -162,6 +166,7 @@ beforeEach(() => {
   process.env['MISE_BERTH_ANCHORS'] = anchors;
   process.env['MISE_BERTH_OUTGOING'] = outgoing;
   cubeFiles.clear();
+  cubeEmpty.clear();
   cubeLinks.clear();
   cubeOddNames.clear();
   cubeFile_put(`${NODE_DATA}/sub-01/anat/t1.nii`, 'T1T1');
@@ -320,6 +325,20 @@ describe('berth anchor: names', () => {
     expect(readFileSync(join(anchors, 'weights', 'model.pt'), 'utf8')).toBe(before);
     expect(berthState_read(anchors).anchors.map((anchor) => anchor.name)).toEqual(['weights']);
     expect(escaped_find()).toEqual([]);
+  });
+
+  it('an empty folder anchors as an empty anchor; a refresh to empty leaves an empty one standing', async () => {
+    cubeEmpty.add('/home/alice/uploads/empty');
+    expect((await builtin_berth(['anchor', '~/uploads/empty'])).status).toBe('ok');
+    expect(readdirSync(join(anchors, 'empty'))).toEqual([]);
+    expect(berthState_read(anchors).anchors.map((anchor) => anchor.name)).toEqual(['empty']);
+    await builtin_berth(['anchor', '~/uploads/weights']);
+    for (const path of [...cubeFiles.keys()]) if (path.startsWith('/home/alice/uploads/weights/')) cubeFiles.delete(path);
+    cubeEmpty.add('/home/alice/uploads/weights');
+    process.exitCode = 0;
+    expect((await builtin_berth(['anchor', '~/uploads/weights', '--refresh'])).status).toBe('ok');
+    expect(readdirSync(join(anchors, 'weights'))).toEqual([]);
+    expect(berthState_read(anchors).anchors.find((anchor) => anchor.name === 'weights')?.files).toEqual([]);
   });
 
   it('an anchor that stands is refused without --refresh, and downloaded again with it', async () => {

@@ -22,7 +22,7 @@ import {
   runtimeOutput_err,
 } from "@fnndsc/cumin";
 import { ChrisPathNode } from "@fnndsc/cumin";
-import { files_listRecursive, type FsItem } from './listing.js';
+import { files_listRecursiveChecked, type CheckedListing, type FsItem } from './listing.js';
 import { fileContent_getPipeline, fileContent_getPipelineBinary } from './pipeline_content';
 import { fileContent_getRegular, fileContent_getRegularBinary, fileContent_getRegularStream } from './regular_content';
 import { fileContent_getPACS, fileContent_getPACSBinary } from './pacs_content';
@@ -44,9 +44,12 @@ export async function files_copyRecursively(srcPath: string, destPath: string): 
     // For a copy, we create the target root first.
     await files_mkdir(destPath);
 
-    const items: FsItem[] = await files_listRecursive(srcPath);
+    // A row the listing refused is not copied, and the copy is not called complete.
+    const listed: CheckedListing = await files_listRecursiveChecked(srcPath);
+    const items: FsItem[] = listed.rows;
     let successCount: number = 0;
-    let failCount: number = 0;
+    let failCount: number = listed.refused.length;
+    for (const refused of listed.refused) errorStack.stack_push('error', `copy: ${JSON.stringify(refused.path)} was not copied: ${refused.reason}`);
     // The folders each target folder holds, listed once: a file is never
     // copied onto a folder's name, and a large copy pays one listing per
     // folder rather than one per file.
