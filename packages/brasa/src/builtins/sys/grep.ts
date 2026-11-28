@@ -49,7 +49,7 @@ import { storePath_resolve } from '../utils.js';
 import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { itemType_isContainer } from '../../core/itemKinds.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { commandLine_parse, declaredCommand_run, type LineParse } from '../../core/commandParse.js';
+import { declaredCommand_run, declaredLine_parse } from '../../core/commandParse.js';
 import { listingIn_take, type ListingModel } from '../../core/listing.js';
 import { answerKinds_get } from '../../core/answerKinds.js';
 import { surface_get } from '../../core/surface.js';
@@ -661,9 +661,8 @@ function grepLine_read(args: CommandArguments<typeof GREP_GRAMMAR>): GrepLine {
  * ```
  */
 export async function grepHostLine_read(words: readonly ShellWord[]): Promise<string | null> {
-  const parsed: LineParse = await commandLine_parse(grepCommand, words);
-  if (!parsed.ok) return null;
-  const args: CommandArguments<typeof GREP_GRAMMAR> = parsed.args as unknown as CommandArguments<typeof GREP_GRAMMAR>;
+  const args: CommandArguments<typeof GREP_GRAMMAR> | null = await declaredLine_parse(grepCommand, words);
+  if (args === null) return null;
   const { ask, layout } = grepLine_read(args);
   if (ask.patterns.length === 0 || args.operands.files.length > 0 || layout.recursive) return null;
   return grepLine_render(ask, layout);
