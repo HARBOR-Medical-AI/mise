@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { namePart_judge } from '../src/hostPlace.js';
-import { aclListing_inheritableAllow, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { UnconfirmedPublication, aclListing_inheritableAllow, localPath_kind, placed_isOwn, publication_isUnconfirmed, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
 import * as fondIndex from '../src/index.js';
 
 /** The temporary folder each test works in (its own), from the test runner's TMPDIR. */
@@ -247,6 +247,98 @@ describe('a `\\` in a name', () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe('what a writer says, and what a place is', () => {
+  it('an unconfirmed publication is known by its class, never by a code another error carries', () => {
+    const unconfirmed: UnconfirmedPublication = new UnconfirmedPublication('publication unconfirmed');
+    expect(publication_isUnconfirmed(unconfirmed)).toBe(true);
+    expect(unconfirmed.code).toBe('PUBLICATION_UNCONFIRMED');
+    expect(publication_isUnconfirmed(Object.assign(new Error('x'), { code: 'PUBLICATION_UNCONFIRMED' }))).toBe(false);
+    expect(publication_isUnconfirmed('PUBLICATION_UNCONFIRMED')).toBe(false);
+  });
+
+  it('a token is fond\'s own only when fond made it', () => {
+    const real: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    expect(placed_isOwn(real)).toBe(true);
+    expect(placed_isOwn({ ...real })).toBe(false);
+    expect(placed_isOwn(null)).toBe(false);
+    expect(placed_isOwn('x')).toBe(false);
+  });
+
+  it('a local path is a file, a folder, something else, or nothing', () => {
+    writeFileSync(path.join(dest, 'f'), 'x');
+    expect(localPath_kind(path.join(dest, 'f'))).toBe('file');
+    expect(localPath_kind(dest)).toBe('folder');
+    expect(localPath_kind('/dev/null')).toBe('other');
+    expect(localPath_kind(path.join(dest, 'missing'))).toBeNull();
+  });
+});
+
+describe('places that went away', () => {
+  it('a destination removed after placing: refused, nothing written', async () => {
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'f'));
+    rmSync(dest, { recursive: true, force: true });
+    await expect(placedFile_write(placed, text_stream('x'), { mode: 0o600 })).rejects.toThrow('could not be looked at');
+    expect(existsSync(dest)).toBe(false);
+  });
+
+  it('a folder removed after placing: refused, nothing written', async () => {
+    mkdirSync(path.join(dest, 'sub'));
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'sub/f'));
+    rmSync(path.join(dest, 'sub'), { recursive: true, force: true });
+    await expect(placedFile_write(placed, text_stream('x'), { mode: 0o600 })).rejects.toThrow('could not be looked at');
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  it('a folder that cannot be looked into: a child through it is refused', () => {
+    if (process.getuid?.() === 0) return;
+    mkdirSync(path.join(dest, 'locked'));
+    chmodSync(path.join(dest, 'locked'), 0o000);
+    try {
+      const placing: Placing = placed_child(placed_take(operatorFolder_place(dest, false)), 'locked/x');
+      expect(placing.ok).toBe(false);
+      expect(placing.ok ? '' : placing.reason).toContain('could not be looked at');
+    } finally {
+      chmodSync(path.join(dest, 'locked'), 0o700);
+    }
+  });
+
+  it('an operator folder that is not a folder, or cannot be looked at, is refused', () => {
+    writeFileSync(path.join(dest, 'plain'), 'x');
+    expect(operatorFolder_place(path.join(dest, 'plain'), false).ok).toBe(false);
+  });
+});
+
+describe('a temporary file someone else touched', () => {
+  /** A stream that, once a chunk is written, does something to the writer's temporary file, then fails. */
+  function stream_meddling(meddle: (temporary: string) => void): PassThrough {
+    const stream: PassThrough = new PassThrough();
+    stream.write('first');
+    setTimeout((): void => {
+      const [temporary] = parts_left(dest);
+      if (temporary !== undefined) meddle(path.join(dest, temporary));
+      stream.destroy(new Error('the source failed'));
+    }, 50);
+    return stream;
+  }
+
+  it('gone already: the failure is said as it was, nothing left', async () => {
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'f'));
+    await expect(placedFile_write(placed, stream_meddling((temporary: string): void => { rmSync(temporary); }), { mode: 0o600 })).rejects.toThrow(/^the source failed$/);
+    expect(readdirSync(dest)).toEqual([]);
+  });
+
+  it('replaced by another file: left as it is, and said', async () => {
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'f'));
+    const meddle = (temporary: string): void => {
+      renameSync(temporary, path.join(top, 'moved'));
+      writeFileSync(temporary, 'someone else');
+    };
+    await expect(placedFile_write(placed, stream_meddling(meddle), { mode: 0o600 })).rejects.toThrow('could not be confirmed as this write\'s');
+    expect(parts_left(dest)).toHaveLength(1);
+    expect(existsSync(path.join(dest, 'f'))).toBe(false);
   });
 });
 
