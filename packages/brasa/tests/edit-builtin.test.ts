@@ -15,11 +15,13 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   },
 }));
 const mockStackPop = jest.fn(() => undefined as { message: string } | undefined);
+/** What a save left on the error stack, oldest first: what the save's mark drains. */
+const mockLeft: Array<{ type: 'error' | 'warning'; message: string }> = [];
 const mockInvalidate = jest.fn();
 cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => (renderedErr !== undefined ? { status: 'error', rendered, renderedErr } : { status: 'error', rendered }),
-  errorStack: { stack_pop: mockStackPop, stack_search: () => [], checkpoint_mark: () => 0, checkpoint_drain: () => [] },
+  errorStack: { stack_pop: mockStackPop, stack_search: () => [], checkpoint_mark: () => 0, checkpoint_drain: () => mockLeft.splice(0) },
   listCache_get: jest.fn(() => ({ cache_invalidate: mockInvalidate })),
 }));
 jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
@@ -28,7 +30,9 @@ jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: 
 const mockCat = jest.fn();
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({ files_cat: mockCat }));
 /** A save salsa refuses, with its reason on the error stack. */
-const write_refuse = (reason: string) => async (): Promise<boolean> => { mockStackPop.mockReturnValueOnce({ message: reason }); return false; };
+const write_refuse = (reason: string) => async (): Promise<boolean> => { mockLeft.push({ type: 'error', message: reason }); return false; };
+/** A save salsa makes, or refuses, leaving these messages behind it. */
+const write_leave = (written: boolean, ...left: Array<{ type: 'error' | 'warning'; message: string }>) => async (): Promise<boolean> => { mockLeft.push(...left); return written; };
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
@@ -158,6 +162,29 @@ describe('builtin_edit', () => {
     expect(readFileSync(kept, 'utf8')).toBe('EDITED CONTENT');
     expect(statSync(kept).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(kept)).mode & 0o777).toBe(0o700);
+  });
+
+  it('says the save\'s error as the reason, not a warning left after it, and says the warning too', async () => {
+    mockCat.mockResolvedValue(ok('original'));
+    mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
+    mockWrite.mockImplementation(write_leave(false,
+      { type: 'error', message: '[file_replace] | Could not rewrite /home/chris/notes.txt: the file there could not be set aside. It is as it was.' },
+      { type: 'warning', message: '[leftover_remove] | The new content was left at /home/chris/.notes.txt.mise-new-1a2b' }));
+    const env = await builtin_edit(['notes.txt']);
+    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    expect(said).toContain('edit: Save failed — Could not rewrite /home/chris/notes.txt: the file there could not be set aside. It is as it was.');
+    expect(said).toContain('edit: warning: The new content was left at /home/chris/.notes.txt.mise-new-1a2b');
+    expect(said).toContain('preserved at');
+  });
+
+  it('a save that goes through and leaves the old content behind names it', async () => {
+    mockCat.mockResolvedValue(ok('original'));
+    mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
+    mockWrite.mockImplementation(write_leave(true, { type: 'warning', message: '[leftover_remove] | /home/chris/notes.txt was rewritten; the old content was left at /home/chris/.notes.txt.mise-old-1a2b' }));
+    const env = await builtin_edit(['notes.txt']);
+    const said: string = (env.rendered ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    expect(said).toContain('Saved: notes.txt');
+    expect(said).toContain('edit: warning: /home/chris/notes.txt was rewritten; the old content was left at /home/chris/.notes.txt.mise-old-1a2b');
   });
 
   it('keeps and reports its private copy when the save throws, as when it is refused', async () => {

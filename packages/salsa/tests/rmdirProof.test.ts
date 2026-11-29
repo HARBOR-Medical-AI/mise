@@ -23,6 +23,20 @@ const mockIO = {
   link_deleteById: jest.fn(),
   holder_isGone: jest.fn(),
   folder_isEmptyById: jest.fn(),
+  // A proof an act is made on finds the parent fresh: here, the same stand-in groups, read whole.
+  folder_openFresh: jest.fn(async (folderPath: string) => {
+    const contexts: Record<string, string> = { dirs: 'ChRISDirsContext', files: 'ChRISFilesContext', links: 'ChRISLinksContext' };
+    return {
+      kind: 'found',
+      folder: {
+        id: 900,
+        listing_readWhole: async (asset: string): Promise<unknown> => {
+          const group = await mockObjCreate(contexts[asset], `folder:${folderPath}`) as { asset: { resources_getWhole: (options: unknown, walk: unknown) => Promise<unknown> } };
+          return group.asset.resources_getWhole(undefined, { hrefs: true });
+        },
+      },
+    };
+  }),
 };
 
 jest.mock('@fnndsc/cumin', () => ({
@@ -211,7 +225,7 @@ describe('rmdir asks for no delete on an answer that only looks like "empty"', (
 describe('a name is the name its folder gives it', () => {
   it('finds a folder whose own name ends in .chrislink, and asks for its delete by its id', async () => {
     cube_answer({ 'dirs /home': [{ id: 12, path: 'home/reports.chrislink' }] });
-    deleteAsked.mockResolvedValue(Ok(true));
+    deleteAsked.mockResolvedValue(Ok('accepted'));
     mockIO.holder_isGone.mockResolvedValue(Ok(true));
     expect(await provider.rmdir('/home/reports.chrislink')).toEqual({ ok: true, value: true });
     expect(deleteAsked).toHaveBeenCalledWith(12, null);

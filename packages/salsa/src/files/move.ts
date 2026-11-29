@@ -21,7 +21,8 @@
  *
  * CUBE has no move that refuses a held destination, so the proof and the
  * move are two requests and something can arrive between them
- * (docs/CUBE-gaps.adoc).
+ * (docs/CUBE-gaps.adoc). Every proof here is made on the bound client,
+ * each parent found fresh on it, never through the memo of folder lookups.
  *
  * Key components:
  * - holder_move: move a proved holder, naming it as asked.
@@ -72,11 +73,12 @@ function destinationHeld_refuse(place: string, held: PathProof): VfsOutcome<neve
 /**
  * Whether a place's parent is a folder that is there.
  *
+ * @param acts - The client the source was proved with.
  * @param place - The place.
  * @returns Done, or why not (`ENOENT`, `ENOTDIR`, `EPERM`, `EIO`).
  */
-async function parentFolder_prove(place: string): Promise<VfsOutcome> {
-  const parent: PathAnswer = await pathHolders_answer(path.posix.dirname(place));
+async function parentFolder_prove(acts: HolderClient, place: string): Promise<VfsOutcome> {
+  const parent: PathAnswer = await pathHolders_answer(path.posix.dirname(place), acts);
   if (parent.kind === 'error') return proofFailure_outcome(parent);
   if (parent.kind === 'absent') return vfs_fail('ENOENT');
   if (parent.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(parent.holders)} share ${path.posix.dirname(place)}, and nothing is moved into it`);
@@ -87,25 +89,26 @@ async function parentFolder_prove(place: string): Promise<VfsOutcome> {
  * The name a move gives its entry, on proof that the name is free and its
  * folder is there: the one place the final name is chosen.
  *
+ * @param acts - The client the source was proved with: every proof here is made fresh on it.
  * @param src - The source's path.
  * @param dest - The destination as asked.
  * @param naming - mv's naming, and whether a trailing slash was written.
  * @returns The final path, or why the move may not be made.
  */
-async function destination_settle(src: string, dest: string, naming: RenameOptions): Promise<VfsOutcome<string>> {
-  const there: PathAnswer = await pathHolders_answer(dest);
+async function destination_settle(acts: HolderClient, src: string, dest: string, naming: RenameOptions): Promise<VfsOutcome<string>> {
+  const there: PathAnswer = await pathHolders_answer(dest, acts);
   if (there.kind === 'error') return proofFailure_outcome(there);
   const folder: boolean = there.kind === 'held' && there.holder.kind === 'dir';
   if (naming.intoFolder === true && !folder) return vfs_fail(there.kind === 'absent' ? 'ENOENT' : 'ENOTDIR');
   if (folder && (naming.intoFolder === true || naming.mvNaming === true)) {
     // Its folder is `dest`, proved a folder just now.
     const inside: string = path.posix.join(dest, path.posix.basename(src));
-    const taken: PathAnswer = await pathHolders_answer(inside);
+    const taken: PathAnswer = await pathHolders_answer(inside, acts);
     if (taken.kind === 'error') return proofFailure_outcome(taken);
     return taken.kind === 'absent' ? vfs_ok(inside) : destinationHeld_refuse(inside, taken);
   }
   if (there.kind !== 'absent') return destinationHeld_refuse(dest, there);
-  const parent: VfsOutcome = await parentFolder_prove(dest);
+  const parent: VfsOutcome = await parentFolder_prove(acts, dest);
   return parent.ok ? vfs_ok(dest) : parent;
 }
 
@@ -146,7 +149,7 @@ async function file_moveTo(acts: HolderClient, holder: PathHolderRecord, src: st
   // asks once more immediately before its second request.
   const place_recheck: () => Promise<boolean> = async (): Promise<boolean> => {
     if (!await file_isAt(acts, holder.id, src) || !await acts.current_is()) return false;
-    const free: Result<PathProof> = await pathHolders_prove(final);
+    const free: Result<PathProof> = await pathHolders_prove(final, acts);
     if (!await acts.current_is()) return false;
     return free.ok && free.value.kind === 'absent';
   };
@@ -206,7 +209,7 @@ function destination_isWithin(src: string, dest: string): boolean {
  */
 export async function holder_move(acts: HolderClient, holder: PathHolderRecord, src: string, dest: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
   if (destination_isWithin(src, dest)) return vfs_fail('EINVAL', `cannot move ${src} to ${dest}: a destination inside what is moved`);
-  const final: VfsOutcome<string> = await destination_settle(src, dest, naming);
+  const final: VfsOutcome<string> = await destination_settle(acts, src, dest, naming);
   if (!final.ok) return final;
   return holder_moveTo(acts, holder, src, final.value);
 }
@@ -228,7 +231,7 @@ export async function holder_move(acts: HolderClient, holder: PathHolderRecord, 
 export async function path_move(src: string, dest: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
   const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
   if (!bound.ok) return vfs_failFromStack('EIO');
-  const proof: PathAnswer = await pathHolders_answer(src);
+  const proof: PathAnswer = await pathHolders_answer(src, bound.value);
   if (proof.kind === 'error') return proofFailure_outcome(proof);
   if (!await bound.value.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
   if (proof.kind === 'absent') return vfs_fail('ENOENT', `Source not found: ${src}`);

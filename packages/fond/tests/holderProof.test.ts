@@ -172,6 +172,17 @@ describe('a rename hands its naming to the mount', () => {
     expect(await d.rename('/home/x', '/home/y')).toEqual({ ok: true, value: true });
     expect(calls).toEqual([['/home/x', '/home/y']]);
   });
+
+  it('owns each operand by its canonical name, as proof and removal do: a spelling through `..` into another mount is EXDEV', async () => {
+    const calls: unknown[][] = [];
+    const d = new VFSDispatcher(recorder('', [], { rename: async (...args: unknown[]): Promise<VfsOutcome> => { calls.push(args); return vfs_ok(true); } }));
+    d.provider_register(new MemoryVfsProvider('/mnt/team', { '/mnt/team/report': 'r' }));
+    expect(await d.rename('/work/../mnt/team/report', '/home/ada/report')).toEqual({ ok: false, errno: 'EXDEV', reason: 'mv: /work/../mnt/team/report is /mnt/team/report, which another mount owns' });
+    expect(await d.rename('/home/ada/report', '/work/../mnt/team/new')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    d.pathResolver_register(async (p: string): Promise<string> => p);
+    expect(await d.rename('/work/../mnt/team/report', '/home/ada/report')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(calls).toEqual([]);
+  });
 });
 
 describe('the memory mount proves from its own map', () => {

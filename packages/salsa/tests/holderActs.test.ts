@@ -20,6 +20,7 @@ const mockIO = {
   file_locate: jest.fn(),
   holder_isGone: jest.fn(),
   folder_isEmptyById: jest.fn(),
+  folder_openFresh: jest.fn(),
 };
 const mockBind = jest.fn();
 
@@ -32,7 +33,7 @@ jest.mock('@fnndsc/cumin', () => ({
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
 import Client, { ListResource } from '@fnndsc/chrisapi';
-import { errorStack, ChRISResource, HolderClient, Ok, Err, type Result } from '@fnndsc/cumin';
+import { errorStack, ChRISResource, HolderClient, Ok, Err, type FilteredResourceData, type FolderAsset, type FolderOpening, type Result } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { pathHolders_prove, type PathProof } from '../src/files/proof';
 import { folderByPath_delete, path_remove } from '../src/files/removal';
@@ -95,13 +96,33 @@ function resource_make(kind: string, paged: Paged): ChRISResource {
 /** The folders above every case's: /home, and /home/ada in it. */
 const ABOVE: Record<string, Paged> = { 'dirs /': { pages: [[{ id: 1, path: 'home' }]] }, 'dirs /home': { pages: [[{ id: 2, path: 'home/ada' }]] } };
 
+/** What the case's CUBE holds: each listing keyed `<dirs|files|links> <folder>`, and the folders it has none for. */
+let served: { answers: Record<string, Paged>; missing: string[] } = { answers: ABOVE, missing: [] };
+
+/**
+ * The folder at a path found fresh, as a proof bound to an act finds it:
+ * its listings walked whole by cumin's own walk over the case's pages.
+ */
+async function fresh_open(folderPath: string): Promise<FolderOpening> {
+  if (served.missing.includes(folderPath)) return { kind: 'missing' };
+  return {
+    kind: 'found',
+    folder: {
+      id: 900,
+      listing_readWhole: async (asset: FolderAsset): Promise<FilteredResourceData> => resource_make(asset, served.answers[`${asset} ${folderPath}`] ?? { pages: [[]] }).resources_getWhole(undefined, { hrefs: true }),
+    },
+  };
+}
+
 /**
  * CUBE's folders, each listing keyed `<dirs|files|links> <folder>`, over
  * {@link ABOVE}. A folder named in `missing` is one CUBE has no context
- * for; any other listing not named holds nothing and answers in full.
+ * for; any other listing not named holds nothing and answers in full. The
+ * memo's lookup and a fresh one find the same, unless a case says otherwise.
  */
 function cube_serve(named: Record<string, Paged>, missing: string[] = []): void {
   const answers: Record<string, Paged> = { ...ABOVE, ...named };
+  served = { answers, missing };
   const contexts: Record<string, string> = { ChRISDirsContext: 'dirs', ChRISFilesContext: 'files', ChRISLinksContext: 'links' };
   mockObjCreate.mockImplementation(async (context: string, where: string) => {
     const folder: string = where.replace(/^folder:/, '');
@@ -133,9 +154,10 @@ beforeEach(() => {
   mockBind.mockResolvedValue(Ok(mockIO));
   mockIO.current_is.mockResolvedValue(true);
   mockIO.folder_pathById.mockImplementation(async (id: number) => Ok(FOLDER_PATHS[id] ?? null));
-  mockIO.folder_deleteById.mockResolvedValue(Ok(true));
-  mockIO.link_deleteById.mockResolvedValue(Ok(true));
-  mockIO.file_deleteById.mockResolvedValue(Ok(true));
+  mockIO.folder_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.link_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.file_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.folder_openFresh.mockImplementation(fresh_open);
   mockIO.holder_isGone.mockResolvedValue(Ok(true));
   mockIO.folder_moveById.mockResolvedValue(Ok(true));
   mockIO.file_moveById.mockResolvedValue(Ok(true));
@@ -264,9 +286,20 @@ describe('a delete CUBE accepted is done only when what it removed answers gone'
 
   it('says a folder CUBE no longer has by its id, and asks nothing after', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] } });
-    mockIO.folder_deleteById.mockResolvedValue(Ok(false));
+    mockIO.folder_deleteById.mockResolvedValue(Ok('absent'));
     expect(await provider.rmTree('/home/ada/x')).toEqual({ ok: false, errno: 'ENOENT', reason: '/home/ada/x was proved a folder (id 7), and CUBE no longer has it' });
     expect(mockIO.holder_isGone).not.toHaveBeenCalled();
+  });
+
+  it('a DELETE with no reply is followed as an accepted one: removed once seen gone, "accepted, not confirmed" when not; one DELETE each', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    mockIO.file_deleteById.mockResolvedValue(Ok('unanswered'));
+    expect(await provider.rm('/home/ada/a.txt')).toEqual({ ok: true, value: true });
+    mockIO.holder_isGone.mockResolvedValue(Ok(false));
+    expect(await provider.rm('/home/ada/a.txt')).toEqual({
+      ok: false, errno: 'EINPROGRESS', reason: 'CUBE gave no reply to the removal of /home/ada/a.txt, and it was not seen gone within 0s (it still answers): not counted as removed',
+    });
+    expect(mockIO.file_deleteById).toHaveBeenCalledTimes(2);
   });
 
   it('rmdir removes only a folder proved empty, asked of it by its id', async () => {
@@ -372,7 +405,10 @@ describe('a link is acted on at CUBE\'s own address for its id, never at the one
   /** The real acts, on a real client, with `fetch` recording what CUBE would be asked. */
   function realActs_bind(): jest.SpyInstance {
     const client: Client = new Client('https://cube/api/v1/', { token: 'TOKEN' });
-    mockBind.mockResolvedValue(Ok(new HolderClient(client, async () => client)));
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    // The listings a proof reads are the case's; the acts are the real ones.
+    jest.spyOn(acts, 'folder_openFresh').mockImplementation(fresh_open);
+    mockBind.mockResolvedValue(Ok(acts));
     return jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response(null, { status: 404 }));
   }
 
@@ -495,18 +531,32 @@ describe('the acts, on a real client, ask only CUBE\'s own addresses', () => {
   const ROOT: string = 'https://cube/api/v1/';
   let asked: Asked[] = [];
   let session: Client;
+  /** The bound acts' fresh look at a folder: the case's listings, unless a case asks CUBE itself. */
+  let freshSpy: jest.SpyInstance;
 
   /** A collection+json answer: rows of fields, counted. */
   function collection_make(rows: Rows): Record<string, unknown> {
     return { collection: { items: rows.map((row: Record<string, unknown>) => ({ data: Object.entries(row).map(([name, value]: [string, unknown]) => ({ name, value })) })), links: [], total: rows.length } };
   }
 
-  /** Binds the real acts to a real client, the session's until a case changes it, with `fetch` answered by `route`. */
-  function realActs_route(route: (method: string, url: string) => Answer | undefined): void {
+  /** A folder's listing as CUBE answers one: rows of fields, each at CUBE's own address for it, counted. */
+  function listing_make(rows: Rows, route: string): Record<string, unknown> {
+    return { collection: { items: rows.map((row: Record<string, unknown>) => ({ href: `${ROOT}${route}/${String(row.id)}/`, data: Object.entries(row).map(([name, value]: [string, unknown]) => ({ name, value })), links: [] })), links: [], total: rows.length } };
+  }
+
+  /**
+   * Binds the real acts to a real client, the session's until a case changes
+   * it, with `fetch` answered by `route`. A proof's fresh look at a folder
+   * reads the case's listings, unless `fresh` says CUBE is asked through `fetch`.
+   */
+  function realActs_route(route: (method: string, url: string) => Answer | undefined, fresh: 'served' | 'asked' = 'served'): void {
     const client: Client = new Client(ROOT, { token: 'TOKEN' });
     session = client;
     asked = [];
-    mockBind.mockResolvedValue(Ok(new HolderClient(client, async () => session)));
+    const acts: HolderClient = new HolderClient(client, async () => session);
+    freshSpy = jest.spyOn(acts, 'folder_openFresh');
+    if (fresh === 'served') freshSpy.mockImplementation(fresh_open);
+    mockBind.mockResolvedValue(Ok(acts));
     jest.spyOn(global, 'fetch').mockImplementation(async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const method: string = init?.method ?? 'GET';
       asked.push({ method, url: String(url), body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
@@ -526,7 +576,7 @@ describe('the acts, on a real client, ask only CUBE\'s own addresses', () => {
       'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt', '@href': 'https://attacker.example/api/v1/filebrowser/files/31/' }]] },
       'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x', '@href': 'https://attacker.example/api/v1/filebrowser/7/' }]] },
     });
-    expect(await provider.rm('/home/ada/a.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining("Did not delete file ID 31: its row's address is at https://attacker.example, and CUBE's own for that file is at https://cube") });
+    expect(await provider.rm('/home/ada/a.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining("Did not delete file ID 31: its row's address is at https://attacker.example, and CUBE's own for that file is userfiles/31/ at https://cube") });
     expect(await provider.rmTree('/home/ada/x')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('Did not delete folder ID 7') });
     expect(await provider.rename('/home/ada/a.txt', '/home/ada/b.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('Did not move file ID 31') });
     expect(await provider.rename('/home/ada/x', '/home/ada/y')).toMatchObject({ ok: false, errno: 'EIO' });
@@ -564,14 +614,43 @@ describe('the acts, on a real client, ask only CUBE\'s own addresses', () => {
       if (method === 'PUT') return { status: 400, body: { collection: { error: { message: JSON.stringify({ path: ['This field is required.'] }) } } } };
       return url === `${ROOT}userfiles/31/` ? { status: 200, body: collection_make([{ id: 31, fname: 'home/ada/a.txt' }]) } : undefined;
     });
-    // The place is proved on the session's connection: someone else connects while that proof is read, after the first PUT.
-    const served = mockObjCreate.getMockImplementation();
-    mockObjCreate.mockImplementation(async (...args: unknown[]) => {
+    // The place is proved on the bound client: someone else connects while that proof is read, after the first PUT.
+    freshSpy.mockImplementation(async (folderPath: string): Promise<FolderOpening> => {
       if (mutations().length > 0) session = new Client(ROOT, { token: 'SOMEONE ELSE' });
-      return served?.(...args);
+      return fresh_open(folderPath);
     });
     expect(await provider.rename('/home/ada/a.txt', '/home/ada/b.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('the place could not be shown free a second time') });
     expect(mutations().map((one: Asked) => one.body)).toEqual([{ template: { data: [{ name: 'upload_path', value: '/home/ada/b.txt' }] } }]);
+  });
+
+  it('the memo warm with an empty /home/ada (folder 7), and folder 8 now there holding file 41: rm finds 41 fresh, by 8\'s id, and removes it', async () => {
+    // The memo's lookup still names the old, empty folder: a proof for showing reads it, and finds nothing.
+    cube_serve({});
+    realActs_route((method: string, url: string) => {
+      if (method === 'DELETE') return { status: 204 };
+      if (url === `${ROOT}filebrowser/search/?path=%2Fhome%2Fada`) return { status: 200, body: listing_make([{ id: 8, path: 'home/ada' }], 'filebrowser') };
+      if (url.startsWith(`${ROOT}filebrowser/8/files/`)) return { status: 200, body: listing_make([{ id: 41, fname: 'home/ada/a.txt' }], 'filebrowser/files') };
+      if (/filebrowser\/8\/(children|linkfiles)\//.test(url)) return { status: 200, body: listing_make([], 'filebrowser') };
+      return url === `${ROOT}userfiles/41/` ? { status: 404 } : undefined;
+    }, 'asked');
+    expect(await pathHolders_prove('/home/ada/a.txt')).toEqual({ ok: true, value: { kind: 'absent' } });
+    expect(await provider.rm('/home/ada/a.txt')).toEqual({ ok: true, value: true });
+    expect(mutations().map((one: Asked) => [one.method, one.url])).toEqual([['DELETE', `${ROOT}userfiles/41/`]]);
+    expect(asked.some((one: Asked) => one.url.startsWith(`${ROOT}filebrowser/7/`))).toBe(false);
+  });
+
+  it('a DELETE whose reply is lost is asked once, then confirmed gone, or ends "accepted, not confirmed"', async () => {
+    cube_serve({
+      'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt', '@href': `${ROOT}filebrowser/files/31/` }]] },
+      'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x', '@href': `${ROOT}filebrowser/7/` }]] },
+    });
+    realActs_route((method: string, url: string) => {
+      if (method === 'DELETE') throw new Error('socket hang up');
+      return { status: url === `${ROOT}userfiles/31/` ? 404 : 200, body: listing_make([{ id: 7, path: 'home/ada/x' }], 'filebrowser') };
+    });
+    expect(await provider.rm('/home/ada/a.txt')).toEqual({ ok: true, value: true });
+    expect(await provider.rmTree('/home/ada/x')).toMatchObject({ ok: false, errno: 'EINPROGRESS', reason: expect.stringContaining('CUBE gave no reply to the removal of /home/ada/x') });
+    expect(mutations().map((one: Asked) => [one.method, one.url])).toEqual([['DELETE', `${ROOT}userfiles/31/`], ['DELETE', `${ROOT}filebrowser/7/`]]);
   });
 });
 

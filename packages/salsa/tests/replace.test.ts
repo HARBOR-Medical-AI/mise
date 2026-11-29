@@ -71,9 +71,21 @@ const mockIO = {
     if (mockStore.undeletable.has(id)) return { ok: false };
     mockStore.deleted.push(id);
     mockStore.files.delete(id);
-    return { ok: true, value: true };
+    return { ok: true, value: 'accepted' };
+  }),
+  current_is: jest.fn(async (): Promise<boolean> => true),
+  // A proof bound to the write finds each parent fresh: here, the same store's listings.
+  folder_openFresh: jest.fn(async (folderPath: string) => {
+    const contexts: Record<string, string> = { dirs: 'ChRISDirsContext', files: 'ChRISFilesContext', links: 'ChRISLinksContext' };
+    return {
+      kind: 'found',
+      folder: { id: 900, listing_readWhole: async (asset: string) => (await mockObjCreate(contexts[asset] ?? '', `folder:${folderPath}`)).asset.resources_getWhole() },
+    };
   }),
 };
+
+/** chrisIO: the write's one client is these same calls. */
+const mockChrisIO = { holderClient_bind: jest.fn(async (): Promise<{ ok: true; value: typeof mockIO }> => ({ ok: true, value: mockIO })) };
 
 /** The store's folders as the strict lookup lists them: every file lives in /a, a folder of the root. */
 const mockObjCreate = jest.fn(async (context: string, where: string) => {
@@ -108,7 +120,7 @@ jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
   objContext_create: mockObjCreate,
   chrisContext: { current_get: jest.fn() },
-  chrisIO: mockIO,
+  chrisIO: mockChrisIO,
 }));
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
@@ -149,6 +161,7 @@ beforeEach(() => {
     folders: [], listings: 0, listingFaults: new Set(),
   });
   oldId = mockFile_put(NAME, 'old');
+  mockIO.current_is.mockImplementation(async (): Promise<boolean> => true);
 });
 
 describe('a rewrite that goes well', () => {
@@ -400,5 +413,26 @@ describe('a write decides between a first write and a rewrite on proof', () => {
     expect(content_at(FRESH)).toBe('somebody else\'s');
     expect([...mockStore.files.values()].some((file: StoredFile): boolean => file.content === 'first')).toBe(false);
     expect(mockStore.moveAsked).toEqual([]);
+  });
+});
+
+describe('a write is bound to the client it began on', () => {
+  it('a connection that changes once the new content is stored: nothing is moved or removed, and the error names where the new content is', async () => {
+    mockIO.current_is.mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await file_write(NAME, new Blob(['new']))).toBe(false);
+    expect(mockStore.moveAsked).toEqual([]);
+    expect(mockStore.deleted).toEqual([]);
+    expect(content_at(NAME)).toBe('old');
+    expect(stack_says('the connection to CUBE changed after the write began', leftover_find('mise-new'))).toBe(true);
+    expect(mockChrisIO.holderClient_bind).toHaveBeenCalledTimes(1);
+  });
+
+  it('a connection that changes once the old file is set aside: both copies stay, named, and nothing is moved back', async () => {
+    let asked: number = 0;
+    mockIO.current_is.mockImplementation(async (): Promise<boolean> => ++asked < 3);
+    expect(await file_write(NAME, new Blob(['new']))).toBe(false);
+    expect(mockStore.moveAsked).toHaveLength(1);
+    expect(mockStore.deleted).toEqual([]);
+    expect(stack_says('the connection to CUBE changed after the write began', leftover_find('mise-old'), leftover_find('mise-new'))).toBe(true);
   });
 });

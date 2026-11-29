@@ -26,19 +26,21 @@
  *
  * @module
  */
-import { privateTemp_write, suffix_safe, vfsOutcome_convertToResult, type PrivateTemp } from '@fnndsc/fond';
 import { extname, posix } from 'path';
-import chalk from 'chalk';
-import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
-import { surface_get, capability_require, CapabilityError, type LocalEditResult } from '../../core/surface.js';
-import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
+
 import { files_cat } from '@fnndsc/chili/commands/fs/cat.js';
 import { listCache_get } from '@fnndsc/cumin';
+import { privateTemp_write, suffix_safe, vfsOutcome_convertToResult, type PrivateTemp, errorStack, Result, StackMessage } from '@fnndsc/fond';
 import { path_isEditable, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { errorStack, Result, StackMessage } from '@fnndsc/fond';
 import { file_write } from '@fnndsc/salsa';
+import chalk from 'chalk';
+
+import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
+import { declaredCommand_run } from '../../core/commandParse.js';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { surface_get, capability_require, CapabilityError, type LocalEditResult } from '../../core/surface.js';
+import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
+import { writeReport_take, writeWarnings_render, type WriteReport } from './writeReport.js';
 
 
 /** What a save came to: done, or not, with the reason. */
@@ -47,6 +49,8 @@ interface EditResult {
   success: boolean;
   /** Why the save failed. */
   error?: string;
+  /** What the save left behind and said so: a copy it could not remove, named. */
+  warnings: readonly string[];
 }
 
 /** What `edit` says when the surface opened an editor that stays open. */
@@ -169,15 +173,16 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   try {
     result = await content_save(target, edit.content);
   } catch (error: unknown) {
-    result = { success: false, error: error instanceof Error ? error.message : String(error) };
+    result = { success: false, error: error instanceof Error ? error.message : String(error), warnings: [] };
   }
   // A replacement was attempted (it stages, sets aside and moves files in the folder), so the folder's listing is stale by
   // both its names, saved or not: where the store keeps it, and the path the file was reached by. A listing that
   // cannot be refreshed never hides where a failed save's edit is kept.
   await listings_invalidate(target, named);
-  if (!result.success) return editSave_fail(result.error, tmpPath);
+  const warned: string = writeWarnings_render('edit', result.warnings);
+  if (!result.success) return editSave_fail(result.error, tmpPath, warned);
   temp.folder_remove();
-  return envelope_ok(`${chalk.green(`Saved: ${named}`)}\n`);
+  return envelope_ok(`${chalk.green(`Saved: ${named}`)}\n${warned}`);
 }
 
 /**
@@ -187,14 +192,15 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
  *
  * @param target - The store's path.
  * @param content - The new content.
- * @returns Success, or failure with the write's own reason.
+ * @returns Success, or failure with the write's own reason (its newest
+ *   error, never a warning after it); and, either way, the warnings it left.
  */
 async function content_save(target: string, content: string): Promise<EditResult> {
   const mark: number = errorStack.checkpoint_mark();
-  if (await file_write(target, new Blob([content]))) return { success: true };
-  const said: string | undefined = errorStack.stack_pop()?.message.replace(/^\[[^\]]*\]\s*\|\s*/, '');
-  errorStack.checkpoint_drain(mark);
-  return { success: false, error: said ?? `Could not write ${target}` };
+  const written: boolean = await file_write(target, new Blob([content]));
+  const report: WriteReport = writeReport_take(mark);
+  if (written) return { success: true, warnings: report.warnings };
+  return { success: false, error: report.reason ?? `Could not write ${target}`, warnings: report.warnings };
 }
 
 /**
@@ -217,11 +223,12 @@ async function listings_invalidate(target: string, named: string): Promise<void>
  *
  * @param reason - Why the save failed.
  * @param kept - The private copy that holds the edit.
+ * @param warned - The save's warnings, as lines.
  * @returns The failure.
  */
-function editSave_fail(reason: string | undefined, kept: string): CommandEnvelope {
+function editSave_fail(reason: string | undefined, kept: string, warned: string = ''): CommandEnvelope {
   const apiErr: StackMessage | undefined = errorStack.stack_pop();
-  let renderedErr: string = `${chalk.red(`edit: Save failed — ${String(reason)}`)}\n`;
+  let renderedErr: string = `${chalk.red(`edit: Save failed — ${String(reason)}`)}\n${warned}`;
   if (apiErr) renderedErr += `${chalk.red(`  API error: ${error_stripDebugPrefix(apiErr.message)}`)}\n`;
   renderedErr += `${chalk.yellow(`Your edits are preserved at: ${kept}`)}\n`;
   exitCode_set(1);

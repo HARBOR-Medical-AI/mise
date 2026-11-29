@@ -149,8 +149,8 @@ function mockCube_read(where: string): Result<Buffer> {
 const mockIO = {
   current_is: jest.fn(async () => true),
   folder_pathById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
-  folder_deleteById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) !== undefined && mockState.cube.delete_byId(id))),
-  file_deleteById: jest.fn(async (id: number) => (mockState.cube.delete_byId(id) ? Ok(true) : Err())),
+  folder_deleteById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) !== undefined && mockState.cube.delete_byId(id) ? 'accepted' : 'absent')),
+  file_deleteById: jest.fn(async (id: number) => (mockState.cube.delete_byId(id) ? Ok('accepted') : Err())),
   link_deleteById: jest.fn(async () => Err()),
   holder_isGone: jest.fn(async (holder: { id: number }) => {
     const ghost: { reads: number } | undefined = mockState.ghosts.get(holder.id);
@@ -171,6 +171,23 @@ const mockIO = {
   }),
   file_locate: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
   folder_isEmptyById: jest.fn(async (id: number) => mockCube_isEmpty(id)),
+  // A proof an act is made on finds the parent fresh: the same CUBE, its listings read whole (a refusal thrown, as the walk throws one).
+  folder_openFresh: jest.fn(async (folderPath: string) => {
+    const at: CubeEntry | undefined = mockState.cube.get(folderPath);
+    if (at === undefined || at.type !== 'dir') return { kind: 'missing' };
+    return {
+      kind: 'found',
+      folder: {
+        id: at.id,
+        listing_readWhole: async (asset: string) => {
+          const listed: Listing = mockCube_list(asset, folderPath);
+          if (listed.kind === 'refused') throw listed.error;
+          if (listed.kind === 'missing') throw new Error(`${asset}: CUBE answered 404`);
+          return listed.kind === 'listing' ? { selectedFields: [], ...listed.data } : { tableData: [], selectedFields: [] };
+        },
+      },
+    };
+  }),
 };
 
 /** CUBE's three collections of a folder, asked by its id, as cumin reads them: whole and empty, or a row, or an open question (stacked). */
@@ -365,7 +382,8 @@ describe('rmdir removes a folder only on proof that it is a folder, alone at its
   it('removes nothing when a listing of the parent could not be made though the parent is there', async () => {
     const mount = await cubeDriver.mount_make({ '/home/x': null });
     mockFault_set('files', '/home', { kind: 'missing' });
-    expect(await mount.rmdir!('/home/x')).toEqual(eio('Cannot check /home/x: /home is there and could not be listed'));
+    // The parent found fresh is there, so a listing of it that cannot be made is a refusal.
+    expect(await mount.rmdir!('/home/x')).toEqual(eio('Cannot check /home/x: files: CUBE answered 404'));
     expect(mockState.cube.deletes).toBe(0);
   });
 

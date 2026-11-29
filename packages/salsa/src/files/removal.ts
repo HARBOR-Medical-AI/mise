@@ -13,13 +13,16 @@
  * folder by id answering none, a link or a file answering 404. Something
  * new at the same name is another thing, and does not count either way. Any
  * other end is its own outcome, accepted and not confirmed: not removed, not
- * failed before anything was asked, and never retried (one DELETE). The
+ * failed before anything was asked, and never retried (one DELETE). A
+ * DELETE that got no reply was asked and is not known, and is followed the
+ * same way: seen gone, or not confirmed; never a refusal. The
  * deadline holds during a question too: no question is begun after it, an
  * answer that comes after it is not taken however it came, and one still
  * out at the deadline is not waited for (its read is aborted).
  *
  * The proof, the delete and every question after it go to one client, the
- * session's when the proof began; a connection that changed before the
+ * session's when the proof began, and the proof finds each parent fresh on
+ * it (never through the memo of folder lookups); a connection that changed before the
  * delete refuses it. A folder removed only if empty is asked by its id,
  * before and after its emptiness is read, whether it is still the folder at
  * the path, and its emptiness is read of its own collections, by that id:
@@ -45,7 +48,7 @@
  * @module
  */
 
-import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
+import { chrisIO, errorStack, type DeleteAnswer, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
 import type { VfsErrno } from '@fnndsc/fond';
 
 import { folderEmptiness_prove, holders_describe, pathHolders_answer, type PathAnswer, type PathHolderRecord } from './proof.js';
@@ -194,17 +197,18 @@ function connectionChanged_refuse(holder: PathHolderRecord | null, target: strin
  * @param acts - The client the proof was made with.
  * @param holder - The holder.
  * @param target - Its path, for the words.
- * @returns Null when the delete was accepted; the refusal otherwise.
+ * @returns What CUBE said of the delete (`accepted`, or `unanswered`: asked,
+ *   no reply), to be followed until the holder is seen gone; the refusal
+ *   when CUBE refused it, or has no such folder, or nothing was asked.
  */
-async function delete_ask(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
+async function delete_ask(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<DeleteAnswer | RemovalOutcome> {
   if (!await acts.current_is()) return connectionChanged_refuse(holder, target);
-  if (holder.kind === 'dir') {
-    const asked: Result<boolean> = await acts.folder_deleteById(holder.id, holder.href);
-    if (!asked.ok) return stackRefusal_take('EIO', holder);
-    return asked.value ? null : { kind: 'refused', errno: 'ENOENT', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it` };
-  }
-  const asked: Result<boolean> = holder.kind === 'link' ? await acts.link_deleteById(holder.id, holder.href) : await acts.file_deleteById(holder.id, holder.href);
-  return asked.ok ? null : stackRefusal_take('EIO', holder);
+  const asked: Result<DeleteAnswer> = holder.kind === 'dir'
+    ? await acts.folder_deleteById(holder.id, holder.href)
+    : holder.kind === 'link' ? await acts.link_deleteById(holder.id, holder.href) : await acts.file_deleteById(holder.id, holder.href);
+  if (!asked.ok) return stackRefusal_take('EIO', holder);
+  if (asked.value === 'absent') return { kind: 'refused', errno: 'ENOENT', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it` };
+  return asked.value;
 }
 
 /**
@@ -248,15 +252,16 @@ async function interval_wait(ms: number): Promise<void> {
  * until the deadline, which holds during a question: none is begun after
  * it, an answer that came after it is not taken, and one still unanswered
  * at the deadline is not waited for. CUBE's acceptance of the delete is not
- * taken for its completion.
+ * taken for its completion, and a delete that got no reply is followed
+ * the same way.
  *
  * @param acts - The client the proof was made with.
  * @param holder - The holder, as its proof named it.
  * @param target - Its path, for the words.
  * @param wait - The deadline and the interval.
  * @returns `removed` when it answered gone, `unconfirmed` when it did not by
- *   the deadline, `refused` when the delete was not accepted or the
- *   connection changed.
+ *   the deadline (after a delete accepted, or asked with no reply),
+ *   `refused` when CUBE refused the delete or the connection changed.
  *
  * @example
  * ```ts
@@ -265,8 +270,8 @@ async function interval_wait(ms: number): Promise<void> {
  */
 export async function holder_remove(acts: HolderClient, holder: PathHolderRecord, target: string, wait: RemovalWait = REMOVAL_WAIT): Promise<RemovalOutcome> {
   if (holder.id === 0) return { kind: 'refused', errno: 'EPERM', holder, reason: 'the root is not removed' };
-  const refused: RemovalOutcome | null = await delete_ask(acts, holder, target);
-  if (refused !== null) return refused;
+  const asked: DeleteAnswer | RemovalOutcome = await delete_ask(acts, holder, target);
+  if (typeof asked !== 'string') return asked;
   const deadline: number = Date.now() + wait.timeoutMs;
   let lastSaid: string = 'it gave no answer that says';
   // No question is begun once the deadline has passed, and an answer counts only when it came before it.
@@ -283,7 +288,8 @@ export async function holder_remove(acts: HolderClient, holder: PathHolderRecord
     await interval_wait(Math.min(wait.pollMs, left));
   }
   const seconds: number = Math.round(wait.timeoutMs / 1000);
-  return { kind: 'unconfirmed', holder, reason: `CUBE accepted the removal of ${target}, and it was not seen gone within ${String(seconds)}s (${lastSaid}): not counted as removed` };
+  const said: string = asked === 'unanswered' ? `CUBE gave no reply to the removal of ${target}` : `CUBE accepted the removal of ${target}`;
+  return { kind: 'unconfirmed', holder, reason: `${said}, and it was not seen gone within ${String(seconds)}s (${lastSaid}): not counted as removed` };
 }
 
 /**
@@ -367,7 +373,7 @@ export async function path_remove(target: string, scope: RemovalScope, wait: Rem
   const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
   if (!bound.ok) return stackRefusal_take('EIO', null);
   const acts: HolderClient = bound.value;
-  const answer: PathAnswer = await pathHolders_answer(target);
+  const answer: PathAnswer = await pathHolders_answer(target, acts);
   if (answer.kind === 'error') return stackRefusal_take(answer.notDirectory ? 'ENOTDIR' : 'EIO', null);
   if (!await acts.current_is()) return connectionChanged_refuse(null, target);
   if (answer.kind === 'absent') return { kind: 'absent' };

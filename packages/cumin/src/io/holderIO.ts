@@ -10,28 +10,32 @@
  * unasked, and no request follows a redirect. Nothing here lists a parent,
  * and nothing looks an id up in the last page of a collection.
  *
- * Whether an act is done is asked the same way, of the thing itself: a
- * folder by a whole, empty search for its id or its address answering 404,
- * a file or a link by its address answering 404. A replacement at the same
- * name is a different thing, and is left alone. Whether a folder is empty is
+ * Whether an act is done is asked the same way, of the thing itself: its
+ * own address answering 404. A search is never the evidence, since CUBE
+ * filters what it finds by who may see it. A replacement at the same name
+ * is a different thing, and is left alone. Whether a folder is empty is
  * asked of its own three collections, by its id, never of a path.
  *
- * All of it is done on one client ({@link HolderClient}): the one the proof
- * was made with, which is asked to be still the session's immediately
- * before each request that changes anything.
+ * An answer about an item is one item, of that id, at a usable path, or it
+ * is no answer. A request that changes anything and gets no reply has been
+ * asked and is not known: a delete says so (`unanswered`), and a move asks
+ * where the item is before it says anything.
+ *
+ * All of it is done on one client (`HolderClient`, `./holderClient.js`):
+ * the one the proof was made with, which is asked to be still the
+ * session's immediately before each request that changes anything.
  *
  * Key components:
- * - HolderClient: the acts below, bound to one client.
  * - ActGuard: the row's address, and the question asked before a change.
  * - folder_deleteById, folder_pathById, folder_moveById, folder_isEmptyById: a folder, by id.
  * - link_deleteById: a link, at CUBE's address for its id.
  * - file_deleteById, file_locate, file_moveById: a file, by id.
  * - holder_isGone: whether the thing a delete was asked of is gone.
+ * - DeleteAnswer: what a delete came to: accepted, unanswered, or (a folder) absent.
  *
  * Typical usage:
  * ```ts
- * const acts: HolderClient = new HolderClient(client, async () => chrisConnection.client_get());
- * if (await acts.current_is()) await acts.folder_deleteById(7);
+ * const asked: Result<DeleteAnswer> = await folder_deleteById(client, 7, { current_is: async () => true });
  * ```
  *
  * Dependencies: `./holderRequest.js` (CUBE's addresses and one request
@@ -46,8 +50,6 @@ import {
   answerRefusal_read,
   cube_ask,
   folderListUrl_build,
-  folderSearchUrl_build,
-  itemFields_read,
   itemHref_matches,
   itemHref_refusal,
   itemStatus_probe,
@@ -143,14 +145,48 @@ function answer_say(answer: CubeAnswer | null): string {
 }
 
 /**
- * A store path with a leading slash, as a proof spells it.
+ * What a delete CUBE was asked came to: `accepted` (a 2xx), `unanswered`
+ * (asked, and no reply came: it may have been done), or, for a folder,
+ * `absent` (CUBE has no folder of that id). A definite refusal is Err.
+ *
+ * @example
+ * ```ts
+ * const said: DeleteAnswer = 'unanswered';
+ * ```
+ */
+export type DeleteAnswer = "accepted" | "unanswered" | "absent";
+
+/**
+ * A store path with a leading slash, as a proof spells it: every step a
+ * name, none empty, `.` or `..`.
  *
  * @param raw - The path as CUBE sent it.
- * @returns The path, or null when CUBE sent none.
+ * @returns The path, or null when CUBE sent none usable.
  */
 function storePath_spell(raw: unknown): string | null {
   if (typeof raw !== "string" || raw === "") return null;
-  return raw.startsWith("/") ? raw : `/${raw}`;
+  const spelled: string = raw.startsWith("/") ? raw : `/${raw}`;
+  const steps: string[] = spelled.slice(1).split("/");
+  return steps.every((step: string): boolean => step !== "" && step !== "." && step !== "..") ? spelled : null;
+}
+
+/**
+ * What a delete's answer comes to.
+ *
+ * @param asked - The request, as {@link act_request} answered it.
+ * @param failed - The words a refusal opens with.
+ * @param notFound - What a 404 is: null for `absent`, else the refusal's words (the generic ones when not given).
+ * @returns The delete's answer; Err for a definite refusal, or when nothing was asked (the reason stacked).
+ */
+function delete_settle(asked: Result<CubeAnswer | null>, failed: string, notFound?: string | null): Result<DeleteAnswer> {
+  if (!asked.ok) return Err<DeleteAnswer>();
+  const answer: CubeAnswer | null = asked.value;
+  if (answer === null) return Ok("unanswered");
+  if (answer_accepts(answer)) return Ok("accepted");
+  const missing: boolean = answer.status === HTTP_NOT_FOUND;
+  if (missing && notFound === null) return Ok("absent");
+  errorStack.stack_push("error", missing && typeof notFound === "string" ? notFound : `${failed}: ${answer_say(answer)}`);
+  return Err<DeleteAnswer>();
 }
 
 /**
@@ -187,22 +223,18 @@ async function act_request(client: Client, holder: StoreHolder, act: string, gua
  * @param client - The connected client.
  * @param id - The folder's id.
  * @param guard - Its row's address, and the question asked before the request.
- * @returns Ok(true) when the delete was accepted, Ok(false) when CUBE has no
- *   folder of that id (404), Err when it refused, could not be asked, or
- *   nothing was asked (the reason stacked).
+ * @returns `accepted`, `unanswered` (asked, no reply), or `absent` (CUBE has
+ *   no folder of that id); Err when CUBE refused or nothing was asked (the
+ *   reason stacked).
  *
  * @example
  * ```ts
- * const asked: Result<boolean> = await folder_deleteById(client, 7);
+ * const asked: Result<DeleteAnswer> = await folder_deleteById(client, 7);
  * ```
  */
-export async function folder_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<boolean>> {
+export async function folder_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<DeleteAnswer>> {
   const asked: Result<CubeAnswer | null> = await act_request(client, { kind: "dir", id, href: guard.href ?? null }, "delete", guard, { method: "DELETE" });
-  if (!asked.ok) return Err<boolean>();
-  if (answer_accepts(asked.value)) return Ok(true);
-  if (asked.value?.status === HTTP_NOT_FOUND) return Ok(false);
-  errorStack.stack_push("error", `Failed to delete folder ID ${String(id)}: ${answer_say(asked.value)}`);
-  return Err<boolean>();
+  return delete_settle(asked, `Failed to delete folder ID ${String(id)}`, null);
 }
 
 /** What an item's own address answered, and the path it names there. */
@@ -215,7 +247,8 @@ interface PlaceAnswer {
 
 /**
  * Where an item is now, asked at its own address: the path field its
- * answer names, for an answer that is about that id.
+ * answer names, for an answer that is one item, its id that id as a
+ * number, its path usable. Any other answer names no place.
  *
  * @param client - The connected client.
  * @param kind - A folder (its `path`) or a file (its `fname`).
@@ -226,7 +259,7 @@ async function itemPlace_ask(client: Client, kind: "dir" | "file", id: number): 
   const url: string | null = itemUrl_build(client, kind, id);
   const answer: CubeAnswer | null = url === null ? null : await cube_ask(client, url, "GET");
   const fields: Record<string, unknown> | null = answer?.status === HTTP_OK ? answerItem_read(answer.body) : null;
-  if (fields === null || (fields.id !== undefined && fields.id !== id)) return { answer, at: null };
+  if (fields === null || fields.id !== id) return { answer, at: null };
   return { answer, at: storePath_spell(kind === "dir" ? fields.path : fields.fname) };
 }
 
@@ -247,7 +280,7 @@ export async function folder_pathById(client: Client, id: number): Promise<Resul
   const place: PlaceAnswer = await itemPlace_ask(client, "dir", id);
   if (place.answer?.status === HTTP_NOT_FOUND) return Ok(null);
   if (place.at !== null) return Ok(place.at);
-  errorStack.stack_push("error", place.answer?.status === HTTP_OK ? `CUBE named no path for folder ID ${String(id)}` : `Could not learn where folder ID ${String(id)} is: ${answer_say(place.answer)}`);
+  errorStack.stack_push("error", place.answer?.status === HTTP_OK ? `Could not learn where folder ID ${String(id)} is: CUBE's answer is not that one folder at a usable path` : `Could not learn where folder ID ${String(id)} is: ${answer_say(place.answer)}`);
   return Err<string | null>();
 }
 
@@ -260,9 +293,11 @@ export async function folder_pathById(client: Client, id: number): Promise<Resul
  * @param id - The folder's id.
  * @param places - The path it was proved at, and its new path.
  * @param guard - Its row's address, and the question asked before the request.
- * @returns Ok(true) when CUBE accepted the move, Ok(false) when no folder has
- *   that id (nothing was asked), Err when it is no longer at the proved
- *   path, or CUBE refused or could not be asked (the reason stacked).
+ * @returns Ok(true) when CUBE accepted the move (or gave no reply, and the
+ *   folder is then seen at the new path), Ok(false) when no folder has that
+ *   id (nothing was asked), Err when it is no longer at the proved path,
+ *   CUBE refused, or a move with no reply is not seen done (what was found
+ *   stacked).
  *
  * @example
  * ```ts
@@ -279,6 +314,7 @@ export async function folder_moveById(client: Client, id: number, places: Folder
   }
   const asked: Result<CubeAnswer | null> = await act_request(client, { kind: "dir", id, href: guard.href ?? null }, "move", guard, { method: "PUT", template: { path: places.to } });
   if (!asked.ok) return Err<boolean>();
+  if (asked.value === null) return moveUnanswered_settle(client, "dir", id, places.to);
   if (answer_accepts(asked.value)) return Ok(true);
   errorStack.stack_push("error", `Failed to move folder ID ${String(id)} to ${places.to}: ${answer_say(asked.value)}`);
   return Err<boolean>();
@@ -291,20 +327,17 @@ export async function folder_moveById(client: Client, id: number, places: Folder
  * @param client - The connected client.
  * @param id - The link's id.
  * @param guard - Its row's address (checked, never asked), and the question asked before the request.
- * @returns Ok(true) when CUBE accepted the delete; Err when it refused, could
- *   not be asked, or nothing was asked (the reason stacked).
+ * @returns `accepted`, or `unanswered` (asked, no reply); Err when CUBE
+ *   refused or nothing was asked (the reason stacked).
  *
  * @example
  * ```ts
- * const asked: Result<boolean> = await link_deleteById(client, 5, { href: 'https://cube/api/v1/filebrowser/linkfiles/5/' });
+ * const asked: Result<DeleteAnswer> = await link_deleteById(client, 5, { href: 'https://cube/api/v1/filebrowser/linkfiles/5/' });
  * ```
  */
-export async function link_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<boolean>> {
+export async function link_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<DeleteAnswer>> {
   const asked: Result<CubeAnswer | null> = await act_request(client, { kind: "link", id, href: guard.href ?? null }, "delete", guard, { method: "DELETE" });
-  if (!asked.ok) return Err<boolean>();
-  if (answer_accepts(asked.value)) return Ok(true);
-  errorStack.stack_push("error", `Failed to delete link ID ${String(id)}: ${answer_say(asked.value)}`);
-  return Err<boolean>();
+  return delete_settle(asked, `Failed to delete link ID ${String(id)}`);
 }
 
 /**
@@ -314,20 +347,17 @@ export async function link_deleteById(client: Client, id: number, guard: ActGuar
  * @param client - The connected client.
  * @param id - The file's id.
  * @param guard - Its row's address, and the question asked before the request.
- * @returns Ok(true) when CUBE accepted the delete; Err when no file has the
- *   id, CUBE refused, or nothing was asked (the reason stacked).
+ * @returns `accepted`, or `unanswered` (asked, no reply); Err when no file
+ *   has the id, CUBE refused, or nothing was asked (the reason stacked).
  *
  * @example
  * ```ts
- * const asked: Result<boolean> = await file_deleteById(client, 41);
+ * const asked: Result<DeleteAnswer> = await file_deleteById(client, 41);
  * ```
  */
-export async function file_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<boolean>> {
+export async function file_deleteById(client: Client, id: number, guard: ActGuard = {}): Promise<Result<DeleteAnswer>> {
   const asked: Result<CubeAnswer | null> = await act_request(client, { kind: "file", id, href: guard.href ?? null }, "delete", guard, { method: "DELETE" });
-  if (!asked.ok) return Err<boolean>();
-  if (answer_accepts(asked.value)) return Ok(true);
-  errorStack.stack_push("error", asked.value?.status === HTTP_NOT_FOUND ? `File not found with ID ${String(id)}` : `Failed to delete file ID ${String(id)}: ${answer_say(asked.value)}`);
-  return Err<boolean>();
+  return delete_settle(asked, `Failed to delete file ID ${String(id)}`, `File not found with ID ${String(id)}`);
 }
 
 /**
@@ -349,7 +379,8 @@ export async function file_locate(client: Client, id: number): Promise<Result<st
   if (place.answer?.status === HTTP_NOT_FOUND) return Ok(null);
   if (place.at !== null) return Ok(place.at);
   const status: number | undefined = place.answer?.status;
-  errorStack.stack_push("error", `Could not learn where file ID ${String(id)} is${status === undefined || status === HTTP_OK ? "" : ` (HTTP ${String(status)})`}`);
+  const why: string = status === HTTP_OK ? ": CUBE's answer is not that one file at a usable path" : status === undefined ? "" : ` (HTTP ${String(status)})`;
+  errorStack.stack_push("error", `Could not learn where file ID ${String(id)} is${why}`);
   return Err<string | null>();
 }
 
@@ -419,8 +450,8 @@ function fieldRefusal_detect(answer: CubeAnswer | null): boolean {
  * first request and refused it as a field it does not read: a request whose
  * reply was lost may have moved the file, and one refused for another
  * reason will be refused again, so a second write then would be a move
- * nobody checked. Such a failure is answered as Err, and the caller asks
- * where the file is. Before the second request the caller's recheck is
+ * nobody checked. A request with no reply is asked where the file is, and
+ * that is the answer. Before the second request the caller's recheck is
  * asked, and then, immediately before it, the guard's question.
  *
  * @param client - The connected client.
@@ -429,8 +460,9 @@ function fieldRefusal_detect(answer: CubeAnswer | null): boolean {
  * @param recheck - Asked before the second spelling is tried, when given:
  *   whether the move may still be made. False stops the move.
  * @param guard - Its row's address, and the question asked before each request.
- * @returns Ok(true) when CUBE accepted the move; Err otherwise, which does
- *   not say the file stayed where it was.
+ * @returns Ok(true) when CUBE accepted the move, or gave no reply and the
+ *   file is then seen at `destPath`; Err otherwise, which does not say the
+ *   file stayed where it was.
  *
  * @example
  * ```ts
@@ -451,26 +483,29 @@ export async function file_moveById(client: Client, id: number, destPath: string
     if (!second.ok) return Err<boolean>();
     last = second.value;
   }
+  if (last === null) return moveUnanswered_settle(client, "file", id, destPath);
   if (answer_accepts(last)) return Ok(true);
   errorStack.stack_push("error", `Failed to move file ID ${String(id)} to ${destPath}: ${answer_say(last)}`);
   return Err<boolean>();
 }
 
 /**
- * What a search for one folder id answered: gone only when the answer is
- * whole (a collection with items and links, no next page, no count above
- * what it holds) and empty; there when it names a folder of that id; no
- * answer for anything else.
+ * A move that was asked and got no reply: it may have happened, so the
+ * item is asked where it is, and that is the answer.
  *
- * @param body - The search's answer.
- * @param id - The folder's id.
- * @returns True gone, false there, null when the answer says neither.
+ * @param client - The connected client.
+ * @param kind - A folder or a file.
+ * @param id - Its id.
+ * @param to - Where it was to go.
+ * @returns Ok(true) when it is seen there; Err otherwise, naming what was found.
  */
-function folderSearch_read(body: unknown, id: number): boolean | null {
-  const page: ListPage | null = answerList_read(body);
-  if (page === null) return null;
-  if (page.items.length > 0) return page.items.some((item: unknown): boolean => itemFields_read(item)?.id === id) ? false : null;
-  return page.more || (page.total !== null && page.total > 0) ? null : true;
+async function moveUnanswered_settle(client: Client, kind: "dir" | "file", id: number, to: string): Promise<Result<boolean>> {
+  const word: string = kind === "dir" ? "folder" : "file";
+  const at: Result<string | null> = kind === "dir" ? await folder_pathById(client, id) : await file_locate(client, id);
+  if (at.ok && at.value === to) return Ok(true);
+  const found: string = !at.ok ? "where it is now could not be learned" : at.value === null ? `CUBE has no ${word} of that id now` : `CUBE says it is at ${at.value}`;
+  errorStack.stack_push("error", `The move of ${word} ID ${String(id)} to ${to} was asked and CUBE gave no reply: ${found}`);
+  return Err<boolean>();
 }
 
 /**
@@ -485,28 +520,11 @@ function status_settle(status: number | null): Result<boolean> {
 }
 
 /**
- * Whether a folder, named by id, is gone: a whole, empty search for the id,
- * or CUBE's 404 at its address. A search with no collection, or one that
- * is not whole, is no answer, and the address is asked instead.
- *
- * @param client - The connected client.
- * @param id - The folder's id.
- * @param signal - Ends the question early, when given.
- * @returns Ok(true) gone, Ok(false) there, Err when CUBE would not say.
- */
-async function folder_isGone(client: Client, id: number, signal?: AbortSignal): Promise<Result<boolean>> {
-  const url: string | null = folderSearchUrl_build(client, id);
-  const answer: CubeAnswer | null = url === null ? null : await cube_ask(client, url, "GET", signal === undefined ? {} : { signal });
-  const said: boolean | null = answer?.status === HTTP_OK ? folderSearch_read(answer.body, id) : null;
-  if (said !== null) return Ok(said);
-  return status_settle(await itemStatus_probe(client, "dir", id, signal));
-}
-
-/**
  * Whether the thing a delete was asked of is gone, asked of that thing
- * alone: a folder by its id ({@link folder_isGone}), a file or a link at
- * CUBE's own address for its id answering 404. A thing whose row's address
- * is not CUBE's is not asked. Anything else is no answer.
+ * alone: CUBE's own address for its id answering 404 is gone, 200 is
+ * there. A refusal, any other status, or no answer says neither; a search
+ * is never asked, since CUBE filters what it finds by who may see it. A
+ * thing whose row's address is not CUBE's is not asked.
  *
  * @param client - The connected client.
  * @param holder - The thing deleted, as its proof named it.
@@ -522,7 +540,6 @@ async function folder_isGone(client: Client, id: number, signal?: AbortSignal): 
  */
 export async function holder_isGone(client: Client, holder: StoreHolder, signal?: AbortSignal): Promise<Result<boolean>> {
   if (holder.href !== null && !itemHref_matches(client, holder.kind, holder.id, holder.href)) return Err<boolean>();
-  if (holder.kind === "dir") return folder_isGone(client, holder.id, signal);
   return status_settle(await itemStatus_probe(client, holder.kind, holder.id, signal));
 }
 
@@ -561,203 +578,4 @@ export async function folder_isEmptyById(client: Client, id: number): Promise<Re
     }
   }
   return Ok(true);
-}
-
-/**
- * The acts on proved holders, bound to one client: the one the proof was
- * made with. Every act and every question after it goes to that client,
- * and every request that changes anything is asked only while
- * {@link HolderClient.current_is} says it is still the session's, asked
- * immediately before that request.
- *
- * @example
- * ```ts
- * const acts: HolderClient = new HolderClient(client, async () => chrisConnection.client_get());
- * const gone: Result<boolean> = await acts.holder_isGone({ kind: 'dir', id: 7, href: null });
- * ```
- */
-export class HolderClient {
-  /** The client every act goes to. */
-  readonly client: Client;
-
-  /** Asks the session for its client now. */
-  private readonly current: () => Promise<Client | null>;
-
-  /**
-   * @param client - The client the proof was made with.
-   * @param current - How the session's client now is asked.
-   */
-  constructor(client: Client, current: () => Promise<Client | null>) {
-    this.client = client;
-    this.current = current;
-  }
-
-  /**
-   * Whether the session's client is still this one.
-   *
-   * @returns False when the connection changed since the binding.
-   *
-   * @example
-   * ```ts
-   * if (!await acts.current_is()) return refuse();
-   * ```
-   */
-  async current_is(): Promise<boolean> {
-    return (await this.current()) === this.client;
-  }
-
-  /**
-   * The guard every change on this client is asked under.
-   *
-   * @param href - The address the item's row carried.
-   * @returns The guard.
-   */
-  private guard_make(href: string | null): ActGuard {
-    return { href, current_is: async (): Promise<boolean> => this.current_is() };
-  }
-
-  /**
-   * {@link folder_deleteById}, on this client.
-   *
-   * @param id - The folder's id.
-   * @param href - The address its row carried.
-   * @returns As {@link folder_deleteById}.
-   *
-   * @example
-   * ```ts
-   * const asked: Result<boolean> = await acts.folder_deleteById(7, null);
-   * ```
-   */
-  async folder_deleteById(id: number, href: string | null = null): Promise<Result<boolean>> {
-    return folder_deleteById(this.client, id, this.guard_make(href));
-  }
-
-  /**
-   * {@link folder_pathById}, on this client.
-   *
-   * @param id - The folder's id.
-   * @returns As {@link folder_pathById}.
-   *
-   * @example
-   * ```ts
-   * const at: Result<string | null> = await acts.folder_pathById(7);
-   * ```
-   */
-  async folder_pathById(id: number): Promise<Result<string | null>> {
-    return folder_pathById(this.client, id);
-  }
-
-  /**
-   * {@link folder_isEmptyById}, on this client.
-   *
-   * @param id - The folder's id.
-   * @returns As {@link folder_isEmptyById}.
-   *
-   * @example
-   * ```ts
-   * const empty: Result<boolean> = await acts.folder_isEmptyById(7);
-   * ```
-   */
-  async folder_isEmptyById(id: number): Promise<Result<boolean>> {
-    return folder_isEmptyById(this.client, id);
-  }
-
-  /**
-   * {@link folder_moveById}, on this client.
-   *
-   * @param id - The folder's id.
-   * @param provedPath - The path it was proved at.
-   * @param destPath - Its new path.
-   * @param href - The address its row carried.
-   * @returns As {@link folder_moveById}.
-   *
-   * @example
-   * ```ts
-   * const moved: Result<boolean> = await acts.folder_moveById(7, '/home/ada/old', '/home/ada/new', null);
-   * ```
-   */
-  async folder_moveById(id: number, provedPath: string, destPath: string, href: string | null = null): Promise<Result<boolean>> {
-    return folder_moveById(this.client, id, { from: provedPath, to: destPath }, this.guard_make(href));
-  }
-
-  /**
-   * {@link link_deleteById}, on this client.
-   *
-   * @param id - The link's id.
-   * @param href - The address its row carried.
-   * @returns As {@link link_deleteById}.
-   *
-   * @example
-   * ```ts
-   * const asked: Result<boolean> = await acts.link_deleteById(5, null);
-   * ```
-   */
-  async link_deleteById(id: number, href: string | null): Promise<Result<boolean>> {
-    return link_deleteById(this.client, id, this.guard_make(href));
-  }
-
-  /**
-   * {@link file_deleteById}, on this client.
-   *
-   * @param id - The file's id.
-   * @param href - The address its row carried.
-   * @returns As {@link file_deleteById}.
-   *
-   * @example
-   * ```ts
-   * const asked: Result<boolean> = await acts.file_deleteById(41, null);
-   * ```
-   */
-  async file_deleteById(id: number, href: string | null = null): Promise<Result<boolean>> {
-    return file_deleteById(this.client, id, this.guard_make(href));
-  }
-
-  /**
-   * {@link file_locate}, on this client.
-   *
-   * @param id - The file's id.
-   * @returns As {@link file_locate}.
-   *
-   * @example
-   * ```ts
-   * const where: Result<string | null> = await acts.file_locate(41);
-   * ```
-   */
-  async file_locate(id: number): Promise<Result<string | null>> {
-    return file_locate(this.client, id);
-  }
-
-  /**
-   * {@link file_moveById}, on this client.
-   *
-   * @param id - The file's id.
-   * @param destPath - Its new path.
-   * @param recheck - Asked before an older CUBE's second spelling.
-   * @param href - The address its row carried.
-   * @returns As {@link file_moveById}.
-   *
-   * @example
-   * ```ts
-   * const moved: Result<boolean> = await acts.file_moveById(41, '/home/ada/b.txt');
-   * ```
-   */
-  async file_moveById(id: number, destPath: string, recheck?: () => Promise<boolean>, href: string | null = null): Promise<Result<boolean>> {
-    return file_moveById(this.client, id, destPath, recheck, this.guard_make(href));
-  }
-
-  /**
-   * {@link holder_isGone}, on this client.
-   *
-   * @param holder - The thing deleted.
-   * @param signal - Ends the question early, when given.
-   * @returns As {@link holder_isGone}.
-   *
-   * @example
-   * ```ts
-   * const gone: Result<boolean> = await acts.holder_isGone({ kind: 'file', id: 41, href: null });
-   * ```
-   */
-  async holder_isGone(holder: StoreHolder, signal?: AbortSignal): Promise<Result<boolean>> {
-    return holder_isGone(this.client, holder, signal);
-  }
 }

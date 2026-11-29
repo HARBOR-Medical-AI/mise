@@ -4,10 +4,11 @@
  * `replace.test.ts` replaces every cumin file call, so it cannot see what
  * cumin's own move does between two requests. Here `files_touch`, the swap,
  * the strict lookup and cumin's `file_moveById`, `file_locate` and
- * `file_deleteById` are all real. Only CUBE beneath them is a stand-in: its
- * answers at a file's own address (`fetch`), over a store held in memory,
- * and the upload, which answers as CUBE does: with the stored path from the
- * root.
+ * `file_deleteById` are all real, and so is the fresh look a proof bound to
+ * the write takes at each parent (CUBE's search for the folder, then its
+ * listings by id, through cumin's whole walk). Only CUBE beneath them is a
+ * stand-in: its answers (`fetch`), over a store held in memory, and the
+ * upload, which answers as CUBE does: with the stored path from the root.
  */
 interface StoredFile { path: string; content: string }
 
@@ -61,8 +62,46 @@ function mockCube_put(id: number, file: StoredFile, body: Record<string, unknown
   return { status: 200 };
 }
 
+/** The folders that are there, by path, and the id CUBE knows each by: the root and /a. */
+const MOCK_FOLDERS: ReadonlyArray<readonly [string, number]> = [['/', 1], ['/a', 2]];
+
+/** A collection CUBE answers with: rows of fields, each at CUBE's own address under `route`. */
+function mockCollection_make(rows: Array<Record<string, unknown>>, route: string): CubeReply {
+  const items: unknown[] = rows.map((row: Record<string, unknown>) => ({ href: `https://cube/api/v1/${route}/${String(row.id)}/`, data: Object.entries(row).map(([name, value]: [string, unknown]) => ({ name, value })), links: [] }));
+  return { status: 200, body: { collection: { items, links: [], total: rows.length } } };
+}
+
+/** CUBE's search for the folder at a path, and a folder's listings by its id: what a proof bound to the write reads. */
+function mockCube_folders(url: string): CubeReply | null {
+  const asked: URL = new URL(url);
+  if (asked.pathname === '/api/v1/filebrowser/search/') {
+    const folder = MOCK_FOLDERS.find(([at]: readonly [string, number]): boolean => at === asked.searchParams.get('path'));
+    return mockCollection_make(folder === undefined ? [] : [{ id: folder[1], path: folder[0].slice(1) }], 'filebrowser');
+  }
+  const listing: RegExpExecArray | null = /^\/api\/v1\/filebrowser\/(\d+)\/(children|files|linkfiles)\/$/.exec(asked.pathname);
+  if (listing === null) return null;
+  const folder: string | undefined = MOCK_FOLDERS.find(([, id]: readonly [string, number]): boolean => String(id) === listing[1])?.[0];
+  if (listing[2] === 'children') return mockCollection_make(folder === '/' ? [{ id: 2, path: 'a' }] : [], 'filebrowser');
+  if (listing[2] === 'linkfiles' || folder === undefined) return mockCollection_make([], 'filebrowser/linkfiles');
+  // The files of /a are listed once for every proof of a path in it.
+  if (folder === '/a') {
+    mockStore.listings += 1;
+    if (mockStore.listingFaults.has(mockStore.listings)) {
+      // The walk asks a refused page once more; that is refused too.
+      mockStore.listingFaults.add(mockStore.listings + 1);
+      return { status: 500 };
+    }
+  }
+  const rows: Array<Record<string, unknown>> = [...mockStore.files.entries()]
+    .filter(([, file]: [number, StoredFile]): boolean => file.path.slice(0, file.path.lastIndexOf('/')) === folder)
+    .map(([id, file]: [number, StoredFile]) => ({ id, fname: file.path.slice(1) }));
+  return mockCollection_make(rows, 'filebrowser/files');
+}
+
 /** CUBE at a file's own address (`userfiles/<id>/`): where it is, its rename, its delete. */
 function mockCube_answer(method: string, url: string, sent: unknown): CubeReply {
+  const folders: CubeReply | null = method === 'GET' ? mockCube_folders(url) : null;
+  if (folders !== null) return folders;
   const id: number = Number(/\/userfiles\/(\d+)\/$/.exec(url)?.[1]);
   const file: StoredFile | undefined = mockStore.files.get(id);
   if (file === undefined) return { status: 404 };
@@ -109,7 +148,7 @@ jest.mock('@fnndsc/cumin', () => ({
 }));
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
-import { chrisIO, errorStack, Ok } from '@fnndsc/cumin';
+import { chrisIO, errorStack, HolderClient, Ok } from '@fnndsc/cumin';
 import { files_touch } from '../src/files/index';
 import { file_replace } from '../src/files/replace';
 
@@ -142,7 +181,7 @@ beforeEach(() => {
     return new Response(reply.body === undefined || reply.status === 204 ? null : JSON.stringify(reply.body), { status: reply.status });
   });
   // The upload answers as CUBE does: the stored path, from the root, whatever spelling it was asked with.
-  jest.spyOn(chrisIO, 'file_uploadReceipted').mockImplementation(async (blob: Blob, dir: string, name: string) => {
+  jest.spyOn(HolderClient.prototype, 'file_uploadReceipted').mockImplementation(async (blob: Blob, dir: string, name: string) => {
     const stored: string = `/${`${dir}/${name}`.replace(/^\/+/, '')}`;
     return Ok({ id: mockFile_put(stored, await blob.text()), path: stored });
   });
@@ -214,5 +253,25 @@ describe('a path written without its leading slash is the same path', () => {
   it('a first write under folders that are not there yet ends: the walk up reaches the root', async () => {
     expect(await files_touch('new/deep/file.txt', 'first')).toBe(true);
     expect(content_at('/new/deep/file.txt')).toBe('first');
+  });
+});
+
+describe('a write is bound to the client it began on', () => {
+  it('a connection that changes once the new content is stored: no move or delete is asked, the file is as it was, and the new content is named', async () => {
+    const upload = HolderClient.prototype.file_uploadReceipted as jest.Mock;
+    const stored = upload.getMockImplementation();
+    upload.mockImplementation(async (...args: [Blob, string, string]) => {
+      const receipt = await stored?.(...args);
+      // Someone else connects while the upload is under way.
+      jest.spyOn(chrisIO, 'client_get').mockResolvedValue({ ...mockClient } as never);
+      return receipt;
+    });
+    expect(await files_touch(NAME, 'new')).toBe(false);
+    expect(mockStore.puts).toEqual([]);
+    expect(mockStore.deleted).toEqual([]);
+    expect(content_at(NAME)).toBe('old');
+    const staged: string = leftover_find('mise-new');
+    expect(content_at(staged)).toBe('new');
+    expect(errorStack.stack_search('the connection to CUBE changed after the write began').some((said: string): boolean => said.includes(staged))).toBe(true);
   });
 });

@@ -499,11 +499,13 @@ export class VFSDispatcher {
     if (!from.ok) return from;
     const to: VfsOutcome<string> = await this.pathFor_provider(provider, dest, 'destination path', 'mv');
     if (!to.ok) return to;
-    // A resolver can answer a path another mount owns, or one no mount owns.
-    for (const resolved of [from.value, to.value]) {
-      const ownerless: VfsOutcome<never> | null = this.renameOwnerless_refuse(resolved);
-      if (ownerless !== null) return ownerless;
-      if (this.provider_get(resolved) !== provider) return vfs_fail('EXDEV', `mv: ${resolved} is on another mount`);
+    // A resolver can answer a path another mount owns, or one no mount owns;
+    // and a path as spelled (`/work/../mnt/team/x`) can name another mount's
+    // than the one its spelling picked. Each is owned by its canonical name.
+    const operands: ReadonlyArray<readonly [string, string]> = [[src, from.value], [dest, to.value]];
+    for (const [operand, resolved] of operands) {
+      const refused: VfsOutcome<never> | null = this.renameOwnerless_refuse(resolved) ?? this.ownerElsewhere_refuse(provider, operand, resolved, 'mv');
+      if (refused !== null) return refused;
     }
     return options === undefined ? provider.rename(from.value, to.value) : provider.rename(from.value, to.value, options);
   }
@@ -599,8 +601,10 @@ export class VFSDispatcher {
    * @returns `EXDEV`, or null when the resolved path is the provider's own.
    */
   private ownerElsewhere_refuse(provider: VFSProvider, asked: string, resolved: string, operation: string): VfsOutcome<never> | null {
-    if (this.provider_get(path_canonicalize(resolved)) === provider) return null;
-    return vfs_fail('EXDEV', `${operation}: ${path_canonicalize(asked)} resolves to ${path_canonicalize(resolved)}, which another mount owns`);
+    const canonical: string = path_canonicalize(resolved);
+    if (this.provider_get(canonical) === provider) return null;
+    const spelled: string = path_canonicalize(asked) === canonical ? `${asked} is` : `${path_canonicalize(asked)} resolves to`;
+    return vfs_fail('EXDEV', `${operation}: ${spelled} ${canonical}, which another mount owns`);
   }
 
   /**

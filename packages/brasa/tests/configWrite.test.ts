@@ -66,6 +66,28 @@ describe('config write', () => {
     expect(uploadPath).not.toHaveBeenCalled();
   });
 
+  it('a write that fails says its error as the reason, not a warning left after it, and says the warning too', async () => {
+    fileWrite.mockImplementation(async () => {
+      errorStack.stack_push('error', 'Could not rewrite /home/t/x.desk: the file there could not be set aside. It is as it was.');
+      errorStack.stack_push('warning', 'The new content was left at /home/t/.x.desk.mise-new-1a2b');
+      return false;
+    });
+    const env = await builtin_config(['write', '/home/t/x.desk', encode('new')]);
+    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    expect(said).toContain('config write: /home/t/x.desk was not written: Could not rewrite /home/t/x.desk: the file there could not be set aside. It is as it was.\n');
+    expect(said).toContain('config write: warning: The new content was left at /home/t/.x.desk.mise-new-1a2b');
+  });
+
+  it('a write that goes through and leaves the old content behind names it', async () => {
+    fileWrite.mockImplementation(async () => {
+      errorStack.stack_push('warning', '/home/t/x.desk was rewritten; the old content was left at /home/t/.x.desk.mise-old-1a2b');
+      return true;
+    });
+    const env = await builtin_config(['write', '/home/t/x.desk', encode('new')]);
+    expect(env.status).toBe('ok');
+    expect((env.rendered ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toContain('config write: warning: /home/t/x.desk was rewritten; the old content was left at /home/t/.x.desk.mise-old-1a2b');
+  });
+
   it('a write that fails says its own reason, the document kept, and is not reported saved', async () => {
     store.set('/home/t/x.desk', 'old');
     fileWrite.mockImplementation(async () => {

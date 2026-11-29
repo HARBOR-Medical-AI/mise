@@ -17,8 +17,11 @@ import Client, { Request } from '@fnndsc/chrisapi';
 import { chrisConnection } from '../src/connect/chrisConnection';
 import { ChrisIO } from '../src/io/chrisIO';
 import { errorStack } from '../src/error/errorStack';
+import { HolderClient } from '../src/io/holderClient';
+import { folder_openFresh, type FolderOpening } from '../src/io/holderFolder';
+import { folderLookup_memoize } from '../src/filebrowser/folderMemo';
+import { listCache_get } from '../src/cache/listCache';
 import {
-  HolderClient,
   file_deleteById,
   file_locate,
   file_moveById,
@@ -138,7 +141,8 @@ describe('CUBE\'s own address for an item', () => {
     expect(itemUrl_build(client, 'file', 41)).toBe(`${ROOT}userfiles/41/`);
     expect(itemUrl_build(client, 'dir', 7)).toBe(`${ROOT}filebrowser/7/`);
     expect(folderListUrl_build(client, 7, 'files')).toBe(`${ROOT}filebrowser/7/files/?limit=1`);
-    expect(folderSearchUrl_build(client, 7)).toBe(`${ROOT}filebrowser/search/?id=7`);
+    expect(folderSearchUrl_build(client, '/home/ada')).toBe(`${ROOT}filebrowser/search/?path=%2Fhome%2Fada`);
+    expect(folderListUrl_build(client, 7, 'files', { limit: 100, offset: 200 })).toBe(`${ROOT}filebrowser/7/files/?limit=100&offset=200`);
     expect(itemUrl_build(client, 'link', 0)).toBeNull();
     expect(itemUrl_build(new Client('not a url', { token: 'T' }), 'link', 5)).toBeNull();
   });
@@ -158,13 +162,22 @@ describe('CUBE\'s own address for an item', () => {
     expect(itemHref_matches(client, 'link', 5, 'not a url')).toBe(false);
   });
 
-  it('a refusal names the row\'s origin and CUBE\'s', () => {
+  it('a refusal names the row\'s origin, and the route, id and origin expected', () => {
     const client: Client = client_make();
     expect(itemHref_refusal(client, { kind: 'file', id: 41, href: 'https://attacker.example/api/v1/userfiles/41/' }, 'delete'))
-      .toBe("Did not delete file ID 41: its row's address is at https://attacker.example, and CUBE's own for that file is at https://cube; nothing was asked");
+      .toBe("Did not delete file ID 41: its row's address is at https://attacker.example, and CUBE's own for that file is userfiles/41/ at https://cube; nothing was asked");
     expect(itemHref_refusal(client, { kind: 'dir', id: 7, href: `${ROOT}filebrowser/8/` }, 'move'))
-      .toBe(`Did not move folder ID 7: its row's address names ${ROOT}filebrowser/8/, not CUBE's own address for that folder at https://cube; nothing was asked`);
+      .toBe("Did not move folder ID 7: its row's address is not CUBE's own for that folder, filebrowser/7/ at https://cube; nothing was asked");
     expect(itemHref_refusal(client, { kind: 'dir', id: 7, href: `${ROOT}filebrowser/7/` }, 'move')).toBeNull();
+  });
+
+  it('a refusal never prints a row\'s user, password, query or fragment', () => {
+    const client: Client = client_make();
+    for (const href of ['https://ada:hunter2@cube/api/v1/userfiles/41/?token=SECRET#frag', 'https://ada:hunter2@attacker.example/x/?token=SECRET#frag']) {
+      const said: string = itemHref_refusal(client, { kind: 'file', id: 41, href }, 'delete') ?? '';
+      expect(said).toContain('userfiles/41/ at https://cube');
+      for (const secret of ['ada', 'hunter2', 'SECRET', 'token', 'frag']) expect(said).not.toContain(secret);
+    }
   });
 });
 
@@ -199,7 +212,7 @@ describe('a link, at CUBE\'s address for its id', () => {
   it('is deleted there, with the client\'s token, following no redirect, within a deadline', async () => {
     cube_answerInTurn(204);
     const timeout: jest.SpyInstance = jest.spyOn(AbortSignal, 'timeout');
-    expect(await link_deleteById(client_make(), 5, { href: `${ROOT}filebrowser/linkfiles/5/` })).toEqual({ ok: true, value: true });
+    expect(await link_deleteById(client_make(), 5, { href: `${ROOT}filebrowser/linkfiles/5/` })).toEqual({ ok: true, value: 'accepted' });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledWith(`${ROOT}filebrowser/linkfiles/5/`, expect.objectContaining({ method: 'DELETE', redirect: 'manual', signal: expect.any(AbortSignal) }));
     expect(new Headers((fetchSpy.mock.calls[0] as [string, RequestInit])[1].headers).get('Authorization')).toBe('Token TOKEN');
@@ -212,7 +225,7 @@ describe('a link, at CUBE\'s address for its id', () => {
       expect((await link_deleteById(client_make(), 5, { href })).ok).toBe(false);
       expect((await holder_isGone(client_make(), { kind: 'link', id: 5, href })).ok).toBe(false);
     }
-    expect(errorStack.stack_pop()?.message).toContain("Did not delete link ID 5: its row's address names");
+    expect(errorStack.stack_pop()?.message).toContain("Did not delete link ID 5: its row's address is not CUBE's own for that link, filebrowser/linkfiles/5/ at https://cube");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -246,7 +259,7 @@ describe('a link, at CUBE\'s address for its id', () => {
 describe('a file, by its id', () => {
   it('is deleted at its own address', async () => {
     cube_answerInTurn(204);
-    expect(await file_deleteById(client_make(), 41, { href: `${ROOT}filebrowser/files/41/` })).toEqual({ ok: true, value: true });
+    expect(await file_deleteById(client_make(), 41, { href: `${ROOT}filebrowser/files/41/` })).toEqual({ ok: true, value: 'accepted' });
     expect(asked.map((one: Asked) => [one.method, one.url])).toEqual([['DELETE', `${ROOT}userfiles/41/`]]);
     cube_answerInTurn(404);
     expect((await file_deleteById(client_make(), 41)).ok).toBe(false);
@@ -270,6 +283,7 @@ describe('a file, by its id', () => {
     expect(asked.map((one: Asked) => one.url)).toEqual([`${ROOT}userfiles/41/`]);
     cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 42, fname: 'home/chris/up/b.txt' })]) }));
     expect((await file_locate(client_make(), 41)).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain("CUBE's answer is not that one file at a usable path");
     cube_answerInTurn(404);
     expect(await file_locate(client_make(), 41)).toEqual({ ok: true, value: null });
     cube_answerInTurn(403);
@@ -315,7 +329,7 @@ describe('a file\'s move, at its own address, and an older CUBE\'s field', () =>
     if (answer === null) fetchSpy.mockRejectedValue(new Error('socket hang up'));
     else cube_route(() => answer);
     expect((await file_moveById(client_make(), 5, '/new/name.txt')).ok).toBe(false);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls.filter((call: unknown[]) => (call[1] as RequestInit).method === 'PUT')).toHaveLength(1);
   });
 
   it('asks the caller again before the older field, and stops when the place is no longer shown free', async () => {
@@ -347,30 +361,22 @@ describe('a file\'s move, at its own address, and an older CUBE\'s field', () =>
 });
 
 describe('a folder, by its id', () => {
-  it('is gone on a whole, empty search for its id', async () => {
-    cube_route(() => ({ status: 200, body: collection_make([], { total: 0 }) }));
-    expect(await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).toEqual({ ok: true, value: true });
-    expect(asked.map((one: Asked) => one.url)).toEqual([`${ROOT}filebrowser/search/?id=7`]);
+  it('is gone only on a 404 at its own address; 200 is there; a denial, any other status or no answer is unknown', async () => {
+    const client: Client = client_make();
+    const folder = { kind: 'dir' as const, id: 7, href: `${ROOT}filebrowser/7/` };
+    cube_answerInTurn(404, 200, 403, 302, 500);
+    expect(await holder_isGone(client, folder)).toEqual({ ok: true, value: true });
+    expect(await holder_isGone(client, folder)).toEqual({ ok: true, value: false });
+    for (let ask: number = 0; ask < 3; ask++) expect((await holder_isGone(client, folder)).ok).toBe(false);
+    fetchSpy.mockRejectedValue(new Error('socket hang up'));
+    expect((await holder_isGone(client, folder)).ok).toBe(false);
+    expect(asked.map((one: Asked) => one.url)).toEqual(Array(5).fill(`${ROOT}filebrowser/7/`));
   });
 
-  it('is there when the search names it', async () => {
-    cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 7, path: 'home/ada/x' })], { total: 1 }) }));
-    expect(await holder_isGone(client_make(), { kind: 'dir', id: 7, href: `${ROOT}filebrowser/7/` })).toEqual({ ok: true, value: false });
-  });
-
-  it('a search with no collection, or one not whole, is no answer: its address is asked, and only a 404 there is gone', async () => {
-    const at = (search: Answer, address: number): void => cube_route((_method: string, url: string) => (url.includes('/search/') ? search : { status: address }));
-    at({ status: 200, body: {} }, 500);
+  it('an empty search for its id and a 403 at its address is not gone: the search is never asked', async () => {
+    cube_route((_method: string, url: string) => (url.includes('/search/') ? { status: 200, body: collection_make([], { total: 0 }) } : { status: 403 }));
     expect((await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).ok).toBe(false);
-    at({ status: 200, body: {} }, 404);
-    expect(await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).toEqual({ ok: true, value: true });
-    at({ status: 200, body: collection_make([], { next: true }) }, 200);
-    expect(await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).toEqual({ ok: true, value: false });
-    at({ status: 200, body: collection_make([], { total: 3 }) }, 403);
-    expect((await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).ok).toBe(false);
-    at({ status: 200, body: collection_make([item_make({ id: 8, path: 'home/ada/y' })]) }, 302);
-    expect((await holder_isGone(client_make(), { kind: 'dir', id: 7, href: null })).ok).toBe(false);
-    expect(fetchSpy).toHaveBeenCalledWith(`${ROOT}filebrowser/7/`, expect.objectContaining({ redirect: 'manual' }));
+    expect(asked.some((one: Asked) => one.url.includes('/search/'))).toBe(false);
   });
 
   it('says where it is, by its id', async () => {
@@ -381,6 +387,23 @@ describe('a folder, by its id', () => {
     expect(await folder_pathById(client_make(), 7)).toEqual({ ok: true, value: null });
     cube_answerInTurn(403);
     expect((await folder_pathById(client_make(), 7)).ok).toBe(false);
+  });
+
+  it.each([
+    ['two items', [item_make({ id: 7, path: 'home/ada/x' }), item_make({ id: 7, path: 'home/ada/y' })]],
+    ['no id', [item_make({ path: 'home/ada/x' })]],
+    ['an id written as text', [item_make({ id: '7', path: 'home/ada/x' })]],
+    ['another id', [item_make({ id: 8, path: 'home/ada/x' })]],
+    ['no path', [item_make({ id: 7 })]],
+    ['a path that climbs', [item_make({ id: 7, path: 'home/../etc' })]],
+    ['a path with an empty step', [item_make({ id: 7, path: 'home//ada' })]],
+  ])('an answer of %s at its address is no place: an error, and no move is asked', async (_what: string, items: unknown[]) => {
+    cube_route((method: string) => (method === 'GET' ? { status: 200, body: collection_make(items) } : { status: 200 }));
+    expect((await folder_pathById(client_make(), 7)).ok).toBe(false);
+    expect((await folder_moveById(client_make(), 7, { from: '/home/ada/x', to: '/home/ada/z' })).ok).toBe(false);
+    cube_route((method: string) => (method === 'GET' ? { status: 200, body: collection_make(items.map((item: unknown) => item)) } : { status: 200 }));
+    expect((await file_locate(client_make(), 7)).ok).toBe(false);
+    expect(mutations()).toEqual([]);
   });
 
   it('is moved only from the path it was proved at, by a PUT at its own address', async () => {
@@ -397,9 +420,9 @@ describe('a folder, by its id', () => {
   it('is deleted by id at its own address, and says when CUBE has no folder of that id', async () => {
     const acts: HolderClient = new HolderClient(client_make(), async () => acts.client);
     cube_answerInTurn(202, 404, 400);
-    expect(await acts.folder_deleteById(7, `${ROOT}filebrowser/7/`)).toEqual({ ok: true, value: true });
+    expect(await acts.folder_deleteById(7, `${ROOT}filebrowser/7/`)).toEqual({ ok: true, value: 'accepted' });
     expect(asked.map((one: Asked) => [one.method, one.url])).toEqual([['DELETE', `${ROOT}filebrowser/7/`]]);
-    expect(await acts.folder_deleteById(7)).toEqual({ ok: true, value: false });
+    expect(await acts.folder_deleteById(7)).toEqual({ ok: true, value: 'absent' });
     expect((await acts.folder_deleteById(7)).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('Failed to delete folder ID 7: CUBE answered 400');
   });
@@ -469,5 +492,87 @@ describe('the acts are bound to one client', () => {
     mockClientGet.mockResolvedValue(null);
     expect((await io.holderClient_bind()).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('ChRIS client is not initialized');
+  });
+});
+
+describe('a request that changes anything and gets no reply was asked, and is not known', () => {
+  it('a delete with no reply is unanswered, never a refusal, and is asked once', async () => {
+    fetchSpy.mockRejectedValue(new Error('socket hang up'));
+    expect(await folder_deleteById(client_make(), 7)).toEqual({ ok: true, value: 'unanswered' });
+    expect(await file_deleteById(client_make(), 41)).toEqual({ ok: true, value: 'unanswered' });
+    expect(await link_deleteById(client_make(), 5)).toEqual({ ok: true, value: 'unanswered' });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('a file move with no reply asks where the file is: seen at the destination, it moved', async () => {
+    cube_route((method: string) => {
+      if (method === 'PUT') throw new Error('socket hang up');
+      return { status: 200, body: collection_make([item_make({ id: 5, fname: 'new/name.txt' })]) };
+    });
+    expect(await file_moveById(client_make(), 5, '/new/name.txt')).toEqual({ ok: true, value: true });
+    expect(asked.map((one: Asked) => [one.method, one.url])).toEqual([['PUT', `${ROOT}userfiles/5/`], ['GET', `${ROOT}userfiles/5/`]]);
+  });
+
+  it('a file or folder move with no reply, and the item still where it was: an error that says where it is', async () => {
+    cube_route((method: string, url: string) => {
+      if (method === 'PUT') throw new Error('socket hang up');
+      return { status: 200, body: collection_make([item_make(url.includes('userfiles') ? { id: 5, fname: 'old/name.txt' } : { id: 7, path: 'home/ada/old' })]) };
+    });
+    expect((await file_moveById(client_make(), 5, '/new/name.txt')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('The move of file ID 5 to /new/name.txt was asked and CUBE gave no reply: CUBE says it is at /old/name.txt');
+    expect((await folder_moveById(client_make(), 7, { from: '/home/ada/old', to: '/home/ada/new' })).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('The move of folder ID 7 to /home/ada/new was asked and CUBE gave no reply: CUBE says it is at /home/ada/old');
+    expect(mutations()).toHaveLength(2);
+  });
+});
+
+describe('a folder found at a path now, never through the session\'s memo', () => {
+  /** A folder search answer naming one folder. */
+  const folderAt = (id: number, path: string): Answer => ({ status: 200, body: collection_make([item_make({ id, path })], { total: 1 }) });
+
+  it('the memo warm with empty folder 7, and folder 8 now at the path holding file 41: 8 is found, and its files read by its id, every page', async () => {
+    const client: Client = folderLookup_memoize(client_make());
+    listCache_get().folder_set('/home/ada', Promise.resolve({ data: { id: 7, path: 'home/ada' } }));
+    expect(await (client as unknown as { getFileBrowserFolderByPath(p: string): Promise<{ data: { id: number } }> }).getFileBrowserFolderByPath('/home/ada')).toEqual({ data: { id: 7, path: 'home/ada' } });
+    const hundred: unknown[] = Array.from({ length: 100 }, (_unused: unknown, index: number) => item_make({ id: 1000 + index, fname: `home/ada/f${index}` }));
+    cube_route((_method: string, url: string) => {
+      if (url === `${ROOT}filebrowser/search/?path=%2Fhome%2Fada`) return folderAt(8, 'home/ada');
+      if (url === `${ROOT}filebrowser/8/files/?limit=100&offset=0`) return { status: 200, body: collection_make(hundred, { next: true, total: 101 }) };
+      if (url === `${ROOT}filebrowser/8/files/?limit=100&offset=100`) return { status: 200, body: collection_make([item_make({ id: 41, fname: 'home/ada/a.txt' })], { total: 101 }) };
+      return undefined;
+    });
+    const opened: FolderOpening = await new HolderClient(client, async () => client).folder_openFresh('/home/ada');
+    expect(opened.kind === 'found' && opened.folder.id).toBe(8);
+    if (opened.kind !== 'found') return;
+    const files = await opened.folder.listing_readWhole('files');
+    expect(files.incomplete).toBeUndefined();
+    expect(files.tableData).toHaveLength(101);
+    expect(files.tableData.at(-1)).toMatchObject({ id: 41, fname: 'home/ada/a.txt' });
+    for (const spy of sdkSpies) expect(spy).not.toHaveBeenCalled();
+    listCache_get().cache_invalidate('/home/ada');
+  });
+
+  it('is missing on a whole, empty search, and refused on a refusal, several folders, another path, no usable id, or no answer', async () => {
+    cube_route(() => ({ status: 200, body: collection_make([], { total: 0 }) }));
+    expect(await folder_openFresh(client_make(), '/home/ada')).toEqual({ kind: 'missing' });
+    for (const answer of [
+      { status: 403 },
+      { status: 200, body: collection_make([item_make({ id: 8, path: 'home/ada' }), item_make({ id: 9, path: 'home/ada' })], { total: 2 }) },
+      folderAt(8, 'home/bob'),
+      { status: 200, body: collection_make([item_make({ id: '8', path: 'home/ada' })], { total: 1 }) },
+      { status: 200, body: collection_make([], { next: true }) },
+    ]) {
+      cube_route(() => answer);
+      expect((await folder_openFresh(client_make(), '/home/ada')).kind).toBe('refused');
+    }
+    fetchSpy.mockRejectedValue(new Error('socket hang up'));
+    expect((await folder_openFresh(client_make(), '/home/ada')).kind).toBe('refused');
+  });
+
+  it('a listing page that is refused fails the walk', async () => {
+    cube_route((_method: string, url: string) => (url.includes('/search/') ? folderAt(8, 'home/ada') : { status: 500 }));
+    const opened: FolderOpening = await folder_openFresh(client_make(), '/home/ada');
+    if (opened.kind !== 'found') throw new Error('not found');
+    await expect(opened.folder.listing_readWhole('dirs')).rejects.toThrow('CUBE answered 500 for folder ID 8');
   });
 });

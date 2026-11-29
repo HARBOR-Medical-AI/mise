@@ -20,6 +20,13 @@
  * and its place are known. When either is uncertain, the copies stay and
  * the error names their paths.
  *
+ * A write is bound to one client, the session's when it began: every
+ * proof, the upload, each move, each lookup and each cleanup go to it, and
+ * before each request that changes anything it is asked to be still the
+ * session's. A connection that changed stops the write where it is: what
+ * was not yet done is not asked, nothing is undone on the new connection,
+ * and the error names where each copy is.
+ *
  * Key components:
  * - file_write: write content to a path on proof of what holds it.
  * - file_replace: put new content at a path that holds a file.
@@ -29,9 +36,10 @@
  * const written: boolean = await file_write('/home/ada/notes.txt', new Blob(['new']));
  * ```
  *
- * Dependencies: cumin's `chrisIO` (an upload that answers what was stored, a
- * move and a delete by id, a lookup of a file's place by id) and the strict
- * lookup of `./proof.js`. CUBE has no move that refuses a held destination,
+ * Dependencies: cumin's `chrisIO` (the session's client, bound as a
+ * `HolderClient`: an upload that answers what was stored, a move and a
+ * delete by id, a lookup of a file's place by id, the parent of a proof
+ * found fresh) and the strict lookup of `./proof.js`. CUBE has no move that refuses a held destination,
  * so the check and the move are two requests and a file can arrive between
  * them (docs/CUBE-gaps.adoc). Paths are absolute CUBE paths.
  *
@@ -41,7 +49,7 @@
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 
-import { chrisIO, errorStack, type Result, type UploadReceipt } from '@fnndsc/cumin';
+import { chrisIO, errorStack, type DeleteAnswer, type HolderClient, type Result, type UploadReceipt } from '@fnndsc/cumin';
 
 import { holders_describe, pathHolders_prove, type PathHolderRecord, type PathProof } from './proof.js';
 
@@ -56,32 +64,39 @@ type Place =
   | 'origin'
   /** No move was asked for: the destination is held, or could not be proved free. The file was seen where it was just before. */
   | 'blocked'
+  /** No move was asked for: the connection to CUBE changed since the write began. The file was seen where it was just before. */
+  | 'stopped'
   /** Not where it was expected before the move, or neither place after it, or CUBE would not say. */
   | 'unknown';
 
 /**
- * Whether a path is proved to hold nothing.
+ * Whether a path is proved to hold nothing, on the write's client.
  *
+ * @param acts - The client the write is bound to.
  * @param target - The absolute CUBE path.
  * @returns True only on proof of absence; false when something holds it or
  *   the proof failed (its reason is then on the error stack).
  */
-async function path_proveIsFree(target: string): Promise<boolean> {
-  const proof: Result<PathProof> = await pathHolders_prove(target);
+async function path_proveIsFree(acts: HolderClient, target: string): Promise<boolean> {
+  const proof: Result<PathProof> = await pathHolders_prove(target, acts);
   return proof.ok && proof.value.kind === 'absent';
 }
 
 /**
  * Whether CUBE says a file is at a path, asked by the file's id.
  *
+ * @param acts - The client the write is bound to.
  * @param fileId - The file.
  * @param expected - The path it is taken to be at.
  * @returns True only when CUBE answered and named that path.
  */
-async function file_isAt(fileId: number, expected: string): Promise<boolean> {
-  const where: Result<string | null> = await chrisIO.file_locate(fileId);
+async function file_isAt(acts: HolderClient, fileId: number, expected: string): Promise<boolean> {
+  const where: Result<string | null> = await acts.file_locate(fileId);
   return where.ok && where.value === expected;
 }
+
+/** What a write says when its connection to CUBE changed under it. */
+const CONNECTION_CHANGED: string = 'the connection to CUBE changed after the write began';
 
 /**
  * Moves a file by id onto a path proved free, and says what became of it.
@@ -94,32 +109,34 @@ async function file_isAt(fileId: number, expected: string): Promise<boolean> {
  * reported success, since "moved" is only true once the file is seen at the
  * path.
  *
+ * @param acts - The client the write is bound to.
  * @param fileId - The file to move.
  * @param origin - Where it is taken to be now.
  * @param destination - Where it is to go.
  * @returns What became of it; see {@link Place}.
  */
-async function file_moveProved(fileId: number, origin: string, destination: string): Promise<Place> {
-  if (!await file_isAt(fileId, origin)) return 'unknown';
-  if (!await path_proveIsFree(destination)) {
+async function file_moveProved(acts: HolderClient, fileId: number, origin: string, destination: string): Promise<Place> {
+  if (!await file_isAt(acts, fileId, origin)) return 'unknown';
+  if (!await path_proveIsFree(acts, destination)) {
     errorStack.stack_push('error', `${destination} is held, or could not be checked: nothing was moved onto it`);
     return 'blocked';
   }
+  if (!await acts.current_is()) return 'stopped';
   // cumin may ask again before a second request (an older CUBE's field).
   // What that second look found is kept: a stop there is this move's
   // answer, and is not to be read afterwards as "asked for, did not happen".
   let stopped: Place | null = null;
   const recheck = async (): Promise<boolean> => {
-    if (!await file_isAt(fileId, origin)) stopped = 'unknown';
-    else if (!await path_proveIsFree(destination)) stopped = 'blocked';
+    if (!await file_isAt(acts, fileId, origin)) stopped = 'unknown';
+    else if (!await path_proveIsFree(acts, destination)) stopped = 'blocked';
     return stopped === null;
   };
-  await chrisIO.file_moveById(fileId, destination, recheck);
+  await acts.file_moveById(fileId, destination, recheck);
   if (stopped !== null) {
     errorStack.stack_push('error', `${destination} could not be shown free a second time, or the file was no longer at ${origin}: the move was not asked for again`);
     return stopped;
   }
-  const where: Result<string | null> = await chrisIO.file_locate(fileId);
+  const where: Result<string | null> = await acts.file_locate(fileId);
   if (!where.ok) return 'unknown';
   if (where.value === destination) return 'destination';
   if (where.value === origin) return 'origin';
@@ -131,21 +148,28 @@ async function file_moveProved(fileId: number, origin: string, destination: stri
  *
  * An id is only deleted at the path it is taken to be at. A file that
  * another writer has moved since is theirs now, and one CUBE will not
- * locate is not known to be ours to remove.
+ * locate is not known to be ours to remove. Nothing is removed once the
+ * connection to CUBE has changed.
  *
+ * @param acts - The client the write is bound to.
  * @param fileId - The file.
  * @param where - The path it was put at.
  * @param what - What it is, in the warning's words.
  * @returns Nothing: a file that is not removed leaves a warning naming the
  *   path, and whatever error came before it stays on the stack.
  */
-async function leftover_remove(fileId: number, where: string, what: string): Promise<void> {
-  if (!await file_isAt(fileId, where)) {
+async function leftover_remove(acts: HolderClient, fileId: number, where: string, what: string): Promise<void> {
+  if (!await file_isAt(acts, fileId, where)) {
     errorStack.stack_push('warning', `${what} was not removed: it could not be seen at ${where}, where it was put`);
     return;
   }
-  const removed: Result<boolean> = await chrisIO.file_deleteById(fileId);
+  if (!await acts.current_is()) {
+    errorStack.stack_push('warning', `${what} was left at ${where}: ${CONNECTION_CHANGED}`);
+    return;
+  }
+  const removed: Result<DeleteAnswer> = await acts.file_deleteById(fileId);
   if (!removed.ok) errorStack.stack_push('warning', `${what} was left at ${where}`);
+  else if (removed.value !== 'accepted') errorStack.stack_push('warning', `${what} may be left at ${where}: CUBE gave no reply to its removal`);
 }
 
 /**
@@ -157,27 +181,36 @@ async function leftover_remove(fileId: number, where: string, what: string): Pro
  * as any other, and the write is a success only when the file is seen
  * there.
  *
+ * @param acts - The client the write is bound to.
  * @param target - The absolute CUBE path, proved absent by the caller.
  * @param content - The content.
  * @returns True when the path holds the content; false otherwise, with the
  *   reason on the error stack.
  */
-async function file_createProved(target: string, content: Blob): Promise<boolean> {
-  const receipt: Result<UploadReceipt> = await chrisIO.file_uploadReceipted(content, path.posix.dirname(target), path.posix.basename(target));
+async function file_createProved(acts: HolderClient, target: string, content: Blob): Promise<boolean> {
+  if (!await acts.current_is()) {
+    errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED}. Nothing was written.`);
+    return false;
+  }
+  const receipt: Result<UploadReceipt> = await acts.file_uploadReceipted(content, path.posix.dirname(target), path.posix.basename(target));
   if (!receipt.ok) {
     errorStack.stack_push('error', `Could not write ${target}: the content could not be stored.`);
     return false;
   }
   const landed: string = receipt.value.path;
   if (landed === target) return true;
-  const place: Place = await file_moveProved(receipt.value.id, landed, target);
+  const place: Place = await file_moveProved(acts, receipt.value.id, landed, target);
   if (place === 'destination') return true;
+  if (place === 'stopped') {
+    errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED}. The content is at ${landed}. Nothing was removed.`);
+    return false;
+  }
   if (place === 'unknown') {
     errorStack.stack_push('error', `Could not write ${target}: the content landed at ${landed}, and it is not known whether it was then moved. Look at ${landed} and ${target}. Nothing was removed.`);
     return false;
   }
   errorStack.stack_push('error', `Could not write ${target}: the content landed at ${landed} and could not be moved onto the name.`);
-  await leftover_remove(receipt.value.id, landed, 'The content');
+  await leftover_remove(acts, receipt.value.id, landed, 'The content');
   return false;
 }
 
@@ -188,7 +221,8 @@ async function file_createProved(target: string, content: Blob): Promise<boolean
  * there: its content is replaced by {@link file_replace}. Anything else (a
  * folder, a link, more than one holder, or a lookup that could not be
  * completed) and nothing is written: a listing that failed or was cut short
- * is not taken for an empty one.
+ * is not taken for an empty one. The session's client is bound here, and
+ * the proof and every step after it go to that one client.
  *
  * @param written - The CUBE path; one written without its leading slash
  *   is read from the root.
@@ -205,12 +239,18 @@ export async function file_write(written: string, content: Blob): Promise<boolea
   // One name for the proof, the upload and the comparison with what CUBE
   // says it stored: CUBE answers with the path from the root.
   const target: string = path.posix.resolve('/', written);
-  const proof: Result<PathProof> = await pathHolders_prove(target);
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (!bound.ok) {
+    errorStack.stack_push('error', `Could not write ${target}: there is no connection to CUBE. Nothing was written.`);
+    return false;
+  }
+  const acts: HolderClient = bound.value;
+  const proof: Result<PathProof> = await pathHolders_prove(target, acts);
   if (!proof.ok) {
     errorStack.stack_push('error', `Could not write ${target}: what holds that path could not be learned. Nothing was written.`);
     return false;
   }
-  if (proof.value.kind === 'absent') return await file_createProved(target, content);
+  if (proof.value.kind === 'absent') return await file_createProved(acts, target, content);
   if (proof.value.kind === 'ambiguous') {
     errorStack.stack_push('error', `Could not write ${target}: ${holders_describe(proof.value.holders)} hold that path. Nothing was written.`);
     return false;
@@ -220,7 +260,7 @@ export async function file_write(written: string, content: Blob): Promise<boolea
     errorStack.stack_push('error', `Could not write ${target}: a ${sole.kind} holds that path. Nothing was written.`);
     return false;
   }
-  return await file_replace(target, content, sole.id);
+  return await file_replace(target, content, sole.id, acts);
 }
 
 /**
@@ -231,6 +271,8 @@ export async function file_write(written: string, content: Blob): Promise<boolea
  *   without its leading slash is read from the root.
  * @param content - The new content.
  * @param oldId - The id of the file now at the path.
+ * @param bound - The client the write is bound to; the session's, bound
+ *   here, when not given.
  * @returns True when the path holds the new content. False otherwise, with
  *   the reason on the error stack; the old content is then still at the
  *   path, or, where that could not be restored or made sure of, at a path
@@ -241,8 +283,10 @@ export async function file_write(written: string, content: Blob): Promise<boolea
  * const replaced: boolean = await file_replace('/home/ada/notes.txt', new Blob(['second draft']), 41);
  * ```
  */
-export async function file_replace(rewritten: string, content: Blob, oldId: number): Promise<boolean> {
+export async function file_replace(rewritten: string, content: Blob, oldId: number, bound?: HolderClient): Promise<boolean> {
   const target: string = path.posix.resolve('/', rewritten);
+  const acts: HolderClient | null = bound ?? await replaceClient_bind(target);
+  if (acts === null) return false;
   const dir: string = path.posix.dirname(target);
   const name: string = path.posix.basename(target);
   const mark: string = randomBytes(STAGING_BYTES).toString('hex');
@@ -250,25 +294,18 @@ export async function file_replace(rewritten: string, content: Blob, oldId: numb
   const aside: string = path.posix.join(dir, `.${name}.mise-old-${mark}`);
 
   // 1. The new content, beside the old. Nothing has changed if this fails.
-  const receipt: Result<UploadReceipt> = await chrisIO.file_uploadReceipted(content, dir, path.posix.basename(staged));
-  if (!receipt.ok) {
-    errorStack.stack_push('error', `Could not rewrite ${target}: the new content could not be stored. The file is as it was.`);
-    return false;
-  }
-  const newId: number = receipt.value.id;
-  if (receipt.value.path !== staged) {
-    // It landed under another name: the staging name was taken. What is at
-    // the staging name is somebody else's and is left alone.
-    errorStack.stack_push('error', `Could not rewrite ${target}: the new content landed at ${receipt.value.path}, not at ${staged}. The file is as it was.`);
-    await leftover_remove(newId, receipt.value.path, 'The new content');
-    return false;
-  }
+  const newId: number | null = await newContent_stage(acts, target, content, staged);
+  if (newId === null) return false;
 
   // 2. The old file, aside. Not deleted: it is the way back.
-  const oldPlace: Place = await file_moveProved(oldId, target, aside);
+  const oldPlace: Place = await file_moveProved(acts, oldId, target, aside);
+  if (oldPlace === 'stopped') {
+    errorStack.stack_push('error', `Could not rewrite ${target}: ${CONNECTION_CHANGED}. The file there is as it was; the new content is at ${staged}. Nothing was removed.`);
+    return false;
+  }
   if (oldPlace === 'origin' || oldPlace === 'blocked') {
     errorStack.stack_push('error', `Could not rewrite ${target}: the file there could not be set aside. It is as it was.`);
-    await leftover_remove(newId, staged, 'The new content');
+    await leftover_remove(acts, newId, staged, 'The new content');
     return false;
   }
   if (oldPlace === 'unknown') {
@@ -277,31 +314,73 @@ export async function file_replace(rewritten: string, content: Blob, oldId: numb
   }
 
   // 3. The new file, onto the name.
-  const newPlace: Place = await file_moveProved(newId, staged, target);
+  const newPlace: Place = await file_moveProved(acts, newId, staged, target);
   if (newPlace === 'unknown') {
     errorStack.stack_push('error', `Could not rewrite ${target}: it is not known whether the new content reached it. The old content is at ${aside}; look at ${target} and ${staged} for the new. Nothing was removed.`);
     return false;
   }
-  if (newPlace === 'blocked') {
+  if (newPlace === 'blocked' || newPlace === 'stopped') {
     // Something holds the name now, or CUBE would not say. Whatever it is,
     // it is not ours to move onto, in either direction: both copies stay.
-    errorStack.stack_push('error', `Could not rewrite ${target}: once the file there was set aside, the name was held or could not be checked. The old content is at ${aside} and the new at ${staged}. Nothing was removed.`);
+    const why: string = newPlace === 'stopped' ? CONNECTION_CHANGED : 'the name was held or could not be checked';
+    errorStack.stack_push('error', `Could not rewrite ${target}: once the file there was set aside, ${why}. The old content is at ${aside} and the new at ${staged}. Nothing was removed.`);
     return false;
   }
   if (newPlace === 'origin') {
     // A move was asked for and did not happen. The way back: the old file
     // returns to its name, by the same proved move.
-    const restored: Place = await file_moveProved(oldId, aside, target);
+    const restored: Place = await file_moveProved(acts, oldId, aside, target);
     if (restored !== 'destination') {
       errorStack.stack_push('error', `Could not rewrite ${target}, and the old content could not be put back: look for it at ${aside}, or at ${target} if the move back happened unseen. The new content is at ${staged}. Nothing was removed.`);
       return false;
     }
     errorStack.stack_push('error', `Could not rewrite ${target}: the new content could not be moved onto it. The file is as it was.`);
-    await leftover_remove(newId, staged, 'The new content');
+    await leftover_remove(acts, newId, staged, 'The new content');
     return false;
   }
 
   // 4. The new content is seen at the name, under its own id: the old goes.
-  await leftover_remove(oldId, aside, `${target} was rewritten; the old content`);
+  await leftover_remove(acts, oldId, aside, `${target} was rewritten; the old content`);
   return true;
+}
+
+/**
+ * Stores a rewrite's new content beside the old, under its staging name.
+ *
+ * @param acts - The client the write is bound to.
+ * @param target - The path rewritten, for the words.
+ * @param content - The new content.
+ * @param staged - The staging name.
+ * @returns The staged file's id; null when nothing was staged (the reason
+ *   stacked; the file at the target is as it was).
+ */
+async function newContent_stage(acts: HolderClient, target: string, content: Blob, staged: string): Promise<number | null> {
+  if (!await acts.current_is()) {
+    errorStack.stack_push('error', `Could not rewrite ${target}: ${CONNECTION_CHANGED}. The file is as it was.`);
+    return null;
+  }
+  const receipt: Result<UploadReceipt> = await acts.file_uploadReceipted(content, path.posix.dirname(staged), path.posix.basename(staged));
+  if (!receipt.ok) {
+    errorStack.stack_push('error', `Could not rewrite ${target}: the new content could not be stored. The file is as it was.`);
+    return null;
+  }
+  if (receipt.value.path === staged) return receipt.value.id;
+  // It landed under another name: the staging name was taken. What is at
+  // the staging name is somebody else's and is left alone.
+  errorStack.stack_push('error', `Could not rewrite ${target}: the new content landed at ${receipt.value.path}, not at ${staged}. The file is as it was.`);
+  await leftover_remove(acts, receipt.value.id, receipt.value.path, 'The new content');
+  return null;
+}
+
+/**
+ * The session's client, bound for a rewrite asked without one.
+ *
+ * @param target - The path, for the words.
+ * @returns The binding, or null when there is no connection (the reason stacked).
+ */
+async function replaceClient_bind(target: string): Promise<HolderClient | null> {
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (bound.ok) return bound.value;
+  errorStack.stack_push('error', `Could not rewrite ${target}: there is no connection to CUBE. The file is as it was.`);
+  return null;
 }

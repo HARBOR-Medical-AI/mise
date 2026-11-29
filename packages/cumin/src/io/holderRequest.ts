@@ -13,7 +13,7 @@
  * Key components:
  * - StoreKind, StoreHolder: what holds a path, as a proof names it.
  * - itemUrl_build, itemHref_matches, itemHref_refusal: CUBE's address for an item, and a row's address checked against it.
- * - folderListUrl_build, folderSearchUrl_build: a folder's own collections, and the search for its id.
+ * - folderListUrl_build, folderSearchUrl_build: a folder's own collections, and the search for the folder at a path.
  * - cube_ask: one request, with the client's token, no redirect followed, a deadline held.
  * - answerItem_read, itemFields_read, answerRefusal_read, refusalWords_read, answerList_read: what an answer carries.
  * - itemStatus_probe: what CUBE answers at an item's address.
@@ -171,12 +171,29 @@ export function itemUrl_build(client: Client, kind: StoreKind, id: number): stri
 }
 
 /**
- * The address of one of a folder's own collections, asked for one row: the
- * folder's address and the collection's name, never the link a row gave.
+ * One page of a folder's collection: how many rows, from which.
+ *
+ * @example
+ * ```ts
+ * const page: PageAsk = { limit: 100, offset: 200 };
+ * ```
+ */
+export interface PageAsk {
+  /** The rows the page holds at most. */
+  readonly limit: number;
+  /** The rows before it; none named when absent. */
+  readonly offset?: number;
+}
+
+/**
+ * The address of one of a folder's own collections: the folder's address
+ * and the collection's name, never the link a row gave. Asked for one row
+ * unless a page is named.
  *
  * @param client - The client.
  * @param id - The folder's id.
  * @param list - Which collection.
+ * @param page - The page asked for; one row when not given.
  * @returns The address, or null as {@link itemUrl_build}.
  *
  * @example
@@ -184,32 +201,32 @@ export function itemUrl_build(client: Client, kind: StoreKind, id: number): stri
  * folderListUrl_build(client, 7, 'files'); // 'https://cube/api/v1/filebrowser/7/files/?limit=1'
  * ```
  */
-export function folderListUrl_build(client: Client, id: number, list: FolderList): string | null {
+export function folderListUrl_build(client: Client, id: number, list: FolderList, page: PageAsk = { limit: 1 }): string | null {
   const folder: string | null = itemUrl_build(client, "dir", id);
   if (folder === null) return null;
   const url: URL = new URL(`${list}/`, folder);
-  url.searchParams.set("limit", "1");
+  url.searchParams.set("limit", String(page.limit));
+  if (page.offset !== undefined) url.searchParams.set("offset", String(page.offset));
   return url.href;
 }
 
 /**
- * The address of CUBE's search for one folder id.
+ * The address of CUBE's search for the folder at one path.
  *
  * @param client - The client.
- * @param id - The folder's id.
- * @returns The address, or null as {@link itemUrl_build}.
+ * @param folderPath - The folder's path, as a proof spells it.
+ * @returns The address, or null for a client with no usable root.
  *
  * @example
  * ```ts
- * folderSearchUrl_build(client, 7); // 'https://cube/api/v1/filebrowser/search/?id=7'
+ * folderSearchUrl_build(client, '/home/ada'); // 'https://cube/api/v1/filebrowser/search/?path=%2Fhome%2Fada'
  * ```
  */
-export function folderSearchUrl_build(client: Client, id: number): string | null {
-  if (!Number.isSafeInteger(id) || id <= 0) return null;
+export function folderSearchUrl_build(client: Client, folderPath: string): string | null {
   const root: URL | null = apiRoot_read(client);
   if (root === null) return null;
   const url: URL = new URL("filebrowser/search/", root);
-  url.searchParams.set("id", String(id));
+  url.searchParams.set("path", folderPath);
   return url.href;
 }
 
@@ -279,9 +296,12 @@ export function itemHref_refusal(client: Client, holder: StoreHolder, act: strin
   const head: string = `Did not ${act} ${word} ID ${String(holder.id)}`;
   if (url === null) return `${head}: no address of CUBE's own can be built for it; nothing was asked`;
   if (holder.href === null || itemHref_matches(client, holder.kind, holder.id, holder.href)) return null;
+  // The row's address is never printed whole: it may carry a user, a query
+  // or a fragment. Its origin is all of it said, beside the route expected.
   const given: string = origin_describe(holder.href);
   const wanted: string = origin_describe(url);
-  const where: string = given === wanted ? `names ${holder.href}, not CUBE's own address for that ${word} at ${wanted}` : `is at ${given}, and CUBE's own for that ${word} is at ${wanted}`;
+  const expected: string = `${ITEM_ROUTES[holder.kind]}/${String(holder.id)}/ at ${wanted}`;
+  const where: string = given === wanted ? `is not CUBE's own for that ${word}, ${expected}` : `is at ${given}, and CUBE's own for that ${word} is ${expected}`;
   return `${head}: its row's address ${where}; nothing was asked`;
 }
 
@@ -361,10 +381,12 @@ function collection_read(body: unknown): object | null {
 }
 
 /**
- * The fields of the one item an answer for an item carries.
+ * The fields of the one item an answer for an item carries: exactly one,
+ * since a detail address that answers with none, or with several, has not
+ * said which thing it is.
  *
  * @param body - The answer's body.
- * @returns Its fields by name, or null when it carries no item.
+ * @returns Its fields by name, or null when it carries no item, or more than one.
  *
  * @example
  * ```ts
@@ -373,7 +395,7 @@ function collection_read(body: unknown): object | null {
  */
 export function answerItem_read(body: unknown): Record<string, unknown> | null {
   const items: unknown = Reflect.get(collection_read(body) ?? {}, "items");
-  return Array.isArray(items) ? itemFields_read(items[0]) : null;
+  return Array.isArray(items) && items.length === 1 ? itemFields_read(items[0]) : null;
 }
 
 /**

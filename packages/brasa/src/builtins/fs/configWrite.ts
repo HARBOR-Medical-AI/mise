@@ -30,15 +30,18 @@
  * @module
  */
 import { posix } from 'path';
-import chalk from 'chalk';
-import { path_resolve, storePath_resolve } from '../utils.js';
-import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
-import { listingCache_get } from '../../core/filesystem.js';
+
 import { errorStack } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { file_write } from '@fnndsc/salsa';
+import chalk from 'chalk';
+
+import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
+import { declaredCommand_run } from '../../core/commandParse.js';
+import { listingCache_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { path_resolve, storePath_resolve } from '../utils.js';
+import { writeReport_take, writeWarnings_render, type WriteReport } from './writeReport.js';
 
 /** A config document is a note, not a dataset. */
 const CONFIG_WRITE_LIMIT: number = 256 * 1024;
@@ -110,14 +113,15 @@ async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 
   // document as it was.
   const mark: number = errorStack.checkpoint_mark();
   const written: boolean = await file_write(remotePath, new Blob([Uint8Array.from(content)]));
+  // The reason is the write's newest error, never a warning left after it; every warning is said, on success too.
+  const report: WriteReport = writeReport_take(mark);
+  const warned: string = writeWarnings_render('config write', report.warnings);
   // The folder's listing is stale by both its names, written or not: a write stages and moves files in it.
   listingCache_get().cache_invalidate?.(posix.dirname(remotePath));
   listingCache_get().cache_invalidate?.(posix.dirname(shown));
   if (!written) {
-    const said: string = errorStack.stack_pop()?.message.replace(/^\[[^\]]*\]\s*\|\s*/, '') ?? `Could not write ${remotePath}`;
-    errorStack.checkpoint_drain(mark);
     exitCode_set(1);
-    return envelope_error('', undefined, `config write: ${shown} was not written: ${said}\n`);
+    return envelope_error('', undefined, `config write: ${shown} was not written: ${report.reason ?? `Could not write ${remotePath}`}\n${warned}`);
   }
-  return envelope_ok(`${chalk.green('[+]')} wrote ${shown} (${content.length} bytes)\n`);
+  return envelope_ok(`${chalk.green('[+]')} wrote ${shown} (${content.length} bytes)\n${warned}`);
 }

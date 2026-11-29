@@ -7,13 +7,15 @@
  * @module
  */
 
+import { HolderClient } from "./holderClient.js";
 import {
   file_deleteById as fileById_delete,
   file_locate as fileById_locate,
   file_moveById as fileById_move,
   itemStatus_probe,
-  HolderClient,
+  type DeleteAnswer,
 } from "./holderIO.js";
+import { file_uploadReceipted as fileReceipted_upload, type UploadReceipt } from "./holderUpload.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import {
@@ -36,20 +38,7 @@ import { Err, Ok, Result } from "../utils/result.js";
 import { STREAM_STALL_MS, stream_watchStalls, upload_watchStalls, type UploadWatch } from "./streamWatch.js";
 import type { Readable } from "node:stream";
 
-/**
- * What CUBE stored for an upload: which file, and where.
- *
- * @example
- * ```ts
- * const receipt: UploadReceipt = { id: 41, path: '/home/ada/uploads/notes.txt' };
- * ```
- */
-export interface UploadReceipt {
-  /** The id CUBE gave the stored file. */
-  readonly id: number;
-  /** The path it was stored at, with a leading slash; not always the one asked for. */
-  readonly path: string;
-}
+export type { UploadReceipt } from "./holderUpload.js";
 
 /**
  * UserFile data with fname field.
@@ -511,28 +500,7 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<UploadReceipt>();
     }
-    const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
-    const fullPath: string = normalizedUploadDir.endsWith('/') ? normalizedUploadDir + filename : `${normalizedUploadDir}/${filename}`;
-    const watch: UploadWatch = upload_watchStalls(fileBlob, filename, STREAM_STALL_MS);
-    const abandon: AbortController = new AbortController();
-    watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
-    let uploaded: Record<string, unknown>;
-    try {
-      uploaded = await client_userFileUpload(client, fullPath, watch.file, abandon.signal);
-    } catch (error: unknown) {
-      const errorMsg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Failed to upload file ${filename} to ${uploadDir}: ${errorMsg}`);
-      return Err<UploadReceipt>();
-    } finally {
-      watch.stop();
-    }
-    const id: unknown = uploaded.id;
-    const fname: unknown = uploaded.fname;
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || typeof fname !== 'string' || fname === '') {
-      errorStack.stack_push("error", `CUBE took ${filename} and did not say which file it made of it`);
-      return Err<UploadReceipt>();
-    }
-    return Ok({ id, path: fname.startsWith('/') ? fname : `/${fname}` });
+    return fileReceipted_upload(client, fileBlob, uploadDir, filename);
   }
 
   /**
@@ -572,7 +540,11 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<boolean>();
     }
-    return fileById_delete(client, fileId);
+    const asked: Result<DeleteAnswer> = await fileById_delete(client, fileId);
+    if (!asked.ok) return Err<boolean>();
+    if (asked.value === "accepted") return Ok(true);
+    errorStack.stack_push("error", `The delete of file ID ${String(fileId)} was asked and CUBE gave no reply: it may or may not be gone`);
+    return Err<boolean>();
   }
 
   /**

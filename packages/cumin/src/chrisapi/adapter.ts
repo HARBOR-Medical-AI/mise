@@ -400,6 +400,26 @@ export function resource_isList(resource: unknown): resource is ListResource {
   return resource instanceof ListResource;
 }
 
+/**
+ * One page of a collection CUBE answered, held as the SDK holds a page it
+ * fetched itself, so a walk over the SDK's pages reads it unchanged.
+ *
+ * @param url - The address the page was asked at.
+ * @param client - The client it was asked with.
+ * @param collection - The answer's collection+json `collection`.
+ * @returns The page.
+ *
+ * @example
+ * ```ts
+ * const page: ListResource = listResource_wrap(url, client, { items: [], links: [] });
+ * ```
+ */
+export function listResource_wrap(url: string, client: Client, collection: object): ListResource {
+  const page: ListResource = new ListResource(url, client_authGet(client));
+  Object.assign(page, { collection });
+  return page;
+}
+
 // What an answer must look like before it is used as its type: every reader below takes a shape, and those
 // who read through this seam get the means to write one from it.
 export { rows_check, shape_build, shape_nullable, shape_object, ShapeError, type Shape, type ShapeField } from './shape.js';

@@ -9,7 +9,11 @@
  * name) needs proof, and this module is where proof is defined, once.
  *
  * A proof reads every row of the parent's three listings and trusts none it
- * cannot place: a row that is not directly inside the parent, one with no
+ * cannot place. A proof an act will be made on is given the client the act
+ * is bound to: the parent is then found fresh on that client (never
+ * through the session's memo of folder lookups, which may name a folder
+ * since replaced at the path), and its three collections are read by that
+ * folder's id. A proof made only for showing may use the memo: a row that is not directly inside the parent, one with no
  * name, or one with no usable id fails the whole proof, since any of them
  * could be the entry asked about. A row CUBE lists twice is one holder; one
  * listed twice at two addresses fails the proof.
@@ -18,7 +22,7 @@
  * - PathHolderRecord: one entry holding a path: its kind, CUBE id and address.
  * - PathProof: what a strict lookup proved: `held`, `ambiguous` or `absent` (HeldProof, AmbiguousProof, AbsentProof).
  * - PathAnswer: a proof, or the failure to make one (ProofFailure, a file on the way told apart).
- * - pathHolders_answer / pathHolders_prove: prove what holds a path, or that nothing does.
+ * - pathHolders_answer / pathHolders_prove: prove what holds a path, or that nothing does (fresh, on a bound client, for an act).
  * - holders_describe: the holders of an ambiguous path, in words.
  * - folderEmptiness_prove: prove whether a proved folder holds nothing, asked of it by its id.
  *
@@ -30,18 +34,19 @@
  * ```
  *
  * Dependencies: `files_listWhole` of `./index.js`, the strict listing, for
- * the three listings a folder has (dirs, files, links); `listedRow_name` of
- * `./listing.js`, the one rule for a row directly inside its folder; a
- * bound `HolderClient` of cumin's, for a proved folder's own collections;
- * and cumin's error stack, where the reason a proof failed is left. Paths
- * are absolute CUBE paths.
+ * the three listings a folder has (dirs, files, links) in a proof for
+ * showing; a bound `HolderClient` of cumin's, for a parent found fresh and
+ * its listings read by id in a proof for an act, and for a proved folder's
+ * own collections; `listedRow_name` of `./listing.js`, the one rule for a
+ * row directly inside its folder; and cumin's error stack, where the
+ * reason a proof failed is left. Paths are absolute CUBE paths.
  *
  * @module
  */
 
 import * as path from 'path';
 
-import { errorStack, Ok, Err, type HolderClient, type Result } from '@fnndsc/cumin';
+import { errorStack, Ok, Err, type FilteredResourceData, type FolderOpening, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
 
 import { files_listWhole, type ListingOutcome, type PathHolder } from './index.js';
 import { listedRow_name } from './listing.js';
@@ -261,15 +266,15 @@ function rows_read(rows: readonly Record<string, unknown>[], where: RowsPlace): 
 }
 
 /**
- * One of the parent's listings, read whole.
+ * What one listing of the parent came to, read as a proof reads it.
  *
+ * @param outcome - The listing.
  * @param asset - Which listing.
  * @param where - The clean target, its parent, its name, and the kind the listing yields.
+ * @param mark - The error stack's mark from before the listing, drained when it could not be made.
  * @returns Its holders of the name, that it could not be made, or that it failed.
  */
-async function listing_read(asset: 'dirs' | 'files' | 'links', where: ListingPlace): Promise<ListingRead> {
-  const mark: number = errorStack.checkpoint_mark();
-  const outcome: ListingOutcome = await files_listWhole(asset, where.parent, { hrefs: true });
+function listingOutcome_read(outcome: ListingOutcome, asset: 'dirs' | 'files' | 'links', where: ListingPlace, mark: number): ListingRead {
   if (outcome.kind === 'refused') {
     errorStack.stack_push('error', `Cannot check ${where.clean}: ${outcome.error.message}`);
     return { kind: 'failed' };
@@ -286,6 +291,55 @@ async function listing_read(asset: 'dirs' | 'files' | 'links', where: ListingPla
   }
   const holders: PathHolderRecord[] | null = rows_read(outcome.data.tableData ?? [], { ...where, asset });
   return holders === null ? { kind: 'failed' } : { kind: 'read', holders };
+}
+
+/**
+ * One listing of a folder found fresh, read whole by its id.
+ *
+ * @param folder - The folder.
+ * @param asset - Which listing.
+ * @returns The listing, as the strict listing would answer it.
+ */
+async function freshListing_read(folder: FreshFolder, asset: 'dirs' | 'files' | 'links'): Promise<ListingOutcome> {
+  try {
+    const data: FilteredResourceData = await folder.listing_readWhole(asset);
+    if (data.incomplete !== undefined) return { kind: 'listing', data };
+    return data.tableData.length === 0 ? { kind: 'empty' } : { kind: 'listing', data };
+  } catch (error: unknown) {
+    return { kind: 'refused', error: error instanceof Error ? error : new Error(String(error)) };
+  }
+}
+
+/**
+ * The parent's three listings, read as a proof reads them: through the
+ * strict listing for a proof made for showing, or, for one an act is bound
+ * to, of the parent found fresh on that client and read by its id. A
+ * listing that fails ends the reading.
+ *
+ * @param where - The clean target, its parent and its name.
+ * @param acts - The client an act is bound to, for a proof an act is made on.
+ * @returns What each listing came to, in the order of {@link HOLDER_KINDS}.
+ */
+async function parentListings_read(where: ProofPlace, acts: HolderClient | undefined): Promise<ListingRead[]> {
+  let opened: FolderOpening | null = null;
+  if (acts !== undefined) {
+    opened = await acts.folder_openFresh(where.parent);
+    if (opened.kind === 'refused') {
+      errorStack.stack_push('error', `Cannot check ${where.clean}: ${opened.reason}`);
+      return [{ kind: 'failed' }];
+    }
+  }
+  const reads: ListingRead[] = [];
+  for (const [asset, kind] of HOLDER_KINDS) {
+    const mark: number = errorStack.checkpoint_mark();
+    const outcome: ListingOutcome = opened === null
+      ? await files_listWhole(asset, where.parent, { hrefs: true })
+      : opened.kind === 'found' ? await freshListing_read(opened.folder, asset) : { kind: 'missing' };
+    const read: ListingRead = listingOutcome_read(outcome, asset, { ...where, kind }, mark);
+    reads.push(read);
+    if (read.kind === 'failed') break;
+  }
+  return reads;
 }
 
 /**
@@ -323,17 +377,23 @@ function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAn
  * and so on to the root: a parent that is there and will not list has
  * proved nothing, and one that a file holds is `notDirectory`.
  *
+ * Given the client an act is bound to, every parent on the way is found
+ * fresh on it and read by its id; without one, through the strict
+ * listing, which may use the session's memo of folder lookups.
+ *
  * @param target - The CUBE path; one written without its leading slash is
  *   read from the root.
+ * @param acts - The client an act on the proof is bound to; omitted for a
+ *   proof made only for showing.
  * @returns The proof, or the failure (its reason on the error stack).
  *
  * @example
  * ```ts
- * const answer: PathAnswer = await pathHolders_answer('/home/ada/report.txt/x');
+ * const answer: PathAnswer = await pathHolders_answer('/home/ada/report.txt/x', acts);
  * const notDirectory: boolean = answer.kind === 'error' && answer.notDirectory;
  * ```
  */
-export async function pathHolders_answer(target: string): Promise<PathAnswer> {
+export async function pathHolders_answer(target: string, acts?: HolderClient): Promise<PathAnswer> {
   // One spelling for the walk up: a path written without its leading slash
   // would otherwise climb from `.` to `.` and never reach the root.
   const clean: string = path.posix.resolve('/', target);
@@ -342,14 +402,13 @@ export async function pathHolders_answer(target: string): Promise<PathAnswer> {
   const where: ProofPlace = { clean, parent, name: path.posix.basename(clean) };
   const found: PathHolderRecord[] = [];
   let unmade: boolean = false;
-  for (const [asset, kind] of HOLDER_KINDS) {
-    const read: ListingRead = await listing_read(asset, { ...where, kind });
+  for (const read of await parentListings_read(where, acts)) {
     if (read.kind === 'failed') return UNPROVED;
     if (read.kind === 'unmade') unmade = true;
     else found.push(...read.holders);
   }
   if (!unmade) return proof_settle(found, clean);
-  const above: PathAnswer = await pathHolders_answer(parent);
+  const above: PathAnswer = await pathHolders_answer(parent, acts);
   if (above.kind === 'error') return above;
   if (above.kind === 'absent' && found.length === 0) return { kind: 'absent' };
   if (above.kind === 'held' && above.holder.kind === 'file') {
@@ -366,17 +425,19 @@ export async function pathHolders_answer(target: string): Promise<PathAnswer> {
  *
  * @param target - The CUBE path; one written without its leading slash is
  *   read from the root.
+ * @param acts - The client an act on the proof is bound to; omitted for a
+ *   proof made only for showing.
  * @returns What holds it, or that nothing does; Err when neither could be
  *   proved, with the reason on the error stack.
  *
  * @example
  * ```ts
- * const proof: Result<PathProof> = await pathHolders_prove('/home/ada/uploads/scan');
+ * const proof: Result<PathProof> = await pathHolders_prove('/home/ada/uploads/scan', acts);
  * const free: boolean = proof.ok && proof.value.kind === 'absent';
  * ```
  */
-export async function pathHolders_prove(target: string): Promise<Result<PathProof>> {
-  const answer: PathAnswer = await pathHolders_answer(target);
+export async function pathHolders_prove(target: string, acts?: HolderClient): Promise<Result<PathProof>> {
+  const answer: PathAnswer = await pathHolders_answer(target, acts);
   return answer.kind === 'error' ? Err() : Ok(answer);
 }
 
