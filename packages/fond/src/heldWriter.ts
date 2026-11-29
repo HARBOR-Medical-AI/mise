@@ -235,7 +235,7 @@ function part_make(parent: number, part: string, place: string): boolean {
     return true;
   } catch (error: unknown) {
     const code: string = (error as NodeJS.ErrnoException).code ?? 'EIO';
-    if (code !== 'EEXIST') throw new Error(`refused: ${JSON.stringify(place)} could not be made (${code}); nothing was written`);
+    if (code !== 'EEXIST') throw new Error(`refused: making ${JSON.stringify(place)} could not be confirmed (${code})`);
     return false;
   }
 }
@@ -293,7 +293,9 @@ export function heldFolder_make(root: HeldRoot, parts: readonly string[], shared
       throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; the folder was not confirmed`);
     }
   } catch (error: unknown) {
-    const message: string = error instanceof Error ? error.message : String(error);
+    const said: string = error instanceof Error ? error.message : String(error);
+    // When folders were made, the refusal does not also say nothing was.
+    const message: string = made.length === 0 ? said : said.replace(/; nothing was (made|written)$/, '');
     throw new Error(made.length === 0 ? message : `${message}; the folder(s) it made were left as they are: ${made.map((one: string) => JSON.stringify(one)).join(', ')} (named where they were made; a folder moved meanwhile took them with it)`);
   } finally {
     fd_release(fd);
@@ -405,11 +407,12 @@ async function temporary_publish(at: HeldAt, mode: number, shared: HeldShared): 
     await handle.chmod(mode);
     state.open = false;
     await handle.close();
-    const committed: 'renamed' | 'ambiguous' = temporary_commit(at, state.pin.pinned, shared);
+    const committed: string = temporary_commit(at, state.pin.pinned, shared);
     // From here the file may be published: never removed, never written again.
     state.published = true;
-    if (committed === 'ambiguous') throw shared.unconfirmed_make(`publication unconfirmed: ${JSON.stringify(at.shown)}: the rename reported an error and neither name holds the file; it was left as it is`);
+    if (committed !== 'renamed') throw shared.unconfirmed_make(`publication unconfirmed: ${committed}; it was left as it is`);
     publication_confirm(at, state.pin.pinned, shared);
+    temporary_unlinkIfLeft(at, state.pin.pinned);
     return written;
   } catch (error: unknown) {
     if (state.published) throw error;
@@ -454,10 +457,10 @@ function temporary_pin(handle: FileHandle, held: BigIntStats): HeldPin {
  * @param at - Where.
  * @param pinned - The pinned file.
  * @param shared - The shared checks.
- * @returns `renamed`, or `ambiguous` when the rename reported an error and its outcome cannot be told.
- * @throws {Error} When a check fails, or the rename failed (nothing published).
+ * @returns `renamed`, or the words for a rename whose outcome cannot be told.
+ * @throws {Error} When a check fails, or the rename was not done (nothing published).
  */
-function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 'renamed' | 'ambiguous' {
+function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): string {
   if (shared.cancel_read()) throw new Error('cancelled: the write was stopped before it was published');
   const standing: BigIntStats = lstatSync(at.temporary, { bigint: true });
   if (standing.dev !== pinned.dev || standing.ino !== pinned.ino) throw new Error('refused: the file being written is not where it was made; nothing was published');
@@ -471,29 +474,49 @@ function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 
   }
 }
 
+/** Rename errors that say the rename was not done: anything else (EIO, ESTALE, a timeout) leaves it unknown. */
+const RENAME_REFUSED: ReadonlySet<string> = new Set(['EXDEV', 'EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENOTEMPTY', 'EBUSY', 'EINVAL', 'ENAMETOOLONG', 'ELOOP', 'ENOSPC', 'EDQUOT', 'EMLINK']);
+
 /**
  * Settles a rename that reported an error, by the pin (a server may rename and still report an error, as NFS
- * does): the name holds the pinned file, so it was published; the temporary name still holds it, so nothing was;
- * neither, so the outcome is not known and is reported as unconfirmed, never retried.
+ * does): the name proved to hold the pinned file was published; an error that says the rename was not done
+ * published nothing; anything else is not known, and is reported as unconfirmed, never retried, however the
+ * temporary name looks (a lookup after such an error may be a stale one).
  *
  * @param at - Where.
  * @param pinned - The pinned file.
  * @param error - What the rename reported.
- * @returns `renamed` or `ambiguous`.
- * @throws {Error} A refusal when nothing was published.
+ * @returns `renamed`, or the unconfirmed outcome's words.
+ * @throws {Error} A refusal when the rename was not done.
  */
-function renameError_settle(at: HeldAt, pinned: BigIntStats, error: unknown): 'renamed' | 'ambiguous' {
-  const place_holds = (place: string): boolean => {
-    try {
-      const now: BigIntStats = lstatSync(place, { bigint: true });
-      return now.dev === pinned.dev && now.ino === pinned.ino;
-    } catch {
-      return false;
-    }
-  };
-  if (place_holds(at.target)) return 'renamed';
-  if (place_holds(at.temporary)) throw new Error(`refused: ${JSON.stringify(at.shown)} could not be published (${(error as NodeJS.ErrnoException).code ?? 'EIO'}); nothing was published`);
-  return 'ambiguous';
+function renameError_settle(at: HeldAt, pinned: BigIntStats, error: unknown): string {
+  const code: string = (error as NodeJS.ErrnoException).code ?? 'EIO';
+  let looked: string;
+  try {
+    const now: BigIntStats = lstatSync(at.target, { bigint: true });
+    if (now.dev === pinned.dev && now.ino === pinned.ino) return 'renamed';
+    looked = 'it holds another file';
+  } catch (lookError: unknown) {
+    looked = `it could not be looked at (${(lookError as NodeJS.ErrnoException).code ?? 'EIO'})`;
+  }
+  if (RENAME_REFUSED.has(code)) throw new Error(`refused: ${JSON.stringify(at.shown)} could not be published (${code}); nothing was published`);
+  return `the rename reported ${code}, and ${JSON.stringify(at.shown)} could not be confirmed: ${looked}`;
+}
+
+/**
+ * Removes the temporary name if it still holds the published file after the rename (a hard link made to the name
+ * first turns the rename into a no-op): the pin is still open, so the match is certain.
+ *
+ * @param at - Where.
+ * @param pinned - The published file.
+ */
+function temporary_unlinkIfLeft(at: HeldAt, pinned: BigIntStats): void {
+  try {
+    const now: BigIntStats = lstatSync(at.temporary, { bigint: true });
+    if (now.dev === pinned.dev && now.ino === pinned.ino) unlinkSync(at.temporary);
+  } catch {
+    // Gone, as it should be after a rename; or not ours, and so left.
+  }
 }
 
 /**

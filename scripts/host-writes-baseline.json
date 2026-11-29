@@ -587,6 +587,10 @@
     "count": 1,
     "reason": "removes the held writer's own temporary file through the held folder, only when its name still holds this write's inode"
   },
+  "packages/fond/src/heldWriter.ts::temporary_unlinkIfLeft::fs.unlinkSync": {
+    "count": 1,
+    "reason": "removes the held writer's own temporary name after the rename when it still holds the published (pinned) inode, through the held folder (a hard link made to the name first leaves it)"
+  },
   "packages/fond/src/hostPlace.ts::bytes_writeAll::fs.writeSync(handed on)": {
     "count": 1,
     "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."

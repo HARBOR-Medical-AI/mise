@@ -8,7 +8,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 
 /** Hooks: one-shot after the writer's rename; closes that fail after closing; the n-th fstat that fails. */
-const mockHooks: { renameFails?: boolean; renameThen?: (from: string, to: string) => void; afterMkdir?: (at: string) => void; afterRename?: (to: string) => void; beforeMkdir?: (at: string) => void; closeFails?: boolean; fstatFailsAt?: number; fstatSeen?: number } = {};
+const mockHooks: { beforeRename?: (from: string, to: string) => void; renameFails?: boolean; renameThen?: (from: string, to: string) => void; afterMkdir?: (at: string) => void; afterRename?: (to: string) => void; beforeMkdir?: (at: string) => void; closeFails?: boolean; fstatFailsAt?: number; fstatSeen?: number } = {};
 
 jest.mock('node:fs', () => {
   const real: typeof import('node:fs') = jest.requireActual('node:fs');
@@ -30,6 +30,7 @@ jest.mock('node:fs', () => {
       return real.fstatSync(fd, options as never);
     },
     renameSync: (from: import('node:fs').PathLike, to: import('node:fs').PathLike): void => {
+      mockHooks.beforeRename?.(String(from), String(to));
       if (mockHooks.renameFails === true) throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' });
       if (mockHooks.renameThen !== undefined) {
         const then: (from: string, to: string) => void = mockHooks.renameThen;
@@ -168,7 +169,10 @@ maybe('held folders', () => {
       fs.renameSync(path.join(dest, 'a'), path.join(outside, 'a'));
     };
     // c is made inside b after the move (between the check and the mkdir): a racer's window, named, never hidden.
-    expect(() => { placedFolder_make(placed); }).toThrow(`were left as they are: ${JSON.stringify(path.join(dest, 'a', 'b'))}, ${JSON.stringify(path.join(dest, 'a', 'b', 'c'))}`);
+    let said: string = '';
+    try { placedFolder_make(placed); } catch (error: unknown) { said = String(error); }
+    expect(said).toContain(`were left as they are: ${JSON.stringify(path.join(dest, 'a', 'b'))}, ${JSON.stringify(path.join(dest, 'a', 'b', 'c'))}`);
+    expect(said).not.toMatch(/nothing was (made|written)/);
   });
 
   it('a folder made, then replaced before it is held: refused, and named as left', () => {
@@ -201,6 +205,39 @@ maybe('held folders', () => {
     mockHooks.renameThen = (from: string, to: string): void => { fs.renameSync(from, to); };
     expect(await placedFile_write(file_place('f'), Readable.from([Buffer.from('done')]), { mode: 0o600 })).toBe(4);
     expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('done');
+  });
+
+  it('a temporary name hard-linked to the name before the rename is removed after it', async () => {
+    mockHooks.renameThen = undefined;
+    const placed: PlacedPath = file_place('f');
+    let linked: boolean = false;
+    mockHooks.beforeRename = (from: string, to: string): void => {
+      if (linked) return;
+      linked = true;
+      fs.linkSync(from, to);
+    };
+    expect(await placedFile_write(placed, Readable.from([Buffer.from('one')]), { mode: 0o600 })).toBe(3);
+    expect(fs.readdirSync(dest)).toEqual(['f']);
+  });
+
+  it('a rename refused before renaming (EXDEV) publishes nothing, keeps the prior file, and leaves no temporary file', async () => {
+    fs.writeFileSync(path.join(dest, 'f'), 'prior');
+    mockHooks.renameFails = true;
+    const said: unknown = await placedFile_write(file_place('f'), Readable.from([Buffer.from('new')]), { mode: 0o600 }).catch((error: unknown) => error);
+    mockHooks.renameFails = false;
+    expect(String(said)).toContain(`${JSON.stringify(path.join(dest, 'f'))} could not be published (EXDEV); nothing was published`);
+    expect(publication_isUnconfirmed(said)).toBe(false);
+    expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('prior');
+    expect(fs.readdirSync(dest)).toEqual(['f']);
+  });
+
+  it('an I/O error from a rename whose name cannot be looked at is unconfirmed, however the temporary name looks', async () => {
+    const placed: PlacedPath = file_place('f');
+    // The rename is not done, and the error is not one that says so: the outcome cannot be told.
+    mockHooks.renameThen = (): void => undefined;
+    const written: unknown = await placedFile_write(placed, Readable.from([Buffer.from('x')]), { mode: 0o600 }).catch((error: unknown) => error);
+    expect(publication_isUnconfirmed(written)).toBe(true);
+    expect(String(written)).toContain('the rename reported EIO');
   });
 
   it('a rename whose outcome cannot be told is unconfirmed, never retried as a failure', async () => {
