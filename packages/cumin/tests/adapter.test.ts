@@ -11,6 +11,7 @@ const mockRetrieveDelete = jest.fn();
 const clientConstructorArgs: Array<[string, { token: string }]> = [];
 const retrieveConstructorArgs: Array<[string, Record<string, unknown>]> = [];
 const mockRequestGet = jest.fn();
+const mockRequestDelete = jest.fn();
 const requestConstructorArgs: Array<[Record<string, unknown>, string, number]> = [];
 
 jest.mock('@fnndsc/chrisapi', () => {
@@ -33,6 +34,7 @@ jest.mock('@fnndsc/chrisapi', () => {
   }
   class MockRequest {
     get = mockRequestGet;
+    delete = mockRequestDelete;
     constructor(auth: Record<string, unknown>, contentType: string, timeout: number) {
       requestConstructorArgs.push([auth, contentType, timeout]);
     }
@@ -64,6 +66,8 @@ import {
   pacsRetrieve_deleteByUrl,
   rootLinks_share,
   token_verify,
+  resource_deleteByHref,
+  resource_statusByHref,
   FEED_LIST_TIMEOUT_MS,
   TOKEN_CHECK_TIMEOUT_MS,
 } from '../src/chrisapi/adapter';
@@ -318,5 +322,30 @@ describe('token_verify', () => {
   it('passes CUBE\'s refusal through', async () => {
     mockRequestGet.mockRejectedValue(Object.assign(new Error('Invalid token.'), { response: { status: 401 } }));
     await expect(token_verify('https://cube/api/v1/', 'BAD')).rejects.toThrow('Invalid token.');
+  });
+});
+
+describe('a resource by its own address', () => {
+  const auth: ClientAuth = { token: 'TOKEN' };
+
+  it('is deleted with the token it was listed with', async () => {
+    mockRequestDelete.mockResolvedValue({});
+    await resource_deleteByHref('https://cube/api/v1/filebrowser/linkfiles/5/', auth);
+    expect(mockRequestDelete).toHaveBeenCalledWith('https://cube/api/v1/filebrowser/linkfiles/5/');
+    expect(requestConstructorArgs.at(-1)).toEqual([auth, 'application/vnd.collection+json', undefined]);
+  });
+
+  it('passes a refused delete through', async () => {
+    mockRequestDelete.mockRejectedValue(new Error('403 Forbidden'));
+    await expect(resource_deleteByHref('https://cube/x/', auth)).rejects.toThrow('403 Forbidden');
+  });
+
+  it('answers 200 for a resource there, its refusal status otherwise, and null when no status came', async () => {
+    mockRequestGet.mockResolvedValueOnce({ data: {} });
+    expect(await resource_statusByHref('https://cube/x/', auth)).toBe(200);
+    mockRequestGet.mockRejectedValueOnce(Object.assign(new Error('Not found'), { response: { status: 404 } }));
+    expect(await resource_statusByHref('https://cube/x/', auth)).toBe(404);
+    mockRequestGet.mockRejectedValueOnce(new Error('No server response!'));
+    expect(await resource_statusByHref('https://cube/x/', auth)).toBeNull();
   });
 });

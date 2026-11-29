@@ -43,7 +43,7 @@ import * as path from 'path';
 
 import { chrisIO, errorStack, type Result, type UploadReceipt } from '@fnndsc/cumin';
 
-import { pathHolders_prove, type PathHolderRecord, type PathProof } from './proof.js';
+import { holders_describe, pathHolders_prove, type PathHolderRecord, type PathProof } from './proof.js';
 
 /** Random bytes in a staging name: enough that two saves of one file do not meet. */
 const STAGING_BYTES: number = 4;
@@ -211,11 +211,13 @@ export async function file_write(written: string, content: Blob): Promise<boolea
     return false;
   }
   if (proof.value.kind === 'absent') return await file_createProved(target, content);
-  const holders: readonly PathHolderRecord[] = proof.value.holders;
-  const sole: PathHolderRecord | undefined = holders.length === 1 ? holders[0] : undefined;
-  if (sole === undefined || sole.kind !== 'file') {
-    const kinds: string = holders.map((holder: PathHolderRecord): string => holder.kind).join(' and a ');
-    errorStack.stack_push('error', `Could not write ${target}: a ${kinds} holds that path. Nothing was written.`);
+  if (proof.value.kind === 'ambiguous') {
+    errorStack.stack_push('error', `Could not write ${target}: ${holders_describe(proof.value.holders)} hold that path. Nothing was written.`);
+    return false;
+  }
+  const sole: PathHolderRecord = proof.value.holder;
+  if (sole.kind !== 'file') {
+    errorStack.stack_push('error', `Could not write ${target}: a ${sole.kind} holds that path. Nothing was written.`);
     return false;
   }
   return await file_replace(target, content, sole.id);

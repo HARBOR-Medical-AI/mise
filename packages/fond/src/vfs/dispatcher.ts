@@ -14,7 +14,7 @@
 
 import { Result, Ok, Err } from "../result.js";
 import { errorStack } from "../errorStack.js";
-import { VFSProvider, VFSItem, CpOptions, type VFSSubtree } from "./provider.js";
+import { VFSProvider, VFSItem, CpOptions, type HolderProof, type RenameOptions, type VFSSubtree } from "./provider.js";
 import * as path from "path";
 
 import { vfs_ok, vfs_fail, type VfsOutcome } from "./outcome.js";
@@ -42,6 +42,9 @@ const VFS_FALLBACK_NONE: VFSProvider = {
   },
   async cp(src: string): Promise<VfsOutcome> {
     return vfs_fail("ENOENT", `cp: no mount serves ${src}`);
+  },
+  holder_prove(): Promise<VfsOutcome<HolderProof>> {
+    return Promise.resolve(vfs_ok({ kind: "absent" }));
   },
 };
 
@@ -477,17 +480,92 @@ export class VFSDispatcher {
    * Renames within one mount; a rename across mounts answers `EXDEV`.
    *
    * @param src - The absolute path now.
-   * @param dest - The absolute path it takes.
+   * @param dest - The absolute path it takes, or with `mvNaming` a folder it goes into.
+   * @param options - How the mount names the entry; passed through as given.
    * @returns Done, or why not.
    */
-  async rename(src: string, dest: string): Promise<VfsOutcome> {
+  async rename(src: string, dest: string, options?: RenameOptions): Promise<VfsOutcome> {
     const provider: VFSProvider = this.provider_get(src);
     if (provider !== this.provider_get(dest)) return vfs_fail('EXDEV');
     if (!provider.rename) return vfs_fail('EROFS');
     const from: VfsOutcome<string> = await this.pathFor_provider(provider, src, 'source path', 'mv');
     if (!from.ok) return from;
     const to: VfsOutcome<string> = await this.pathFor_provider(provider, dest, 'destination path', 'mv');
-    return to.ok ? provider.rename(from.value, to.value) : to;
+    if (!to.ok) return to;
+    return options === undefined ? provider.rename(from.value, to.value) : provider.rename(from.value, to.value, options);
+  }
+
+  /**
+   * The nearest path, at or above a path, that no provider owns (a parent of
+   * mounts), on the walk up a proof of the path would make. A mount proves
+   * within itself, so only a path the fallback owns walks up to the root.
+   *
+   * @param pathStr - The path.
+   * @returns That path, or null when every step has an owner.
+   */
+  private ownerless_find(pathStr: string): string | null {
+    const target: string = path_canonicalize(pathStr);
+    if (this.owner_find(target) === null) return target;
+    if (this.provider_get(target) !== this.defaultProvider) return null;
+    for (let at: string = path.posix.dirname(target); at !== '/'; at = path.posix.dirname(at)) {
+      if (this.owner_find(at) === null) return at;
+    }
+    return null;
+  }
+
+  /**
+   * Whether what holds a path is proved before an act on it: where the
+   * owning mount offers a proof, and where no mount owns the path or a step
+   * above it (there the proof answers an error). False for a mount with its
+   * own verbs and no proof (the tag projection): it is asked directly.
+   *
+   * @param pathStr - The path.
+   * @returns True when {@link holder_prove} decides.
+   *
+   * @example
+   * ```ts
+   * if (!dispatcher.holderProof_offered(target)) return dispatcher.rm(target);
+   * ```
+   */
+  holderProof_offered(pathStr: string): boolean {
+    return this.ownerless_find(pathStr) !== null || this.provider_get(pathStr).holder_prove !== undefined;
+  }
+
+  /**
+   * Proves what holds a path, through the mount that owns it, resolved as
+   * every operation on that path is resolved (the same provider, the same
+   * `pathFor_provider`), so a proof and the act it allows are about one
+   * place. A path no provider owns, or one whose proof would walk up through
+   * a parent of mounts, is an error: mount names are not an absence.
+   *
+   * @param pathStr - The absolute path.
+   * @returns What holds it, or why that could not be proved.
+   *
+   * @example
+   * ```ts
+   * const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove('/home/ada/x');
+   * ```
+   */
+  async holder_prove(pathStr: string): Promise<VfsOutcome<HolderProof>> {
+    const unowned: VfsOutcome<never> | null = this.ownerless_refuse(pathStr);
+    if (unowned !== null) return unowned;
+    const provider: VFSProvider = this.provider_get(pathStr);
+    if (!provider.holder_prove) return vfs_fail('EROFS', `cannot prove what holds ${path_canonicalize(pathStr)}: its mount offers no proof`);
+    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'prove');
+    if (!at.ok) return at;
+    return this.ownerless_refuse(at.value) ?? provider.holder_prove(at.value);
+  }
+
+  /**
+   * The refusal of a proof that would read a parent of mounts as a folder.
+   *
+   * @param pathStr - The path asked, or the one it resolved to.
+   * @returns The failure, or null when every step up has an owner.
+   */
+  private ownerless_refuse(pathStr: string): VfsOutcome<never> | null {
+    const ownerless: string | null = this.ownerless_find(pathStr);
+    if (ownerless === null) return null;
+    return vfs_fail('EIO', `cannot prove what holds ${path_canonicalize(pathStr)}: ${ownerless} is a folder of mounts, and nothing of its own is proved there`);
   }
 
   /**

@@ -7,6 +7,13 @@
  * @module
  */
 
+import {
+  folder_deleteById as folderById_delete,
+  folder_moveById as folderById_move,
+  holder_isGone as holderGone_ask,
+  link_deleteByHref as linkByHref_delete,
+  type StoreHolder,
+} from "./holderIO.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import {
@@ -828,6 +835,83 @@ export class ChrisIO {
       errorStack.stack_push("error", `Failed to delete folder ${cleanPath}: ${errorMsg}`);
       return Err<boolean>();
     }
+  }
+
+  /**
+   * The connected client, or Err with the reason stacked.
+   *
+   * @returns The client.
+   */
+  private async client_require(): Promise<Result<Client>> {
+    const client: Client | null = await this.client_get();
+    if (client !== null) return Ok(client);
+    errorStack.stack_push("error", "ChRIS client is not initialized");
+    return Err<Client>();
+  }
+
+  /**
+   * Asks CUBE to delete a folder named by its id ({@link folder_deleteById}).
+   *
+   * @param folderId - The folder's id.
+   * @returns Ok(true) when the delete was accepted, Ok(false) when no folder has the id, Err otherwise.
+   *
+   * @example
+   * ```ts
+   * const asked: Result<boolean> = await chrisIO.folder_deleteById(7);
+   * ```
+   */
+  async folder_deleteById(folderId: number): Promise<Result<boolean>> {
+    const client: Result<Client> = await this.client_require();
+    return client.ok ? folderById_delete(client.value, folderId) : Err<boolean>();
+  }
+
+  /**
+   * Moves a folder named by its id ({@link folder_moveById}).
+   *
+   * @param folderId - The folder's id.
+   * @param destPath - Its new path.
+   * @returns Ok(true) when CUBE accepted the move, Ok(false) when no folder has the id, Err otherwise.
+   *
+   * @example
+   * ```ts
+   * const moved: Result<boolean> = await chrisIO.folder_moveById(7, '/home/ada/archive');
+   * ```
+   */
+  async folder_moveById(folderId: number, destPath: string): Promise<Result<boolean>> {
+    const client: Result<Client> = await this.client_require();
+    return client.ok ? folderById_move(client.value, folderId, destPath) : Err<boolean>();
+  }
+
+  /**
+   * Asks CUBE to delete a link named by its own address ({@link link_deleteByHref}).
+   *
+   * @param href - The link's REST address.
+   * @returns Ok(true) when the delete was accepted, Err otherwise.
+   *
+   * @example
+   * ```ts
+   * const asked: Result<boolean> = await chrisIO.link_deleteByHref('https://cube/api/v1/filebrowser/linkfiles/5/');
+   * ```
+   */
+  async link_deleteByHref(href: string): Promise<Result<boolean>> {
+    const client: Result<Client> = await this.client_require();
+    return client.ok ? linkByHref_delete(client.value, href) : Err<boolean>();
+  }
+
+  /**
+   * Whether the thing a delete was asked of is gone, asked of it alone ({@link holder_isGone}).
+   *
+   * @param holder - The thing, as its proof named it.
+   * @returns Ok(true) gone, Ok(false) still there, Err when CUBE gave no answer.
+   *
+   * @example
+   * ```ts
+   * const gone: Result<boolean> = await chrisIO.holder_isGone({ kind: 'dir', id: 7, href: null });
+   * ```
+   */
+  async holder_isGone(holder: StoreHolder): Promise<Result<boolean>> {
+    const client: Client | null = await this.client_get();
+    return client === null ? Err<boolean>() : holderGone_ask(client, holder);
   }
 
   /**

@@ -52,6 +52,8 @@ function filesystem_reset(mount?: (store: MemoryVfsProvider) => void): void {
   state.dispatcher = new VFSDispatcher(store);
   const tags: MemoryVfsProvider = new MemoryVfsProvider('/proc/tags', { '/proc/tags/qc/feed_1': null });
   (tags as Partial<VFSProvider>).rm = async () => vfs_fail('EPERM', 'Operation not permitted (setfattr -x tag -v qc feed_1 untags the feed)');
+  // As the tag projection: its own verbs, and no proof of what holds a path.
+  (tags as Partial<VFSProvider>).holder_prove = undefined;
   state.dispatcher.provider_register(tags);
 }
 

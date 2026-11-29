@@ -25,18 +25,20 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import path from 'path';
-import { path_resolve, storePath_resolve } from '../utils.js';
+
+import { mv_render, vfs_fail, vfsRefusal_text, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
+import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import type { ListingCache } from '../../core/backend.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import type { ListingCache } from '../../core/backend.js';
-import { destination_ask, destination_missing, operands_fix } from './destination.js';
-import { pathEntry_find, entry_isFolder } from './entries.js';
-import { mv_render, vfs_fail, vfsRefusal_text, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { path_resolve, storePath_resolve } from '../utils.js';
+import { destination_ask, destination_missing, operands_fix } from './destination.js';
+import { holders_say } from './entries.js';
 
 /** Outcome of one move source, for the envelope model. */
 export interface MvOutcome {
@@ -152,10 +154,13 @@ interface EntryMove {
 }
 
 /**
- * Moves one entry. Into a folder the destination names (or one named with a
- * trailing slash) it keeps its name; otherwise it takes the destination's.
- * A rename inside a projection (a tag under /proc/tags) is the projection's,
- * and across one it refuses.
+ * Moves one entry. A rename inside a mount with its own verbs and no proof
+ * of what holds a path (a tag under /proc/tags) is that mount's, as asked;
+ * across one it refuses. Elsewhere the source is proved first (nothing
+ * there, more than one holder, or a proof that failed moves nothing), and
+ * the mount names the move with mv's naming: into a folder the destination
+ * holds, or one written with a trailing slash, the entry keeps its name.
+ * That name is chosen there alone, never here.
  *
  * @param dispatcher - The session's filesystem.
  * @param move - The source and destination, as the store keeps them.
@@ -163,12 +168,12 @@ interface EntryMove {
  */
 async function entry_move(dispatcher: VFSDispatcher, move: EntryMove): Promise<VfsOutcome> {
   const { srcStore, destStore, srcPath, intoFolder }: EntryMove = move;
-  if (dispatcher.path_isVirtual(srcStore) || dispatcher.path_isVirtual(destStore)) return dispatcher.rename(srcStore, destStore);
-  if ((await pathEntry_find(dispatcher, srcStore)) === null) return vfs_fail('ENOENT', `Source not found: ${srcPath}`);
-  const finalDest: string = intoFolder || entry_isFolder(await pathEntry_find(dispatcher, destStore))
-    ? path.posix.join(destStore, path.posix.basename(srcStore))
-    : destStore;
-  return dispatcher.rename(srcStore, finalDest);
+  if (!dispatcher.holderProof_offered(srcStore) || !dispatcher.holderProof_offered(destStore)) return dispatcher.rename(srcStore, destStore);
+  const source: VfsOutcome<HolderProof> = await dispatcher.holder_prove(srcStore);
+  if (!source.ok) return source;
+  if (source.value.kind === 'absent') return vfs_fail('ENOENT', `Source not found: ${srcPath}`);
+  if (source.value.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_say(source.value.holders)} share ${srcPath}, and neither is moved`);
+  return dispatcher.rename(srcStore, destStore, { mvNaming: true, intoFolder });
 }
 
 /**

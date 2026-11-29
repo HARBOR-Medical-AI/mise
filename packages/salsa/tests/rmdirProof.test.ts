@@ -9,7 +9,9 @@
  * and each asserts that no delete was asked for.
  */
 const mockObjCreate = jest.fn();
-const mockIO = { file_deleteById: jest.fn(), folder_deleteByPath: jest.fn() };
+/** Every delete any stand-in was asked for: a folder is deleted by its id. */
+const deleteAsked = jest.fn();
+const mockIO = { file_deleteById: jest.fn(), folder_deleteById: deleteAsked, link_deleteByHref: jest.fn(), holder_isGone: jest.fn() };
 
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
@@ -20,7 +22,7 @@ jest.mock('@fnndsc/cumin', () => ({
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
 import { ListResource } from '@fnndsc/chrisapi';
-import { errorStack, ChRISResource } from '@fnndsc/cumin';
+import { errorStack, ChRISResource, Ok } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 
 type Rows = Array<Record<string, unknown>>;
@@ -78,9 +80,6 @@ function resource_make(paged: Paged): ChRISResource {
   return resource;
 }
 
-/** Every delete any stand-in was asked for. */
-const deleteAsked = jest.fn();
-
 /**
  * Stands in for cumin's resource groups: one answer per listing of a folder.
  *
@@ -99,7 +98,7 @@ function cube_answer(answers: Record<string, Answer>): void {
           return { tableData: answer, selectedFields: [], totalCount: answer.length };
         },
         resources_getAll: async (): Promise<null> => null,
-        resourceItem_delete: deleteAsked,
+        resourceItem_delete: async (): Promise<never> => { throw new Error('no delete is looked up in a loaded page'); },
       },
     };
   });
@@ -186,9 +185,11 @@ describe('rmdir asks for no delete on an answer that only looks like "empty"', (
 describe('a name is the name its folder gives it', () => {
   it('finds a folder whose own name ends in .chrislink, and asks for its delete by its id', async () => {
     cube_answer({ 'dirs /home': [{ id: 12, path: 'home/reports.chrislink' }] });
-    deleteAsked.mockResolvedValue(true);
-    await provider.rmdir('/home/reports.chrislink');
+    deleteAsked.mockResolvedValue(Ok(true));
+    mockIO.holder_isGone.mockResolvedValue(Ok(true));
+    expect(await provider.rmdir('/home/reports.chrislink')).toEqual({ ok: true, value: true });
     expect(deleteAsked).toHaveBeenCalledWith(12);
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: 12, href: null });
   });
 
   it('does not take a folder named reports.chrislink for one named reports', async () => {
@@ -198,7 +199,7 @@ describe('a name is the name its folder gives it', () => {
   });
 
   it('still reads a link by its name without CUBE\'s .chrislink mark, and refuses it as not a folder', async () => {
-    cube_answer({ 'links /home': [{ id: 5, fname: 'home/shared.chrislink', path: 'SHARED/data' }] });
+    cube_answer({ 'links /home': [{ id: 5, fname: 'home/shared.chrislink', path: 'SHARED/data', href: 'https://cube/api/v1/filebrowser/linkfiles/5/' }] });
     expect(await provider.rmdir('/home/shared')).toEqual({ ok: false, errno: 'ENOTDIR' });
     expect(deleteAsked).not.toHaveBeenCalled();
   });

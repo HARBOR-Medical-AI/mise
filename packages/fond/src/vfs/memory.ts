@@ -11,7 +11,7 @@
 import * as path from 'path';
 import { Result, Ok, Err } from '../result.js';
 import { errorStack } from '../errorStack.js';
-import type { VFSProvider, VFSItem, CpOptions } from './provider.js';
+import type { VFSProvider, VFSItem, CpOptions, HolderProof, RenameOptions } from './provider.js';
 import { vfs_ok, vfs_fail, type VfsOutcome } from './outcome.js';
 
 /** One entry: a folder, or a file and its bytes. */
@@ -185,9 +185,61 @@ export class MemoryVfsProvider implements VFSProvider {
     return vfs_ok(true);
   }
 
-  async rename(src: string, dest: string): Promise<VfsOutcome> {
+  /**
+   * What holds a path, from the map: the entry there, or, when there is
+   * none, nothing, unless a file stands where a folder is needed on the way.
+   *
+   * @param where - The path.
+   * @returns The entry's kind, absence, or `ENOTDIR`.
+   *
+   * @example
+   * ```ts
+   * const proof: VfsOutcome<HolderProof> = await new MemoryVfsProvider('', { '/a.txt': 'a' }).holder_prove('/a.txt');
+   * ```
+   */
+  holder_prove(where: string): Promise<VfsOutcome<HolderProof>> {
+    const key: string = this.key_derive(where);
+    const node: MemoryNode | undefined = this.nodes.get(key);
+    if (node !== undefined) return Promise.resolve(vfs_ok({ kind: 'held', holder: node.type }));
+    for (let at: string = path.posix.dirname(key); ; at = path.posix.dirname(at)) {
+      const above: MemoryNode | undefined = this.nodes.get(at);
+      if (above !== undefined) return Promise.resolve(above.type === 'dir' ? vfs_ok({ kind: 'absent' }) : vfs_fail('ENOTDIR'));
+      if (at === '/') return Promise.resolve(vfs_ok({ kind: 'absent' }));
+    }
+  }
+
+  /**
+   * The path a rename gives its entry: mv's naming, chosen here alone, puts
+   * it into a folder the destination holds (or one written with a slash)
+   * under its own name.
+   *
+   * @param from - The entry's key.
+   * @param named - The destination's key.
+   * @param options - The naming asked for.
+   * @returns The entry's new key.
+   */
+  private renameTarget_derive(from: string, named: string, options: RenameOptions): string {
+    const into: boolean = options.intoFolder === true || (options.mvNaming === true && this.nodes.get(named)?.type === 'dir');
+    return into ? path.posix.join(named, path.posix.basename(from)) : named;
+  }
+
+  /**
+   * Renames an entry, and for a folder all it holds; onto a folder only an
+   * empty one, and never a folder onto a file or a file onto a folder.
+   *
+   * @param src - The path now.
+   * @param dest - The path it takes, or with `mvNaming` a folder it goes into.
+   * @param options - The naming asked for.
+   * @returns Done, or why not.
+   *
+   * @example
+   * ```ts
+   * await mount.rename('/home/a.txt', '/home/docs', { mvNaming: true }); // /home/docs/a.txt
+   * ```
+   */
+  async rename(src: string, dest: string, options: RenameOptions = {}): Promise<VfsOutcome> {
     const from: string = this.key_derive(src);
-    const to: string = this.key_derive(dest);
+    const to: string = this.renameTarget_derive(from, this.key_derive(dest), options);
     const node: MemoryNode | undefined = this.nodes.get(from);
     if (node === undefined) return vfs_fail('ENOENT');
     if (from === this.root_get()) return vfs_fail('EPERM');

@@ -6,10 +6,21 @@
  * @module
  */
 
-import { vfsOutcome_convertFromBoolean, vfs_ok, vfs_fail, vfs_failFromStack, type VfsOutcome, type VfsErrno } from '@fnndsc/fond';
+import path from "path";
+
 import { Result, Ok, Err, errorStack, listCache_get, chrisConnection } from "@fnndsc/cumin";
-import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
-import { vfsItems_sort } from "../sort.js";
+import {
+  vfsOutcome_convertFromBoolean,
+  vfs_ok,
+  vfs_fail,
+  vfs_failFromStack,
+  vfs_unconfirmed,
+  type HolderProof,
+  type RenameOptions,
+  type VfsOutcome,
+  type VfsErrno,
+} from '@fnndsc/fond';
+
 import {
   files_copy,
   files_copyRecursively,
@@ -21,18 +32,27 @@ import {
   files_mkdir,
   folderPath_holder,
   type FolderPathHolder,
-  files_delete,
-  files_move,
   type ListingOutcome,
 } from "../../files/index.js";
-import { folderEmptiness_prove, pathHolders_prove, type PathProof } from "../../files/proof.js";
-import path from "path";
+import { holder_move } from "../../files/move.js";
+import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from "../../files/proof.js";
+import { path_remove, REMOVAL_WAIT, type RemovalOutcome, type RemovalScope, type RemovalWait } from "../../files/removal.js";
+import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
+import { vfsItems_sort } from "../sort.js";
 
-/** How long `rm -r` waits for CUBE to finish removing a folder it accepted the removal of. */
-const FOLDER_GONE_WAIT_MS: number = 15_000;
-
-/** How often it asks. */
-const FOLDER_GONE_POLL_MS: number = 400;
+/**
+ * A removal's outcome as the filesystem says it: an accepted removal not
+ * seen done is `EINPROGRESS`, never success.
+ *
+ * @param removed - What the removal came to.
+ * @returns The outcome.
+ */
+function removal_convertToOutcome(removed: RemovalOutcome): VfsOutcome {
+  if (removed.kind === 'removed') return vfs_ok(true);
+  if (removed.kind === 'absent') return vfs_fail('ENOENT');
+  if (removed.kind === 'unconfirmed') return vfs_unconfirmed(removed.reason);
+  return removed.reason === undefined ? vfs_fail(removed.errno) : vfs_fail(removed.errno, removed.reason);
+}
 
 /**
  * Shape of raw file browser items returned by the ChRIS API.
@@ -83,6 +103,16 @@ export function chrisRow_convertToItem(raw: ChrisFileOrDirRaw, type: "dir" | "fi
 export class NativeVfsProvider implements VFSProvider {
   /** Prefix matches everything. */
   prefix = "";
+
+  /** How long a removal waits to see what it removed gone, and how often it asks. */
+  private readonly removalWait: RemovalWait;
+
+  /**
+   * @param removalWait - The wait a removal makes for CUBE to finish what it accepted.
+   */
+  constructor(removalWait: RemovalWait = REMOVAL_WAIT) {
+    this.removalWait = removalWait;
+  }
 
   /**
    * Lists native ChRIS folder contents (dirs, files, links).
@@ -261,25 +291,6 @@ export class NativeVfsProvider implements VFSProvider {
   }
 
   /**
-   * The one thing a removal may act on, or why it may not: ENOENT when
-   * nothing holds the path, and a refusal when a folder and a file share
-   * it, since CUBE's delete of either damages the other's record and every
-   * listing of the parent fails after (CUBE #732).
-   *
-   * @param target - The path to remove.
-   * @returns The single holder, or the failure.
-   */
-  private async removable_find(target: string): Promise<VfsOutcome<{ type: 'dir' | 'file' | 'link'; id: number }>> {
-    const all: Result<Array<{ type: 'dir' | 'file' | 'link'; id: number }>> = await this.entries_find(target);
-    if (!all.ok) return vfs_failFromStack('EIO');
-    if (all.value.length === 0) return vfs_fail('ENOENT');
-    if (all.value.length > 1) {
-      return vfs_fail('EPERM', `a folder and a file share ${target}, and removing either would damage the other in CUBE`);
-    }
-    return vfs_ok(all.value[0]);
-  }
-
-  /**
    * Why an operation on a path failed, once it has: ENOENT when the path
    * is not there, the given errno for what is, EIO when its parent could
    * not be read. The store's own words, when it gave any, are the reason
@@ -321,6 +332,22 @@ export class NativeVfsProvider implements VFSProvider {
     const proof: Result<PathProof> = await pathHolders_prove(target);
     errorStack.checkpoint_drain(mark);
     return proof.ok && proof.value.kind === 'absent';
+  }
+
+  /**
+   * Proves what holds a path in CUBE (`pathHolders_answer`): one holder and
+   * its kind, several, or nothing; a look that could not be made whole is
+   * `EIO`, and a file on the way `ENOTDIR`.
+   *
+   * @param target - An absolute CUBE path.
+   * @returns The proof, or why none could be made.
+   */
+  async holder_prove(target: string): Promise<VfsOutcome<HolderProof>> {
+    const answer: PathAnswer = await pathHolders_answer(target);
+    if (answer.kind === 'error') return vfs_failFromStack(answer.notDirectory ? 'ENOTDIR' : 'EIO');
+    if (answer.kind === 'absent') return vfs_ok({ kind: 'absent' });
+    if (answer.kind === 'held') return vfs_ok({ kind: 'held', holder: answer.holder.kind });
+    return vfs_ok({ kind: 'ambiguous', holders: answer.holders.map((holder: PathHolderRecord): string => holder.kind) });
   }
 
   /** @inheritdoc */
@@ -369,14 +396,26 @@ export class NativeVfsProvider implements VFSProvider {
   }
 
   /**
+   * Removes what a path holds, within a scope, on proof, by the holder's id
+   * or address, and waits to see it gone (`path_remove`).
+   *
+   * @param target - The path.
+   * @param scope - What the removal may take.
+   * @returns Done, or why not; `EINPROGRESS` when CUBE accepted the removal
+   *   and it was not seen done.
+   */
+  private async removal_run(target: string, scope: RemovalScope): Promise<VfsOutcome> {
+    return removal_convertToOutcome(await path_remove(target, scope, this.removalWait));
+  }
+
+  /**
    * Removes a folder that is proved to be a folder, alone at its path, and
    * empty.
    *
    * CUBE's delete of a folder takes everything in it, so an answer that only
-   * looks like "empty" is not enough. `list` keeps the rows it has when part
-   * of a listing fails, which is right for showing a folder and wrong here:
-   * the proofs come from `files/proof`, where a listing refused, one that
-   * could not be made, or one cut short is a failure and nothing is deleted.
+   * looks like "empty" is not enough: the proofs come from `files/proof`,
+   * where a listing refused, one that could not be made, or one cut short is
+   * a failure and nothing is deleted.
    *
    * One gap stays open: CUBE has no request that deletes a folder only if it
    * is empty, so a child that arrives between the proof and the delete goes
@@ -384,92 +423,40 @@ export class NativeVfsProvider implements VFSProvider {
    *
    * @param target - The folder's path.
    * @returns Done, or why not: `ENOENT`, `ENOTDIR`, `ENOTEMPTY`, `EPERM`
-   *   when a folder and a file share the path, `EIO` when a proof failed.
+   *   when more than one thing holds the path, `EIO` when a proof failed,
+   *   `EINPROGRESS` when the removal was accepted and not seen done.
    */
   async rmdir(target: string): Promise<VfsOutcome> {
-    const holding: Result<PathProof> = await pathHolders_prove(target);
-    if (!holding.ok) return vfs_failFromStack('EIO');
-    if (holding.value.kind === 'absent') return vfs_fail('ENOENT');
-    if (holding.value.holders.length > 1) {
-      return vfs_fail('EPERM', `a folder and a file share ${target}, and removing either would damage the other in CUBE`);
-    }
-    const [holder] = holding.value.holders;
-    if (holder === undefined || holder.kind !== 'dir') return vfs_fail('ENOTDIR');
-    const empty: Result<boolean> = await folderEmptiness_prove(target);
-    if (!empty.ok) return vfs_failFromStack('EIO');
-    if (!empty.value) return vfs_fail('ENOTEMPTY');
-    if (!await files_delete(holder.id, 'dirs', path.posix.dirname(target))) return vfs_failFromStack('EIO');
-    return await this.folderGone_await(target);
+    return this.removal_run(target, 'emptyFolder');
   }
 
-  /** @inheritdoc */
-  async rename(src: string, dest: string): Promise<VfsOutcome> {
-    const from: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(src);
-    if (!from.ok) return vfs_failFromStack('EIO');
-    if (from.value === null) return vfs_fail('ENOENT');
-    const onto: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(dest);
-    if (!onto.ok) return vfs_failFromStack('EIO');
-    // CUBE has no overwrite (docs/CUBE-gaps.adoc), and the request it would
-    // take leaves a row its own API cannot serve, which poisons every
-    // listing of that folder: refused here, by name.
-    if (onto.value !== null) {
-      return vfs_fail('EEXIST', `Destination exists: ${dest} — mise cannot overwrite a file; remove it first`);
-    }
-    const parent: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(path.posix.dirname(dest));
-    if (!parent.ok) return vfs_failFromStack('EIO');
-    if (parent.value === null) return vfs_fail('ENOENT');
-    if (parent.value.type !== 'dir') return vfs_fail('ENOTDIR');
-    return vfsOutcome_convertFromBoolean(await files_move(src, dest), 'EIO');
+  /**
+   * Moves what holds a path: the source proved here, and the rest
+   * (destination, final name, the place's parent, the move by id) in
+   * `holder_move`, the one layer that names a move.
+   *
+   * @param src - The path now.
+   * @param dest - The destination.
+   * @param options - mv's naming, when asked for.
+   * @returns Done, or why not.
+   */
+  async rename(src: string, dest: string, options: RenameOptions = {}): Promise<VfsOutcome> {
+    const from: PathAnswer = await pathHolders_answer(src);
+    if (from.kind === 'error') return vfs_failFromStack(from.notDirectory ? 'ENOTDIR' : 'EIO');
+    if (from.kind === 'absent') return vfs_fail('ENOENT');
+    if (from.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(from.holders)} share ${src}, and neither is moved`);
+    return holder_move(from.holder, src, dest, options);
   }
 
   /** @inheritdoc */
   async rm(target: string): Promise<VfsOutcome> {
-    const there: VfsOutcome<{ type: 'dir' | 'file' | 'link'; id: number }> = await this.removable_find(target);
-    if (!there.ok) return there;
-    if (there.value.type === 'dir') return vfs_fail('EISDIR');
-    const asset: string = there.value.type === 'link' ? 'links' : 'files';
-    return vfsOutcome_convertFromBoolean(await files_delete(there.value.id, asset, path.posix.dirname(target)), 'EIO');
+    return this.removal_run(target, 'entry');
   }
 
   /** @inheritdoc */
   async rmTree(target: string): Promise<VfsOutcome> {
     // CUBE removes a folder with everything in it in one request.
-    const there: VfsOutcome<{ type: 'dir' | 'file' | 'link'; id: number }> = await this.removable_find(target);
-    if (!there.ok) return there;
-    if (there.value.type !== 'dir') return vfs_fail('ENOTDIR');
-    if (!await files_delete(there.value.id, 'dirs', path.posix.dirname(target))) return vfs_failFromStack('EIO');
-    return await this.folderGone_await(target);
-  }
-
-  /**
-   * Waits for a folder CUBE has accepted the removal of to be gone.
-   *
-   * CUBE answers a folder's DELETE with 202: queued, not done. Its parent
-   * goes on listing the folder for a moment, and a listing read then (an
-   * `ls`, a pane's refresh) is the folder as it was, kept as current. An
-   * `rm` that returns before the folder is gone has not removed it yet, so
-   * it waits, a few seconds at most, for the parent to stop naming it.
-   *
-   * @param target - The folder removed.
-   * @param timeoutMs - How long to wait.
-   * @returns Done when the parent no longer names it; a failure in words when it still does.
-   */
-  private async folderGone_await(target: string, timeoutMs: number = FOLDER_GONE_WAIT_MS): Promise<VfsOutcome> {
-    const parent: string = path.posix.dirname(target);
-    const name: string = path.posix.basename(target);
-    const deadline: number = Date.now() + timeoutMs;
-    for (;;) {
-      const mark: number = errorStack.checkpoint_mark();
-      const outcome: ListingOutcome = await files_listOutcome({ limit: 1000, offset: 0 }, 'dirs', parent);
-      errorStack.checkpoint_drain(mark);
-      const named: boolean = outcome.kind === 'listing' && ((outcome.data.tableData ?? []) as ChrisFileOrDirRaw[])
-        .some((row: ChrisFileOrDirRaw): boolean => chrisRow_convertToItem(row, 'dir').name === name);
-      if (!named) return vfs_ok(true);
-      if (Date.now() >= deadline) {
-        return vfs_fail('EIO', `CUBE accepted the removal of ${target} but still lists it after ${Math.round(timeoutMs / 1000)}s`);
-      }
-      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, FOLDER_GONE_POLL_MS); });
-    }
+    return this.removal_run(target, 'tree');
   }
 
   /**

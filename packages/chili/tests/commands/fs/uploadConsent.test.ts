@@ -129,7 +129,7 @@ describe('a folder upload sends nothing', () => {
 
   it('when a folder and a link share that path: the question is not even asked', async () => {
     const local: string = await folder_make('study');
-    cube_answer({ ...REMOTE_IS_THERE, 'dirs /remote': [{ id: 4, path: 'remote/study' }], 'links /remote': [{ id: 5, fname: 'remote/study.chrislink' }] });
+    cube_answer({ ...REMOTE_IS_THERE, 'dirs /remote': [{ id: 4, path: 'remote/study' }], 'links /remote': [{ id: 5, fname: 'remote/study.chrislink', href: 'https://cube/api/v1/filebrowser/linkfiles/5/' }] });
     await expect(files_uploadWithProgress(local, '/remote')).rejects.toThrow("A link already holds '/remote/study'");
     expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
     expect(mockUpload).not.toHaveBeenCalled();

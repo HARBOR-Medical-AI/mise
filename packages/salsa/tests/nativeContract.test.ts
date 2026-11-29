@@ -4,8 +4,9 @@
  * salsa's file functions are replaced by a CUBE held in memory that answers
  * the way CUBE does: a folder lists its folders, files and links as three
  * collections; making a folder already there is a success; a file or a
- * folder is deleted by its id, and a folder takes what it holds with it.
- * The native mount, unchanged, runs fond's contract over it.
+ * folder is deleted and moved by its id, a folder takes what it holds with
+ * it, and whether a deleted thing is gone is asked of it by its id. The
+ * native mount, unchanged, runs fond's contract over it.
  */
 import * as path from 'path';
 import { VFS_CONTRACT, type VfsContractDriver, type MemorySeed, errorStack, Ok, Err, type Result } from '@fnndsc/fond';
@@ -63,14 +64,21 @@ class MockCube {
     return [...this.entries.entries(), ...this.twins.entries()].filter(held);
   }
 
+  /** Where the entry of an id is, if any. */
+  path_ofId(id: number): string | undefined {
+    return [...this.entries.entries()].find(([, entry]) => entry.id === id)?.[0];
+  }
+
   delete_byId(id: number): boolean {
     this.deletes += 1;
-    const found: [string, CubeEntry] | undefined = [...this.entries.entries()].find(([, entry]) => entry.id === id);
+    const found: string | undefined = this.path_ofId(id);
     if (found === undefined) return false;
-    if (found[1].type === 'dir' && mockState.lingerReads > 0) mockState.ghosts.set(found[0], { id, reads: mockState.lingerReads });
+    const entry: CubeEntry = this.entries.get(found) as CubeEntry;
+    if (entry.type === 'dir' && mockState.lingerReads > 0) mockState.ghosts.set(id, { reads: mockState.lingerReads });
     for (const key of [...this.entries.keys()]) {
-      if (key === found[0] || key.startsWith(`${found[0]}/`)) this.entries.delete(key);
+      if (key === found || key.startsWith(`${found}/`)) this.entries.delete(key);
     }
+    mockState.afterDelete?.(found);
     return true;
   }
 
@@ -89,9 +97,15 @@ class MockCube {
 
 /**
  * CUBE accepts a folder's DELETE (202) and removes it after: a ghost is a
- * removed folder its parent goes on listing for so many more reads.
+ * removed folder that still answers its id for so many more asks.
  */
-const mockState: { cube: MockCube; ghosts: Map<string, { id: number; reads: number }>; lingerReads: number; faults: Map<string, Listing> } = { cube: new MockCube({}), ghosts: new Map(), lingerReads: 0, faults: new Map() };
+const mockState: {
+  cube: MockCube;
+  ghosts: Map<number, { reads: number }>;
+  lingerReads: number;
+  faults: Map<string, Listing>;
+  afterDelete?: (where: string) => void;
+} = { cube: new MockCube({}), ghosts: new Map(), lingerReads: 0, faults: new Map() };
 
 type Listing =
   | { kind: 'listing'; data: { tableData: Array<Record<string, unknown>>; incomplete?: { gathered: number; reason: string } } }
@@ -118,13 +132,6 @@ function mockCube_list(asset: string, folder: string): Listing {
   if (asset === 'links') return { kind: 'empty' };
   const rows = mockState.cube.children(folder, asset === 'dirs' ? 'dir' : 'file').map(([key, entry]: [string, CubeEntry]) =>
     asset === 'dirs' ? { id: entry.id, path: key.slice(1) } : { id: entry.id, fname: key.slice(1), fsize: entry.content.length });
-  if (asset === 'dirs') {
-    for (const [key, ghost] of mockState.ghosts) {
-      if (path.posix.dirname(key) !== folder || ghost.reads <= 0) continue;
-      ghost.reads -= 1;
-      rows.push({ id: ghost.id, path: key.slice(1) });
-    }
-  }
   return rows.length === 0 ? { kind: 'empty' } : { kind: 'listing', data: { tableData: rows } };
 }
 
@@ -137,6 +144,31 @@ function mockCube_read(where: string): Result<Buffer> {
   }
   return Ok(Buffer.from(entry.content));
 }
+
+/** CUBE's requests by id: a delete, a move, a file's place, and whether a deleted thing still answers. */
+const mockIO = {
+  folder_deleteById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) !== undefined && mockState.cube.delete_byId(id))),
+  file_deleteById: jest.fn(async (id: number) => (mockState.cube.delete_byId(id) ? Ok(true) : Err())),
+  link_deleteByHref: jest.fn(async () => Err()),
+  holder_isGone: jest.fn(async (holder: { id: number }) => {
+    const ghost: { reads: number } | undefined = mockState.ghosts.get(holder.id);
+    if (ghost !== undefined && ghost.reads > 0) {
+      ghost.reads -= 1;
+      return Ok(false);
+    }
+    return Ok(mockState.cube.path_ofId(holder.id) === undefined);
+  }),
+  folder_moveById: jest.fn(async (id: number, dest: string) => {
+    const at: string | undefined = mockState.cube.path_ofId(id);
+    return Ok(at !== undefined && mockState.cube.move(at, dest));
+  }),
+  file_moveById: jest.fn(async (id: number, dest: string) => {
+    const at: string | undefined = mockState.cube.path_ofId(id);
+    return at !== undefined && mockState.cube.move(at, dest) ? Ok(true) : Err();
+  }),
+  file_locate: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
+};
+jest.mock('@fnndsc/cumin', () => ({ ...jest.requireActual('@fnndsc/cumin'), chrisIO: mockIO }));
 
 jest.mock('../src/files/index', () => ({
   files_listOutcome: async (_opts: unknown, asset: string, folder: string) => mockCube_list(asset, folder),
@@ -162,8 +194,6 @@ jest.mock('../src/files/index', () => ({
     }
     return Ok(null);
   },
-  files_delete: async (id: number) => mockState.cube.delete_byId(id),
-  files_move: async (src: string, dest: string) => mockState.cube.move(src, dest),
   files_copy: jest.fn(),
   files_copyRecursively: jest.fn(),
 }));
@@ -176,9 +206,12 @@ const cubeDriver: VfsContractDriver = {
     mockState.ghosts = new Map();
     mockState.lingerReads = 0;
     mockState.faults = new Map();
+    mockState.afterDelete = undefined;
     return new NativeVfsProvider();
   },
 };
+
+beforeEach(() => { jest.clearAllMocks(); });
 
 describe('the filesystem contract, held by the native CUBE mount', () => {
   for (const contractCase of VFS_CONTRACT) {
@@ -216,23 +249,38 @@ describe('what the native mount says beyond an errno', () => {
 
   it('rm -r returns once CUBE has finished removing the folder, not when it accepted the removal', async () => {
     const mount = await cubeDriver.mount_make({ '/home/x': null, '/home/x/a.txt': 'alpha' });
-    // The parent goes on naming the folder for two more reads after the DELETE.
+    // The folder goes on answering its id for two more asks after the DELETE.
     mockState.lingerReads = 2;
+    const id: number = mockState.cube.get('/home/x')?.id ?? -1;
     expect(await mount.rmTree!('/home/x')).toEqual({ ok: true, value: true });
-    expect(mockState.ghosts.get('/home/x')?.reads).toBe(0);
+    expect(mockState.ghosts.get(id)?.reads).toBe(0);
+    expect(mockIO.holder_isGone).toHaveBeenCalledTimes(3);
   });
 
-  it('says so, in words, when CUBE still lists a folder whose removal it accepted', async () => {
+  it('asks for exactly one DELETE, and answers "accepted, not confirmed", when the folder never answers gone', async () => {
     jest.useFakeTimers();
     try {
       const mount = await cubeDriver.mount_make({ '/home/x': null });
       mockState.lingerReads = Number.POSITIVE_INFINITY;
       const removal = mount.rmTree!('/home/x');
       await jest.advanceTimersByTimeAsync(20_000);
-      expect(await removal).toEqual({ ok: false, errno: 'EIO', reason: 'CUBE accepted the removal of /home/x but still lists it after 15s' });
+      expect(await removal).toEqual({
+        ok: false, errno: 'EINPROGRESS', reason: 'CUBE accepted the removal of /home/x, and it was not seen gone within 15s (it still answers): not counted as removed',
+      });
+      expect(mockState.cube.deletes).toBe(1);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('is confirmed by the removed folder\'s own id, and leaves alone a new folder made at the name meanwhile', async () => {
+    const mount = await cubeDriver.mount_make({ '/home/x': null });
+    const removedId: number = mockState.cube.get('/home/x')?.id ?? -1;
+    mockState.afterDelete = (where: string): void => { mockState.cube.folder_make(where); };
+    expect(await mount.rmTree!('/home/x')).toEqual({ ok: true, value: true });
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: removedId, href: null });
+    expect(mockState.cube.get('/home/x')?.id).not.toBe(removedId);
+    expect(mockState.cube.deletes).toBe(1);
   });
 
   it('makes no folder and writes no file where the other already is', async () => {

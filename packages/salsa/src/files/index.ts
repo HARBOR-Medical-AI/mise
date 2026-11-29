@@ -20,6 +20,7 @@ import {
   Err,
   runtimeOutput_data,
   runtimeOutput_err,
+  type WholeWalk,
 } from "@fnndsc/cumin";
 import { ChrisPathNode } from "@fnndsc/cumin";
 import { files_listRecursiveChecked, type CheckedListing, type FsItem } from './listing.js';
@@ -318,55 +319,6 @@ export async function files_copy(
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);
     errorStack.stack_push("error", `Copy failed from ${srcPath} to ${destPath}: ${msg}`);
-    return false;
-  }
-}
-
-/**
- * Moves a file or directory by updating its path on the server.
- *
- * For directories, this performs a server-side rename without data transfer.
- * For files, the file ID is resolved and the path is updated.
- *
- * @param srcPath - The source file or directory path.
- * @param destPath - The target path. If an existing directory or trailing slash is provided,
- *                   the source basename is appended.
- * @returns Promise resolving to true on success, false on failure.
- */
-export async function files_move(srcPath: string, destPath: string): Promise<boolean> {
-  try {
-    const srcIsDir: boolean = await files_path_isDirectory(srcPath);
-    const destIsDir: boolean = await files_path_isDirectory(destPath);
-    const destLooksDir: boolean = destPath.endsWith("/");
-    const finalDest: string = (destIsDir || destLooksDir)
-      ? path.posix.join(destPath, path.posix.basename(srcPath))
-      : destPath;
-
-    // Nothing is moved onto a path something already holds: CUBE has no
-    // overwrite, and a folder and a file sharing one path damage each other
-    // when either is removed (CUBE #732).
-    const holders: Result<PathHolder[]> = await pathHolders_find(finalDest);
-    if (!holders.ok) return false;
-    if (holders.value.length > 0) {
-      errorStack.stack_push('error', `Destination exists: ${finalDest} — mise cannot overwrite a ${holders.value[0]}; remove it first`);
-      return false;
-    }
-
-    if (srcIsDir) {
-      const moveResult: Result<boolean> = await chrisIO.folder_moveByPath(srcPath, finalDest);
-      return moveResult.ok && moveResult.value;
-    }
-
-    const fileIdResult: Result<number> = await fileId_resolve(srcPath);
-    if (!fileIdResult.ok) {
-      return false;
-    }
-
-    const moveResult: Result<boolean> = await chrisIO.file_moveById(fileIdResult.value, finalDest);
-    return moveResult.ok && moveResult.value;
-  } catch (error: unknown) {
-    const msg: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push("error", `Move failed from ${srcPath} to ${destPath}: ${msg}`);
     return false;
   }
 }
@@ -672,9 +624,11 @@ export async function files_listOutcome(
  *
  * @param assetName - The type of asset to list ('files', 'links', 'dirs').
  * @param path - The absolute ChRIS path of the folder.
- * @returns `listing` with every row, `empty` when the folder answered in
- *   full and holds none of this kind, `missing` when no listing could be
- *   made for the path, `refused` when the walk failed.
+ * @param walk - `hrefs`: keep each row's own address, as `href`.
+ * @returns `listing` with every row (and `incomplete` when the server's
+ *   count says rows are missing, even with none in hand), `empty` when the
+ *   folder answered in full and holds none of this kind, `missing` when no
+ *   listing could be made for the path, `refused` when the walk failed.
  *
  * @example
  * ```ts
@@ -682,13 +636,16 @@ export async function files_listOutcome(
  * const proved: boolean = files.kind === 'listing' || files.kind === 'empty';
  * ```
  */
-export async function files_listWhole(assetName: string, path: string): Promise<ListingOutcome> {
+export async function files_listWhole(assetName: string, path: string, walk: WholeWalk = {}): Promise<ListingOutcome> {
   const group: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = await files_getGroup(assetName, path);
   if (!group) {
     return { kind: "missing" };
   }
   try {
-    const data: FilteredResourceData = await group.asset.resources_getWhole();
+    const data: FilteredResourceData = await group.asset.resources_getWhole(undefined, walk);
+    // A walk the server's own count calls short is never "empty": it is
+    // answered as the listing it is, its `incomplete` there to be read.
+    if (data.incomplete !== undefined) return { kind: "listing", data };
     return data.tableData.length === 0 ? { kind: "empty" } : { kind: "listing", data };
   } catch (error: unknown) {
     return { kind: "refused", error: error instanceof Error ? error : new Error(String(error)) };
@@ -743,25 +700,6 @@ export async function files_delete(
   // without depending on a prior listing of the same folder.
   await group.asset.resources_getAll({ limit: 1000, offset: 0 });
   return await group.asset.resourceItem_delete(id);
-}
-
-/**
- * Deletes a folder (and its contents) addressed by CUBE path.
- *
- * The path-addressed complement to `files_delete`: no id lookup, no ambient
- * folder context, and the call returns only once the CUBE confirms the
- * folder no longer resolves (server-side deletion is asynchronous).
- *
- * @param path - The folder's CUBE path (e.g. `/home/alice/scratch`).
- * @param options - `timeoutMs` bounds the disappearance poll (default 10s).
- * @returns True when the folder is verifiably gone (or never existed).
- */
-export async function folderByPath_delete(
-  path: string,
-  options: { timeoutMs?: number } = {},
-): Promise<boolean> {
-  const result: Result<boolean> = await chrisIO.folder_deleteByPath(path, options);
-  return result.ok;
 }
 
 /**

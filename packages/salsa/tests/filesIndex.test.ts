@@ -48,14 +48,12 @@ import {
   files_listOutcome,
   fileFields_get,
   files_delete,
-  folderByPath_delete,
   files_create,
   files_touch,
   files_mkdir,
   files_uploadPath,
   files_share,
   files_copy,
-  files_move,
   fileContent_get,
   fileContent_getBinary,
   fileContent_getBinaryStream,
@@ -206,14 +204,6 @@ describe('list / fields / delete delegate to the group asset', () => {
     mockObjCreate.mockResolvedValue(null);
     expect(await files_delete(3, 'dirs')).toBe(false);
   });
-
-  it('folderByPath_delete unwraps the chrisIO result', async () => {
-    mockIO.folder_deleteByPath.mockResolvedValue(Ok(true));
-    expect(await folderByPath_delete('/home/alice/scratch')).toBe(true);
-    expect(mockIO.folder_deleteByPath).toHaveBeenCalledWith('/home/alice/scratch', {});
-    mockIO.folder_deleteByPath.mockResolvedValue(Err());
-    expect(await folderByPath_delete('/home/alice/scratch')).toBe(false);
-  });
 });
 
 describe('files_getSingle', () => {
@@ -322,29 +312,6 @@ describe('files_copy', () => {
     filesGroupWith([{ id: 1, fname: '/a/f.txt' }]);
     mockIO.file_download.mockResolvedValue(null);
     expect(await files_copy('/a/f.txt', '/b/f.txt')).toBe(false);
-  });
-});
-
-describe('files_move', () => {
-  it('renames a directory server-side', async () => {
-    // path_isDir(src) true -> dirs listing contains src; dest not a dir
-    mockObjCreate.mockImplementation(async (_ctx: string) =>
-      group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [{ path: '/a/dir' }] }) })
-    );
-    mockIO.folder_moveByPath.mockResolvedValue(Ok(true));
-    expect(await files_move('/a/dir', '/b/newdir')).toBe(true);
-    expect(mockIO.folder_moveByPath).toHaveBeenCalled();
-  });
-
-  it('moves a file by id when source is not a directory', async () => {
-    // dirs listing empty -> src not dir; files listing has the file for id resolve
-    mockObjCreate.mockImplementation(async (ctx: string) => {
-      if (ctx === 'ChRISDirsContext') return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [] }) });
-      return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [{ id: 9, fname: '/a/f.txt' }] }) });
-    });
-    mockIO.file_moveById.mockResolvedValue(Ok(true));
-    expect(await files_move('/a/f.txt', '/b/g.txt')).toBe(true);
-    expect(mockIO.file_moveById).toHaveBeenCalledWith(9, '/b/g.txt');
   });
 });
 
@@ -516,13 +483,6 @@ describe('a folder and a file never share a path', () => {
     expect(await files_create('content', '/a/x')).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('Is a directory: a folder already holds /a/x');
     expect(mockIO.file_upload).not.toHaveBeenCalled();
-  });
-
-  it('moves nothing onto a path something holds', async () => {
-    store_set({ dirs: ['a', 'a/sub'], files: ['a/f.txt', 'a/taken'] });
-    expect(await files_move('/a/f.txt', '/a/taken')).toBe(false);
-    expect(errorStack.stack_pop()?.message).toContain('Destination exists: /a/taken');
-    expect(mockIO.file_moveById).not.toHaveBeenCalled();
   });
 
   it('makes missing parents with the folder, a parent not there being an answer, not a failure', async () => {

@@ -36,6 +36,7 @@ export * from "./filebrowser/chrisFiles";
 export * from "./filebrowser/chrisPACS";
 export * from "./filebrowser/chrisPipeline";
 export * from "./io/chrisIO";
+export type { StoreHolder } from "./io/holderIO";
 export * from "./io/streamWatch";
 export * from "./io/transferPool";
 export * from "./net/requestLedger";

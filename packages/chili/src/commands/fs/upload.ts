@@ -314,7 +314,8 @@ async function directoryTargets_confirm(targets: readonly string[], options: Upl
       throw new Error(`Cannot tell whether '${target}' is already in ChRIS${reasons.length > 0 ? ` (${reasons})` : ''}. Nothing was uploaded.`);
     }
     if (proof.value.kind === 'absent') continue;
-    const other: PathHolderRecord | undefined = proof.value.holders.find((holder: PathHolderRecord): boolean => holder.kind !== 'dir');
+    const holders: readonly PathHolderRecord[] = proof.value.kind === 'held' ? [proof.value.holder] : proof.value.holders;
+    const other: PathHolderRecord | undefined = holders.find((holder: PathHolderRecord): boolean => holder.kind !== 'dir');
     if (other !== undefined) {
       throw new Error(`A ${other.kind} already holds '${target}' in ChRIS, and a folder cannot be uploaded onto it. Nothing was uploaded.`);
     }

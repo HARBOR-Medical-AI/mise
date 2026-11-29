@@ -22,7 +22,7 @@
  * @module
  */
 import { posix } from 'node:path';
-import { Ok, Err, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
+import { Ok, Err, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
 
 import { backend_install } from '../../src/core/backend.js';
 
@@ -105,6 +105,17 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
   const refused = (path: string): boolean => refusing.has(parent(path)) || refusing.has(path);
   return {
     prefix: '',
+    // What holds a path, from the map, as CUBE's mount proves it: what is
+    // there, nothing below a folder or a missing parent, ENOTDIR below a file.
+    async holder_prove(path: string): Promise<VfsOutcome<HolderProof>> {
+      const entry: StoreEntry | undefined = entries.get(path);
+      if (entry !== undefined || path === '/') return vfs_ok({ kind: 'held', holder: entry?.type ?? 'dir' });
+      for (let at: string = parent(path); at !== '/'; at = parent(at)) {
+        const above: StoreEntry | undefined = entries.get(at);
+        if (above !== undefined) return above.type === 'file' ? vfs_fail('ENOTDIR') : vfs_ok({ kind: 'absent' });
+      }
+      return vfs_ok({ kind: 'absent' });
+    },
     async list(path: string): Promise<Result<VFSItem[]>> {
       calls.push(`list ${path}`);
       const entry: StoreEntry | undefined = entries.get(path);
@@ -160,7 +171,10 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
       entries.delete(path);
       return vfs_ok(true);
     },
-    async rename(src: string, dest: string): Promise<VfsOutcome> {
+    async rename(src: string, named: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
+      // mv's naming, as CUBE's mount chooses it: into a folder the entry keeps its name.
+      const into: boolean = naming.intoFolder === true || (naming.mvNaming === true && entries.get(named)?.type === 'dir');
+      const dest: string = into ? posix.join(named, posix.basename(src)) : named;
       calls.push(`rename ${src} ${dest}`);
       if (refused(src) || refused(dest)) return vfs_fail('EACCES');
       const moving: string[] = [...entries.keys()].filter((key: string): boolean => key === src || key.startsWith(`${src}/`));

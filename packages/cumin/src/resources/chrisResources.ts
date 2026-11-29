@@ -105,6 +105,19 @@ export interface FilteredResourceData {
 }
 
 /**
+ * How a whole walk keeps its rows ({@link ChRISResource.resources_getWhole}).
+ *
+ * @example
+ * ```ts
+ * const walk: WholeWalk = { hrefs: true };
+ * ```
+ */
+export interface WholeWalk {
+  /** Keep each row's own REST address, as `href`, so a caller can act on the row without finding it again. */
+  hrefs?: boolean;
+}
+
+/**
  * A dictionary with string keys and primitive values.
  */
 /**
@@ -436,17 +449,28 @@ export class ChRISResource {
    * word on whether more follows and never infers the end from a short
    * page, and anything else is an error.
    *
+   * The end of the walk is the server's `next` link alone. A count the
+   * server sends is a second witness: a walk that ends having received
+   * fewer rows than the largest count any page reported is `incomplete`.
+   * A page with no count (the SDK's -1) says nothing about the total, and
+   * so never stands in for the `next` link.
+   *
    * @param options - Filtering options. Limit and offset are managed here.
+   * @param walk - `hrefs`: keep each row's own address, as `href`, so a
+   *   caller can act on the row without finding it again.
    * @returns Every row of the collection. `tableData` is empty, not absent,
-   *   when the collection holds nothing.
+   *   when the collection holds nothing; `incomplete` is set when a count
+   *   the server reported exceeds the rows received.
    * @throws {Error} When a page could not be fetched, is not a list, carries
    *   no array of items or of links, or says that more follows and gives no
    *   rows.
    */
-  async resources_getWhole(options?: Partial<ListOptions>): Promise<FilteredResourceData> {
+  async resources_getWhole(options?: Partial<ListOptions>, walk: WholeWalk = {}): Promise<FilteredResourceData> {
     const tableData: Record<string, unknown>[] = [];
     let selectedFields: string[] = [];
     let offset: number = 0;
+    let reported: number = -1;
+    let received: number = 0;
     for (;;) {
       // A fetch that yields nothing leaves the last page's collection in
       // place; cleared, such a fetch is seen for what it is.
@@ -466,18 +490,50 @@ export class ChRISResource {
       if (!Array.isArray(collection?.links)) {
         throw new Error(`${this._resourceName}: the list at offset ${offset} carries no links, so it does not say whether more follows`);
       }
-      const rows: FilteredResourceData | null = this.resources_filterByFields(await this.resourceFields_get(asked));
+      const rows: FilteredResourceData | null = await this.pageRows_read(asked, walk);
       if (rows !== null && rows.tableData) {
         tableData.push(...rows.tableData);
         if (selectedFields.length === 0) selectedFields = rows.selectedFields;
       }
+      received += items.length;
+      reported = Math.max(reported, this.pageCount_read(page));
       if (!this.hasNextPage) break;
       if (items.length === 0) {
         throw new Error(`${this._resourceName}: more is said to follow offset ${offset}, and the page is empty`);
       }
       offset += items.length;
     }
+    if (reported > received) {
+      const reason: string = `${this._resourceName}: the server counts ${String(reported)} and sent ${String(received)}`;
+      return { tableData, selectedFields, totalCount: reported, incomplete: { gathered: received, reason } };
+    }
     return { tableData, selectedFields, totalCount: tableData.length };
+  }
+
+  /**
+   * The rows of the page last fetched, each with its own address when asked.
+   *
+   * @param asked - The options the page was fetched with.
+   * @param walk - Whether to keep each row's address.
+   * @returns The rows, or null when the page gave none.
+   */
+  private async pageRows_read(asked: ListOptions | null, walk: WholeWalk): Promise<FilteredResourceData | null> {
+    const fielded: ResourcesByFields | null = await this.resourceFields_get(asked);
+    const rows: FilteredResourceData | null = this.resources_filterByFields(fielded);
+    if (rows === null || walk.hrefs !== true) return rows;
+    const items: Item[] = fielded?.items ?? [];
+    return { ...rows, tableData: rows.tableData.map((row: Record<string, unknown>, index: number): Record<string, unknown> => ({ ...row, href: items[index]?.href })) };
+  }
+
+  /**
+   * The total a page reports for its whole collection.
+   *
+   * @param page - The page.
+   * @returns The count, or -1 when the page sends none (the SDK's own word for that).
+   */
+  private pageCount_read(page: ListResource): number {
+    const counted: unknown = page.totalCount;
+    return typeof counted === 'number' && Number.isSafeInteger(counted) ? counted : -1;
   }
 
   /**
