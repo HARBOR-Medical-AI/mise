@@ -8,7 +8,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 
 /** Hooks: one-shot after the writer's rename; closes that fail after closing; the n-th fstat that fails. */
-const mockHooks: { renameFails?: boolean; afterRename?: (to: string) => void; beforeMkdir?: (at: string) => void; closeFails?: boolean; fstatFailsAt?: number; fstatSeen?: number } = {};
+const mockHooks: { renameFails?: boolean; renameThen?: (from: string, to: string) => void; afterMkdir?: (at: string) => void; afterRename?: (to: string) => void; beforeMkdir?: (at: string) => void; closeFails?: boolean; fstatFailsAt?: number; fstatSeen?: number } = {};
 
 jest.mock('node:fs', () => {
   const real: typeof import('node:fs') = jest.requireActual('node:fs');
@@ -16,7 +16,9 @@ jest.mock('node:fs', () => {
     ...real,
     mkdirSync: (at: import('node:fs').PathLike, options?: object): unknown => {
       mockHooks.beforeMkdir?.(String(at));
-      return real.mkdirSync(at, options as never);
+      const made: unknown = real.mkdirSync(at, options as never);
+      mockHooks.afterMkdir?.(String(at));
+      return made;
     },
     closeSync: (fd: number): void => {
       real.closeSync(fd);
@@ -29,6 +31,12 @@ jest.mock('node:fs', () => {
     },
     renameSync: (from: import('node:fs').PathLike, to: import('node:fs').PathLike): void => {
       if (mockHooks.renameFails === true) throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' });
+      if (mockHooks.renameThen !== undefined) {
+        const then: (from: string, to: string) => void = mockHooks.renameThen;
+        delete mockHooks.renameThen;
+        then(String(from), String(to));
+        throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+      }
       real.renameSync(from, to);
       const after: ((to: string) => void) | undefined = mockHooks.afterRename;
       delete mockHooks.afterRename;
@@ -151,7 +159,7 @@ maybe('held folders', () => {
     expect(fs.readdirSync(dest)).toEqual([]);
   });
 
-  it('a folder moved out while folders are made: refused, and the folder made outside is removed', () => {
+  it('a folder moved out while folders are made: refused, and the folders it made are named, never removed', () => {
     fs.mkdirSync(path.join(dest, 'a'));
     const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'a/b/c'));
     mockHooks.beforeMkdir = (at: string): void => {
@@ -159,30 +167,46 @@ maybe('held folders', () => {
       delete mockHooks.beforeMkdir;
       fs.renameSync(path.join(dest, 'a'), path.join(outside, 'a'));
     };
-    expect(() => { placedFolder_make(placed); }).toThrow('refused');
-    // b was made inside; c, had it been made after the move, would be outside: neither is left there.
-    expect(fs.existsSync(path.join(outside, 'a', 'b', 'c'))).toBe(false);
+    // c is made inside b after the move (between the check and the mkdir): a racer's window, named, never hidden.
+    expect(() => { placedFolder_make(placed); }).toThrow(`were left as they are: ${JSON.stringify(path.join(dest, 'a', 'b'))}, ${JSON.stringify(path.join(dest, 'a', 'b', 'c'))}`);
   });
 
-  it('a rename that fails publishes nothing, keeps the prior file, and leaves no temporary file', async () => {
-    fs.writeFileSync(path.join(dest, 'f'), 'prior');
-    mockHooks.renameFails = true;
-    await expect(placedFile_write(file_place('f'), Readable.from([Buffer.from('new')]), { mode: 0o600 })).rejects.toThrow(`${JSON.stringify(path.join(dest, 'f'))} could not be published (EXDEV)`);
-    expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('prior');
-    expect(fs.readdirSync(dest)).toEqual(['f']);
-  });
-
-  it('a made folder replaced before it could be removed is left, and said', () => {
-    fs.mkdirSync(path.join(dest, 'a'));
-    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'a/b/c'));
-    mockHooks.beforeMkdir = (at: string): void => {
-      if (!at.endsWith('/c')) return;
-      delete mockHooks.beforeMkdir;
-      fs.renameSync(path.join(dest, 'a', 'b'), path.join(top, 'b-aside'));
-      fs.mkdirSync(path.join(dest, 'a', 'b'));
-      fs.renameSync(path.join(dest, 'a'), path.join(outside, 'a'));
+  it('a folder made, then replaced before it is held: refused, and named as left', () => {
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'x/y'));
+    mockHooks.afterMkdir = (at: string): void => {
+      if (!at.endsWith('/x')) return;
+      delete mockHooks.afterMkdir;
+      fs.renameSync(path.join(dest, 'x'), path.join(top, 'x-aside'));
+      fs.symlinkSync(outside, path.join(dest, 'x'));
     };
-    expect(() => { placedFolder_make(placed); }).toThrow('could not be removed with certainty, so they were left');
+    expect(() => { placedFolder_make(placed); }).toThrow(`were left as they are: ${JSON.stringify(path.join(dest, 'x'))}`);
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
+
+  it('a fresh deep tree is made holding at most two folders at a time', () => {
+    const parts: string[] = Array.from({ length: 55 }, (_, n: number) => `d${n}`);
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), parts.join('/')));
+    const open_count = (): number => fs.readdirSync('/proc/self/fd').length;
+    const before: number = open_count();
+    let peak: number = before;
+    mockHooks.beforeMkdir = (): void => { peak = Math.max(peak, open_count()); };
+    placedFolder_make(placed);
+    delete mockHooks.beforeMkdir;
+    // readdir itself holds one while it reads.
+    expect(peak - before).toBeLessThanOrEqual(3);
+    expect(fs.statSync(path.join(dest, ...parts)).isDirectory()).toBe(true);
+  });
+
+  it('a rename that reports an error after renaming is a publication, once', async () => {
+    mockHooks.renameThen = (from: string, to: string): void => { fs.renameSync(from, to); };
+    expect(await placedFile_write(file_place('f'), Readable.from([Buffer.from('done')]), { mode: 0o600 })).toBe(4);
+    expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('done');
+  });
+
+  it('a rename whose outcome cannot be told is unconfirmed, never retried as a failure', async () => {
+    mockHooks.renameThen = (from: string): void => { fs.renameSync(from, path.join(top, 'gone')); };
+    const written: unknown = await placedFile_write(file_place('f'), Readable.from([Buffer.from('lost')]), { mode: 0o600 }).catch((error: unknown) => error);
+    expect(publication_isUnconfirmed(written)).toBe(true);
   });
 
   it('says places as the operator knows them, never through /proc, and refusals as refusals', async () => {

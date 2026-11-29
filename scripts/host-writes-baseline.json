@@ -551,10 +551,6 @@
     "count": 1,
     "reason": "held descriptors: the destination and each folder below it (O_PATH|O_DIRECTORY|O_NOFOLLOW), and the O_PATH pin on the temporary file's own write descriptor; opens only, nothing written"
   },
-  "packages/fond/src/heldWriter.ts::madeFolders_remove::fs.rmdirSync": {
-    "count": 1,
-    "reason": "removes a folder this maker made, through its held parent, only while its name still holds the folder made (after a failed making)"
-  },
   "packages/fond/src/heldWriter.ts::part_make::fs.mkdirSync": {
     "count": 1,
     "reason": "makes a placed folder 0700 relative to its held parent, the parent's place checked first"

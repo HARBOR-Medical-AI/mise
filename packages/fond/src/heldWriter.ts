@@ -32,7 +32,7 @@
  * @module
  */
 
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, renameSync, rmdirSync, statfsSync, statSync, unlinkSync, type BigIntStats } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, renameSync, statfsSync, statSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { open as fileOpen, type FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -273,14 +273,19 @@ function part_open(parent: number, part: string, place: string): number {
  */
 export function heldFolder_make(root: HeldRoot, parts: readonly string[], shared: Pick<HeldShared, 'root_prove'>): void {
   shared.root_prove();
-  const made: MadeFolder[] = [];
+  // The folders this making made, by place: never removed again (their ownership cannot be proved by a name), and
+  // said when the making fails, so nothing is left unsaid.
+  const made: string[] = [];
   let fd: number = root_open(root);
   try {
     let place: string = root.real;
     for (const part of parts) {
       place = path.join(place, part);
-      const created: boolean = part_make(fd, part, place);
-      fd = part_step(fd, part, place, created ? made : null);
+      if (part_make(fd, part, place)) made.push(place);
+      // One folder held at a time: the child is owned before the parent is let go.
+      const parent: number = fd;
+      fd = part_open(parent, part, place);
+      fd_release(parent);
     }
     try {
       location_prove(fd, place);
@@ -288,70 +293,11 @@ export function heldFolder_make(root: HeldRoot, parts: readonly string[], shared
       throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; the folder was not confirmed`);
     }
   } catch (error: unknown) {
+    const message: string = error instanceof Error ? error.message : String(error);
+    throw new Error(made.length === 0 ? message : `${message}; the folder(s) it made were left as they are: ${made.map((one: string) => JSON.stringify(one)).join(', ')} (named where they were made; a folder moved meanwhile took them with it)`);
+  } finally {
     fd_release(fd);
-    const left: string | null = madeFolders_remove(made);
-    if (left === null) throw error;
-    throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${left}`);
   }
-  for (const one of made) fd_release(one.parent);
-  fd_release(fd);
-}
-
-/**
- * Holds the next part, handing on the parent: a folder made here keeps its parent held (in `made`), so it can be
- * removed through it if the making fails; else the parent is released.
- *
- * @param parent - The held parent.
- * @param part - The part's name.
- * @param place - Its place, for the words.
- * @param made - Where a folder made here is recorded, or null when it stood already.
- * @returns The part's held descriptor.
- * @throws {Error} When the part cannot be held (the parent stays the caller's).
- */
-function part_step(parent: number, part: string, place: string, made: MadeFolder[] | null): number {
-  const child: number = part_open(parent, part, place);
-  try {
-    if (made !== null) made.push({ parent, name: part, identity: fstatSync(child, { bigint: true }) });
-    else fd_release(parent);
-    return child;
-  } catch (error: unknown) {
-    fd_release(child);
-    throw error;
-  }
-}
-
-/** A folder this maker made: its held parent, its name, and what it was. */
-interface MadeFolder {
-  /** Its parent, held. */
-  readonly parent: number;
-  /** Its name. */
-  readonly name: string;
-  /** What was made. */
-  readonly identity: BigIntStats;
-}
-
-/**
- * Removes the folders a failed making made, deepest first, each through its held parent and only while its name
- * still holds the folder made (and it is empty); releases the parents.
- *
- * @param made - What was made, in making order.
- * @returns Null when all were removed; else what was left, said.
- */
-function madeFolders_remove(made: readonly MadeFolder[]): string | null {
-  const left: string[] = [];
-  for (const one of [...made].reverse()) {
-    const at: string = fdPath_say(one.parent, one.name);
-    try {
-      const now: BigIntStats = lstatSync(at, { bigint: true });
-      if (now.dev === one.identity.dev && now.ino === one.identity.ino) rmdirSync(at);
-      else left.push(one.name);
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') left.push(one.name);
-    } finally {
-      fd_release(one.parent);
-    }
-  }
-  return left.length === 0 ? null : `the folder(s) it made (${left.map((name: string) => JSON.stringify(name)).join(', ')}) could not be removed with certainty, so they were left`;
 }
 
 /** Where a held write happens: its held folder, and the names through it. */
@@ -459,8 +405,10 @@ async function temporary_publish(at: HeldAt, mode: number, shared: HeldShared): 
     await handle.chmod(mode);
     state.open = false;
     await handle.close();
-    temporary_commit(at, state.pin.pinned, shared);
+    const committed: 'renamed' | 'ambiguous' = temporary_commit(at, state.pin.pinned, shared);
+    // From here the file may be published: never removed, never written again.
     state.published = true;
+    if (committed === 'ambiguous') throw shared.unconfirmed_make(`publication unconfirmed: ${JSON.stringify(at.shown)}: the rename reported an error and neither name holds the file; it was left as it is`);
     publication_confirm(at, state.pin.pinned, shared);
     return written;
   } catch (error: unknown) {
@@ -506,9 +454,10 @@ function temporary_pin(handle: FileHandle, held: BigIntStats): HeldPin {
  * @param at - Where.
  * @param pinned - The pinned file.
  * @param shared - The shared checks.
- * @throws {Error} When a check fails (nothing published).
+ * @returns `renamed`, or `ambiguous` when the rename reported an error and its outcome cannot be told.
+ * @throws {Error} When a check fails, or the rename failed (nothing published).
  */
-function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): void {
+function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 'renamed' | 'ambiguous' {
   if (shared.cancel_read()) throw new Error('cancelled: the write was stopped before it was published');
   const standing: BigIntStats = lstatSync(at.temporary, { bigint: true });
   if (standing.dev !== pinned.dev || standing.ino !== pinned.ino) throw new Error('refused: the file being written is not where it was made; nothing was published');
@@ -516,9 +465,35 @@ function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 
   at.place_check();
   try {
     renameSync(at.temporary, at.target);
+    return 'renamed';
   } catch (error: unknown) {
-    throw new Error(`refused: ${JSON.stringify(at.shown)} could not be published (${(error as NodeJS.ErrnoException).code ?? 'EIO'}); nothing was published`);
+    return renameError_settle(at, pinned, error);
   }
+}
+
+/**
+ * Settles a rename that reported an error, by the pin (a server may rename and still report an error, as NFS
+ * does): the name holds the pinned file, so it was published; the temporary name still holds it, so nothing was;
+ * neither, so the outcome is not known and is reported as unconfirmed, never retried.
+ *
+ * @param at - Where.
+ * @param pinned - The pinned file.
+ * @param error - What the rename reported.
+ * @returns `renamed` or `ambiguous`.
+ * @throws {Error} A refusal when nothing was published.
+ */
+function renameError_settle(at: HeldAt, pinned: BigIntStats, error: unknown): 'renamed' | 'ambiguous' {
+  const place_holds = (place: string): boolean => {
+    try {
+      const now: BigIntStats = lstatSync(place, { bigint: true });
+      return now.dev === pinned.dev && now.ino === pinned.ino;
+    } catch {
+      return false;
+    }
+  };
+  if (place_holds(at.target)) return 'renamed';
+  if (place_holds(at.temporary)) throw new Error(`refused: ${JSON.stringify(at.shown)} could not be published (${(error as NodeJS.ErrnoException).code ?? 'EIO'}); nothing was published`);
+  return 'ambiguous';
 }
 
 /**
