@@ -18,31 +18,22 @@
  *
  * @module
  */
-import path from 'path';
 
 import chalk from 'chalk';
 
-import {
-  files_downloadWithProgress as chefs_download_cmd,
-  files_downloadManyWithProgress as chefs_downloadMany_cmd,
-  type DownloadOptions,
-  type DownloadProgressEvent,
-  type DownloadSummary,
-  bytes_format
-} from '@fnndsc/chili/commands/fs/download.js';
 import { sink_get } from '../../core/sink.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { storePath_resolve } from '../utils.js';
 import { surface_get, type Surface } from '../../core/surface.js';
 import { repl_confirm } from '../../core/question.js';
-import { files_path_isDirectory, files_listRecursive, type FsItem } from '@fnndsc/salsa';
+import { deliveryRows_list, download_many, download_one, files_path_isDirectory, type DownloadOptions, type DownloadProgressEvent, type DownloadSummary, type DeliveryRows } from '@fnndsc/salsa';
 import { directory_archive, type ArchiveResult } from './archive.js';
 import { type FileDeliverResult, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { errorStack } from '@fnndsc/fond';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
-import { TRANSFER_JOBS_OPTION, transferJobs_resolve, transferLeftovers_render, type TransferJobs } from './transferJobs.js';
+import { TRANSFER_JOBS_OPTION, transferBytes_format, transferJobs_resolve, transferLeftovers_render, type TransferJobs } from './transferJobs.js';
 
 /**
  * A source as the transfer reads it: where the store keeps it, resolved as
@@ -121,6 +112,8 @@ async function surfaceDownload_run(
   // archive is a workaround rather than a feature.
   // Each with the source it came from, as resolved: a surface on another machine holds it to what its line typed.
   const targets: DeliveryTarget[] = [];
+  // Rows a folder's listing refused (not a name directly inside the folder it was listed in): said once each.
+  const refusedRows: string[] = [];
   for (const source of sources) {
     if (!(await files_path_isDirectory(source))) {
       targets.push({ path: source, filename: source.split('/').filter(Boolean).pop() ?? 'download', source });
@@ -128,17 +121,15 @@ async function surfaceDownload_run(
     }
 
     if (surface.capabilities.localFilesystem) {
-      const items: FsItem[] = await files_listRecursive(source);
-      for (const item of items) {
-        if (item.type === 'dir') continue;
+      const listed: DeliveryRows = await deliveryRows_list(source);
+      for (const refused of listed.refused) refusedRows.push(chalk.red(`  ${refused.remote}: refused: ${refused.reason}`));
+      for (const row of listed.rows) {
         targets.push({
-          path: item.path,
-          // Keep the tree: a surface with directories reproduces the shape
-          // under the destination rather than flattening it.
-          filename: item.path.startsWith(source)
-            ? item.path.slice(source.length).replace(/^\/+/, '')
-            : (item.path.split('/').filter(Boolean).pop() ?? 'download'),
-          ...(typeof item.size === 'number' ? { size: item.size } : {}),
+          path: row.path,
+          // Keep the tree: a surface with directories reproduces the shape under the destination, by each row's
+          // name inside the folder (the surface places it itself).
+          filename: row.relative,
+          ...(typeof row.size === 'number' ? { size: row.size } : {}),
           source,
         });
       }
@@ -159,10 +150,17 @@ async function surfaceDownload_run(
   }
 
   const delivered: string[] = [];
-  const failed: string[] = [];
+  const failed: string[] = [...refusedRows];
+  // Each name delivered once: a second file to the same name is refused, never written over the first.
+  const named: Set<string> = new Set<string>();
 
   for (const target of targets) {
     const filename: string = target.filename;
+    if (named.has(filename)) {
+      failed.push(chalk.red(`  ${target.path}: refused: another file of this download already goes to ${filename}`));
+      continue;
+    }
+    named.add(filename);
     try {
       const result: FileDeliverResult = await surface.fileDeliver({
         path: target.path,
@@ -171,7 +169,7 @@ async function surfaceDownload_run(
         ...(target.size !== undefined ? { size: target.size } : {}),
         ...(target.source !== undefined ? { source: target.source } : {}),
       });
-      delivered.push(`${chalk.gray(`  ${filename} → ${result.location}`)} ${chalk.gray(`(${bytes_format(result.bytes)})`)}`);
+      delivered.push(`${chalk.gray(`  ${filename} → ${result.location}`)} ${chalk.gray(`(${transferBytes_format(result.bytes)})`)}`);
     } catch (error: unknown) {
       const reason: string = error instanceof Error ? error.message : String(error);
       failed.push(`${chalk.red(`  ${filename}: ${reason}`)}`);
@@ -275,7 +273,7 @@ async function download_run(
     return surfaceDownload_run(surface, sourceArgs, localPathArg);
   }
 
-  const targetLocal: string = path.resolve(localPathArg);
+  const targetLocal: string = localPathArg;
   commandCancellation_enable();
   const signal: AbortSignal | undefined = commandCancellation_signalGet();
 
@@ -295,11 +293,11 @@ async function download_run(
     let summary: DownloadSummary;
     if (!sourceWasExpanded && sourceArgs.length === 1) {
       const targetRemote: string = await source_resolve(sourceArgs[0]);
-      summary = await chefs_download_cmd(targetRemote, targetLocal, progress);
+      summary = await download_one(targetRemote, targetLocal, progress);
     } else {
       // Several sources, typed or expanded, go together into one directory.
       const sources: string[] = await Promise.all(sourceArgs.map(source_resolve));
-      summary = await chefs_downloadMany_cmd(sources, targetLocal, progress);
+      summary = await download_many(sources, targetLocal, progress);
     }
 
     let rendered: string = '\n';
@@ -308,7 +306,7 @@ async function download_run(
     } else {
       rendered += `${chalk.yellow(`⚠ Downloaded ${summary.transferredCount} file(s), ${summary.failedCount} failed`)}\n`;
     }
-    rendered += `${chalk.gray(`  Total: ${bytes_format(summary.transferSize)} in ${summary.duration.toFixed(1)}s (${bytes_format(summary.speed)}/s)`)}\n`;
+    rendered += `${chalk.gray(`  Total: ${transferBytes_format(summary.transferSize)} in ${summary.duration.toFixed(1)}s (${transferBytes_format(summary.speed)}/s)`)}\n`;
     rendered += transferLeftovers_render(summary.failedPaths, summary.cancelledCount, 'downloaded');
     if (summary.failedCount > 0 || summary.cancelledCount > 0) {
       exitCode_set(1);

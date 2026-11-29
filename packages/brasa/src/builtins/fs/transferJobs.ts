@@ -107,3 +107,22 @@ export function transferLeftovers_render(failedPaths: readonly string[], cancell
   if (cancelledCount > 0) rendered += `${chalk.yellow(`  cancelled: ${cancelledCount} file(s) not ${verb}`)}\n`;
   return rendered;
 }
+
+/**
+ * Bytes as a transfer's summary shows them: the nearest unit, up to two decimals, trailing zeros dropped.
+ *
+ * @param bytes - The bytes.
+ * @returns The bytes, shown.
+ *
+ * @example
+ * ```ts
+ * transferBytes_format(1536); // '1.5 KB'
+ * ```
+ */
+export function transferBytes_format(bytes: number): string {
+  if (bytes === 0) return '0 B';
+  const k: number = 1024;
+  const sizes: string[] = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const at: number = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${String(parseFloat((bytes / Math.pow(k, at)).toFixed(2)))} ${sizes[at] ?? 'B'}`;
+}

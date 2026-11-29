@@ -158,6 +158,9 @@ jobs:
       - run: npm run lint:chili
       # An engine source that reaches its host (fs, child_process) is listed with its reason, and the gate calls are pinned.
       - run: npm run lint:hostgate
+      # Every host write is a reviewed call site; a download's bytes only through fond's placed writer.
+      - run: npm run lint:host-writes
+      - run: npm run test:host-writes
       # Every published package's main, types, bin and exports lead to files it would publish (run after the build).
       - run: npm run lint:pack
       - run: npm run lint:changesets

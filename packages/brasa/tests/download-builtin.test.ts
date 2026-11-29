@@ -19,17 +19,12 @@ const mockStorePath = jest.fn(async (input: string): Promise<string> => {
   return link === undefined ? at : `${OUTPUTS[link]}${at.slice(link.length)}`;
 });
 
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/download.js', () => ({
-  files_downloadWithProgress: mockDownloadOne,
-  files_downloadManyWithProgress: mockDownloadMany,
-  bytes_format: (bytes: number): string => `${bytes} B`,
-}));
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ storePath_resolve: mockStorePath }));
 jest.unstable_mockModule('../src/lib/parser.js', () => ({ shellArguments_pathnameExpanded: (): boolean => false }));
 jest.unstable_mockModule('../src/core/surface.js', () => ({ surface_get: () => ({ capabilities: { engineFilesystem: true, localFilesystem: true, fileDelivery: false } }) }));
 jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_get: () => ({ status_write: jest.fn(), err_write: jest.fn(), progress_write: jest.fn() }) }));
 jest.unstable_mockModule('../src/core/question.js', () => ({ repl_confirm: async (): Promise<boolean> => true }));
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: async (): Promise<boolean> => false, files_listRecursive: async () => [] }));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: async (): Promise<boolean> => false, download_one: mockDownloadOne, download_many: mockDownloadMany, deliveryRows_list: async () => ({ rows: [], refused: [] }) }));
 jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({ directory_archive: async () => null }));
 cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),

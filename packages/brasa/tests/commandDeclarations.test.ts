@@ -26,10 +26,6 @@ jest.unstable_mockModule('../src/lib/wildcard.js', () => ({ shellWords_expand: m
 const mockCfsComplete = jest.fn(async (partial: string): Promise<string[]> =>
   ['/home/mise-e2e/feeds/', '/home/mise-e2e/uploads/', '/home/mise-e2e/notes.txt'].filter((path: string) => path.startsWith(partial)));
 jest.unstable_mockModule('../src/lib/completer/cfsPaths.js', () => ({ cfsPaths_complete: mockCfsComplete }));
-// chili's transfer module does not load under jest's ESM loader; download's handler is not run here.
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/download.js', () => ({
-  files_downloadWithProgress: jest.fn(), files_downloadManyWithProgress: jest.fn(), bytes_format: (bytes: number): string => `${bytes} B`,
-}));
 
 const { command_declare, declaration_isParsed } = await import('../src/core/commandDeclaration.js');
 const { commandLine_parse, declaredCommand_run } = await import('../src/core/commandParse.js');

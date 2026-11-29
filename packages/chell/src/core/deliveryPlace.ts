@@ -23,7 +23,7 @@
 import { existsSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
-import { wireName_place, type HostPlace } from '@fnndsc/brasa';
+import { operatorFile_place, operatorFolder_place, placed_child, type PlacedPath, type Placing } from '@fnndsc/fond';
 import type { FileDeliverRequest } from '@fnndsc/menu';
 
 /**
@@ -35,8 +35,10 @@ import type { FileDeliverRequest } from '@fnndsc/menu';
  * ```
  */
 export interface PlacedDelivery extends FileDeliverRequest {
-  /** The absolute path reserved for the file. */
+  /** The absolute path reserved for the file, as shown. */
   place?: string;
+  /** Its place, as fond made it: what the writer is given. */
+  placed?: PlacedPath;
 }
 
 /**
@@ -71,7 +73,7 @@ export function deliveryPlace_resolve(destination: string | undefined, filename:
  *
  * @example
  * ```ts
- * const placed: DeliveryPlacement = { place: '/home/me/out/a.txt', folder: '/home/me/out' };
+ * const placement: DeliveryPlacement = deliveryPlacement_resolve('./out', 'a.txt');
  * ```
  */
 export interface DeliveryPlacement {
@@ -79,6 +81,8 @@ export interface DeliveryPlacement {
   place: string;
   /** The folder the file's name was placed inside, or null when the destination named the file itself. */
   folder: string | null;
+  /** The place, as fond made it. */
+  placed: PlacedPath;
 }
 
 /**
@@ -98,10 +102,24 @@ export interface DeliveryPlacement {
 export function deliveryPlacement_resolve(destination: string | undefined, filename: string): DeliveryPlacement {
   const given: boolean = destination !== undefined && destination.length > 0;
   const resolved: string = given ? path.resolve(destination as string) : process.cwd();
+  // The destination is the operator's (or what they authorized): a folder it names is the root the delivered name
+  // is placed under; anything else is the file itself, its folder (made when missing) the root.
   if (given && !(existsSync(resolved) && statSync(resolved).isDirectory())) {
-    return { place: resolved, folder: null };
+    return { place: resolved, folder: null, placed: placing_take(operatorFile_place(resolved)) };
   }
-  const placed: HostPlace = wireName_place(resolved, filename);
-  if (!placed.ok) throw new Error(`refused: the name ${placed.reason}; nothing was written`);
-  return { place: placed.place, folder: resolved };
+  const folder: PlacedPath = placing_take(operatorFolder_place(resolved, false));
+  const placed: PlacedPath = placing_take(placed_child(folder, filename));
+  return { place: placed.place, folder: resolved, placed };
+}
+
+/**
+ * The token of a placing, or its refusal thrown.
+ *
+ * @param placing - The placing.
+ * @returns The token.
+ * @throws {Error} With the refusal.
+ */
+function placing_take(placing: Placing): PlacedPath {
+  if (!placing.ok) throw new Error(placing.reason.startsWith('refused') ? `${placing.reason}; nothing was written` : `refused: the name ${placing.reason}; nothing was written`);
+  return placing.placed;
 }

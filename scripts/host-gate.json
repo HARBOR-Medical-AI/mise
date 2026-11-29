@@ -80,14 +80,14 @@
       "fs": "OWN-STATE: HTTP static server of the daemon's own web bundle: request path is resolved and held inside webRoot (startsWith(root+sep) guard, NUL check) and the webRoot probes read the bundle's package.json/build.json; no session line.",
       "loader": "OWN-STATE: createRequire resolves a fixed package's package.json (the ARGUS bundle's) to find its built web root."
     },
+    "packages/calypso/src/daemon/terminals.ts": {
+      "loader": "OWN-STATE: a dynamic import of the fixed name 'node-pty' (held in a constant so a missing optional build fails softly), never a session word."
+    },
     "packages/calypso/src/daemon/token.ts": {
       "fs": "OWN-STATE: Writes the attach token (mode 0600) to a path the daemon launcher names (discovery file); exported but no session verb calls it."
     },
     "packages/chili/src/commands/fs/create.ts": {
       "fs": "GATED: --from-file reads a host path only under `inode <path> file create --from-file`, refused by chiliHostWord_refusal via hostDisk_refusal('inode file create --from-file')."
-    },
-    "packages/chili/src/commands/fs/download.ts": {
-      "fs": "GATED: Writes the host disk only from brasa `download` after capabilities.engineFilesystem check (brasa builtins/fs/download.ts:259; a non-engine-disk surface takes surfaceDownload_run which does no chili fs) or chili `path download`, which CHILI_HOST_WORDS marks touches:'always'."
     },
     "packages/chili/src/commands/fs/touch.ts": {
       "fs": "OWN-STATE: files_touch reads a host file only for withContentsFromFile, which no caller passes (chefs touch takes only a path; brasa passes withContents); a caller that starts passing it is a new reach, reviewed as one."
@@ -112,6 +112,9 @@
       "fs": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only.",
       "child_process": "GATED: execFile('npx', ['mmdc',...]) and open(file) run only for `path scan --mermaid/--save`, refused by CHILI_HOST_WORDS."
     },
+    "packages/chili/src/run.ts": {
+      "loader": "OWN-STATE: createRequire loads chili's own ../package.json for its version."
+    },
     "packages/cumin/src/cache/listCheckpoint.ts": {
       "fs": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
     },
@@ -129,6 +132,10 @@
     },
     "packages/fond/src/hostPlace.ts": {
       "fs": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
+    },
+    "packages/fond/src/placedPath.ts": {
+      "fs": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery).",
+      "child_process": "OWN-STATE: on macOS only, /bin/ls -lde <folder> (argument array, no shell) to read whether a destination folder holds an inheritable ACL allow entry before a file is written there."
     },
     "packages/salsa/src/pipelines/packages.ts": {
       "fs": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
@@ -204,12 +211,6 @@
     "packages/stratus/src/vm/state.ts": {
       "child_process": "GATED: ssh-keygen on the VM's own store key path; key_ensure is reached from job runs (vm/build.ts:145, vm/remote.ts:163, behind runner.ts:314) and `vm shell`, which requires capabilities.shellCommands (commands/vm.ts:1068).",
       "fs": "OWN-STATE: VM key files under the stratus VM store folder (VM_NAME validated)."
-    },
-    "packages/chili/src/run.ts": {
-      "loader": "OWN-STATE: createRequire loads chili's own ../package.json for its version."
-    },
-    "packages/calypso/src/daemon/terminals.ts": {
-      "loader": "OWN-STATE: a dynamic import of the fixed name 'node-pty' (held in a constant so a missing optional build fails softly), never a session word."
     }
   },
   "pins": [

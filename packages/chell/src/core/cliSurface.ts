@@ -15,16 +15,15 @@
  */
 import * as readline from 'readline';
 import chalk from 'chalk';
-import { Writable } from 'stream';
+import { Readable, Writable } from 'stream';
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
 import { readFileSync } from 'fs';
-import * as fs from 'fs/promises';
 import { ReadStream } from 'node:tty';
-import * as path from 'path';
 import type { Surface, SurfaceCapabilities, PromptRequest, LocalEditRequest, LocalEditResult } from '@fnndsc/brasa';
 import { segment_pipeThrough, file_read, privateTemp_write, suffix_safe, type PrivateTemp } from '@fnndsc/brasa';
+import { placedFile_write, placedFolder_make, placed_parent, type PlacedPath } from '@fnndsc/fond';
 import { promptKind_derive, type FileDeliverRequest, type FileDeliverResult, type PromptKind } from '@fnndsc/menu';
-import { deliveryPlace_resolve, type PlacedDelivery } from './deliveryPlace.js';
+import { deliveryPlacement_resolve, type PlacedDelivery } from './deliveryPlace.js';
 import { interrupt_pending, question_openSet, terminalState_mark, typeahead_clear, typeahead_take } from './lineDiscipline.js';
 
 /**
@@ -682,12 +681,14 @@ async function fileDeliver_run(
   request: FileDeliverRequest,
   bytes_fetch: BytesFetch,
 ): Promise<FileDeliverResult> {
-  // The place a remote engine reserved for this file is the one written; otherwise resolved here, the same way.
-  const target: string = (request as PlacedDelivery).place ?? deliveryPlace_resolve(request.destination, request.filename);
+  // The place a remote engine's desk reserved (and approved) for this file is the one written; otherwise placed
+  // here, the same way. Written only by fond's owner-only writer.
+  const placed: PlacedPath = (request as PlacedDelivery).placed ?? deliveryPlacement_resolve(request.destination, request.filename).placed;
   const bytes: Buffer = await bytes_fetch(request.path);
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.writeFile(target, bytes);
-  return { location: target, bytes: bytes.length };
+  const folder: PlacedPath | null = placed_parent(placed);
+  if (folder !== null) placedFolder_make(folder);
+  const written: number = await placedFile_write(placed, Readable.from([bytes]), { mode: 0o600 });
+  return { location: placed.place, bytes: written };
 }
 
 /**
