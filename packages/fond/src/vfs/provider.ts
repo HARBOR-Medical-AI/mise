@@ -62,6 +62,80 @@ export interface CpOptions {
   recursive?: boolean;
 }
 
+/**
+ * What holds a path, as the mount that owns it proved it: one holder, of a
+ * kind (`dir`, `file`, `link`, or a kind the mount lists); more than one,
+ * which no destructive act may choose between; or nothing, proved.
+ *
+ * @example
+ * ```ts
+ * const proof: HolderProof = { kind: 'held', holder: 'dir' };
+ * ```
+ */
+export type HolderProof = HolderHeld | HolderAmbiguous | HolderAbsent;
+
+/**
+ * One thing holds the path.
+ *
+ * @example
+ * ```ts
+ * const held: HolderHeld = { kind: 'held', holder: 'file' };
+ * ```
+ */
+export interface HolderHeld {
+  /** The proof's kind. */
+  readonly kind: 'held';
+  /** What holds it: `dir`, `file`, `link`, or a kind the mount lists. */
+  readonly holder: string;
+}
+
+/**
+ * Distinct things hold the path (a folder and a file, or two of one kind).
+ *
+ * @example
+ * ```ts
+ * const twins: HolderAmbiguous = { kind: 'ambiguous', holders: ['dir', 'file'] };
+ * ```
+ */
+export interface HolderAmbiguous {
+  /** The proof's kind. */
+  readonly kind: 'ambiguous';
+  /** Their kinds. */
+  readonly holders: readonly string[];
+}
+
+/**
+ * Nothing holds the path, and the look that says so was whole.
+ *
+ * @example
+ * ```ts
+ * const free: HolderAbsent = { kind: 'absent' };
+ * ```
+ */
+export interface HolderAbsent {
+  /** The proof's kind. */
+  readonly kind: 'absent';
+}
+
+/**
+ * How a rename names what it moves.
+ *
+ * @example
+ * ```ts
+ * const naming: RenameOptions = { mvNaming: true, intoFolder: false };
+ * ```
+ */
+export interface RenameOptions {
+  /**
+   * `mv`'s naming: into a destination that holds a folder the entry keeps
+   * its own name. Absent, the destination is the entry's new path, as
+   * rename(2) takes it.
+   */
+  readonly mvNaming?: boolean;
+  /** The destination was written with a trailing slash: a folder the entry goes into, keeping its name. */
+  readonly intoFolder?: boolean;
+}
+
 /** One entry of a subtree a mount answers whole, from what it already holds. */
 export interface VFSSubtreeEntry {
   /** The entry's path below the subtree's root (`feed_5/pl-x_10/status`). */
@@ -108,6 +182,18 @@ export interface VFSProvider {
    * @returns True only when the path is proved absent.
    */
   absence_prove?(path: string): Promise<boolean>;
+
+  /**
+   * Proves what holds a path this mount owns: one holder and its kind,
+   * several, or nothing. A look that could not be made whole is a failure
+   * (`EIO`), and so is a file met where a folder is needed on the way
+   * (`ENOTDIR`); neither is an absence. A mount that does not offer it is
+   * asked its own verbs directly.
+   *
+   * @param path - A path at or under this mount's prefix.
+   * @returns The proof, or why none could be made.
+   */
+  holder_prove?(path: string): Promise<VfsOutcome<HolderProof>>;
 
   /**
    * Lists the contents of a directory matching this provider.
@@ -188,10 +274,12 @@ export interface VFSProvider {
    * Renames an entry within this mount (`mv`).
    *
    * @param src - The absolute path now.
-   * @param dest - The absolute path it takes.
+   * @param dest - The absolute path it takes, or, with `mvNaming`, the
+   *   folder it goes into when that path holds one.
+   * @param options - How the entry is named ({@link RenameOptions}).
    * @returns Done, or why not (`ENOENT`, `EEXIST` where the mount cannot replace, ...).
    */
-  rename?(src: string, dest: string): Promise<VfsOutcome>;
+  rename?(src: string, dest: string, options?: RenameOptions): Promise<VfsOutcome>;
 
   /**
    * Removes a file or a link (`rm`); a folder is refused with `EISDIR`.

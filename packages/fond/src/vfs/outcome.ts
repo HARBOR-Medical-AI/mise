@@ -23,6 +23,8 @@ export type VfsErrno =
   | 'EXDEV'       // a move from one mount to another
   | 'EACCES'      // not allowed to this user
   | 'EPERM'       // not allowed to anyone, by what the item is
+  | 'EINVAL'      // an operation that makes no sense on these operands (a folder moved into itself)
+  | 'EINPROGRESS' // the store accepted the request and has not been seen to finish it
   | 'EIO';        // the store failed
 
 /** An operation's answer: its value, or why it failed and, perhaps, the mount's own reason. */
@@ -51,6 +53,40 @@ export function vfs_fail<T = never>(errno: VfsErrno, reason?: string): VfsOutcom
   return reason === undefined ? { ok: false, errno } : { ok: false, errno, reason };
 }
 
+/**
+ * An operation the store accepted and was not seen to finish: a removal CUBE
+ * queued, whose thing still answered (or no answer came) by the deadline.
+ * It is a failure to every caller that counts what was done, since it was
+ * not seen done, and it is not "nothing happened" either: what a cache holds
+ * of the place is stale all the same.
+ *
+ * @param reason - What was accepted, and what was not seen.
+ * @returns The outcome, errno `EINPROGRESS`.
+ *
+ * @example
+ * ```ts
+ * return vfs_unconfirmed('CUBE accepted the removal of /home/ada/x and did not confirm it within 15s');
+ * ```
+ */
+export function vfs_unconfirmed<T = never>(reason: string): VfsOutcome<T> {
+  return vfs_fail('EINPROGRESS', reason);
+}
+
+/**
+ * Whether an outcome is an accepted operation not seen to finish ({@link vfs_unconfirmed}).
+ *
+ * @param outcome - The outcome.
+ * @returns True for `EINPROGRESS`.
+ *
+ * @example
+ * ```ts
+ * if (vfsOutcome_isUnconfirmed(removed)) listings_forget(target);
+ * ```
+ */
+export function vfsOutcome_isUnconfirmed<T>(outcome: VfsOutcome<T>): boolean {
+  return !outcome.ok && outcome.errno === 'EINPROGRESS';
+}
+
 /** The operations whose refusals are worded here. */
 export type VfsOperation = 'read' | 'readBinary' | 'write' | 'mkdir' | 'rmdir' | 'rename' | 'rm' | 'cp';
 
@@ -65,6 +101,8 @@ const ERRNO_WORDS: Readonly<Record<VfsErrno, string>> = {
   EXDEV: 'Invalid cross-device link',
   EACCES: 'Permission denied',
   EPERM: 'Operation not permitted',
+  EINVAL: 'Invalid argument',
+  EINPROGRESS: 'Operation now in progress',
   EIO: 'Input/output error',
 };
 

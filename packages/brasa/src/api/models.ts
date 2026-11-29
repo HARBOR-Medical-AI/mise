@@ -25,12 +25,11 @@ import type { MvModelData } from '../builtins/fs/mv.js';
 
 /**
  * The payload the `fs.cwd` kind carries.
- *
- * @property path - The current working directory.
- * @property shown - The display form (titles substituted), when produced.
  */
 export interface CwdModel {
+  /** The current working directory. */
   path: string;
+  /** The display form (titles substituted), when produced. */
   shown?: string;
 }
 

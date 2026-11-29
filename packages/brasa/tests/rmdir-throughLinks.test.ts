@@ -43,8 +43,11 @@ describe('rmdir through a link', () => {
   it.each([[VIA_PROC], [VIA_FEED]])('asks of the link itself, never of the folder it points at (%s)', async (via: string) => {
     const envelope = await builtin_rmdir([via]);
     expect(envelope.status).toBe('error');
-    expect(store.calls).toContain(`rmdir ${VIA_FEED}`);
+    // The link is proved a link, not a folder: refused before the store is asked to remove anything.
+    expect(envelope.renderedErr).toContain(`rmdir: failed to remove '${via}': Not a directory`);
     expect(store.calls).not.toContain(`rmdir ${LINKED}`);
+    expect(store.calls).not.toContain(`rmdir ${VIA_FEED}`);
     expect(store.entries.has(LINKED)).toBe(true);
+    expect(store.entries.get(VIA_FEED)?.type).toBe('link');
   });
 });

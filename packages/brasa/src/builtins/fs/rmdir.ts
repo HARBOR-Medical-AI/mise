@@ -27,15 +27,18 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import path from 'path';
-import { path_resolve, storePath_resolve } from '../utils.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { vfsRefusal_text, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
+
+import { vfs_fail, vfsOutcome_isUnconfirmed, vfsRefusal_text, type HolderProof, type VFSDispatcher, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { exitCode_set } from '../../core/handlerRun.js';
+import chalk from 'chalk';
+
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
+import { exitCode_set } from '../../core/handlerRun.js';
+import { path_resolve, storePath_resolve } from '../utils.js';
+import { holderKind_isFolder, holders_say } from './entries.js';
 
 /** Outcome of one rmdir target, for the envelope model. */
 export interface RmdirOutcome {
@@ -55,6 +58,8 @@ export interface RmdirOutcome {
 function rmdirRefusal_text(refused: { errno: VfsErrno; reason?: string }, pathArg: string): string {
   if (refused.reason === undefined) return vfsRefusal_text('rmdir', refused, pathArg);
   if (refused.reason.startsWith('rmdir:')) return refused.reason;
+  // An accepted removal not seen done says so whole: its words name the folder already.
+  if (refused.errno === 'EINPROGRESS') return `rmdir: failed to remove '${pathArg}': ${refused.reason}`;
   // A projection names the folder first (`urgent: Directory not empty`); rmdir has named it already.
   return `rmdir: failed to remove '${pathArg}': ${refused.reason.replace(/^[^:]*: /, '')}`;
 }
@@ -112,6 +117,26 @@ function parentListings_forget(shown: string, target: string): void {
 }
 
 /**
+ * Removes one empty folder. A mount with its own verbs and no proof of what
+ * holds a path (a tag) removes or refuses for itself; elsewhere the owning
+ * mount's proof decides first: nothing there, more than one holder, or not
+ * a folder is refused before the mount is asked.
+ *
+ * @param dispatcher - The session's filesystem.
+ * @param target - The folder's entry in the store.
+ * @returns Done, or why not.
+ */
+async function folder_remove(dispatcher: VFSDispatcher, target: string): Promise<VfsOutcome> {
+  if (!dispatcher.holderProof_offered(target)) return dispatcher.rmdir(target);
+  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target);
+  if (!proof.ok) return proof;
+  if (proof.value.kind === 'absent') return vfs_fail('ENOENT');
+  if (proof.value.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_say(proof.value.holders)} share ${target}, and neither is removed`);
+  if (!holderKind_isFolder(proof.value.holder)) return vfs_fail('ENOTDIR');
+  return dispatcher.rmdir(target);
+}
+
+/**
  * Removes empty folders: the typed core behind the declaration.
  *
  * @param paths - The folders, as typed.
@@ -131,10 +156,11 @@ export async function rmdir_run(paths: readonly string[]): Promise<CommandEnvelo
     const target: string = await storePath_resolve(pathArg, { entry: true });
     // Every mount says why it will not: a folder that is not there, that
     // holds something, or a tag a feed still wears.
-    const removed: VfsOutcome = await vfsDispatcher_get().rmdir(target);
+    const removed: VfsOutcome = await folder_remove(vfsDispatcher_get(), target);
     const refusal: string | null = removed.ok ? null : rmdirRefusal_text(removed, pathArg);
     if (refusal !== null) renderedErr += `${chalk.red(refusal)}\n`;
-    else parentListings_forget(shown, target);
+    // Accepted and not seen done is not removed, and the parent's listing is stale all the same.
+    if (removed.ok || vfsOutcome_isUnconfirmed(removed)) parentListings_forget(shown, target);
     outcomes.push({ path: shown, removed: refusal === null });
   }
   const model: { kind: string; data: RmdirOutcome[] } = { kind: 'fs.rmdir', data: outcomes };

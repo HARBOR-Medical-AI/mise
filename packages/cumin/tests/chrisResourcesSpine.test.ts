@@ -223,6 +223,57 @@ describe('resources_getWhole: the whole collection, or an error', () => {
     resource.binding_applyGet({}, jest.fn(async () => { throw new Error('500 Internal Server Error'); }) as never);
     await expect(resource.resources_getWhole()).rejects.toThrow('500 Internal Server Error');
   });
+
+  it('calls a walk short when the server counts more rows than it sent: total 1, no rows, no next link', async () => {
+    const resource: ChRISResource = new ChRISResource();
+    resource.resourceName = 'Dirs';
+    resource.binding_applyGet({}, jest.fn(async () => listResource_make([], 'resources', false, 1)) as never);
+    const whole: FilteredResourceData = await resource.resources_getWhole();
+    expect(whole.tableData).toEqual([]);
+    expect(whole.incomplete).toEqual({ gathered: 0, reason: 'Dirs: the server counts 1 and sent 0' });
+  });
+
+  it('weighs the largest count any page reported against every row received', async () => {
+    const fetch = jest.fn(async (params: { offset?: number }) =>
+      (params.offset ?? 0) === 0
+        ? listResource_make(rows_make(2), 'resources', true, 5)
+        : listResource_make(rows_make(1, 2), 'resources', false, 3),
+    );
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    const whole: FilteredResourceData = await resource.resources_getWhole();
+    expect(whole.tableData).toHaveLength(3);
+    expect(whole.incomplete?.gathered).toBe(3);
+  });
+
+  it('is whole when the count matches what was sent', async () => {
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, jest.fn(async () => listResource_make(rows_make(3), 'resources', false, 3)) as never);
+    expect((await resource.resources_getWhole()).incomplete).toBeUndefined();
+  });
+
+  it('never takes a page with no count (-1) for the end: the next link still leads the walk', async () => {
+    const fetch = jest.fn(async (params: { offset?: number }) =>
+      (params.offset ?? 0) === 0
+        ? listResource_make(rows_make(2), 'resources', true, -1)
+        : listResource_make(rows_make(1, 2), 'resources', false, -1),
+    );
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    const whole: FilteredResourceData = await resource.resources_getWhole();
+    expect(whole.tableData.map((row: Record<string, unknown>) => row.id)).toEqual([1, 2, 3]);
+    expect(whole.incomplete).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps each row\'s own address when asked, and only then', async () => {
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, jest.fn(async () => listResource_make(rows_make(2), 'links')) as never);
+    const kept: FilteredResourceData = await resource.resources_getWhole(undefined, { hrefs: true });
+    expect(kept.tableData.map((row: Record<string, unknown>) => row.href)).toEqual(['https://cube/api/v1/links/1/', 'https://cube/api/v1/links/2/']);
+    const plain: FilteredResourceData = await resource.resources_getWhole();
+    expect(plain.tableData[0]).not.toHaveProperty('href');
+  });
 });
 
 describe('resources_getAll', () => {

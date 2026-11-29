@@ -124,7 +124,7 @@ describe('fs structured progress producers', () => {
     await fs.promises.writeFile(path.join(localDir, 'a.dcm'), 'a');
     await fs.promises.writeFile(path.join(localDir, 'series', 'b.dcm'), 'bb');
     const events: UploadProgressEvent[] = [];
-    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holders: [{ kind: 'dir', id: 4 }] } });
+    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holder: { kind: 'dir', id: 4, href: null } } });
 
     const summary = await files_uploadWithProgress(localDir, '/remote', {
       onProgress: event => { events.push(event); },
@@ -142,7 +142,7 @@ describe('fs structured progress producers', () => {
   it('places a file into an existing destination directory without confirmation', async () => {
     const localFile: string = path.join(tmpDir, 'scan.dcm');
     await fs.promises.writeFile(localFile, 'scan');
-    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holders: [{ kind: 'dir', id: 4 }] } });
+    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holder: { kind: 'dir', id: 4, href: null } } });
 
     await files_uploadWithProgress(localFile, '/remote');
 
@@ -157,7 +157,7 @@ describe('fs structured progress producers', () => {
     await fs.promises.writeFile(path.join(localDir, 'scan.dcm'), 'scan');
     const confirm = jest.fn(async (): Promise<void> => undefined);
     const notices: string[] = [];
-    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holders: [{ kind: 'dir', id: 4 }] } });
+    (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'held', holder: { kind: 'dir', id: 4, href: null } } });
 
     await files_uploadWithProgress(localDir, '/remote', {
       confirm,

@@ -22,18 +22,20 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import path from 'path';
-import { path_resolve, storePath_resolve } from '../utils.js';
-import { repl_confirm } from '../../core/question.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import type { ListingCache } from '../../core/backend.js';
-import { pathEntry_find, entry_isFolder, folderTree_remove } from './entries.js';
-import { errno_words, rm_render, vfs_fail, vfs_ok, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
-import { sink_get } from '../../core/sink.js';
+
+import { errno_words, rm_render, vfs_fail, vfs_ok, vfsOutcome_isUnconfirmed, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import type { ListingCache } from '../../core/backend.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
+import { repl_confirm } from '../../core/question.js';
+import { sink_get } from '../../core/sink.js';
+import { path_resolve, storePath_resolve } from '../utils.js';
+import { folderTree_remove, holderKind_isFolder, holders_say } from './entries.js';
 
 /**
  * Prompts the user for confirmation.
@@ -114,19 +116,28 @@ export interface RmOutcome {
   path: string;
   removed: boolean;
   skipped: boolean;
+  /**
+   * The store accepted the removal and was not seen to finish it by the
+   * deadline: not removed, and not kept either (it may yet go). Absent for
+   * every other outcome.
+   */
+  unconfirmed?: true;
 }
 
-/** What one removal did: the kind of thing removed (null when nothing was there), and its outcome. */
+/** What one removal did: the kind of thing removed (null when not known), its outcome, and whether nothing was there. */
 interface EntryRemoval {
   type: 'file' | 'dir' | 'link' | null;
   outcome: VfsOutcome;
+  /** Nothing held the path, proved: under `-f` that is fine, and nothing is said. */
+  absent?: boolean;
 }
 
 /**
- * Removes one path. A projection's path is its mount's to remove or refuse
- * (a tag names its own verbs). Elsewhere what holds the path decides: a file
- * or link is removed, a folder only with `-r` (with all it holds), and
- * nothing there is fine under `-f`.
+ * Removes one path. A mount with its own verbs and no proof of what holds a
+ * path (a tag) removes or refuses for itself. Elsewhere the owning mount's
+ * proof decides (`holder_prove`): a file or link is removed, a folder only
+ * with `-r` (with all it holds), more than one holder is refused, a proof
+ * that failed is an error, and only a proved absence is fine under `-f`.
  *
  * @param dispatcher - The session's filesystem.
  * @param target - The absolute path.
@@ -135,15 +146,18 @@ interface EntryRemoval {
  * @returns What was removed, and the outcome.
  */
 async function entry_remove(dispatcher: VFSDispatcher, target: string, recursive: boolean, force: boolean): Promise<EntryRemoval> {
-  if (dispatcher.path_isVirtual(target)) {
+  if (!dispatcher.holderProof_offered(target)) {
     return { type: null, outcome: recursive ? await dispatcher.rmTree(target) : await dispatcher.rm(target) };
   }
-  const entry: VFSItem | null = await pathEntry_find(dispatcher, target);
-  if (entry === null) return { type: null, outcome: force ? vfs_ok(true) : vfs_fail('ENOENT') };
-  if (entry_isFolder(entry)) {
+  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target);
+  if (!proof.ok) return { type: null, outcome: proof };
+  const held: HolderProof = proof.value;
+  if (held.kind === 'absent') return { type: null, outcome: force ? vfs_ok(true) : vfs_fail('ENOENT'), absent: true };
+  if (held.kind === 'ambiguous') return { type: null, outcome: vfs_fail('EPERM', `${holders_say(held.holders)} share ${target}, and neither is removed`) };
+  if (holderKind_isFolder(held.holder)) {
     return { type: 'dir', outcome: recursive ? await folderTree_remove(dispatcher, target) : vfs_fail('EISDIR') };
   }
-  return { type: entry.type === 'link' ? 'link' : 'file', outcome: await dispatcher.rm(target) };
+  return { type: held.holder === 'link' ? 'link' : 'file', outcome: await dispatcher.rm(target) };
 }
 
 /** What an `rm` line may hold. */
@@ -356,8 +370,11 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
       }
 
       const removed: EntryRemoval = await entry_remove(dispatcher, target, recursive, force);
+      // Accepted and not seen done is not removed (it fails below), and what
+      // is cached of the place is stale all the same.
+      if (vfsOutcome_isUnconfirmed(removed.outcome)) listings_forget(resolution);
 
-      if (removed.outcome.ok && removed.type === null && !dispatcher.path_isVirtual(target)) {
+      if (removed.outcome.ok && removed.absent === true) {
         // `-f` on something not there: nothing removed, nothing to say.
         outcomes.push({ path: pathArg, removed: false, skipped: false });
         continue;
@@ -374,7 +391,7 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
       } else {
         const reason: string = removed.outcome.reason ?? errno_words(removed.outcome.errno);
         err_emit(chalk.red(`rm: cannot remove '${pathArg}': ${reason}`));
-        outcomes.push({ path: pathArg, removed: false, skipped: false });
+        outcomes.push(vfsOutcome_isUnconfirmed(removed.outcome) ? { path: pathArg, removed: false, skipped: false, unconfirmed: true } : { path: pathArg, removed: false, skipped: false });
         failCount++;
       }
     } catch (e: unknown) {

@@ -7,10 +7,19 @@
  * @module
  */
 
+import { HolderClient } from "./holderClient.js";
+import {
+  file_deleteById as fileById_delete,
+  file_locate as fileById_locate,
+  file_moveById as fileById_move,
+  itemStatus_probe,
+  type DeleteAnswer,
+} from "./holderIO.js";
+import { userFilesUrl_build } from "./holderRequest.js";
+import { file_uploadReceipted as fileReceipted_upload, type UploadReceipt } from "./holderUpload.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import {
-  client_authGet,
   client_userFileUpload,
   filebrowserFile_get,
   itemData_get,
@@ -30,26 +39,7 @@ import { Err, Ok, Result } from "../utils/result.js";
 import { STREAM_STALL_MS, stream_watchStalls, upload_watchStalls, type UploadWatch } from "./streamWatch.js";
 import type { Readable } from "node:stream";
 
-/** The status CUBE answers for a resource that is not there. */
-const HTTP_NOT_FOUND: number = 404;
-
-/** The status CUBE answers a request it read and refused for what it carried. */
-const HTTP_BAD_REQUEST: number = 400;
-
-/**
- * What CUBE stored for an upload: which file, and where.
- *
- * @example
- * ```ts
- * const receipt: UploadReceipt = { id: 41, path: '/home/ada/uploads/notes.txt' };
- * ```
- */
-export interface UploadReceipt {
-  /** The id CUBE gave the stored file. */
-  readonly id: number;
-  /** The path it was stored at, with a leading slash; not always the one asked for. */
-  readonly path: string;
-}
+export type { UploadReceipt } from "./holderUpload.js";
 
 /**
  * UserFile data with fname field.
@@ -114,60 +104,6 @@ function httpStatus_extract(error: unknown): number | null {
   };
   const status: unknown = candidate.response?.status ?? candidate.status;
   return typeof status === "number" ? status : null;
-}
-
-/** The older rename field, which a CUBE that wants it names as missing. */
-const LEGACY_RENAME_FIELD: string = 'path';
-
-/**
- * What a CUBE that reads the older field says when a rename did not carry
- * it. CUBE's serializers raise this, under `non_field_errors`, when an
- * update names neither `public` nor the rename field they read: "At least
- * one of the fields 'public' or 'path' must be provided."
- */
-const LEGACY_FIELD_MISSING: RegExp = /At least one of the fields 'public' or 'path' must be provided/;
-
-/**
- * What CUBE's serializers say of a field they require and did not get: the
- * whole message, since CUBE writes path names into its other refusals and
- * a folder may be called `required`.
- */
-const FIELD_REQUIRED: string = 'This field is required.';
-
-/**
- * The messages a refusal's body carries under one key.
- *
- * @param body - The body of a 400.
- * @param key - The key.
- * @returns Its messages as text; none when the key is absent.
- */
-function refusalMessages_read(body: object, key: string): string[] {
-  const said: unknown = (body as Record<string, unknown>)[key];
-  if (said === undefined || said === null) return [];
-  return (Array.isArray(said) ? said : [said]).map((one: unknown): string => String(one));
-}
-
-/**
- * Whether a failed rename was refused because CUBE does not read the field
- * it was spelt with.
- *
- * Only then is the other spelling worth a request: CUBE read this one and
- * did nothing with it. Two answers are that evidence and nothing else is:
- * CUBE's own sentence that neither `public` nor `path` was provided, or
- * the field `path` reported as required. A 400 about the value of either
- * field (a name that is not valid, a destination that is held) is CUBE
- * knowing the field and refusing the move; it would refuse it again.
- *
- * @param error - The thrown value.
- * @returns True for an HTTP 400 that says the older field was not sent.
- */
-function fieldRefusal_detect(error: unknown): boolean {
-  if (httpStatus_extract(error) !== HTTP_BAD_REQUEST) return false;
-  const body: unknown = (error as { response?: { data?: unknown } }).response?.data;
-  if (typeof body === 'string') return LEGACY_FIELD_MISSING.test(body);
-  if (body === null || typeof body !== 'object') return false;
-  if (refusalMessages_read(body, 'non_field_errors').some((said: string): boolean => LEGACY_FIELD_MISSING.test(said))) return true;
-  return refusalMessages_read(body, LEGACY_RENAME_FIELD).some((said: string): boolean => said.trim() === FIELD_REQUIRED);
 }
 
 /** What a lookup of a file's resource found: the resource, or none and what CUBE refused it with. */
@@ -304,24 +240,15 @@ export class ChrisIO {
    * Asks CUBE directly what it answers for a file id, as the same user the
    * lookup was made as: with that lookup's own client's address and token,
    * never the connection's current ones (which are another user's inside a
-   * `sudo`, and after someone else has connected).
+   * `sudo`, and after someone else has connected), at CUBE's own address
+   * for the file, following no redirect.
    *
    * @param client - The client the lookup was made with.
    * @param fileId - The file the lookup could not resolve.
    * @returns The HTTP status, or null when it could not be asked.
    */
   private async fileStatus_probe(client: Client, fileId: number): Promise<number | null> {
-    try {
-      const url: string = client.url;
-      const token: string = client_authGet(client).token;
-      if (!url || !token) return null;
-      const response: Response = await fetch(`${url.replace(/\/$/, "")}/userfiles/${fileId}/`, {
-        headers: { Authorization: `Token ${token}` },
-      });
-      return response.status;
-    } catch {
-      return null;
-    }
+    return itemStatus_probe(client, "file", fileId);
   }
 
   /**
@@ -507,7 +434,7 @@ export class ChrisIO {
       watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
       let uploaded: Record<string, unknown>;
       try {
-        uploaded = await client_userFileUpload(client, fullPath, watch.file, abandon.signal);
+        uploaded = await client_userFileUpload(client, { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal });
       } finally {
         watch.stop();
       }
@@ -574,28 +501,7 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<UploadReceipt>();
     }
-    const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
-    const fullPath: string = normalizedUploadDir.endsWith('/') ? normalizedUploadDir + filename : `${normalizedUploadDir}/${filename}`;
-    const watch: UploadWatch = upload_watchStalls(fileBlob, filename, STREAM_STALL_MS);
-    const abandon: AbortController = new AbortController();
-    watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
-    let uploaded: Record<string, unknown>;
-    try {
-      uploaded = await client_userFileUpload(client, fullPath, watch.file, abandon.signal);
-    } catch (error: unknown) {
-      const errorMsg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Failed to upload file ${filename} to ${uploadDir}: ${errorMsg}`);
-      return Err<UploadReceipt>();
-    } finally {
-      watch.stop();
-    }
-    const id: unknown = uploaded.id;
-    const fname: unknown = uploaded.fname;
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || typeof fname !== 'string' || fname === '') {
-      errorStack.stack_push("error", `CUBE took ${filename} and did not say which file it made of it`);
-      return Err<UploadReceipt>();
-    }
-    return Ok({ id, path: fname.startsWith('/') ? fname : `/${fname}` });
+    return fileReceipted_upload(client, fileBlob, uploadDir, filename);
   }
 
   /**
@@ -615,20 +521,7 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<string | null>();
     }
-    let status: number | null = null;
-    try {
-      const userFile: UserFile | null = await client.getUserFile(fileId);
-      const fname: unknown = (userFile as UserFileWithData | null)?.data?.fname;
-      if (typeof fname === 'string' && fname !== '') return Ok(fname.startsWith('/') ? fname : `/${fname}`);
-    } catch (error: unknown) {
-      status = httpStatus_extract(error);
-    }
-    // The client answers a refusal with null as readily as an absence, so
-    // CUBE is asked plainly what it thinks of this id.
-    status ??= await this.fileStatus_probe(client, fileId);
-    if (status === HTTP_NOT_FOUND) return Ok(null);
-    errorStack.stack_push("error", `Could not learn where file ID ${fileId} is${status === null ? '' : ` (HTTP ${status})`}`);
-    return Err<string | null>();
+    return fileById_locate(client, fileId);
   }
 
   /**
@@ -648,19 +541,11 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<boolean>();
     }
-    try {
-      const userFile: UserFile | null = await client.getUserFile(fileId);
-      if (!userFile) {
-        errorStack.stack_push("error", `File not found with ID ${fileId}`);
-        return Err<boolean>();
-      }
-      await resource_invoke(userFile, '_delete');
-      return Ok(true);
-    } catch (error: unknown) {
-      const message: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Failed to delete file ID ${fileId}: ${message}`);
-      return Err<boolean>();
-    }
+    const asked: Result<DeleteAnswer> = await fileById_delete(client, fileId);
+    if (!asked.ok) return Err<boolean>();
+    if (asked.value === "accepted") return Ok(true);
+    errorStack.stack_push("error", `The delete of file ID ${String(fileId)} was asked and CUBE gave no reply: it may or may not be gone`);
+    return Err<boolean>();
   }
 
   /**
@@ -831,16 +716,32 @@ export class ChrisIO {
   }
 
   /**
-   * Moves (renames) a file in ChRIS by updating its path.
+   * The session's client now, bound for acting on what a proof named
+   * ({@link HolderClient}): every act and every question after it goes to
+   * that one client, and the binding says whether it is still the
+   * session's, which a caller asks before it changes anything.
    *
-   * The rename field drifted across CUBE versions: newer servers take
-   * `upload_path`, older ones `path` (chrisapi types neither). The current
-   * name is tried first. The older one is tried only when CUBE answered the
-   * first request and refused it as a field it does not read (HTTP 400
-   * naming the older field as missing, or saying no known field came): a request whose reply was lost may have
-   * moved the file, and one refused for another reason will be refused
-   * again, so a second write then would be a move nobody checked. Such a failure is
-   * answered as Err, and the caller asks where the file is.
+   * @returns The binding, or Err with the reason stacked when no client is connected.
+   *
+   * @example
+   * ```ts
+   * const acts: Result<HolderClient> = await chrisIO.holderClient_bind();
+   * if (acts.ok && await acts.value.current_is()) await acts.value.folder_deleteById(7);
+   * ```
+   */
+  async holderClient_bind(): Promise<Result<HolderClient>> {
+    const client: Client | null = await this.client_get();
+    if (client === null) {
+      errorStack.stack_push("error", "ChRIS client is not initialized");
+      return Err<HolderClient>();
+    }
+    return Ok(new HolderClient(client, async (): Promise<Client | null> => this.client_get()));
+  }
+
+  /**
+   * Moves (renames) a file in ChRIS by updating its path, on the
+   * session's client ({@link fileById_move}: the current rename field
+   * first, the older one only when CUBE says it does not read the first).
    *
    * @param fileId - The file ID.
    * @param destPath - The target path including filename.
@@ -849,6 +750,11 @@ export class ChrisIO {
    *   destination free). False stops the move.
    * @returns Ok(true) when CUBE accepted the move; Err otherwise, which
    *   does not say the file stayed where it was.
+   *
+   * @example
+   * ```ts
+   * const moved: Result<boolean> = await chrisIO.file_moveById(41, '/home/ada/b.txt');
+   * ```
    */
   async file_moveById(fileId: number, destPath: string, recheck?: () => Promise<boolean>): Promise<Result<boolean>> {
     const client: Client | null = await this.client_get();
@@ -856,30 +762,7 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err<boolean>();
     }
-
-    try {
-      const userFile: UserFile | null = await client.getUserFile(fileId);
-      if (!userFile) {
-        errorStack.stack_push("error", `File not found with ID ${fileId}`);
-        return Err<boolean>();
-      }
-      try {
-        await resource_invoke(userFile, 'put', { upload_path: destPath });
-        return Ok(true);
-      } catch (first: unknown) {
-        if (!fieldRefusal_detect(first)) throw first;
-      }
-      if (recheck !== undefined && !await recheck()) {
-        errorStack.stack_push("error", `Did not move file ID ${fileId} to ${destPath}: the place could not be shown free a second time`);
-        return Err<boolean>();
-      }
-      await resource_invoke(userFile, 'put', { path: destPath });
-      return Ok(true);
-    } catch (error: unknown) {
-      const errorMsg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Failed to move file ID ${fileId} to ${destPath}: ${errorMsg}`);
-      return Err<boolean>();
-    }
+    return fileById_move(client, fileId, destPath, recheck);
   }
 
   /**

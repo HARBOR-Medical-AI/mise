@@ -36,6 +36,36 @@ export function entry_isFolder(entry: VFSItem | null): boolean {
 }
 
 /**
+ * Whether a proved holder's kind is a folder: a store's folder or a mount point.
+ *
+ * @param kind - The kind a holder proof named.
+ * @returns True for a folder.
+ *
+ * @example
+ * ```ts
+ * holderKind_isFolder('dir'); // true
+ * ```
+ */
+export function holderKind_isFolder(kind: string): boolean {
+  return kind === 'dir' || kind === 'vfs';
+}
+
+/**
+ * The things more than one of which hold a path, in an operator's words.
+ *
+ * @param kinds - Their kinds, as a holder proof named them.
+ * @returns `a folder and a file`, and the like.
+ *
+ * @example
+ * ```ts
+ * holders_say(['dir', 'file']); // 'a folder and a file'
+ * ```
+ */
+export function holders_say(kinds: readonly string[]): string {
+  return kinds.map((kind: string): string => `a ${kind === 'dir' ? 'folder' : kind}`).join(' and ');
+}
+
+/**
  * Makes a folder and its missing parents (`mkdir -p`): in one step where the
  * mount offers it (CUBE makes parents with the folder), else each missing
  * parent in turn, a parent already there being fine.

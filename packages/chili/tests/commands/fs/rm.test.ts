@@ -1,6 +1,8 @@
 /**
- * @file Tests for the rm command core: type resolution, POSIX -f semantics
- * on missing operands, the recursive guard, and parent-anchored deletion.
+ * @file Tests for the rm command core: it decides nothing itself. salsa's
+ * shared removal (`path_remove`) proves the path and removes its holder;
+ * here each of its answers is shown as rm reports it, with POSIX -f on a
+ * proved absence and "accepted, not confirmed" never counted as removed.
  */
 import { files_rm } from '../../../src/commands/fs/rm';
 import * as salsa from '@fnndsc/salsa';
@@ -11,73 +13,59 @@ jest.mock('../../../src/utils/cli', () => ({
   path_resolveChrisFs: jest.fn(async (p: string) => p),
 }));
 
-const mockListAll: jest.Mock = salsa.files_listAll as unknown as jest.Mock;
-const mockDelete: jest.Mock = salsa.files_delete as unknown as jest.Mock;
-
-/** Makes files_listAll answer dirs/files/links pages from one row set. */
-function listing_set(rows: { dirs?: object[]; files?: object[]; links?: object[] }): void {
-  mockListAll.mockImplementation(async (_opts: unknown, asset: string) => ({
-    tableData: (rows as Record<string, object[] | undefined>)[asset] ?? [],
-  }));
-  // Which kinds hold a path, from the same rows: a folder and a file of one name is the shared path rm refuses.
-  (salsa.pathHolders_find as unknown as jest.Mock).mockImplementation(async (target: string) => {
-    const name: string = target.split('/').pop() ?? '';
-    const held = (list?: object[]): boolean => (list ?? []).some((row: object) => String((row as { fname?: string }).fname ?? '').split('/').pop() === name);
-    const kinds: string[] = [];
-    if (held(rows.dirs)) kinds.push('dir');
-    if (held(rows.files)) kinds.push('file');
-    if (held(rows.links)) kinds.push('link');
-    return { ok: true, value: kinds };
-  });
-}
+const mockRemove: jest.Mock = salsa.path_remove as unknown as jest.Mock;
 
 describe('files_rm', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    listing_set({});
   });
 
-  it('treats a missing operand as an error without force', async () => {
-    const result = await files_rm('/home/alice/absent.txt', {});
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('No such file or directory');
+  it('asks salsa for a file or a link without -r, and for any holder with it', async () => {
+    mockRemove.mockResolvedValue({ kind: 'removed', holder: { kind: 'file', id: 9, href: null } });
+    expect(await files_rm('/home/alice/scratch/hello.txt', {})).toEqual({ success: true, path: '/home/alice/scratch/hello.txt', type: 'file' });
+    expect(mockRemove).toHaveBeenLastCalledWith('/home/alice/scratch/hello.txt', 'entry');
+    mockRemove.mockResolvedValue({ kind: 'removed', holder: { kind: 'dir', id: 7, href: null } });
+    expect(await files_rm('/home/alice/scratch', { recursive: true })).toMatchObject({ success: true, type: 'dir' });
+    expect(mockRemove).toHaveBeenLastCalledWith('/home/alice/scratch', 'any');
   });
 
-  it('treats a missing operand as success with force (POSIX rm -f)', async () => {
-    const result = await files_rm('/home/alice/absent.txt', { force: true });
-    expect(result.success).toBe(true);
-    expect(mockDelete).not.toHaveBeenCalled();
+  it('treats a proved absence as an error without force, and as success with it (POSIX rm -f)', async () => {
+    mockRemove.mockResolvedValue({ kind: 'absent' });
+    const plain = await files_rm('/home/alice/absent.txt', {});
+    expect(plain.success).toBe(false);
+    expect(plain.error).toContain('No such file or directory');
+    expect((await files_rm('/home/alice/absent.txt', { force: true })).success).toBe(true);
   });
 
-  it('refuses a path a folder and a file share, removing neither', async () => {
-    listing_set({ dirs: [{ fname: 'report.csv', id: 7 }], files: [{ fname: 'report.csv', id: 8 }] });
-    const result = await files_rm('/home/alice/report.csv', { recursive: true });
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('a folder and a file share this path');
-    expect(mockDelete).not.toHaveBeenCalled();
+  it('never lets -f silence anything but a proved absence', async () => {
+    mockRemove.mockResolvedValue({ kind: 'refused', errno: 'EIO', holder: null, reason: 'Cannot check /home/alice/x: 503' });
+    expect(await files_rm('/home/alice/x', { force: true })).toEqual({ success: false, path: '/home/alice/x', type: null, error: 'Cannot check /home/alice/x: 503' });
   });
 
-  it('refuses a directory without the recursive flag', async () => {
-    listing_set({ dirs: [{ fname: 'scratch', id: 7 }] });
+  it('refuses a directory without the recursive flag, in rm\'s words', async () => {
+    mockRemove.mockResolvedValue({ kind: 'refused', errno: 'EISDIR', holder: { kind: 'dir', id: 7, href: null } });
     const result = await files_rm('/home/alice/scratch', {});
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('is a directory');
+    expect(result).toMatchObject({ success: false, type: 'dir' });
+    expect(result.error).toContain('is a directory (use -r for recursive delete)');
   });
 
-  it('deletes a file anchored at its parent folder', async () => {
-    listing_set({ files: [{ fname: 'hello.txt', id: 9 }] });
-    mockDelete.mockResolvedValue(true);
-    const result = await files_rm('/home/alice/scratch/hello.txt', {});
-    expect(result.success).toBe(true);
-    // The delete must carry the target's parent, not rely on the ambient cwd.
-    expect(mockDelete).toHaveBeenCalledWith(9, 'files', '/home/alice/scratch');
+  it('passes salsa\'s refusal of a shared path on, and the errno\'s words when it gave none', async () => {
+    mockRemove.mockResolvedValue({ kind: 'refused', errno: 'EPERM', holder: null, reason: 'a folder and a file share /home/alice/report.csv, and removing either would damage the other in CUBE' });
+    expect((await files_rm('/home/alice/report.csv', { recursive: true })).error).toContain('a folder and a file share');
+    mockRemove.mockResolvedValue({ kind: 'refused', errno: 'ENOTDIR', holder: null });
+    expect((await files_rm('/home/alice/a.txt/x', {})).error).toBe("Cannot remove '/home/alice/a.txt/x': Not a directory");
   });
 
-  it('deletes a directory recursively through the dirs asset', async () => {
-    listing_set({ dirs: [{ fname: 'scratch', id: 7 }] });
-    mockDelete.mockResolvedValue(true);
-    const result = await files_rm('/home/alice/scratch', { recursive: true });
-    expect(result.success).toBe(true);
-    expect(mockDelete).toHaveBeenCalledWith(7, 'dirs', '/home/alice');
+  it('reports an accepted removal not seen done as not removed, and says so', async () => {
+    mockRemove.mockResolvedValue({ kind: 'unconfirmed', holder: { kind: 'file', id: 9, href: null }, reason: 'CUBE accepted the removal of /home/alice/a.txt, and it was not seen gone within 15s (it still answers): not counted as removed' });
+    expect(await files_rm('/home/alice/a.txt', {})).toEqual({
+      success: false, path: '/home/alice/a.txt', type: 'file', unconfirmed: true,
+      error: 'CUBE accepted the removal of /home/alice/a.txt, and it was not seen gone within 15s (it still answers): not counted as removed',
+    });
+  });
+
+  it('answers a failure to remove as a result, never a throw', async () => {
+    mockRemove.mockRejectedValue(new Error('network down'));
+    expect(await files_rm('/home/alice/a.txt', {})).toEqual({ success: false, path: '/home/alice/a.txt', type: null, error: 'network down' });
   });
 });
