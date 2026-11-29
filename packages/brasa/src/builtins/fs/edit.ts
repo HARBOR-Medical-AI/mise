@@ -20,8 +20,9 @@
  * await builtin_edit(['~/uploads/config.yaml']);
  * ```
  *
- * Dependencies: chili's read and replace for a store file; salsa's
- * dispatcher for a projected one; the session's surface for the editor.
+ * Dependencies: chili's read and salsa's proved write (`file_write`) for a
+ * store file; salsa's dispatcher for a projected one; the session's surface
+ * for the editor.
  *
  * @module
  */
@@ -33,12 +34,20 @@ import { surface_get, capability_require, CapabilityError, type LocalEditResult 
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { files_cat } from '@fnndsc/chili/commands/fs/cat.js';
-import { file_replaceContent, EditResult } from '@fnndsc/chili/commands/fs/edit.js';
 import { listCache_get } from '@fnndsc/cumin';
 import { path_isEditable, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { errorStack, Result, StackMessage } from '@fnndsc/fond';
+import { file_write } from '@fnndsc/salsa';
 import { exitCode_set } from '../../core/handlerRun.js';
 
+
+/** What a save came to: done, or not, with the reason. */
+interface EditResult {
+  /** True when the path holds the new content. */
+  success: boolean;
+  /** Why the save failed. */
+  error?: string;
+}
 
 /** What `edit` says when the surface opened an editor that stays open. */
 export const EDIT_OPENED_LINE: string = '(opened in the editor)';
@@ -86,7 +95,7 @@ export async function builtin_edit(args: string[]): Promise<CommandEnvelope> {
 
 /**
  * Opens a ChRIS file in the surface's local editor. On save, replaces the
- * original by chili's proved replace (the original is kept until the new
+ * original by salsa's proved write (the original is kept until the new
  * content is at its name). No-ops if content is unchanged.
  *
  * @param named - The file as the operator typed it.
@@ -158,7 +167,7 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   // The copy is kept until the save is confirmed: a rejected save, or one that throws, says where it is.
   let result: EditResult;
   try {
-    result = await file_replaceContent(target, edit.content);
+    result = await content_save(target, edit.content);
   } catch (error: unknown) {
     result = { success: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -169,6 +178,23 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   if (!result.success) return editSave_fail(result.error, tmpPath);
   temp.folder_remove();
   return envelope_ok(`${chalk.green(`Saved: ${named}`)}\n`);
+}
+
+/**
+ * Puts content at a store path by salsa's proved write: created when
+ * nothing holds it, replaced (the original kept until the new content is at
+ * its name) when a file does, and refused otherwise.
+ *
+ * @param target - The store's path.
+ * @param content - The new content.
+ * @returns Success, or failure with the write's own reason.
+ */
+async function content_save(target: string, content: string): Promise<EditResult> {
+  const mark: number = errorStack.checkpoint_mark();
+  if (await file_write(target, new Blob([content]))) return { success: true };
+  const said: string | undefined = errorStack.stack_pop()?.message.replace(/^\[[^\]]*\]\s*\|\s*/, '');
+  errorStack.checkpoint_drain(mark);
+  return { success: false, error: said ?? `Could not write ${target}` };
 }
 
 /**

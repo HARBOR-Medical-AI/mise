@@ -19,6 +19,7 @@ const mockIO = {
   file_moveById: jest.fn(),
   file_locate: jest.fn(),
   holder_isGone: jest.fn(),
+  folder_isEmptyById: jest.fn(),
 };
 const mockBind = jest.fn();
 
@@ -33,7 +34,7 @@ jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: ():
 import Client, { ListResource } from '@fnndsc/chrisapi';
 import { errorStack, ChRISResource, HolderClient, Ok, Err, type Result } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
-import { pathHolders_prove, folderEmptiness_prove, type PathProof } from '../src/files/proof';
+import { pathHolders_prove, type PathProof } from '../src/files/proof';
 import { folderByPath_delete, path_remove } from '../src/files/removal';
 import { files_move, path_move } from '../src/files/move';
 
@@ -138,6 +139,7 @@ beforeEach(() => {
   mockIO.holder_isGone.mockResolvedValue(Ok(true));
   mockIO.folder_moveById.mockResolvedValue(Ok(true));
   mockIO.file_moveById.mockResolvedValue(Ok(true));
+  mockIO.folder_isEmptyById.mockResolvedValue(Ok(true));
 });
 
 describe('a holder on page one of two is acted on by its id or address, never found again', () => {
@@ -146,8 +148,8 @@ describe('a holder on page one of two is acted on by its id or address, never fo
     expect(await pathHolders_prove('/home/ada/d3')).toEqual({ ok: true, value: { kind: 'held', holder: { kind: 'dir', id: 1003, href: href_of('dirs', 1003) } } });
     expect(await provider.rmTree('/home/ada/d3')).toEqual({ ok: true, value: true });
     expect(mockIO.folder_deleteById).toHaveBeenCalledTimes(1);
-    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(1003);
-    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: 1003, href: href_of('dirs', 1003) });
+    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(1003, href_of('dirs', 1003));
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: 1003, href: href_of('dirs', 1003) }, expect.any(AbortSignal));
   });
 
   it('removes a link on the first page by its address', async () => {
@@ -155,7 +157,7 @@ describe('a holder on page one of two is acted on by its id or address, never fo
     cube_serve({ 'links /home/ada': { pages: [links, [{ id: 9, fname: 'home/ada/last.chrislink' }]] } });
     expect(await provider.rm('/home/ada/l4')).toEqual({ ok: true, value: true });
     expect(mockIO.link_deleteById).toHaveBeenCalledWith(504, href_of('links', 504));
-    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'link', id: 504, href: href_of('links', 504) });
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'link', id: 504, href: href_of('links', 504) }, expect.any(AbortSignal));
   });
 });
 
@@ -203,12 +205,10 @@ describe('what cannot be placed fails the whole proof', () => {
     nothingChanged();
   });
 
-  it('a reported total above the rows received: total 1, no rows, no next link, is neither absent nor empty', async () => {
-    cube_serve({ 'files /home/ada': { pages: [[]], total: 1 }, 'files /home/ada/x': { pages: [[]], total: 1 }, 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] } });
+  it('a reported total above the rows received: total 1, no rows, no next link, is not absent', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[]], total: 1 }, 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] } });
     expect((await pathHolders_prove('/home/ada/gone')).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('the files of /home/ada were not all read (files: the server counts 1 and sent 0)');
-    expect((await folderEmptiness_prove('/home/ada/x')).ok).toBe(false);
-    expect(errorStack.stack_pop()?.message).toContain('its files were not all read');
     expect(await provider.rm('/home/ada/gone')).toMatchObject({ ok: false, errno: 'EIO' });
   });
 
@@ -242,7 +242,7 @@ describe('a delete CUBE accepted is done only when what it removed answers gone'
       ok: false, errno: 'EINPROGRESS', reason: 'CUBE accepted the removal of /home/ada/x, and it was not seen gone within 0s (it gave no answer that says): not counted as removed',
     });
     expect(mockIO.folder_deleteById).toHaveBeenCalledTimes(1);
-    expect(mockIO.holder_isGone.mock.calls.length).toBeGreaterThan(1);
+    expect(mockIO.holder_isGone).toHaveBeenCalled();
   });
 
   it('confirms a file by its id, and leaves alone a replacement at the name', async () => {
@@ -251,8 +251,8 @@ describe('a delete CUBE accepted is done only when what it removed answers gone'
     mockIO.holder_isGone.mockResolvedValueOnce(Ok(false)).mockResolvedValueOnce(Ok(true));
     expect(await provider.rm('/home/ada/a.txt')).toEqual({ ok: true, value: true });
     expect(mockIO.file_deleteById).toHaveBeenCalledTimes(1);
-    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31);
-    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'file', id: 31, href: href_of('files', 31) });
+    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31, href_of('files', 31));
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'file', id: 31, href: href_of('files', 31) }, expect.any(AbortSignal));
   });
 
   it('refuses with CUBE\'s words when the delete itself was refused, and asks nothing after', async () => {
@@ -269,12 +269,14 @@ describe('a delete CUBE accepted is done only when what it removed answers gone'
     expect(mockIO.holder_isGone).not.toHaveBeenCalled();
   });
 
-  it('rmdir removes only a folder proved empty, by its id', async () => {
-    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] }, 'files /home/ada/x': { pages: [[{ id: 3, fname: 'home/ada/x/a' }]] } });
-    expect(await provider.rmdir('/home/ada/x')).toEqual({ ok: false, errno: 'ENOTEMPTY' });
+  it('rmdir removes only a folder proved empty, asked of it by its id', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] } });
+    mockIO.folder_isEmptyById.mockResolvedValueOnce(Ok(false));
+    expect(await provider.rmdir('/home/ada/x')).toEqual({ ok: false, errno: 'ENOTEMPTY' });
+    expect(mockIO.folder_isEmptyById).toHaveBeenCalledWith(7);
+    expect(mockIO.folder_deleteById).not.toHaveBeenCalled();
     expect(await provider.rmdir('/home/ada/x')).toEqual({ ok: true, value: true });
-    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(7);
+    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(7, href_of('dirs', 7));
   });
 
   it('refuses the root and a folder rm was not given -r for', async () => {
@@ -290,7 +292,7 @@ describe('folderByPath_delete follows the same rule', () => {
   it('is true once the folder answers gone, and for a folder proved never there', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] } });
     expect(await folderByPath_delete('/home/ada/x')).toBe(true);
-    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(7);
+    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(7, href_of('dirs', 7));
     expect(await folderByPath_delete('/home/ada/gone')).toBe(true);
     expect(mockIO.folder_deleteById).toHaveBeenCalledTimes(1);
   });
@@ -311,13 +313,13 @@ describe('a move acts on the proved holder, named in one place', () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] }, 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/docs' }]] } });
     mockIO.file_locate.mockResolvedValue(Ok('/home/ada/a.txt'));
     expect(await provider.rename('/home/ada/a.txt', '/home/ada/docs', { mvNaming: true })).toEqual({ ok: true, value: true });
-    expect(mockIO.file_moveById).toHaveBeenCalledWith(31, '/home/ada/docs/a.txt', expect.any(Function));
+    expect(mockIO.file_moveById).toHaveBeenCalledWith(31, '/home/ada/docs/a.txt', expect.any(Function), href_of('files', 31));
   });
 
   it('moves a folder by its id, and renames onto a free name as rename(2) does without mv\'s naming', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/docs' }, { id: 8, path: 'home/ada/old' }]] } });
     expect(await provider.rename('/home/ada/old', '/home/ada/new')).toEqual({ ok: true, value: true });
-    expect(mockIO.folder_moveById).toHaveBeenCalledWith(8, '/home/ada/old', '/home/ada/new');
+    expect(mockIO.folder_moveById).toHaveBeenCalledWith(8, '/home/ada/old', '/home/ada/new', href_of('dirs', 8));
     expect(await provider.rename('/home/ada/old', '/home/ada/docs')).toEqual({
       ok: false, errno: 'EEXIST', reason: 'Destination exists: /home/ada/docs — mise cannot overwrite a folder; remove it first',
     });
@@ -360,7 +362,7 @@ describe('a move acts on the proved holder, named in one place', () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] }, 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/docs' }]] } });
     mockIO.file_locate.mockResolvedValue(Ok('/home/ada/a.txt'));
     expect(await files_move('/home/ada/a.txt', '/home/ada/docs/')).toBe(true);
-    expect(mockIO.file_moveById).toHaveBeenCalledWith(31, '/home/ada/docs/a.txt', expect.any(Function));
+    expect(mockIO.file_moveById).toHaveBeenCalledWith(31, '/home/ada/docs/a.txt', expect.any(Function), href_of('files', 31));
     expect(await files_move('/home/ada/gone', '/home/ada/docs')).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('Source not found: /home/ada/gone');
   });
@@ -391,7 +393,7 @@ describe('a link is acted on at CUBE\'s own address for its id, never at the one
     for (const href of ['https://attacker.example/api/v1/filebrowser/linkfiles/5/', 'https://cube/api/v1/userfiles/5/', 'https://cube/api/v1/filebrowser/linkfiles/6/']) {
       const fetched: jest.SpyInstance = realActs_bind();
       cube_serve({ 'links /home/ada': { pages: [[{ id: 5, fname: 'home/ada/l.chrislink', '@href': href }]] } });
-      expect(await provider.rm('/home/ada/l')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining("its row's address is not CUBE's own for that link") });
+      expect(await provider.rm('/home/ada/l')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining("Did not delete link ID 5: its row's address") });
       expect(fetched).not.toHaveBeenCalled();
       jest.restoreAllMocks();
     }
@@ -428,8 +430,8 @@ describe('the proof, the act and its confirmation are on one client', () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } });
     expect(await path_remove('/home/ada/a.txt', 'entry', { timeoutMs: 40, pollMs: 10 })).toMatchObject({ kind: 'removed' });
     expect(mockBind).toHaveBeenCalledTimes(1);
-    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31);
-    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'file', id: 31, href: href_of('files', 31) });
+    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31, href_of('files', 31));
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'file', id: 31, href: href_of('files', 31) }, expect.any(AbortSignal));
   });
 
   it('rmdir: a folder renamed away and an empty one put in its place, before the emptiness is read, is not removed', async () => {
@@ -448,7 +450,7 @@ describe('the proof, the act and its confirmation are on one client', () => {
   it('a folder is moved from the path it was proved at', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/old' }]] } });
     expect(await path_move('/home/ada/old', '/home/ada/new')).toEqual({ ok: true, value: true });
-    expect(mockIO.folder_moveById).toHaveBeenCalledWith(8, '/home/ada/old', '/home/ada/new');
+    expect(mockIO.folder_moveById).toHaveBeenCalledWith(8, '/home/ada/old', '/home/ada/new', href_of('dirs', 8));
   });
 });
 
@@ -480,5 +482,122 @@ describe('a move into what is moved, or of a link', () => {
       ok: false, errno: 'EPERM', reason: '/home/ada/l is a link, and a link cannot be moved; remove it and make it again: nothing was moved',
     });
     nothingChanged();
+  });
+});
+
+describe('the acts, on a real client, ask only CUBE\'s own addresses', () => {
+  /** One request CUBE was asked. */
+  interface Asked { method: string; url: string; body: unknown }
+
+  /** The stand-in CUBE's answer to one request: a status and a body (sent as JSON). */
+  interface Answer { status: number; body?: unknown }
+
+  const ROOT: string = 'https://cube/api/v1/';
+  let asked: Asked[] = [];
+  let session: Client;
+
+  /** A collection+json answer: rows of fields, counted. */
+  function collection_make(rows: Rows): Record<string, unknown> {
+    return { collection: { items: rows.map((row: Record<string, unknown>) => ({ data: Object.entries(row).map(([name, value]: [string, unknown]) => ({ name, value })) })), links: [], total: rows.length } };
+  }
+
+  /** Binds the real acts to a real client, the session's until a case changes it, with `fetch` answered by `route`. */
+  function realActs_route(route: (method: string, url: string) => Answer | undefined): void {
+    const client: Client = new Client(ROOT, { token: 'TOKEN' });
+    session = client;
+    asked = [];
+    mockBind.mockResolvedValue(Ok(new HolderClient(client, async () => session)));
+    jest.spyOn(global, 'fetch').mockImplementation(async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const method: string = init?.method ?? 'GET';
+      asked.push({ method, url: String(url), body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+      const answer: Answer = route(method, String(url)) ?? { status: 500 };
+      return new Response(answer.body === undefined || answer.status === 204 ? null : JSON.stringify(answer.body), { status: answer.status });
+    });
+  }
+
+  /** The requests that change anything. */
+  const mutations = (): Asked[] => asked.filter((one: Asked): boolean => one.method !== 'GET');
+
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it('a file or a folder whose row names another origin is neither removed nor moved: zero requests that change anything', async () => {
+    realActs_route((method: string) => (method === 'GET' ? { status: 200, body: collection_make([{ id: 31, fname: 'home/ada/a.txt' }]) } : { status: 204 }));
+    cube_serve({
+      'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt', '@href': 'https://attacker.example/api/v1/filebrowser/files/31/' }]] },
+      'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x', '@href': 'https://attacker.example/api/v1/filebrowser/7/' }]] },
+    });
+    expect(await provider.rm('/home/ada/a.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining("Did not delete file ID 31: its row's address is at https://attacker.example, and CUBE's own for that file is at https://cube") });
+    expect(await provider.rmTree('/home/ada/x')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('Did not delete folder ID 7') });
+    expect(await provider.rename('/home/ada/a.txt', '/home/ada/b.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('Did not move file ID 31') });
+    expect(await provider.rename('/home/ada/x', '/home/ada/y')).toMatchObject({ ok: false, errno: 'EIO' });
+    expect(mutations()).toEqual([]);
+  });
+
+  it('a file and a folder whose rows name CUBE\'s own addresses are removed there, by id', async () => {
+    realActs_route((method: string) => (method === 'GET' ? { status: 404 } : { status: method === 'DELETE' ? 202 : 200 }));
+    cube_serve({
+      'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt', '@href': `${ROOT}filebrowser/files/31/` }]] },
+      'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x', '@href': `${ROOT}filebrowser/7/` }]] },
+    });
+    expect(await provider.rm('/home/ada/a.txt')).toEqual({ ok: true, value: true });
+    expect(await provider.rmTree('/home/ada/x')).toEqual({ ok: true, value: true });
+    expect(mutations().map((one: Asked) => [one.method, one.url])).toEqual([['DELETE', `${ROOT}userfiles/31/`], ['DELETE', `${ROOT}filebrowser/7/`]]);
+  });
+
+  it('rmdir with the path\'s listing warm with folder 7, and folder 8 now at the name: 8\'s own collections are read, and nothing is removed', async () => {
+    // The proof names folder 8 at /home/ada/x. Listed by that path, the folder is 7's, and empty; folder 8 itself holds a file.
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/x', '@href': `${ROOT}filebrowser/8/` }]] }, 'files /home/ada/x': { pages: [[]], total: 0 } });
+    realActs_route((method: string, url: string) => {
+      if (method !== 'GET') return { status: 202 };
+      if (url === `${ROOT}filebrowser/8/`) return { status: 200, body: collection_make([{ id: 8, path: 'home/ada/x' }]) };
+      if (url === `${ROOT}filebrowser/8/files/?limit=1`) return { status: 200, body: collection_make([{ id: 3, fname: 'home/ada/x/a' }]) };
+      return /filebrowser\/8\/(children|linkfiles)\//.test(url) ? { status: 200, body: collection_make([]) } : undefined;
+    });
+    expect(await provider.rmdir('/home/ada/x')).toEqual({ ok: false, errno: 'ENOTEMPTY' });
+    expect(mutations()).toEqual([]);
+    expect(mockObjCreate.mock.calls.some((call: unknown[]): boolean => call[1] === 'folder:/home/ada/x')).toBe(false);
+  });
+
+  it('a connection that changes while an older CUBE\'s place is proved free again: no second PUT', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt', '@href': `${ROOT}filebrowser/files/31/` }]] } });
+    realActs_route((method: string, url: string) => {
+      if (method === 'PUT') return { status: 400, body: { collection: { error: { message: JSON.stringify({ path: ['This field is required.'] }) } } } };
+      return url === `${ROOT}userfiles/31/` ? { status: 200, body: collection_make([{ id: 31, fname: 'home/ada/a.txt' }]) } : undefined;
+    });
+    // The place is proved on the session's connection: someone else connects while that proof is read, after the first PUT.
+    const served = mockObjCreate.getMockImplementation();
+    mockObjCreate.mockImplementation(async (...args: unknown[]) => {
+      if (mutations().length > 0) session = new Client(ROOT, { token: 'SOMEONE ELSE' });
+      return served?.(...args);
+    });
+    expect(await provider.rename('/home/ada/a.txt', '/home/ada/b.txt')).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('the place could not be shown free a second time') });
+    expect(mutations().map((one: Asked) => one.body)).toEqual([{ template: { data: [{ name: 'upload_path', value: '/home/ada/b.txt' }] } }]);
+  });
+});
+
+describe('the deadline holds against an answer that comes late', () => {
+  it('a 5 ms budget and a confirmation that takes 25 ms before it answers, synchronously: unconfirmed, one question', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    mockIO.holder_isGone.mockImplementation((): Promise<Result<boolean>> => {
+      const until: number = Date.now() + 25;
+      let spun: number = 0;
+      while (Date.now() < until) spun++;
+      return Promise.resolve(spun >= 0 ? Ok(true) : Err());
+    });
+    const outcome = await path_remove('/home/ada/a.txt', 'entry', { timeoutMs: 5, pollMs: 1 });
+    expect(outcome).toMatchObject({ kind: 'unconfirmed', reason: expect.stringContaining('it had not answered by then') });
+    expect(mockIO.holder_isGone).toHaveBeenCalledTimes(1);
+    expect(mockIO.file_deleteById).toHaveBeenCalledTimes(1);
+  });
+
+  it('a question still out at the deadline is ended: its read is aborted', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    const ended: { signal: AbortSignal | null } = { signal: null };
+    mockIO.holder_isGone.mockImplementation(async (_holder: unknown, signal: AbortSignal) => {
+      ended.signal = signal;
+      return new Promise<Result<boolean>>(() => undefined);
+    });
+    expect(await path_remove('/home/ada/a.txt', 'entry', { timeoutMs: 5, pollMs: 1 })).toMatchObject({ kind: 'unconfirmed' });
+    expect(ended.signal?.aborted).toBe(true);
   });
 });

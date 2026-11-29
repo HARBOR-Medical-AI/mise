@@ -464,7 +464,9 @@ export class VFSDispatcher {
   }
 
   /**
-   * Removes an empty folder, through the provider that owns it.
+   * Removes an empty folder, through the provider that owns it, as asked
+   * and as resolved: a path that resolves into another mount, or one no
+   * mount owns, answers `EXDEV`.
    *
    * @param pathStr - The absolute path of the folder.
    * @returns Done, or why not.
@@ -472,7 +474,7 @@ export class VFSDispatcher {
   async rmdir(pathStr: string): Promise<VfsOutcome> {
     const provider: VFSProvider = this.provider_get(pathStr);
     if (!provider.rmdir) return vfs_fail('EROFS');
-    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'rmdir');
+    const at: VfsOutcome<string> = await this.removalPath_resolve(provider, pathStr, 'rmdir');
     return at.ok ? provider.rmdir(at.value) : at;
   }
 
@@ -561,7 +563,9 @@ export class VFSDispatcher {
    * every operation on that path is resolved (the same provider, the same
    * `pathFor_provider`), so a proof and the act it allows are about one
    * place. A path no provider owns, or one whose proof would walk up through
-   * a parent of mounts, is an error: mount names are not an absence.
+   * a parent of mounts, is an error: mount names are not an absence. So is
+   * one that resolves to a path another mount owns (`EXDEV`): the provider
+   * chosen for the path as asked holds nothing of that path's.
    *
    * @param pathStr - The absolute path.
    * @returns What holds it, or why that could not be proved.
@@ -578,7 +582,58 @@ export class VFSDispatcher {
     if (!provider.holder_prove) return vfs_fail('EROFS', `cannot prove what holds ${path_canonicalize(pathStr)}: its mount offers no proof`);
     const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'prove');
     if (!at.ok) return at;
-    return this.ownerless_refuse(at.value) ?? provider.holder_prove(at.value);
+    const resolved: VfsOutcome<never> | null = this.ownerless_refuse(at.value) ?? this.ownerElsewhere_refuse(provider, pathStr, at.value, 'prove');
+    return resolved ?? provider.holder_prove(at.value);
+  }
+
+  /**
+   * The refusal of a path that resolves to one another mount owns: the
+   * provider chosen for the path as asked would be handed a path it does
+   * not own, and would answer for its own map (an absence, a removal of
+   * nothing) instead of the owner's.
+   *
+   * @param provider - The provider chosen for the path as asked.
+   * @param asked - The path as asked.
+   * @param resolved - The path it resolved to.
+   * @param operation - The verb, for the words.
+   * @returns `EXDEV`, or null when the resolved path is the provider's own.
+   */
+  private ownerElsewhere_refuse(provider: VFSProvider, asked: string, resolved: string, operation: string): VfsOutcome<never> | null {
+    if (this.provider_get(path_canonicalize(resolved)) === provider) return null;
+    return vfs_fail('EXDEV', `${operation}: ${path_canonicalize(asked)} resolves to ${path_canonicalize(resolved)}, which another mount owns`);
+  }
+
+  /**
+   * The path a removal hands its provider, owned as rename's operands are:
+   * no operand a parent of mounts (or below one), as asked or as resolved,
+   * and the resolved path the same provider's own.
+   *
+   * @param provider - The provider chosen for the path as asked.
+   * @param pathStr - The path as asked.
+   * @param operation - The verb (`rm`, `rmdir`).
+   * @returns The path to ask with, or why the removal is not asked (`EXDEV`, `EIO`).
+   */
+  private async removalPath_resolve(provider: VFSProvider, pathStr: string, operation: string): Promise<VfsOutcome<string>> {
+    const asked: VfsOutcome<never> | null = this.removalOwnerless_refuse(pathStr, operation);
+    if (asked !== null) return asked;
+    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', operation);
+    if (!at.ok) return at;
+    return this.removalOwnerless_refuse(at.value, operation) ?? this.ownerElsewhere_refuse(provider, pathStr, at.value, operation) ?? at;
+  }
+
+  /**
+   * The refusal of a removal with a path no mount owns: a parent of mounts,
+   * or a path below one that the fallback would be handed for want of an
+   * owner. Nothing is removed from one.
+   *
+   * @param pathStr - The path, as asked or as resolved.
+   * @param operation - The verb.
+   * @returns `EXDEV`, or null when every step up has an owner.
+   */
+  private removalOwnerless_refuse(pathStr: string, operation: string): VfsOutcome<never> | null {
+    const ownerless: string | null = this.ownerless_find(pathStr);
+    if (ownerless === null) return null;
+    return vfs_fail('EXDEV', `${operation}: ${ownerless} is a folder of mounts, and nothing is removed from it`);
   }
 
   /**
@@ -594,7 +649,8 @@ export class VFSDispatcher {
   }
 
   /**
-   * Removes a file or a link, through the provider that owns it.
+   * Removes a file or a link, through the provider that owns it, as asked
+   * and as resolved (`EXDEV` otherwise, as {@link rmdir}).
    *
    * @param pathStr - The absolute path of the entry.
    * @returns Done, or why not.
@@ -602,7 +658,7 @@ export class VFSDispatcher {
   async rm(pathStr: string): Promise<VfsOutcome> {
     const provider: VFSProvider = this.provider_get(pathStr);
     if (!provider.rm) return vfs_fail('EROFS');
-    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'rm');
+    const at: VfsOutcome<string> = await this.removalPath_resolve(provider, pathStr, 'rm');
     return at.ok ? provider.rm(at.value) : at;
   }
 
@@ -618,7 +674,8 @@ export class VFSDispatcher {
 
   /**
    * Removes a folder and everything under it in one step, where the
-   * owning provider can; elsewhere `EROFS`, and `rm -r` walks instead.
+   * owning provider can; elsewhere `EROFS`, and `rm -r` walks instead. Owned
+   * as asked and as resolved (`EXDEV` otherwise, as {@link rmdir}).
    *
    * @param pathStr - The absolute path of the folder.
    * @returns Done, or why not.
@@ -626,7 +683,7 @@ export class VFSDispatcher {
   async rmTree(pathStr: string): Promise<VfsOutcome> {
     const provider: VFSProvider = this.provider_get(pathStr);
     if (!provider.rmTree) return vfs_fail('EROFS');
-    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'rm');
+    const at: VfsOutcome<string> = await this.removalPath_resolve(provider, pathStr, 'rm');
     return at.ok ? provider.rmTree(at.value) : at;
   }
 

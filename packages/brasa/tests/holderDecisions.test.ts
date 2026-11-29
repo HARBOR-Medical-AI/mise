@@ -69,6 +69,19 @@ beforeEach(() => {
   process.exitCode = 0;
 });
 
+describe('a path that resolves into another mount is that mount\'s', () => {
+  it('rm -f of an alias that resolves to a file another memory mount holds is an error, and the file stays', async () => {
+    const team: MemoryVfsProvider = new MemoryVfsProvider('/mnt/team', { '/mnt/team/report': 'r' });
+    state.dispatcher = new VFSDispatcher(new MemoryVfsProvider('', { '/home/me/notes.txt': 'n' }));
+    state.dispatcher.provider_register(team);
+    state.dispatcher.pathResolver_register(async (p: string): Promise<string> => (p === '/home/me/alias' ? '/mnt/team/report' : p));
+    const removed = await rm_run({ ...RM, force: true, paths: ['/home/me/alias'] });
+    expect(removed.status).toBe('error');
+    expect(removed.renderedErr).toContain('/home/me/alias resolves to /mnt/team/report, which another mount owns');
+    expect(await team.holder_prove('/mnt/team/report')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
+  });
+});
+
 describe('a parent of mounts is no folder to prove absence in', () => {
   it('rm -f below a mounted root the store has no folder for is an error, and nothing is asked to remove', async () => {
     const asked: string[] = [];

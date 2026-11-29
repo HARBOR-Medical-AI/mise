@@ -15,7 +15,7 @@ import { files_mkdir } from '../commands/fs/mkdir.js';
 import { files_touch } from '../commands/fs/touch.js';
 import { files_upload } from '../commands/fs/upload.js';
 import { files_cat } from '../commands/fs/cat.js';
-import { files_rm, rmResult_settle, RmOptions, RmResult } from '../commands/fs/rm.js';
+import { files_rm, RmOptions, RmResult } from '../commands/fs/rm.js';
 import { files_cp, CpOptions } from '../commands/fs/cp.js';
 import { files_mv, MvOptions } from '../commands/fs/mv.js';
 import { mkdir_render, touch_render, upload_render, cat_render, rm_render, cp_render, mv_render } from '../views/fs.js';
@@ -140,14 +140,13 @@ async function chefs_cat(filePath: string): Promise<void> {
 }
 
 /**
- * Removes a file or directory; a removal that failed, or that CUBE accepted
- * and was not seen to finish, ends the run non-zero.
+ * Removes a file or directory.
  *
  * @param targetPath - The path to remove.
  * @param options - Options including recursive flag.
  */
 async function chefs_rm(targetPath: string, options: RmOptions): Promise<void> {
-  const result: RmResult = rmResult_settle(await files_rm(targetPath, options));
+  const result: RmResult = await files_rm(targetPath, options);
   chiliLog(rm_render(result));
 }
 

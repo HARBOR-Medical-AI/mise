@@ -4,8 +4,8 @@
  * feed path or by the graph's own address under `/proc/jobs`; a folder that
  * refuses the write fails the save, and says so.
  *
- * chili's read and replace stand in as the store's own read and write, so
- * what lands in the store is what `edit` handed them.
+ * chili's read and salsa's proved write stand in as the store's own read
+ * and write, so what lands in the store is what `edit` handed them.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { rmSync } from 'node:fs';
@@ -25,6 +25,12 @@ const dispatcher_get = async () => (await import('../src/core/filesystem.js')).v
 
 // salsa's dispatcher is the session's own in a ChRIS session; here, the store's.
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
+  // salsa's proved write stands in as the store's own write, refusing as the store refuses.
+  file_write: async (path: string, content: Blob): Promise<boolean> => {
+    const written: VfsOutcome = await (await dispatcher_get()).write(path, await content.text());
+    if (!written.ok) (await import('@fnndsc/fond')).errorStack.stack_push('error', `could not write ${path}`);
+    return written.ok;
+  },
   vfsDispatcher: {
     path_isVirtual: (_path: string): boolean => false,
     read: async (path: string): Promise<VfsOutcome<string>> => (await dispatcher_get()).read(path),
@@ -35,12 +41,6 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({
   files_cat: async (path: string) => {
     const read: VfsOutcome<string> = await (await dispatcher_get()).read(path);
     return read.ok ? { ok: true as const, value: read.value } : { ok: false as const };
-  },
-}));
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/edit.js', () => ({
-  file_replaceContent: async (path: string, content: string | Uint8Array) => {
-    const written: VfsOutcome = await (await dispatcher_get()).write(path, typeof content === 'string' ? content : Buffer.from(content).toString('utf8'));
-    return written.ok ? { success: true } : { success: false, error: `could not write ${path}` };
   },
 }));
 

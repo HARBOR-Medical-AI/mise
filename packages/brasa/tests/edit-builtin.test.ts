@@ -3,7 +3,10 @@ import { cuminMock_install } from './support/cuminMock.js';
 
 const mockVfsRead = jest.fn(async (_p: string): Promise<{ ok: boolean; value?: string; errno?: string }> => ({ ok: true, value: 'the note' }));
 const mockVfsWrite = jest.fn(async (_p: string, _c: string) => ({ ok: true as const, value: true as const }));
+// salsa's proved write: the store a saved edit lands in.
+const mockWrite = jest.fn<(target: string, content: Blob) => Promise<boolean>>();
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
+  file_write: mockWrite,
   context_getSingle: jest.fn(async () => ({ user: 'chris', folder: '/home/chris' })),
   vfsDispatcher: {
     path_isVirtual: (p: string): boolean => p.startsWith('/proc/'),
@@ -16,7 +19,7 @@ const mockInvalidate = jest.fn();
 cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => (renderedErr !== undefined ? { status: 'error', rendered, renderedErr } : { status: 'error', rendered }),
-  errorStack: { stack_pop: mockStackPop, stack_search: () => [] },
+  errorStack: { stack_pop: mockStackPop, stack_search: () => [], checkpoint_mark: () => 0, checkpoint_drain: () => [] },
   listCache_get: jest.fn(() => ({ cache_invalidate: mockInvalidate })),
 }));
 jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
@@ -24,8 +27,8 @@ jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: 
 
 const mockCat = jest.fn();
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({ files_cat: mockCat }));
-const mockReplace = jest.fn();
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/edit.js', () => ({ file_replaceContent: mockReplace }));
+/** A save salsa refuses, with its reason on the error stack. */
+const write_refuse = (reason: string) => async (): Promise<boolean> => { mockStackPop.mockReturnValueOnce({ message: reason }); return false; };
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
@@ -53,6 +56,7 @@ let errSpy: jest.SpiedFunction<typeof console.error>;
 beforeEach(() => {
   jest.clearAllMocks();
   process.exitCode = 0;
+  mockWrite.mockReset();
   mockLocalEdit.mockResolvedValue({ content: '', changed: false });
   // The CLI host can edit locally; install a surface that says so.
   surface_install({ hiddenInput: true, localEdit: true, tty: true, pipeSegments: true });
@@ -106,7 +110,7 @@ describe('builtin_edit', () => {
     mockLocalEdit.mockResolvedValue({ content: 'original', changed: false });
     const env = await builtin_edit(['notes.txt']);
     expect(env.rendered).toContain('no changes');
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it('names the file to the editor, and saves nothing when a pane took it', async () => {
@@ -115,7 +119,7 @@ describe('builtin_edit', () => {
     const env = await builtin_edit(['notes.txt']);
     expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'original', extension: '.txt', path: '/home/chris/notes.txt', named: 'notes.txt' });
     expect(env.rendered).toContain('(opened in the editor)');
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it('reports an editor failure', async () => {
@@ -124,15 +128,17 @@ describe('builtin_edit', () => {
     const env = await builtin_edit(['notes.txt']);
     expect(env.renderedErr).toContain('failed to launch');
     expect(process.exitCode).toBe(1);
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it('re-uploads edited content and invalidates the cache', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
-    mockReplace.mockResolvedValue({ success: true });
+    mockWrite.mockResolvedValue(true);
     const env = await builtin_edit(['notes.txt']);
-    expect(mockReplace).toHaveBeenCalled();
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(mockWrite.mock.calls[0]?.[0]).toBe('/home/chris/notes.txt');
+    expect(await mockWrite.mock.calls[0]?.[1].text()).toBe('EDITED CONTENT');
     expect(mockInvalidate).toHaveBeenCalled();
     expect(env.rendered).toContain('Saved');
   });
@@ -140,9 +146,9 @@ describe('builtin_edit', () => {
   it('preserves the edited content when the save fails', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
-    mockReplace.mockResolvedValue({ success: false, error: 'server rejected' });
+    mockWrite.mockImplementation(write_refuse('[file_write] | server rejected'));
     const env = await builtin_edit(['notes.txt']);
-    expect(env.renderedErr).toContain('Save failed');
+    expect(env.renderedErr).toContain('Save failed — server rejected');
     expect(env.renderedErr).toContain('preserved at');
     expect(process.exitCode).toBe(1);
     // The preserved copy is the edit itself, 0600, in a folder of its own that only this account can open.
@@ -157,7 +163,7 @@ describe('builtin_edit', () => {
   it('keeps and reports its private copy when the save throws, as when it is refused', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
-    mockReplace.mockRejectedValue(new Error('the store is away'));
+    mockWrite.mockRejectedValue(new Error('the store is away'));
     const env = await builtin_edit(['notes.txt']);
     const kept: string = /preserved at: (.+)$/m.exec((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))?.[1] ?? '';
     const { readFileSync } = await import('node:fs');
@@ -166,10 +172,10 @@ describe('builtin_edit', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('a replacement that deleted the original and then failed to upload drops both listings and keeps the edit', async () => {
+  it('a replacement that failed part way drops both listings and keeps the edit', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
-    mockReplace.mockResolvedValue({ success: false, error: 'the upload failed after the original was removed' });
+    mockWrite.mockImplementation(write_refuse('Could not rewrite /home/chris/notes.txt: the new content could not be stored. The file is as it was.'));
     mockInvalidate.mockClear();
     const env = await builtin_edit(['notes.txt']);
     expect(mockInvalidate).toHaveBeenCalledTimes(2);
@@ -199,13 +205,14 @@ describe('builtin_edit', () => {
     });
     const before: Set<string> = new Set(copies());
     let during: string[] = [];
-    mockReplace.mockImplementation(async (_target: unknown, content: unknown) => {
+    let saved: string = '';
+    mockWrite.mockImplementation(async (_target: string, content: Blob): Promise<boolean> => {
       during = copies().filter((name: string): boolean => !before.has(name));
-      expect(content).toBe('EDITED CONTENT');
-      return { success: true };
+      saved = await content.text();
+      return true;
     });
     await builtin_edit(['notes.txt']);
-    expect(mockReplace).toHaveBeenCalledWith(expect.any(String), 'EDITED CONTENT');
+    expect(saved).toBe('EDITED CONTENT');
     // A private copy was held while the save ran, and none is left after.
     expect(during).toHaveLength(1);
     expect(existsSync(join(tmpdir(), during[0] ?? 'none'))).toBe(false);

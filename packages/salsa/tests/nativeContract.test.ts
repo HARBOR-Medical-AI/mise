@@ -170,7 +170,22 @@ const mockIO = {
     return at !== undefined && mockState.cube.move(at, dest) ? Ok(true) : Err();
   }),
   file_locate: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
+  folder_isEmptyById: jest.fn(async (id: number) => mockCube_isEmpty(id)),
 };
+
+/** CUBE's three collections of a folder, asked by its id, as cumin reads them: whole and empty, or a row, or an open question (stacked). */
+function mockCube_isEmpty(id: number): Result<boolean> {
+  const folder: string | undefined = mockState.cube.path_ofId(id);
+  for (const [asset, word] of [['dirs', 'folders'], ['files', 'files'], ['links', 'links']] as const) {
+    const listed: Listing = folder === undefined ? { kind: 'missing' } : mockCube_list(asset, folder);
+    if (listed.kind === 'empty') continue;
+    if (listed.kind === 'listing' && listed.data.incomplete === undefined) return Ok(false);
+    const why: string = listed.kind === 'refused' ? `could not be read (${listed.error.message})` : listed.kind === 'missing' ? 'could not be read (CUBE answered 404)' : `were not all read (${listed.data.incomplete?.reason ?? ''})`;
+    errorStack.stack_push('error', `Cannot tell whether folder ID ${String(id)} is empty: its ${word} ${why}`);
+    return Err();
+  }
+  return Ok(true);
+}
 jest.mock('@fnndsc/cumin', () => ({ ...jest.requireActual('@fnndsc/cumin'), chrisIO: { holderClient_bind: async () => Ok(mockIO) } }));
 
 jest.mock('../src/files/index', () => ({
@@ -281,7 +296,7 @@ describe('what the native mount says beyond an errno', () => {
     const removedId: number = mockState.cube.get('/home/x')?.id ?? -1;
     mockState.afterDelete = (where: string): void => { mockState.cube.folder_make(where); };
     expect(await mount.rmTree!('/home/x')).toEqual({ ok: true, value: true });
-    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: removedId, href: null });
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: removedId, href: null }, expect.any(AbortSignal));
     expect(mockState.cube.get('/home/x')?.id).not.toBe(removedId);
     expect(mockState.cube.deletes).toBe(1);
   });
@@ -321,7 +336,7 @@ describe('rmdir removes a folder only on proof that it is a folder, alone at its
   it('removes nothing when the files of the folder are refused, though its folders and links read as empty', async () => {
     const mount = await cubeDriver.mount_make({ '/home/x': null, '/home/x/a.txt': 'alpha' });
     mockFault_set('files', '/home/x', { kind: 'refused', error: new Error('500 Internal Server Error') });
-    expect(await mount.rmdir!('/home/x')).toEqual(eio('Cannot tell whether /home/x is empty: its files could not be read (500 Internal Server Error)'));
+    expect(await mount.rmdir!('/home/x')).toEqual(eio(`Cannot tell whether folder ID ${String(mockState.cube.get('/home/x')?.id)} is empty: its files could not be read (500 Internal Server Error)`));
     expect(mockState.cube.deletes).toBe(0);
     expect(mockState.cube.get('/home/x/a.txt')?.content.toString()).toBe('alpha');
   });
@@ -329,14 +344,14 @@ describe('rmdir removes a folder only on proof that it is a folder, alone at its
   it('removes nothing when a listing of the folder was cut short, even with no row in it', async () => {
     const mount = await cubeDriver.mount_make({ '/home/x': null });
     mockFault_set('files', '/home/x', mockListing_cutShort([]));
-    expect(await mount.rmdir!('/home/x')).toEqual(eio('Cannot tell whether /home/x is empty: its files were not all read (stopped at 1000)'));
+    expect(await mount.rmdir!('/home/x')).toEqual(eio(`Cannot tell whether folder ID ${String(mockState.cube.get('/home/x')?.id)} is empty: its files were not all read (stopped at 1000)`));
     expect(mockState.cube.deletes).toBe(0);
   });
 
   it('removes nothing when a listing of the folder could not be made at all', async () => {
     const mount = await cubeDriver.mount_make({ '/home/x': null, '/home/x/a.txt': 'alpha' });
     mockFault_set('files', '/home/x', { kind: 'missing' });
-    expect(await mount.rmdir!('/home/x')).toEqual(eio('Cannot tell whether /home/x is empty: its files could not be listed'));
+    expect(await mount.rmdir!('/home/x')).toEqual(eio(`Cannot tell whether folder ID ${String(mockState.cube.get('/home/x')?.id)} is empty: its files could not be read (CUBE answered 404)`));
     expect(mockState.cube.deletes).toBe(0);
   });
 

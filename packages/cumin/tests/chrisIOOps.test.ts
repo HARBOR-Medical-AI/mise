@@ -51,105 +51,57 @@ describe('init', () => {
   });
 });
 
-describe('file_moveById field drift', () => {
-  it('renames with upload_path on current CUBEs', async () => {
-    const put = jest.fn(async () => ({}));
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
+/** A connected client as the acts by id use it: its API root and its token. */
+const rootClient = (): Record<string, unknown> => ({ url: 'https://cube/api/v1/', auth: { token: 'T0K' } });
+
+/** The requests the stand-in CUBE was asked at an item's own address, by method, address and fields. */
+let itemAsked: Array<{ method: string; url: string; body: unknown }> = [];
+
+/** Stands in for CUBE at an item's own address: each request answered by `answer`, in order. */
+function item_fake(answer: (method: string, call: number) => { status: number; body?: unknown }): void {
+  fetchSpy?.mockRestore();
+  itemAsked = [];
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const method: string = init?.method ?? 'GET';
+    itemAsked.push({ method, url: String(input), body: typeof init?.body === 'string' ? JSON.parse(init.body) : null });
+    const said: { status: number; body?: unknown } = answer(method, itemAsked.length);
+    return new Response(said.body === undefined ? null : JSON.stringify(said.body), { status: said.status });
+  });
+}
+
+/** CUBE's refusal of a rename field it does not read. */
+const FIELD_REFUSAL: { status: number; body: unknown } = { status: 400, body: { collection: { error: { message: JSON.stringify({ path: ['This field is required.'] }) } } } };
+
+describe('file_moveById on the session\'s client', () => {
+  it('renames with upload_path at the file\'s own address on current CUBEs', async () => {
+    item_fake(() => ({ status: 200 }));
+    mockClientGet.mockResolvedValue(rootClient());
     expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(true);
-    expect(put).toHaveBeenCalledWith({ upload_path: '/new/name.txt' });
+    expect(itemAsked).toEqual([{ method: 'PUT', url: 'https://cube/api/v1/userfiles/5/', body: { template: { data: [{ name: 'upload_path', value: '/new/name.txt' }] } } }]);
   });
 
-  it('falls back to path for older CUBEs, which refuse the newer field outright', async () => {
-    const put = jest.fn()
-      .mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['This field is required.'] } } }))
-      .mockResolvedValueOnce({});
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(true);
-    expect(put).toHaveBeenNthCalledWith(1, { upload_path: '/new/name.txt' });
-    expect(put).toHaveBeenNthCalledWith(2, { path: '/new/name.txt' });
-  });
-
-  it('asks for no second move when the first one\'s reply was lost: the move may have happened', async () => {
-    const put = jest.fn(async () => { throw new Error('socket hang up'); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks for no second move after a refusal that is not about the field', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Forbidden'), { response: { status: 403 } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks for no second move after a 400 that is not about the field', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { detail: 'Invalid file name.' } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks for no second move when CUBE knows the field and refuses its value', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { upload_path: ['Invalid file name.'] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('tries the older field when CUBE says no field it reads was sent', async () => {
-    const put = jest.fn()
-      .mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { response: { status: 400, data: { non_field_errors: ["At least one of the fields 'public' or 'path' must be provided."] } } }))
-      .mockResolvedValueOnce({});
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(true);
-    expect(put).toHaveBeenNthCalledWith(2, { path: '/new/name.txt' });
-  });
-
-  it('asks for no second move when the older field is named for a reason other than being missing', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['Destination already exists.'] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks for no second move when CUBE says fields are missing and the older rename field is not among them', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { non_field_errors: ["At least one of the fields 'public' or 'upload_path' must be provided."] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks for no second move when a held destination is named in words that happen to hold "required"', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ["Folder with path 'home/ada/required' already exists."] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/home/ada/required')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(1);
-  });
-
-  it('asks the caller again before the older field, and stops when the place is no longer shown free', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['This field is required.'] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    const recheck = jest.fn(async (): Promise<boolean> => false);
-    expect((await io().file_moveById(5, '/new/name.txt', recheck)).ok).toBe(false);
+  it('falls back to path for older CUBEs, after the caller has shown the place free again', async () => {
+    item_fake((_method: string, call: number) => (call === 1 ? FIELD_REFUSAL : { status: 200 }));
+    mockClientGet.mockResolvedValue(rootClient());
+    const recheck = jest.fn(async (): Promise<boolean> => true);
+    expect((await io().file_moveById(5, '/new/name.txt', recheck)).ok).toBe(true);
     expect(recheck).toHaveBeenCalledTimes(1);
-    expect(put).toHaveBeenCalledTimes(1);
+    expect(itemAsked.map((one) => one.body)).toEqual([
+      { template: { data: [{ name: 'upload_path', value: '/new/name.txt' }] } },
+      { template: { data: [{ name: 'path', value: '/new/name.txt' }] } },
+    ]);
   });
 
-  it('tries the older field once the caller has shown the place free again', async () => {
-    const put = jest.fn()
-      .mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['This field is required.'] } } }))
-      .mockResolvedValueOnce({});
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(5, '/new/name.txt', async (): Promise<boolean> => true)).ok).toBe(true);
-    expect(put).toHaveBeenCalledTimes(2);
+  it('asks for no second move when the caller cannot show the place free again', async () => {
+    item_fake(() => FIELD_REFUSAL);
+    mockClientGet.mockResolvedValue(rootClient());
+    expect((await io().file_moveById(5, '/new/name.txt', async (): Promise<boolean> => false)).ok).toBe(false);
+    expect(itemAsked).toHaveLength(1);
   });
 
-  it('fails when both field spellings are rejected', async () => {
-    const put = jest.fn(async () => { throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['This field is required.'] } } }); });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
+  it('fails when not connected', async () => {
+    mockClientGet.mockResolvedValue(null);
     expect((await io().file_moveById(5, '/new/name.txt')).ok).toBe(false);
-    expect(put).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -549,25 +501,22 @@ describe('file_uploadReceipted: the upload answers which file it made', () => {
 });
 
 describe('file_locate: where a file is, by its id', () => {
-  it('answers the path the file is at, with a leading slash', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ data: { fname: 'home/chris/up/a.txt' } })) });
+  it('answers the path the file is at, with a leading slash, asked at its own address', async () => {
+    item_fake(() => ({ status: 200, body: { collection: { items: [{ data: [{ name: 'id', value: 41 }, { name: 'fname', value: 'home/chris/up/a.txt' }] }], links: [] } } }));
+    mockClientGet.mockResolvedValue(rootClient());
     expect(await io().file_locate(41)).toEqual({ ok: true, value: '/home/chris/up/a.txt' });
+    expect(itemAsked.map((one) => one.url)).toEqual(['https://cube/api/v1/userfiles/41/']);
   });
 
   it('answers null when CUBE says the file is not there', async () => {
-    const gone: Error & { response?: { status: number } } = Object.assign(new Error('Not Found'), { response: { status: 404 } });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => { throw gone; }) });
+    item_fake(() => ({ status: 404 }));
+    mockClientGet.mockResolvedValue(rootClient());
     expect(await io().file_locate(41)).toEqual({ ok: true, value: null });
   });
 
   it('answers neither when CUBE refuses to say: a refusal is not an absence', async () => {
-    const refused: Error & { response?: { status: number } } = Object.assign(new Error('Forbidden'), { response: { status: 403 } });
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => { throw refused; }) });
-    expect((await io().file_locate(41)).ok).toBe(false);
-  });
-
-  it('answers neither when the client gives nothing and CUBE cannot be asked plainly', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => null) });
+    item_fake(() => ({ status: 403 }));
+    mockClientGet.mockResolvedValue(rootClient());
     expect((await io().file_locate(41)).ok).toBe(false);
   });
 
@@ -613,18 +562,9 @@ describe('folder operations', () => {
     expect(put).toHaveBeenCalledWith({ path: '/b' });
   });
 
-  it('moves a file by id', async () => {
-    const put = jest.fn(async () => ({}));
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => ({ put })) });
-    expect((await io().file_moveById(9, '/b/c.txt')).ok).toBe(true);
-    expect(put).toHaveBeenCalledWith({ upload_path: '/b/c.txt' });
-  });
-
   it('errors when the move target is missing', async () => {
-    mockClientGet.mockResolvedValue({
-      getFileBrowserFolderByPath: jest.fn(async () => null),
-      getUserFile: jest.fn(async () => null),
-    });
+    item_fake(() => ({ status: 404 }));
+    mockClientGet.mockResolvedValue({ ...rootClient(), getFileBrowserFolderByPath: jest.fn(async () => null) });
     expect((await io().folder_moveByPath('/a', '/b')).ok).toBe(false);
     expect((await io().file_moveById(9, '/b')).ok).toBe(false);
   });

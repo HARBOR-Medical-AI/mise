@@ -14,14 +14,15 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
 cuminMock_install(() => ({ listCache_get: () => ({ cache_invalidate: jest.fn(), cache_invalidateTree: jest.fn() }) }));
 jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
 const mockUploadPath = jest.fn(async (_local: string, _remote: string): Promise<boolean> => true);
+const mockWrite = jest.fn(async (_remote: string, _content: Blob): Promise<boolean> => true);
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   files_uploadPath: mockUploadPath,
+  file_write: mockWrite,
   vfsDispatcher: { path_isVirtual: (): boolean => false },
 }));
 const mockCat = jest.fn(async (_path: string) => ({ ok: true as const, value: 'text' }));
 const mockCatBinary = jest.fn(async (_path: string) => ({ ok: true as const, value: Buffer.from('plain words\n') }));
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({ files_cat: mockCat, files_catBinary: mockCatBinary }));
-jest.unstable_mockModule('@fnndsc/chili/commands/fs/edit.js', () => ({ file_replaceContent: jest.fn(async () => ({ success: true })) }));
 const mockUpload = jest.fn(async (_local: string, _remote: string, _options: Record<string, unknown>) => ({
   startTime: 0, endTime: 1, totalFiles: 1, transferredCount: 1, failedCount: 0, transferSize: 1, duration: 1, speed: 1, actualTargetPath: '/home/chris/in', failedPaths: [], cancelledCount: 0,
 }));
@@ -69,6 +70,7 @@ describe('a bad line is refused before the handler runs', () => {
     refusal_expect(await builtin_config(['write', '--force', '~/x.desk', 'YQ==']), "config: write: unrecognized option '--force'; usage: config write <path> <content>");
     refusal_expect(await builtin_config(['write', '~/x.desk']), 'config: write: missing operand <content>');
     expect(mockUploadPath).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it('upload', async () => {
@@ -93,7 +95,9 @@ describe('-- ends the options, and the typed line reaches the handler', () => {
   it('config writes the decoded document to the path after `write`', async () => {
     const envelope: CommandEnvelope = await builtin_config(['write', '--', '-odd.desk', Buffer.from('hi').toString('base64')]);
     expect(envelope.rendered).toContain('wrote /home/chris/-odd.desk (2 bytes)');
-    expect(mockUploadPath).toHaveBeenCalledWith(expect.stringContaining('chell-config-'), '/home/chris/-odd.desk');
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+    expect(mockWrite.mock.calls[0]?.[0]).toBe('/home/chris/-odd.desk');
+    expect(await mockWrite.mock.calls[0]?.[1].text()).toBe('hi');
   });
 
   it('upload hands chili the host path as typed, a wildcard to match, and the store path', async () => {

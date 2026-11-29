@@ -5,9 +5,13 @@
  * The durable layer (AEGIS: config-in-CFS) stores per-user surface state —
  * argus desktops, prompt choices — as files under `~/.config/...` on CFS.
  * Surfaces hold no upload credentials of their own, so the write travels
- * the session: content arrives base64-encoded, lands in a host temp file,
- * and rides the same upload path the edit-in-place flow already uses. The
- * document is written where the store keeps its path (`storePath_resolve`).
+ * the session: content arrives base64-encoded and is written, decoded, by
+ * the one proved write the edit-in-place flow uses (salsa's `file_write`):
+ * a fresh document is created, an existing one replaced with the original
+ * kept until the new bytes are at its name, and anything else (a folder,
+ * two holders, a proof that could not be made) refused with the write's own
+ * reason. The document is written where the store keeps its path
+ * (`storePath_resolve`).
  *
  * Declared in one record (`configCommand`): one subcommand, `write`, with a
  * CFS path and the content as a word.
@@ -21,21 +25,19 @@
  * await builtin_config(['write', '~/.config/argus/desktops/quad.desk', 'dmlldyBmaWxlcwo=']);
  * ```
  *
- * Dependencies: salsa's upload and chili's replace-in-place; the session's
- * listing cache.
+ * Dependencies: salsa's proved write; the session's listing cache.
  *
  * @module
  */
 import { posix } from 'path';
 import chalk from 'chalk';
-import { files_uploadPath } from '@fnndsc/salsa';
-import { file_replaceContent, type EditResult } from '@fnndsc/chili/commands/fs/edit.js';
-import { privateTemp_write, type PrivateTemp } from '@fnndsc/fond';
 import { path_resolve, storePath_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get } from '../../core/filesystem.js';
+import { errorStack } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
+import { file_write } from '@fnndsc/salsa';
 import { exitCode_set } from '../../core/handlerRun.js';
 
 /** A config document is a note, not a dataset. */
@@ -103,27 +105,19 @@ async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 
 
   const shown: string = await path_resolve(rawPath);
   const remotePath: string = await storePath_resolve(rawPath);
-  // A folder of its own (0700), the file created anew and 0600.
-  const temp: PrivateTemp = privateTemp_write('chell-config-', 'config.tmp', content);
-  const tmpPath: string = temp.path;
-  try {
-    // A fresh document uploads; an existing one is replaced in place (the
-    // edit idiom: staged beside it, the old set aside, the new moved onto
-    // the name, the old removed last).
-    let uploaded: boolean = await files_uploadPath(tmpPath, remotePath);
-    if (!uploaded) {
-      const replaced: EditResult = await file_replaceContent(remotePath, content);
-      uploaded = replaced.success;
-    }
-    if (!uploaded) {
-      exitCode_set(1);
-      return envelope_error('', undefined, `config write: upload to ${shown} failed.\n`);
-    }
-    // The folder's listing is stale by both its names.
-    listingCache_get().cache_invalidate?.(posix.dirname(remotePath));
-    listingCache_get().cache_invalidate?.(posix.dirname(shown));
-    return envelope_ok(`${chalk.green('[+]')} wrote ${shown} (${content.length} bytes)\n`);
-  } finally {
-    temp.folder_remove();
+  // One proved write, for a fresh document and an existing one alike: an
+  // upload onto a held name would store a renamed sibling and leave the
+  // document as it was.
+  const mark: number = errorStack.checkpoint_mark();
+  const written: boolean = await file_write(remotePath, new Blob([Uint8Array.from(content)]));
+  // The folder's listing is stale by both its names, written or not: a write stages and moves files in it.
+  listingCache_get().cache_invalidate?.(posix.dirname(remotePath));
+  listingCache_get().cache_invalidate?.(posix.dirname(shown));
+  if (!written) {
+    const said: string = errorStack.stack_pop()?.message.replace(/^\[[^\]]*\]\s*\|\s*/, '') ?? `Could not write ${remotePath}`;
+    errorStack.checkpoint_drain(mark);
+    exitCode_set(1);
+    return envelope_error('', undefined, `config write: ${shown} was not written: ${said}\n`);
   }
+  return envelope_ok(`${chalk.green('[+]')} wrote ${shown} (${content.length} bytes)\n`);
 }

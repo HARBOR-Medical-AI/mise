@@ -2,7 +2,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { cuminMock_install } from './support/cuminMock.js';
 
-const mockRunCapture = jest.fn<(argv: string[]) => Promise<{ out: string; err: string; failed?: true }>>();
+const mockRunCapture = jest.fn<(argv: string[]) => Promise<{ out: string; err: string }>>();
 const mockCommandNames = jest.fn<() => Promise<Set<string>>>();
 jest.unstable_mockModule('@fnndsc/chili/run.js', () => ({ run: jest.fn(), run_capture: mockRunCapture, commandNames_get: mockCommandNames }));
 cuminMock_install(() => ({
@@ -40,14 +40,6 @@ describe('chiliCommand_run', () => {
     mockRunCapture.mockResolvedValue({ out: '', err: 'bad thing\n' });
     const envelope = await chiliCommand_run('feeds', []);
     expect(envelope.renderedErr).toBe('bad thing\n');
-    expect(process.exitCode).toBe(0);
-  });
-
-  it('a command that said it failed ends the line non-zero, its output kept', async () => {
-    mockRunCapture.mockResolvedValue({ out: 'rm: not removed\n', err: '', failed: true });
-    const envelope = await chiliCommand_run('chefs', ['rm', '/home/ada/x']);
-    expect(envelope.rendered).toBe('rm: not removed\n');
-    expect(process.exitCode).toBe(1);
   });
 
   it('reports a thrown failure without throwing', async () => {

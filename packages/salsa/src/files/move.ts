@@ -6,8 +6,8 @@
  * destination itself, or a name inside it when it is a folder). The final
  * name is chosen in this module and nowhere else: into a destination that
  * is a folder, or one written with a trailing slash, the entry keeps its
- * name. Then the proved holder moves by its id, a folder through its getter
- * by id, a file through `file_moveById`, whose older field is tried only
+ * name. Then the proved holder moves by its id, at CUBE's own address for
+ * it, a file through `file_moveById`, whose older field is tried only
  * after the place is shown free again. A file is moved only from the path
  * it was proved at: one moved or replaced since is not this move's to take.
  *
@@ -15,7 +15,9 @@
  * into itself or below itself (`EINVAL`). A link is not moved: it is
  * removed and made again. The proofs and the move go to one client, the
  * session's when the source was proved; a connection that changed before
- * the move refuses it.
+ * the move refuses it, and every request that changes anything is asked
+ * only while the bound client is still the session's, asked immediately
+ * before it.
  *
  * CUBE has no move that refuses a held destination, so the proof and the
  * move are two requests and something can arrive between them
@@ -138,14 +140,18 @@ async function file_moveTo(acts: HolderClient, holder: PathHolderRecord, src: st
     return vfs_fail('EIO', `the file proved at ${src} (id ${String(holder.id)}) is no longer seen there: nothing was moved, and what is at ${src} now is left alone`);
   }
   // Before an older CUBE's second spelling is tried: the file still where it
-  // was proved, and the place still free.
+  // was proved, and the place still free. The place is proved on the
+  // session's connection, so the proof counts only when the bound client is
+  // the session's both before it is begun and after it is answered; the move
+  // asks once more immediately before its second request.
   const place_recheck: () => Promise<boolean> = async (): Promise<boolean> => {
-    if (!await file_isAt(acts, holder.id, src)) return false;
+    if (!await file_isAt(acts, holder.id, src) || !await acts.current_is()) return false;
     const free: Result<PathProof> = await pathHolders_prove(final);
+    if (!await acts.current_is()) return false;
     return free.ok && free.value.kind === 'absent';
   };
   if (!await acts.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
-  const moved: Result<boolean> = await acts.file_moveById(holder.id, final, place_recheck);
+  const moved: Result<boolean> = await acts.file_moveById(holder.id, final, place_recheck, holder.href);
   return moved.ok ? vfs_ok(true) : vfs_failFromStack('EIO');
 }
 
@@ -163,7 +169,7 @@ async function holder_moveTo(acts: HolderClient, holder: PathHolderRecord, src: 
   if (holder.kind !== 'dir') return file_moveTo(acts, holder, src, final);
   if (holder.id === 0) return vfs_fail('EPERM', 'the root is not moved');
   if (!await acts.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
-  const moved: Result<boolean> = await acts.folder_moveById(holder.id, src, final);
+  const moved: Result<boolean> = await acts.folder_moveById(holder.id, src, final, holder.href);
   if (!moved.ok) return vfs_failFromStack('EIO');
   return moved.value ? vfs_ok(true) : vfs_fail('ENOENT', `${src} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it: nothing was moved`);
 }

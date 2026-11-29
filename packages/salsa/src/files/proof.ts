@@ -20,7 +20,7 @@
  * - PathAnswer: a proof, or the failure to make one (ProofFailure, a file on the way told apart).
  * - pathHolders_answer / pathHolders_prove: prove what holds a path, or that nothing does.
  * - holders_describe: the holders of an ambiguous path, in words.
- * - folderEmptiness_prove: prove whether a folder holds nothing.
+ * - folderEmptiness_prove: prove whether a proved folder holds nothing, asked of it by its id.
  *
  * Typical usage:
  * ```ts
@@ -31,16 +31,17 @@
  *
  * Dependencies: `files_listWhole` of `./index.js`, the strict listing, for
  * the three listings a folder has (dirs, files, links); `listedRow_name` of
- * `./listing.js`, the one rule for a row directly inside its folder; and
- * cumin's error stack, where the reason a proof failed is left. Paths are
- * absolute CUBE paths.
+ * `./listing.js`, the one rule for a row directly inside its folder; a
+ * bound `HolderClient` of cumin's, for a proved folder's own collections;
+ * and cumin's error stack, where the reason a proof failed is left. Paths
+ * are absolute CUBE paths.
  *
  * @module
  */
 
 import * as path from 'path';
 
-import { errorStack, Ok, Err, type Result } from '@fnndsc/cumin';
+import { errorStack, Ok, Err, type HolderClient, type Result } from '@fnndsc/cumin';
 
 import { files_listWhole, type ListingOutcome, type PathHolder } from './index.js';
 import { listedRow_name } from './listing.js';
@@ -408,41 +409,31 @@ export function holders_describe(holders: readonly PathHolderRecord[]): string {
 }
 
 /**
- * Proves whether a folder holds nothing.
+ * Proves whether a proved folder holds nothing, asked of the folder itself:
+ * its own three collections, by its id, on the client the proof was made
+ * with. A path is never listed for it: whatever a path names now may be
+ * another folder than the one proved.
  *
- * Every one of the folder's three listings must answer, in full: a listing
- * refused, one that could not be made, or one cut short leaves the question
- * open, and an open question is not "empty".
+ * Every one of the folder's three collections must answer, in full: one
+ * refused, one with no count, or one cut short leaves the question open,
+ * and an open question is not "empty".
  *
- * @param target - The absolute CUBE path of a folder that is there.
- * @returns True when all three listings answered in full and hold nothing,
- *   false when any holds a row; Err when the question stays open, with the
+ * @param acts - The client the folder was proved with.
+ * @param folder - The folder, as its proof named it.
+ * @returns True when all three answered in full and hold nothing, false
+ *   when any holds a row; Err when the question stays open, with the
  *   reason on the error stack.
  *
  * @example
  * ```ts
- * const empty: Result<boolean> = await folderEmptiness_prove('/home/ada/uploads/old');
+ * const empty: Result<boolean> = await folderEmptiness_prove(acts, { kind: 'dir', id: 7, href: null });
  * const removable: boolean = empty.ok && empty.value;
  * ```
  */
-export async function folderEmptiness_prove(target: string): Promise<Result<boolean>> {
-  let rows: number = 0;
-  for (const [asset] of HOLDER_KINDS) {
-    const outcome: ListingOutcome = await files_listWhole(asset, target);
-    if (outcome.kind === 'refused') {
-      errorStack.stack_push('error', `Cannot tell whether ${target} is empty: its ${asset} could not be read (${outcome.error.message})`);
-      return Err();
-    }
-    if (outcome.kind === 'missing') {
-      errorStack.stack_push('error', `Cannot tell whether ${target} is empty: its ${asset} could not be listed`);
-      return Err();
-    }
-    if (outcome.kind !== 'listing') continue;
-    if (outcome.data.incomplete !== undefined) {
-      errorStack.stack_push('error', `Cannot tell whether ${target} is empty: its ${asset} were not all read (${outcome.data.incomplete.reason})`);
-      return Err();
-    }
-    rows += (outcome.data.tableData ?? []).length;
+export async function folderEmptiness_prove(acts: HolderClient, folder: PathHolderRecord): Promise<Result<boolean>> {
+  if (folder.kind !== 'dir' || folder.id === 0) {
+    errorStack.stack_push('error', `Cannot tell whether ${folder.kind} ID ${String(folder.id)} is an empty folder: only a folder of CUBE's own is asked`);
+    return Err();
   }
-  return Ok(rows === 0);
+  return acts.folder_isEmptyById(folder.id);
 }

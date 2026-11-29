@@ -4,14 +4,18 @@
  * `replace.test.ts` replaces every cumin file call, so it cannot see what
  * cumin's own move does between two requests. Here `files_touch`, the swap,
  * the strict lookup and cumin's `file_moveById`, `file_locate` and
- * `file_deleteById` are all real. Only the SDK client beneath them is a
- * stand-in, over a store held in memory, and the upload, which answers as
- * CUBE does: with the stored path from the root.
+ * `file_deleteById` are all real. Only CUBE beneath them is a stand-in: its
+ * answers at a file's own address (`fetch`), over a store held in memory,
+ * and the upload, which answers as CUBE does: with the stored path from the
+ * root.
  */
 interface StoredFile { path: string; content: string }
 
-/** What one PUT is made to do, by its place in the order of all PUTs. */
-type PutFate = (id: number, body: Record<string, unknown>) => void;
+/** What CUBE answers one request with: a status, and a body sent as JSON. */
+interface CubeReply { status: number; body?: unknown }
+
+/** What one PUT is made to do, by its place in the order of all PUTs: CUBE's answer instead, or nothing (it is done). */
+type PutFate = (id: number, body: Record<string, unknown>) => CubeReply | void;
 
 const mockStore: {
   files: Map<number, StoredFile>;
@@ -31,32 +35,48 @@ function mockFile_put(path: string, content: string): number {
   return id;
 }
 
-/** CUBE's refusal of a rename field it does not know. */
-function mockRefusal_field(): Error {
-  return Object.assign(new Error('Bad Request'), { response: { status: 400, data: { path: ['This field is required.'] } } });
+/** A refusal as CUBE's renderer writes one: the serializer's errors as JSON in the message. */
+function mockRefusal_make(errors: unknown): CubeReply {
+  return { status: 400, body: { collection: { error: { message: typeof errors === 'string' ? errors : JSON.stringify(errors) } } } };
 }
 
-/** The SDK client: a file by id, with the rename and the delete it offers. */
-const mockClient = {
-  getUserFile: async (id: number) => {
-    const file: StoredFile | undefined = mockStore.files.get(id);
-    if (file === undefined) return null;
-    return {
-      data: { fname: file.path.slice(1) },
-      put: async (body: Record<string, unknown>): Promise<void> => {
-        mockStore.puts.push({ id, body });
-        const fate: PutFate | undefined = mockStore.putFates.get(mockStore.puts.length);
-        if (fate !== undefined) fate(id, body);
-        if (mockStore.legacyOnly && body.path === undefined) throw mockRefusal_field();
-        (mockStore.files.get(id) as StoredFile).path = String(body.upload_path ?? body.path);
-      },
-      _delete: async (): Promise<void> => {
-        mockStore.deleted.push(id);
-        mockStore.files.delete(id);
-      },
-    };
-  },
-};
+/** CUBE's refusal of a rename field it does not know. */
+function mockRefusal_field(): CubeReply {
+  return mockRefusal_make({ path: ['This field is required.'] });
+}
+
+/** The fields of a PUT's collection+json template. */
+function mockTemplate_read(body: unknown): Record<string, unknown> {
+  const data: Array<{ name: string; value: unknown }> = (body as { template: { data: Array<{ name: string; value: unknown }> } }).template.data;
+  return Object.fromEntries(data.map((one: { name: string; value: unknown }) => [one.name, one.value]));
+}
+
+/** A PUT at a file's own address: the rename, as the store does it. */
+function mockCube_put(id: number, file: StoredFile, body: Record<string, unknown>): CubeReply {
+  mockStore.puts.push({ id, body });
+  const fated: CubeReply | void = mockStore.putFates.get(mockStore.puts.length)?.(id, body);
+  if (fated !== undefined) return fated;
+  if (mockStore.legacyOnly && body.path === undefined) return mockRefusal_field();
+  file.path = String(body.upload_path ?? body.path);
+  return { status: 200 };
+}
+
+/** CUBE at a file's own address (`userfiles/<id>/`): where it is, its rename, its delete. */
+function mockCube_answer(method: string, url: string, sent: unknown): CubeReply {
+  const id: number = Number(/\/userfiles\/(\d+)\/$/.exec(url)?.[1]);
+  const file: StoredFile | undefined = mockStore.files.get(id);
+  if (file === undefined) return { status: 404 };
+  if (method === 'PUT') return mockCube_put(id, file, mockTemplate_read(sent));
+  if (method === 'DELETE') {
+    mockStore.deleted.push(id);
+    mockStore.files.delete(id);
+    return { status: 204 };
+  }
+  return { status: 200, body: { collection: { items: [{ data: [{ name: 'id', value: id }, { name: 'fname', value: file.path.slice(1) }] }], links: [] } } };
+}
+
+/** The client: its API root and token, which every request by id is built from. */
+const mockClient = { url: 'https://cube/api/v1/', auth: { token: 'T' } };
 
 /** The folders that are there: the root and /a. Any other could not be listed at all. */
 const mockObjCreate = jest.fn(async (context: string, where: string) => {
@@ -117,6 +137,10 @@ beforeEach(() => {
   Object.assign(mockStore, { files: new Map(), nextId: 100, puts: [], putFates: new Map(), legacyOnly: false, deleted: [], listings: 0, listingFaults: new Set() });
   oldId = mockFile_put(NAME, 'old');
   jest.spyOn(chrisIO, 'client_get').mockResolvedValue(mockClient as never);
+  jest.spyOn(global, 'fetch').mockImplementation(async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const reply: CubeReply = mockCube_answer(init?.method ?? 'GET', String(url), typeof init?.body === 'string' ? JSON.parse(init.body) : null);
+    return new Response(reply.body === undefined || reply.status === 204 ? null : JSON.stringify(reply.body), { status: reply.status });
+  });
   // The upload answers as CUBE does: the stored path, from the root, whatever spelling it was asked with.
   jest.spyOn(chrisIO, 'file_uploadReceipted').mockImplementation(async (blob: Blob, dir: string, name: string) => {
     const stored: string = `/${`${dir}/${name}`.replace(/^\/+/, '')}`;
@@ -136,7 +160,7 @@ describe('a second request for one move is made only after a second look', () =>
   it('the name cannot be shown free the second time, once the old file is aside: both copies stay, nothing is undone', async () => {
     const newId: number = mockStore.nextId;
     // PUT 2 is the new content's move onto the name; CUBE refuses its field.
-    mockStore.putFates.set(2, (): void => { throw mockRefusal_field(); });
+    mockStore.putFates.set(2, (): CubeReply => mockRefusal_field());
     // Proofs of a path in /a: the set-aside name, the name, then the name again before the second request.
     mockStore.listingFaults.add(3);
     expect(await file_replace(NAME, new Blob(['new']), oldId)).toBe(false);
@@ -150,9 +174,9 @@ describe('a second request for one move is made only after a second look', () =>
 
   it('the file was moved elsewhere between the two requests: no second request, nothing removed', async () => {
     const newId: number = mockStore.nextId;
-    mockStore.putFates.set(2, (id: number): void => {
+    mockStore.putFates.set(2, (id: number): CubeReply => {
       (mockStore.files.get(id) as StoredFile).path = '/a/taken-by-another.txt';
-      throw mockRefusal_field();
+      return mockRefusal_field();
     });
     expect(await file_replace(NAME, new Blob(['new']), oldId)).toBe(false);
     expect(puts_of(newId)).toHaveLength(1);
@@ -163,9 +187,7 @@ describe('a second request for one move is made only after a second look', () =>
 
   it('a 400 that is not about the field is the answer: one request, and the old file goes back', async () => {
     const newId: number = mockStore.nextId;
-    mockStore.putFates.set(2, (): void => {
-      throw Object.assign(new Error('Bad Request'), { response: { status: 400, data: { detail: 'Invalid file name.' } } });
-    });
+    mockStore.putFates.set(2, (): CubeReply => mockRefusal_make('Invalid file name.'));
     expect(await file_replace(NAME, new Blob(['new']), oldId)).toBe(false);
     expect(puts_of(newId)).toHaveLength(1);
     expect(content_at(NAME)).toBe('old');

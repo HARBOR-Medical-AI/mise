@@ -14,14 +14,16 @@
  * new at the same name is another thing, and does not count either way. Any
  * other end is its own outcome, accepted and not confirmed: not removed, not
  * failed before anything was asked, and never retried (one DELETE). The
- * deadline holds during a question too: an answer that comes after it is
- * not waited for.
+ * deadline holds during a question too: no question is begun after it, an
+ * answer that comes after it is not taken however it came, and one still
+ * out at the deadline is not waited for (its read is aborted).
  *
  * The proof, the delete and every question after it go to one client, the
  * session's when the proof began; a connection that changed before the
  * delete refuses it. A folder removed only if empty is asked by its id,
  * before and after its emptiness is read, whether it is still the folder at
- * the path: the emptiness read by path is then of the folder deleted by id.
+ * the path, and its emptiness is read of its own collections, by that id:
+ * never of whatever a path names now.
  *
  * Key components:
  * - RemovalOutcome: removed, absent (proved), unconfirmed, or refused with an errno (RemovalDone, RemovalAbsent, RemovalUnconfirmed, RemovalRefused).
@@ -36,9 +38,9 @@
  * ```
  *
  * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (the session's
- * client, bound as a `HolderClient`: a delete by id, a folder's place by id,
- * and whether a holder is gone), and cumin's error stack, whose newest
- * reason a refusal takes. Paths are absolute CUBE paths.
+ * client, bound as a `HolderClient`: a delete by id, a folder's place and
+ * emptiness by id, and whether a holder is gone), and cumin's error stack,
+ * whose newest reason a refusal takes. Paths are absolute CUBE paths.
  *
  * @module
  */
@@ -197,27 +199,31 @@ function connectionChanged_refuse(holder: PathHolderRecord | null, target: strin
 async function delete_ask(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
   if (!await acts.current_is()) return connectionChanged_refuse(holder, target);
   if (holder.kind === 'dir') {
-    const asked: Result<boolean> = await acts.folder_deleteById(holder.id);
+    const asked: Result<boolean> = await acts.folder_deleteById(holder.id, holder.href);
     if (!asked.ok) return stackRefusal_take('EIO', holder);
     return asked.value ? null : { kind: 'refused', errno: 'ENOENT', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it` };
   }
-  const asked: Result<boolean> = holder.kind === 'link' ? await acts.link_deleteById(holder.id, holder.href) : await acts.file_deleteById(holder.id);
+  const asked: Result<boolean> = holder.kind === 'link' ? await acts.link_deleteById(holder.id, holder.href) : await acts.file_deleteById(holder.id, holder.href);
   return asked.ok ? null : stackRefusal_take('EIO', holder);
 }
 
 /**
  * A question, answered within a time: what it answered, or null when the
- * time ran out first (the question is then not waited for).
+ * time ran out first. The question is begun here, after its time is set,
+ * and ended (its read aborted) when the time runs out.
  *
- * @param asked - The question, under way.
+ * @param ask - Begins the question, given the signal that ends it.
  * @param ms - The time left.
  * @returns The answer, or null.
  */
-async function answer_within(asked: Promise<Result<boolean>>, ms: number): Promise<Result<boolean> | null> {
+async function answer_within(ask: (signal: AbortSignal) => Promise<Result<boolean>>, ms: number): Promise<Result<boolean> | null> {
+  const ending: AbortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late: Promise<null> = new Promise<null>((resolve: (value: null) => void): void => { timer = setTimeout((): void => { resolve(null); }, ms); });
+  const late: Promise<null> = new Promise<null>((resolve: (value: null) => void): void => {
+    timer = setTimeout((): void => { ending.abort(); resolve(null); }, ms);
+  });
   try {
-    return await Promise.race([asked, late]);
+    return await Promise.race([ask(ending.signal), late]);
   } finally {
     clearTimeout(timer);
   }
@@ -239,7 +245,8 @@ async function interval_wait(ms: number): Promise<void> {
  * One delete is asked for, whatever comes after, on the client the proof
  * was made with, and only while that is still the session's. Then the
  * holder itself is asked whether it is gone, at once and once per interval
- * until the deadline, which holds during a question: one still unanswered
+ * until the deadline, which holds during a question: none is begun after
+ * it, an answer that came after it is not taken, and one still unanswered
  * at the deadline is not waited for. CUBE's acceptance of the delete is not
  * taken for its completion.
  *
@@ -262,9 +269,10 @@ export async function holder_remove(acts: HolderClient, holder: PathHolderRecord
   if (refused !== null) return refused;
   const deadline: number = Date.now() + wait.timeoutMs;
   let lastSaid: string = 'it gave no answer that says';
-  for (;;) {
-    const gone: Result<boolean> | null = await answer_within(acts.holder_isGone(holder), Math.max(deadline - Date.now(), 0));
-    if (gone === null) {
+  // No question is begun once the deadline has passed, and an answer counts only when it came before it.
+  while (Date.now() < deadline) {
+    const gone: Result<boolean> | null = await answer_within((signal: AbortSignal) => acts.holder_isGone(holder, signal), deadline - Date.now());
+    if (gone === null || Date.now() > deadline) {
       lastSaid = 'it had not answered by then';
       break;
     }
@@ -297,7 +305,8 @@ async function folderStill_check(acts: HolderClient, holder: PathHolderRecord, t
 
 /**
  * Proves a proved folder empty, bound to its id: the folder at the path is
- * asked by id to be the proved one before and after its listings are read.
+ * asked by id to be the proved one before and after its own collections
+ * are read, by that id.
  *
  * @param acts - The client the proof was made with.
  * @param holder - The folder.
@@ -307,7 +316,7 @@ async function folderStill_check(acts: HolderClient, holder: PathHolderRecord, t
 async function folderEmpty_check(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
   const before: RemovalOutcome | null = await folderStill_check(acts, holder, target);
   if (before !== null) return before;
-  const empty: Result<boolean> = await folderEmptiness_prove(target);
+  const empty: Result<boolean> = await folderEmptiness_prove(acts, holder);
   if (!empty.ok) return stackRefusal_take('EIO', holder);
   if (!empty.value) return { kind: 'refused', errno: 'ENOTEMPTY', holder };
   return folderStill_check(acts, holder, target);
@@ -327,7 +336,8 @@ async function scope_check(acts: HolderClient, holder: PathHolderRecord, scope: 
   const folder: boolean = holder.kind === 'dir';
   if (scope === 'entry' && folder) return { kind: 'refused', errno: 'EISDIR', holder };
   if ((scope === 'tree' || scope === 'emptyFolder') && !folder) return { kind: 'refused', errno: 'ENOTDIR', holder };
-  return scope === 'emptyFolder' ? folderEmpty_check(acts, holder, target) : null;
+  if (scope !== 'emptyFolder') return null;
+  return holder.id === 0 ? { kind: 'refused', errno: 'EPERM', holder, reason: 'the root is not removed' } : folderEmpty_check(acts, holder, target);
 }
 
 /**
