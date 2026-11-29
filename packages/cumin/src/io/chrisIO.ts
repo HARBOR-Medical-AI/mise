@@ -15,6 +15,7 @@ import {
   itemStatus_probe,
   type DeleteAnswer,
 } from "./holderIO.js";
+import { userFilesUrl_build } from "./holderRequest.js";
 import { file_uploadReceipted as fileReceipted_upload, type UploadReceipt } from "./holderUpload.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
@@ -433,7 +434,7 @@ export class ChrisIO {
       watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
       let uploaded: Record<string, unknown>;
       try {
-        uploaded = await client_userFileUpload(client, fullPath, watch.file, abandon.signal);
+        uploaded = await client_userFileUpload(client, { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal });
       } finally {
         watch.stop();
       }

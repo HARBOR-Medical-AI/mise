@@ -576,3 +576,70 @@ describe('a folder found at a path now, never through the session\'s memo', () =
     await expect(opened.folder.listing_readWhole('dirs')).rejects.toThrow('CUBE answered 500 for folder ID 8');
   });
 });
+
+describe('an upload goes to the address built from the client\'s API root, and follows no redirect', () => {
+  /** Where a fixture CUBE's API root says user files go: another path than the root's own. */
+  const ADVERTISED: string = 'https://cube/archive/api/v1/userfiles/';
+  /** Another origin a redirect points at. */
+  const ELSEWHERE: string = 'https://elsewhere/api/v1/userfiles/';
+  /** What CUBE answers a stored upload with. */
+  const STORED: Record<string, unknown> = collection_make([item_make({ id: 41, fname: 'home/ada/x.txt' })]);
+
+  /** A client whose API root advertised an address for user files, as chrisapi's `setUrls` fills it. */
+  function clientAdvertising_make(advertised: string): Client {
+    const client: Client = client_make();
+    client.userFilesUrl = advertised;
+    return client;
+  }
+
+  /** Answers every upload with `status`; a redirect is followed as fetch does unless told not to, and stored there. */
+  function cube_takeUploads(status: number): void {
+    fetchSpy.mockImplementation(async (url: string, init: RequestInit): Promise<Response> => {
+      const method: string = init.method ?? 'GET';
+      asked.push({ method, url, body: null, signal: init.signal ?? null });
+      const redirect: boolean = status >= 300 && status < 400;
+      if (redirect && init.redirect === 'manual') return new Response(null, { status, headers: { Location: ELSEWHERE } });
+      if (redirect) {
+        // fetch's default: a 307 is asked again at its Location, the form and the token with it.
+        asked.push({ method, url: ELSEWHERE, body: null, signal: init.signal ?? null });
+        return new Response(JSON.stringify(STORED), { status: 201 });
+      }
+      return new Response(JSON.stringify(STORED), { status });
+    });
+  }
+
+  it('an advertised /archive/api/v1/userfiles/ is never asked: every upload posts to <root>userfiles/', async () => {
+    const client: Client = clientAdvertising_make(ADVERTISED);
+    mockClientGet.mockResolvedValue(client);
+    cube_takeUploads(201);
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(true);
+    expect(await io.file_upload(new Blob(['x']), '/home/ada', 'x.txt')).toBe(true);
+    expect((await io.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(true);
+    expect(asked.map((one: Asked): string => `${one.method} ${one.url}`)).toEqual(Array(3).fill(`POST ${ROOT}userfiles/`));
+  });
+
+  it('a 307 to another origin is refused, not followed, and the refusal names only the origin expected', async () => {
+    const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
+    mockClientGet.mockResolvedValue(client);
+    cube_takeUploads(307);
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(false);
+    const said: string = errorStack.stack_pop()?.message ?? '';
+    expect(said).toContain('redirect (HTTP 307)');
+    expect(said).toContain('https://cube');
+    expect(said).not.toContain('elsewhere');
+    expect(await io.file_upload(new Blob(['x']), '/home/ada', 'x.txt')).toBe(false);
+    expect(asked.map((one: Asked): string => one.url)).toEqual([`${ROOT}userfiles/`, `${ROOT}userfiles/`]);
+  });
+
+  it('a connection that changes just before the POST: no POST at all', async () => {
+    const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
+    cube_takeUploads(201);
+    let asks: number = 0;
+    const acts: HolderClient = new HolderClient(client, async () => (asks++ === 0 ? client : client_make()));
+    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(false);
+    expect(asked).toEqual([]);
+    expect(errorStack.stack_pop()?.message).toContain('the connection to CUBE changed');
+  });
+});

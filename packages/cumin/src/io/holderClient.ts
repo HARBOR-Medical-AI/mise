@@ -260,7 +260,7 @@ export class HolderClient {
 
   /**
    * {@link file_uploadReceipted}, on this client, asked only while it is
-   * still the session's.
+   * still the session's: at the start, and again immediately before the post.
    *
    * @param content - The content.
    * @param uploadDir - The folder to upload into.
@@ -277,6 +277,6 @@ export class HolderClient {
       errorStack.stack_push("error", `Did not upload ${filename} to ${uploadDir}: the connection to CUBE changed after the place was proved; nothing was asked`);
       return Err<UploadReceipt>();
     }
-    return file_uploadReceipted(this.client, content, uploadDir, filename);
+    return file_uploadReceipted(this.client, content, uploadDir, filename, async (): Promise<boolean> => this.current_is());
   }
 }

@@ -13,6 +13,7 @@
  * Key components:
  * - StoreKind, StoreHolder: what holds a path, as a proof names it.
  * - itemUrl_build, itemHref_matches, itemHref_refusal: CUBE's address for an item, and a row's address checked against it.
+ * - userFilesUrl_build: CUBE's address for a new user file.
  * - folderListUrl_build, folderSearchUrl_build: a folder's own collections, and the search for the folder at a path.
  * - cube_ask: one request, with the client's token, no redirect followed, a deadline held.
  * - answerItem_read, itemFields_read, answerRefusal_read, refusalWords_read, answerList_read: what an answer carries.
@@ -168,6 +169,23 @@ function routeUrl_build(client: Client, route: string, id: number): string | nul
  */
 export function itemUrl_build(client: Client, kind: StoreKind, id: number): string | null {
   return routeUrl_build(client, ITEM_ROUTES[kind], id);
+}
+
+/**
+ * CUBE's own address for a new user file: the client's API root and the
+ * file route, never the address the root's own answer advertised.
+ *
+ * @param client - The client the upload is made on.
+ * @returns The address, or null for a client with no usable root.
+ *
+ * @example
+ * ```ts
+ * userFilesUrl_build(client); // 'https://cube/api/v1/userfiles/'
+ * ```
+ */
+export function userFilesUrl_build(client: Client): string | null {
+  const root: URL | null = apiRoot_read(client);
+  return root === null ? null : new URL(`${ITEM_ROUTES.file}/`, root).href;
 }
 
 /**

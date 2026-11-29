@@ -219,7 +219,7 @@
   "packages/cumin": {
     "@typescript-eslint/explicit-function-return-type": 4,
     "@typescript-eslint/explicit-module-boundary-types": 2,
-    "@typescript-eslint/naming-convention": 243,
+    "@typescript-eslint/naming-convention": 242,
     "@typescript-eslint/no-base-to-string": 6,
     "@typescript-eslint/no-confusing-void-expression": 1,
     "@typescript-eslint/no-deprecated": 1,

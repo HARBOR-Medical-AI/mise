@@ -292,8 +292,30 @@ export async function client_adminPluginUpload(
 }
 
 /**
+ * One file to post to CUBE's user files, where, and under what.
+ *
+ * @example
+ * ```ts
+ * const upload: UserFileUpload = { url: 'https://cube/api/v1/userfiles/', uploadPath: 'home/ada/x.txt', file, signal };
+ * ```
+ */
+export interface UserFileUpload {
+  /** CUBE's own address for a new user file, built from the client's API root (cumin's `userFilesUrl_build`); null when none could be built. */
+  readonly url: string | null;
+  /** The file's full CUBE path, without a leading slash. */
+  readonly uploadPath: string;
+  /** The bytes, under the name they are sent as. */
+  readonly file: File;
+  /** Abandons the request (and its socket) when aborted; the abort's reason is what the upload rejects with. */
+  readonly signal: AbortSignal;
+  /** Asked immediately before the post, when given; false posts nothing. */
+  readonly stillCurrent?: () => Promise<boolean>;
+}
+
+/**
  * Posts one file to CUBE's user files, the multipart form chrisapi's
- * `uploadFile` sends, over fetch.
+ * `uploadFile` sends, over fetch, at the address given and no other: no
+ * redirect is followed.
  *
  * fetch reads a form's file only as the connection takes its bytes, so a
  * file whose reads are watched (cumin's `upload_watchStalls`) shows the
@@ -301,32 +323,27 @@ export async function client_adminPluginUpload(
  * it is sent, and holds a fixed 30 s deadline over the whole request.
  *
  * @param client - Connected CUBE client whose token authorizes the upload.
- * @param uploadPath - The file's full CUBE path, without a leading slash.
- * @param file - The bytes, under the name they are sent as.
- * @param signal - Abandons the request (and its socket) when aborted; the
- *   abort's reason is what the returned promise rejects with.
+ * @param upload - The address, the path, the bytes, the signal, and the question asked before the post.
  * @returns The new file's fields (`id`, `fname`, …), decoded from the Collection+JSON item.
- * @throws {Error} When CUBE refuses (its reason in the message), or the signal's reason.
+ * @throws {Error} When no address was built, the connection changed, CUBE
+ *   answers with a redirect or refuses (its reason in the message), or the signal's reason.
  */
-export async function client_userFileUpload(
-  client: Client,
-  uploadPath: string,
-  file: File,
-  signal: AbortSignal,
-): Promise<Record<string, unknown>> {
-  if (!client.userFilesUrl) await client.setUrls();
+export async function client_userFileUpload(client: Client, upload: UserFileUpload): Promise<Record<string, unknown>> {
+  if (upload.url === null) throw new Error("no address of CUBE's own can be built for the upload; nothing was asked");
   const form: FormData = new FormData();
-  form.append('upload_path', uploadPath);
-  form.append('fname', file);
-  const response: Response = await fetch(client.userFilesUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${client_authGet(client).token}`,
-      Accept: 'application/vnd.collection+json',
-    },
-    body: form,
-    signal,
-  });
+  form.append('upload_path', upload.uploadPath);
+  form.append('fname', upload.file);
+  const headers: Headers = new Headers();
+  headers.set('Authorization', `Token ${client_authGet(client).token}`);
+  headers.set('Accept', 'application/vnd.collection+json');
+  if (upload.stillCurrent !== undefined && !await upload.stillCurrent()) {
+    throw new Error('the connection to CUBE changed after the place was proved; nothing was asked');
+  }
+  const response: Response = await fetch(upload.url, { method: 'POST', headers, body: form, redirect: 'manual', signal: upload.signal });
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    // The redirect's target is never named: it may carry a user, a query or a fragment.
+    throw new Error(`CUBE answered the upload with a redirect (HTTP ${String(response.status)}), which was not followed; the upload goes only to CUBE's own address for user files, at ${new URL(upload.url).origin}`);
+  }
   const text: string = await response.text();
   if (!response.ok) throw new Error(`CUBE refused the upload (HTTP ${response.status}): ${refusalReason_extract(text)}`);
   return collectionItemFields_decode(text);

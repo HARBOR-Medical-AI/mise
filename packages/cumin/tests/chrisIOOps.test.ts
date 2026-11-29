@@ -308,7 +308,7 @@ function cube_fake(upload: FakeUpload = {}): jest.SpyInstance {
     const form: FormData = init?.body as FormData;
     const uploadPath: string = String(form.get('upload_path'));
     const file: File = form.get('fname') as File;
-    const seen = { url: String(input), uploadPath, bytes: 0, authorization: String((init?.headers as Record<string, string>).Authorization) };
+    const seen = { url: String(input), uploadPath, bytes: 0, authorization: new Headers(init?.headers).get('Authorization') ?? '' };
     posted.push(seen);
     const aborted: Promise<never> = new Promise<never>((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
@@ -332,9 +332,9 @@ function cube_fake(upload: FakeUpload = {}): jest.SpyInstance {
   return fetchSpy;
 }
 
-/** A connected client as the upload uses it: its user-files address and token, and the file lookup a rename needs. */
+/** A connected client as the upload uses it: its API root and token, and the file lookup a rename needs. */
 const uploadClient = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  userFilesUrl: 'https://cube.example.org/api/v1/userfiles/',
+  url: 'https://cube.example.org/api/v1/',
   auth: { token: 'T0K' },
   ...extra,
 });
@@ -352,13 +352,12 @@ describe('file_upload', () => {
     expect(getUserFile).not.toHaveBeenCalled();
   });
 
-  it('asks the client for its addresses when it has none yet', async () => {
+  it('posts to the address built from the API root, never asking the client for the links its root advertises', async () => {
     cube_fake();
-    const client: Record<string, unknown> = { auth: { token: 'T0K' } };
-    client.setUrls = jest.fn(async () => { client.userFilesUrl = 'https://cube.example.org/api/v1/userfiles/'; });
-    mockClientGet.mockResolvedValue(client);
+    const setUrls: jest.Mock = jest.fn(async () => undefined);
+    mockClientGet.mockResolvedValue(uploadClient({ userFilesUrl: 'https://cube.example.org/archive/api/v1/userfiles/', setUrls }));
     expect(await io().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
-    expect(client.setUrls).toHaveBeenCalled();
+    expect(setUrls).not.toHaveBeenCalled();
     expect(posted[0]?.url).toBe('https://cube.example.org/api/v1/userfiles/');
   });
 
