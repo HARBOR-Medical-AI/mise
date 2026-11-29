@@ -114,7 +114,7 @@ The filesystem vocabulary currently maps these kinds; the map grows as commands 
 | `fs.mkdir` | `MkdirOutcome[]` | `mkdir`: per-directory `{ path, created }`.
 | `fs.touch` | `TouchOutcome[]` | `touch`: per-file `{ path, created }`.
 | `fs.cat` | `CatOutcome[]` | `cat`: per-file `{ path, ok, binary, bytes? }`; the content itself is the `rendered` channel.
-| `fs.rm` | `RmOutcome[]` | `rm`: per-target `{ path, removed, skipped }`.
+| `fs.rm` | `RmOutcome[]` | `rm`: per-target `{ path, removed, skipped }`, and `unconfirmed: true` when the store accepted a removal and was not seen to finish it.
 | `fs.cp` | `CpModelData` | `cp`: the destination plus per-source outcomes and copied/failed counts.
 | `fs.mv` | `MvModelData` | `mv`: the destination plus per-source outcomes and moved/failed counts.
 |===

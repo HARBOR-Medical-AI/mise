@@ -145,11 +145,13 @@ function mockCube_read(where: string): Result<Buffer> {
   return Ok(Buffer.from(entry.content));
 }
 
-/** CUBE's requests by id: a delete, a move, a file's place, and whether a deleted thing still answers. */
+/** CUBE's requests by id, on the client the proof was made with: a delete, a move, a file's and a folder's place, and whether a deleted thing still answers. */
 const mockIO = {
+  current_is: jest.fn(async () => true),
+  folder_pathById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
   folder_deleteById: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) !== undefined && mockState.cube.delete_byId(id))),
   file_deleteById: jest.fn(async (id: number) => (mockState.cube.delete_byId(id) ? Ok(true) : Err())),
-  link_deleteByHref: jest.fn(async () => Err()),
+  link_deleteById: jest.fn(async () => Err()),
   holder_isGone: jest.fn(async (holder: { id: number }) => {
     const ghost: { reads: number } | undefined = mockState.ghosts.get(holder.id);
     if (ghost !== undefined && ghost.reads > 0) {
@@ -158,8 +160,9 @@ const mockIO = {
     }
     return Ok(mockState.cube.path_ofId(holder.id) === undefined);
   }),
-  folder_moveById: jest.fn(async (id: number, dest: string) => {
+  folder_moveById: jest.fn(async (id: number, proved: string, dest: string) => {
     const at: string | undefined = mockState.cube.path_ofId(id);
+    if (at !== undefined && at !== proved) return Err();
     return Ok(at !== undefined && mockState.cube.move(at, dest));
   }),
   file_moveById: jest.fn(async (id: number, dest: string) => {
@@ -168,7 +171,7 @@ const mockIO = {
   }),
   file_locate: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
 };
-jest.mock('@fnndsc/cumin', () => ({ ...jest.requireActual('@fnndsc/cumin'), chrisIO: mockIO }));
+jest.mock('@fnndsc/cumin', () => ({ ...jest.requireActual('@fnndsc/cumin'), chrisIO: { holderClient_bind: async () => Ok(mockIO) } }));
 
 jest.mock('../src/files/index', () => ({
   files_listOutcome: async (_opts: unknown, asset: string, folder: string) => mockCube_list(asset, folder),

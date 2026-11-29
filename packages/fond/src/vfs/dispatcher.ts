@@ -43,8 +43,8 @@ const VFS_FALLBACK_NONE: VFSProvider = {
   async cp(src: string): Promise<VfsOutcome> {
     return vfs_fail("ENOENT", `cp: no mount serves ${src}`);
   },
-  holder_prove(): Promise<VfsOutcome<HolderProof>> {
-    return Promise.resolve(vfs_ok({ kind: "absent" }));
+  holder_prove(where: string): Promise<VfsOutcome<HolderProof>> {
+    return Promise.resolve(vfs_fail("EIO", `cannot prove what holds ${where}: nothing serves this path`));
   },
 };
 
@@ -477,7 +477,10 @@ export class VFSDispatcher {
   }
 
   /**
-   * Renames within one mount; a rename across mounts answers `EXDEV`.
+   * Renames within one mount; a rename across mounts answers `EXDEV`, and
+   * so does one with an operand no mount owns (a parent of mounts, or a
+   * path below one), as asked or as resolved: such a path is handed to the
+   * fallback only for want of an owner, and nothing behind it is a folder.
    *
    * @param src - The absolute path now.
    * @param dest - The absolute path it takes, or with `mvNaming` a folder it goes into.
@@ -488,11 +491,33 @@ export class VFSDispatcher {
     const provider: VFSProvider = this.provider_get(src);
     if (provider !== this.provider_get(dest)) return vfs_fail('EXDEV');
     if (!provider.rename) return vfs_fail('EROFS');
+    const asked: VfsOutcome<never> | null = this.renameOwnerless_refuse(src) ?? this.renameOwnerless_refuse(dest);
+    if (asked !== null) return asked;
     const from: VfsOutcome<string> = await this.pathFor_provider(provider, src, 'source path', 'mv');
     if (!from.ok) return from;
     const to: VfsOutcome<string> = await this.pathFor_provider(provider, dest, 'destination path', 'mv');
     if (!to.ok) return to;
+    // A resolver can answer a path another mount owns, or one no mount owns.
+    for (const resolved of [from.value, to.value]) {
+      const ownerless: VfsOutcome<never> | null = this.renameOwnerless_refuse(resolved);
+      if (ownerless !== null) return ownerless;
+      if (this.provider_get(resolved) !== provider) return vfs_fail('EXDEV', `mv: ${resolved} is on another mount`);
+    }
     return options === undefined ? provider.rename(from.value, to.value) : provider.rename(from.value, to.value, options);
+  }
+
+  /**
+   * The refusal of a rename with an operand no mount owns: a parent of
+   * mounts, or a path below one that the fallback would be handed for want
+   * of an owner. Nothing is moved out of one or into one.
+   *
+   * @param pathStr - An operand, as asked or as resolved.
+   * @returns `EXDEV`, or null when every step up has an owner.
+   */
+  private renameOwnerless_refuse(pathStr: string): VfsOutcome<never> | null {
+    const ownerless: string | null = this.ownerless_find(pathStr);
+    if (ownerless === null) return null;
+    return vfs_fail('EXDEV', `mv: ${ownerless} is a folder of mounts, and nothing is moved out of it or into it`);
   }
 
   /**

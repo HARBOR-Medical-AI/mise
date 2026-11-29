@@ -137,7 +137,8 @@ describe('a removal accepted and not seen done', () => {
     const envelope = await rm_run({ ...RM, recursive: true, paths: ['old'] });
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("rm: cannot remove 'old': CUBE accepted the removal of /home/me/old, and it was not seen gone within 15s");
-    expect(envelope.model).toEqual({ kind: 'fs.rm', data: [{ path: 'old', removed: false, skipped: false }] });
+    // Not removed, and not kept either: its own state, so a surface does not read it as kept.
+    expect(envelope.model).toEqual({ kind: 'fs.rm', data: [{ path: 'old', removed: false, skipped: false, unconfirmed: true }] });
     expect(invalidate).toHaveBeenCalledWith('/home/me');
     expect(invalidateTree).toHaveBeenCalledWith('/home/me/old');
     expect(asked).toEqual(['prove /home/me/old', 'rmTree /home/me/old']);
@@ -181,6 +182,20 @@ describe('rmdir and mv decide on the proof first', () => {
     expect(calls).toEqual([['/home/me/a.txt', '/home/me/docs', { mvNaming: true, intoFolder: true }]]);
     state.dispatcher = new VFSDispatcher(store_make({ proof: vfs_ok({ kind: 'absent' }) }, []));
     expect((await mv_run({ sources: ['gone'], dest: 'docs' })).renderedErr).toContain('Source not found: /home/me/gone');
+  });
+});
+
+describe('mv moves nothing toward a parent of mounts', () => {
+  it('a source moved toward a synthetic parent of mounts, or an unowned child of one, makes no rename', async () => {
+    const asked: string[] = [];
+    state.dispatcher = new VFSDispatcher(store_make({ proof: vfs_ok({ kind: 'held', holder: 'file' }) }, asked));
+    state.dispatcher.provider_register(new MemoryVfsProvider('/net/pacs'));
+    const toParent = await mv_run({ sources: ['/home/me/a.txt'], dest: '/net' });
+    expect(toParent.status).toBe('error');
+    expect(toParent.renderedErr).toContain('mv: /net is a folder of mounts, and nothing is moved out of it or into it');
+    expect((await mv_run({ sources: ['/home/me/a.txt'], dest: '/net/foo' })).status).toBe('error');
+    expect((await mv_run({ sources: ['/home/me/a.txt'], dest: '/net/' })).status).toBe('error');
+    expect(asked.filter((line: string): boolean => line.startsWith('rename'))).toEqual([]);
   });
 });
 

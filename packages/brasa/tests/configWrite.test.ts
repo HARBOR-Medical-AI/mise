@@ -10,7 +10,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const uploadPath = jest.fn<(local: string, remote: string) => Promise<boolean>>();
-const replaceContent = jest.fn<(remote: string, local: string) => Promise<{ success: boolean }>>();
+const replaceContent = jest.fn<(remote: string, content: string | Uint8Array) => Promise<{ success: boolean }>>();
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   files_uploadPath: uploadPath,
@@ -70,7 +70,7 @@ describe('config write', () => {
     uploadPath.mockResolvedValue(false);
     const env = await builtin_config(['write', '/home/t/x.desk', encode('a')]);
     expect(env.status).toBe('ok');
-    expect(replaceContent).toHaveBeenCalledWith('/home/t/x.desk', expect.stringContaining('chell-config-'));
+    expect(replaceContent).toHaveBeenCalledWith('/home/t/x.desk', Buffer.from('a'));
   });
 
   it('reports failure when both paths refuse', async () => {

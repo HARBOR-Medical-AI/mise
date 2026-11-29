@@ -102,10 +102,10 @@ describe('a mount with its own verbs and no proof', () => {
     expect(await d.holder_prove('/proc/tags/qc')).toEqual({ ok: false, errno: 'EROFS', reason: 'cannot prove what holds /proc/tags/qc: its mount offers no proof' });
   });
 
-  it('a session with no backend holds nothing, and says so as a proof', async () => {
+  it('a session with no backend proves nothing: nothing serves the path, which is no absence', async () => {
     const d = new VFSDispatcher();
     expect(d.holderProof_offered('/home/ada/x')).toBe(true);
-    expect(await d.holder_prove('/home/ada/x')).toEqual({ ok: true, value: { kind: 'absent' } });
+    expect(await d.holder_prove('/home/ada/x')).toEqual({ ok: false, errno: 'EIO', reason: 'cannot prove what holds /home/ada/x: nothing serves this path' });
   });
 });
 
@@ -116,6 +116,20 @@ describe('a rename hands its naming to the mount', () => {
     await d.rename('/a', '/b');
     await d.rename('/a', '/b', { mvNaming: true, intoFolder: true });
     expect(calls).toEqual([['/a', '/b'], ['/a', '/b', { mvNaming: true, intoFolder: true }]]);
+  });
+
+  it('moves nothing out of or into a parent of mounts, or a path below one, as asked or as resolved', async () => {
+    const calls: unknown[][] = [];
+    const d = new VFSDispatcher(recorder('', [], { rename: async (...args: unknown[]): Promise<VfsOutcome> => { calls.push(args); return vfs_ok(true); } }));
+    d.provider_register(new MemoryVfsProvider('/net/pacs'));
+    expect(await d.rename('/home/x', '/net', { mvNaming: true })).toEqual({ ok: false, errno: 'EXDEV', reason: 'mv: /net is a folder of mounts, and nothing is moved out of it or into it' });
+    expect(await d.rename('/home/x', '/net/foo')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(await d.rename('/net/foo', '/home/x')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    d.pathResolver_register(async (p: string): Promise<string> => (p === '/home/link' ? '/net/foo' : p));
+    expect(await d.rename('/home/x', '/home/link')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(calls).toEqual([]);
+    expect(await d.rename('/home/x', '/home/y')).toEqual({ ok: true, value: true });
+    expect(calls).toEqual([['/home/x', '/home/y']]);
   });
 });
 

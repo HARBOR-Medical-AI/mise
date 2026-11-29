@@ -95,7 +95,7 @@ export async function builtin_config(args: string[]): Promise<CommandEnvelope> {
  */
 async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 'write'>): Promise<CommandEnvelope> {
   const rawPath: string = args.operands.path;
-  const content: Buffer = Buffer.from(args.operands.content, 'base64');
+  const content: Uint8Array = Buffer.from(args.operands.content, 'base64');
   if (content.length > CONFIG_WRITE_LIMIT) {
     exitCode_set(1);
     return envelope_error('', undefined, 'config write: a config document is a note, not a dataset (256KB limit).\n');
@@ -108,10 +108,11 @@ async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 
   const tmpPath: string = temp.path;
   try {
     // A fresh document uploads; an existing one is replaced in place (the
-    // edit idiom: CFS files are immutable, so replace = delete + upload).
+    // edit idiom: staged beside it, the old set aside, the new moved onto
+    // the name, the old removed last).
     let uploaded: boolean = await files_uploadPath(tmpPath, remotePath);
     if (!uploaded) {
-      const replaced: EditResult = await file_replaceContent(remotePath, tmpPath);
+      const replaced: EditResult = await file_replaceContent(remotePath, content);
       uploaded = replaced.success;
     }
     if (!uploaded) {

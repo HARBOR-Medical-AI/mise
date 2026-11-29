@@ -20,8 +20,10 @@
  *
  * @module
  */
-import { path_remove, type RemovalOutcome } from "@fnndsc/salsa";
 import { errno_words } from "@fnndsc/fond";
+import { path_remove, type RemovalOutcome } from "@fnndsc/salsa";
+
+import { chiliRun_fail } from "../../screen/output.js";
 import { path_resolveChrisFs } from "../../utils/cli.js";
 
 /**
@@ -98,4 +100,21 @@ export async function files_rm(targetPath: string, options: RmOptions = {}): Pro
       error: errorMsg
     };
   }
+}
+
+/**
+ * Ends the running command non-zero when a removal failed, or CUBE accepted
+ * it and was not seen to finish it: what `chefs rm` exits with.
+ *
+ * @param result - What the removal came to.
+ * @returns The result, as given.
+ *
+ * @example
+ * ```ts
+ * chiliLog(rm_render(rmResult_settle(await files_rm('scratch', { recursive: true }))));
+ * ```
+ */
+export function rmResult_settle(result: RmResult): RmResult {
+  if (!result.success || result.unconfirmed === true) chiliRun_fail();
+  return result;
 }

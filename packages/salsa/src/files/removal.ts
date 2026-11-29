@@ -1,10 +1,10 @@
 /**
- * @file Removing what holds a CUBE path: on proof of what it is, by its id or its address, and confirmed gone.
+ * @file Removing what holds a CUBE path: on proof of what it is, by its id, and confirmed gone.
  *
  * What is removed is decided once, on a whole proof of the path
  * (`pathHolders_answer`): one holder, of the kind the removal allows. That
- * holder is then acted on as the proof named it, a folder and a file by id,
- * a link by its address, and never found again by listing its parent or by
+ * holder is then acted on as the proof named it, by its id (a link at
+ * CUBE's own address for that id), and never found again by listing its parent or by
  * looking its id up in the last page of a collection.
  *
  * CUBE accepts a delete before it has done it (a folder's DELETE answers
@@ -13,7 +13,15 @@
  * folder by id answering none, a link or a file answering 404. Something
  * new at the same name is another thing, and does not count either way. Any
  * other end is its own outcome, accepted and not confirmed: not removed, not
- * failed before anything was asked, and never retried (one DELETE).
+ * failed before anything was asked, and never retried (one DELETE). The
+ * deadline holds during a question too: an answer that comes after it is
+ * not waited for.
+ *
+ * The proof, the delete and every question after it go to one client, the
+ * session's when the proof began; a connection that changed before the
+ * delete refuses it. A folder removed only if empty is asked by its id,
+ * before and after its emptiness is read, whether it is still the folder at
+ * the path: the emptiness read by path is then of the folder deleted by id.
  *
  * Key components:
  * - RemovalOutcome: removed, absent (proved), unconfirmed, or refused with an errno (RemovalDone, RemovalAbsent, RemovalUnconfirmed, RemovalRefused).
@@ -27,14 +35,15 @@
  * if (removed.kind === 'unconfirmed') say(removed.reason);
  * ```
  *
- * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (a delete by
- * id or by address, and whether a holder is gone), and cumin's error stack,
- * whose newest reason a refusal takes. Paths are absolute CUBE paths.
+ * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (the session's
+ * client, bound as a `HolderClient`: a delete by id, a folder's place by id,
+ * and whether a holder is gone), and cumin's error stack, whose newest
+ * reason a refusal takes. Paths are absolute CUBE paths.
  *
  * @module
  */
 
-import { chrisIO, errorStack, type Result, type StackMessage } from '@fnndsc/cumin';
+import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
 import type { VfsErrno } from '@fnndsc/fond';
 
 import { folderEmptiness_prove, holders_describe, pathHolders_answer, type PathAnswer, type PathHolderRecord } from './proof.js';
@@ -166,80 +175,159 @@ function stackRefusal_take(errno: VfsErrno, holder: PathHolderRecord | null): Re
 }
 
 /**
- * Asks CUBE to delete one holder, as its proof named it.
+ * The refusal of an act whose client is no longer the session's.
  *
+ * @param holder - What was to be acted on, when it was known.
+ * @param target - Its path, for the words.
+ * @returns `EIO`, nothing having been asked.
+ */
+function connectionChanged_refuse(holder: PathHolderRecord | null, target: string): RemovalOutcome {
+  return { kind: 'refused', errno: 'EIO', holder, reason: `the connection to CUBE changed after ${target} was proved: nothing was removed` };
+}
+
+/**
+ * Asks CUBE to delete one holder, as its proof named it, on the client the
+ * proof was made with.
+ *
+ * @param acts - The client the proof was made with.
  * @param holder - The holder.
  * @param target - Its path, for the words.
  * @returns Null when the delete was accepted; the refusal otherwise.
  */
-async function delete_ask(holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
+async function delete_ask(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
+  if (!await acts.current_is()) return connectionChanged_refuse(holder, target);
   if (holder.kind === 'dir') {
-    const asked: Result<boolean> = await chrisIO.folder_deleteById(holder.id);
+    const asked: Result<boolean> = await acts.folder_deleteById(holder.id);
     if (!asked.ok) return stackRefusal_take('EIO', holder);
     return asked.value ? null : { kind: 'refused', errno: 'ENOENT', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it` };
   }
-  if (holder.kind === 'link') {
-    if (holder.href === null) return { kind: 'refused', errno: 'EIO', holder, reason: `the link at ${target} carries no address to remove it by` };
-    const asked: Result<boolean> = await chrisIO.link_deleteByHref(holder.href);
-    return asked.ok ? null : stackRefusal_take('EIO', holder);
-  }
-  const asked: Result<boolean> = await chrisIO.file_deleteById(holder.id);
+  const asked: Result<boolean> = holder.kind === 'link' ? await acts.link_deleteById(holder.id, holder.href) : await acts.file_deleteById(holder.id);
   return asked.ok ? null : stackRefusal_take('EIO', holder);
+}
+
+/**
+ * A question, answered within a time: what it answered, or null when the
+ * time ran out first (the question is then not waited for).
+ *
+ * @param asked - The question, under way.
+ * @param ms - The time left.
+ * @returns The answer, or null.
+ */
+async function answer_within(asked: Promise<Result<boolean>>, ms: number): Promise<Result<boolean> | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late: Promise<null> = new Promise<null>((resolve: (value: null) => void): void => { timer = setTimeout((): void => { resolve(null); }, ms); });
+  try {
+    return await Promise.race([asked, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Waits a while.
+ *
+ * @param ms - How long.
+ * @returns Once it has passed.
+ */
+async function interval_wait(ms: number): Promise<void> {
+  await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, ms); });
 }
 
 /**
  * Removes one proved holder and waits, a bounded time, to see it gone.
  *
- * One delete is asked for, whatever comes after. Then the holder itself is
- * asked whether it is gone, at once and once per interval until the
- * deadline. CUBE's acceptance of the delete is not taken for its completion.
+ * One delete is asked for, whatever comes after, on the client the proof
+ * was made with, and only while that is still the session's. Then the
+ * holder itself is asked whether it is gone, at once and once per interval
+ * until the deadline, which holds during a question: one still unanswered
+ * at the deadline is not waited for. CUBE's acceptance of the delete is not
+ * taken for its completion.
  *
+ * @param acts - The client the proof was made with.
  * @param holder - The holder, as its proof named it.
  * @param target - Its path, for the words.
  * @param wait - The deadline and the interval.
  * @returns `removed` when it answered gone, `unconfirmed` when it did not by
- *   the deadline, `refused` when the delete was not accepted.
+ *   the deadline, `refused` when the delete was not accepted or the
+ *   connection changed.
  *
  * @example
  * ```ts
- * const outcome: RemovalOutcome = await holder_remove({ kind: 'dir', id: 7, href: null }, '/home/ada/old');
+ * const outcome: RemovalOutcome = await holder_remove(acts, { kind: 'dir', id: 7, href: null }, '/home/ada/old');
  * ```
  */
-export async function holder_remove(holder: PathHolderRecord, target: string, wait: RemovalWait = REMOVAL_WAIT): Promise<RemovalOutcome> {
+export async function holder_remove(acts: HolderClient, holder: PathHolderRecord, target: string, wait: RemovalWait = REMOVAL_WAIT): Promise<RemovalOutcome> {
   if (holder.id === 0) return { kind: 'refused', errno: 'EPERM', holder, reason: 'the root is not removed' };
-  const refused: RemovalOutcome | null = await delete_ask(holder, target);
+  const refused: RemovalOutcome | null = await delete_ask(acts, holder, target);
   if (refused !== null) return refused;
   const deadline: number = Date.now() + wait.timeoutMs;
   let lastSaid: string = 'it gave no answer that says';
   for (;;) {
-    const gone: Result<boolean> = await chrisIO.holder_isGone(holder);
+    const gone: Result<boolean> | null = await answer_within(acts.holder_isGone(holder), Math.max(deadline - Date.now(), 0));
+    if (gone === null) {
+      lastSaid = 'it had not answered by then';
+      break;
+    }
     if (gone.ok && gone.value) return { kind: 'removed', holder };
     if (gone.ok) lastSaid = 'it still answers';
-    if (Date.now() >= deadline) {
-      const seconds: number = Math.round(wait.timeoutMs / 1000);
-      return { kind: 'unconfirmed', holder, reason: `CUBE accepted the removal of ${target}, and it was not seen gone within ${String(seconds)}s (${lastSaid}): not counted as removed` };
-    }
-    await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, wait.pollMs); });
+    const left: number = deadline - Date.now();
+    if (left <= 0) break;
+    await interval_wait(Math.min(wait.pollMs, left));
   }
+  const seconds: number = Math.round(wait.timeoutMs / 1000);
+  return { kind: 'unconfirmed', holder, reason: `CUBE accepted the removal of ${target}, and it was not seen gone within ${String(seconds)}s (${lastSaid}): not counted as removed` };
+}
+
+/**
+ * Whether the folder a proof named is still the one at its path, asked of
+ * it by its id.
+ *
+ * @param acts - The client the proof was made with.
+ * @param holder - The folder, as its proof named it.
+ * @param target - The path it was proved at.
+ * @returns Null when it is; the refusal otherwise.
+ */
+async function folderStill_check(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
+  const at: Result<string | null> = await acts.folder_pathById(holder.id);
+  if (!at.ok) return stackRefusal_take('EIO', holder);
+  if (at.value === target) return null;
+  if (at.value === null) return { kind: 'refused', errno: 'ENOENT', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it` };
+  return { kind: 'refused', errno: 'EIO', holder, reason: `${target} was proved a folder (id ${String(holder.id)}), and CUBE now has that folder at ${at.value}: nothing was removed` };
+}
+
+/**
+ * Proves a proved folder empty, bound to its id: the folder at the path is
+ * asked by id to be the proved one before and after its listings are read.
+ *
+ * @param acts - The client the proof was made with.
+ * @param holder - The folder.
+ * @param target - Its path.
+ * @returns Null when it is empty and still the proved folder; the refusal otherwise.
+ */
+async function folderEmpty_check(acts: HolderClient, holder: PathHolderRecord, target: string): Promise<RemovalOutcome | null> {
+  const before: RemovalOutcome | null = await folderStill_check(acts, holder, target);
+  if (before !== null) return before;
+  const empty: Result<boolean> = await folderEmptiness_prove(target);
+  if (!empty.ok) return stackRefusal_take('EIO', holder);
+  if (!empty.value) return { kind: 'refused', errno: 'ENOTEMPTY', holder };
+  return folderStill_check(acts, holder, target);
 }
 
 /**
  * Whether a proved holder is one the scope may take, and what the scope
  * says when it is not.
  *
+ * @param acts - The client the proof was made with.
  * @param holder - The holder.
  * @param scope - The removal's scope.
  * @param target - Its path.
  * @returns Null when it may go; the refusal otherwise.
  */
-async function scope_check(holder: PathHolderRecord, scope: RemovalScope, target: string): Promise<RemovalOutcome | null> {
+async function scope_check(acts: HolderClient, holder: PathHolderRecord, scope: RemovalScope, target: string): Promise<RemovalOutcome | null> {
   const folder: boolean = holder.kind === 'dir';
   if (scope === 'entry' && folder) return { kind: 'refused', errno: 'EISDIR', holder };
   if ((scope === 'tree' || scope === 'emptyFolder') && !folder) return { kind: 'refused', errno: 'ENOTDIR', holder };
-  if (scope !== 'emptyFolder') return null;
-  const empty: Result<boolean> = await folderEmptiness_prove(target);
-  if (!empty.ok) return stackRefusal_take('EIO', holder);
-  return empty.value ? null : { kind: 'refused', errno: 'ENOTEMPTY', holder };
+  return scope === 'emptyFolder' ? folderEmpty_check(acts, holder, target) : null;
 }
 
 /**
@@ -249,8 +337,10 @@ async function scope_check(holder: PathHolderRecord, scope: RemovalScope, target
  * folder is needed on the way); one held by more than one thing is `EPERM`,
  * since CUBE's delete of either damages the other's record and every
  * listing of the parent fails after (CUBE #732); one proved empty is
- * `absent`. One CUBE has no request for: a folder emptied only if empty, so
- * a child that arrives between the proof and the delete goes with it.
+ * `absent`. A connection that changed while the proof was made is `EIO`,
+ * and nothing is removed. One CUBE has no request for: a folder emptied
+ * only if empty, so a child that arrives between the proof and the delete
+ * goes with it.
  *
  * @param target - The absolute CUBE path.
  * @param scope - What the removal may take ({@link RemovalScope}).
@@ -263,14 +353,19 @@ async function scope_check(holder: PathHolderRecord, scope: RemovalScope, target
  * ```
  */
 export async function path_remove(target: string, scope: RemovalScope, wait: RemovalWait = REMOVAL_WAIT): Promise<RemovalOutcome> {
+  // The client the proof is made with is the one every act goes to.
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (!bound.ok) return stackRefusal_take('EIO', null);
+  const acts: HolderClient = bound.value;
   const answer: PathAnswer = await pathHolders_answer(target);
   if (answer.kind === 'error') return stackRefusal_take(answer.notDirectory ? 'ENOTDIR' : 'EIO', null);
+  if (!await acts.current_is()) return connectionChanged_refuse(null, target);
   if (answer.kind === 'absent') return { kind: 'absent' };
   if (answer.kind === 'ambiguous') {
     return { kind: 'refused', errno: 'EPERM', holder: null, reason: `${holders_describe(answer.holders)} share ${target}, and removing either would damage the other in CUBE` };
   }
-  const refused: RemovalOutcome | null = await scope_check(answer.holder, scope, target);
-  return refused ?? holder_remove(answer.holder, target, wait);
+  const refused: RemovalOutcome | null = await scope_check(acts, answer.holder, scope, target);
+  return refused ?? holder_remove(acts, answer.holder, target, wait);
 }
 
 /**

@@ -23,6 +23,7 @@ export type VfsErrno =
   | 'EXDEV'       // a move from one mount to another
   | 'EACCES'      // not allowed to this user
   | 'EPERM'       // not allowed to anyone, by what the item is
+  | 'EINVAL'      // an operation that makes no sense on these operands (a folder moved into itself)
   | 'EINPROGRESS' // the store accepted the request and has not been seen to finish it
   | 'EIO';        // the store failed
 
@@ -100,6 +101,7 @@ const ERRNO_WORDS: Readonly<Record<VfsErrno, string>> = {
   EXDEV: 'Invalid cross-device link',
   EACCES: 'Permission denied',
   EPERM: 'Operation not permitted',
+  EINVAL: 'Invalid argument',
   EINPROGRESS: 'Operation now in progress',
   EIO: 'Input/output error',
 };

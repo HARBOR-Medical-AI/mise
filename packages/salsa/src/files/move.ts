@@ -11,28 +11,36 @@
  * after the place is shown free again. A file is moved only from the path
  * it was proved at: one moved or replaced since is not this move's to take.
  *
+ * A folder is moved only from the path it was proved at, too, and never
+ * into itself or below itself (`EINVAL`). A link is not moved: it is
+ * removed and made again. The proofs and the move go to one client, the
+ * session's when the source was proved; a connection that changed before
+ * the move refuses it.
+ *
  * CUBE has no move that refuses a held destination, so the proof and the
  * move are two requests and something can arrive between them
  * (docs/CUBE-gaps.adoc).
  *
  * Key components:
  * - holder_move: move a proved holder, naming it as asked.
- * - files_move: the public two-path move, which proves its source itself.
+ * - path_move: prove a source, then move it (the native mount's rename).
+ * - files_move: the public two-path move, with mv's naming.
  *
  * Typical usage:
  * ```ts
  * const moved: boolean = await files_move('/home/ada/a.txt', '/home/ada/archive/');
  * ```
  *
- * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (a folder's
- * and a file's move by id, a file's place by id), and fond's outcome.
+ * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (the session's
+ * client, bound as a `HolderClient`: a folder's and a file's move by id, a
+ * file's place by id), and fond's outcome.
  *
  * @module
  */
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, type Result } from '@fnndsc/cumin';
+import { chrisIO, errorStack, type HolderClient, type Result } from '@fnndsc/cumin';
 import { vfs_fail, vfs_failFromStack, vfs_ok, vfsRefusal_text, type RenameOptions, type VfsOutcome } from '@fnndsc/fond';
 
 import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof, type ProofFailure } from './proof.js';
@@ -102,72 +110,130 @@ async function destination_settle(src: string, dest: string, naming: RenameOptio
 /**
  * Whether CUBE says a file is at a path, asked by the file's id.
  *
+ * @param acts - The client the source was proved with.
  * @param fileId - The file.
  * @param expected - The path it was proved at.
  * @returns True only when CUBE answered and named that path.
  */
-async function file_isAt(fileId: number, expected: string): Promise<boolean> {
-  const where: Result<string | null> = await chrisIO.file_locate(fileId);
+async function file_isAt(acts: HolderClient, fileId: number, expected: string): Promise<boolean> {
+  const where: Result<string | null> = await acts.file_locate(fileId);
   return where.ok && where.value === expected;
 }
 
+/** The refusal of a move whose client is no longer the session's. */
+const CONNECTION_CHANGED: string = 'the connection to CUBE changed after the source was proved: nothing was moved';
+
 /**
- * Moves the proved holder to a settled final path, by its id.
+ * Moves a proved file to a settled final path, by its id, only from the
+ * path it was proved at.
  *
- * @param holder - The holder.
+ * @param acts - The client the source was proved with.
+ * @param holder - The file.
  * @param src - The path it was proved at.
  * @param final - Where it goes.
  * @returns Done, or why not.
  */
-async function holder_moveTo(holder: PathHolderRecord, src: string, final: string): Promise<VfsOutcome> {
-  if (holder.kind === 'link') return vfs_fail('EPERM', `${src} is a link, and a link is not moved here: nothing was moved`);
-  if (holder.kind === 'dir') {
-    if (holder.id === 0) return vfs_fail('EPERM', 'the root is not moved');
-    const moved: Result<boolean> = await chrisIO.folder_moveById(holder.id, final);
-    if (!moved.ok) return vfs_failFromStack('EIO');
-    return moved.value ? vfs_ok(true) : vfs_fail('ENOENT', `${src} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it: nothing was moved`);
-  }
-  if (!await file_isAt(holder.id, src)) {
+async function file_moveTo(acts: HolderClient, holder: PathHolderRecord, src: string, final: string): Promise<VfsOutcome> {
+  if (!await file_isAt(acts, holder.id, src)) {
     return vfs_fail('EIO', `the file proved at ${src} (id ${String(holder.id)}) is no longer seen there: nothing was moved, and what is at ${src} now is left alone`);
   }
   // Before an older CUBE's second spelling is tried: the file still where it
   // was proved, and the place still free.
   const place_recheck: () => Promise<boolean> = async (): Promise<boolean> => {
-    if (!await file_isAt(holder.id, src)) return false;
+    if (!await file_isAt(acts, holder.id, src)) return false;
     const free: Result<PathProof> = await pathHolders_prove(final);
     return free.ok && free.value.kind === 'absent';
   };
-  const moved: Result<boolean> = await chrisIO.file_moveById(holder.id, final, place_recheck);
+  if (!await acts.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
+  const moved: Result<boolean> = await acts.file_moveById(holder.id, final, place_recheck);
   return moved.ok ? vfs_ok(true) : vfs_failFromStack('EIO');
+}
+
+/**
+ * Moves the proved holder to a settled final path, by its id.
+ *
+ * @param acts - The client the source was proved with.
+ * @param holder - The holder.
+ * @param src - The path it was proved at.
+ * @param final - Where it goes.
+ * @returns Done, or why not.
+ */
+async function holder_moveTo(acts: HolderClient, holder: PathHolderRecord, src: string, final: string): Promise<VfsOutcome> {
+  if (holder.kind === 'link') return vfs_fail('EPERM', `${src} is a link, and a link cannot be moved; remove it and make it again: nothing was moved`);
+  if (holder.kind !== 'dir') return file_moveTo(acts, holder, src, final);
+  if (holder.id === 0) return vfs_fail('EPERM', 'the root is not moved');
+  if (!await acts.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
+  const moved: Result<boolean> = await acts.folder_moveById(holder.id, src, final);
+  if (!moved.ok) return vfs_failFromStack('EIO');
+  return moved.value ? vfs_ok(true) : vfs_fail('ENOENT', `${src} was proved a folder (id ${String(holder.id)}), and CUBE no longer has it: nothing was moved`);
+}
+
+/**
+ * Whether a destination is the source itself or lies inside it.
+ *
+ * @param src - The source's path.
+ * @param dest - The destination.
+ * @returns True when a move there would put the source into itself.
+ */
+function destination_isWithin(src: string, dest: string): boolean {
+  return dest === src || dest.startsWith(src === '/' ? '/' : `${src}/`);
 }
 
 /**
  * Moves a proved holder, naming it as asked: the destination is proved, the
  * final name chosen (into a folder the entry keeps its name, under mv's
  * naming or a trailing slash), that place proved free and its folder there,
- * and the holder moved by its id.
+ * and the holder moved by its id. A destination that is the source, or lies
+ * inside it, is `EINVAL`.
  *
+ * @param acts - The client the source was proved with.
  * @param holder - What holds the source, as its proof named it.
  * @param src - The absolute path it was proved at.
  * @param dest - The absolute destination.
  * @param naming - mv's naming, and whether the destination was written with a trailing slash.
- * @returns Done, or why not (`EEXIST`, `ENOENT`, `ENOTDIR`, `EPERM`, `EIO`).
+ * @returns Done, or why not (`EEXIST`, `EINVAL`, `ENOENT`, `ENOTDIR`, `EPERM`, `EIO`).
  *
  * @example
  * ```ts
- * const moved: VfsOutcome = await holder_move({ kind: 'file', id: 41, href: null }, '/home/ada/a.txt', '/home/ada/docs', { mvNaming: true });
+ * const moved: VfsOutcome = await holder_move(acts, { kind: 'file', id: 41, href: null }, '/home/ada/a.txt', '/home/ada/docs', { mvNaming: true });
  * ```
  */
-export async function holder_move(holder: PathHolderRecord, src: string, dest: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
+export async function holder_move(acts: HolderClient, holder: PathHolderRecord, src: string, dest: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
+  if (destination_isWithin(src, dest)) return vfs_fail('EINVAL', `cannot move ${src} to ${dest}: a destination inside what is moved`);
   const final: VfsOutcome<string> = await destination_settle(src, dest, naming);
   if (!final.ok) return final;
-  return holder_moveTo(holder, src, final.value);
+  return holder_moveTo(acts, holder, src, final.value);
+}
+
+/**
+ * Moves what holds a path: the source proved here, on the client every act
+ * after goes to, and the rest ({@link holder_move}).
+ *
+ * @param src - The absolute source path.
+ * @param dest - The absolute destination.
+ * @param naming - mv's naming, and whether the destination was written with a trailing slash.
+ * @returns Done, or why not.
+ *
+ * @example
+ * ```ts
+ * const moved: VfsOutcome = await path_move('/home/ada/a.txt', '/home/ada/docs', { mvNaming: true });
+ * ```
+ */
+export async function path_move(src: string, dest: string, naming: RenameOptions = {}): Promise<VfsOutcome> {
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (!bound.ok) return vfs_failFromStack('EIO');
+  const proof: PathAnswer = await pathHolders_answer(src);
+  if (proof.kind === 'error') return proofFailure_outcome(proof);
+  if (!await bound.value.current_is()) return vfs_fail('EIO', CONNECTION_CHANGED);
+  if (proof.kind === 'absent') return vfs_fail('ENOENT', `Source not found: ${src}`);
+  if (proof.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(proof.holders)} share ${src}, and neither is moved`);
+  return holder_move(bound.value, proof.holder, src, dest, naming);
 }
 
 /**
  * Moves a file or a folder, by its path, with mv's naming: into an existing
  * folder, or a destination written with a trailing slash, it keeps its name.
- * The source is proved here; the move is {@link holder_move}'s.
+ * The move is {@link path_move}'s.
  *
  * @param srcPath - The source path.
  * @param destPath - The destination path; a trailing slash means "into this folder".
@@ -182,12 +248,7 @@ export async function files_move(srcPath: string, destPath: string): Promise<boo
   const src: string = path.posix.resolve('/', srcPath);
   const dest: string = path.posix.resolve('/', destPath);
   const intoFolder: boolean = destPath.endsWith('/') && dest !== '/';
-  const proof: PathAnswer = await pathHolders_answer(src);
-  let moved: VfsOutcome;
-  if (proof.kind === 'error') moved = proofFailure_outcome(proof);
-  else if (proof.kind === 'absent') moved = vfs_fail('ENOENT', `Source not found: ${src}`);
-  else if (proof.kind === 'ambiguous') moved = vfs_fail('EPERM', `${holders_describe(proof.holders)} share ${src}, and neither is moved`);
-  else moved = await holder_move(proof.holder, src, dest, { mvNaming: true, intoFolder });
+  const moved: VfsOutcome = await path_move(src, dest, { mvNaming: true, intoFolder });
   if (moved.ok) return true;
   errorStack.stack_push('error', vfsRefusal_text('rename', moved, src, dest));
   return false;

@@ -224,8 +224,9 @@ export class MemoryVfsProvider implements VFSProvider {
   }
 
   /**
-   * Renames an entry, and for a folder all it holds; onto a folder only an
-   * empty one, and never a folder onto a file or a file onto a folder.
+   * Renames an entry, and for a folder all it holds; never onto anything
+   * held (`EEXIST`, as CUBE refuses it), and never into itself or below
+   * itself (`EINVAL`).
    *
    * @param src - The path now.
    * @param dest - The path it takes, or with `mvNaming` a folder it goes into.
@@ -239,17 +240,15 @@ export class MemoryVfsProvider implements VFSProvider {
    */
   async rename(src: string, dest: string, options: RenameOptions = {}): Promise<VfsOutcome> {
     const from: string = this.key_derive(src);
-    const to: string = this.renameTarget_derive(from, this.key_derive(dest), options);
+    const named: string = this.key_derive(dest);
     const node: MemoryNode | undefined = this.nodes.get(from);
     if (node === undefined) return vfs_fail('ENOENT');
     if (from === this.root_get()) return vfs_fail('EPERM');
+    if (named === from || named.startsWith(`${from}/`)) return vfs_fail('EINVAL', `cannot move ${from} to ${named}: a destination inside what is moved`);
+    const to: string = this.renameTarget_derive(from, named, options);
     const refused: VfsOutcome | null = this.parent_check(to);
     if (refused !== null) return refused;
-    const target: MemoryNode | undefined = this.nodes.get(to);
-    if (target !== undefined && (target.type === 'dir') !== (node.type === 'dir')) {
-      return vfs_fail(target.type === 'dir' ? 'EISDIR' : 'ENOTDIR');
-    }
-    if (target?.type === 'dir' && this.children_list(to).length > 0) return vfs_fail('ENOTEMPTY');
+    if (this.nodes.has(to)) return vfs_fail('EEXIST', `Destination exists: ${to}`);
     // The entry and, for a folder, everything under it take the new name.
     for (const key of [...this.nodes.keys()]) {
       if (key === from || key.startsWith(`${from}/`)) {

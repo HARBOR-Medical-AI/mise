@@ -4,7 +4,8 @@
  * here each of its answers is shown as rm reports it, with POSIX -f on a
  * proved absence and "accepted, not confirmed" never counted as removed.
  */
-import { files_rm } from '../../../src/commands/fs/rm';
+import { files_rm, rmResult_settle } from '../../../src/commands/fs/rm';
+import { chili_capture, type ChiliCaptured } from '../../../src/screen/output';
 import * as salsa from '@fnndsc/salsa';
 
 jest.mock('@fnndsc/salsa');
@@ -67,5 +68,34 @@ describe('files_rm', () => {
   it('answers a failure to remove as a result, never a throw', async () => {
     mockRemove.mockRejectedValue(new Error('network down'));
     expect(await files_rm('/home/alice/a.txt', {})).toEqual({ success: false, path: '/home/alice/a.txt', type: null, error: 'network down' });
+  });
+});
+
+describe('chefs rm ends its run non-zero on a failed or unconfirmed removal', () => {
+  /** A removal as `chefs rm` settles it, captured as a host captures a run. */
+  async function rm_capture(target: string): Promise<ChiliCaptured> {
+    return chili_capture(async (): Promise<void> => { rmResult_settle(await files_rm(target, {})); });
+  }
+
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  it('says so for an accepted removal not seen done, and for a refusal', async () => {
+    mockRemove.mockResolvedValue({ kind: 'unconfirmed', holder: { kind: 'file', id: 9, href: null }, reason: 'not seen gone within 15s' });
+    expect((await rm_capture('/home/alice/a.txt')).failed).toBe(true);
+    mockRemove.mockResolvedValue({ kind: 'refused', errno: 'EIO', holder: null, reason: 'Cannot check /home/alice/a.txt: 503' });
+    expect((await rm_capture('/home/alice/a.txt')).failed).toBe(true);
+  });
+
+  it('a removal seen done ends the run as it was', async () => {
+    mockRemove.mockResolvedValue({ kind: 'removed', holder: { kind: 'file', id: 9, href: null } });
+    expect((await rm_capture('/home/alice/a.txt')).failed).toBeUndefined();
+  });
+
+  it('uncaptured, the standalone CLI exits 1', async () => {
+    const before: typeof process.exitCode = process.exitCode;
+    mockRemove.mockResolvedValue({ kind: 'unconfirmed', holder: { kind: 'file', id: 9, href: null }, reason: 'not seen gone within 15s' });
+    expect(rmResult_settle(await files_rm('/home/alice/a.txt', {})).unconfirmed).toBe(true);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = before;
   });
 });

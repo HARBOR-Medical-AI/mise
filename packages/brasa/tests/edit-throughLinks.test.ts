@@ -8,7 +8,7 @@
  * what lands in the store is what `edit` handed them.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { readFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import type { VfsOutcome } from '@fnndsc/fond';
 import { cuminMock_install } from './support/cuminMock.js';
@@ -38,8 +38,8 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({
   },
 }));
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/edit.js', () => ({
-  file_replaceContent: async (path: string, local: string) => {
-    const written: VfsOutcome = await (await dispatcher_get()).write(path, readFileSync(local, 'utf8'));
+  file_replaceContent: async (path: string, content: string | Uint8Array) => {
+    const written: VfsOutcome = await (await dispatcher_get()).write(path, typeof content === 'string' ? content : Buffer.from(content).toString('utf8'));
     return written.ok ? { success: true } : { success: false, error: `could not write ${path}` };
   },
 }));

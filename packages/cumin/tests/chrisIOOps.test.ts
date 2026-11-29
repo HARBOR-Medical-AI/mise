@@ -201,7 +201,7 @@ describe('what CUBE is asked when a lookup comes back with nothing', () => {
     const asked: Array<{ url: string; token: string }> = [];
     fetchSpy?.mockRestore();
     fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const token: string = String((init?.headers as Record<string, string> | undefined)?.['Authorization'] ?? '');
+      const token: string = new Headers(init?.headers).get('Authorization') ?? '';
       asked.push({ url: String(input), token });
       // CUBE refuses the admin and has never heard of the file for the user: two answers, told apart by who asks.
       return { status: token === 'Token ADMIN' ? 403 : 404 } as Response;

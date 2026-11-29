@@ -191,9 +191,10 @@ describe('mv', () => {
     expect(missing.status).toBe('error');
     expect(missing.renderedErr).toContain('mv: Source not found: /home/chris/none.txt');
     const onto: CommandEnvelope = await builtin_mv(['a.txt', 'b.txt']);
-    expect(onto.status).toBe('ok');
-    // The memory mount replaces, as a disk does; CUBE refuses (its own test says so).
-    expect(await text_extract('/home/chris/b.txt')).toBe('alpha');
+    // The memory mount refuses a held destination, as CUBE does: what is there is kept.
+    expect(onto.status).toBe('error');
+    expect(onto.renderedErr).toContain('Destination exists: /home/chris/b.txt');
+    expect(await text_extract('/home/chris/b.txt')).not.toBe('alpha');
   });
 
   it('says the mount\'s refusal once, never "mv: mv:"', async () => {

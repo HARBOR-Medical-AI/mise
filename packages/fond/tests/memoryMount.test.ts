@@ -16,11 +16,15 @@ describe('the memory mount, beyond the contract', () => {
     expect(errorStack.stack_pop()?.message).toContain('Cannot list /home/a.txt: Not a directory');
   });
 
-  it('renames as a disk does: a folder onto a file or a full folder refused, the root never moved', async () => {
-    const mount = new MemoryVfsProvider('', { '/home/a.txt': 'alpha', '/home/d': null, '/home/full/x': 'x', '/home/e': null });
-    expect(await mount.rename('/home/d', '/home/a.txt')).toEqual(vfs_fail('ENOTDIR'));
-    expect(await mount.rename('/home/a.txt', '/home/d')).toEqual(vfs_fail('EISDIR'));
-    expect(await mount.rename('/home/e', '/home/full')).toEqual(vfs_fail('ENOTEMPTY'));
+  it('renames as CUBE does: onto nothing held, never into itself, the root never moved', async () => {
+    const mount = new MemoryVfsProvider('', { '/home/a.txt': 'alpha', '/home/b.txt': 'beta', '/home/d': null, '/home/full/x': 'x', '/home/e': null });
+    expect(await mount.rename('/home/d', '/home/a.txt')).toEqual(vfs_fail('EEXIST', 'Destination exists: /home/a.txt'));
+    expect(await mount.rename('/home/a.txt', '/home/d')).toEqual(vfs_fail('EEXIST', 'Destination exists: /home/d'));
+    expect(await mount.rename('/home/e', '/home/full')).toEqual(vfs_fail('EEXIST', 'Destination exists: /home/full'));
+    expect(await mount.rename('/home/a.txt', '/home/b.txt')).toEqual(vfs_fail('EEXIST', 'Destination exists: /home/b.txt'));
+    expect(await mount.read('/home/b.txt')).toEqual(vfs_ok('beta'));
+    expect(await mount.rename('/home/full', '/home/full/sub/full')).toEqual(vfs_fail('EINVAL', 'cannot move /home/full to /home/full/sub/full: a destination inside what is moved'));
+    expect(await mount.rename('/home/full', '/home/full', { mvNaming: true })).toMatchObject({ ok: false, errno: 'EINVAL' });
     expect(await mount.rename('/home/e', '/home/nowhere/e')).toEqual(vfs_fail('ENOENT'));
     expect(await mount.rename('/', '/x')).toEqual(vfs_fail('EPERM'));
     expect(await mount.rename('/home/full', '/home/moved')).toEqual(vfs_ok(true));

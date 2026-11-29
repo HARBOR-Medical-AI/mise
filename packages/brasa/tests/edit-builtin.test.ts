@@ -182,18 +182,33 @@ describe('builtin_edit', () => {
     expect(again.renderedErr).toContain('preserved at');
   });
 
-  it('removes its private copy once a save goes through, and keeps none at a predictable name', async () => {
+  it('saves the edited content itself, and removes its private copy once the save goes through', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
-    let seen: string = '';
-    mockReplace.mockImplementation(async (_target: unknown, local: unknown) => { seen = String(local); return { success: true }; });
-    await builtin_edit(['notes.txt']);
-    const { existsSync } = await import('node:fs');
-    const { dirname, basename } = await import('node:path');
+    const { existsSync, readdirSync, readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
     const { tmpdir } = await import('node:os');
-    expect(dirname(dirname(seen))).toBe(tmpdir());
-    expect(basename(dirname(seen))).toMatch(/^chell-edit-.{6}$/);
-    expect(existsSync(dirname(seen))).toBe(false);
+    // Other files' edits may be under way at once: a copy is this edit's when it holds this edit's content.
+    const copies = (): string[] => readdirSync(tmpdir()).filter((name: string): boolean => {
+      if (!/^chell-edit-.{6}$/.test(name)) return false;
+      try {
+        return readdirSync(join(tmpdir(), name)).some((file: string): boolean => readFileSync(join(tmpdir(), name, file), 'utf8') === 'EDITED CONTENT');
+      } catch {
+        return false;
+      }
+    });
+    const before: Set<string> = new Set(copies());
+    let during: string[] = [];
+    mockReplace.mockImplementation(async (_target: unknown, content: unknown) => {
+      during = copies().filter((name: string): boolean => !before.has(name));
+      expect(content).toBe('EDITED CONTENT');
+      return { success: true };
+    });
+    await builtin_edit(['notes.txt']);
+    expect(mockReplace).toHaveBeenCalledWith(expect.any(String), 'EDITED CONTENT');
+    // A private copy was held while the save ran, and none is left after.
+    expect(during).toHaveLength(1);
+    expect(existsSync(join(tmpdir(), during[0] ?? 'none'))).toBe(false);
   });
 });
 

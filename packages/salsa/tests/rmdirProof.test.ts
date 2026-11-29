@@ -11,13 +11,22 @@
 const mockObjCreate = jest.fn();
 /** Every delete any stand-in was asked for: a folder is deleted by its id. */
 const deleteAsked = jest.fn();
-const mockIO = { file_deleteById: jest.fn(), folder_deleteById: deleteAsked, link_deleteByHref: jest.fn(), holder_isGone: jest.fn() };
+/** Where CUBE has a folder, by its id: what the proof named, unless a case says otherwise. */
+const folderPathAsked = jest.fn();
+const mockIO = {
+  current_is: jest.fn(async () => true),
+  folder_pathById: folderPathAsked,
+  file_deleteById: jest.fn(),
+  folder_deleteById: deleteAsked,
+  link_deleteById: jest.fn(),
+  holder_isGone: jest.fn(),
+};
 
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
   objContext_create: mockObjCreate,
   chrisContext: { current_get: jest.fn() },
-  chrisIO: mockIO,
+  chrisIO: { holderClient_bind: async () => ({ ok: true, value: mockIO }) },
 }));
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
@@ -112,9 +121,13 @@ function reason_read(outcome: unknown): string {
 const provider = new NativeVfsProvider();
 const folderRow = { id: 7, path: 'home/x' };
 
+/** Where each folder a case names is, by its id. */
+const FOLDER_PATHS: Record<number, string> = { 7: '/home/x', 12: '/home/reports.chrislink' };
+
 beforeEach(() => {
   jest.clearAllMocks();
   errorStack.stack_clear();
+  folderPathAsked.mockImplementation(async (id: number) => Ok(FOLDER_PATHS[id] ?? null));
 });
 
 describe('rmdir asks for no delete on an answer that only looks like "empty"', () => {

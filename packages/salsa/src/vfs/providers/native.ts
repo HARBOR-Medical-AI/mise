@@ -34,8 +34,8 @@ import {
   type FolderPathHolder,
   type ListingOutcome,
 } from "../../files/index.js";
-import { holder_move } from "../../files/move.js";
-import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from "../../files/proof.js";
+import { path_move } from "../../files/move.js";
+import { pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from "../../files/proof.js";
 import { path_remove, REMOVAL_WAIT, type RemovalOutcome, type RemovalScope, type RemovalWait } from "../../files/removal.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
 import { vfsItems_sort } from "../sort.js";
@@ -431,9 +431,9 @@ export class NativeVfsProvider implements VFSProvider {
   }
 
   /**
-   * Moves what holds a path: the source proved here, and the rest
-   * (destination, final name, the place's parent, the move by id) in
-   * `holder_move`, the one layer that names a move.
+   * Moves what holds a path (`path_move`, the one layer that names a
+   * move: the source and the destination proved, the final name chosen,
+   * the move by id, all on one client).
    *
    * @param src - The path now.
    * @param dest - The destination.
@@ -441,11 +441,7 @@ export class NativeVfsProvider implements VFSProvider {
    * @returns Done, or why not.
    */
   async rename(src: string, dest: string, options: RenameOptions = {}): Promise<VfsOutcome> {
-    const from: PathAnswer = await pathHolders_answer(src);
-    if (from.kind === 'error') return vfs_failFromStack(from.notDirectory ? 'ENOTDIR' : 'EIO');
-    if (from.kind === 'absent') return vfs_fail('ENOENT');
-    if (from.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(from.holders)} share ${src}, and neither is moved`);
-    return holder_move(from.holder, src, dest, options);
+    return path_move(src, dest, options);
   }
 
   /** @inheritdoc */

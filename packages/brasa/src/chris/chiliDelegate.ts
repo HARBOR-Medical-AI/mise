@@ -271,11 +271,13 @@ export async function chiliCommand_run(command: string, args: string[]): Promise
     return envelope_error('', undefined, `${chalk.red(refused)}\n`);
   }
   try {
-    const { out, err } = await run_capture([command, ...args]);
+    const { out, err, failed } = await run_capture([command, ...args]);
     const envelope: CommandEnvelope = envelope_ok(out);
     if (err.length > 0) {
       envelope.renderedErr = err;
     }
+    // A command that said it failed ends the line non-zero, as it ends the standalone CLI.
+    if (failed === true) exitCode_set(1);
     return envelope;
   } catch (e: unknown) {
     const message: string = e instanceof Error ? e.message : String(e);

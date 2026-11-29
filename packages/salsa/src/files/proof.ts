@@ -11,7 +11,8 @@
  * A proof reads every row of the parent's three listings and trusts none it
  * cannot place: a row that is not directly inside the parent, one with no
  * name, or one with no usable id fails the whole proof, since any of them
- * could be the entry asked about. A row CUBE lists twice is one holder.
+ * could be the entry asked about. A row CUBE lists twice is one holder; one
+ * listed twice at two addresses fails the proof.
  *
  * Key components:
  * - PathHolderRecord: one entry holding a path: its kind, CUBE id and address.
@@ -288,15 +289,23 @@ async function listing_read(asset: 'dirs' | 'files' | 'links', where: ListingPla
 
 /**
  * Holders as a proof: one, several, or none. Holders are told apart by kind
- * and id: CUBE lists some links twice, and that is one link.
+ * and id: CUBE lists some links twice, and that is one link. Two rows of
+ * one kind and id with different addresses are not one thing told twice,
+ * and prove nothing.
  *
  * @param found - Every holder the listings named.
- * @returns The proof.
+ * @param clean - The path, for the words.
+ * @returns The proof, or the failure (stacked).
  */
-function proof_settle(found: readonly PathHolderRecord[]): PathProof {
+function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAnswer {
   const distinct: PathHolderRecord[] = [];
   for (const holder of found) {
-    if (!distinct.some((seen: PathHolderRecord): boolean => seen.kind === holder.kind && seen.id === holder.id)) distinct.push(holder);
+    const seen: PathHolderRecord | undefined = distinct.find((one: PathHolderRecord): boolean => one.kind === holder.kind && one.id === holder.id);
+    if (seen === undefined) distinct.push(holder);
+    else if (seen.href !== holder.href) {
+      errorStack.stack_push('error', `Cannot check ${clean}: CUBE lists the ${holder.kind} of that name (id ${String(holder.id)}) twice, at two addresses`);
+      return UNPROVED;
+    }
   }
   const first: PathHolderRecord | undefined = distinct[0];
   if (first === undefined) return { kind: 'absent' };
@@ -338,7 +347,7 @@ export async function pathHolders_answer(target: string): Promise<PathAnswer> {
     if (read.kind === 'unmade') unmade = true;
     else found.push(...read.holders);
   }
-  if (!unmade) return proof_settle(found);
+  if (!unmade) return proof_settle(found, clean);
   const above: PathAnswer = await pathHolders_answer(parent);
   if (above.kind === 'error') return above;
   if (above.kind === 'absent' && found.length === 0) return { kind: 'absent' };

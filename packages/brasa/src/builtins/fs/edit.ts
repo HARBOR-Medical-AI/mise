@@ -86,7 +86,8 @@ export async function builtin_edit(args: string[]): Promise<CommandEnvelope> {
 
 /**
  * Opens a ChRIS file in the surface's local editor. On save, replaces the
- * original via delete + re-upload. No-ops if content is unchanged.
+ * original by chili's proved replace (the original is kept until the new
+ * content is at its name). No-ops if content is unchanged.
  *
  * @param named - The file as the operator typed it.
  * @returns An envelope carrying the edit outcome.
@@ -148,8 +149,8 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
     return envelope_ok(`${chalk.gray('(no changes)')}\n`);
   }
 
-  // Upload the edited content: write it to a temp file the replace command
-  // reads, and preserve that file (reporting its path) if the save fails.
+  // Save the edited content, keeping a private copy of it until the save is
+  // confirmed, and preserving that copy (reporting its path) if it fails.
   // In a folder of its own only this account can open (0700), created anew and 0600: nothing at a predictable
   // name is followed, and nobody else reads the edit.
   const temp: PrivateTemp = privateTemp_write('chell-edit-', `edit${suffix_safe(ext, '.txt')}`, edit.content);
@@ -157,11 +158,11 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   // The copy is kept until the save is confirmed: a rejected save, or one that throws, says where it is.
   let result: EditResult;
   try {
-    result = await file_replaceContent(target, tmpPath);
+    result = await file_replaceContent(target, edit.content);
   } catch (error: unknown) {
     result = { success: false, error: error instanceof Error ? error.message : String(error) };
   }
-  // A replacement was attempted (it deletes the original before it uploads), so the folder's listing is stale by
+  // A replacement was attempted (it stages, sets aside and moves files in the folder), so the folder's listing is stale by
   // both its names, saved or not: where the store keeps it, and the path the file was reached by. A listing that
   // cannot be refreshed never hides where a failed save's edit is kept.
   await listings_invalidate(target, named);

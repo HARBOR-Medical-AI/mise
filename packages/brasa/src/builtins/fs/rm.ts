@@ -116,6 +116,12 @@ export interface RmOutcome {
   path: string;
   removed: boolean;
   skipped: boolean;
+  /**
+   * The store accepted the removal and was not seen to finish it by the
+   * deadline: not removed, and not kept either (it may yet go). Absent for
+   * every other outcome.
+   */
+  unconfirmed?: true;
 }
 
 /** What one removal did: the kind of thing removed (null when not known), its outcome, and whether nothing was there. */
@@ -385,7 +391,7 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
       } else {
         const reason: string = removed.outcome.reason ?? errno_words(removed.outcome.errno);
         err_emit(chalk.red(`rm: cannot remove '${pathArg}': ${reason}`));
-        outcomes.push({ path: pathArg, removed: false, skipped: false });
+        outcomes.push(vfsOutcome_isUnconfirmed(removed.outcome) ? { path: pathArg, removed: false, skipped: false, unconfirmed: true } : { path: pathArg, removed: false, skipped: false });
         failCount++;
       }
     } catch (e: unknown) {

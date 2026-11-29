@@ -9,6 +9,7 @@ export * from './files/index.js';
 export * from './files/proof.js';
 export * from './files/move.js';
 export * from './files/removal.js';
+export { file_write } from './files/replace.js';
 export * from './files/download.js';
 export { fileIds_memoRun } from './files/fileLookup.js';
 export { PathMapper, pathMapper_get, logicalPath_resolve, linkCache_clear, type CacheStats } from './files/pathMapper.js';

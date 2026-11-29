@@ -64,7 +64,15 @@ let activeWriter: ChiliWriter = consoleWriter;
  * and for nothing else: two captured runs under way at once each write to
  * their own, and neither's end puts the other's output on the console.
  */
-const capturing: AsyncLocalStorage<ChiliWriter> = new AsyncLocalStorage<ChiliWriter>();
+const capturing: AsyncLocalStorage<CaptureRun> = new AsyncLocalStorage<CaptureRun>();
+
+/** One captured run: where it writes, and whether a command in it failed. */
+interface CaptureRun {
+  /** The run's writer. */
+  readonly writer: ChiliWriter;
+  /** Set once a command in the run says it failed ({@link chiliRun_fail}). */
+  failed: boolean;
+}
 
 /**
  * The writer a write goes to: the captured run's when the write is made
@@ -73,7 +81,7 @@ const capturing: AsyncLocalStorage<ChiliWriter> = new AsyncLocalStorage<ChiliWri
  * @returns The writer.
  */
 function writer_current(): ChiliWriter {
-  return capturing.getStore() ?? activeWriter;
+  return capturing.getStore()?.writer ?? activeWriter;
 }
 
 /**
@@ -117,6 +125,22 @@ export function chiliWrite(chunk: string | Buffer): void {
 }
 
 /**
+ * Says that the command running failed, so its run ends with a non-zero
+ * status: a captured run's host is told ({@link ChiliCaptured.failed}), and
+ * the standalone CLI exits 1.
+ *
+ * @example
+ * ```ts
+ * if (!result.success) chiliRun_fail();
+ * ```
+ */
+export function chiliRun_fail(): void {
+  const run: CaptureRun | undefined = capturing.getStore();
+  if (run !== undefined) run.failed = true;
+  else process.exitCode = 1;
+}
+
+/**
  * The text captured from a run, one string per channel.
  */
 export interface ChiliCaptured {
@@ -124,6 +148,8 @@ export interface ChiliCaptured {
   out: string;
   /** Everything written to the error channel. */
   err: string;
+  /** Present when a command in the run said it failed ({@link chiliRun_fail}). */
+  failed?: true;
 }
 
 /**
@@ -151,6 +177,8 @@ export async function chili_capture(fn: () => Promise<void>): Promise<ChiliCaptu
   };
   // Held for this run's own work, not installed for the process: what another run writes meanwhile is not
   // taken, and this run's end changes nothing for any other.
-  await capturing.run(writer, fn);
-  return { out: outChunks.join(""), err: errChunks.join("") };
+  const run: CaptureRun = { writer, failed: false };
+  await capturing.run(run, fn);
+  const captured: ChiliCaptured = { out: outChunks.join(""), err: errChunks.join("") };
+  return run.failed ? { ...captured, failed: true } : captured;
 }

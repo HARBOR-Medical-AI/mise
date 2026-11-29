@@ -164,7 +164,7 @@ export const VFS_CONTRACT: ReadonlyArray<VfsContractCase> = [
     },
   },
   {
-    name: 'renames a file; ENOENT for nothing there; onto an existing file it replaces it or refuses with EEXIST',
+    name: 'renames a file; ENOENT for nothing there; onto anything held EEXIST; into itself EINVAL',
     run: async (driver: VfsContractDriver): Promise<void> => {
       const mount: VFSProvider = await driver.mount_make(SEED);
       if (!mount.rename) return;
@@ -174,8 +174,13 @@ export const VFS_CONTRACT: ReadonlyArray<VfsContractCase> = [
       if (home.includes('a.txt:file') || !docs.includes('a.txt:file')) breach('rename did not move the file');
       if (mount.read && done(await mount.read('/home/docs/a.txt'), 'read after rename') !== 'alpha') breach('rename lost the file\'s content');
       refused(await mount.rename('/home/missing.txt', '/home/x.txt'), ['ENOENT'], 'rename of nothing there');
-      const onto: VfsOutcome = await mount.rename('/home/docs/a.txt', '/home/docs/b.txt');
-      if (!onto.ok) refused(onto, ['EEXIST'], 'rename onto an existing file');
+      refused(await mount.rename('/home/docs/a.txt', '/home/docs/b.txt'), ['EEXIST'], 'rename onto an existing file');
+      if (mount.read && done(await mount.read('/home/docs/b.txt'), 'read after a refused rename') !== 'beta') breach('a refused rename changed what it was refused onto');
+      refused(await mount.rename('/home/docs', '/home/empty'), ['EEXIST'], 'rename onto an existing folder');
+      // A folder is never moved into itself or below itself, and nothing moves.
+      refused(await mount.rename('/home/docs', '/home/docs/sub/docs'), ['EINVAL'], 'rename of a folder into its own subtree');
+      refused(await mount.rename('/home/docs', '/home/docs'), ['EINVAL'], 'rename of a folder onto itself');
+      if (!(await itemNames_list(mount, '/home/docs')).includes('b.txt:file')) breach('a refused rename moved the folder');
     },
   },
   {
