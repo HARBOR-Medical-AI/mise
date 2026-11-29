@@ -9,7 +9,8 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { namePart_judge } from '../src/hostPlace.js';
-import { UnconfirmedPublication, aclListing_inheritableAllow, localPath_kind, placed_isOwn, publication_isUnconfirmed, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { aclListing_inheritableAllow, localPath_kind, placed_isOwn, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { UnconfirmedPublication, publication_isUnconfirmed } from '../src/publication.js';
 import * as fondIndex from '../src/index.js';
 
 /** The temporary folder each test works in (its own), from the test runner's TMPDIR. */

@@ -133,6 +133,9 @@
     "packages/fond/src/hostPlace.ts": {
       "fs": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
     },
+    "packages/fond/src/heldWriter.ts": {
+      "fs": "OWN-STATE: the placed writer's Linux backend: holds the destination and each folder below it as O_PATH|O_DIRECTORY|O_NOFOLLOW descriptors (root checked by identity), makes folders 0700 and creates, pins, writes, renames and removes the temporary file only relative to the held folder through /proc/self/fd, with the held folder's place checked before the commit and at confirmation"
+    },
     "packages/fond/src/placedPath.ts": {
       "fs": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery).",
       "child_process": "OWN-STATE: on macOS only, /bin/ls -lde <folder> (argument array, no shell) to read whether a destination folder holds an inheritable ACL allow entry before a file is written there."

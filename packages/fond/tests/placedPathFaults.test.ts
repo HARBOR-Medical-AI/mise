@@ -43,7 +43,11 @@ jest.mock('node:fs', () => {
   };
 });
 
-import { operatorFolder_place, placedFile_write, placedFolder_make, placed_child, publication_isUnconfirmed, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { publication_isUnconfirmed } from '../src/publication.js';
+
+// These faults are the pathname writer's (the fallback where folders cannot be held): its checks are by path.
+placedCapabilities_set({ held: false });
 
 /** The temporary folder each test works in. */
 let top: string;
