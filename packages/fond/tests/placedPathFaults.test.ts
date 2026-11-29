@@ -75,7 +75,8 @@ function file_place(name: string): PlacedPath {
 describe('after the commit', () => {
   it('a name that holds another file right after the rename: unconfirmed, left as it is', async () => {
     mockFaults.afterRename = (target: string): void => {
-      actualFs.rmSync(target);
+      // Moved aside, not removed: a removed file's inode can be handed straight to the next one.
+      actualFs.renameSync(target, path.join(top, 'mine-moved'));
       actualFs.writeFileSync(target, 'someone else');
     };
     const written: unknown = await placedFile_write(file_place('f'), Readable.from([Buffer.from('mine')]), { mode: 0o600 }).catch((error: unknown) => error);
