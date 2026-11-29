@@ -22,7 +22,7 @@
  * @module
  */
 import { posix } from 'node:path';
-import { Ok, Err, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
+import { Ok, Err, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome, type WriteOptions } from '@fnndsc/fond';
 
 import { backend_install } from '../../src/core/backend.js';
 
@@ -141,11 +141,13 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
       const entry: StoreEntry | undefined = entries.get(path);
       return entry?.type === 'file' ? vfs_ok(Buffer.from(entry.content ?? '')) : vfs_fail('ENOENT');
     },
-    async write(path: string, content: string | Buffer): Promise<VfsOutcome> {
-      calls.push(`write ${path}`);
+    async write(path: string, content: string | Buffer, options: WriteOptions = {}): Promise<VfsOutcome> {
+      calls.push(`${options.existing === 'keep' ? 'touch' : 'write'} ${path}`);
       if (refused(path)) return vfs_fail('EACCES');
       if (entries.get(parent(path))?.type !== 'dir') return vfs_fail('ENOENT');
       if (entries.get(path)?.type === 'dir') return vfs_fail('EISDIR');
+      // A write that keeps what is there leaves a file as it is.
+      if (options.existing === 'keep' && entries.has(path)) return vfs_ok(true);
       entries.set(path, { type: 'file', content: content.toString() });
       return vfs_ok(true);
     },

@@ -8,6 +8,7 @@
  */
 
 import { HolderClient } from "./holderClient.js";
+import { folder_post } from "./holderFolder.js";
 import {
   file_deleteById as fileById_delete,
   file_locate as fileById_locate,
@@ -598,46 +599,7 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err();
     }
-
-    try {
-      const folderList = await client.getFileBrowserFolders();
-
-      const response = await folderList.post({ path: folderPath });
-
-      if (response && response.data) {
-        return Ok(true); // Folder created successfully
-      } else {
-        errorStack.stack_push("error", `Failed to create folder: ${folderPath}. No data in response.`);
-        return Err();
-      }
-    } catch (error: unknown) {
-      // Check if this is an "already exists" error (400 status with specific message)
-      if (
-        error &&
-        typeof error === 'object' &&
-        'response' in error &&
-        error.response &&
-        typeof error.response === 'object' &&
-        'status' in error.response &&
-        error.response.status === 400 &&
-        'data' in error.response &&
-        error.response.data &&
-        typeof error.response.data === 'object' &&
-        'path' in error.response.data &&
-        Array.isArray(error.response.data.path) &&
-        error.response.data.path[0] &&
-        typeof error.response.data.path[0] === 'string' &&
-        error.response.data.path[0].includes('already exists')
-      ) {
-        errorStack.stack_push("warning", `Folder '${folderPath}' already exists.`);
-        return Ok(false); // Return false to indicate folder already existed
-      }
-
-      // Other errors
-      const errorMessage: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Error creating folder '${folderPath}': ${errorMessage}`);
-      return Err();
-    }
+    return folder_post(client, folderPath);
   }
 
   /**

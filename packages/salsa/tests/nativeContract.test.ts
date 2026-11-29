@@ -6,7 +6,8 @@
  * collections; making a folder already there is a success; a file or a
  * folder is deleted and moved by its id, a folder takes what it holds with
  * it, and whether a deleted thing is gone is asked of it by its id. The
- * native mount, unchanged, runs fond's contract over it.
+ * native mount, unchanged, runs fond's contract over it, its writes made
+ * through salsa's own proved create and replace on the bound client.
  */
 import * as path from 'path';
 import { VFS_CONTRACT, type VfsContractDriver, type MemorySeed, errorStack, Ok, Err, type Result } from '@fnndsc/fond';
@@ -171,6 +172,18 @@ const mockIO = {
   }),
   file_locate: jest.fn(async (id: number) => Ok(mockState.cube.path_ofId(id) ?? null)),
   folder_isEmptyById: jest.fn(async (id: number) => mockCube_isEmpty(id)),
+  // CUBE makes a folder and its parents, and says a folder already there is there.
+  folder_create: jest.fn(async (where: string) => {
+    const there: boolean = mockState.cube.get(where)?.type === 'dir';
+    mockState.cube.folder_make(where);
+    return Ok(!there);
+  }),
+  // An upload lands at the name asked for, and CUBE answers where it stored it.
+  file_uploadReceipted: jest.fn(async (content: Blob, dir: string, name: string) => {
+    const where: string = path.posix.join(dir, name);
+    mockState.cube.file_put(where, Buffer.from(await content.arrayBuffer()));
+    return Ok({ id: mockState.cube.get(where)?.id ?? -1, path: where });
+  }),
   // A proof an act is made on finds the parent fresh: the same CUBE, its listings read whole (a refusal thrown, as the walk throws one).
   folder_openFresh: jest.fn(async (folderPath: string) => {
     const at: CubeEntry | undefined = mockState.cube.get(folderPath);
@@ -217,20 +230,6 @@ jest.mock('../src/files/index', () => ({
     return bytes.ok ? Ok(bytes.value.toString('utf-8')) : bytes;
   },
   fileContent_getBinary: async (where: string) => mockCube_read(where),
-  files_touch: async (where: string, content: string | Buffer) => {
-    mockState.cube.file_put(where, Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf-8'));
-    return true;
-  },
-  files_mkdir: async (where: string) => { mockState.cube.folder_make(where); return true; },
-  folderPath_holder: async (where: string) => {
-    for (let at: string = where; at !== '/'; at = path.posix.dirname(at)) {
-      const entry: CubeEntry | undefined = mockState.cube.get(at) ?? mockState.cube.twin_get(at);
-      if (entry !== undefined) return Ok({ path: at, holder: entry.type, atTarget: at === where });
-    }
-    return Ok(null);
-  },
-  files_copy: jest.fn(),
-  files_copyRecursively: jest.fn(),
 }));
 
 import { NativeVfsProvider } from '../src/vfs/providers/native';
@@ -321,8 +320,8 @@ describe('what the native mount says beyond an errno', () => {
   it('makes no folder and writes no file where the other already is', async () => {
     const mount = await cubeDriver.mount_make({ '/home/a.txt': 'alpha', '/home/d': null });
     expect(await mount.mkdir!('/home/a.txt')).toEqual({ ok: false, errno: 'EEXIST' });
-    expect(await mount.mkdir!('/home/a.txt/sub')).toEqual({ ok: false, errno: 'ENOTDIR' });
-    expect(await mount.write!('/home/d', 'over')).toEqual({ ok: false, errno: 'EISDIR' });
+    expect(await mount.mkdir!('/home/a.txt/sub')).toEqual({ ok: false, errno: 'ENOTDIR', reason: 'Cannot check /home/a.txt/sub: a file holds /home/a.txt, where a folder is needed' });
+    expect(await mount.write!('/home/d', 'over')).toEqual({ ok: false, errno: 'EISDIR', reason: 'Could not write /home/d: a dir holds that path. Nothing was written.' });
     expect(mockState.cube.get('/home/a.txt')?.type).toBe('file');
     expect(mockState.cube.get('/home/d')?.type).toBe('dir');
   });

@@ -17,7 +17,9 @@
  * @module
  */
 import { answerNumbering_derive, handleWords_map, numberedFooter_render } from '../../session/answer.js';
+import type { VfsOutcome } from '@fnndsc/fond';
 import type { PacsPatient, PacsQueryModel, PacsSeries, PacsStudy } from '@fnndsc/menu';
+import type { PlaceReceipt } from '@fnndsc/salsa';
 
 /**
  * How far down an answer's rows go: one per STUDY (the audit's grain, and
@@ -216,11 +218,6 @@ export type CsvWrite =
  */
 const VIRTUAL_PREFIXES: ReadonlyArray<string> = ['/bin', '/usr', '/etc', '/proc', '/net'];
 
-/** How long to wait for a removed file to actually stop resolving. */
-const GONE_TIMEOUT_MS: number = 10_000;
-/** How often to ask whether it has. */
-const GONE_POLL_MS: number = 400;
-
 /**
  * Whether a resolved path names a provider rather than storage.
  *
@@ -249,15 +246,20 @@ function path_isVirtual(resolved: string): boolean {
  * can be tested without loading the storage stack to do it.
  *
  * Four things are checked before anything is written, because a chooser
- * can hand this a place that cannot be used:
+ * can hand this a place that cannot be used. Each is decided on salsa's
+ * proof of what holds the path (`file_place`), never on a listing made for
+ * showing:
  *
  * 1. A provider path is refused BY NAME. `/net/pacs/x.csv` fails inside
  *    CUBE with a message about an upload, which says nothing about why.
- * 2. A missing parent is created, and the result says so — an operator
- *    reads what happened rather than discovering a folder later.
+ * 2. A parent proved missing is created, and the result says so — an
+ *    operator reads what happened rather than discovering a folder later.
+ *    A parent that could not be proved either way is not "missing".
  * 3. An existing file is never overwritten in silence: an audit table
  *    quietly replacing another audit table is the workaround the
- *    principles forbid, so it takes `--force` to say it twice.
+ *    principles forbid, so it takes `--force` to say it twice. Unforced,
+ *    the write is create-only; forced, the file is replaced by the proved
+ *    swap, the original kept until the new table is at its name.
  * 4. The path that was actually written is returned, so a surface can
  *    state it rather than repeat what the operator typed.
  *
@@ -297,10 +299,8 @@ async function csvFile_put(
   destination: string,
   force: boolean,
 ): Promise<CsvWrite> {
-  const { errorStack } = await import('@fnndsc/fond');
   const { storePath_resolve, error_stripDebugPrefix } = await import('../utils.js');
-  const { files_create, files_delete, files_listAll, files_mkdir, files_path_isDirectory } =
-    await import('@fnndsc/salsa');
+  const { file_place } = await import('@fnndsc/salsa');
   // Where the store keeps it: through a `/proc` job's `data` and any link.
   const resolved: string = await storePath_resolve(destination);
 
@@ -316,106 +316,29 @@ async function csvFile_put(
   const name: string = resolved.slice(cut + 1);
   if (name === '') return { ok: false, message: `${resolved} names a folder, not a file` };
 
-  /**
-   * Whether the folder already holds a file of that name.
-   *
-   * A null listing means the folder holds no files — `files_listAll`
-   * answers null both for an empty folder and for one that is not there,
-   * so existence is asked of `files_path_isDirectory` instead and never
-   * inferred from this.
-   */
-  const taken_find = async (): Promise<{ id?: number } | null> => {
-    const listed = await files_listAll({ limit: 1000, offset: 0 }, 'files', parent);
-    const rows: Array<{ path?: string; fname?: string; id?: number }> = listed?.tableData ?? [];
-    return rows.find((row: { path?: string; fname?: string }): boolean => {
-      const candidate: string = row.path ?? row.fname ?? '';
-      return candidate === resolved || candidate.slice(candidate.lastIndexOf('/') + 1) === name;
-    }) ?? null;
+  const placed: VfsOutcome<PlaceReceipt> = await file_place(resolved, csv, { existing: force ? 'replace' : 'refuse', parent: 'make' });
+  if (!placed.ok) {
+    // An audit table quietly replacing another audit table is the silent
+    // workaround the principles forbid: it takes saying so twice.
+    if (placed.errno === 'EEXIST') return { ok: false, message: `${resolved} already exists; pass --force to overwrite it` };
+    const why: string = placed.reason === undefined ? placed.errno : error_stripDebugPrefix(placed.reason);
+    return { ok: false, message: `could not write ${resolved}: ${why}` };
+  }
+  const created: string | null = placed.value.created;
+  // The folder's cached listing is now wrong, and nothing else will say
+  // so: the write went straight to CUBE, while `ls` and every browser
+  // read the cache. Every fs verb invalidates what it changed; this one
+  // does too, and, for a folder it made, the listing that shows that.
+  const { listCache_get } = await import('@fnndsc/cumin');
+  listCache_get().cache_invalidate(parent);
+  if (created !== null) {
+    const above: number = parent.lastIndexOf('/');
+    listCache_get().cache_invalidate(above <= 0 ? '/' : parent.slice(0, above));
+  }
+  return {
+    ok: true,
+    path: resolved,
+    ...(created === null ? {} : { created }),
+    ...(placed.value.done === 'replaced' ? { replaced: true } : {}),
   };
-
-  let created: string | undefined;
-  let replaced: boolean = false;
-  if (!await files_path_isDirectory(parent)) {
-    // The folder the operator named is not there. Making it is the ordinary
-    // thing to want, so it is made — and said, since a directory appearing
-    // without a word is the silent side effect this replaces.
-    if (!await files_mkdir(parent)) {
-      return { ok: false, message: `${parent} does not exist and could not be created` };
-    }
-    created = parent;
-  } else {
-    const standing: { id?: number } | null = await taken_find();
-    if (standing !== null && !force) {
-      // An audit table quietly replacing another audit table is the silent
-      // workaround the principles forbid: it takes saying so twice.
-      return { ok: false, message: `${resolved} already exists; pass --force to overwrite it` };
-    }
-    if (standing !== null) {
-      // Removed, then written. CUBE answers a re-upload of a path it
-      // already holds with a 500 — measured — so "overwrite" has to be
-      // spelled out rather than left to the store, and the removal is
-      // reported because a file disappearing unremarked is the silent act
-      // this whole check exists to prevent.
-      const id: number | undefined = standing.id;
-      if (id === undefined || !await files_delete(id, 'files', parent)) {
-        return { ok: false, message: `${resolved} exists and could not be replaced` };
-      }
-      // Deletion in CUBE is asynchronous — salsa's folder delete documents
-      // the same thing — and writing into a path the store still holds
-      // answers 500. So the removal is waited out rather than assumed,
-      // which is what turned a replacement into a lost file and an error.
-      let gone: boolean = false;
-      for (let waited: number = 0; waited < GONE_TIMEOUT_MS; waited += GONE_POLL_MS) {
-        if (await taken_find() === null) { gone = true; break; }
-        await new Promise((settle: (value: unknown) => void): void => {
-          setTimeout(settle, GONE_POLL_MS);
-        });
-      }
-      if (!gone) {
-        return {
-          ok: false,
-          message: `${resolved} was removed but the store still holds it; nothing was written`,
-        };
-      }
-      replaced = true;
-    }
-  }
-
-  const written: boolean = await files_create(csv, resolved);
-  if (written) {
-    // Confirmed, not assumed. A create straight after making its folder has
-    // been seen to report success and leave nothing behind, and a table an
-    // operator believes they have is worse than one they know they lack.
-    if (await taken_find() === null) {
-      return {
-        ok: false,
-        message: `${resolved} was reported written but is not there; try again`,
-      };
-    }
-    // The folder's cached listing is now wrong, and nothing else will say
-    // so: the write went straight to CUBE, while `ls` and every browser
-    // read the cache. The operator exported a table, opened the folder it
-    // named, and saw everything except the file they had just written —
-    // which reads exactly like the export doing nothing. Every fs verb
-    // invalidates what it changed; this one now does too.
-    const { listCache_get } = await import('@fnndsc/cumin');
-    listCache_get().cache_invalidate(parent);
-    if (created !== undefined) {
-      // The folder itself is new, so the listing that would show IT is
-      // stale as well.
-      const above: number = parent.lastIndexOf('/');
-      listCache_get().cache_invalidate(above <= 0 ? '/' : parent.slice(0, above));
-    }
-    return {
-      ok: true,
-      path: resolved,
-      ...(created === undefined ? {} : { created }),
-      ...(replaced ? { replaced: true } : {}),
-    };
-  }
-  const problem: { message: string } | undefined = errorStack.stack_pop();
-  // Stripped where it is read: a refusal an operator acts on should not
-  // arrive wearing the stack's debugging prefix.
-  const why: string = problem === undefined ? 'refused' : error_stripDebugPrefix(problem.message);
-  return { ok: false, message: `could not write ${resolved}: ${why}` };
 }

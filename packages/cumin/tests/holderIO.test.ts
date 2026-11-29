@@ -493,6 +493,19 @@ describe('the acts are bound to one client', () => {
     expect((await io.holderClient_bind()).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('ChRIS client is not initialized');
   });
+
+  it('makes a folder on the bound client, and asks nothing once the connection has changed', async () => {
+    const post = jest.fn(async () => ({ data: {} }));
+    const bound: Client = Object.assign(client_make(), { getFileBrowserFolders: jest.fn(async () => ({ post })) });
+    let now: Client = bound;
+    const acts: HolderClient = new HolderClient(bound, async () => now);
+    expect(await acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: true });
+    expect(post).toHaveBeenCalledWith({ path: '/home/ada/new' });
+    now = client_make();
+    expect((await acts.folder_create('/home/ada/other')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('Did not make the folder /home/ada/other: the connection to CUBE changed');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a request that changes anything and gets no reply was asked, and is not known', () => {
@@ -523,6 +536,37 @@ describe('a request that changes anything and gets no reply was asked, and is no
     expect((await folder_moveById(client_make(), 7, { from: '/home/ada/old', to: '/home/ada/new' })).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('The move of folder ID 7 to /home/ada/new was asked and CUBE gave no reply: CUBE says it is at /home/ada/old');
     expect(mutations()).toHaveLength(2);
+  });
+
+  it('a gateway\'s 502, 503 or 504 to a delete is no reply: unanswered, never a refusal, and asked once', async () => {
+    for (const status of [502, 503, 504]) {
+      asked = [];
+      cube_answerInTurn(status);
+      expect(await folder_deleteById(client_make(), 7)).toEqual({ ok: true, value: 'unanswered' });
+      expect(await file_deleteById(client_make(), 41)).toEqual({ ok: true, value: 'unanswered' });
+      expect(await link_deleteById(client_make(), 5)).toEqual({ ok: true, value: 'unanswered' });
+      expect(mutations()).toHaveLength(3);
+    }
+  });
+
+  it('a gateway\'s 5xx to a move asks where the item is, and never asks the move again', async () => {
+    for (const status of [502, 503, 504]) {
+      asked = [];
+      cube_route((method: string, url: string) => {
+        if (method === 'PUT') return { status };
+        return { status: 200, body: collection_make([item_make(url.includes('userfiles') ? { id: 5, fname: 'new/name.txt' } : { id: 7, path: 'home/ada/old' })]) };
+      });
+      expect(await file_moveById(client_make(), 5, '/new/name.txt')).toEqual({ ok: true, value: true });
+      expect((await folder_moveById(client_make(), 7, { from: '/home/ada/old', to: '/home/ada/new' })).ok).toBe(false);
+      expect(errorStack.stack_pop()?.message).toContain('The move of folder ID 7 to /home/ada/new was asked and CUBE gave no reply: CUBE says it is at /home/ada/old');
+      expect(mutations()).toHaveLength(2);
+    }
+  });
+
+  it('any other 5xx to a delete is a refusal, as before', async () => {
+    cube_answerInTurn(500);
+    expect((await file_deleteById(client_make(), 41)).ok).toBe(false);
+    expect(mutations()).toHaveLength(1);
   });
 });
 

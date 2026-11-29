@@ -29,6 +29,9 @@
  *
  * Key components:
  * - file_write: write content to a path on proof of what holds it.
+ * - fileWrite_bind: the client a write is bound to when what it saves is read.
+ * - file_store: the same on a bound client, a file already there replaced, kept or refused.
+ * - file_createProved: store content at a path proved free, create-only.
  * - file_replace: put new content at a path that holds a file.
  *
  * Typical usage:
@@ -50,8 +53,9 @@ import { randomBytes } from 'crypto';
 import * as path from 'path';
 
 import { chrisIO, errorStack, type DeleteAnswer, type HolderClient, type Result, type UploadReceipt } from '@fnndsc/cumin';
+import { vfs_fail, vfs_ok, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
-import { holders_describe, pathHolders_prove, type PathHolderRecord, type PathProof } from './proof.js';
+import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from './proof.js';
 
 /** Random bytes in a staging name: enough that two saves of one file do not meet. */
 const STAGING_BYTES: number = 4;
@@ -186,8 +190,13 @@ async function leftover_remove(acts: HolderClient, fileId: number, where: string
  * @param content - The content.
  * @returns True when the path holds the content; false otherwise, with the
  *   reason on the error stack.
+ *
+ * @example
+ * ```ts
+ * const created: boolean = await file_createProved(acts, '/home/ada/copy/scan.dcm', new Blob([bytes]));
+ * ```
  */
-async function file_createProved(acts: HolderClient, target: string, content: Blob): Promise<boolean> {
+export async function file_createProved(acts: HolderClient, target: string, content: Blob): Promise<boolean> {
   if (!await acts.current_is()) {
     errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED}. Nothing was written.`);
     return false;
@@ -215,18 +224,124 @@ async function file_createProved(acts: HolderClient, target: string, content: Bl
 }
 
 /**
+ * What a write does with a file already at its path: `replace` its content
+ * ({@link file_replace}), `keep` it as it is and write nothing (`touch`),
+ * or `refuse` the write (a copy, an export not forced).
+ */
+export type FileAtPath = 'replace' | 'keep' | 'refuse';
+
+/** What a stored write came to: the content `created` at a free path, `replaced` over a file, or a file `kept` as it was. */
+export type StoreDone = 'created' | 'replaced' | 'kept';
+
+/**
+ * A write's refusal, said on the error stack in the write's words.
+ *
+ * @param errno - Why, as an errno.
+ * @param words - What is said.
+ * @returns The outcome.
+ */
+function store_refuse(errno: VfsErrno, words: string): VfsOutcome<never> {
+  errorStack.stack_push('error', words);
+  return vfs_fail(errno);
+}
+
+/**
+ * Writes content to a path on proof of what holds it, on the client the
+ * write is bound to.
+ *
+ * Nothing there: the content is stored and seen at the path. One file
+ * there: replaced, kept, or refused, as asked. Anything else (a folder, a
+ * link, more than one holder, or a lookup that could not be completed) and
+ * nothing is written: a listing that failed or was cut short is not taken
+ * for an empty one.
+ *
+ * @param acts - The client the write is bound to.
+ * @param target - The absolute CUBE path, from the root.
+ * @param content - The content.
+ * @param existing - What becomes of a file already there.
+ * @returns What was done; or why not (`EEXIST` a file refused, `EISDIR` a
+ *   folder, `EPERM` several holders or a link, `ENOTDIR` a file on the
+ *   way, `EIO` otherwise), its words on the error stack.
+ *
+ * @example
+ * ```ts
+ * const stored: VfsOutcome<StoreDone> = await file_store(acts, '/home/ada/notes.txt', new Blob(['draft']), 'refuse');
+ * ```
+ */
+export async function file_store(acts: HolderClient, target: string, content: Blob, existing: FileAtPath): Promise<VfsOutcome<StoreDone>> {
+  const answer: PathAnswer = await pathHolders_answer(target, acts);
+  if (answer.kind === 'error') return store_refuse(answer.notDirectory ? 'ENOTDIR' : 'EIO', `Could not write ${target}: what holds that path could not be learned. Nothing was written.`);
+  if (answer.kind === 'absent') return await file_createProved(acts, target, content) ? vfs_ok('created') : vfs_fail('EIO');
+  if (answer.kind === 'ambiguous') return store_refuse('EPERM', `Could not write ${target}: ${holders_describe(answer.holders)} hold that path. Nothing was written.`);
+  const sole: PathHolderRecord = answer.holder;
+  if (sole.kind !== 'file') return store_refuse(sole.kind === 'dir' ? 'EISDIR' : 'EPERM', `Could not write ${target}: a ${sole.kind} holds that path. Nothing was written.`);
+  if (existing === 'keep') return vfs_ok('kept');
+  if (existing === 'refuse') return store_refuse('EEXIST', `Could not write ${target}: a file already holds that path. Nothing was written.`);
+  return await file_replace(target, content, sole.id, acts) ? vfs_ok('replaced') : vfs_fail('EIO');
+}
+
+/**
+ * The client a write goes to: the one it was bound to when what it writes
+ * was read, while that is still the session's, else the session's now.
+ *
+ * @param target - The path, for the words.
+ * @param bound - The client bound when the content was read, when it was.
+ * @returns The client, or null (the reason stacked; nothing was asked).
+ */
+async function writeClient_take(target: string, bound: HolderClient | undefined): Promise<HolderClient | null> {
+  if (bound === undefined) {
+    const made: Result<HolderClient> = await chrisIO.holderClient_bind();
+    if (made.ok) return made.value;
+    errorStack.stack_push('error', `Could not write ${target}: there is no connection to CUBE. Nothing was written.`);
+    return null;
+  }
+  if (await bound.current_is()) return bound;
+  errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED_READ}. Nothing was written.`);
+  return null;
+}
+
+/**
+ * The session's client, bound when what a write will save is read (an
+ * edit's read), for {@link file_write} to be given: the save then goes to
+ * that client, or, once the connection has changed, nowhere.
+ *
+ * @returns The binding; undefined when there is no connection now (the
+ *   write then binds, and says so, when it is asked).
+ *
+ * @example
+ * ```ts
+ * const bound: HolderClient | undefined = await fileWrite_bind();
+ * const saved: boolean = await file_write('/home/ada/notes.txt', new Blob(['edited']), bound);
+ * ```
+ */
+export async function fileWrite_bind(): Promise<HolderClient | undefined> {
+  const mark: number = errorStack.checkpoint_mark();
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (bound.ok) return bound.value;
+  errorStack.checkpoint_drain(mark);
+  return undefined;
+}
+
+/** What a write says when the connection changed between reading what it writes and writing it. */
+const CONNECTION_CHANGED_READ: string = 'the connection to CUBE changed after the file was read';
+
+/**
  * Writes content to a path, whatever holds it now, on proof of what does.
  *
  * Nothing there: the content is stored and seen at the path. One file
  * there: its content is replaced by {@link file_replace}. Anything else (a
  * folder, a link, more than one holder, or a lookup that could not be
  * completed) and nothing is written: a listing that failed or was cut short
- * is not taken for an empty one. The session's client is bound here, and
- * the proof and every step after it go to that one client.
+ * is not taken for an empty one. The proof and every step after it go to
+ * one client: the one bound when the content was read, when the caller
+ * bound one (a connection changed since refuses the write, unasked), else
+ * the session's, bound here.
  *
  * @param written - The CUBE path; one written without its leading slash
  *   is read from the root.
  * @param content - The content.
+ * @param bound - The client bound when what is written was read (an
+ *   edit's read), when there was one.
  * @returns True when the path holds the content; false otherwise, with the
  *   reason on the error stack.
  *
@@ -235,32 +350,13 @@ async function file_createProved(acts: HolderClient, target: string, content: Bl
  * const written: boolean = await file_write('/home/ada/notes.txt', new Blob(['draft']));
  * ```
  */
-export async function file_write(written: string, content: Blob): Promise<boolean> {
+export async function file_write(written: string, content: Blob, bound?: HolderClient): Promise<boolean> {
   // One name for the proof, the upload and the comparison with what CUBE
   // says it stored: CUBE answers with the path from the root.
   const target: string = path.posix.resolve('/', written);
-  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
-  if (!bound.ok) {
-    errorStack.stack_push('error', `Could not write ${target}: there is no connection to CUBE. Nothing was written.`);
-    return false;
-  }
-  const acts: HolderClient = bound.value;
-  const proof: Result<PathProof> = await pathHolders_prove(target, acts);
-  if (!proof.ok) {
-    errorStack.stack_push('error', `Could not write ${target}: what holds that path could not be learned. Nothing was written.`);
-    return false;
-  }
-  if (proof.value.kind === 'absent') return await file_createProved(acts, target, content);
-  if (proof.value.kind === 'ambiguous') {
-    errorStack.stack_push('error', `Could not write ${target}: ${holders_describe(proof.value.holders)} hold that path. Nothing was written.`);
-    return false;
-  }
-  const sole: PathHolderRecord = proof.value.holder;
-  if (sole.kind !== 'file') {
-    errorStack.stack_push('error', `Could not write ${target}: a ${sole.kind} holds that path. Nothing was written.`);
-    return false;
-  }
-  return await file_replace(target, content, sole.id, acts);
+  const acts: HolderClient | null = await writeClient_take(target, bound);
+  if (acts === null) return false;
+  return (await file_store(acts, target, content, 'replace')).ok;
 }
 
 /**

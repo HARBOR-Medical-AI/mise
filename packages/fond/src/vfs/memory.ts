@@ -11,7 +11,7 @@
 import * as path from 'path';
 import { Result, Ok, Err } from '../result.js';
 import { errorStack } from '../errorStack.js';
-import type { VFSProvider, VFSItem, CpOptions, HolderProof, RenameOptions } from './provider.js';
+import type { VFSProvider, VFSItem, CpOptions, HolderProof, RenameOptions, WriteOptions } from './provider.js';
 import { vfs_ok, vfs_fail, type VfsOutcome } from './outcome.js';
 
 /** One entry: a folder, or a file and its bytes. */
@@ -141,12 +141,13 @@ export class MemoryVfsProvider implements VFSProvider {
     return vfs_ok(Buffer.from(node.content));
   }
 
-  async write(where: string, content: string | Buffer): Promise<VfsOutcome> {
+  async write(where: string, content: string | Buffer, options: WriteOptions = {}): Promise<VfsOutcome> {
     const key: string = this.key_derive(where);
     const existing: MemoryNode | undefined = this.nodes.get(key);
     if (existing?.type === 'dir') return vfs_fail('EISDIR');
     const refused: VfsOutcome | null = this.parent_check(key);
     if (refused !== null) return refused;
+    if (existing !== undefined && options.existing === 'keep') return vfs_ok(true);
     this.nodes.set(key, { type: 'file', content: Buffer.isBuffer(content) ? Buffer.from(content) : Buffer.from(content, 'utf-8'), date: new Date().toISOString() });
     return vfs_ok(true);
   }

@@ -1,0 +1,348 @@
+/**
+ * @file Every "is this name free" decides on the proof, and a copy is create-only, through real salsa paging.
+ *
+ * The native mount, the proofs, the strict listing, the copy's whole walk
+ * and cumin's own resource walk all run; only CUBE's answers are stand-ins:
+ * each listing of a folder served as real SDK pages (a `next` link, and a
+ * count where a case needs one), and the requests on the bound client that
+ * make, upload, move or delete. A page's `getItem` throws.
+ */
+const mockObjCreate = jest.fn();
+/** The acts on the client a write is bound to. */
+const mockIO = {
+  current_is: jest.fn(),
+  folder_create: jest.fn(),
+  file_uploadReceipted: jest.fn(),
+  file_locate: jest.fn(),
+  file_moveById: jest.fn(),
+  file_deleteById: jest.fn(),
+  folder_deleteById: jest.fn(),
+  link_deleteById: jest.fn(),
+  folder_pathById: jest.fn(),
+  holder_isGone: jest.fn(),
+  folder_openFresh: jest.fn(),
+};
+const mockBind = jest.fn();
+const mockDownload = jest.fn();
+
+jest.mock('@fnndsc/cumin', () => ({
+  ...jest.requireActual('@fnndsc/cumin'),
+  objContext_create: mockObjCreate,
+  chrisContext: { current_get: jest.fn() },
+  chrisIO: { holderClient_bind: mockBind, file_download: mockDownload },
+}));
+jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
+
+import { errorStack, Ok, Err, type HolderClient } from '@fnndsc/cumin';
+import { NativeVfsProvider } from '../src/vfs/providers/native';
+import { files_create, files_mkdir, files_touch, file_place } from '../src/files/create';
+import { files_copy, files_copyRecursively } from '../src/files/copy';
+import { files_delete } from '../src/files/index';
+import { file_write } from '../src/files/replace';
+import { CubePages, type Paged, type Rows } from './support/cubePages';
+
+/** What the case's CUBE holds, served to the memo's lookup and to a fresh one alike. */
+const cube: CubePages = new CubePages();
+
+/** Serves a case's listings, over /home and /home/ada. */
+function cube_serve(named: Record<string, Paged>, missing: string[] = []): void {
+  cube.serve(named, missing);
+  mockObjCreate.mockImplementation(cube.context_create);
+}
+
+/** A hundred files, a full first page. */
+const HUNDRED_FILES: Rows = Array.from({ length: 100 }, (_unused: unknown, index: number) => ({ id: 2000 + index, fname: `home/ada/f${index}` }));
+
+/** A hundred folders, a full first page. */
+const HUNDRED_DIRS: Rows = Array.from({ length: 100 }, (_unused: unknown, index: number) => ({ id: 1000 + index, path: `home/ada/d${index}` }));
+
+/** Where each file is, by id: an upload puts one, a move moves one. */
+let places: Map<number, string> = new Map();
+/** The id the next upload is given. */
+let nextId: number = 500;
+
+/** Nothing was made, uploaded, moved or deleted. */
+function nothingWritten(): void {
+  for (const act of [mockIO.folder_create, mockIO.file_uploadReceipted, mockIO.file_moveById, mockIO.file_deleteById, mockIO.folder_deleteById, mockIO.link_deleteById]) {
+    expect(act).not.toHaveBeenCalled();
+  }
+}
+
+/** Every path the stack names, in its words. */
+function stack_says(words: string): boolean {
+  return errorStack.stack_getAll().some((message: { message: string }): boolean => message.message.includes(words));
+}
+
+const provider: NativeVfsProvider = new NativeVfsProvider({ timeoutMs: 40, pollMs: 10 });
+
+beforeAll(() => {
+  jest.spyOn(process.stdout, 'write').mockImplementation((): boolean => true);
+  jest.spyOn(process.stderr, 'write').mockImplementation((): boolean => true);
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  errorStack.stack_clear();
+  places = new Map();
+  nextId = 500;
+  cube_serve({});
+  mockBind.mockResolvedValue(Ok(mockIO));
+  mockIO.current_is.mockResolvedValue(true);
+  mockIO.folder_openFresh.mockImplementation(cube.fresh_open);
+  mockIO.folder_create.mockResolvedValue(Ok(true));
+  mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => {
+    const id: number = nextId++;
+    places.set(id, `${dir}/${name}`);
+    return Ok({ id, path: `${dir}/${name}` });
+  });
+  mockIO.file_locate.mockImplementation(async (id: number) => Ok(places.get(id) ?? null));
+  mockIO.file_moveById.mockImplementation(async (id: number, dest: string) => { places.set(id, dest); return Ok(true); });
+  mockIO.file_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.folder_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.link_deleteById.mockResolvedValue(Ok('accepted'));
+  mockIO.holder_isGone.mockResolvedValue(Ok(true));
+  mockDownload.mockImplementation(async (id: number) => Buffer.from(`bytes of ${String(id)}`));
+});
+
+describe('a folder is made only on proof that nothing holds its name', () => {
+  it('mkdir makes nothing when a later page of the parent was refused, since the name may be on it', async () => {
+    // What holds /home/ada/x is on the unread page; it is no folder, so none is found there now.
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 7, fname: 'home/ada/x' }]], failAt: 1 } }, ['/home/ada/x']);
+    expect(await provider.mkdir('/home/ada/x')).toMatchObject({ ok: false, errno: 'EIO' });
+    expect(await provider.mkdirTree('/home/ada/x/deeper')).toMatchObject({ ok: false, errno: 'EIO' });
+    expect(await files_mkdir('/home/ada/x')).toBe(false);
+    nothingWritten();
+  });
+
+  it('mkdir finds a file on page two of two and makes no folder over it', async () => {
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/report.csv' }]] } }, ['/home/ada/report.csv']);
+    expect(await provider.mkdir('/home/ada/report.csv')).toEqual({ ok: false, errno: 'EEXIST' });
+    expect(await provider.mkdirTree('/home/ada/report.csv')).toEqual({ ok: false, errno: 'EEXIST' });
+    expect(await provider.mkdirTree('/home/ada/report.csv/under')).toMatchObject({ ok: false, errno: 'ENOTDIR' });
+    expect(await files_mkdir('/home/ada/report.csv')).toBe(false);
+    expect(stack_says('File exists: a file already holds /home/ada/report.csv')).toBe(true);
+    nothingWritten();
+  });
+
+  it('makes a free folder, and its missing parents, on the bound client', async () => {
+    expect(await provider.mkdir('/home/ada/new')).toEqual({ ok: true, value: true });
+    expect(await provider.mkdirTree('/home/ada/new2/deeper')).toEqual({ ok: true, value: true });
+    expect(await files_mkdir('/home/ada/new3')).toBe(true);
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/new'], ['/home/ada/new2/deeper'], ['/home/ada/new3']]);
+  });
+
+  it('mkdir under a parent proved absent is ENOENT; a folder already there is EEXIST to mkdir and a success to files_mkdir', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/docs' }]] } }, ['/home/ada/nowhere']);
+    expect(await provider.mkdir('/home/ada/nowhere/x')).toEqual({ ok: false, errno: 'ENOENT' });
+    expect(await provider.mkdir('/home/ada/docs')).toEqual({ ok: false, errno: 'EEXIST' });
+    expect(await files_mkdir('/home/ada/docs')).toBe(true);
+    nothingWritten();
+  });
+
+  it('a folder that arrived between the proof and the request is EEXIST to mkdir', async () => {
+    mockIO.folder_create.mockResolvedValue(Ok(false));
+    expect(await provider.mkdir('/home/ada/raced')).toEqual({ ok: false, errno: 'EEXIST' });
+  });
+});
+
+describe('a file is written only on proof of what holds its name', () => {
+  it('files_create stores nothing when a later page was refused, and refuses a file on page two', async () => {
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/a.txt' }]], failAt: 1 } });
+    expect(await files_create('x', '/home/ada/a.txt')).toBe(false);
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    expect(await files_create('x', '/home/ada/a.txt')).toBe(false);
+    expect(stack_says('a file already holds that path')).toBe(true);
+    nothingWritten();
+  });
+
+  it('plain touch leaves a file on page two as it is: no upload', async () => {
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    expect(await files_touch('/home/ada/a.txt')).toBe(true);
+    expect(await provider.write('/home/ada/a.txt', '', { existing: 'keep' })).toEqual({ ok: true, value: true });
+    nothingWritten();
+  });
+
+  it('plain touch writes nothing when a later page was refused: the file may be on it', async () => {
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/a.txt' }]], failAt: 1 } });
+    expect(await files_touch('/home/ada/a.txt')).toBe(false);
+    expect(await provider.write('/home/ada/a.txt', '', { existing: 'keep' })).toMatchObject({ ok: false, errno: 'EIO' });
+    nothingWritten();
+  });
+
+  it('plain touch of a folder or of two holders is an error, and of a free name makes it empty', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }, { id: 8, path: 'home/ada/y' }]] }, 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/y' }]] } });
+    expect(await provider.write('/home/ada/x', '', { existing: 'keep' })).toMatchObject({ ok: false, errno: 'EISDIR' });
+    expect(await provider.write('/home/ada/y', '', { existing: 'keep' })).toMatchObject({ ok: false, errno: 'EPERM' });
+    expect(await files_touch('/home/ada/y')).toBe(false);
+    nothingWritten();
+    expect(await files_touch('/home/ada/new.txt')).toBe(true);
+    expect(mockIO.file_uploadReceipted).toHaveBeenCalledWith(expect.any(Blob), '/home/ada', 'new.txt');
+  });
+
+  it('a write whose parent is on a refused page proves nothing: EIO, not ENOENT, and nothing is written', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [HUNDRED_DIRS, [{ id: 7, path: 'home/ada/out' }]], failAt: 1 } }, ['/home/ada/out']);
+    expect(await provider.write('/home/ada/out/a.txt', 'x')).toMatchObject({ ok: false, errno: 'EIO' });
+    nothingWritten();
+  });
+});
+
+describe('a write bound when its content was read goes to that client, or nowhere', () => {
+  it('a client changed since the read refuses the save, and nothing is asked', async () => {
+    const stale: HolderClient = { ...mockIO, current_is: jest.fn(async () => false) } as unknown as HolderClient;
+    expect(await file_write('/home/ada/notes.txt', new Blob(['edited']), stale)).toBe(false);
+    expect(stack_says('the connection to CUBE changed after the file was read')).toBe(true);
+    expect(mockBind).not.toHaveBeenCalled();
+    expect(mockIO.folder_openFresh).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('the bound client, still the session\'s, makes the proof and the write', async () => {
+    expect(await file_write('/home/ada/notes.txt', new Blob(['edited']), mockIO as unknown as HolderClient)).toBe(true);
+    expect(mockBind).not.toHaveBeenCalled();
+    expect(mockIO.file_uploadReceipted).toHaveBeenCalledWith(expect.any(Blob), '/home/ada', 'notes.txt');
+  });
+});
+
+describe('a placed write (an export) proves its parent, and replaces only when forced', () => {
+  it('an unforced write onto a file on page two is EEXIST, and nothing is written', async () => {
+    cube_serve({ 'files /home/ada': { pages: [HUNDRED_FILES, [{ id: 31, fname: 'home/ada/q.csv' }]] } });
+    expect(await file_place('/home/ada/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toMatchObject({ ok: false, errno: 'EEXIST' });
+    nothingWritten();
+  });
+
+  it('a parent on a refused page is not taken for a missing one: no folder is made', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [HUNDRED_DIRS, [{ id: 7, path: 'home/ada/out' }]], failAt: 1 } });
+    expect(await file_place('/home/ada/out/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toMatchObject({ ok: false, errno: 'EIO' });
+    nothingWritten();
+  });
+
+  it('a missing parent is made and said; a file is then created', async () => {
+    cube_serve({}, ['/home/ada/out']);
+    expect(await file_place('/home/ada/out/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toEqual({ ok: true, value: { done: 'created', created: '/home/ada/out' } });
+    expect(mockIO.folder_create).toHaveBeenCalledWith('/home/ada/out');
+  });
+
+  it('a forced write replaces through the proved swap: the old file deleted only once the new is at the name', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/q.csv' }]] } });
+    places.set(31, '/home/ada/q.csv');
+    // CUBE's listing follows the old file once it is moved aside.
+    mockIO.file_moveById.mockImplementation(async (id: number, dest: string) => {
+      places.set(id, dest);
+      if (id === 31) cube_serve({ 'files /home/ada': { pages: [[]] } });
+      return Ok(true);
+    });
+    expect(await file_place('/home/ada/q.csv', 'a,b\n', { existing: 'replace', parent: 'make' })).toEqual({ ok: true, value: { done: 'replaced', created: null } });
+    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31);
+    expect(mockIO.file_moveById.mock.invocationCallOrder.at(-1)).toBeLessThan(mockIO.file_deleteById.mock.invocationCallOrder[0] ?? 0);
+    expect(places.get(500)).toBe('/home/ada/q.csv');
+  });
+});
+
+describe('a copy reads its source whole, and writes create-only', () => {
+  /** A source folder with a file, a link and a folder holding a file; the destination holds a copy's folder with one child already there. */
+  function copyCase_serve(destHeld: Rows = []): void {
+    cube_serve({
+      'files /home/ada/src': { pages: [[{ id: 41, fname: 'home/ada/src/a.txt' }, { id: 42, fname: 'home/ada/src/b.txt' }]] },
+      'links /home/ada/src': { pages: [[{ id: 5, fname: 'home/ada/src/l.chrislink' }]] },
+      'dirs /home/ada/src': { pages: [[{ id: 70, path: 'home/ada/src/sub' }]] },
+      'files /home/ada/src/sub': { pages: [[{ id: 43, fname: 'home/ada/src/sub/c.txt' }]] },
+      'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] },
+      'files /home/ada/dst': { pages: [destHeld] },
+    });
+  }
+
+  it('a refused later page of the source fails the copy before anything is written', async () => {
+    cube_serve({ 'files /home/ada/src': { pages: [HUNDRED_FILES.map((row) => ({ ...row, fname: String(row.fname).replace('home/ada/', 'home/ada/src/') })), [{ id: 41, fname: 'home/ada/src/z.txt' }]], failAt: 1 } });
+    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect(await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true })).toMatchObject({ ok: false });
+    nothingWritten();
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+
+  it('a child already held in the destination is refused and said: no upload, move or delete for it; the rest is copied by the walk\'s ids', async () => {
+    copyCase_serve([{ id: 99, fname: 'home/ada/dst/a.txt' }]);
+    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    const uploaded: string[] = mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`);
+    expect(uploaded).toEqual(['/home/ada/dst/b.txt', '/home/ada/dst/sub/c.txt']);
+    expect(mockDownload.mock.calls).toEqual([[42], [43]]);
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/dst/sub']]);
+    expect(mockIO.file_moveById).not.toHaveBeenCalled();
+    expect(mockIO.file_deleteById).not.toHaveBeenCalled();
+  });
+
+  it('a link in the source is listed and said, never silently left out: the copy is not complete', async () => {
+    copyCase_serve();
+    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect(mockIO.file_uploadReceipted).toHaveBeenCalledTimes(3);
+  });
+
+  it('a held destination folder takes what the source holds below it along: nothing is copied into it', async () => {
+    copyCase_serve();
+    cube.answers['dirs /home/ada/dst'] = { pages: [[{ id: 81, path: 'home/ada/dst/sub' }]] };
+    cube.answers['links /home/ada/src'] = { pages: [[]] };
+    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect(mockIO.folder_create).not.toHaveBeenCalled();
+    expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => call[2])).toEqual(['a.txt', 'b.txt']);
+  });
+
+  it('one file is copied create-only: a file at the destination is EEXIST and nothing is uploaded', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 41, fname: 'home/ada/a.txt' }, { id: 42, fname: 'home/ada/b.txt' }]] } });
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/b.txt', {})).toEqual({ ok: false, errno: 'EEXIST', reason: 'Destination exists: /home/ada/b.txt — mise cannot overwrite a file; remove it first' });
+    expect(await files_copy('/home/ada/a.txt', '/home/ada/b.txt')).toBe(false);
+    nothingWritten();
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/c.txt', {})).toEqual({ ok: true, value: true });
+    expect(mockDownload).toHaveBeenCalledWith(41);
+  });
+
+  it('a source row named in another folder is never the source: the proof fails and nothing is copied', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 41, fname: 'home/bob/a.txt' }]] } });
+    expect(await files_copy('/home/ada/a.txt', '/home/ada/c.txt')).toBe(false);
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/c.txt', {})).toMatchObject({ ok: false, errno: 'EIO' });
+    expect(mockDownload).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('a folder is copied only when asked to be, and a link is not copied', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/x' }]] }, 'links /home/ada': { pages: [[{ id: 5, fname: 'home/ada/l.chrislink' }]] } });
+    expect(await provider.cp('/home/ada/x', '/home/ada/y', {})).toMatchObject({ ok: false, errno: 'EISDIR' });
+    expect(await provider.cp('/home/ada/l', '/home/ada/y', {})).toMatchObject({ ok: false, errno: 'EPERM' });
+    expect(await provider.cp('/home/ada/none', '/home/ada/y', {})).toMatchObject({ ok: false, errno: 'ENOENT' });
+    nothingWritten();
+  });
+});
+
+describe('a delete by id is asked of the id, never looked up in a loaded page', () => {
+  it('a folder by its id, confirmed gone by its id', async () => {
+    expect(await files_delete(7, 'dirs')).toBe(true);
+    expect(mockIO.folder_deleteById).toHaveBeenCalledWith(7, null);
+    expect(mockIO.holder_isGone).toHaveBeenCalledWith({ kind: 'dir', id: 7, href: null }, expect.any(AbortSignal));
+    expect(mockObjCreate).not.toHaveBeenCalled();
+  });
+
+  it('a removal refused or not seen done is false, and says why', async () => {
+    mockIO.link_deleteById.mockResolvedValue(Err());
+    expect(await files_delete(5, 'links')).toBe(false);
+    expect(await files_delete(5, 'tags')).toBe(false);
+    expect(stack_says('Unsupported asset type: tags')).toBe(true);
+  });
+});
+
+describe('the native mount proves what holds a path fresh, as the act it decides will', () => {
+  it('answers from the folder found now, not from the memo of lookups', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } });
+    // Found now, the parent is another folder, and it holds nothing.
+    mockIO.folder_openFresh.mockImplementation(async () => ({ kind: 'found', folder: { id: 901, listing_readWhole: async () => ({ tableData: [], selectedFields: [] }) } }));
+    expect(await provider.holder_prove('/home/ada/a.txt')).toEqual({ ok: true, value: { kind: 'absent' } });
+    expect(await provider.absence_prove('/home/ada/a.txt')).toBe(true);
+    expect(mockIO.folder_openFresh).toHaveBeenCalledWith('/home/ada');
+  });
+});
+
+describe('the client a save goes to is bound when its content is read', () => {
+  it('binds the session\'s client, or none when there is no connection (said at the write)', async () => {
+    const { fileWrite_bind } = await import('../src/files/replace');
+    expect(await fileWrite_bind()).toBe(mockIO);
+    mockBind.mockResolvedValueOnce(Err());
+    expect(await fileWrite_bind()).toBeUndefined();
+  });
+});

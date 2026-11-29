@@ -38,6 +38,8 @@ describe('touch through a link', () => {
   it.each([[VIA_PROC], [VIA_FEED]])('leaves a file already in the link\'s target as it is (%s)', async (via: string) => {
     expect((await builtin_touch([`${via}/hello.txt`])).status).toBe('ok');
     expect(store.entries.get(`${LINKED}/hello.txt`)?.content).toBe('hello\nworld\n');
+    // The mount is asked to keep what is there, and decides on its own proof.
+    expect(store.calls).toContain(`touch ${LINKED}/hello.txt`);
     expect(store.calls.some((call: string): boolean => call.startsWith('write'))).toBe(false);
   });
 

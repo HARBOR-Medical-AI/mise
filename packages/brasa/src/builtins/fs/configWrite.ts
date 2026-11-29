@@ -31,9 +31,10 @@
  */
 import { posix } from 'path';
 
+import type { HolderClient } from '@fnndsc/cumin';
 import { errorStack } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import { file_write } from '@fnndsc/salsa';
+import { file_write, fileWrite_bind } from '@fnndsc/salsa';
 import chalk from 'chalk';
 
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
@@ -106,13 +107,16 @@ async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 
     return envelope_error('', undefined, 'config write: a config document is a note, not a dataset (256KB limit).\n');
   }
 
+  // Bound before the operand is resolved: the write goes to the client the
+  // path was resolved through, or, once the connection changed, nowhere.
+  const bound: HolderClient | undefined = await fileWrite_bind();
   const shown: string = await path_resolve(rawPath);
   const remotePath: string = await storePath_resolve(rawPath);
   // One proved write, for a fresh document and an existing one alike: an
   // upload onto a held name would store a renamed sibling and leave the
   // document as it was.
   const mark: number = errorStack.checkpoint_mark();
-  const written: boolean = await file_write(remotePath, new Blob([Uint8Array.from(content)]));
+  const written: boolean = await file_write(remotePath, new Blob([Uint8Array.from(content)]), bound);
   // The reason is the write's newest error, never a warning left after it; every warning is said, on success too.
   const report: WriteReport = writeReport_take(mark);
   const warned: string = writeWarnings_render('config write', report.warnings);

@@ -8,9 +8,8 @@
 
 import path from "path";
 
-import { Result, Ok, Err, errorStack, listCache_get, chrisConnection } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, listCache_get, chrisConnection, chrisIO, type HolderClient } from "@fnndsc/cumin";
 import {
-  vfsOutcome_convertFromBoolean,
   vfs_ok,
   vfs_fail,
   vfs_failFromStack,
@@ -19,23 +18,20 @@ import {
   type RenameOptions,
   type VfsOutcome,
   type VfsErrno,
+  type WriteOptions,
 } from '@fnndsc/fond';
 
+import { path_copy } from "../../files/copy.js";
+import { file_place, path_mkdir, path_mkdirTree, type PlaceReceipt } from "../../files/create.js";
 import {
-  files_copy,
-  files_copyRecursively,
   files_listAll,
   files_listOutcome,
   fileContent_get,
   fileContent_getBinary,
-  files_touch,
-  files_mkdir,
-  folderPath_holder,
-  type FolderPathHolder,
   type ListingOutcome,
 } from "../../files/index.js";
 import { path_move } from "../../files/move.js";
-import { pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from "../../files/proof.js";
+import { pathHolders_answer, type PathAnswer, type PathHolderRecord } from "../../files/proof.js";
 import { path_remove, REMOVAL_WAIT, type RemovalOutcome, type RemovalScope, type RemovalWait } from "../../files/removal.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
 import { vfsItems_sort } from "../sort.js";
@@ -237,9 +233,17 @@ export class NativeVfsProvider implements VFSProvider {
     }
   }
 
-  /** @inheritdoc */
+  /**
+   * Copies within CUBE, create-only (`path_copy`): the source read whole,
+   * the destination proved, and nothing written onto a name already held.
+   *
+   * @param src - The source's absolute path.
+   * @param dest - The destination's absolute path.
+   * @param options - Whether a folder may be copied.
+   * @returns Done, or why not.
+   */
   async cp(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
-    return vfsOutcome_convertFromBoolean(await this.copy_run(src, dest, options), 'EIO');
+    return path_copy(src, dest, options);
   }
 
   /**
@@ -320,8 +324,9 @@ export class NativeVfsProvider implements VFSProvider {
   }
 
   /**
-   * Proves that nothing in CUBE holds a path: its parent was listed whole
-   * and no folder, file or link there has the name (`pathHolders_prove`).
+   * Proves that nothing in CUBE holds a path: its parent was listed whole,
+   * found fresh on the session's client as an act on the proof would find
+   * it, and no folder, file or link there has the name (`pathHolders_answer`).
    * A listing that was refused, failed or came back short proves nothing.
    *
    * @param target - An absolute CUBE path.
@@ -329,21 +334,24 @@ export class NativeVfsProvider implements VFSProvider {
    */
   async absence_prove(target: string): Promise<boolean> {
     const mark: number = errorStack.checkpoint_mark();
-    const proof: Result<PathProof> = await pathHolders_prove(target);
+    const answer: PathAnswer | null = await freshAnswer_prove(target);
     errorStack.checkpoint_drain(mark);
-    return proof.ok && proof.value.kind === 'absent';
+    return answer?.kind === 'absent';
   }
 
   /**
-   * Proves what holds a path in CUBE (`pathHolders_answer`): one holder and
-   * its kind, several, or nothing; a look that could not be made whole is
-   * `EIO`, and a file on the way `ENOTDIR`.
+   * Proves what holds a path in CUBE (`pathHolders_answer`), fresh on the
+   * session's client as the act it decides will prove it, never through the
+   * memo of folder lookups: one holder and its kind, several, or nothing; a
+   * look that could not be made whole is `EIO`, and a file on the way
+   * `ENOTDIR`.
    *
    * @param target - An absolute CUBE path.
    * @returns The proof, or why none could be made.
    */
   async holder_prove(target: string): Promise<VfsOutcome<HolderProof>> {
-    const answer: PathAnswer = await pathHolders_answer(target);
+    const answer: PathAnswer | null = await freshAnswer_prove(target);
+    if (answer === null) return vfs_failFromStack('EIO');
     if (answer.kind === 'error') return vfs_failFromStack(answer.notDirectory ? 'ENOTDIR' : 'EIO');
     if (answer.kind === 'absent') return vfs_ok({ kind: 'absent' });
     if (answer.kind === 'held') return vfs_ok({ kind: 'held', holder: answer.holder.kind });
@@ -357,42 +365,44 @@ export class NativeVfsProvider implements VFSProvider {
     return this.failure_classify(target, (type) => (type === 'dir' ? 'EISDIR' : 'EIO'));
   }
 
-  /** @inheritdoc */
-  async write(target: string, content: string | Buffer): Promise<VfsOutcome> {
-    const there: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(target);
-    if (!there.ok) return vfs_failFromStack('EIO');
-    if (there.value?.type === 'dir') return vfs_fail('EISDIR');
-    const parent: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(path.posix.dirname(target));
-    if (!parent.ok) return vfs_failFromStack('EIO');
-    if (parent.value === null) return vfs_fail('ENOENT');
-    if (parent.value.type !== 'dir') return vfs_fail('ENOTDIR');
-    // files_touch replaces: CUBE's upload does not, so a file already there is removed first.
-    return vfsOutcome_convertFromBoolean(await files_touch(target, content), 'EIO');
+  /**
+   * Writes a file whole (`file_place`): its parent proved a folder, then
+   * what holds the path proved on the same client; a file there replaced,
+   * or kept as it is when asked (`touch`); a folder, a link or several
+   * holders refused, and nothing written.
+   *
+   * @param target - The file's absolute path.
+   * @param content - The content.
+   * @param options - What becomes of a file already there.
+   * @returns Done, or why not (`ENOENT` no parent, `ENOTDIR`, `EISDIR`, `EPERM`, `EIO`).
+   */
+  async write(target: string, content: string | Buffer, options: WriteOptions = {}): Promise<VfsOutcome> {
+    const placed: VfsOutcome<PlaceReceipt> = await file_place(target, content, { existing: options.existing ?? 'replace', parent: 'require' });
+    return placed.ok ? vfs_ok(true) : placed;
   }
 
-  /** @inheritdoc */
+  /**
+   * Makes one folder on proof that nothing holds the path and its parent is
+   * a folder (`path_mkdir`); CUBE would answer a folder already there with
+   * success, and a disk says `EEXIST`.
+   *
+   * @param target - The folder's absolute path.
+   * @returns Done, or why not.
+   */
   async mkdir(target: string): Promise<VfsOutcome> {
-    // CUBE answers success for a folder already there; a disk says EEXIST.
-    const there: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(target);
-    if (!there.ok) return vfs_failFromStack('EIO');
-    if (there.value !== null) return vfs_fail('EEXIST');
-    const parent: Result<{ type: 'dir' | 'file' | 'link'; id: number } | null> = await this.entry_find(path.posix.dirname(target));
-    if (!parent.ok) return vfs_failFromStack('EIO');
-    if (parent.value === null) return vfs_fail('ENOENT');
-    if (parent.value.type !== 'dir') return vfs_fail('ENOTDIR');
-    return vfsOutcome_convertFromBoolean(await files_mkdir(target, { cleared: true }), 'EIO');
+    return path_mkdir(target);
   }
 
-  /** @inheritdoc */
+  /**
+   * Makes a folder and its missing parents in CUBE's one request, on proof
+   * that nothing holds the path and no file stands on the way
+   * (`path_mkdirTree`).
+   *
+   * @param target - The folder's absolute path.
+   * @returns Done, or why not.
+   */
   async mkdirTree(target: string): Promise<VfsOutcome> {
-    // CUBE makes a folder's missing parents with it, in one request, and
-    // would make them over a file too: the nearest thing holding the path
-    // or a parent decides first.
-    const first: Result<FolderPathHolder | null> = await folderPath_holder(target);
-    if (!first.ok) return vfs_failFromStack('EIO');
-    if (first.value?.atTarget === true) return vfs_fail('EEXIST');
-    if (first.value !== null && first.value.holder !== 'dir') return vfs_fail('ENOTDIR');
-    return vfsOutcome_convertFromBoolean(await files_mkdir(target, { cleared: true }), 'EIO');
+    return path_mkdirTree(target);
   }
 
   /**
@@ -454,89 +464,17 @@ export class NativeVfsProvider implements VFSProvider {
     // CUBE removes a folder with everything in it in one request.
     return this.removal_run(target, 'tree');
   }
-
-  /**
-   * Copies native files or folders using Salsa's files_copy algorithms.
-   *
-   * @param src - Source absolute path.
-   * @param dest - Destination absolute path.
-   * @param options - Copy options.
-   */
-  private async copy_run(src: string, dest: string, options: CpOptions): Promise<boolean> {
-    try {
-      const srcIsDir: Result<boolean> = await path_checkIsDir(src);
-      if (!srcIsDir.ok) {
-        return false;
-      }
-      if (srcIsDir.value && !options.recursive) {
-        errorStack.stack_push(
-          "error",
-          `Source is a directory. Re-run with --recursive to copy: ${src}`
-        );
-        return false;
-      }
-
-      const destIsDir: Result<boolean> = await path_checkIsDir(dest);
-      if (!destIsDir.ok) {
-        return false;
-      }
-      const destLooksDir: boolean = dest.endsWith("/");
-      const finalDest = (destIsDir.value || destLooksDir)
-        ? path.posix.join(dest, path.posix.basename(src))
-        : dest;
-
-      // A write onto a path the store already holds leaves a row CUBE's own
-      // API cannot serve, and one such row makes every listing of that
-      // folder fail (docs/CUBE-gaps.adoc). The store has no overwrite, so
-      // this is refused by name rather than attempted.
-      if (!srcIsDir.value && await path_checkFileExists(finalDest)) {
-        errorStack.stack_push(
-          "error",
-          `Destination exists: ${finalDest} — mise cannot overwrite a file; remove it first`,
-        );
-        return false;
-      }
-
-      if (options.recursive) {
-        return await files_copyRecursively(src, finalDest);
-      } else {
-        return await files_copy(src, finalDest);
-      }
-    } catch (error: unknown) {
-      const msg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `Native VFS copy failed: ${msg}`);
-      return false;
-    }
-  }
 }
 
 /**
- * Whether a ChRIS path is already held by a file.
+ * What holds a path, proved fresh on the session's client bound for it.
  *
- * The question a write must ask first, since the store has no overwrite and
- * a write onto an occupied path damages the folder's listing.
- *
- * @param targetPath - The absolute ChRIS path to check.
- * @returns True when a file of that name is already there, or when the
- *   probe itself could not answer.
+ * @param target - An absolute CUBE path.
+ * @returns The answer; null when there is no connection (the reason stacked).
  */
-async function path_checkFileExists(targetPath: string): Promise<boolean> {
-  const parent: string = path.posix.dirname(targetPath);
-  const name: string = path.posix.basename(targetPath);
-  try {
-    const results = await files_listAll({ limit: 1000, offset: 0 }, "files", parent);
-    if (!results || !results.tableData) {
-      return false;
-    }
-    return results.tableData.some((entry: Record<string, unknown>) => {
-      const candidate: string = typeof entry.fname === "string" ? entry.fname : "";
-      return candidate === targetPath || path.posix.basename(candidate) === name;
-    });
-  } catch {
-    // A probe that cannot answer counts the path as taken: the cost of
-    // guessing wrong is the operator's folder.
-    return true;
-  }
+async function freshAnswer_prove(target: string): Promise<PathAnswer | null> {
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  return bound.ok ? pathHolders_answer(target, bound.value) : null;
 }
 
 /**

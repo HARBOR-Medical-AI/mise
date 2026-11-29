@@ -14,6 +14,7 @@
  * - FreshFolder: the folder found, and its listings read whole by its id.
  * - FolderOpening: found, missing (no folder at the path for this client), or refused.
  * - folder_openFresh: find the folder at a path now.
+ * - folder_post: ask CUBE to make a folder (and its missing parents) at a path.
  *
  * Typical usage:
  * ```ts
@@ -30,7 +31,9 @@
 
 import { cube_ask, folderListUrl_build, folderSearchUrl_build, itemFields_read, answerList_read, type CubeAnswer, type FolderList, type ListPage } from "./holderRequest.js";
 import { listResource_wrap, type Client, type ListResource } from "../chrisapi/adapter.js";
+import { errorStack } from "../error/errorStack.js";
 import { ChRISResource, type FilteredResourceData, type ListOptions } from "../resources/chrisResources.js";
+import { Err, Ok, type Result } from "../utils/result.js";
 
 /** Which of a folder's three listings. */
 export type FolderAsset = "dirs" | "files" | "links";
@@ -195,4 +198,55 @@ export async function folder_openFresh(client: Client, folderPath: string): Prom
   if (page.more || (page.total !== null && page.total !== page.items.length)) return { kind: "refused", reason: `CUBE's answer for the folder at ${folderPath} was not whole` };
   const found: number | string = searchRow_read(page, folderPath);
   return typeof found === "string" ? { kind: "refused", reason: found } : { kind: "found", folder: freshFolder_make(client, found) };
+}
+
+/** The status CUBE answers a request it read and refused for what it carried. */
+const HTTP_BAD_REQUEST: number = 400;
+
+/**
+ * Whether a refused folder post says the folder is already there: a 400
+ * whose `path` field's first message says so.
+ *
+ * @param error - What the post threw.
+ * @returns True for CUBE's "already exists".
+ */
+function folderExists_detect(error: unknown): boolean {
+  const response: unknown = error !== null && typeof error === "object" ? Reflect.get(error, "response") : undefined;
+  if (response === null || typeof response !== "object" || Reflect.get(response, "status") !== HTTP_BAD_REQUEST) return false;
+  const data: unknown = Reflect.get(response, "data");
+  const said: unknown = data !== null && typeof data === "object" ? Reflect.get(data, "path") : undefined;
+  const first: unknown = Array.isArray(said) ? said[0] : undefined;
+  return typeof first === "string" && first.includes("already exists");
+}
+
+/**
+ * Asks CUBE, on the client given, to make a folder at a path. CUBE makes
+ * the folder's missing parents with it, and answers a folder already there
+ * with a refusal that says so.
+ *
+ * @param client - The client.
+ * @param folderPath - The folder's path.
+ * @returns Ok(true) when CUBE made it, Ok(false) when CUBE says it is
+ *   already there; Err otherwise (the reason stacked).
+ *
+ * @example
+ * ```ts
+ * const made: Result<boolean> = await folder_post(client, '/home/ada/new');
+ * ```
+ */
+export async function folder_post(client: Client, folderPath: string): Promise<Result<boolean>> {
+  try {
+    const response: unknown = await (await client.getFileBrowserFolders()).post({ path: folderPath });
+    if (response !== null && typeof response === "object" && Reflect.get(response, "data") !== undefined) return Ok(true);
+    errorStack.stack_push("error", `Failed to create folder: ${folderPath}. No data in response.`);
+    return Err<boolean>();
+  } catch (error: unknown) {
+    if (folderExists_detect(error)) {
+      errorStack.stack_push("warning", `Folder '${folderPath}' already exists.`);
+      return Ok(false);
+    }
+    const errorMessage: string = error instanceof Error ? error.message : String(error);
+    errorStack.stack_push("error", `Error creating folder '${folderPath}': ${errorMessage}`);
+    return Err<boolean>();
+  }
 }

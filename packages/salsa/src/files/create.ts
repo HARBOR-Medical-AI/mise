@@ -1,0 +1,316 @@
+/**
+ * @file Making what is not there yet, on proof that nothing holds its name.
+ *
+ * A folder is made, and a file is stored, only once a whole proof of the
+ * path says nothing holds it (`pathHolders_answer`, made fresh on the one
+ * client the act is bound to). A proof that could not be made is never
+ * read as a free name. A file already there is replaced, kept, or refused,
+ * as the caller asked (`file_store` of `./replace.js`), and a folder or
+ * several holders at the name refuse the write.
+ *
+ * CUBE makes a folder's missing parents with it, in one request; a proof
+ * of a path whose parents are missing climbs them, each proved absent, to
+ * the first folder that is there, and a file met on the way is `ENOTDIR`.
+ *
+ * Key components:
+ * - files_mkdir: make a folder (and its parents) unless something else holds it.
+ * - files_create: store content at a path nothing holds (create-only).
+ * - files_touch: make a file, or leave one already there as it is; with content, write it.
+ * - file_place: store content with its parent proved (made, when asked), a file there replaced, kept or refused.
+ * - path_mkdir / path_mkdirTree: the native mount's `mkdir` and `mkdir -p`.
+ *
+ * Typical usage:
+ * ```ts
+ * const made: boolean = await files_mkdir('/home/ada/new/deeper');
+ * const placed: VfsOutcome<PlaceReceipt> = await file_place('/home/ada/out/q.csv', new Blob([csv]), { existing: 'refuse', parent: 'make' });
+ * ```
+ *
+ * Dependencies: the proofs of `./proof.js` and `./move.js`, the proved
+ * write of `./replace.js`, and cumin's `chrisIO` (the session's client,
+ * bound as a `HolderClient`: a folder made, an upload). Paths are absolute
+ * CUBE paths; one written without its leading slash is read from the root.
+ *
+ * @module
+ */
+
+import * as path from 'path';
+
+import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
+import { vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
+
+import { parentFolder_prove } from './move.js';
+import { holders_describe, pathHolders_answer, type PathAnswer, type ProofFailure } from './proof.js';
+import { file_store, file_write, type FileAtPath, type StoreDone } from './replace.js';
+
+/**
+ * What a placed write came to: what became of the file, and the folder made
+ * for it, when one was.
+ *
+ * @example
+ * ```ts
+ * const receipt: PlaceReceipt = { done: 'created', created: '/home/ada/out' };
+ * ```
+ */
+export interface PlaceReceipt {
+  /** What became of the file. */
+  readonly done: StoreDone;
+  /** The parent folder made for it; null when it was there already. */
+  readonly created: string | null;
+}
+
+/**
+ * How {@link file_place} treats what is at the path and above it.
+ *
+ * @example
+ * ```ts
+ * const options: PlaceOptions = { existing: 'replace', parent: 'require' };
+ * ```
+ */
+export interface PlaceOptions {
+  /** What becomes of a file already at the path. */
+  readonly existing: FileAtPath;
+  /** `require` a parent folder that is there (`ENOENT` otherwise), or `make` it when nothing holds it. */
+  readonly parent: 'require' | 'make';
+}
+
+/**
+ * The session's client, bound for one act.
+ *
+ * @param target - The path, for the words.
+ * @returns The binding, or null (the reason stacked).
+ */
+async function actClient_bind(target: string): Promise<HolderClient | null> {
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (bound.ok) return bound.value;
+  errorStack.stack_push('error', `Could not make ${target}: there is no connection to CUBE. Nothing was made.`);
+  return null;
+}
+
+/**
+ * The failure a proof met, as an outcome.
+ *
+ * @param answer - The failed proof.
+ * @returns `ENOTDIR` for a file on the way, `EIO` otherwise, with the stacked reason.
+ */
+function proofFailure_outcome(answer: ProofFailure): VfsOutcome<never> {
+  return vfs_failFromStack(answer.notDirectory ? 'ENOTDIR' : 'EIO');
+}
+
+/**
+ * Makes one folder, its parent a folder that is there (`mkdir`): on proof
+ * that nothing holds the path, and that its parent is a folder.
+ *
+ * @param target - The folder's absolute path.
+ * @returns Done, or why not (`EEXIST` anything there, `ENOENT` no parent,
+ *   `ENOTDIR` a file on the way, `EPERM`, `EIO`).
+ *
+ * @example
+ * ```ts
+ * const made: VfsOutcome = await path_mkdir('/home/ada/new');
+ * ```
+ */
+export async function path_mkdir(target: string): Promise<VfsOutcome> {
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return vfs_failFromStack('EIO');
+  const there: PathAnswer = await pathHolders_answer(target, acts);
+  if (there.kind === 'error') return proofFailure_outcome(there);
+  if (there.kind !== 'absent') return vfs_fail('EEXIST');
+  const parent: VfsOutcome = await parentFolder_prove(acts, target);
+  if (!parent.ok) return parent;
+  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
+  if (!made.ok) return made;
+  return made.value ? vfs_ok(true) : vfs_fail('EEXIST');
+}
+
+/**
+ * Makes a folder and its missing parents (`mkdir -p`), in CUBE's one
+ * request: on proof that nothing holds the path, each missing parent proved
+ * absent up to the first folder that is there.
+ *
+ * @param target - The folder's absolute path.
+ * @returns Done, or why not (`EEXIST` anything there, `ENOTDIR` a file on the way, `EIO`).
+ *
+ * @example
+ * ```ts
+ * const made: VfsOutcome = await path_mkdirTree('/home/ada/new/deeper/still');
+ * ```
+ */
+export async function path_mkdirTree(target: string): Promise<VfsOutcome> {
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return vfs_failFromStack('EIO');
+  const there: PathAnswer = await pathHolders_answer(target, acts);
+  if (there.kind === 'error') return proofFailure_outcome(there);
+  if (there.kind !== 'absent') return vfs_fail('EEXIST');
+  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
+  if (!made.ok) return made;
+  return made.value ? vfs_ok(true) : vfs_fail('EEXIST');
+}
+
+/**
+ * Makes a folder at a path, and its missing parents, unless something other
+ * than a folder holds it: a folder already there is a success, as CUBE
+ * calls it; a file or a link there, several holders, a file above it, or a
+ * path that could not be proved is not, and nothing is made.
+ *
+ * @param folderPath - The folder's CUBE path.
+ * @returns True when a folder is at the path; false otherwise, with the
+ *   reason on the error stack.
+ *
+ * @example
+ * ```ts
+ * const made: boolean = await files_mkdir('/home/ada/new');
+ * ```
+ */
+export async function files_mkdir(folderPath: string): Promise<boolean> {
+  const target: string = path.posix.resolve('/', folderPath);
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return false;
+  const there: PathAnswer = await pathHolders_answer(target, acts);
+  if (there.kind === 'error') {
+    if (there.notDirectory) errorStack.stack_push('error', `Not a directory: a file holds a folder above ${target}`);
+    return false;
+  }
+  if (there.kind === 'held' && there.holder.kind === 'dir') return true;
+  if (there.kind !== 'absent') {
+    const what: string = there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders);
+    errorStack.stack_push('error', `File exists: ${what} already ${there.kind === 'held' ? 'holds' : 'hold'} ${target}`);
+    return false;
+  }
+  return (await acts.folder_create(target)).ok;
+}
+
+/**
+ * Content as the Blob an upload takes.
+ *
+ * @param content - Text, bytes, or a Blob already.
+ * @returns The same content as a Blob.
+ */
+function content_convertToBlob(content: string | Buffer | Blob): Blob {
+  if (typeof content === 'string') return new Blob([content]);
+  if (Buffer.isBuffer(content)) return new Blob([new Uint8Array(content)]);
+  return content;
+}
+
+/**
+ * Stores content at a path nothing holds, create-only: a file already
+ * there, a folder, several holders, or a path that could not be proved
+ * free, and nothing is written.
+ *
+ * @param content - The content (text, bytes, or a Blob).
+ * @param pathStr - The file's CUBE path.
+ * @returns True when the path holds the content; false otherwise, with the
+ *   reason on the error stack.
+ *
+ * @example
+ * ```ts
+ * const created: boolean = await files_create('hello', '/home/ada/hello.txt');
+ * ```
+ */
+export async function files_create(content: string | Buffer | Blob, pathStr: string): Promise<boolean> {
+  const target: string = path.posix.resolve('/', pathStr);
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return false;
+  return (await file_store(acts, target, content_convertToBlob(content), 'refuse')).ok;
+}
+
+/**
+ * Makes a file (`touch`): a file already at the path is left as it is,
+ * and a missing one is made empty. With content, the file is written whole
+ * ({@link file_write}): made, or its content replaced. A folder, a link or
+ * several holders at the path, or a path that could not be proved, and
+ * nothing is written. A projection's file (a feed's note under /proc) is
+ * written through the projection that owns it, and takes text.
+ *
+ * @param written - The CUBE path; one written without its leading slash is
+ *   read from the root.
+ * @param content - The content to write, when there is any.
+ * @returns True when done; false otherwise, with the reason on the error stack.
+ *
+ * @example
+ * ```ts
+ * const touched: boolean = await files_touch('/home/ada/notes.txt');
+ * ```
+ */
+export async function files_touch(written: string, content?: string | Buffer | Blob): Promise<boolean> {
+  // One name, from the root, for every question asked of the path: whether
+  // a projection owns it, what holds it, and where the bytes go.
+  const target: string = path.posix.resolve('/', written);
+  const { vfsDispatcher } = await import('../vfs/dispatcher.js');
+  if (vfsDispatcher.path_isVirtual(target)) {
+    if (typeof content !== 'string') {
+      errorStack.stack_push('error', `touch: ${target}: a projected file takes text (--withContents)`);
+      return false;
+    }
+    return vfsOutcome_convertToResult(await vfsDispatcher.write(target, content), 'write', target).ok;
+  }
+  if (content !== undefined) return file_write(target, content_convertToBlob(content));
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return false;
+  return (await file_store(acts, target, new Blob(['']), 'keep')).ok;
+}
+
+/**
+ * A write's failure, its reason the newest error it left (taken off the
+ * stack), every other message it left kept there.
+ *
+ * @param mark - The stack's mark from before the write.
+ * @param errno - Why, as an errno.
+ * @returns The outcome.
+ */
+function writeFailure_take(mark: number, errno: VfsErrno): VfsOutcome<never> {
+  const left: StackMessage[] = errorStack.checkpoint_drain(mark);
+  const newest: number = left.map((message: StackMessage): string => message.type).lastIndexOf('error');
+  errorStack.stack_restore(left.filter((_message: StackMessage, index: number): boolean => index !== newest));
+  const reason: StackMessage | undefined = newest < 0 ? undefined : left[newest];
+  return reason === undefined ? vfs_fail(errno) : vfs_fail(errno, reason.message.replace(/^\[[^\]]*\]\s*\|\s*/, ''));
+}
+
+/**
+ * Whether a file's parent is a folder, proved; made when asked and nothing
+ * holds it.
+ *
+ * @param acts - The client the write is bound to.
+ * @param target - The file's path.
+ * @param parent - `require` a folder there, or `make` one.
+ * @returns The folder made (null when it was there); or why not.
+ */
+async function placeParent_settle(acts: HolderClient, target: string, parent: 'require' | 'make'): Promise<VfsOutcome<string | null>> {
+  const folder: string = path.posix.dirname(target);
+  const above: PathAnswer = await pathHolders_answer(folder, acts);
+  if (above.kind === 'error') return proofFailure_outcome(above);
+  if (above.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(above.holders)} share ${folder}, and nothing is written into it`);
+  if (above.kind === 'held') return above.holder.kind === 'dir' ? vfs_ok(null) : vfs_fail('ENOTDIR');
+  if (parent === 'require') return vfs_fail('ENOENT');
+  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(folder), 'EIO');
+  return made.ok ? vfs_ok(made.value ? folder : null) : made;
+}
+
+/**
+ * Stores content at a path, its parent proved a folder first (or made, when
+ * asked and nothing holds it), and a file already at the path replaced,
+ * kept or refused, as asked. Every proof and act goes to one client, the
+ * session's when the write began.
+ *
+ * @param written - The CUBE path; one written without its leading slash is read from the root.
+ * @param content - The content.
+ * @param options - What becomes of a file there, and of a missing parent.
+ * @returns What was done and the folder made, or why not (`ENOENT` no
+ *   parent, `ENOTDIR`, `EEXIST` a file refused, `EISDIR`, `EPERM`, `EIO`),
+ *   the write's own reason when it gave one.
+ *
+ * @example
+ * ```ts
+ * const placed: VfsOutcome<PlaceReceipt> = await file_place('/home/ada/out/q.csv', new Blob([csv]), { existing: 'refuse', parent: 'make' });
+ * ```
+ */
+export async function file_place(written: string, content: string | Buffer | Blob, options: PlaceOptions): Promise<VfsOutcome<PlaceReceipt>> {
+  const target: string = path.posix.resolve('/', written);
+  const acts: HolderClient | null = await actClient_bind(target);
+  if (acts === null) return vfs_failFromStack('EIO');
+  const parent: VfsOutcome<string | null> = await placeParent_settle(acts, target, options.parent);
+  if (!parent.ok) return parent;
+  const mark: number = errorStack.checkpoint_mark();
+  const stored: VfsOutcome<StoreDone> = await file_store(acts, target, content_convertToBlob(content), options.existing);
+  if (!stored.ok) return writeFailure_take(mark, stored.errno);
+  return vfs_ok({ done: stored.value, created: parent.value });
+}

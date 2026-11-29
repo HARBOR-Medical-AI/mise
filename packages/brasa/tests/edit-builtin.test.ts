@@ -4,9 +4,13 @@ import { cuminMock_install } from './support/cuminMock.js';
 const mockVfsRead = jest.fn(async (_p: string): Promise<{ ok: boolean; value?: string; errno?: string }> => ({ ok: true, value: 'the note' }));
 const mockVfsWrite = jest.fn(async (_p: string, _c: string) => ({ ok: true as const, value: true as const }));
 // salsa's proved write: the store a saved edit lands in.
-const mockWrite = jest.fn<(target: string, content: Blob) => Promise<boolean>>();
+const mockWrite = jest.fn<(target: string, content: Blob, bound?: unknown) => Promise<boolean>>();
+/** The client a save is bound to when the file is read. */
+const mockBound = { client: 'the read\'s' };
+const mockBind = jest.fn(async (): Promise<unknown> => mockBound);
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   file_write: mockWrite,
+  fileWrite_bind: mockBind,
   context_getSingle: jest.fn(async () => ({ user: 'chris', folder: '/home/chris' })),
   vfsDispatcher: {
     path_isVirtual: (p: string): boolean => p.startsWith('/proc/'),
@@ -145,6 +149,26 @@ describe('builtin_edit', () => {
     expect(await mockWrite.mock.calls[0]?.[1].text()).toBe('EDITED CONTENT');
     expect(mockInvalidate).toHaveBeenCalled();
     expect(env.rendered).toContain('Saved');
+  });
+
+  it('binds the save\'s client before the file is read, and saves through that client', async () => {
+    mockCat.mockResolvedValue(ok('original'));
+    mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
+    mockWrite.mockResolvedValue(true);
+    await builtin_edit(['notes.txt']);
+    expect(mockBind.mock.invocationCallOrder[0]).toBeLessThan(mockCat.mock.invocationCallOrder[0] ?? 0);
+    expect(mockWrite.mock.calls[0]?.[2]).toBe(mockBound);
+  });
+
+  it('a connection changed while the editor was open refuses the save, and the edit is kept', async () => {
+    mockCat.mockResolvedValue(ok('original'));
+    mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
+    mockWrite.mockImplementation(write_refuse('[file_write] | Could not write /home/chris/notes.txt: the connection to CUBE changed after the file was read. Nothing was written.'));
+    const env = await builtin_edit(['notes.txt']);
+    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    expect(said).toContain('the connection to CUBE changed after the file was read');
+    expect(said).toContain('Your edits are preserved at: ');
+    expect(process.exitCode).toBe(1);
   });
 
   it('preserves the edited content when the save fails', async () => {

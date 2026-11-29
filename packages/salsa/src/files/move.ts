@@ -28,6 +28,7 @@
  * - holder_move: move a proved holder, naming it as asked.
  * - path_move: prove a source, then move it (the native mount's rename).
  * - files_move: the public two-path move, with mv's naming.
+ * - parentFolder_prove: whether a place's parent is a folder, proved on a bound client.
  *
  * Typical usage:
  * ```ts
@@ -71,13 +72,19 @@ function destinationHeld_refuse(place: string, held: PathProof): VfsOutcome<neve
 }
 
 /**
- * Whether a place's parent is a folder that is there.
+ * Whether a place's parent is a folder that is there, proved fresh on the
+ * client an act is bound to.
  *
- * @param acts - The client the source was proved with.
+ * @param acts - The client the act is bound to.
  * @param place - The place.
  * @returns Done, or why not (`ENOENT`, `ENOTDIR`, `EPERM`, `EIO`).
+ *
+ * @example
+ * ```ts
+ * const parent: VfsOutcome = await parentFolder_prove(acts, '/home/ada/new.txt');
+ * ```
  */
-async function parentFolder_prove(acts: HolderClient, place: string): Promise<VfsOutcome> {
+export async function parentFolder_prove(acts: HolderClient, place: string): Promise<VfsOutcome> {
   const parent: PathAnswer = await pathHolders_answer(path.posix.dirname(place), acts);
   if (parent.kind === 'error') return proofFailure_outcome(parent);
   if (parent.kind === 'absent') return vfs_fail('ENOENT');

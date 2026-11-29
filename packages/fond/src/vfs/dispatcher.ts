@@ -14,7 +14,7 @@
 
 import { Result, Ok, Err } from "../result.js";
 import { errorStack } from "../errorStack.js";
-import { VFSProvider, VFSItem, CpOptions, type HolderProof, type RenameOptions, type VFSSubtree } from "./provider.js";
+import { VFSProvider, VFSItem, CpOptions, type HolderProof, type RenameOptions, type VFSSubtree, type WriteOptions } from "./provider.js";
 import * as path from "path";
 
 import { vfs_ok, vfs_fail, type VfsOutcome } from "./outcome.js";
@@ -417,13 +417,15 @@ export class VFSDispatcher {
    *
    * @param pathStr - The absolute path of the file.
    * @param content - The new content, whole.
+   * @param options - What becomes of a file already there.
    * @returns Done, or why not.
    */
-  async write(pathStr: string, content: string | Buffer): Promise<VfsOutcome> {
+  async write(pathStr: string, content: string | Buffer, options?: WriteOptions): Promise<VfsOutcome> {
     const provider: VFSProvider = this.provider_get(pathStr);
     if (!provider.write) return vfs_fail('EROFS');
     const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'write');
-    return at.ok ? provider.write(at.value, content) : at;
+    if (!at.ok) return at;
+    return options === undefined ? provider.write(at.value, content) : provider.write(at.value, content, options);
   }
 
   /**

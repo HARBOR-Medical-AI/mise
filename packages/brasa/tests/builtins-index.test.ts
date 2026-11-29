@@ -231,6 +231,7 @@ jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   // The proved replace behind edit and config write.
   file_write: jest.fn(async () => true),
+  fileWrite_bind: jest.fn(async () => undefined),
   // CUBE's link walk, which the store-path resolver asks for every path.
   logicalPath_resolve: jest.fn(async (path: string) => ({ ok: true, value: path })),
   pathMapper_get: () => ({ blindParents_take: (): string[] => [] }),

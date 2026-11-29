@@ -42,18 +42,13 @@ import {
   files_getGroup,
   files_getSingle,
   files_listRecursive,
-  files_copyRecursively,
   files_list,
   files_listAll,
   files_listOutcome,
   fileFields_get,
-  files_delete,
-  files_create,
   files_touch,
-  files_mkdir,
   files_uploadPath,
   files_share,
-  files_copy,
   fileContent_get,
   fileContent_getBinary,
   fileContent_getBinaryStream,
@@ -178,32 +173,6 @@ describe('list / fields / delete delegate to the group asset', () => {
     mockObjCreate.mockResolvedValue(group({ resourceFields_get: jest.fn().mockResolvedValue(null) }));
     expect(await fileFields_get('files')).toBeNull();
   });
-  it('deletes a FILE by its id, without listing the folder it is in', async () => {
-    // A folder whose listing the server refuses is exactly the one an
-    // operator needs to clear, and a delete that walks the parent cannot
-    // help there (#462).
-    const load = jest.fn().mockResolvedValue({});
-    const del = jest.fn().mockResolvedValue(true);
-    mockObjCreate.mockResolvedValue(group({ resources_getAll: load, resourceItem_delete: del }));
-    mockIO.file_deleteById.mockResolvedValue(Ok(true));
-    expect(await files_delete(3, 'files', '/home/alice/scratch')).toBe(true);
-    expect(mockIO.file_deleteById).toHaveBeenCalledWith(3);
-    expect(load).not.toHaveBeenCalled();
-    expect(del).not.toHaveBeenCalled();
-  });
-
-  it('still resolves other asset kinds through the parent group', async () => {
-    const load = jest.fn().mockResolvedValue({});
-    const del = jest.fn().mockResolvedValue(true);
-    mockObjCreate.mockResolvedValue(group({ resources_getAll: load, resourceItem_delete: del }));
-    expect(await files_delete(3, 'dirs', '/home/alice/scratch')).toBe(true);
-    // The group must be anchored at the given parent, not the ambient cwd.
-    expect(mockObjCreate).toHaveBeenCalledWith(expect.any(String), 'folder:/home/alice/scratch');
-    // Deletion resolves the id against the loaded collection.
-    expect(load.mock.invocationCallOrder[0]).toBeLessThan(del.mock.invocationCallOrder[0]);
-    mockObjCreate.mockResolvedValue(null);
-    expect(await files_delete(3, 'dirs')).toBe(false);
-  });
 });
 
 describe('files_getSingle', () => {
@@ -217,30 +186,7 @@ describe('files_getSingle', () => {
   });
 });
 
-describe('files_create / touch', () => {
-  it('uploads string content', async () => {
-    mockIO.file_upload.mockResolvedValue(true);
-    expect(await files_create('hello', '/a/f.txt')).toBe(true);
-    expect(mockIO.file_upload).toHaveBeenCalledWith(expect.any(Blob), '/a', 'f.txt');
-  });
-  it('uploads Buffer content', async () => {
-    mockIO.file_upload.mockResolvedValue(true);
-    expect(await files_create(Buffer.from('x'), '/a/f.bin')).toBe(true);
-  });
-  it('records an error when upload fails', async () => {
-    mockIO.file_upload.mockResolvedValue(false);
-    expect(await files_create('x', '/a/f.txt')).toBe(false);
-    expect(errorStack.stack_search('upload failed').length).toBeGreaterThan(0);
-  });
-  it('returns false when upload throws', async () => {
-    mockIO.file_upload.mockRejectedValue(new Error('io'));
-    expect(await files_create('x', '/a/f.txt')).toBe(false);
-  });
-  it('files_touch creates an empty file by default', async () => {
-    mockIO.file_upload.mockResolvedValue(true);
-    expect(await files_touch('/a/empty')).toBe(true);
-  });
-
+describe('files_touch with content', () => {
   // CUBE's upload does not replace, so a touch carrying content over a file
   // that already exists kept the OLD content and still reported success. A
   // write of content is handed whole to files/replace, which decides on
@@ -265,15 +211,7 @@ describe('files_create / touch', () => {
 
 });
 
-describe('files_mkdir / uploadPath / share', () => {
-  it('mkdir returns true on success (created or already-exists)', async () => {
-    mockIO.folder_create.mockResolvedValue(Ok(true));
-    expect(await files_mkdir('/a/dir')).toBe(true);
-  });
-  it('mkdir returns false on failure', async () => {
-    mockIO.folder_create.mockResolvedValue(Err());
-    expect(await files_mkdir('/a/dir')).toBe(false);
-  });
+describe('uploadPath / share', () => {
   it('uploadPath delegates to chrisIO', async () => {
     mockIO.uploadLocalPath.mockResolvedValue(true);
     expect(await files_uploadPath('/local', '/remote')).toBe(true);
@@ -287,31 +225,6 @@ describe('files_mkdir / uploadPath / share', () => {
     expect(errorStack.stack_search('nothing was shared').length).toBe(1);
     expect(written).toEqual([]);
     expect(mockObjCreate).not.toHaveBeenCalled();
-  });
-});
-
-describe('files_copy', () => {
-  function filesGroupWith(rows: unknown[]): void {
-    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: rows }) }));
-  }
-
-  it('resolves, downloads and re-uploads a file', async () => {
-    filesGroupWith([{ id: 1, fname: '/a/f.txt' }]);
-    mockIO.file_download.mockResolvedValue(Buffer.from('data'));
-    mockIO.file_upload.mockResolvedValue(true);
-    expect(await files_copy('/a/f.txt', '/b/f.txt')).toBe(true);
-    expect(mockIO.file_download).toHaveBeenCalledWith(1);
-  });
-
-  it('fails when the source file is not found', async () => {
-    filesGroupWith([{ id: 1, fname: '/a/other.txt' }]);
-    expect(await files_copy('/a/f.txt', '/b/f.txt')).toBe(false);
-  });
-
-  it('fails when download returns null', async () => {
-    filesGroupWith([{ id: 1, fname: '/a/f.txt' }]);
-    mockIO.file_download.mockResolvedValue(null);
-    expect(await files_copy('/a/f.txt', '/b/f.txt')).toBe(false);
   });
 });
 
@@ -409,87 +322,5 @@ describe('files_listRecursive', () => {
       { path: '/root/a.txt', type: 'file', size: 10 },
       { path: '/root/sub', type: 'dir' },
     ]);
-  });
-});
-
-describe('files_copyRecursively', () => {
-  function tree(): void {
-    mockObjCreate.mockImplementation(async (ctx: string, value: string) => {
-      if (ctx === 'ChRISFilesContext' && value === 'folder:/src') {
-        return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [{ id: 1, fname: '/src/f.txt', fsize: 5 }] }) });
-      }
-      if (ctx === 'ChRISDirsContext' && value === 'folder:/src') {
-        return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [{ path: '/src/d' }] }) });
-      }
-      return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: [] }) });
-    });
-  }
-
-  it('mkdir + copy each item, returning true when all succeed', async () => {
-    tree();
-    mockIO.folder_create.mockResolvedValue(Ok(true));
-    mockIO.file_download.mockResolvedValue(Buffer.from('data'));
-    mockIO.file_upload.mockResolvedValue(true);
-
-    expect(await files_copyRecursively('/src', '/dest')).toBe(true);
-    expect(mockIO.folder_create).toHaveBeenCalledWith('/dest');
-  });
-
-  it('returns false when the initial mkdir throws', async () => {
-    mockIO.folder_create.mockRejectedValue(new Error('io'));
-    expect(await files_copyRecursively('/src', '/dest')).toBe(false);
-  });
-});
-
-describe('a folder and a file never share a path', () => {
-  /**
-   * CUBE as three collections per folder: each listing answers only its own
-   * kind, a folder row naming itself by `path`, a file row by `fname`.
-   */
-  function store_set(entries: { dirs?: string[]; files?: string[] }): void {
-    mockObjCreate.mockImplementation(async (context: string, folder: string) => {
-      const at: string = folder.replace(/^folder:/, '').replace(/^\//, '');
-      // A folder CUBE does not have: the lookup says so on the stack and gives nothing.
-      if (at !== '' && !(entries.dirs ?? []).includes(at)) {
-        errorStack.stack_push('error', `Folder not found: /${at}`);
-        return null;
-      }
-      const under = (paths: string[] = []): string[] => paths.filter((p: string): boolean => p.slice(0, p.lastIndexOf('/')) === at);
-      const rows = context === 'ChRISDirsContext'
-        ? under(entries.dirs).map((p: string, i: number) => ({ id: 100 + i, path: p }))
-        : context === 'ChRISFilesContext'
-          ? under(entries.files).map((p: string, i: number) => ({ id: 200 + i, fname: p }))
-          : [];
-      return group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: rows }) });
-    });
-  }
-
-  it('makes no folder where a file is: the shell\'s File exists', async () => {
-    store_set({ dirs: ['a'], files: ['a/report.csv'] });
-    expect(await files_mkdir('/a/report.csv')).toBe(false);
-    expect(errorStack.stack_pop()?.message).toContain('File exists: a file already holds /a/report.csv');
-    expect(mockIO.folder_create).not.toHaveBeenCalled();
-  });
-
-  it('makes no folder beneath a file either, since CUBE would make the file\'s path a folder on the way', async () => {
-    store_set({ dirs: ['a'], files: ['a/report.csv'] });
-    expect(await files_mkdir('/a/report.csv/sub')).toBe(false);
-    expect(errorStack.stack_pop()?.message).toContain('Not a directory: a file holds /a/report.csv');
-    expect(mockIO.folder_create).not.toHaveBeenCalled();
-  });
-
-  it('writes no file where a folder is', async () => {
-    store_set({ dirs: ['a', 'a/x'] });
-    expect(await files_create('content', '/a/x')).toBe(false);
-    expect(errorStack.stack_pop()?.message).toContain('Is a directory: a folder already holds /a/x');
-    expect(mockIO.file_upload).not.toHaveBeenCalled();
-  });
-
-  it('makes missing parents with the folder, a parent not there being an answer, not a failure', async () => {
-    store_set({ dirs: ['a'] });
-    mockIO.folder_create.mockResolvedValue(Ok(true));
-    expect(await files_mkdir('/a/new/deeper')).toBe(true);
-    expect(mockIO.folder_create).toHaveBeenCalledWith('/a/new/deeper');
-    expect(errorStack.stack_getAll()).toEqual([]);
   });
 });

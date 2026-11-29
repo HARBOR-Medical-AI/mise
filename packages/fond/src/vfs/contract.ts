@@ -109,7 +109,7 @@ export const VFS_CONTRACT: ReadonlyArray<VfsContractCase> = [
     },
   },
   {
-    name: 'writes a file whole: a new file, then its content replaced; ENOENT where the folder is missing',
+    name: 'writes a file whole: a new file, then its content replaced; ENOENT where the folder is missing; a keeping write leaves a file as it is',
     run: async (driver: VfsContractDriver): Promise<void> => {
       const mount: VFSProvider = await driver.mount_make(SEED);
       if (!mount.write) return;
@@ -123,6 +123,12 @@ export const VFS_CONTRACT: ReadonlyArray<VfsContractCase> = [
         breach('a write did not replace a seeded file\'s content');
       }
       refused(await mount.write('/home/nowhere/c.txt', 'x'), ['ENOENT'], 'write into a missing folder');
+      // A write that keeps what is there (touch): a file left as it is, a missing one made, a folder refused.
+      done(await mount.write('/home/new.txt', '', { existing: 'keep' }), 'a keeping write over a file');
+      if (mount.read && done(await mount.read('/home/new.txt'), 'read after a keeping write') !== 'second') breach('a keeping write changed the file');
+      done(await mount.write('/home/kept.txt', '', { existing: 'keep' }), 'a keeping write of a new file');
+      if (!(await itemNames_list(mount, '/home')).includes('kept.txt:file')) breach('a keeping write did not make the missing file');
+      refused(await mount.write('/home/docs', '', { existing: 'keep' }), ['EISDIR'], 'a keeping write over a folder');
     },
   },
   {

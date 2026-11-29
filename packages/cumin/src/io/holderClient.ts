@@ -9,8 +9,8 @@
  *
  * Key components:
  * - HolderClient: the acts of `./holderIO.js`, a folder found fresh at a
- *   path (`./holderFolder.js`) and an upload (`./holderUpload.js`), bound
- *   to one client.
+ *   path or made there (`./holderFolder.js`) and an upload
+ *   (`./holderUpload.js`), bound to one client.
  *
  * Typical usage:
  * ```ts
@@ -24,7 +24,7 @@
  * @module
  */
 
-import { folder_openFresh, type FolderOpening } from "./holderFolder.js";
+import { folder_openFresh, folder_post, type FolderOpening } from "./holderFolder.js";
 import {
   file_deleteById,
   file_locate,
@@ -256,6 +256,26 @@ export class HolderClient {
    */
   async folder_openFresh(folderPath: string): Promise<FolderOpening> {
     return folder_openFresh(this.client, folderPath);
+  }
+
+  /**
+   * {@link folder_post}, on this client, asked only while it is still the
+   * session's, asked immediately before the post.
+   *
+   * @param folderPath - The folder's path.
+   * @returns As {@link folder_post}; Err, nothing asked, when the connection changed.
+   *
+   * @example
+   * ```ts
+   * const made: Result<boolean> = await acts.folder_create('/home/ada/new');
+   * ```
+   */
+  async folder_create(folderPath: string): Promise<Result<boolean>> {
+    if (!await this.current_is()) {
+      errorStack.stack_push("error", `Did not make the folder ${folderPath}: the connection to CUBE changed after the place was proved; nothing was asked`);
+      return Err<boolean>();
+    }
+    return folder_post(this.client, folderPath);
   }
 
   /**

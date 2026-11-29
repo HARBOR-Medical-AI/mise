@@ -19,7 +19,8 @@
  * An answer about an item is one item, of that id, at a usable path, or it
  * is no answer. A request that changes anything and gets no reply has been
  * asked and is not known: a delete says so (`unanswered`), and a move asks
- * where the item is before it says anything.
+ * where the item is before it says anything. A gateway's 502, 503 or 504 to
+ * such a request is no reply either, and nothing is asked again.
  *
  * All of it is done on one client (`HolderClient`, `./holderClient.js`):
  * the one the proof was made with, which is asked to be still the
@@ -74,6 +75,13 @@ const HTTP_OK: number = 200;
 
 /** The status CUBE answers a request it read and refused for what it carried. */
 const HTTP_BAD_REQUEST: number = 400;
+
+/**
+ * The statuses a gateway in front of CUBE answers when CUBE itself gave no
+ * answer in time, or none it could pass on (502, 503, 504). A change asked
+ * of CUBE and answered so may have been done: it is no reply, never a refusal.
+ */
+const GATEWAY_SILENCES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 /**
  * What an act is checked against before it is asked: the address the row
@@ -199,7 +207,8 @@ function delete_settle(asked: Result<CubeAnswer | null>, failed: string, notFoun
  * @param act - The act, for the words (`delete`, `move`).
  * @param guard - The row's address and the question before the request.
  * @param asked - The method, and a PUT's fields.
- * @returns What CUBE answered (null when no answer came); Err when nothing was asked (the reason stacked).
+ * @returns What CUBE answered (null when no answer came, or only a gateway's
+ *   502, 503 or 504 did); Err when nothing was asked (the reason stacked).
  */
 async function act_request(client: Client, holder: StoreHolder, act: string, guard: ActGuard, asked: ActRequest): Promise<Result<CubeAnswer | null>> {
   const refusal: string | null = itemHref_refusal(client, holder, act);
@@ -212,7 +221,10 @@ async function act_request(client: Client, holder: StoreHolder, act: string, gua
     errorStack.stack_push("error", `Did not ${act} ${holder.kind === "dir" ? "folder" : holder.kind} ID ${String(holder.id)}: the connection to CUBE changed after it was proved; nothing was asked`);
     return Err<CubeAnswer | null>();
   }
-  return Ok(await cube_ask(client, url, asked.method, asked.template === undefined ? {} : { template: asked.template }));
+  const answer: CubeAnswer | null = await cube_ask(client, url, asked.method, asked.template === undefined ? {} : { template: asked.template });
+  // A gateway's 5xx says only that CUBE's own answer did not come back: what
+  // was asked may have been done, so it is followed as a request with no reply.
+  return Ok(answer !== null && GATEWAY_SILENCES.has(answer.status) ? null : answer);
 }
 
 /**
