@@ -295,12 +295,12 @@
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
-  "packages/chell/src/core/history.ts::history_open::fs(unresolved)": {
-    "count": 2,
-    "reason": "chell's own owner-only history file"
-  },
   "packages/chell/src/core/history.ts::history_open::fs.open": {
     "count": 1,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::history_open::fs(unresolved)": {
+    "count": 2,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::history_open::node:fs/promises(unresolved)": {
@@ -315,16 +315,16 @@
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
-  "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
-    "count": 3,
-    "reason": "chell's own owner-only history file"
-  },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.mkdir": {
     "count": 1,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::fs.open": {
     "count": 1,
+    "reason": "chell's own owner-only history file"
+  },
+  "packages/chell/src/core/history.ts::ownFolder_secure::fs(unresolved)": {
+    "count": 3,
     "reason": "chell's own owner-only history file"
   },
   "packages/chell/src/core/history.ts::ownFolder_secure::node:fs/promises(unresolved)": {
@@ -391,11 +391,11 @@
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
-  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.Omelette": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.init": {
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
-  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.init": {
+  "packages/chili/src/index.ts::commandCompletion_setup::package:omelette.Omelette": {
     "count": 1,
     "reason": "omelette sets up shell completion for the standalone chili CLI when the person asks for it"
   },
@@ -483,11 +483,11 @@
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
-  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpointFeed_save::fs.rm": {
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpoint_save::fs.rm": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
-  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpoint_save::fs.rm": {
+  "packages/cumin/src/cache/procCheckpoint.ts::procCheckpointFeed_save::fs.rm": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
@@ -546,6 +546,50 @@
   "packages/cumin/src/io/node_io.ts::writePrivate::fs.unlink": {
     "count": 1,
     "reason": "OWN-STATE: NodeStorageProvider is chrisConnection's persistence layer; callers pass engine-named config, token and cache files (chrisConnection.ts:581,689-717), never a session path. chrisIO.uploadLocalPath (chrisIO.ts:892-924) reads via this provider a local path from files_uploadPath; callers are chili upload (gated) and configWrite (own tmp file)."
+  },
+  "packages/fond/src/heldWriter.ts::heldFolders_available::fs.openSync": {
+    "count": 1,
+    "reason": "held descriptors: the destination and each folder below it (O_PATH|O_DIRECTORY|O_NOFOLLOW), and the O_PATH pin on the temporary file's own write descriptor; opens only, nothing written"
+  },
+  "packages/fond/src/heldWriter.ts::part_make::fs.mkdirSync": {
+    "count": 1,
+    "reason": "makes a placed folder 0700 relative to its held parent, the parent's place checked first"
+  },
+  "packages/fond/src/heldWriter.ts::part_open::fs.openSync": {
+    "count": 1,
+    "reason": "held descriptors: the destination and each folder below it (O_PATH|O_DIRECTORY|O_NOFOLLOW), and the O_PATH pin on the temporary file's own write descriptor; opens only, nothing written"
+  },
+  "packages/fond/src/heldWriter.ts::root_open::fs.openSync": {
+    "count": 1,
+    "reason": "held descriptors: the destination and each folder below it (O_PATH|O_DIRECTORY|O_NOFOLLOW), and the O_PATH pin on the temporary file's own write descriptor; opens only, nothing written"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_commit::fs.renameSync": {
+    "count": 1,
+    "reason": "the commit point: renames the temporary file over the name within the same held folder, after the location and standing checks"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_pin::fs.openSync": {
+    "count": 1,
+    "reason": "held descriptors: the destination and each folder below it (O_PATH|O_DIRECTORY|O_NOFOLLOW), and the O_PATH pin on the temporary file's own write descriptor; opens only, nothing written"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_publish::FileHandle.chmod": {
+    "count": 1,
+    "reason": "sets the held writer's temporary file to its checked owner-only mode (0600 or 0400) before the commit"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_publish::FileHandle.sync": {
+    "count": 1,
+    "reason": "syncs the held writer's own temporary file before the commit"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_publish::fs.open": {
+    "count": 1,
+    "reason": "the held writer's temporary file, created O_EXCL|O_NOFOLLOW|O_NONBLOCK 0600 relative to the held folder (/proc/self/fd/<dir>/.mise-part-<hex>)"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_remove::fs.unlinkSync": {
+    "count": 1,
+    "reason": "removes the held writer's own temporary file through the held folder, only when its name still holds this write's inode"
+  },
+  "packages/fond/src/heldWriter.ts::temporary_unlinkIfLeft::fs.unlinkSync": {
+    "count": 1,
+    "reason": "removes the held writer's own temporary name after the rename when it still holds the published (pinned) inode, through the held folder (a hard link made to the name first leaves it)"
   },
   "packages/fond/src/hostPlace.ts::bytes_writeAll::fs.writeSync(handed on)": {
     "count": 1,
@@ -727,15 +771,15 @@
     "count": 1,
     "reason": "OWN-STATE: smoke-venv stamp under the cluster's own store folder."
   },
+  "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
+    "count": 1,
+    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
+  },
   "packages/stratus/src/scripts/library.ts::gitConfig_read::child_process.spawnSync": {
     "count": 1,
     "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },
   "packages/stratus/src/scripts/library.ts::gitProtocols_configured::child_process.spawnSync": {
-    "count": 1,
-    "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
-  },
-  "packages/stratus/src/scripts/library.ts::git_run::child_process.spawnSync": {
     "count": 1,
     "reason": "GATED: git clone/pull/config in the library's own clone folders; a repository on the host's disk is refused by hostDisk_refusal and any other is run with git held to network transports (network_only = hostDisk_refusal('scripts') !== null)."
   },

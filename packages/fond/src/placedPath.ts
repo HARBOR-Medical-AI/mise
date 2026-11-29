@@ -17,10 +17,13 @@
  * rename is the commit point: before it the prior file is untouched; after it a failed check is reported, never
  * repaired by path.
  *
- * Guarantee: an existing file outside the operator's root is never opened for writing; every create, rename and
- * cleanup stays inside the root while no other local process changes folders inside it during the write. A
- * process that does can leave a temporary file or an empty folder briefly outside (Node cannot open relative to
- * a held folder); a native backend replaces these internals later, behind this same API.
+ * Guarantee: an existing file outside the operator's root is never opened for writing. On Linux with a real
+ * procfs (heldWriter.ts) every create, rename and cleanup is made relative to folders held as descriptors, so a
+ * folder swapped for a link never takes a byte outside, and a held folder moved out of the root is refused
+ * before the commit and reported as unconfirmed after it; the temporary file's inode is pinned until its
+ * publication is proved. Elsewhere (macOS, a hardened /proc) the pathname writer here is used: every create,
+ * rename and cleanup stays inside the root while no other local process changes folders inside it during the
+ * write, and a process that does can leave a temporary file or an empty folder outside, which is said.
  *
  * Key components:
  * - PlacedPath, operatorFolder_place, operatorFile_place, placed_child: the places.
@@ -41,12 +44,14 @@
 
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { accessSync, constants as fsConstants, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, type Stats } from 'node:fs';
+import { accessSync, constants as fsConstants, lstatSync, mkdirSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, type BigIntStats, type Stats } from 'node:fs';
 import { open as fileOpen, type FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 import { Readable } from 'node:stream';
 
+import { heldFile_write, heldFolder_make, heldFolders_available } from './heldWriter.js';
 import { namePart_judge } from './hostPlace.js';
+import { UnconfirmedPublication } from './publication.js';
 
 /**
  * A place fond made: a frozen token; what it means is held by fond alone.
@@ -99,9 +104,9 @@ interface RootRecord {
   /** Its real path when the token was made. */
   readonly real: string;
   /** Its device. */
-  readonly dev: number;
+  readonly dev: bigint;
   /** Its inode. */
-  readonly ino: number;
+  readonly ino: bigint;
 }
 
 /** What a token means. */
@@ -127,42 +132,12 @@ export interface PlacedCapabilities {
   platform: NodeJS.Platform;
   /** Reads whether a folder holds an inheritable allow ACL entry (macOS); null where there are none to read. */
   inheritableAllow_read: (folder: string) => boolean;
+  /** Whether folders are held as descriptors (Linux, a real procfs): the writer then works relative to them. */
+  held: boolean;
 }
 
 /** The records of every token fond has made. */
 const RECORDS: WeakMap<PlacedPath, PlaceRecord> = new WeakMap();
-
-/** The code of the error a writer throws when it published a file but could not confirm it: never to be retried. */
-export const PUBLICATION_UNCONFIRMED: string = 'PUBLICATION_UNCONFIRMED';
-
-/**
- * A file published but not confirmed: never to be written again by the caller.
- *
- * @example
- * ```ts
- * if (error instanceof UnconfirmedPublication) summary.failedCount++; // not retried
- * ```
- */
-export class UnconfirmedPublication extends Error {
-  /** Its code, for callers in other packages. */
-  public readonly code: string = PUBLICATION_UNCONFIRMED;
-}
-
-/**
- * Whether an error is a writer's publication that could not be confirmed (written, so never to be written again).
- *
- * @param error - The error.
- * @returns True when it is.
- *
- * @example
- * ```ts
- * if (publication_isUnconfirmed(error)) return { unconfirmed: String(error) };
- * ```
- */
-export function publication_isUnconfirmed(error: unknown): boolean {
-  // By its class, not its code: an error from elsewhere that carries the code is an ordinary failure, retried.
-  return error instanceof UnconfirmedPublication;
-}
 
 /** Names a temporary file of the writer starts with; refused when they arrive from elsewhere. */
 export const PART_PREFIX: string = '.mise-part-';
@@ -172,6 +147,7 @@ let capabilities: PlacedCapabilities = {
   noFollow: typeof fsConstants.O_NOFOLLOW === 'number',
   platform: process.platform,
   inheritableAllow_read: (folder: string): boolean => process.platform === 'darwin' && macAcl_inheritableAllow(folder),
+  held: heldFolders_available(),
 };
 
 /**
@@ -264,7 +240,7 @@ function code_read(error: unknown): string {
 function folder_hold(folder: string): RootRecord | string {
   try {
     const real: string = realpathSync.native(folder);
-    const stood: Stats = statSync(real);
+    const stood: BigIntStats = statSync(real, { bigint: true });
     if (!stood.isDirectory()) return `${JSON.stringify(folder)} is not a folder`;
     return { real, dev: stood.dev, ino: stood.ino };
   } catch (error: unknown) {
@@ -280,10 +256,10 @@ function folder_hold(folder: string): RootRecord | string {
  */
 function root_prove(root: RootRecord): void {
   let real: string;
-  let stood: Stats;
+  let stood: BigIntStats;
   try {
     real = realpathSync.native(root.real);
-    stood = statSync(root.real);
+    stood = statSync(root.real, { bigint: true });
   } catch (error: unknown) {
     throw new Error(`refused: the destination ${JSON.stringify(root.real)} could not be looked at (${code_read(error)}); nothing was written`);
   }
@@ -476,6 +452,10 @@ export function placed_parent(placed: PlacedPath): PlacedPath | null {
  */
 export function placedFolder_make(placed: PlacedPath): void {
   const record: PlaceRecord = record_read(placed);
+  if (capabilities.held) {
+    heldFolder_make(record.root, record.parts, { root_prove: (): void => { root_prove(record.root); } });
+    return;
+  }
   root_prove(record.root);
   let current: string = record.root.real;
   for (const part of record.parts) {
@@ -551,15 +531,12 @@ export async function placedFile_write(placed: PlacedPath, given: NodeJS.Readabl
   // Bytes whole (a projection, a pipeline) are written as one chunk.
   const source: NodeJS.ReadableStream = given instanceof Uint8Array ? Readable.from([given]) : given;
   const record: PlaceRecord = record_read(placed);
-  // Owner-only, whatever a caller passes: only these two modes are written.
-  const mode: number = how.mode;
-  if (mode !== 0o600 && mode !== 0o400) throw new Error('refused: a downloaded file is written 0600 or 0400 only; nothing was written');
-  if (!capabilities.noFollow) throw new Error('refused: this platform cannot refuse a link where a file is written; nothing was written');
-  if (record.parts.length === 0) throw new Error('refused: a folder is not a file to write; nothing was written');
+  const mode: number = write_admit(record, how);
   const folder: string = path.join(record.root.real, ...record.parts.slice(0, -1));
   const target: string = path.join(folder, record.parts[record.parts.length - 1] ?? '');
   folder_prove(record.root, folder);
   if (capabilities.inheritableAllow_read(folder)) throw new Error(`refused: ${JSON.stringify(folder)} gives files made in it access for others (an inherited ACL entry), so this file could not be kept to its owner; nothing was written`);
+  if (capabilities.held) return heldBackend_write(record, source, how, mode);
   standing_judge(target);
   const temporary: string = path.join(folder, `${PART_PREFIX}${randomBytes(8).toString('hex')}`);
   const handle: FileHandle = await fileOpen(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK, 0o600);
@@ -596,6 +573,46 @@ export async function placedFile_write(placed: PlacedPath, given: NodeJS.Readabl
     if (cleanup === null) throw error;
     throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${cleanup}`);
   }
+}
+
+/**
+ * What every write must be before anything is opened: one of the two owner-only modes (whatever a caller
+ * passes), a platform that can refuse a link at the name, a file (not the root folder), and a name that is not
+ * one the writer keeps for its unfinished files.
+ *
+ * @param record - The place.
+ * @param how - The write.
+ * @returns The mode, checked once and used from here on.
+ * @throws {Error} When any is not so (nothing written).
+ */
+function write_admit(record: PlaceRecord, how: PlacedWrite): number {
+  const mode: number = how.mode;
+  if (mode !== 0o600 && mode !== 0o400) throw new Error('refused: a downloaded file is written 0600 or 0400 only; nothing was written');
+  if (!capabilities.noFollow) throw new Error('refused: this platform cannot refuse a link where a file is written; nothing was written');
+  if (record.parts.length === 0) throw new Error('refused: a folder is not a file to write; nothing was written');
+  // Whatever the origin (an operator's own filename too): such a name could be the writer's own temporary file.
+  if ((record.parts[record.parts.length - 1] ?? '').startsWith(PART_PREFIX)) throw new Error(`refused: ${JSON.stringify(record.parts[record.parts.length - 1])} is a name this machine keeps for its own unfinished files; nothing was written`);
+  return mode;
+}
+
+/**
+ * Writes through held folders (heldWriter.ts), with this module's checks handed in.
+ *
+ * @param record - The place.
+ * @param source - The bytes.
+ * @param how - The signal and the byte counter.
+ * @param mode - The final mode, already checked.
+ * @returns The bytes written.
+ */
+function heldBackend_write(record: PlaceRecord, source: NodeJS.ReadableStream, how: PlacedWrite, mode: number): Promise<number> {
+  return heldFile_write(record.root, record.parts, mode, {
+    root_prove: (): void => { root_prove(record.root); },
+    standing_judge: (target: string, shown: string): void => { standing_judge(target, shown); },
+    stream_write: (handle: FileHandle): Promise<number> => stream_writeThrough(source, handle, how),
+    unconfirmed_make: (message: string): Error => new UnconfirmedPublication(message),
+    temporary: `${PART_PREFIX}${randomBytes(8).toString('hex')}`,
+    cancel_read: (): boolean => how.signal?.aborted === true,
+  });
 }
 
 /**
@@ -677,23 +694,24 @@ function temporary_prove(root: RootRecord, folder: string, temporary: string, he
  * What may be replaced at a name: nothing, a link (replaced, never followed), or a regular file this account may
  * write. A folder or a special file is refused.
  *
- * @param target - The name's place.
+ * @param target - The name's place (a path that reaches it).
+ * @param shown - The place as the operator would know it, for the words.
  * @throws {Error} When what stands there may not be replaced.
  */
-function standing_judge(target: string): void {
+function standing_judge(target: string, shown: string = target): void {
   let stood: Stats;
   try {
     stood = lstatSync(target);
   } catch (error: unknown) {
     if (code_read(error) === 'ENOENT') return;
-    throw new Error(`refused: ${JSON.stringify(target)} could not be looked at (${code_read(error)}); nothing was written`);
+    throw new Error(`refused: ${JSON.stringify(shown)} could not be looked at (${code_read(error)}); nothing was written`);
   }
   if (stood.isSymbolicLink()) return;
-  if (!stood.isFile()) throw new Error(`refused: ${JSON.stringify(target)} is not a plain file; nothing was written`);
+  if (!stood.isFile()) throw new Error(`refused: ${JSON.stringify(shown)} is not a plain file; nothing was written`);
   try {
     accessSync(target, fsConstants.W_OK);
   } catch {
-    throw new Error(`refused: ${JSON.stringify(target)} may not be written by this account; nothing was written`);
+    throw new Error(`refused: ${JSON.stringify(shown)} may not be written by this account; nothing was written`);
   }
 }
 
