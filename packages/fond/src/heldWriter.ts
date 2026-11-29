@@ -410,7 +410,7 @@ async function temporary_publish(at: HeldAt, mode: number, shared: HeldShared): 
     const committed: string = temporary_commit(at, state.pin.pinned, shared);
     // From here the file may be published: never removed, never written again.
     state.published = true;
-    if (committed !== 'renamed') throw shared.unconfirmed_make(`publication unconfirmed: ${committed}; it was left as it is`);
+    if (committed !== 'renamed') throw shared.unconfirmed_make(`publication unconfirmed: ${committed}; it was left as it is, and so was the unfinished file ${JSON.stringify(path.join(path.dirname(at.shown), shared.temporary))} if it is still there`);
     publication_confirm(at, state.pin.pinned, shared);
     temporary_unlinkIfLeft(at, state.pin.pinned);
     return written;

@@ -577,7 +577,8 @@ export async function placedFile_write(placed: PlacedPath, given: NodeJS.Readabl
 
 /**
  * What every write must be before anything is opened: one of the two owner-only modes (whatever a caller
- * passes), a platform that can refuse a link at the name, and a file, not the root folder.
+ * passes), a platform that can refuse a link at the name, a file (not the root folder), and a name that is not
+ * one the writer keeps for its unfinished files.
  *
  * @param record - The place.
  * @param how - The write.
@@ -589,6 +590,8 @@ function write_admit(record: PlaceRecord, how: PlacedWrite): number {
   if (mode !== 0o600 && mode !== 0o400) throw new Error('refused: a downloaded file is written 0600 or 0400 only; nothing was written');
   if (!capabilities.noFollow) throw new Error('refused: this platform cannot refuse a link where a file is written; nothing was written');
   if (record.parts.length === 0) throw new Error('refused: a folder is not a file to write; nothing was written');
+  // Whatever the origin (an operator's own filename too): such a name could be the writer's own temporary file.
+  if ((record.parts[record.parts.length - 1] ?? '').startsWith(PART_PREFIX)) throw new Error(`refused: ${JSON.stringify(record.parts[record.parts.length - 1])} is a name this machine keeps for its own unfinished files; nothing was written`);
   return mode;
 }
 

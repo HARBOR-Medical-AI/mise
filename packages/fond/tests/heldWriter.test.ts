@@ -47,7 +47,7 @@ jest.mock('node:fs', () => {
 });
 
 import { heldFolders_available, heldProbe_judge } from '../src/heldWriter.js';
-import { operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
 import { publication_isUnconfirmed } from '../src/publication.js';
 
 const fs: typeof import('node:fs') = jest.requireActual('node:fs');
@@ -205,6 +205,12 @@ maybe('held folders', () => {
     mockHooks.renameThen = (from: string, to: string): void => { fs.renameSync(from, to); };
     expect(await placedFile_write(file_place('f'), Readable.from([Buffer.from('done')]), { mode: 0o600 })).toBe(4);
     expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('done');
+  });
+
+  it('an operator\'s own filename shaped like the writer\'s temporary files is refused, so it can never be unlinked as one', async () => {
+    const placed: PlacedPath = placed_take(operatorFile_place(path.join(dest, '.mise-part-0123456789abcdef')));
+    await expect(placedFile_write(placed, Readable.from([Buffer.from('x')]), { mode: 0o600 })).rejects.toThrow('a name this machine keeps for its own unfinished files');
+    expect(fs.readdirSync(dest)).toEqual([]);
   });
 
   it('a temporary name hard-linked to the name before the rename is removed after it', async () => {
