@@ -1,7 +1,9 @@
 /**
  * @file The writer's Linux backend: folders held as descriptors, every name opened, made and renamed relative to
- * the folder it is in (through `/proc/self/fd/<fd>/<name>`), so a folder swapped for a link, or moved, while a
- * file is written never takes a byte outside the operator's root.
+ * the folder it is in (through `/proc/self/fd/<fd>/<name>`), so a folder swapped for a link while a file is
+ * written never takes a byte outside the operator's root, and a held folder moved out of it is never published
+ * into: a move can carry the unfinished temporary file along with it while the stream runs, and the check before
+ * the commit then refuses the write and removes that file through the held folder.
  *
  * How it holds:
  * - The root is opened `O_PATH|O_DIRECTORY|O_NOFOLLOW` and must have the identity its token recorded; each part
@@ -30,7 +32,7 @@
  * @module
  */
 
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, renameSync, statfsSync, unlinkSync, type BigIntStats } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, renameSync, rmdirSync, statfsSync, statSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { open as fileOpen, type FileHandle } from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -71,8 +73,8 @@ export interface HeldRoot {
 export interface HeldShared {
   /** Proves the root is the folder it was (real spelling and identity). */
   root_prove: () => void;
-  /** Judges what stands at a name, through a path that reaches it. */
-  standing_judge: (target: string) => void;
+  /** Judges what stands at a name, through a path that reaches it, saying it by its shown place. */
+  standing_judge: (target: string, shown: string) => void;
   /** Writes a stream through a handle, honouring the cancel and the byte counter. */
   stream_write: (handle: FileHandle) => Promise<number>;
   /** Makes the error for a publication that could not be confirmed. */
@@ -103,13 +105,31 @@ export function heldFolders_available(): boolean {
   let fd: number | null = null;
   try {
     fd = openSync('/', HOLD_FLAGS);
-    available = statfsSync('/proc/self/fd').type === PROC_SUPER_MAGIC && readlinkSync(fdPath_say(fd)) === '/';
+    available = heldProbe_judge(statfsSync('/proc/self/fd').type, readlinkSync(fdPath_say(fd)), fstatSync(fd, { bigint: true }), statSync(fdPath_say(fd), { bigint: true }));
   } catch {
     available = false;
   } finally {
-    if (fd !== null) closeSync(fd);
+    if (fd !== null) fd_release(fd);
   }
   return available;
+}
+
+/**
+ * Judges the probe: `/proc/self/fd` is procfs, and a held `/` reads back as `/` with the same identity through it.
+ *
+ * @param type - The filesystem type of `/proc/self/fd`.
+ * @param link - What the held `/` reads as through it.
+ * @param held - The held `/` itself.
+ * @param through - The held `/` as reached through `/proc/self/fd/<fd>`.
+ * @returns True when folders can be held.
+ *
+ * @example
+ * ```ts
+ * heldProbe_judge(0x9fa0, '/', held, through); // true when the identities match
+ * ```
+ */
+export function heldProbe_judge(type: number | bigint, link: string, held: BigIntStats, through: BigIntStats): boolean {
+  return Number(type) === PROC_SUPER_MAGIC && link === '/' && held.dev === through.dev && held.ino === through.ino;
 }
 
 /**
@@ -121,6 +141,20 @@ export function heldFolders_available(): boolean {
  */
 function fdPath_say(fd: number, name?: string): string {
   return name === undefined ? `/proc/self/fd/${String(fd)}` : `/proc/self/fd/${String(fd)}/${name}`;
+}
+
+/**
+ * Releases one of this module's own read-only descriptors (an `O_PATH` folder or pin): never retried, and a close
+ * error never changes an outcome, since such a descriptor carries no deferred write.
+ *
+ * @param fd - The descriptor.
+ */
+function fd_release(fd: number): void {
+  try {
+    closeSync(fd);
+  } catch {
+    // Released either way: the number is never closed twice.
+  }
 }
 
 /**
@@ -136,31 +170,47 @@ function location_prove(fd: number, expected: string): void {
 }
 
 /**
- * Holds the folder at a token's parts: the root by identity, each part below opened relative to the one before,
- * never through a link; with `make`, a missing part is made owner-only first.
+ * Opens the root held, and proves it is the folder its token recorded.
  *
  * @param root - The root.
- * @param parts - The parts below it.
- * @param make - Whether missing parts are made.
- * @returns The held descriptor of the last part (the caller closes it).
- * @throws {Error} When a part is not a folder of its own, cannot be held, or the root is not the folder it was.
+ * @returns Its held descriptor (the caller releases it).
+ * @throws {Error} When it is not the folder it was.
  */
-function folder_hold(root: HeldRoot, parts: readonly string[], make: boolean): number {
-  let fd: number = openSync(root.real, HOLD_FLAGS);
+function root_open(root: HeldRoot): number {
+  const fd: number = openSync(root.real, HOLD_FLAGS);
   try {
     const stood: BigIntStats = fstatSync(fd, { bigint: true });
     if (stood.dev !== root.dev || stood.ino !== root.ino) throw new Error(`refused: the destination ${JSON.stringify(root.real)} is no longer the folder it was; nothing was written`);
+    return fd;
+  } catch (error: unknown) {
+    fd_release(fd);
+    throw error;
+  }
+}
+
+/**
+ * Holds the folder at a token's parts: the root by identity, each part below opened relative to the one before,
+ * never through a link.
+ *
+ * @param root - The root.
+ * @param parts - The parts below it.
+ * @returns The held descriptor of the last part (the caller releases it).
+ * @throws {Error} When a part is not a folder of its own, cannot be held, or the root is not the folder it was.
+ */
+function folder_hold(root: HeldRoot, parts: readonly string[]): number {
+  let fd: number = root_open(root);
+  try {
     let place: string = root.real;
     for (const part of parts) {
       place = path.join(place, part);
-      if (make) part_make(fd, part, place);
-      const next: number = part_open(fd, part, place);
-      closeSync(fd);
-      fd = next;
+      // The child is owned before the parent is let go: one descriptor is held at every step, closed once.
+      const parent: number = fd;
+      fd = part_open(parent, part, place);
+      fd_release(parent);
     }
     return fd;
   } catch (error: unknown) {
-    closeSync(fd);
+    fd_release(fd);
     throw error;
   }
 }
@@ -171,15 +221,22 @@ function folder_hold(root: HeldRoot, parts: readonly string[], make: boolean): n
  * @param parent - The held parent.
  * @param part - The part's name.
  * @param place - Its place under the root's real spelling.
+ * @returns True when it was made here; false when it stood already.
  * @throws {Error} When the parent has moved, or the part cannot be made.
  */
-function part_make(parent: number, part: string, place: string): void {
-  location_prove(parent, path.dirname(place));
+function part_make(parent: number, part: string, place: string): boolean {
+  try {
+    location_prove(parent, path.dirname(place));
+  } catch (error: unknown) {
+    throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; nothing was made`);
+  }
   try {
     mkdirSync(fdPath_say(parent, part), { mode: 0o700 });
+    return true;
   } catch (error: unknown) {
     const code: string = (error as NodeJS.ErrnoException).code ?? 'EIO';
     if (code !== 'EEXIST') throw new Error(`refused: ${JSON.stringify(place)} could not be made (${code}); nothing was written`);
+    return false;
   }
 }
 
@@ -216,14 +273,85 @@ function part_open(parent: number, part: string, place: string): number {
  */
 export function heldFolder_make(root: HeldRoot, parts: readonly string[], shared: Pick<HeldShared, 'root_prove'>): void {
   shared.root_prove();
-  const fd: number = folder_hold(root, parts, true);
+  const made: MadeFolder[] = [];
+  let fd: number = root_open(root);
   try {
-    location_prove(fd, path.join(root.real, ...parts));
+    let place: string = root.real;
+    for (const part of parts) {
+      place = path.join(place, part);
+      const created: boolean = part_make(fd, part, place);
+      fd = part_step(fd, part, place, created ? made : null);
+    }
+    try {
+      location_prove(fd, place);
+    } catch (error: unknown) {
+      throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; the folder was not confirmed`);
+    }
   } catch (error: unknown) {
-    throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; the folder was not confirmed`);
-  } finally {
-    closeSync(fd);
+    fd_release(fd);
+    const left: string | null = madeFolders_remove(made);
+    if (left === null) throw error;
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${left}`);
   }
+  for (const one of made) fd_release(one.parent);
+  fd_release(fd);
+}
+
+/**
+ * Holds the next part, handing on the parent: a folder made here keeps its parent held (in `made`), so it can be
+ * removed through it if the making fails; else the parent is released.
+ *
+ * @param parent - The held parent.
+ * @param part - The part's name.
+ * @param place - Its place, for the words.
+ * @param made - Where a folder made here is recorded, or null when it stood already.
+ * @returns The part's held descriptor.
+ * @throws {Error} When the part cannot be held (the parent stays the caller's).
+ */
+function part_step(parent: number, part: string, place: string, made: MadeFolder[] | null): number {
+  const child: number = part_open(parent, part, place);
+  try {
+    if (made !== null) made.push({ parent, name: part, identity: fstatSync(child, { bigint: true }) });
+    else fd_release(parent);
+    return child;
+  } catch (error: unknown) {
+    fd_release(child);
+    throw error;
+  }
+}
+
+/** A folder this maker made: its held parent, its name, and what it was. */
+interface MadeFolder {
+  /** Its parent, held. */
+  readonly parent: number;
+  /** Its name. */
+  readonly name: string;
+  /** What was made. */
+  readonly identity: BigIntStats;
+}
+
+/**
+ * Removes the folders a failed making made, deepest first, each through its held parent and only while its name
+ * still holds the folder made (and it is empty); releases the parents.
+ *
+ * @param made - What was made, in making order.
+ * @returns Null when all were removed; else what was left, said.
+ */
+function madeFolders_remove(made: readonly MadeFolder[]): string | null {
+  const left: string[] = [];
+  for (const one of [...made].reverse()) {
+    const at: string = fdPath_say(one.parent, one.name);
+    try {
+      const now: BigIntStats = lstatSync(at, { bigint: true });
+      if (now.dev === one.identity.dev && now.ino === one.identity.ino) rmdirSync(at);
+      else left.push(one.name);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') left.push(one.name);
+    } finally {
+      fd_release(one.parent);
+    }
+  }
+  return left.length === 0 ? null : `the folder(s) it made (${left.map((name: string) => JSON.stringify(name)).join(', ')}) could not be removed with certainty, so they were left`;
 }
 
 /** Where a held write happens: its held folder, and the names through it. */
@@ -236,8 +364,12 @@ interface HeldAt {
   readonly target: string;
   /** The temporary file, through the held folder. */
   readonly temporary: string;
-  /** Proves the root, and that the held folder is still at its place. */
+  /** Proves the root, and that the held folder is still at its place (a refusal before the commit). */
   readonly place_check: () => void;
+  /** Proves the root alone. */
+  readonly root_check: () => void;
+  /** The held folder's expected place. */
+  readonly folderAt: string;
 }
 
 /** Where one held write has got to. */
@@ -280,23 +412,29 @@ export async function heldFile_write(root: HeldRoot, parts: readonly string[], m
   const name: string = parts[parts.length - 1] ?? '';
   const folderAt: string = path.join(root.real, ...parts.slice(0, -1));
   shared.root_prove();
-  const dir: number = folder_hold(root, parts.slice(0, -1), false);
+  const dir: number = folder_hold(root, parts.slice(0, -1));
   try {
     const at: HeldAt = {
       dir,
       shown: path.join(folderAt, name),
       target: fdPath_say(dir, name),
       temporary: fdPath_say(dir, shared.temporary),
+      root_check: (): void => { shared.root_prove(); },
+      folderAt,
       place_check: (): void => {
         shared.root_prove();
-        location_prove(dir, folderAt);
+        try {
+          location_prove(dir, folderAt);
+        } catch (error: unknown) {
+          throw new Error(`refused: ${error instanceof Error ? error.message : String(error)}; nothing was published`);
+        }
       },
     };
     at.place_check();
-    shared.standing_judge(at.target);
+    shared.standing_judge(at.target, at.shown);
     return await temporary_publish(at, mode, shared);
   } finally {
-    closeSync(dir);
+    fd_release(dir);
   }
 }
 
@@ -335,7 +473,8 @@ async function temporary_publish(at: HeldAt, mode: number, shared: HeldShared): 
     if (left === null) throw error;
     throw new Error(`${error instanceof Error ? error.message : String(error)}; and ${left}`);
   } finally {
-    if (state.pin !== null) closeSync(state.pin.fd);
+    // The outcome stands as it is: a confirmed or unconfirmed publication is never turned into a retryable error.
+    if (state.pin !== null) fd_release(state.pin.fd);
   }
 }
 
@@ -350,12 +489,14 @@ async function temporary_publish(at: HeldAt, mode: number, shared: HeldShared): 
  */
 function temporary_pin(handle: FileHandle, held: BigIntStats): HeldPin {
   const fd: number = openSync(fdPath_say(handle.fd), O_PATH);
-  const pinned: BigIntStats = fstatSync(fd, { bigint: true });
-  if (pinned.dev !== held.dev || pinned.ino !== held.ino || !pinned.isFile()) {
-    closeSync(fd);
-    throw new Error('refused: the file being written could not be pinned; nothing was published');
+  try {
+    const pinned: BigIntStats = fstatSync(fd, { bigint: true });
+    if (pinned.dev !== held.dev || pinned.ino !== held.ino || !pinned.isFile()) throw new Error('refused: the file being written could not be pinned; nothing was published');
+    return { fd, pinned };
+  } catch (error: unknown) {
+    fd_release(fd);
+    throw error;
   }
-  return { fd, pinned };
 }
 
 /**
@@ -371,9 +512,13 @@ function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 
   if (shared.cancel_read()) throw new Error('cancelled: the write was stopped before it was published');
   const standing: BigIntStats = lstatSync(at.temporary, { bigint: true });
   if (standing.dev !== pinned.dev || standing.ino !== pinned.ino) throw new Error('refused: the file being written is not where it was made; nothing was published');
-  shared.standing_judge(at.target);
+  shared.standing_judge(at.target, at.shown);
   at.place_check();
-  renameSync(at.temporary, at.target);
+  try {
+    renameSync(at.temporary, at.target);
+  } catch (error: unknown) {
+    throw new Error(`refused: ${JSON.stringify(at.shown)} could not be published (${(error as NodeJS.ErrnoException).code ?? 'EIO'}); nothing was published`);
+  }
 }
 
 /**
@@ -386,7 +531,8 @@ function temporary_commit(at: HeldAt, pinned: BigIntStats, shared: HeldShared): 
  */
 function publication_confirm(at: HeldAt, pinned: BigIntStats, shared: HeldShared): void {
   try {
-    at.place_check();
+    at.root_check();
+    location_prove(at.dir, at.folderAt);
     const now: BigIntStats = lstatSync(at.target, { bigint: true });
     if (now.dev !== pinned.dev || now.ino !== pinned.ino) throw new Error('the name holds another file');
   } catch (error: unknown) {

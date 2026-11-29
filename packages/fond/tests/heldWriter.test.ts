@@ -7,14 +7,28 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 
-/** One-shot hook after the writer's rename. */
-const mockHooks: { afterRename?: (to: string) => void } = {};
+/** Hooks: one-shot after the writer's rename; closes that fail after closing; the n-th fstat that fails. */
+const mockHooks: { renameFails?: boolean; afterRename?: (to: string) => void; beforeMkdir?: (at: string) => void; closeFails?: boolean; fstatFailsAt?: number; fstatSeen?: number } = {};
 
 jest.mock('node:fs', () => {
   const real: typeof import('node:fs') = jest.requireActual('node:fs');
   return {
     ...real,
+    mkdirSync: (at: import('node:fs').PathLike, options?: object): unknown => {
+      mockHooks.beforeMkdir?.(String(at));
+      return real.mkdirSync(at, options as never);
+    },
+    closeSync: (fd: number): void => {
+      real.closeSync(fd);
+      if (mockHooks.closeFails === true) throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
+    },
+    fstatSync: (fd: number, options?: object): unknown => {
+      mockHooks.fstatSeen = (mockHooks.fstatSeen ?? 0) + 1;
+      if (mockHooks.fstatFailsAt === mockHooks.fstatSeen) throw Object.assign(new Error('EIO: i/o error, fstat'), { code: 'EIO' });
+      return real.fstatSync(fd, options as never);
+    },
     renameSync: (from: import('node:fs').PathLike, to: import('node:fs').PathLike): void => {
+      if (mockHooks.renameFails === true) throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' });
       real.renameSync(from, to);
       const after: ((to: string) => void) | undefined = mockHooks.afterRename;
       delete mockHooks.afterRename;
@@ -23,8 +37,8 @@ jest.mock('node:fs', () => {
   };
 });
 
-import { heldFolders_available } from '../src/heldWriter.js';
-import { operatorFolder_place, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { heldFolders_available, heldProbe_judge } from '../src/heldWriter.js';
+import { operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, type PlacedPath, type Placing } from '../src/placedPath.js';
 import { publication_isUnconfirmed } from '../src/publication.js';
 
 const fs: typeof import('node:fs') = jest.requireActual('node:fs');
@@ -47,7 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete mockHooks.afterRename;
+  for (const key of Object.keys(mockHooks)) delete mockHooks[key as keyof typeof mockHooks];
   for (const at of [dest, path.join(outside, 'sub')]) if (fs.existsSync(at)) fs.chmodSync(at, 0o700);
   fs.rmSync(top, { recursive: true, force: true });
 });
@@ -80,9 +94,127 @@ function files_under(folder: string): string[] {
   return (fs.readdirSync(folder, { recursive: true, withFileTypes: true }) as import('node:fs').Dirent[]).filter((entry) => !entry.isDirectory()).map((entry) => entry.name).sort();
 }
 
+describe('the probe', () => {
+  it('holds folders on a Linux with a real procfs (the held suite never skips there unnoticed)', () => {
+    const procfs: boolean = process.platform === 'linux' && fs.existsSync('/proc/self/fd') && Number(fs.statfsSync('/proc/self/fd').type) === 0x9fa0;
+    expect(held).toBe(procfs);
+  });
+
+  it('refuses a probe whose /proc is not procfs, reads back otherwise, or names another folder', () => {
+    const root: import('node:fs').BigIntStats = fs.statSync('/', { bigint: true });
+    const other: import('node:fs').BigIntStats = fs.statSync(top, { bigint: true });
+    expect(heldProbe_judge(0x9fa0, '/', root, root)).toBe(true);
+    expect(heldProbe_judge(0x1021994, '/', root, root)).toBe(false);
+    expect(heldProbe_judge(0x9fa0, '/somewhere', root, root)).toBe(false);
+    expect(heldProbe_judge(0x9fa0, '/', root, other)).toBe(false);
+  });
+});
+
 maybe('held folders', () => {
-  it('are what this Linux uses', () => {
-    expect(held).toBe(true);
+  /** This process's open descriptors. */
+  const open_count = (): number => fs.readdirSync('/proc/self/fd').length;
+
+  it('a close error on its own read-only descriptors never changes a confirmed publication, and none leaks', async () => {
+    const before: number = open_count();
+    mockHooks.closeFails = true;
+    let written: unknown;
+    try {
+      written = await placedFile_write(file_place('f'), Readable.from([Buffer.from('once')]), { mode: 0o600 });
+    } finally {
+      mockHooks.closeFails = false;
+    }
+    expect(written).toBe(4);
+    expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('once');
+    expect(open_count()).toBeLessThanOrEqual(before);
+  });
+
+  it('nor masks an unconfirmed one', async () => {
+    const placed: PlacedPath = file_place('f');
+    mockHooks.afterRename = (to: string): void => {
+      fs.rmSync(to);
+      fs.writeFileSync(path.join(dest, 'f'), 'someone else');
+      mockHooks.closeFails = true;
+    };
+    const written: unknown = await placedFile_write(placed, Readable.from([Buffer.from('mine')]), { mode: 0o600 }).catch((error: unknown) => error);
+    mockHooks.closeFails = false;
+    expect(publication_isUnconfirmed(written)).toBe(true);
+  });
+
+  it('a pin whose look fails is closed, and the write refused with that error', async () => {
+    const placed: PlacedPath = file_place('f');
+    const before: number = open_count();
+    // The walk's root fstat is the first; the pin's is the second.
+    mockHooks.fstatSeen = 0;
+    mockHooks.fstatFailsAt = 2;
+    await expect(placedFile_write(placed, Readable.from([Buffer.from('x')]), { mode: 0o600 })).rejects.toThrow('EIO: i/o error, fstat');
+    expect(open_count()).toBeLessThanOrEqual(before);
+    expect(fs.readdirSync(dest)).toEqual([]);
+  });
+
+  it('a folder moved out while folders are made: refused, and the folder made outside is removed', () => {
+    fs.mkdirSync(path.join(dest, 'a'));
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'a/b/c'));
+    mockHooks.beforeMkdir = (at: string): void => {
+      if (!at.endsWith('/c')) return;
+      delete mockHooks.beforeMkdir;
+      fs.renameSync(path.join(dest, 'a'), path.join(outside, 'a'));
+    };
+    expect(() => { placedFolder_make(placed); }).toThrow('refused');
+    // b was made inside; c, had it been made after the move, would be outside: neither is left there.
+    expect(fs.existsSync(path.join(outside, 'a', 'b', 'c'))).toBe(false);
+  });
+
+  it('a rename that fails publishes nothing, keeps the prior file, and leaves no temporary file', async () => {
+    fs.writeFileSync(path.join(dest, 'f'), 'prior');
+    mockHooks.renameFails = true;
+    await expect(placedFile_write(file_place('f'), Readable.from([Buffer.from('new')]), { mode: 0o600 })).rejects.toThrow(`${JSON.stringify(path.join(dest, 'f'))} could not be published (EXDEV)`);
+    expect(fs.readFileSync(path.join(dest, 'f'), 'utf8')).toBe('prior');
+    expect(fs.readdirSync(dest)).toEqual(['f']);
+  });
+
+  it('a made folder replaced before it could be removed is left, and said', () => {
+    fs.mkdirSync(path.join(dest, 'a'));
+    const placed: PlacedPath = placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'a/b/c'));
+    mockHooks.beforeMkdir = (at: string): void => {
+      if (!at.endsWith('/c')) return;
+      delete mockHooks.beforeMkdir;
+      fs.renameSync(path.join(dest, 'a', 'b'), path.join(top, 'b-aside'));
+      fs.mkdirSync(path.join(dest, 'a', 'b'));
+      fs.renameSync(path.join(dest, 'a'), path.join(outside, 'a'));
+    };
+    expect(() => { placedFolder_make(placed); }).toThrow('could not be removed with certainty, so they were left');
+  });
+
+  it('says places as the operator knows them, never through /proc, and refusals as refusals', async () => {
+    fs.mkdirSync(path.join(dest, 'taken'));
+    const said: unknown = await placedFile_write(file_place('taken'), Readable.from([Buffer.from('x')]), { mode: 0o600 }).catch((error: unknown) => error);
+    expect(String(said)).toContain(JSON.stringify(path.join(dest, 'taken')));
+    expect(String(said)).not.toContain('/proc/self/fd');
+    fs.mkdirSync(path.join(dest, 'sub'));
+    const moved: unknown = await placedFile_write(file_place('sub/f'), stream_then((): void => { fs.renameSync(path.join(dest, 'sub'), path.join(outside, 'sub')); }), { mode: 0o600 }).catch((error: unknown) => error);
+    expect(String(moved)).toMatch(/refused: .*no longer where it was.*nothing was published/);
+  });
+
+  it('the path writer is used when folders are not held, and writes as before', async () => {
+    const restore: () => void = placedCapabilities_set({ held: false });
+    try {
+      await placedFile_write(file_place('p'), Readable.from([Buffer.from('path')]), { mode: 0o600 });
+    } finally {
+      restore();
+    }
+    expect(fs.readFileSync(path.join(dest, 'p'), 'utf8')).toBe('path');
+  });
+
+  it('a walk whose closes fail still holds one descriptor at a time, and leaks none', () => {
+    const before: number = open_count();
+    mockHooks.closeFails = true;
+    try {
+      placedFolder_make(placed_take(placed_child(placed_take(operatorFolder_place(dest, false)), 'a/b/c/d')));
+    } finally {
+      mockHooks.closeFails = false;
+    }
+    expect(fs.statSync(path.join(dest, 'a', 'b', 'c', 'd')).isDirectory()).toBe(true);
+    expect(open_count()).toBeLessThanOrEqual(before);
   });
 
   it('a folder swapped for a link to outside after placing: refused, nothing outside', async () => {
@@ -172,7 +304,6 @@ maybe('held folders', () => {
   });
 
   it('concurrent writes each land in their own place, and every descriptor is closed after', async () => {
-    const open_count = (): number => fs.readdirSync('/proc/self/fd').length;
     const before: number = open_count();
     const writes: Promise<unknown>[] = [];
     for (let n: number = 0; n < 60; n++) {

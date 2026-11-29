@@ -604,7 +604,7 @@ function write_admit(record: PlaceRecord, how: PlacedWrite): number {
 function heldBackend_write(record: PlaceRecord, source: NodeJS.ReadableStream, how: PlacedWrite, mode: number): Promise<number> {
   return heldFile_write(record.root, record.parts, mode, {
     root_prove: (): void => { root_prove(record.root); },
-    standing_judge: (target: string): void => { standing_judge(target); },
+    standing_judge: (target: string, shown: string): void => { standing_judge(target, shown); },
     stream_write: (handle: FileHandle): Promise<number> => stream_writeThrough(source, handle, how),
     unconfirmed_make: (message: string): Error => new UnconfirmedPublication(message),
     temporary: `${PART_PREFIX}${randomBytes(8).toString('hex')}`,
@@ -691,23 +691,24 @@ function temporary_prove(root: RootRecord, folder: string, temporary: string, he
  * What may be replaced at a name: nothing, a link (replaced, never followed), or a regular file this account may
  * write. A folder or a special file is refused.
  *
- * @param target - The name's place.
+ * @param target - The name's place (a path that reaches it).
+ * @param shown - The place as the operator would know it, for the words.
  * @throws {Error} When what stands there may not be replaced.
  */
-function standing_judge(target: string): void {
+function standing_judge(target: string, shown: string = target): void {
   let stood: Stats;
   try {
     stood = lstatSync(target);
   } catch (error: unknown) {
     if (code_read(error) === 'ENOENT') return;
-    throw new Error(`refused: ${JSON.stringify(target)} could not be looked at (${code_read(error)}); nothing was written`);
+    throw new Error(`refused: ${JSON.stringify(shown)} could not be looked at (${code_read(error)}); nothing was written`);
   }
   if (stood.isSymbolicLink()) return;
-  if (!stood.isFile()) throw new Error(`refused: ${JSON.stringify(target)} is not a plain file; nothing was written`);
+  if (!stood.isFile()) throw new Error(`refused: ${JSON.stringify(shown)} is not a plain file; nothing was written`);
   try {
     accessSync(target, fsConstants.W_OK);
   } catch {
-    throw new Error(`refused: ${JSON.stringify(target)} may not be written by this account; nothing was written`);
+    throw new Error(`refused: ${JSON.stringify(shown)} may not be written by this account; nothing was written`);
   }
 }
 
