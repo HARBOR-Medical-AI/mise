@@ -637,4 +637,3 @@ export async function filebrowserFile_get(client: Client, fileId: number): Promi
       (await new Request(auth, 'application/octet-stream', timeout).get(href)).data,
   };
 }
-
