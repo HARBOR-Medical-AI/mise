@@ -149,18 +149,27 @@ describe('every path a mount is about to write is checked', () => {
     expect(await tree_list(store, '/dst')).toEqual(['/dst/keep.txt']);
   });
 
-  it('a mount that copies out is never asked to copy into itself; a mount that copies within itself still does', async () => {
+  it('a mount that copies out is asked a copy within itself, and decides; it copies into the store; never into a third mount', async () => {
     const d = new VFSDispatcher(new MemoryVfsProvider('', { '/home/results': null }));
-    const pull = jest.fn(async (): Promise<VfsOutcome> => vfs_ok(true));
+    const pull = jest.fn(async (): Promise<VfsOutcome> => vfs_fail('EXDEV', 'a series is copied only into a folder of the store'));
     d.provider_register({ prefix: '/net/pacs', copiesOut: true, list: async (): Promise<Result<VFSItem[]>> => Ok([]), cp: pull });
     const tools = new MemoryVfsProvider('/tools', { '/tools/a.txt': 'a' });
     d.provider_register(tools);
-    expect(await d.cp('/net/pacs/q/Study_S1', '/net/pacs/other', { recursive: true })).toMatchObject({ ok: false, errno: 'EXDEV' });
-    expect(pull).not.toHaveBeenCalled();
-    expect(await d.cp('/net/pacs/q/Study_S1', '/home/results', { recursive: true })).toEqual(vfs_ok(true));
+    expect(await d.cp('/net/pacs/q/Study_S1', '/net/pacs/other', { recursive: true })).toEqual(vfs_fail('EXDEV', 'a series is copied only into a folder of the store'));
+    expect(pull).toHaveBeenCalledWith('/net/pacs/q/Study_S1', '/net/pacs/other', expect.anything());
+    expect(await d.cp('/net/pacs/q/Study_S1', '/tools/x', { recursive: true })).toMatchObject({ ok: false, errno: 'EXDEV' });
     expect(pull).toHaveBeenCalledTimes(1);
     expect(await d.cp('/tools/a.txt', '/tools/b.txt', {})).toEqual(vfs_ok(true));
     expect(await tools.read('/tools/b.txt')).toEqual(vfs_ok('a'));
+  });
+
+  it('a memory mount that copies out still copies within itself', async () => {
+    const d = new VFSDispatcher(new MemoryVfsProvider('', {}));
+    const two = new MemoryVfsProvider('/two', { '/two/a': 'alpha' });
+    Object.defineProperty(two, 'copiesOut', { value: true });
+    d.provider_register(two);
+    expect(await d.cp('/two/a', '/two/b', {})).toEqual(vfs_ok(true));
+    expect(await two.read('/two/b')).toEqual(vfs_ok('alpha'));
   });
 
   it('a move\'s derived path another mount owns is EXDEV, and nothing moves', async () => {

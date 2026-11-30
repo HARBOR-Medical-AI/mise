@@ -45,6 +45,9 @@ const { VFS } = await import('../src/lib/vfs/vfs.js');
 const { wildcard_expand } = await import('../src/lib/wildcard.js');
 const { cfsPaths_complete } = await import('../src/lib/completer/cfsPaths.js');
 const { ambient_listen } = await import('../src/core/ambient.js');
+const { builtin_ls, lsCommand } = await import('../src/builtins/fs/ls.js');
+const { input_complete } = await import('../src/lib/completer/index.js');
+(await import('../src/core/commandRegistry.js')).commands_register({ declarations: [lsCommand] });
 
 beforeEach(() => {
   kept.clear();
@@ -59,6 +62,25 @@ describe('a listing that could not reach the whole folder', () => {
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('Cannot list /: CUBE answered 500');
     expect(mockCacheSet).not.toHaveBeenCalled();
+  });
+
+  it('ls keeps the rows it read in its model, and fails', async () => {
+    const envelope = await builtin_ls(['/']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain('CUBE answered 500');
+    expect(envelope.model).toEqual({ kind: 'fs.listing', data: [expect.objectContaining({ path: '/', items: [expect.objectContaining({ name: 'tools' })] })] });
+  });
+
+  it('ls -d of a name a partial parent does not show says its own read\'s failure, never "No such file"', async () => {
+    const envelope = await new VFS().list('/b', { directory: true });
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain('Cannot list /b: CUBE answered 500');
+    expect(envelope.renderedErr).not.toContain('No such file or directory');
+  });
+
+  it('ls -d of a name a whole parent does not show is "No such file or directory"', async () => {
+    const envelope = await new VFS().list('/tools/none', { directory: true });
+    expect(envelope.renderedErr).toContain('Cannot list /tools/none: No such file or directory');
   });
 
   it('carries what it could not read with the rows it read', async () => {
@@ -86,15 +108,24 @@ describe('a listing that could not reach the whole folder', () => {
     }
   });
 
-  it('wildcard expansion matches what it read and keeps nothing', async () => {
+  it('wildcard expansion expands nothing on it, says why, and keeps nothing', async () => {
     const expanded = await wildcard_expand('/t*');
-    expect(expanded.ok && expanded.value).toEqual([expect.stringMatching(/tools$/)]);
+    expect(expanded.ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain("cannot expand '/t*': / could not be read whole (Cannot list /: CUBE answered 500)");
     expect(mockCacheSet).not.toHaveBeenCalled();
   });
 
   it('completion offers what it read and keeps nothing', async () => {
     expect(await cfsPaths_complete('/t')).toEqual(['/tools/']);
     expect(mockCacheSet).not.toHaveBeenCalled();
+  });
+
+  it('a TAB over a folder that could not be read leaves no error for the next command', async () => {
+    const completed: [string[], string] = await new Promise((resolve: (result: [string[], string]) => void) => {
+      input_complete('ls /t', (_err: Error | null, result: [string[], string]) => resolve(result));
+    });
+    expect(completed).toEqual([['/tools/'], '/t']);
+    expect(errorStack.stack_getAll()).toEqual([]);
   });
 
   it('a whole listing under the mount is kept by each of them', async () => {

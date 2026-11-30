@@ -6,10 +6,10 @@
  * @module
  */
 
-import { vfs_fail, vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, type VfsOutcome } from '@fnndsc/fond';
 import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, type QueryIndex, type QueryIndexEntry, type SeriesStorageState, type Client } from "@fnndsc/cumin";
 
-import { copyFolder_prove } from "../../files/copy.js";
+import { copyFolder_prove, files_copyTree } from "../../files/copy.js";
 import { listedRow_name } from "../../files/listing.js";
 import { retrieveTask_make, retrieve_fireAndWatch, retrieveTasks_skipComplete, type RetrieveTask, type RetrieveWatchEvents } from "../../retrieve/watch.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
@@ -31,7 +31,6 @@ import {
   pacsServers_list,
   pacsQuery_resultDecode,
 } from "../../pacs/index.js";
-import { files_copyRecursively } from "../../files/index.js";
 import path from "path";
 import chalk from "chalk";
 import { pacsVfs_read, pacsVfs_readBinary } from "./pacs_content.js";
@@ -246,12 +245,11 @@ function seriesNames_check(plan: readonly SeriesPlanned[], dest: string): boolea
  * Proves a copy's destination one folder ({@link copyFolder_prove}).
  *
  * @param dest - The destination, as the dispatcher resolved it.
- * @returns True on that proof; false otherwise (why, stacked).
+ * @returns Done on that proof; else its errno (`ENOENT`, `ENOTDIR`, `EPERM`, `EIO`) and why.
  */
-async function destinationFolder_prove(dest: string): Promise<boolean> {
+async function destinationFolder_prove(dest: string): Promise<VfsOutcome> {
   const proved: VfsOutcome = await copyFolder_prove(dest);
-  if (!proved.ok) errorStack.stack_push("error", `cp: ${proved.reason ?? `${dest} is not a folder to copy into`}: nothing was retrieved or copied`);
-  return proved.ok;
+  return proved.ok ? proved : vfs_fail(proved.errno, `cp: ${proved.reason ?? `${dest} is not a folder to copy into`}: nothing was retrieved or copied`);
 }
 
 /**
@@ -311,23 +309,24 @@ async function series_retrieve(seriesItem: SeriesPlanned, studyUID: string, pacs
  * @param landing - The destination and the copy's options.
  * @param idx - Its place in the plan.
  * @param total - The plan's size.
- * @returns True when it was copied whole.
+ * @returns Done when it was copied whole; else the errno and why.
  */
-async function series_retrieveAndCopy(seriesItem: SeriesPlanned, study: SeriesStudy, landing: SeriesLanding, idx: number, total: number): Promise<boolean> {
+async function series_retrieveAndCopy(seriesItem: SeriesPlanned, study: SeriesStudy, landing: SeriesLanding, idx: number, total: number): Promise<VfsOutcome> {
   runtimeOutput_data(`${chalk.cyan(`\n[PACS Retrieve ${idx + 1}/${total}] Processing series: ${seriesItem.description} (${seriesItem.uid})...`)}\n`);
   const absoluteFolderPath: string | null = await series_retrieve(seriesItem, study.uid, study.server);
-  if (absoluteFolderPath === null) return false;
-  if (landing.options.intoFolder === true && !await destinationFolder_prove(landing.dest)) return false;
+  if (absoluteFolderPath === null) return vfs_failFromStack('EIO');
+  const proved: VfsOutcome = landing.options.intoFolder === true ? await destinationFolder_prove(landing.dest) : vfs_ok(true);
+  if (!proved.ok) return proved;
   const targetSeriesFolder: string = path.posix.join(landing.dest, seriesFolder_name(seriesItem));
   runtimeOutput_data(`${chalk.gray(`  -> Copying series files to '${targetSeriesFolder}'...`)}\n`);
   // store-path: the folder CUBE registered for the series, into a destination `cp` resolved (storePath_resolve, both ends).
-  const copySuccess: boolean = await files_copyRecursively(absoluteFolderPath, targetSeriesFolder, landing.options);
-  if (!copySuccess) {
+  const copied: VfsOutcome = await files_copyTree(absoluteFolderPath, targetSeriesFolder, landing.options);
+  if (!copied.ok) {
     runtimeOutput_err(`${chalk.red(`  ✗ Recursive copy failed from '${absoluteFolderPath}' to '${targetSeriesFolder}'`)}\n`);
-    return false;
+    return copied;
   }
   runtimeOutput_data(`${chalk.green(`  ✓ Series '${seriesItem.description}' copied successfully.`)}\n`);
-  return true;
+  return copied;
 }
 
 /**
@@ -470,7 +469,7 @@ export class PacsVfsProvider implements VFSProvider {
     if (at === this.prefix || at.startsWith(`${this.prefix}/`)) {
       return vfs_fail("EXDEV", `cp: ${dest} is in the PACS mount: a series is copied only into a folder of CUBE's, and nothing was retrieved`);
     }
-    return vfsOutcome_convertFromBoolean(await this.copy_run(src, dest, options), 'EIO');
+    return this.copy_run(src, dest, options);
   }
 
   /**
@@ -482,40 +481,37 @@ export class PacsVfsProvider implements VFSProvider {
    * @param src - Source PACS absolute virtual path.
    * @param dest - Destination native feed folder.
    * @param options - Whether the destination must be a folder, and the check of each path written.
-   * @returns True when every series was copied.
+   * @returns Done when every series was copied; else the first refusal's errno and why.
    */
-  private async copy_run(src: string, dest: string, options: CpOptions): Promise<boolean> {
+  private async copy_run(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
     try {
       const parsedResult: Result<{ studyUID: string; seriesUID?: string; queryId: number }> = cpSrc_parse(src);
-      if (!parsedResult.ok) return false;
+      if (!parsedResult.ok) return vfs_failFromStack('EIO');
       const { studyUID, seriesUID, queryId } = parsedResult.value;
 
       const decoded: PACSQueryDecodedResult | null = await this.queryResult_fetch(queryId);
-      if (!decoded?.json) {
-        errorStack.stack_push("error", `cp: Failed to decode query results for query ID ${queryId}`);
-        return false;
-      }
+      if (!decoded?.json) return vfs_fail('EIO', `cp: Failed to decode query results for query ID ${queryId}`);
 
       const seriesResult: Result<SeriesPlanned[]> = seriesToRetrieve_build(decoded, studyUID, seriesUID, src);
-      if (!seriesResult.ok || !seriesNames_check(seriesResult.value, dest)) return false;
-      if (options.intoFolder === true && !await destinationFolder_prove(dest)) return false;
+      if (!seriesResult.ok || !seriesNames_check(seriesResult.value, dest)) return vfs_failFromStack('EIO');
+      const proved: VfsOutcome = options.intoFolder === true ? await destinationFolder_prove(dest) : vfs_ok(true);
+      if (!proved.ok) return proved;
       const seriesToRetrieve: SeriesPlanned[] = seriesResult.value;
 
       const serverResult: Result<string> = await pacsServer_resolve();
-      if (!serverResult.ok) return false;
+      if (!serverResult.ok) return vfs_failFromStack('EIO');
 
       runtimeOutput_data(`${chalk.cyan(`[PACS Retrieve] Initiating sequential gather of ${seriesToRetrieve.length} series...`)}\n`);
 
-      let overallSuccess: boolean = true;
+      let first: VfsOutcome = vfs_ok(true);
       for (let i: number = 0; i < seriesToRetrieve.length; i++) {
-        const ok: boolean = await series_retrieveAndCopy(seriesToRetrieve[i], { uid: studyUID, server: serverResult.value }, { dest, options }, i, seriesToRetrieve.length);
-        if (!ok) overallSuccess = false;
+        const copied: VfsOutcome = await series_retrieveAndCopy(seriesToRetrieve[i], { uid: studyUID, server: serverResult.value }, { dest, options }, i, seriesToRetrieve.length);
+        if (!copied.ok && first.ok) first = copied;
       }
-      return overallSuccess;
+      return first;
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `PACS cp failed: ${msg}`);
-      return false;
+      return vfs_fail('EIO', `PACS cp failed: ${msg}`);
     }
   }
 

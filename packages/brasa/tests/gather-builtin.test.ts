@@ -8,6 +8,8 @@
  * has no name for survive a kernel rewrite.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { errorStack } from '@fnndsc/fond';
+
 import { cuminMock_install } from './support/cuminMock.js';
 
 /** The cohort file's content, as the fake filesystem holds it. */
@@ -55,6 +57,22 @@ const filesByFolder: Map<string, string[]> = new Map([
   ['/home/chris/uploads', ['notes.txt', 'brain']],
 ]);
 
+/** Folders the fake filesystem lists only in part, with the error it leaves beside the rows. */
+const cutFolders: Map<string, string> = new Map();
+
+/**
+ * Lists one folder of the fake filesystem.
+ *
+ * @param folder - The folder.
+ * @returns Its names, or a failure when it holds none.
+ */
+function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: string }> } {
+  const cut: string | undefined = cutFolders.get(folder);
+  if (cut !== undefined) errorStack.stack_push('error', cut);
+  const held: string[] | undefined = filesByFolder.get(folder);
+  return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name })) };
+}
+
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   fileContent_get: async (): Promise<{ ok: boolean; value?: string }> => (
     stored === null ? { ok: false } : { ok: true, value: stored }
@@ -73,12 +91,11 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
         return answers.get(queryId) ?? null;
       },
     },
-    list: async (folder: string): Promise<{ ok: boolean; value?: Array<{ name: string }> }> => {
-      const held: string[] | undefined = filesByFolder.get(folder);
-      return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name })) };
-    },
+    list: async (folder: string) => folderFake_list(folder),
   },
 }));
+// The session's filesystem is the same fake.
+jest.unstable_mockModule('../src/core/filesystem.js', () => ({ vfsDispatcher_get: () => ({ list: async (folder: string) => folderFake_list(folder) }) }));
 
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/touch.js', () => ({
   files_touch: async (_target: string, options: { withContents?: string }): Promise<boolean> => {
@@ -326,6 +343,19 @@ describe('cohort membership', () => {
 });
 
 describe('what is not there', () => {
+  it('a parent read only in part is no proof: refused with the read\'s reason, nothing taken', async () => {
+    cutFolders.set('/home/chris/uploads', 'Cannot list page 2: CUBE answered 500');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      expect(envelope.status).toBe('error');
+      expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read whole (Cannot list page 2: CUBE answered 500)');
+      expect(envelope.renderedErr).not.toContain('nothing is there');
+      expect(stored).toBeNull();
+    } finally {
+      cutFolders.clear();
+    }
+  });
+
   it('refuses to gather a path that names nothing, before taking anything', async () => {
     const envelope = await builtin_gather(['add', '/home/chris/uploads/brain', '/home/chris/uploads/nope.txt']);
     expect(envelope.status).toBe('error');

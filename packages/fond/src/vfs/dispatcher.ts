@@ -344,10 +344,10 @@ export class VFSDispatcher {
    * either mount is asked anything, and again once the paths are resolved,
    * since a resolver can answer a path another mount owns:
    *
-   * - both paths in one mount that does not declare `copiesOut`: it copies;
+   * - both paths in one mount: it copies, or refuses its own destination;
    * - the source in a mount that declares `copiesOut`, the destination in
-   *   the fallback (never in that mount): the source's mount copies, the
-   *   destination resolved as the fallback resolves its own paths;
+   *   the fallback: the source's mount copies, the destination resolved as
+   *   the fallback resolves its own paths;
    * - anything else, a parent of mounts on either side included: `EXDEV`.
    *
    * @param asked - Source path.
@@ -364,9 +364,9 @@ export class VFSDispatcher {
     const destination: VFSProvider | null = this.owner_find(dest);
     if (source === null) return vfs_fail('EXDEV', `cp: ${src} is a folder of mounts, and holds nothing of its own to copy`);
     if (destination === null) return vfs_fail('EXDEV', `cp: ${dest} is a folder of mounts, and nothing is copied into it`);
-    const offered: boolean = source.copiesOut === true ? destination === this.defaultProvider : source === destination;
+    const offered: boolean = source === destination || (source.copiesOut === true && destination === this.defaultProvider);
     if (!offered) {
-      return vfs_fail('EXDEV', `cp: ${src} and ${dest}: ${source === destination ? 'that mount copies only out, into a folder of the store' : 'they are on different mounts, and no copy between them is offered'}`);
+      return vfs_fail('EXDEV', `cp: ${src} and ${dest}: they are on different mounts, and no copy between them is offered`);
     }
     const from: VfsOutcome<string> = await this.pathFor_provider(source, src, 'source path', 'cp');
     if (!from.ok) return from;

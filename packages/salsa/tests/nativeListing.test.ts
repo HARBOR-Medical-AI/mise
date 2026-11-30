@@ -59,11 +59,29 @@ describe('a folder\'s listing that could not be read', () => {
     expect(errorStack.stack_getAll()).toEqual([]);
   });
 
-  it('a folder found fresh and not read whole is an error', async () => {
+  it('a folder found fresh and not read whole keeps the rows read, the shortfall said beside them', async () => {
     cube_serve({ 'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]], total: 4 } });
     mockObjCreate.mockImplementation(async (context: string, where: string) => (where === 'folder:/home/ada/x' ? null : cube.context_create(context, where)));
+    expect(names_list(await provider.list('/home/ada/x'))).toEqual(['a.txt']);
+    expect(stack_says('Cannot fully list /home/ada/x (the folder is there): could not read files (files: the server counts 4 and sent 1)')).toBe(true);
+  });
+
+  it('a folder found fresh whose files are refused: its folders kept, its links still asked, the refusal said', async () => {
+    cube_serve({
+      'dirs /home/ada/x': { pages: [[{ id: 7, path: 'home/ada/x/sub' }]] },
+      'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]], failAt: 0 },
+      'links /home/ada/x': { pages: [[{ id: 51, path: 'home/ada/x/ln.chrislink', owner_username: 'ada' }]] },
+    });
+    mockObjCreate.mockImplementation(async (context: string, where: string) => (where === 'folder:/home/ada/x' ? null : cube.context_create(context, where)));
+    expect(names_list(await provider.list('/home/ada/x'))).toEqual(['ln', 'sub']);
+    expect(stack_says('Cannot fully list /home/ada/x (the folder is there): could not read files (500 Internal Server Error)')).toBe(true);
+  });
+
+  it('a folder found fresh whose every listing is refused is an error', async () => {
+    cube_serve({ 'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]], failAt: 0 } });
+    mockObjCreate.mockImplementation(async (context: string, where: string) => (where === 'folder:/home/ada/x' ? null : cube.context_create(context, where)));
     expect(await provider.list('/home/ada/x')).toEqual({ ok: false });
-    expect(stack_says('Cannot list /home/ada/x: the folder is there, and its files could not be read (files: the server counts 4 and sent 1)')).toBe(true);
+    expect(stack_says('Cannot list /home/ada/x (the folder is there): could not read files (500 Internal Server Error)')).toBe(true);
   });
 
   it('a folder its parent lists, which CUBE will not open, is an error, not an empty folder', async () => {
@@ -84,6 +102,14 @@ describe('a folder\'s listing that could not be read', () => {
     const outcome: ListingOutcome = await files_listOutcome({ limit: 1000, offset: 0 }, 'files', '/home/ada/x');
     expect(outcome.kind).toBe('refused');
     expect(await provider.list('/home/ada/x')).toEqual({ ok: false });
+  });
+
+  it('rows on a last page that counts more than it sent are a listing not read whole, said beside its rows', async () => {
+    cube_serve({ 'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]], total: 2 } });
+    const outcome: ListingOutcome = await files_listOutcome({ limit: 1000, offset: 0 }, 'files', '/home/ada/x');
+    expect(outcome.kind === 'listing' && outcome.data.incomplete?.reason).toBe('stopped after 1: files: the server counts 2 and sent 1');
+    expect(names_list(await provider.list('/home/ada/x'))).toEqual(['a.txt']);
+    expect(stack_says('Cannot fully list /home/ada/x: could not read files (stopped after 1: files: the server counts 2 and sent 1)')).toBe(true);
   });
 });
 

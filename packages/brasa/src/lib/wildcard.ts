@@ -12,6 +12,7 @@ import { Minimatch, minimatch } from 'minimatch';
 import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
 import { folderListing_read, type FolderListing } from './vfs/folderListing.js';
 import type { ListingCache } from '../core/backend.js';
+import { error_stripDebugPrefix } from '../core/errorText.js';
 import { listingCache_get } from '../core/filesystem.js';
 import { path_resolve, storePath_resolve } from '../core/paths.js';
 import { session } from '../session/index.js';
@@ -34,19 +35,25 @@ export interface WildcardMatch {
 
 /**
  * Lists a directory for expansion, through a CFS link and the listing cache.
+ * A listing that could not reach the whole folder is no ground to expand on:
+ * the words it would give stand for only part of what the pattern names.
  *
  * @param logicalDir - The directory as the caller spells it.
- * @returns Its items, or null when it cannot be listed.
+ * @param pattern - The word being expanded, for the refusal.
+ * @returns Its items; null when it did not list; 'partial' (said) when it listed only in part.
  */
-async function directoryItems_list(logicalDir: string): Promise<ListingItem[] | null> {
+async function directoryItems_list(logicalDir: string, pattern: string): Promise<ListingItem[] | null | 'partial'> {
   const physicalDir: string = await storePath_resolve(logicalDir);
   const listCache: ListingCache = listingCache_get();
   const cached = listCache.cache_get<ListingItem[]>(physicalDir);
   if (cached) return cached.data;
   const listed: Result<FolderListing> = await folderListing_read(physicalDir);
   if (!listed.ok) return null;
-  // What it read is matched; only the whole folder is kept.
-  if (listed.value.unread === null) listCache.cache_set(physicalDir, listed.value.items);
+  if (listed.value.unread !== null) {
+    errorStack.stack_push('error', `cannot expand '${pattern}': ${logicalDir} could not be read whole (${error_stripDebugPrefix(listed.value.unread)})`);
+    return 'partial';
+  }
+  listCache.cache_set(physicalDir, listed.value.items);
   return listed.value.items;
 }
 
@@ -85,11 +92,13 @@ async function wildcardMatches_expand(
       const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (valueParts[index] ?? pattern);
       const next: WildcardMatch[] = [];
       for (const parent of matches) {
-        // Past the first level a match that is a file, or cannot be listed, has nothing under it.
+        // Past the first level a file has nothing under it, nor a link or
+        // other entry that cannot be listed; a folder that cannot be is no ground.
         if (index > first && parent.type === 'file') continue;
-        const items: ListingItem[] | null = await directoryItems_list(parent.path);
+        const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, value);
+        if (items === 'partial') return Err();
         if (items === null) {
-          if (index === first) return Err();
+          if (index === first || parent.type === 'dir' || parent.type === 'vfs') return Err();
           continue;
         }
         const kept: ListingItem[] = items

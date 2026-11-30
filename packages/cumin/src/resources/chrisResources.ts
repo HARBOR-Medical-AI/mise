@@ -335,20 +335,28 @@ export class ChRISResource {
       offset += received;
     }
 
-    if (allTableData.length === 0) {
-      return null;
-    }
+    return this.walkAnswer_make(allTableData, selectedFields, stopped);
+  }
 
+  /**
+   * What a walk answers: its rows, and `incomplete` when it stopped short or
+   * the server counted more rows than it sent, though every page came.
+   *
+   * @param tableData - The rows kept.
+   * @param selectedFields - The fields they carry.
+   * @param stopped - Why the walk stopped short, or null when it did not.
+   * @returns The rows, or null when none were kept.
+   */
+  private walkAnswer_make(tableData: Record<string, unknown>[], selectedFields: string[], stopped: string | null): FilteredResourceData | null {
+    if (tableData.length === 0) return null;
+    const seen: WalkSeen = this._walkSeen;
+    const short: string | null = stopped
+      ?? (seen.reported > seen.received ? `${this._resourceName}: the server counts ${String(seen.reported)} and sent ${String(seen.received)}` : null);
     return {
-      tableData: allTableData,
+      tableData,
       selectedFields,
-      totalCount: allTableData.length,
-      ...(stopped === null ? {} : {
-        incomplete: {
-          gathered: allTableData.length,
-          reason: `stopped after ${allTableData.length}: ${stopped}`,
-        },
-      }),
+      totalCount: tableData.length,
+      ...(short === null ? {} : { incomplete: { gathered: tableData.length, reason: `stopped after ${tableData.length}: ${short}` } }),
     };
   }
 

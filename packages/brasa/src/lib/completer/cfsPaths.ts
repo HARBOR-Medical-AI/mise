@@ -74,21 +74,18 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
       const listed: Result<FolderListing> = await folderListing_read(absDirToList);
       if (listed.ok) {
         items = listed.value.items;
+        // Only a whole listing is kept, and only what it listed; what a
+        // partial or failed one offered completes this once.
+        if (items.length > 0 && listed.value.unread === null) listCache.cache_set(absDirToList, items);
       }
 
-      // Names completed at the root even when its listing lacks them.
+      // Names completed at the root even when its listing lacks them: offered, never kept as listed.
       if (absDirToList === '/' || absDirToList === '') {
         const hasItem = (name: string): boolean => items.some((item: ListingItem): boolean => item.name === name);
-        for (const name of backendInstalled_get()?.completion?.rootWords ?? ['usr']) {
-          if (!hasItem(name)) {
-            items.push({ name, type: 'vfs', size: 0, owner: 'root', date: new Date().toISOString() });
-          }
-        }
-      }
-
-      // Only a whole listing is kept; what a partial or failed one offered completes this once.
-      if (items.length > 0 && listed.ok && listed.value.unread === null) {
-        listCache.cache_set(absDirToList, items);
+        const words: ListingItem[] = (backendInstalled_get()?.completion?.rootWords ?? ['usr'])
+          .filter((name: string): boolean => !hasItem(name))
+          .map((name: string): ListingItem => ({ name, type: 'vfs', size: 0, owner: 'root', date: new Date().toISOString() }));
+        items = [...items, ...words];
       }
     } catch {
       // A folder that cannot be listed (permissions, not a folder) completes nothing.

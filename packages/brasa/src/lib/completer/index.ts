@@ -9,6 +9,8 @@
  *
  * @module
  */
+import { errorStack } from '@fnndsc/fond';
+
 import { backendInstalled_get } from '../../core/backend.js';
 import { builtinCommands_list } from '../../builtins/help.js';
 import { commandDeclaration_get } from '../../core/commandRegistry.js';
@@ -76,11 +78,26 @@ function completion_format(completion: string, word: CompletionWord): string {
 /**
  * Computes autocomplete suggestions for a given input line.
  * Uses the callback style to support asynchronous operations (fetching files).
+ * Its reads run on an error stack of their own: a folder or a plugin list
+ * that could not be read completes less, and leaves nothing for the next
+ * command to say as its own.
  *
  * @param line - The current input line.
  * @param callback - The callback function to return results.
  */
 export function input_complete(line: string, callback: CompleterCallback): void {
+  errorStack.scope_run((): void => {
+    inputLine_complete(line, callback);
+  });
+}
+
+/**
+ * The completion itself: see {@link input_complete}.
+ *
+ * @param line - The current input line.
+ * @param callback - The callback function to return results.
+ */
+function inputLine_complete(line: string, callback: CompleterCallback): void {
   const trimmed: string = line.trimStart();
   const args: string[] = args_tokenize(trimmed);
 

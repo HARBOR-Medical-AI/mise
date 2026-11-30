@@ -80,7 +80,7 @@ describe('the whole plan is checked before anything is retrieved', () => {
 
 describe('a destination that must be a folder', () => {
   it('is proved one before the retrieve: nothing there retrieves nothing', async () => {
-    expect(await provider.cp(SERIES, '/home/ada/nowhere', { recursive: true, intoFolder: true })).toMatchObject({ ok: false, reason: expect.stringContaining('/home/ada/nowhere is not a folder to copy into (nothing is there)') });
+    expect(await provider.cp(SERIES, '/home/ada/nowhere', { recursive: true, intoFolder: true })).toMatchObject({ ok: false, errno: 'ENOENT', reason: expect.stringContaining('/home/ada/nowhere is not a folder to copy into (nothing is there)') });
     expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
     nothingWritten();
   });
@@ -92,7 +92,7 @@ describe('a destination that must be a folder', () => {
       Object.assign(tasks[0] ?? {}, { status: 'pulled', cubePathDir: 'home/ada/pacs/SE1' });
       return 1;
     });
-    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true })).toMatchObject({ ok: false, reason: expect.stringContaining('/home/ada/results is not a folder to copy into (a file is there)') });
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true })).toMatchObject({ ok: false, errno: 'ENOTDIR', reason: expect.stringContaining('/home/ada/results is not a folder to copy into (a file is there)') });
     nothingWritten();
   });
 });
@@ -105,7 +105,7 @@ describe('every path a PACS copy writes is asked of the check it was given', () 
         return final.startsWith('/home/ada/results/Series_SE1') ? vfs_fail('EXDEV', 'another mount\'s') : vfs_ok(true);
       },
     };
-    expect(await provider.cp(SERIES, '/home/ada/results', options)).toMatchObject({ ok: false });
+    expect(await provider.cp(SERIES, '/home/ada/results', options)).toEqual({ ok: false, errno: 'EXDEV', reason: 'another mount\'s' });
     nothingWritten();
   });
 });

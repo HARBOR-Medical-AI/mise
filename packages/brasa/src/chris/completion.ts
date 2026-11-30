@@ -20,7 +20,9 @@ import { vfs } from '../lib/vfs/vfs.js';
 /**
  * Fetches available plugin names from /bin in the format: name-vVersion.
  * This matches the display format used in /bin listings.
- * Uses cache first for fast completion.
+ * Uses /bin's kept listing first for fast completion. The plugins alone are
+ * never kept as /bin's listing, which holds its pipelines too: only the
+ * mount's own whole listing is.
  *
  * @returns Array of plugin names with version suffixes.
  *
@@ -40,31 +42,15 @@ export async function plugins_getNames(): Promise<string[]> {
       return cached.data.map((item: ListingItem) => item.name);
     }
 
-    // Cache miss - fetch from API (only on first tab completion)
+    // Not kept: the plugins, asked of CUBE.
     const plugins = await plugins_listAll({});
     if (plugins && plugins.tableData) {
-      const pluginNames: string[] = plugins.tableData.map((p: Record<string, unknown>) => {
+      return plugins.tableData.map((p: Record<string, unknown>) => {
         const name: string = typeof p.name === 'string' ? p.name : String(p.name ?? '');
         const version: string = typeof p.version === 'string' ? p.version : String(p.version ?? '');
         // Format as name-vVersion to match /bin display format
         return version ? `${name}-v${version}` : name;
       });
-
-      // Cache it for next time
-      const lsItems: ListingItem[] = plugins.tableData.map((p: Record<string, unknown>) => {
-        const name: string = typeof p.name === 'string' ? p.name : String(p.name ?? '');
-        const version: string = typeof p.version === 'string' ? p.version : String(p.version ?? '');
-        return {
-          name: version ? `${name}-v${version}` : name,
-          type: 'plugin' as const,
-          size: 0,
-          owner: 'system',
-          date: p.creation_date ? String(p.creation_date) : '',
-        };
-      });
-      listCache.cache_set('/bin', lsItems);
-
-      return pluginNames;
     }
   } catch {
     // Silently fail if plugins cannot be fetched

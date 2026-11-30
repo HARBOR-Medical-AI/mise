@@ -8,7 +8,7 @@
 
 import path from "path";
 
-import { Result, Ok, Err, errorStack, chrisIO, type FilteredResourceData, type FolderOpening, type FreshFolder, type HolderClient } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, chrisIO, type FolderOpening, type FreshFolder, type HolderClient } from "@fnndsc/cumin";
 import {
   vfs_ok,
   vfs_fail,
@@ -139,18 +139,7 @@ export class NativeVfsProvider implements VFSProvider {
     try {
       const fetchOpts = { limit: 1000, offset: 0 };
       const outcomes: ListingOutcome[] = await Promise.all(LISTED_KINDS.map(([asset]: ListedKind) => files_listOutcome(fetchOpts, asset, resolvedPath)));
-      const items: VFSItem[] = listedRows_collect(outcomes);
-      const unread: string[] = listingsUnread_name(outcomes, items.length > 0);
-      if (items.length > 0) {
-        if (unread.length > 0) errorStack.stack_push('error', `Cannot fully list ${resolvedPath}: could not read ${unread.join(', ')}`);
-        return Ok(vfsItems_sort(items, options?.sort, options?.reverse));
-      }
-      if (unread.length > 0) {
-        errorStack.stack_push('error', `Cannot list ${resolvedPath}: could not read ${unread.join(', ')}`);
-        return Err();
-      }
-      if (outcomes.every((outcome: ListingOutcome): boolean => outcome.kind !== 'missing')) return Ok([]);
-      return await folderUnlisted_settle(resolvedPath, options);
+      return listedOutcomes_answer(resolvedPath, outcomes, options) ?? await folderUnlisted_settle(resolvedPath, options);
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
       errorStack.stack_push("error", `Native VFS list failed: ${msg}`);
@@ -458,28 +447,50 @@ interface ListingSort {
 }
 
 /**
- * Lists a folder opened fresh, by its id: its three listings each read
- * whole. A listing refused, or cut short by the server's own count, fails
- * the listing; rows are never shown as the whole folder when they are not.
+ * A folder's answer from its three listings: every row read, with what could
+ * not be read said beside them; Err when nothing was read and something
+ * failed; empty only when all three were read whole.
+ *
+ * @param target - The folder's path, for the words.
+ * @param outcomes - The three listings, in {@link LISTED_KINDS}' order.
+ * @param options - Sorting parameters.
+ * @returns The answer; null when a listing could not be made and none failed (only a proof settles it).
+ */
+function listedOutcomes_answer(target: string, outcomes: readonly ListingOutcome[], options?: ListingSort): Result<VFSItem[]> | null {
+  const items: VFSItem[] = listedRows_collect(outcomes);
+  const unread: string[] = listingsUnread_name(outcomes, items.length > 0);
+  if (items.length > 0) {
+    if (unread.length > 0) errorStack.stack_push('error', `Cannot fully list ${target}: could not read ${unread.join(', ')}`);
+    return Ok(vfsItems_sort(items, options?.sort, options?.reverse));
+  }
+  if (unread.length > 0) {
+    errorStack.stack_push('error', `Cannot list ${target}: could not read ${unread.join(', ')}`);
+    return Err();
+  }
+  return outcomes.every((outcome: ListingOutcome): boolean => outcome.kind !== 'missing') ? Ok([]) : null;
+}
+
+/**
+ * Lists a folder opened fresh, by its id: each of its three listings read
+ * whole and asked, whatever another answered. One refused, or cut short by
+ * the server's own count, is said beside the rows the others gave; rows are
+ * never shown as the whole folder when they are not.
  *
  * @param target - The folder's path, for the words.
  * @param folder - The folder, opened fresh.
  * @param options - Sorting parameters.
- * @returns The rows; Err with the reason stacked.
+ * @returns The rows (what was not read stacked); Err when none were read and a listing failed.
  */
 async function folderOpened_list(target: string, folder: FreshFolder, options?: ListingSort): Promise<Result<VFSItem[]>> {
   const outcomes: ListingOutcome[] = [];
-  for (const [asset, , word] of LISTED_KINDS) {
+  for (const [asset] of LISTED_KINDS) {
     try {
-      const data: FilteredResourceData = await folder.listing_readWhole(asset);
-      if (data.incomplete !== undefined) throw new Error(data.incomplete.reason);
-      outcomes.push({ kind: "listing", data });
+      outcomes.push({ kind: "listing", data: await folder.listing_readWhole(asset) });
     } catch (error: unknown) {
-      errorStack.stack_push("error", `Cannot list ${target}: the folder is there, and its ${word} could not be read (${error instanceof Error ? error.message : String(error)})`);
-      return Err();
+      outcomes.push({ kind: "refused", error: error instanceof Error ? error : new Error(String(error)) });
     }
   }
-  return Ok(vfsItems_sort(listedRows_collect(outcomes), options?.sort, options?.reverse));
+  return listedOutcomes_answer(`${target} (the folder is there)`, outcomes, options) ?? Ok([]);
 }
 
 /**

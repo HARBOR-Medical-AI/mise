@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { Readable } from 'node:stream';
 
+import { errorStack } from '@fnndsc/fond';
+
 import { cuminMock_install } from './support/cuminMock.js';
 
 /** The fake CUBE: file paths with their bytes and the size the listing reports. */
@@ -19,6 +21,9 @@ const cubeFiles: Map<string, FakeFile> = new Map();
 const cubeEmpty: Set<string> = new Set();
 /** Links in the fake CUBE: path to target. */
 const cubeLinks: Map<string, string> = new Map();
+
+/** Folders the fake CUBE lists only in part, with the error it leaves beside the rows. */
+const cubeCut: Map<string, string> = new Map();
 
 /** Extra names a folder's listing holds, as written: a name with a separator, `..`, and the like. */
 const cubeOddNames: Map<string, string[]> = new Map<string, string[]>();
@@ -101,7 +106,11 @@ const backendKinds: { kinds: ReadonlyArray<unknown> } = { kinds: [] };
 jest.unstable_mockModule('../src/core/backend.js', () => ({ backendInstalled_get: () => ({ session: { home_get: async (): Promise<string> => '/home/alice' }, argumentKinds: backendKinds.kinds }) }));
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => ({
-    list: async (folder: string) => cubeFolder_list(folder),
+    list: async (folder: string) => {
+      const cut: string | undefined = cubeCut.get(folder);
+      if (cut !== undefined) errorStack.stack_push('error', cut);
+      return cubeFolder_list(folder);
+    },
   }),
 }));
 // cumin's own rule for a node: the last `<name>_<ID>` after `feed_N`, the
@@ -169,6 +178,7 @@ beforeEach(() => {
   cubeEmpty.clear();
   cubeLinks.clear();
   cubeOddNames.clear();
+  cubeCut.clear();
   cubeFile_put(`${NODE_DATA}/sub-01/anat/t1.nii`, 'T1T1');
   cubeFile_put(`${NODE_DATA}/sub-01/func/bold.nii`, 'BOLDBO');
   cubeFile_put(`${NODE_DATA}/sub-02/t1.nii`, 'T2T');
@@ -280,6 +290,14 @@ describe('berth anchor: the node is read from the path', () => {
   it('refuses a path in your feeds that is at no node', async () => {
     const result = await builtin_berth(['anchor', '~/feeds/feed_5']);
     expect(strip(result.renderedErr)).toBe('berth: anchor: /home/alice/feeds/feed_5 is in your feeds but not at a node (…/feeds/feed_N/pl-x_ID)\n');
+  });
+
+  it('refuses a folder listed only in part, with the read\'s reason, and anchors nothing', async () => {
+    cubeCut.set(`${NODE_DATA}/sub-01`, 'Cannot list page 2: CUBE answered 500');
+    const refused = await builtin_berth(['anchor', NODE_DATA]);
+    expect(refused.status).toBe('error');
+    expect(strip(refused.renderedErr)).toContain(`cannot list ${NODE_DATA}/sub-01 whole: Cannot list page 2: CUBE answered 500`);
+    expect(readdirSync(anchors).filter((name: string): boolean => name !== BERTH_STATE_FILE)).toEqual([]);
   });
 
   it('refuses a path that is not there', async () => {

@@ -18,11 +18,12 @@ jest.unstable_mockModule('../src/core/question.js', () => ({
 const state: { dispatcher: VFSDispatcher } = { dispatcher: new VFSDispatcher() };
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => state.dispatcher,
-  listingCache_get: () => ({ cache_invalidate: jest.fn(), cache_invalidateTree: jest.fn() }),
+  listingCache_get: () => ({ cache_get: () => null, cache_set: jest.fn(), cache_invalidate: jest.fn(), cache_invalidateTree: jest.fn() }),
 }));
 
 const { builtin_cp } = await import('../src/builtins/fs/cp.js');
 const { builtin_mv } = await import('../src/builtins/fs/mv.js');
+const { shellWords_tokenize, shellWords_values } = await import('../src/lib/parser.js');
 
 const SEED: MemorySeed = { '/home/chris/a.txt': 'alpha', '/home/chris/b.txt': 'beta', '/home/chris/docs/in.txt': 'in', '/backup': null };
 
@@ -195,5 +196,38 @@ describe('a PACS series is handed to its mount with the destination as written',
     const series: string = '/net/pacs/queries/q_qid:7/Study_1.2.3_Head/Series_1.2.3.4_AX_T2';
     expect((await builtin_cp(['-r', series, 'results/'])).status).toBe('ok');
     expect(asked).toEqual([[series, '/home/chris/results', expect.objectContaining({ recursive: true, name: 'Series_1.2.3.4_AX_T2' })]]);
+  });
+});
+
+describe('a wildcard over a folder not read whole', () => {
+  /** The store lists `folder` with only `kept` of its rows, and says a later page failed. */
+  function listing_cut(folder: string, kept: string[]): void {
+    const list = store.list.bind(store);
+    store.list = async (...args: Parameters<MemoryVfsProvider['list']>): Promise<Result<VFSItem[]>> => {
+      const listed: Result<VFSItem[]> = await list(...args);
+      if (args[0] !== folder || !listed.ok) return listed;
+      errorStack.stack_push('error', `Cannot list ${folder} page 2: CUBE answered 500`);
+      return Ok(listed.value.filter((item: VFSItem): boolean => kept.includes(item.name)));
+    };
+  }
+
+  it('cp /in/* /backup with /in read in part: refused with the read\'s reason, nothing copied', async () => {
+    filesystem_reset({ '/in/a': 'alpha', '/in/b': 'beta' });
+    listing_cut('/in', ['a']);
+    const envelope: CommandEnvelope = await builtin_cp(shellWords_values(shellWords_tokenize('/in/* /backup')));
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain("cannot expand '/in/*': /in could not be read whole (Cannot list /in page 2: CUBE answered 500)");
+    expect(acts).toEqual([]);
+    expect(await names_list('/')).toEqual(['in:dir']);
+  });
+
+  it('a folder between the wildcard and the last name, read in part, refuses it too', async () => {
+    filesystem_reset({ '/in/a/x': 'alpha', '/in/b/x': 'beta', '/backup': null });
+    listing_cut('/in/a', []);
+    const envelope: CommandEnvelope = await builtin_cp(shellWords_values(shellWords_tokenize('/in/*/x /backup')));
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain("/in/a could not be read whole");
+    expect(acts).toEqual([]);
+    expect(await names_list('/backup')).toEqual([]);
   });
 });

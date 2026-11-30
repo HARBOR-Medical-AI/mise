@@ -31,7 +31,7 @@
  * - SourceFolder: a folder of a source, by its id, its path and its name below the source.
  * - SourceTwin, SourceTree: a name distinct holders share in a source, and a source read whole.
  * - sourceTree_walk: read a proved source folder whole, recursively, by id.
- * - files_copyRecursively: copy a folder into a destination path, create-only.
+ * - files_copyTree, files_copyRecursively: copy a folder into a destination path, create-only.
  * - files_copy: copy one file to a path nothing holds.
  * - path_copy: the native mount's `cp`, on proof of the source and the destination.
  *
@@ -368,9 +368,62 @@ async function entry_copy(run: CopyRun, entry: SourceEntry): Promise<void> {
 }
 
 /**
+ * What a proof found, in words.
+ *
+ * @param proof - The proof.
+ * @returns `nothing`, `a file`, or the holders that share the path.
+ */
+function proofHolders_say(proof: PathProof): string {
+  if (proof.kind === 'absent') return 'nothing';
+  return proof.kind === 'held' ? `a ${proof.holder.kind}` : holders_describe(proof.holders);
+}
+
+/**
+ * Whether a path still holds what its first proof found: still nothing, or
+ * the same one holder.
+ *
+ * @param first - The first proof.
+ * @param now - The proof made again.
+ * @returns True when they agree.
+ */
+function proof_holds(first: PathProof, now: PathProof): boolean {
+  if (first.kind === 'absent' || now.kind !== 'held') return first.kind === now.kind;
+  return first.kind === 'held' && first.holder.kind === now.holder.kind && first.holder.id === now.holder.id;
+}
+
+/**
+ * Proves again, once the source is read and before anything is written, the
+ * folder the copy's root goes into and what holds the root's name, each by a
+ * whole proof through its own parent. A folder gone there meanwhile would be
+ * made again by the first folder the copy makes; a name taken, or shared
+ * with a folder to merge into, is no longer what the first proof found.
+ *
+ * @param acts - The copy's client.
+ * @param root - The folder the copy becomes, and its first proof.
+ * @returns True when both stand as first proved; false otherwise (stacked).
+ */
+async function destinationRoot_reprove(acts: HolderClient, root: CopyRoot): Promise<boolean> {
+  const parent: string = path.posix.dirname(root.path);
+  const above: PathAnswer = await pathHolders_answer(parent, acts);
+  if (above.kind === 'error') return false;
+  if (above.kind !== 'held' || above.holder.kind !== 'dir') {
+    errorStack.stack_push('error', `copy: ${parent} is no folder to copy into once the source was read (${proofHolders_say(above)} there): nothing was copied`);
+    return false;
+  }
+  const now: PathAnswer = await pathHolders_answer(root.path, acts);
+  if (now.kind === 'error') return false;
+  if (proof_holds(root.proof, now)) return true;
+  errorStack.stack_push('error', root.proof.kind === 'absent'
+    ? `copy: ${root.path} was proved free, and ${proofHolders_say(now)} turned up there while the source was read: nothing was copied`
+    : `copy: ${root.path} was a folder to copy into, and could not be proved one once the source was read (${proofHolders_say(now)} there): nothing was copied`);
+  return false;
+}
+
+/**
  * The destination folder a copy becomes, on its first proof: taken as it
  * is when a folder was there (a merge), made when nothing was. That proof
- * holds across the walk of the source: a folder that turns up at a root
+ * holds across the walk of the source, proved again through the folder it
+ * goes into before anything is written: a folder that turns up at a root
  * proved free (CUBE answers that one was there, or that one is there and
  * who made it is not known) refuses the copy, and nothing is written.
  *
@@ -380,11 +433,13 @@ async function entry_copy(run: CopyRun, entry: SourceEntry): Promise<void> {
  */
 async function destinationRoot_settle(acts: HolderClient, root: CopyRoot): Promise<boolean> {
   const there: PathProof = root.proof;
-  if (there.kind === 'held' && there.holder.kind === 'dir') return true;
-  if (there.kind !== 'absent') {
-    errorStack.stack_push('error', `Destination exists: ${root.path} is held by ${there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders)}; nothing was copied`);
+  const merge: boolean = there.kind === 'held' && there.holder.kind === 'dir';
+  if (!merge && there.kind !== 'absent') {
+    errorStack.stack_push('error', `Destination exists: ${root.path} is held by ${proofHolders_say(there)}; nothing was copied`);
     return false;
   }
+  if (!await destinationRoot_reprove(acts, root)) return false;
+  if (merge) return true;
   const made: Result<FolderPosted> = await acts.folder_create(root.path);
   if (!made.ok) return false;
   if (made.value === 'made') return true;
@@ -456,6 +511,38 @@ async function copyClient_bind(target: string): Promise<HolderClient | null> {
  * @param srcPath - The source folder's path.
  * @param destPath - The folder it becomes (made when nothing holds it; a folder there is copied into).
  * @param options - The check asked of every path the copy writes, its root first.
+ * @returns Done when every entry was copied; else the errno and why (a
+ *   check's own refusal, `EXDEV` or `EINVAL`, as it gave it).
+ *
+ * @example
+ * ```ts
+ * const copied: VfsOutcome = await files_copyTree('/home/ada/study', '/home/ada/study-copy');
+ * ```
+ */
+export async function files_copyTree(srcPath: string, destPath: string, options: Pick<CpOptions, 'finalPath_check'> = {}): Promise<VfsOutcome> {
+  const src: string = path.posix.resolve('/', srcPath);
+  const dest: string = path.posix.resolve('/', destPath);
+  const self: VfsOutcome | null = copyIntoSelf_refuse(src, dest, 'dir');
+  if (self !== null) return self;
+  const acts: HolderClient | null = await copyClient_bind(destPath);
+  if (acts === null) return vfs_failFromStack('EIO');
+  const source: VfsOutcome<PathHolderRecord> = copySource_settle(await pathHolders_answer(src, acts), src, true);
+  if (!source.ok) return source.reason === undefined ? vfs_fail(source.errno, `Source could not be proved one folder: ${src}`) : source;
+  if (source.value.kind !== 'dir') return vfs_fail('ENOTDIR', `Source is not a folder: ${src}`);
+  const there: PathAnswer = await pathHolders_answer(dest, acts);
+  if (there.kind === 'error') return vfs_failFromStack(there.notDirectory ? 'ENOTDIR' : 'EIO');
+  const allowed: VfsOutcome = options.finalPath_check?.(dest) ?? vfs_ok(true);
+  if (!allowed.ok) return allowed.reason === undefined ? vfs_fail(allowed.errno, `copy: ${dest}: ${errno_words(allowed.errno)}`) : allowed;
+  const refused: VfsErrno | null = await tree_copy(acts, { id: source.value.id, path: src }, { path: dest, proof: there, ...rootCheck_bind(options) });
+  return refused === null ? vfs_ok(true) : vfs_failFromStack(refused);
+}
+
+/**
+ * {@link files_copyTree}, answered true or false, the reason on the error stack.
+ *
+ * @param srcPath - The source folder's path.
+ * @param destPath - The folder it becomes.
+ * @param options - The check asked of every path the copy writes, its root first.
  * @returns True when every entry was copied; false otherwise (said).
  *
  * @example
@@ -464,28 +551,9 @@ async function copyClient_bind(target: string): Promise<HolderClient | null> {
  * ```
  */
 export async function files_copyRecursively(srcPath: string, destPath: string, options: Pick<CpOptions, 'finalPath_check'> = {}): Promise<boolean> {
-  const src: string = path.posix.resolve('/', srcPath);
-  const dest: string = path.posix.resolve('/', destPath);
-  const self: VfsOutcome | null = copyIntoSelf_refuse(src, dest, 'dir');
-  if (self !== null && !self.ok) {
-    errorStack.stack_push('error', self.reason ?? errno_words(self.errno));
-    return false;
-  }
-  const acts: HolderClient | null = await copyClient_bind(destPath);
-  if (acts === null) return false;
-  const source: VfsOutcome<PathHolderRecord> = copySource_settle(await pathHolders_answer(src, acts), src, true);
-  if (!source.ok || source.value.kind !== 'dir') {
-    errorStack.stack_push('error', source.ok ? `Source is not a folder: ${src}` : source.reason ?? `Source could not be proved one folder: ${src}`);
-    return false;
-  }
-  const there: PathAnswer = await pathHolders_answer(dest, acts);
-  if (there.kind === 'error') return false;
-  const allowed: VfsOutcome = options.finalPath_check?.(dest) ?? vfs_ok(true);
-  if (!allowed.ok) {
-    errorStack.stack_push('error', allowed.reason ?? `copy: ${dest}: ${errno_words(allowed.errno)}`);
-    return false;
-  }
-  return await tree_copy(acts, { id: source.value.id, path: src }, { path: dest, proof: there, ...rootCheck_bind(options) }) === null;
+  const copied: VfsOutcome = await files_copyTree(srcPath, destPath, options);
+  if (!copied.ok) errorStack.stack_push('error', copied.reason ?? errno_words(copied.errno));
+  return copied.ok;
 }
 
 /**

@@ -354,6 +354,27 @@ describe('resources_getAll', () => {
     await expect(counted.resources_getWhole()).resolves.toMatchObject({ incomplete: { reason: expect.stringContaining('the server counts 1 and sent 0') } });
   });
 
+  it('says a walk with rows is short when the last page counts more than the server sent', async () => {
+    const counted: ChRISResource = new ChRISResource();
+    counted.resourceName = 'files';
+    counted.binding_applyGet({}, jest.fn(async () => listResource_make(rows_make(1), 'resources', false, 2)) as never);
+    const data = await counted.resources_getAll();
+    expect(data?.tableData).toHaveLength(1);
+    expect(data?.incomplete).toEqual({ gathered: 1, reason: 'stopped after 1: files: the server counts 2 and sent 1' });
+    expect(counted.firstPage_isWhole()).toBe(false);
+  });
+
+  it('counts what the server sent, not what was kept: a filtered walk of every counted row is whole', async () => {
+    const filtered: ChRISResource = new ChRISResource();
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(3), 'resources', false, 3));
+    filtered.binding_applyGet({}, fetch as never);
+    const data = await filtered.resources_getAll({ name: 'item-2' });
+    expect(data?.tableData).toHaveLength(1);
+    expect(data?.incomplete).toBeUndefined();
+  });
+
   it('takes a walk that kept no rows of every row the server counted as whole', async () => {
     const filtered: ChRISResource = new ChRISResource();
     const fetch = jest.fn()

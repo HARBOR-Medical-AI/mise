@@ -22,14 +22,18 @@
  * @module
  */
 import path from 'path';
+
+import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.js';
+import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
 import { listCache_get, seriesStorage_resolveMany } from '@fnndsc/cumin';
 import type { ListCache, SeriesStorageFilter, SeriesStorageState } from '@fnndsc/cumin';
-import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
-import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
-import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.js';
-import { storePath_resolve } from '../utils.js';
 import { errorStack, type Result } from '@fnndsc/fond';
-import type { EnvelopeModel } from '@fnndsc/menu';
+import type { EnvelopeModel, ListingItem } from '@fnndsc/menu';
+import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
+
+import { error_stripDebugPrefix } from '../../core/errorText.js';
+import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
+import { storePath_resolve } from '../utils.js';
 import { GATHER_MODEL_KIND } from './gather.kind.js';
 
 /** Where the session keeps the cohort it is working on. */
@@ -233,35 +237,26 @@ export async function cohort_write(state: GatherState): Promise<void> {
  *
  * @param address - A resolved VFS path; a folder is asked where the store keeps it.
  * @returns The member kind to record, or null when nothing is at the path.
+ * @throws {Error} When its parent was read only in part without it: its absence is not proved.
  */
 export async function pathKind_determine(address: string): Promise<GatherKind | null> {
   if (address.startsWith('/net/pacs/')) return 'series';
+  const parent: string = path.posix.dirname(address);
+  let unread: string | null = null;
   try {
     if (await files_path_isDirectory(await storePath_resolve(address))) return 'dir';
     // Not a directory is not the same as a file: a path that names nothing
     // must not be gathered as one, or a typo becomes a member a run would
     // be handed and refused on. Its parent is asked whether it is there.
-    const parent: string = path.posix.dirname(address);
-    const leaf: string = path.posix.basename(address);
-    const listed: Result<string[]> = await folderEntries_list(parent);
-    if (!listed.ok || !listed.value.includes(leaf)) return null;
-    return 'file';
+    const listed: Result<FolderListing> = await folderListing_read(parent);
+    if (!listed.ok) return null;
+    if (listed.value.items.some((item: ListingItem): boolean => item.name === path.posix.basename(address))) return 'file';
+    unread = listed.value.unread;
   } catch {
     return null;
   }
-}
-
-/**
- * The names a folder holds, files and folders alike.
- *
- * @param folder - The folder to list.
- * @returns Its entries' names, or a refusal when it cannot be listed.
- */
-async function folderEntries_list(folder: string): Promise<Result<string[]>> {
-  const { vfsDispatcher } = await import('@fnndsc/salsa');
-  const listed = await vfsDispatcher.list(folder);
-  if (!listed.ok) return { ok: false };
-  return { ok: true, value: listed.value.map((item: { name: string }): string => item.name) };
+  if (unread !== null) throw new Error(`${parent} could not be read whole (${error_stripDebugPrefix(unread)})`);
+  return null;
 }
 
 /**

@@ -158,6 +158,20 @@ describe('every failure of a copy fails it, and says the first and how many', ()
   });
 });
 
+describe('the folder a copy goes into, proved again before anything is written', () => {
+  it('-t: gone while the source is read, nothing is made in it, so nothing makes it again', async () => {
+    source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/src']);
+    const opened: (id: number) => unknown = mockIO.folder_openById.getMockImplementation() as (id: number) => unknown;
+    mockIO.folder_openById.mockImplementation((id: number) => {
+      if (id === 79) cube.serve({ ...cube.answers, 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] } }, ['/home/ada/dst', '/home/ada/dst/src']);
+      return opened(id);
+    });
+    const copied: VfsOutcome = await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true, intoFolder: true });
+    expect(copied).toMatchObject({ ok: false, errno: 'EIO', reason: 'copy: /home/ada/dst is no folder to copy into once the source was read (nothing there): nothing was copied' });
+    nothingWritten();
+  });
+});
+
 describe('a folder proved there for a merge', () => {
   it('gone while the source is read takes nothing, and the copy fails, an empty source included', async () => {
     cube_serve({
@@ -170,7 +184,21 @@ describe('a folder proved there for a merge', () => {
       return opened(id);
     });
     const copied: VfsOutcome = await provider.cp('/home/ada/empty', '/home/ada/dst', { recursive: true });
-    expect(copied).toMatchObject({ ok: false, reason: 'copy: /home/ada/dst/empty was a folder to copy into, and could not be proved one once the source was read: nothing was copied' });
+    expect(copied).toMatchObject({ ok: false, reason: 'copy: /home/ada/dst/empty was a folder to copy into, and could not be proved one once the source was read (nothing there): nothing was copied' });
+    nothingWritten();
+  });
+
+  it('a file beside it of its name, turned up while the source is read, takes nothing', async () => {
+    cube_serve({
+      'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/empty' }, { id: 80, path: 'home/ada/dst' }]] },
+      'dirs /home/ada/dst': { pages: [[{ id: 81, path: 'home/ada/dst/empty' }]] },
+    });
+    const opened: (id: number) => unknown = mockIO.folder_openById.getMockImplementation() as (id: number) => unknown;
+    mockIO.folder_openById.mockImplementation((id: number) => {
+      if (id === 79) cube.serve({ ...cube.answers, 'files /home/ada/dst': { pages: [[{ id: 95, fname: 'home/ada/dst/empty' }]] } });
+      return opened(id);
+    });
+    expect(await provider.cp('/home/ada/empty', '/home/ada/dst', { recursive: true })).toMatchObject({ ok: false, reason: expect.stringContaining('could not be proved one once the source was read (a folder and a file there)') });
     nothingWritten();
   });
 

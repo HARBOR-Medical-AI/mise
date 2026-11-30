@@ -8,7 +8,7 @@
  */
 import * as path from 'path';
 
-import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook } from '@fnndsc/fond';
+import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook, type StackMessage } from '@fnndsc/fond';
 import { type ListingItem, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import chalk from 'chalk';
 
@@ -199,9 +199,12 @@ export class VFS {
     const listCache: ListingCache = listingCache_get();
     let parentItems: ListingItem[] | null = null;
 
+    // Whether the parent was read whole: only then is a name it lacks absent.
+    let parentWhole: boolean = false;
     const cached = listCache.cache_get<ListingItem[]>(parentPath);
     if (cached) {
       parentItems = cached.data;
+      parentWhole = true;
     } else {
       // The parent is read only to find one name; what it could not read is not this answer's.
       const parentMark: number = errorStack.checkpoint_mark();
@@ -209,7 +212,8 @@ export class VFS {
       errorStack.checkpoint_drain(parentMark);
       if (parentResult.ok) {
         parentItems = parentResult.value.items;
-        if (parentResult.value.unread === null) listCache.cache_set(parentPath, parentItems);
+        parentWhole = parentResult.value.unread === null;
+        if (parentWhole) listCache.cache_set(parentPath, parentItems);
       }
     }
 
@@ -219,16 +223,20 @@ export class VFS {
     }
 
     // The parent does not name it. A path that lists is a folder all the
-    // same (a mount the parent's listing does not show); one that does not
-    // is not there, and saying so is the answer: a folder made up from the
-    // path's name read as one that exists, to `ls -d` and to `du` alike.
+    // same (a mount the parent's listing does not show); one that does not,
+    // under a parent read whole, is not there, and saying so is the answer:
+    // a folder made up from the path's name read as one that exists, to
+    // `ls -d` and to `du` alike. Under a parent not read whole its absence
+    // is not proved, and its own read's failure is the answer.
     const mark: number = errorStack.checkpoint_mark();
     const itself = await vfsDispatcher_get().list(await storePath_resolve(absolutePath), options);
-    errorStack.checkpoint_drain(mark);
+    const said: StackMessage[] = errorStack.checkpoint_drain(mark);
     if (itself.ok) {
       return Ok([{ name: baseName, type: 'dir', size: 0, owner: 'system', date: '' }]);
     }
-    errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
+    const reason: StackMessage | undefined = said.filter((message: StackMessage): boolean => message.type === 'error').at(-1);
+    if (parentWhole) errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
+    else errorStack.stack_push('error', reason === undefined ? `Cannot list ${absolutePath}: ${parentPath} could not be read whole, and it did not list` : error_stripDebugPrefix(reason.message));
     return Err();
   }
 

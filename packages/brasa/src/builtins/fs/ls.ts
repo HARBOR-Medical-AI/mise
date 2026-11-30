@@ -272,11 +272,9 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
     if (envelope.renderedErr !== undefined) {
       renderedErr += envelope.renderedErr;
     }
-    if (envelope.status === 'error') {
-      anyFailed = true;
-      continue;
-    }
-    // The entries for the model: the listing vfs.list just rendered.
+    if (envelope.status === 'error') anyFailed = true;
+    // The entries for the model: the listing vfs.list just rendered, the
+    // rows a partial read kept among them, its failure the command's.
     if (kept.listing !== undefined) {
       listings.push({ path: kept.listing.path, items: kept.listing.items, fresh: kept.listing.fresh });
     }

@@ -43,13 +43,14 @@
 import { readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-import { errorStack, type Result, type StackMessage, type VFSItem } from '@fnndsc/fond';
+import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
+import type { ListingItem } from '@fnndsc/menu';
 
 import { backendInstalled_get } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
-import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { path_resolve, storePath_resolve } from '../../core/paths.js';
 import { sink_get } from '../../core/sink.js';
+import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
 
 /** Listing kinds that are folders to walk into. */
 const FOLDER_KINDS: ReadonlySet<string> = new Set(['dir', 'vfs']);
@@ -148,16 +149,18 @@ async function physicalPath_get(logical: string): Promise<string> {
 }
 
 /**
- * Lists one folder through the session's dispatcher.
+ * Lists one folder through the session's filesystem, whole.
  *
  * @param folder - The folder.
  * @returns Its entries.
- * @throws {Error} When it cannot be listed: a walk must not read an unlistable folder as an empty one.
+ * @throws {Error} When it cannot be listed, or was listed only in part: a walk
+ *   must not read an unlistable folder as an empty one, nor a part as the whole.
  */
-async function folder_list(folder: string): Promise<VFSItem[]> {
-  const listed: Result<VFSItem[]> = await vfsDispatcher_get().list(folder);
+async function folder_list(folder: string): Promise<ListingItem[]> {
+  const listed: Result<FolderListing> = await folderListing_read(folder);
   if (!listed.ok) throw new Error(`cannot list ${folder}`);
-  return listed.value;
+  if (listed.value.unread !== null) throw new Error(`cannot list ${folder} whole: ${error_stripDebugPrefix(listed.value.unread)}`);
+  return listed.value.items;
 }
 
 /**
@@ -174,8 +177,8 @@ async function folder_list(folder: string): Promise<VFSItem[]> {
  */
 export async function remoteEntry_read(target: string): Promise<RemoteEntry | null> {
   if (target === '/') return { kind: 'folder', size: 0 };
-  const items: VFSItem[] = await folder_list(posix.dirname(target));
-  const found: VFSItem | undefined = items.find((item: VFSItem): boolean => item.name === posix.basename(target));
+  const items: ListingItem[] = await folder_list(posix.dirname(target));
+  const found: ListingItem | undefined = items.find((item: ListingItem): boolean => item.name === posix.basename(target));
   if (found === undefined) return null;
   return found.type === 'file' ? { kind: 'file', size: found.size } : { kind: 'folder', size: 0 };
 }

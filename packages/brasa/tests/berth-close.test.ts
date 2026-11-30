@@ -11,10 +11,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { hostname, tmpdir } from 'node:os';
 import { basename, join, posix } from 'node:path';
 
+import { errorStack } from '@fnndsc/fond';
+
 import { cuminMock_install } from './support/cuminMock.js';
 
 /** The fake CUBE's files under anchored paths: path to size. */
 const cubeFiles: Map<string, number> = new Map();
+/** Folders the fake CUBE lists only in part, with the error it leaves beside the rows. */
+const cubeCut: Map<string, string> = new Map();
 /** What the fake upload received: ChRIS path to content. */
 const uploaded: Map<string, string> = new Map();
 /** Local file names the fake upload fails on. */
@@ -93,7 +97,15 @@ let homeNamed: string = '/home/alice';
 /** The ChRIS backend's argument kinds (an anchor's name), filled once its module loads. */
 const backendKinds: { kinds: ReadonlyArray<unknown> } = { kinds: [] };
 jest.unstable_mockModule('../src/core/backend.js', () => ({ backendInstalled_get: () => ({ session: { home_get: async (): Promise<string> => homeNamed }, argumentKinds: backendKinds.kinds }) }));
-jest.unstable_mockModule('../src/core/filesystem.js', () => ({ vfsDispatcher_get: () => ({ list: async (folder: string) => cubeFolder_list(folder) }) }));
+jest.unstable_mockModule('../src/core/filesystem.js', () => ({
+  vfsDispatcher_get: () => ({
+    list: async (folder: string) => {
+      const cut: string | undefined = cubeCut.get(folder);
+      if (cut !== undefined) errorStack.stack_push('error', cut);
+      return cubeFolder_list(folder);
+    },
+  }),
+}));
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/upload.js', () => ({ files_uploadWithProgress: mockUpload }));
 cuminMock_install(() => ({
   path_extractFeedID: (): number | null => null,
@@ -169,6 +181,7 @@ beforeEach(() => {
   uploaded.clear();
   uploadFailures.clear();
   cubeFiles.clear();
+  cubeCut.clear();
   instanceNext = 100;
   feedNext = 20;
   homeNamed = '/home/alice';
@@ -511,6 +524,15 @@ describe('berth close: a changed input', () => {
     await builtin_berth(['close']);
     expect(dataLines).toContain('berth: close: weights: cannot compare with ChRIS: cannot list /home/alice/uploads; berth.json lists them');
     expect((record_read()['anchors'] as Array<Record<string, unknown>>)[0]?.['changes']).toEqual({ added: [], removed: [], resized: [], unreadable: 'cannot list /home/alice/uploads' });
+  });
+
+  it('a folder listed only in part is not compared: it is said and recorded, never read as files gone', async () => {
+    anchors_stand(WEIGHTS);
+    cubeCut.set('/home/alice/uploads/weights', 'Cannot list page 2: CUBE answered 500');
+    await builtin_berth(['close']);
+    const unreadable: string = 'cannot list /home/alice/uploads/weights whole: Cannot list page 2: CUBE answered 500';
+    expect(dataLines).toContain(`berth: close: weights: cannot compare with ChRIS: ${unreadable}; berth.json lists them`);
+    expect((record_read()['anchors'] as Array<Record<string, unknown>>)[0]?.['changes']).toEqual({ added: [], removed: [], resized: [], unreadable });
   });
 
   it('does not compare an anchor under a finished node', async () => {
