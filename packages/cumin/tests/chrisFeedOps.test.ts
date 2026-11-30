@@ -33,6 +33,8 @@ import {
   feedComment_update,
 } from '../src/feeds/chrisFeed';
 import { errorStack } from '../src/error/errorStack';
+import { HolderClient } from '../src/io/holderClient';
+import type { Client } from '../src/chrisapi/adapter';
 import { procCache_get } from '../src/cache/procCache';
 import type { FeedRecord } from '../src/feeds/chrisFeed';
 import type { Result } from '../src/utils/result';
@@ -279,6 +281,22 @@ describe('feed notes', () => {
     mockClientGet.mockResolvedValue({ getFeed: jest.fn(async () => null) });
     expect((await feedNote_get(5)).ok).toBe(false);
     expect((await feedNote_update(5, {})).ok).toBe(false);
+  });
+  it('saves on the binding the note was read under, and asks nothing once the connection changed after the lookups', async () => {
+    const put = jest.fn(async () => undefined);
+    const bound = { getFeed: jest.fn(async () => ({ getNote: jest.fn(async () => ({ put })) })) } as unknown as Client;
+    const elsewhere = { getFeed: jest.fn() };
+    let now: unknown = bound;
+    mockClientGet.mockResolvedValue(elsewhere);
+    const acts: HolderClient = new HolderClient(bound, async () => now as Client);
+    expect((await feedNote_update(5, { content: 'c' }, acts)).ok).toBe(true);
+    expect(put).toHaveBeenCalledWith({ content: 'c' });
+    expect(elsewhere.getFeed).not.toHaveBeenCalled();
+    // The connection changes while the feed and its note are looked up: nothing is put.
+    (bound.getFeed as jest.Mock).mockImplementation(async () => { now = elsewhere; return { getNote: jest.fn(async () => ({ put })) }; });
+    expect((await feedNote_update(5, { content: 'd' }, acts)).ok).toBe(false);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Did not save the note of feed 5: the connection to CUBE changed after the note was read'));
   });
 });
 

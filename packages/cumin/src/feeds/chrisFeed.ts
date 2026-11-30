@@ -25,6 +25,7 @@ import {
   type Shape,
 } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
+import type { HolderClient } from "../io/holderClient.js";
 import {
   SimpleRecord,
   resourceFields_get,
@@ -501,17 +502,23 @@ export async function feedNote_get(feedId: number): Promise<Result<FeedNote>> {
 }
 
 /**
- * Updates the note for a feed.
+ * Updates the note for a feed. Given the binding the note was read under,
+ * the feed and its note are looked up on that client, and the binding is
+ * asked to be still the session's after the lookups, immediately before
+ * the note is changed: a connection that changed refuses the update, and
+ * nothing is asked.
  *
  * @param feedId - Feed ID.
  * @param data - Partial note data to update (title and/or content).
+ * @param bound - The binding the note was read under; the session's client now when not given.
  * @returns Result containing true on success.
  */
 export async function feedNote_update(
   feedId: number,
-  data: { title?: string; content?: string }
+  data: { title?: string; content?: string },
+  bound?: HolderClient,
 ): Promise<Result<boolean>> {
-  const client: Client | null = await chrisConnection.client_get();
+  const client: Client | null = bound?.client ?? await chrisConnection.client_get();
   if (!client) {
     errorStack.stack_push('error', 'Not connected to ChRIS.');
     return Err();
@@ -523,6 +530,10 @@ export async function feedNote_update(
       return Err();
     }
     const note: Note = await feed.getNote();
+    if (bound !== undefined && !await bound.current_is()) {
+      errorStack.stack_push('error', `Did not save the note of feed ${String(feedId)}: the connection to CUBE changed after the note was read; nothing was asked`);
+      return Err();
+    }
     await note.put(data);
     return Ok(true);
   } catch (error: unknown) {

@@ -20,19 +20,21 @@
  * await builtin_edit(['~/uploads/config.yaml']);
  * ```
  *
- * Dependencies: chili's read and salsa's proved write (`file_write`) for a
- * store file; salsa's dispatcher for a projected one; the session's surface
- * for the editor.
+ * Dependencies: chili's read and salsa's proved write (`file_write`, bound
+ * to the client of the read by `fileWrite_bind`) for a store file; salsa's
+ * dispatcher for a projected one, the write handed the same binding as its
+ * identity (a projection that writes to CUBE saves on it, or refuses); the
+ * session's surface for the editor.
  *
  * @module
  */
 import { extname, posix } from 'path';
 
 import { files_cat } from '@fnndsc/chili/commands/fs/cat.js';
-import { listCache_get } from '@fnndsc/cumin';
-import { privateTemp_write, suffix_safe, vfsOutcome_convertToResult, type PrivateTemp, errorStack, Result, StackMessage } from '@fnndsc/fond';
+import { listCache_get, type HolderClient } from '@fnndsc/cumin';
+import { privateTemp_write, suffix_safe, vfsOutcome_convertToResult, type PrivateTemp, type WriteIdentity, errorStack, Result, StackMessage } from '@fnndsc/fond';
 import { path_isEditable, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { file_write } from '@fnndsc/salsa';
+import { file_write, fileWrite_bind } from '@fnndsc/salsa';
 import chalk from 'chalk';
 
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
@@ -52,6 +54,13 @@ interface EditResult {
   /** What the save left behind and said so: a copy it could not remove, named. */
   warnings: readonly string[];
 }
+
+/**
+ * The identity a projected save is handed when no binding could be made at
+ * the read: a projection that writes to CUBE refuses it; one that keeps its
+ * files itself does not ask.
+ */
+const READ_UNBOUND: WriteIdentity = { current_is: (): Promise<boolean> => Promise.resolve(false) };
 
 /** What `edit` says when the surface opened an editor that stays open. */
 export const EDIT_OPENED_LINE: string = '(opened in the editor)';
@@ -117,6 +126,11 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
     return envelope_error('', undefined, `${chalk.red(message)}\n`);
   }
 
+  // The client the save goes to is bound before the file is found and read:
+  // a connection that changes while the editor is open refuses the save,
+  // which keeps the edit, rather than writing it through another client.
+  // A bind that failed (null) refuses the save too: it is never bound later.
+  const bound: HolderClient | null = await fileWrite_bind();
   // Read and written where the store keeps it: a path through a link (a
   // run's output under /proc/jobs, a `.chrislink`) edits what it points at.
   const target: string = await storePath_resolve(named);
@@ -133,7 +147,7 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   if (vfsDispatcher.path_isVirtual(target)) {
     return projectedFile_edit(named, target, ext, {
       read: async (at: string): Promise<Result<string>> => vfsOutcome_convertToResult(await vfsDispatcher.read(at), 'read', at),
-      write: async (at: string, content: string): Promise<boolean> => vfsOutcome_convertToResult(await vfsDispatcher.write(at, content), 'write', at).ok,
+      write: async (at: string, content: string): Promise<boolean> => vfsOutcome_convertToResult(await vfsDispatcher.write(at, content, { identity: bound ?? READ_UNBOUND }), 'write', at).ok,
     });
   }
 
@@ -171,7 +185,7 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   // The copy is kept until the save is confirmed: a rejected save, or one that throws, says where it is.
   let result: EditResult;
   try {
-    result = await content_save(target, edit.content);
+    result = await content_save(target, edit.content, bound);
   } catch (error: unknown) {
     result = { success: false, error: error instanceof Error ? error.message : String(error), warnings: [] };
   }
@@ -192,12 +206,13 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
  *
  * @param target - The store's path.
  * @param content - The new content.
+ * @param bound - The client bound when the file was read (null when that bind failed); the save goes to it, or nowhere.
  * @returns Success, or failure with the write's own reason (its newest
  *   error, never a warning after it); and, either way, the warnings it left.
  */
-async function content_save(target: string, content: string): Promise<EditResult> {
+async function content_save(target: string, content: string, bound: HolderClient | null): Promise<EditResult> {
   const mark: number = errorStack.checkpoint_mark();
-  const written: boolean = await file_write(target, new Blob([content]));
+  const written: boolean = await file_write(target, new Blob([content]), bound);
   const report: WriteReport = writeReport_take(mark);
   if (written) return { success: true, warnings: report.warnings };
   return { success: false, error: report.reason ?? `Could not write ${target}`, warnings: report.warnings };

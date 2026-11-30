@@ -10,7 +10,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 
-const fileWrite = jest.fn<(target: string, content: Blob) => Promise<boolean>>();
+const fileWrite = jest.fn<(target: string, content: Blob, bound?: unknown) => Promise<boolean>>();
 const uploadPath = jest.fn<(local: string, remote: string) => Promise<boolean>>();
 
 const { errorStack: fondErrorStack } = await import('@fnndsc/fond');
@@ -18,13 +18,18 @@ cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, model }),
   envelope_error: (rendered: string, _model?: unknown, renderedErr?: string) => ({ status: 'error', rendered, renderedErr }),
 }));
+/** The client a write is bound to before its operand is resolved. */
+const bound = { client: 'the resolve\'s' };
+const bind = jest.fn(async (): Promise<unknown> => bound);
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   file_write: fileWrite,
+  fileWrite_bind: bind,
   files_uploadPath: uploadPath,
 }));
 const pathMock_resolve = async (raw: string): Promise<string> => (raw.startsWith('/') ? raw : `/home/tester/${raw.replace(/^~\//, '')}`);
+const resolveSpy = jest.fn(pathMock_resolve);
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({
-  path_resolve: pathMock_resolve,
+  path_resolve: resolveSpy,
   storePath_resolve: pathMock_resolve,
 }));
 
@@ -54,6 +59,12 @@ describe('config write', () => {
     expect(fileWrite.mock.calls[0]?.[0]).toBe('/home/tester/.config/argus/desktops/trio.desk');
     expect(store.get('/home/tester/.config/argus/desktops/trio.desk')).toBe('view files\n');
     expect(uploadPath).not.toHaveBeenCalled();
+  });
+
+  it('binds the write\'s client before its operand is resolved, and writes through that client', async () => {
+    await builtin_config(['write', '~/.config/argus/desktops/trio.desk', encode('view files\n')]);
+    expect(bind.mock.invocationCallOrder[0]).toBeLessThan(resolveSpy.mock.invocationCallOrder[0] ?? 0);
+    expect(fileWrite.mock.calls[0]?.[2]).toBe(bound);
   });
 
   it('a document already at the name is replaced, not shadowed by a renamed sibling', async () => {

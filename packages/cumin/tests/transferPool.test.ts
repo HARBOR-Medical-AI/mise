@@ -5,7 +5,7 @@
  */
 import { errorStack } from '@fnndsc/fond';
 import {
-  TRANSFER_JOBS_DEFAULT, TRANSFER_JOBS_MAX, transferJobs_check, transferPool_run,
+  TRANSFER_JOBS_DEFAULT, TRANSFER_JOBS_MAX, TransferFinalError, transferJobs_check, transferPool_run,
   type TransferPoolResult, type TransferSettled,
 } from '../src/io/transferPool';
 
@@ -150,6 +150,18 @@ describe('transferPool_run', () => {
     expect(result.failed).toEqual([{ item: 1, reason: 'refused', attempts: 1 }]);
   });
 
+  it('a failure marked final is not tried again, and its own words and notes are the ones kept', async () => {
+    let tries: number = 0;
+    const result: TransferPoolResult<number, number> = await transferPool_run([1], async (): Promise<number> => {
+      tries++;
+      errorStack.stack_push('error', `try ${String(tries)}: the old content is at /a/.x.mise-old-1`);
+      throw new TransferFinalError('partly done; the old content is at /a/.x.mise-old-1');
+    }, { jobs: 1 });
+    expect(tries).toBe(1);
+    expect(result.failed).toEqual([{ item: 1, reason: 'partly done; the old content is at /a/.x.mise-old-1', attempts: 1 }]);
+    expect(errorStack.stack_getAll().map((note: { message: string }): string => note.message).join('\n')).toContain('try 1: the old content is at /a/.x.mise-old-1');
+  });
+
   it('a cancel starts nothing new, retries nothing, and hands the signal to the work in flight', async () => {
     const controller: AbortController = new AbortController();
     const started: number[] = [];
@@ -171,6 +183,18 @@ describe('transferPool_run', () => {
     expect(result.done).toEqual([{ item: 0, value: 0 }]);
     expect(result.failed).toEqual([]);
     expect(result.cancelled.sort((a: number, b: number): number => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('a final failure in flight when a cancel comes is reported with its words; what had not started is cancelled', async () => {
+    const controller: AbortController = new AbortController();
+    const running: Promise<TransferPoolResult<number, number>> = transferPool_run([1, 2], (_n: number, signal: AbortSignal): Promise<number> => new Promise<number>((_resolve: (value: number) => void, reject: (error: Error) => void): void => {
+      signal.addEventListener('abort', (): void => { reject(new TransferFinalError('partly done; the old content is at /a/.x.mise-old-1')); });
+    }), { jobs: 1, signal: controller.signal });
+    await tick();
+    controller.abort();
+    const result: TransferPoolResult<number, number> = await running;
+    expect(result.failed).toEqual([{ item: 1, reason: 'partly done; the old content is at /a/.x.mise-old-1', attempts: 1 }]);
+    expect(result.cancelled).toEqual([2]);
   });
 
   it('starts nothing when the signal has fired already', async () => {

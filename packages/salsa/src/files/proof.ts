@@ -25,6 +25,10 @@
  * - pathHolders_answer / pathHolders_prove: prove what holds a path, or that nothing does (fresh, on a bound client, for an act).
  * - holders_describe: the holders of an ambiguous path, in words.
  * - folderEmptiness_prove: prove whether a proved folder holds nothing, asked of it by its id.
+ * - folderHolders_prove: one whole proof of every name a folder holds, for an act that writes many into it.
+ * - listingRows_place: one whole listing's rows placed, or nothing proved.
+ * - freshListingRows_place: the same, of a folder opened by its id (a copy's source walk).
+ * - pathProof_convertToHolderProof: a proof as a mount hands it on.
  *
  * Typical usage:
  * ```ts
@@ -47,6 +51,7 @@
 import * as path from 'path';
 
 import { errorStack, Ok, Err, type FilteredResourceData, type FolderOpening, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
+import type { HolderProof } from '@fnndsc/fond';
 
 import { files_listWhole, type ListingOutcome, type PathHolder } from './index.js';
 import { listedRow_name } from './listing.js';
@@ -193,6 +198,16 @@ interface ListingFailed {
 /** What one listing of the parent came to. */
 type ListingRead = ListingHolders | ListingUnmade | ListingFailed;
 
+/**
+ * Each name a folder holds, with what holds it: a name not in it is free.
+ *
+ * @example
+ * ```ts
+ * const held: FolderHolders = new Map([['scan.dcm', [{ kind: 'file', id: 41, href: null }]]]);
+ * ```
+ */
+export type FolderHolders = ReadonlyMap<string, readonly PathHolderRecord[]>;
+
 /** The three listings a folder has, each with the kind of holder it yields. */
 const HOLDER_KINDS: ReadonlyArray<readonly ['dirs' | 'files' | 'links', PathHolder]> = [['dirs', 'dir'], ['files', 'file'], ['links', 'link']];
 
@@ -224,20 +239,52 @@ function rowId_derive(row: Record<string, unknown>): number | null {
 }
 
 /**
- * The holders of a name among one listing's rows, every row placed first.
+ * One row of a folder's listing, placed: its name in the folder (a link's
+ * `.chrislink` mark dropped) and the holder it is.
+ *
+ * @example
+ * ```ts
+ * const row: PlacedRow = { name: 'scan.dcm', holder: { kind: 'file', id: 41, href: null } };
+ * ```
+ */
+export interface PlacedRow {
+  /** Its name directly inside the folder listed. */
+  readonly name: string;
+  /** What it is, by its id and address. */
+  readonly holder: PathHolderRecord;
+}
+
+/** Rows being placed: the path asked (for the words), the folder listed, which listing, and the kind it yields. */
+interface PlacingRows {
+  /** The path a proof is of, or the folder itself, for the words. */
+  readonly clean: string;
+  /** The folder listed. */
+  readonly parent: string;
+  /** Which listing (`dirs`, `files`, `links`). */
+  readonly asset: string;
+  /** The kind of holder this listing's rows are. */
+  readonly kind: PathHolder;
+  /** The name a proof looks for, when it looks for one: its own failures say so. */
+  readonly name?: string;
+}
+
+/**
+ * Every row of one listing placed, or none: a row not directly inside the
+ * folder, with no name, or with no usable id fails them all (stacked), since
+ * any of them could be the entry asked about.
  *
  * A folder row names itself by `path`, a file or link row by `fname`, each
  * as a store path; the row counts only when that path is directly inside
- * the parent (`listedRow_name`). A link's `fname` ends in `.chrislink`,
+ * the folder (`listedRow_name`). A link's `fname` ends in `.chrislink`,
  * CUBE's mark and no part of its name; a file or folder so named keeps it.
  *
  * @param rows - The listing's rows.
- * @param where - The clean target, its parent, its name, and which listing this is.
- * @returns The holders of the name, or null when a row could not be placed (stacked).
+ * @param where - The folder, which listing, and the kind it yields.
+ * @returns The rows placed, or null (the reason stacked).
  */
-function rows_read(rows: readonly Record<string, unknown>[], where: RowsPlace): PathHolderRecord[] | null {
-  const { clean, parent, name, asset, kind }: RowsPlace = where;
-  const holders: PathHolderRecord[] = [];
+function rows_place(rows: readonly Record<string, unknown>[], where: PlacingRows): PlacedRow[] | null {
+  const { clean, parent, asset, kind }: PlacingRows = where;
+  const placedRows: PlacedRow[] = [];
   for (const row of rows) {
     const raw: unknown = kind === 'dir' ? row.path : row.fname;
     const placed: string | null = typeof raw === 'string' && raw !== '' ? listedRow_name(parent, raw) : null;
@@ -249,18 +296,32 @@ function rows_read(rows: readonly Record<string, unknown>[], where: RowsPlace): 
     const entry: string = kind === 'link' ? placed.replace(/\.chrislink$/, '') : placed;
     const id: number | null = rowId_derive(row);
     if (id === null) {
-      errorStack.stack_push('error', entry === name
+      errorStack.stack_push('error', entry === where.name
         ? `Cannot check ${clean}: the ${kind} of that name in ${parent} has no usable id`
         : `Cannot check ${clean}: a row among the ${asset} of ${parent} has no usable id`);
       return null;
     }
-    if (entry !== name) continue;
     const href: string | null = typeof row.href === 'string' && row.href !== '' ? row.href : null;
-    if (kind === 'link' && href === null) {
-      errorStack.stack_push('error', `Cannot check ${clean}: the link of that name in ${parent} carries no address to act on it by`);
-      return null;
-    }
-    holders.push({ kind, id, href });
+    placedRows.push({ name: entry, holder: { kind, id, href } });
+  }
+  return placedRows;
+}
+
+/**
+ * The holders of a name among one listing's rows, every row placed first
+ * ({@link rows_place}). A link holding the name must carry its address.
+ *
+ * @param rows - The listing's rows.
+ * @param where - The clean target, its parent, its name, and which listing this is.
+ * @returns The holders of the name, or null when a row could not be placed (stacked).
+ */
+function rows_read(rows: readonly Record<string, unknown>[], where: RowsPlace): PathHolderRecord[] | null {
+  const placed: PlacedRow[] | null = rows_place(rows, where);
+  if (placed === null) return null;
+  const holders: PathHolderRecord[] = placed.filter((row: PlacedRow): boolean => row.name === where.name).map((row: PlacedRow): PathHolderRecord => row.holder);
+  if (where.kind === 'link' && holders.some((holder: PathHolderRecord): boolean => holder.href === null)) {
+    errorStack.stack_push('error', `Cannot check ${where.clean}: the link of that name in ${where.parent} carries no address to act on it by`);
+    return null;
   }
   return holders;
 }
@@ -343,25 +404,40 @@ async function parentListings_read(where: ProofPlace, acts: HolderClient | undef
 }
 
 /**
- * Holders as a proof: one, several, or none. Holders are told apart by kind
- * and id: CUBE lists some links twice, and that is one link. Two rows of
- * one kind and id with different addresses are not one thing told twice,
- * and prove nothing.
+ * The distinct holders of one name. Holders are told apart by kind and id:
+ * CUBE lists some rows twice, and that is one holder. Two rows of one kind
+ * and id with different addresses are not one thing told twice, and prove
+ * nothing.
  *
- * @param found - Every holder the listings named.
+ * @param found - Every holder the listings named for the name.
  * @param clean - The path, for the words.
- * @returns The proof, or the failure (stacked).
+ * @returns Each distinct holder, in the order first listed; null when one
+ *   is listed at two addresses (stacked).
  */
-function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAnswer {
+function holders_distinct(found: readonly PathHolderRecord[], clean: string): PathHolderRecord[] | null {
   const distinct: PathHolderRecord[] = [];
   for (const holder of found) {
     const seen: PathHolderRecord | undefined = distinct.find((one: PathHolderRecord): boolean => one.kind === holder.kind && one.id === holder.id);
     if (seen === undefined) distinct.push(holder);
     else if (seen.href !== holder.href) {
       errorStack.stack_push('error', `Cannot check ${clean}: CUBE lists the ${holder.kind} of that name (id ${String(holder.id)}) twice, at two addresses`);
-      return UNPROVED;
+      return null;
     }
   }
+  return distinct;
+}
+
+/**
+ * Holders as a proof: one, several, or none, told apart as
+ * {@link holders_distinct} tells them.
+ *
+ * @param found - Every holder the listings named.
+ * @param clean - The path, for the words.
+ * @returns The proof, or the failure (stacked).
+ */
+function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAnswer {
+  const distinct: PathHolderRecord[] | null = holders_distinct(found, clean);
+  if (distinct === null) return UNPROVED;
   const first: PathHolderRecord | undefined = distinct[0];
   if (first === undefined) return { kind: 'absent' };
   return distinct.length === 1 ? { kind: 'held', holder: first } : { kind: 'ambiguous', holders: distinct };
@@ -442,6 +518,101 @@ export async function pathHolders_prove(target: string, acts?: HolderClient): Pr
 }
 
 /**
+ * Every row of one whole listing of a folder, placed: the listing must have
+ * answered, in full, for a folder that is there. A refused listing, one
+ * that could not be made, one cut short, or a row that cannot be placed
+ * fails it (the reason stacked).
+ *
+ * @param outcome - The listing, as the strict listing answers it.
+ * @param asset - Which listing.
+ * @param folder - The folder listed.
+ * @returns The rows placed; Err when the listing proves nothing.
+ *
+ * @example
+ * ```ts
+ * const files: Result<readonly PlacedRow[]> = listingRows_place(await files_listWhole('files', '/home/ada'), 'files', '/home/ada');
+ * ```
+ */
+export function listingRows_place(outcome: ListingOutcome, asset: 'dirs' | 'files' | 'links', folder: string): Result<readonly PlacedRow[]> {
+  if (outcome.kind === 'refused') {
+    errorStack.stack_push('error', `Cannot read ${folder} whole: its ${asset}: ${outcome.error.message}`);
+    return Err();
+  }
+  if (outcome.kind === 'missing') {
+    errorStack.stack_push('error', `Cannot read ${folder} whole: no folder of CUBE's is there to list`);
+    return Err();
+  }
+  if (outcome.kind === 'empty') return Ok([]);
+  if (outcome.data.incomplete !== undefined) {
+    errorStack.stack_push('error', `Cannot read ${folder} whole: its ${asset} were not all read (${outcome.data.incomplete.reason})`);
+    return Err();
+  }
+  const kind: PathHolder = HOLDER_KINDS.find(([one]: readonly ['dirs' | 'files' | 'links', PathHolder]): boolean => one === asset)?.[1] ?? 'file';
+  const placed: PlacedRow[] | null = rows_place(outcome.data.tableData ?? [], { clean: folder, parent: folder, asset, kind });
+  return placed === null ? Err() : Ok(placed);
+}
+
+/**
+ * Every row of one listing of a folder known by its id, read whole on the
+ * client that folder was opened on, and placed directly inside its path.
+ *
+ * @param folder - The folder, opened by its id.
+ * @param asset - Which listing.
+ * @param folderPath - The folder's path, which every row must be directly inside.
+ * @returns The rows placed; Err when the listing proves nothing (the reason stacked).
+ *
+ * @example
+ * ```ts
+ * const files: Result<readonly PlacedRow[]> = await freshListingRows_place(acts.folder_openById(70), 'files', '/home/ada/src/sub');
+ * ```
+ */
+export async function freshListingRows_place(folder: FreshFolder, asset: 'dirs' | 'files' | 'links', folderPath: string): Promise<Result<readonly PlacedRow[]>> {
+  return listingRows_place(await freshListing_read(folder, asset), asset, folderPath);
+}
+
+/**
+ * What every name in a folder is held by: one whole proof of the folder,
+ * for an act that writes many names into it (a copy's children). The folder
+ * is found fresh on the act's client, never through the memo of lookups,
+ * and its three listings are read whole by its id; a folder that is not
+ * there, a listing refused or cut short, or a row that cannot be placed
+ * proves nothing. A name's holders are told apart as a path's proof tells
+ * them ({@link holders_distinct}): a row listed twice is one holder, and
+ * one listed at two addresses proves nothing.
+ *
+ * @param acts - The client the act is bound to.
+ * @param folder - The folder's absolute CUBE path.
+ * @returns Each name held, with its holders (a name absent is free); Err
+ *   when the folder could not be proved whole (the reason stacked).
+ *
+ * @example
+ * ```ts
+ * const held: Result<FolderHolders> = await folderHolders_prove(acts, '/home/ada/copy');
+ * const free: boolean = held.ok && !held.value.has('scan.dcm');
+ * ```
+ */
+export async function folderHolders_prove(acts: HolderClient, folder: string): Promise<Result<FolderHolders>> {
+  const opened: FolderOpening = await acts.folder_openFresh(folder);
+  if (opened.kind !== 'found') {
+    errorStack.stack_push('error', `Cannot read ${folder} whole: ${opened.kind === 'refused' ? opened.reason : "no folder of CUBE's is there"}`);
+    return Err();
+  }
+  const listed: Map<string, PathHolderRecord[]> = new Map();
+  for (const [asset] of HOLDER_KINDS) {
+    const placed: Result<readonly PlacedRow[]> = listingRows_place(await freshListing_read(opened.folder, asset), asset, folder);
+    if (!placed.ok) return Err();
+    for (const row of placed.value) listed.set(row.name, [...(listed.get(row.name) ?? []), row.holder]);
+  }
+  const held: Map<string, PathHolderRecord[]> = new Map();
+  for (const [name, holders] of listed) {
+    const distinct: PathHolderRecord[] | null = holders_distinct(holders, path.posix.join(folder, name));
+    if (distinct === null) return Err();
+    held.set(name, distinct);
+  }
+  return Ok(held);
+}
+
+/**
  * A holder's kind in an operator's word.
  *
  * @param kind - The kind.
@@ -467,6 +638,23 @@ export function holders_describe(holders: readonly PathHolderRecord[]): string {
   const only: PathHolder | undefined = [...kinds][0];
   if (kinds.size === 1 && only !== undefined) return `${String(holders.length)} ${holderKind_word(only)}s`;
   return [...kinds].map((kind: PathHolder): string => `a ${holderKind_word(kind)}`).join(' and ');
+}
+
+/**
+ * A proof as a mount hands it on: the holders' kinds, without their ids.
+ *
+ * @param proof - The proof.
+ * @returns The same proof, in fond's words.
+ *
+ * @example
+ * ```ts
+ * pathProof_convertToHolderProof({ kind: 'held', holder: { kind: 'dir', id: 7, href: null } }); // { kind: 'held', holder: 'dir' }
+ * ```
+ */
+export function pathProof_convertToHolderProof(proof: PathProof): HolderProof {
+  if (proof.kind === 'absent') return { kind: 'absent' };
+  if (proof.kind === 'held') return { kind: 'held', holder: proof.holder.kind };
+  return { kind: 'ambiguous', holders: proof.holders.map((holder: PathHolderRecord): string => holder.kind) };
 }
 
 /**

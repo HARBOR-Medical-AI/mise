@@ -136,6 +136,44 @@ export interface RenameOptions {
   readonly intoFolder?: boolean;
 }
 
+/**
+ * How a write treats a file already at its path.
+ *
+ * @example
+ * ```ts
+ * const touching: WriteOptions = { existing: 'keep' };
+ * ```
+ */
+export interface WriteOptions {
+  /**
+   * `replace` (the default): the file's content becomes what was given.
+   * `keep`: a file already there is left as it is and nothing is written
+   * (`touch`); a missing one is made with the content.
+   */
+  readonly existing?: 'replace' | 'keep';
+  /**
+   * The identity what is written was read under (an edit's read). A mount
+   * that writes to a backend makes the write on it, asks it immediately
+   * before the backend is changed, and refuses the write when it is no
+   * longer the session's, or is not one the mount can write under. A mount
+   * that keeps its files itself ignores it.
+   */
+  readonly identity?: WriteIdentity;
+}
+
+/**
+ * The identity a write was read under, as a mount is handed it.
+ *
+ * @example
+ * ```ts
+ * const unbound: WriteIdentity = { current_is: async (): Promise<boolean> => false };
+ * ```
+ */
+export interface WriteIdentity {
+  /** Whether the session's connection is still the one the write was read under. */
+  current_is(): Promise<boolean>;
+}
+
 /** One entry of a subtree a mount answers whole, from what it already holds. */
 export interface VFSSubtreeEntry {
   /** The entry's path below the subtree's root (`feed_5/pl-x_10/status`). */
@@ -235,14 +273,16 @@ export interface VFSProvider {
 
   /**
    * Writes a file whole: its content after the write is exactly what was
-   * given, whether or not it existed before. Absent, the mount holds no
-   * writable files.
+   * given, whether or not it existed before; or, asked to keep what is
+   * there, a file already at the path is left as it is. Absent, the mount
+   * holds no writable files.
    *
    * @param path - The absolute path of the file.
    * @param content - The new content, whole.
+   * @param options - What becomes of a file already there ({@link WriteOptions}).
    * @returns Done, or why not (`ENOENT` for a missing folder, `EISDIR`, ...).
    */
-  write?(path: string, content: string | Buffer): Promise<VfsOutcome>;
+  write?(path: string, content: string | Buffer, options?: WriteOptions): Promise<VfsOutcome>;
 
   /**
    * Makes one folder; its parent must exist. Absent, the mount makes none.
@@ -258,7 +298,8 @@ export interface VFSProvider {
    * turn.
    *
    * @param path - The absolute path of the folder.
-   * @returns Done, or why not (`EEXIST` when something is already there).
+   * @returns Done, or why not (`EEXIST` when something is already there,
+   *   with what holds it when the mount proved that, `vfs_failHeld`).
    */
   mkdirTree?(path: string): Promise<VfsOutcome>;
 

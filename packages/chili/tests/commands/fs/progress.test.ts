@@ -6,7 +6,7 @@ import { bytes_format, eta_format, files_upload, files_uploadWithProgress, rate_
 import { files_downloadManyWithProgress, files_downloadWithProgress } from '../../../src/commands/fs/download';
 import * as cliUtils from '../../../src/utils/cli';
 import { chrisIO } from '@fnndsc/cumin';
-import { download_many, download_one, fileContent_getBinaryStream, files_listRecursive, files_path_isDirectory, files_uploadPath, pathHolders_prove } from '@fnndsc/salsa';
+import { download_many, download_one, fileContent_getBinaryStream, files_listRecursive, files_path_isDirectory, files_uploadPath, pathHolders_prove, uploadPlan_make } from '@fnndsc/salsa';
 import { prompt_confirmOrThrow } from '../../../src/utils/input_format';
 import { errorStack } from '@fnndsc/fond';
 
@@ -30,7 +30,29 @@ jest.mock('@fnndsc/salsa', () => ({
   files_path_isDirectory: jest.fn(),
   files_uploadPath: jest.fn(),
   pathHolders_prove: jest.fn(),
+  uploadPlan_make: jest.fn(),
 }));
+
+/**
+ * salsa's upload plan, as far as chili's hand-off reads it: each folder
+ * target asked about when the stand-in proof says a folder holds it, and
+ * each file stored through the stand-in upload, its reasons thrown.
+ */
+async function uploadPlan_fake(targets: readonly string[], confirm: ((message: string) => Promise<void>) | null): Promise<{ file_store: (target: string, content: Blob) => Promise<void> }> {
+  for (const target of targets) {
+    const proof: { ok: boolean; value?: { kind: string } } = await (pathHolders_prove as jest.Mock)(target);
+    if (proof.value?.kind === 'held' && confirm !== null) await confirm(`Target '${target}' already exists in ChRIS. Merge/overwrite? (y/N)`);
+  }
+  return {
+    file_store: async (target: string, content: Blob): Promise<void> => {
+      const since: number = errorStack.checkpoint_mark();
+      const cut: number = target.lastIndexOf('/');
+      if (await (chrisIO.file_upload as jest.Mock)(content, target.slice(0, cut) || '/', target.slice(cut + 1))) return;
+      const reasons: string = errorStack.checkpoint_drain(since).map((note: { message: string }): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim()).join('; ');
+      throw new Error(reasons.length > 0 ? reasons : 'CUBE did not take it');
+    },
+  };
+}
 
 describe('fs structured progress producers', () => {
   let tmpDir: string;
@@ -44,6 +66,7 @@ describe('fs structured progress producers', () => {
     (chrisIO.file_upload as jest.Mock).mockResolvedValue(true);
     (prompt_confirmOrThrow as jest.Mock).mockResolvedValue(undefined);
     (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'absent' } });
+    (uploadPlan_make as jest.Mock).mockImplementation(uploadPlan_fake);
   });
 
   afterEach(async () => {
@@ -221,6 +244,7 @@ describe('transfers through the pool', () => {
     (chrisIO.client_get as jest.Mock).mockResolvedValue(null);
     (prompt_confirmOrThrow as jest.Mock).mockResolvedValue(undefined);
     (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'absent' } });
+    (uploadPlan_make as jest.Mock).mockImplementation(uploadPlan_fake);
   });
 
   afterEach(async () => {

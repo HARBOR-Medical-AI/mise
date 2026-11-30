@@ -32,104 +32,28 @@ jest.mock('@fnndsc/cumin', () => ({
 }));
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
-import Client, { ListResource } from '@fnndsc/chrisapi';
-import { errorStack, ChRISResource, HolderClient, Ok, Err, type FilteredResourceData, type FolderAsset, type FolderOpening, type Result } from '@fnndsc/cumin';
+import Client from '@fnndsc/chrisapi';
+import { errorStack, HolderClient, Ok, Err, type FolderOpening, type Result } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { pathHolders_prove, type PathProof } from '../src/files/proof';
 import { folderByPath_delete, path_remove } from '../src/files/removal';
 import { files_move, path_move } from '../src/files/move';
+import { CubePages, href_of, type Paged, type Rows } from './support/cubePages';
 
-type Rows = Array<Record<string, unknown>>;
+/** What the case's CUBE holds, served to the memo's lookup and to a fresh one alike. */
+const cube: CubePages = new CubePages();
 
-/** One listing served in pages, and the count each page reports (none, when absent). */
-interface Paged { pages: Rows[]; total?: number; failAt?: number }
-
-/** The address CUBE gives a row of a kind. */
-function href_of(kind: string, id: unknown): string {
-  return `https://cube/api/v1/${kind}/${String(id)}/`;
-}
-
-/**
- * One page as the SDK holds it: a real `ListResource`, whose getters read its
- * items, its `next` link and its count. `getItem` is never to be called.
- */
-function page_make(kind: string, rows: Rows, more: boolean, total?: number): ListResource {
-  const list: ListResource = Object.create(ListResource.prototype) as ListResource;
-  Object.defineProperties(list, {
-    collection: {
-      value: {
-        links: more ? [{ rel: 'next', href: 'https://cube/api/v1/next/' }] : [],
-        items: rows.map((row: Record<string, unknown>) => ({
-          // A row may name its own address (`@href`); it is no field of the row.
-          data: Object.entries(row).filter(([name]: [string, unknown]) => name !== '@href').map(([name, value]: [string, unknown]) => ({ name, value })),
-          href: typeof row['@href'] === 'string' ? row['@href'] : href_of(kind, row.id),
-          links: [],
-        })),
-        ...(total === undefined ? {} : { total }),
-      },
-    },
-    getItems: { value: (): unknown[] => rows.map(() => ({})) },
-    getItem: { value: (): never => { throw new Error('a row was looked up in a loaded page'); } },
-  });
-  return list;
-}
-
-/** cumin's own resource over a listing served in pages. */
-function resource_make(kind: string, paged: Paged): ChRISResource {
-  const resource: ChRISResource = new ChRISResource();
-  resource.resourceName = kind;
-  resource.binding_applyGet({}, (async (params: { offset?: number }) => {
-    let passed: number = 0;
-    for (let index: number = 0; index < paged.pages.length; index++) {
-      const rows: Rows = paged.pages[index] ?? [];
-      if (passed === (params.offset ?? 0)) {
-        if (paged.failAt === index) throw new Error('500 Internal Server Error');
-        return page_make(kind, rows, index < paged.pages.length - 1, paged.total);
-      }
-      passed += rows.length;
-    }
-    return page_make(kind, [], false, paged.total);
-  }) as never);
-  return resource;
-}
-
-/** The folders above every case's: /home, and /home/ada in it. */
-const ABOVE: Record<string, Paged> = { 'dirs /': { pages: [[{ id: 1, path: 'home' }]] }, 'dirs /home': { pages: [[{ id: 2, path: 'home/ada' }]] } };
-
-/** What the case's CUBE holds: each listing keyed `<dirs|files|links> <folder>`, and the folders it has none for. */
-let served: { answers: Record<string, Paged>; missing: string[] } = { answers: ABOVE, missing: [] };
-
-/**
- * The folder at a path found fresh, as a proof bound to an act finds it:
- * its listings walked whole by cumin's own walk over the case's pages.
- */
-async function fresh_open(folderPath: string): Promise<FolderOpening> {
-  if (served.missing.includes(folderPath)) return { kind: 'missing' };
-  return {
-    kind: 'found',
-    folder: {
-      id: 900,
-      listing_readWhole: async (asset: FolderAsset): Promise<FilteredResourceData> => resource_make(asset, served.answers[`${asset} ${folderPath}`] ?? { pages: [[]] }).resources_getWhole(undefined, { hrefs: true }),
-    },
-  };
-}
+/** The folder at a path found fresh, as a proof bound to an act finds it. */
+const fresh_open = cube.fresh_open;
 
 /**
  * CUBE's folders, each listing keyed `<dirs|files|links> <folder>`, over
  * {@link ABOVE}. A folder named in `missing` is one CUBE has no context
- * for; any other listing not named holds nothing and answers in full. The
- * memo's lookup and a fresh one find the same, unless a case says otherwise.
+ * for; any other listing not named holds nothing and answers in full.
  */
 function cube_serve(named: Record<string, Paged>, missing: string[] = []): void {
-  const answers: Record<string, Paged> = { ...ABOVE, ...named };
-  served = { answers, missing };
-  const contexts: Record<string, string> = { ChRISDirsContext: 'dirs', ChRISFilesContext: 'files', ChRISLinksContext: 'links' };
-  mockObjCreate.mockImplementation(async (context: string, where: string) => {
-    const folder: string = where.replace(/^folder:/, '');
-    if (missing.includes(folder)) return null;
-    const kind: string = contexts[context] ?? 'files';
-    return { asset: resource_make(kind, answers[`${kind} ${folder}`] ?? { pages: [[]] }) };
-  });
+  cube.serve(named, missing);
+  mockObjCreate.mockImplementation(cube.context_create);
 }
 
 /** A hundred folders, a full first page. */

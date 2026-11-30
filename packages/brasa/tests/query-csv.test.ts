@@ -168,35 +168,25 @@ describe('pacsAnswer_renderTable', () => {
 });
 
 describe('csvFile_write', () => {
-  /** The salsa and path seams a write reaches for. */
-  const listAll = jest.fn<(...args: unknown[]) => Promise<{ tableData: Array<{ fname: string }> } | null>>();
+  /** salsa's placed write, the one seam a write reaches for: it proves the parent and the name. */
+  const place = jest.fn<(...args: unknown[]) => Promise<unknown>>();
   const invalidate = jest.fn();
-  const create = jest.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
-  const mkdir = jest.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
-  const isDirectory = jest.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
-  const remove = jest.fn<(...args: unknown[]) => Promise<boolean>>(async () => true);
 
   beforeEach((): void => {
     jest.clearAllMocks();
-    listAll.mockResolvedValue({ tableData: [] });
-    isDirectory.mockResolvedValue(true);
-    create.mockResolvedValue(true);
-    mkdir.mockResolvedValue(true);
+    place.mockResolvedValue({ ok: true, value: { done: 'created', created: null } });
     // The write invalidates the folder's cached listing, so the cache is
-    // part of the seam now: a table CUBE holds that `ls` cannot see is the
+    // part of the seam: a table CUBE holds that `ls` cannot see is the
     // defect this covers.
+    // fond's own error stack: what a write leaves on it is what the result says.
     cuminMock_install(() => ({
-      errorStack: { stack_pop: jest.fn() },
       listCache_get: (): { cache_invalidate: (path: string) => void } => ({ cache_invalidate: invalidate }),
     }));
     jest.unstable_mockModule('../src/builtins/utils.js', () => ({
       storePath_resolve: async (p: string): Promise<string> => p.replace('~', '/home/chris'),
       error_stripDebugPrefix: (m: string): string => m,
     }));
-    jest.unstable_mockModule('@fnndsc/salsa', () => ({
-      files_create: create, files_listAll: listAll, files_mkdir: mkdir,
-      files_path_isDirectory: isDirectory, files_delete: remove,
-    }));
+    jest.unstable_mockModule('@fnndsc/salsa', () => ({ file_place: place }));
   });
 
   /** The module under test, freshly wired to the mocks above. */
@@ -214,54 +204,44 @@ describe('csvFile_write', () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.message).toContain('provider');
     }
-    expect(create).not.toHaveBeenCalled();
+    expect(place).not.toHaveBeenCalled();
   });
 
   // An audit table quietly replacing another audit table is the silent
-  // workaround the principles forbid.
-  it('keeps an existing file unless the operator says it twice', async () => {
-    listAll.mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv', id: 7 }] });
+  // workaround the principles forbid. Unforced, the write is create-only.
+  it('writes create-only unless the operator says it twice, and says why it refused', async () => {
+    place.mockResolvedValue({ ok: false, errno: 'EEXIST', reason: 'Could not write /home/chris/audits/a.csv: a file already holds that path. Nothing was written.' });
     const write = await write_load();
     const refused = await write('csv', '~/audits/a.csv');
+    expect(place).toHaveBeenCalledWith('/home/chris/audits/a.csv', 'csv', { existing: 'refuse', parent: 'make' });
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.message).toContain('--force');
-    expect(create).not.toHaveBeenCalled();
-    expect(remove).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
-  // CUBE answers a re-upload over a path it already holds with a 500, so
-  // "overwrite" is spelled out: the file that was there is removed first,
-  // and the removal is reported.
-  it('replaces by removing first, and says that it did', async () => {
-    // The store answers: it is there (the overwrite check), then it is
-    // gone (the removal, which CUBE performs asynchronously), then the new
-    // one is there (the confirmation after writing).
-    listAll
-      .mockResolvedValueOnce({ tableData: [{ fname: '/home/chris/audits/a.csv', id: 7 }] })
-      .mockResolvedValueOnce({ tableData: [] })
-      .mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv', id: 9 }] });
+  // Forced, the file is replaced by salsa's proved swap (the original kept
+  // until the new table is at its name), never removed first and waited out.
+  it('replaces through the proved write when forced, and says that it did', async () => {
+    place.mockResolvedValue({ ok: true, value: { done: 'replaced', created: null } });
     const write = await write_load();
     const forced = await write('csv', '~/audits/a.csv', true);
-    expect(remove).toHaveBeenCalledWith(7, 'files', '/home/chris/audits');
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(place).toHaveBeenCalledWith('/home/chris/audits/a.csv', 'csv', { existing: 'replace', parent: 'make' });
     expect(forced.ok).toBe(true);
     if (forced.ok) expect(forced.replaced).toBe(true);
   });
 
-  it('refuses when what is there cannot be removed', async () => {
-    listAll.mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv', id: 7 }] });
-    remove.mockResolvedValue(false);
+  it('a write the proof could not decide is refused in its own words', async () => {
+    place.mockResolvedValue({ ok: false, errno: 'EIO', reason: 'Cannot check /home/chris/audits: the dirs of /home/chris were not all read (500)' });
     const write = await write_load();
     const result = await write('csv', '~/audits/a.csv', true);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('could not be replaced');
-    expect(create).not.toHaveBeenCalled();
+    if (!result.ok) expect(result.message).toBe('could not write /home/chris/audits/a.csv: Cannot check /home/chris/audits: the dirs of /home/chris were not all read (500)');
   });
 
   // A throw out of a builtin does not stop at the command: under a daemon
   // it takes the process, and every surface attached to it.
   it('turns a store\'s bad day into a refusal, not an outage', async () => {
-    create.mockRejectedValue(new Error('Request failed with status code 500'));
+    place.mockRejectedValue(new Error('Request failed with status code 500'));
     const write = await write_load();
     const result = await write('csv', '~/audits/boom.csv');
     expect(result.ok).toBe(false);
@@ -269,11 +249,9 @@ describe('csvFile_write', () => {
   });
 
   it('makes a missing folder, and says which one it made', async () => {
-    isDirectory.mockResolvedValue(false);
-    listAll.mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv' }] });
+    place.mockResolvedValue({ ok: true, value: { done: 'created', created: '/home/chris/audits' } });
     const write = await write_load();
     const result = await write('csv', '~/audits/a.csv');
-    expect(mkdir).toHaveBeenCalledWith('/home/chris/audits');
     expect(result.ok).toBe(true);
     // Both listings the write made wrong: the folder it wrote into, and the
     // one that would show the folder it had to make.
@@ -282,53 +260,42 @@ describe('csvFile_write', () => {
     if (result.ok) expect(result.created).toBe('/home/chris/audits');
   });
 
-  it('refuses by name when the folder cannot be made', async () => {
-    isDirectory.mockResolvedValue(false);
-    mkdir.mockResolvedValue(false);
+  it('a forced replace whose cleanup failed says where the old table was left, beside "wrote"', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    place.mockImplementation(async () => {
+      errorStack.stack_push('warning', '/home/chris/audits/a.csv was rewritten; the old content was left at /home/chris/audits/.a.csv.mise-old-1a2b');
+      return { ok: true, value: { done: 'replaced', created: null } };
+    });
     const write = await write_load();
-    const result = await write('csv', '~/nowhere/a.csv');
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('could not be created');
-    expect(create).not.toHaveBeenCalled();
+    const forced = await write('csv', '~/audits/a.csv', true);
+    expect(forced.ok).toBe(true);
+    expect(forced.warnings).toEqual(['/home/chris/audits/a.csv was rewritten; the old content was left at /home/chris/audits/.a.csv.mise-old-1a2b']);
+    expect(errorStack.stack_getAll()).toEqual([]);
   });
 
-
-  // `files_listAll` answers null for an empty folder AND for one that is
-  // not there, so existence is never inferred from it: doing so reported a
-  // folder "made" that already existed, and a file "already there" in a
-  // folder that did not exist at all.
-  it('reads an empty folder as empty, not as missing', async () => {
-    isDirectory.mockResolvedValue(true);
-    listAll.mockResolvedValueOnce(null).mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv' }] });
+  it('a write that failed part way still forgets the listings it may have changed, and says what it left', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    place.mockImplementation(async () => {
+      errorStack.stack_push('warning', 'The new content was left at /home/chris/audits/.a.csv.mise-new-1a2b');
+      return { ok: false, errno: 'EIO', reason: 'Could not rewrite /home/chris/audits/a.csv: the file there could not be set aside. It is as it was.' };
+    });
     const write = await write_load();
-    const result = await write('csv', '~/audits/a.csv');
-    expect(mkdir).not.toHaveBeenCalled();
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.created).toBeUndefined();
+    const failed = await write('csv', '~/audits/a.csv', true);
+    expect(failed.ok).toBe(false);
+    expect(failed.warnings).toEqual(['The new content was left at /home/chris/audits/.a.csv.mise-new-1a2b']);
+    expect(invalidate).toHaveBeenCalledWith('/home/chris/audits');
+    expect(invalidate).toHaveBeenCalledWith('/home/chris');
   });
 
-  // A create straight after making its folder has been seen to report
-  // success and leave nothing behind. A table an operator believes they
-  // have is worse than one they know they lack.
-  it('refuses to claim a write it cannot find afterwards', async () => {
-    isDirectory.mockResolvedValue(true);
-    listAll.mockResolvedValue({ tableData: [] });
-    const write = await write_load();
-    const result = await write('csv', '~/audits/ghost.csv');
-    expect(create).toHaveBeenCalled();
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain('is not there');
-  });
-
-  it('answers with the path it actually wrote, resolved', async () => {
-    listAll.mockResolvedValueOnce({ tableData: [] })
-      .mockResolvedValue({ tableData: [{ fname: '/home/chris/audits/a.csv' }] });
+  it('answers with the path it actually wrote, resolved, and no folder made', async () => {
     const write = await write_load();
     const result = await write('csv', '~/audits/a.csv');
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.path).toBe('/home/chris/audits/a.csv');
       expect(result.created).toBeUndefined();
+      expect(result.replaced).toBeUndefined();
     }
+    expect(invalidate).toHaveBeenCalledWith('/home/chris/audits');
   });
 });

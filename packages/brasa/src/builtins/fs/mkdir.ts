@@ -21,15 +21,15 @@
  *
  * @module
  */
-import { errno_words, vfsOutcome_convertToResult, mkdir_render, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
-import chalk from 'chalk';
-import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { pathEntry_find, entry_isFolder, folderTree_make } from './entries.js';
-import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
+import { errno_words, errorStack, vfsOutcome_convertToResult, mkdir_render, type Result, type StackMessage, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import chalk from 'chalk';
+
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
+import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
+import { pathEntry_find, entry_isFolder, folderTree_make, holderKind_isFolder } from './entries.js';
 
 /** Outcome of one mkdir target, for the envelope model. */
 export interface MkdirOutcome {
@@ -37,6 +37,8 @@ export interface MkdirOutcome {
   created: boolean;
   /** Already a folder, and `-p` says that is fine. */
   existed?: boolean;
+  /** There now, but the store did not answer the request to make it: who made it is not known. */
+  present?: boolean;
 }
 
 /** Typed invocation options for mkdir. */
@@ -71,6 +73,23 @@ async function virtualFolder_make(targetPath: string, parents: boolean): Promise
 }
 
 /**
+ * Whether what `-p` found at its path is a folder, so the path is done: by
+ * what the mount proved holds it, when the refusal carries that (several
+ * holders, or something it could not name, are not a folder); else, for a
+ * mount that says nothing, by what its parent lists.
+ *
+ * @param dispatcher - The session's filesystem.
+ * @param targetPath - The path.
+ * @param made - The `EEXIST` the mount answered.
+ * @returns True only for one folder there.
+ */
+async function existingFolder_is(dispatcher: VFSDispatcher, targetPath: string, made: VfsOutcome): Promise<boolean> {
+  if (made.ok) return false;
+  if (made.held !== undefined) return made.held?.kind === 'held' && holderKind_isFolder(made.held.holder);
+  return entry_isFolder(await pathEntry_find(dispatcher, targetPath));
+}
+
+/**
  * The kernel's reason a verb failed, after what it was doing.
  *
  * @param doing - The verb and its operand, as the refusal opens.
@@ -82,6 +101,17 @@ function refusal_said(doing: string): string {
   const said: string = error_stripDebugPrefix(reason.message);
   // The dispatcher's refusal already names the verb; a provider's names the operand first.
   return said.startsWith('mkdir:') ? said : `${doing}: ${said.replace(/^[^:]*: /, '')}`;
+}
+
+/**
+ * Says a folder that is there after a request the store did not answer:
+ * there, never "created", and who made it is not known.
+ *
+ * @param shown - The folder as the session names it.
+ * @returns The line.
+ */
+function folderPresent_render(shown: string): string {
+  return chalk.yellow(`Directory there: ${shown} (CUBE did not answer the request to make it: who made it is not known)`);
 }
 
 /**
@@ -206,13 +236,14 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
       }
       const made: VfsOutcome = parents ? await folderTree_make(dispatcher, targetPath) : await dispatcher.mkdir(targetPath);
       if (made.ok) {
-        rendered += `${mkdir_render(shown, true)}\n`;
-        outcomes.push({ path: shown, created: true });
+        const present: boolean = made.present === true;
+        rendered += `${present ? folderPresent_render(shown) : mkdir_render(shown, true)}\n`;
+        outcomes.push(present ? { path: shown, created: false, present } : { path: shown, created: true });
         listings_forget(shown, targetPath, parents);
         continue;
       }
       if (made.errno === 'EEXIST') {
-        if (parents && entry_isFolder(await pathEntry_find(dispatcher, targetPath))) {
+        if (parents && await existingFolder_is(dispatcher, targetPath, made)) {
           outcomes.push({ path: shown, created: false, existed: true });
         } else {
           renderedErr += `${chalk.red(`mkdir: cannot create directory '${pathArg}': File exists`)}\n`;
@@ -242,7 +273,7 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
     }
   }
 
-  const anyFailed: boolean = outcomes.some((outcome: MkdirOutcome): boolean => !outcome.created && outcome.existed !== true);
+  const anyFailed: boolean = outcomes.some((outcome: MkdirOutcome): boolean => !outcome.created && outcome.existed !== true && outcome.present !== true);
   const model: { kind: string; data: MkdirOutcome[] } = { kind: 'fs.mkdir', data: outcomes };
   if (anyFailed) {
     const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);

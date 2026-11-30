@@ -528,7 +528,7 @@ describe('file_locate: where a file is, by its id', () => {
 describe('folder operations', () => {
   it('creates a folder', async () => {
     mockClientGet.mockResolvedValue({
-      getFileBrowserFolders: jest.fn(async () => ({ post: jest.fn(async () => ({ data: {} })) })),
+      getFileBrowserFolders: jest.fn(async () => ({ post: jest.fn(async () => ({ data: [{ id: 9, path: 'uploads/data' }] })) })),
     });
     const result = await io().folder_create('/uploads/data');
     expect(result.ok).toBe(true);
@@ -587,28 +587,49 @@ describe('uploadLocalPath', () => {
     return chrisIO;
   };
 
-  it('uploads a single file into its remote directory', async () => {
+  /** The caller's store: every file is handed to it, and nothing is posted here. */
+  const store = jest.fn(async (): Promise<boolean> => true);
+
+  it('hands a single file to the store at its remote path, and posts nothing itself', async () => {
     storage.isDirectory.mockResolvedValue(false);
     storage.readBinary.mockResolvedValue(new TextEncoder().encode('data').buffer);
-    expect(await connectedIO().uploadLocalPath('/local/a.txt', '/home/chris/a.txt')).toBe(true);
+    expect(await connectedIO().uploadLocalPath('/local/a.txt', '/home/chris/a.txt', store)).toBe(true);
+    expect(store).toHaveBeenCalledWith(expect.any(Blob), '/home/chris/a.txt');
+    expect(posted).toEqual([]);
   });
 
   it('recurses into a directory with cp semantics', async () => {
+    store.mockClear();
     storage.isDirectory.mockResolvedValueOnce(true).mockResolvedValue(false);
     storage.readdir.mockResolvedValue(['x.txt', 'y.txt']);
     storage.readBinary.mockResolvedValue(new TextEncoder().encode('d').buffer);
-    expect(await connectedIO().uploadLocalPath('/local/dir', '/home/chris')).toBe(true);
+    expect(await connectedIO().uploadLocalPath('/local/dir', '/home/chris', store)).toBe(true);
     expect(storage.readdir).toHaveBeenCalledWith('/local/dir');
+    expect(store.mock.calls.map((call: unknown[]) => call[1])).toEqual(['/home/chris/dir/x.txt', '/home/chris/dir/y.txt']);
   });
 
-  it('fails when a local file cannot be read', async () => {
+  it('names each nested folder once: study/series/scan.txt lands at /dest/study/series/scan.txt', async () => {
+    store.mockClear();
+    const tree: Record<string, string[]> = { '/local/study': ['series', 'top.txt'], '/local/study/series': ['scan.txt'] };
+    storage.isDirectory.mockImplementation(async (where: string): Promise<boolean> => where in tree);
+    storage.readdir.mockImplementation(async (where: string): Promise<string[]> => tree[where] ?? []);
+    storage.readBinary.mockResolvedValue(new TextEncoder().encode('d').buffer);
+    expect(await connectedIO().uploadLocalPath('/local/study', '/dest', store)).toBe(true);
+    expect(store.mock.calls.map((call: unknown[]) => call[1])).toEqual(['/dest/study/series/scan.txt', '/dest/study/top.txt']);
+    storage.isDirectory.mockReset();
+    storage.readdir.mockReset();
+  });
+
+  it('fails when a local file cannot be read, or the store does not take it', async () => {
     storage.isDirectory.mockResolvedValue(false);
     storage.readBinary.mockResolvedValue(null);
-    expect(await connectedIO().uploadLocalPath('/local/a.txt', '/x/a.txt')).toBe(false);
+    expect(await connectedIO().uploadLocalPath('/local/a.txt', '/x/a.txt', store)).toBe(false);
+    storage.readBinary.mockResolvedValue(new TextEncoder().encode('d').buffer);
+    expect(await connectedIO().uploadLocalPath('/local/a.txt', '/x/a.txt', async (): Promise<boolean> => false)).toBe(false);
   });
 
   it('fails without a storage provider', async () => {
-    expect(await io().uploadLocalPath('/a', '/b')).toBe(false);
+    expect(await io().uploadLocalPath('/a', '/b', store)).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Storage provider'));
   });
 });

@@ -18,6 +18,7 @@ const mockWrite = jest.fn(async (_remote: string, _content: Blob): Promise<boole
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   files_uploadPath: mockUploadPath,
   file_write: mockWrite,
+  fileWrite_bind: async (): Promise<undefined> => undefined,
   vfsDispatcher: { path_isVirtual: (): boolean => false },
 }));
 const mockCat = jest.fn(async (_path: string) => ({ ok: true as const, value: 'text' }));

@@ -1,6 +1,6 @@
 /**
  * Boundary-only tests for NativeVfsProvider. The provider's real logic (item
- * mapping, sorting, copy-destination resolution, path_checkIsDir) runs; its
+ * mapping, sorting, path_checkIsDir) runs; its
  * collaborator salsa/files (which bottoms out in cumin's network-coupled
  * embedded resource group) is stubbed. files/index has its own tests.
  */
@@ -11,8 +11,6 @@ jest.mock('@fnndsc/cumin', () => {
 });
 
 const mockListAll = jest.fn();
-const mockCopy = jest.fn();
-const mockCopyRecursively = jest.fn();
 
 jest.mock('../src/files/index', () => ({
   files_listAll: mockListAll,
@@ -29,12 +27,9 @@ jest.mock('../src/files/index', () => ({
       return { kind: 'refused', error: error instanceof Error ? error : new Error(String(error)) };
     }
   },
-  files_copy: mockCopy,
-  files_copyRecursively: mockCopyRecursively,
 }));
 
 import { NativeVfsProvider } from '../src/vfs/providers/native';
-import type { CpOptions } from '../src/vfs/provider';
 
 const provider = new NativeVfsProvider();
 
@@ -174,57 +169,5 @@ describe('NativeVfsProvider.list', () => {
       throw new Error('boom');
     });
     expect((await provider.list('/p')).ok).toBe(false);
-  });
-});
-
-describe('NativeVfsProvider.cp', () => {
-  const opts = (recursive: boolean): CpOptions => ({ recursive }) as CpOptions;
-
-  it('refuses to copy a directory without --recursive', async () => {
-    // path_checkIsDir(src): dirs listing of parent contains src
-    mockListAll.mockResolvedValue({ tableData: [{ path: '/a/dir' }] });
-    expect((await provider.cp('/a/dir', '/b', opts(false))).ok).toBe(false);
-  });
-
-  it('copies a directory recursively into a dir destination', async () => {
-    // src is a dir; dest is a dir -> join basename
-    mockListAll.mockImplementation(async (_o: unknown, _asset: string, parent: string) => {
-      if (parent === '/a') return { tableData: [{ path: '/a/dir' }] }; // src is dir
-      if (parent === '/b') return { tableData: [{ path: '/b/x' }] };
-      return { tableData: [] };
-    });
-    mockCopyRecursively.mockResolvedValue(true);
-    // dest '/b/dir' exists as dir? make dest a dir via trailing slash to force join
-    expect((await provider.cp('/a/dir', '/b/', opts(true))).ok).toBe(true);
-    expect(mockCopyRecursively).toHaveBeenCalledWith('/a/dir', '/b/dir');
-  });
-
-  it('copies a single file to an explicit destination', async () => {
-    mockListAll.mockResolvedValue({ tableData: [] }); // nothing is a dir
-    mockCopy.mockResolvedValue(true);
-    expect((await provider.cp('/a/f.txt', '/b/g.txt', opts(false))).ok).toBe(true);
-    expect(mockCopy).toHaveBeenCalledWith('/a/f.txt', '/b/g.txt');
-  });
-
-  it('returns false when the copy throws', async () => {
-    mockListAll.mockResolvedValue({ tableData: [] });
-    mockCopy.mockRejectedValue(new Error('io'));
-    expect((await provider.cp('/a/f.txt', '/b/g.txt', opts(false))).ok).toBe(false);
-  });
-
-  it('treats null dir-listing as "not a directory" (file copy)', async () => {
-    mockListAll.mockResolvedValue(null); // path_checkIsDir -> false
-    mockCopy.mockResolvedValue(true);
-    expect((await provider.cp('/a/f.txt', '/b/g.txt', opts(false))).ok).toBe(true);
-    expect(mockCopy).toHaveBeenCalled();
-  });
-
-  it('fails the copy when the dir probe itself fails', async () => {
-    // A probe failure is "could not verify", not "not a directory": copying
-    // on a guess risks the wrong operation, so cp refuses.
-    mockListAll.mockRejectedValue(new Error('list down'));
-    mockCopy.mockResolvedValue(true);
-    expect((await provider.cp('/a/f.txt', '/b/g.txt', opts(false))).ok).toBe(false);
-    expect(mockCopy).not.toHaveBeenCalled();
   });
 });

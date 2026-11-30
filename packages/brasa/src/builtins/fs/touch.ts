@@ -27,8 +27,7 @@ import fs from 'fs';
 import path from 'path';
 import { path_resolve, storePath_resolve } from '../utils.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { pathEntry_find, entry_isFolder } from './entries.js';
-import { errno_words, touch_render, vfs_fail, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
+import { errno_words, touch_render, vfs_fail, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
@@ -70,10 +69,11 @@ function localFile_read(localFilePath: string): { text: string } | { reason: str
 
 /**
  * Touches one file. With content it is written whole, replacing what was
- * there. Without, a file already there is left as it is (its content kept)
- * and a missing one is made empty. A projected file takes text only. A
- * missing parent folder is `No such file or directory`, as on a disk:
- * touch makes no folders (mkdir -p does).
+ * there. Without, the mount decides on its proof of what holds the path: a
+ * file already there is left as it is (its content kept), a missing one is
+ * made empty, and a folder or several holders there is an error. A
+ * projected file takes text only. A missing parent folder is `No such file
+ * or directory`, as on a disk: touch makes no folders (mkdir -p does).
  *
  * @param dispatcher - The session's filesystem.
  * @param targetPath - The absolute path.
@@ -81,15 +81,12 @@ function localFile_read(localFilePath: string): { text: string } | { reason: str
  * @returns Done, or why not.
  */
 async function file_touch(dispatcher: VFSDispatcher, targetPath: string, content: string | undefined): Promise<VfsOutcome> {
-  if (content === undefined) {
-    if (dispatcher.path_isVirtual(targetPath)) {
-      return vfs_fail('EROFS', `touch: ${targetPath}: a projected file takes text (--withContents)`);
-    }
-    const there: VFSItem | null = await pathEntry_find(dispatcher, targetPath);
-    if (entry_isFolder(there)) return vfs_fail('EISDIR', `Is a directory: a folder already holds ${targetPath}`);
-    if (there !== null) return { ok: true, value: true };
+  if (content === undefined && dispatcher.path_isVirtual(targetPath)) {
+    return vfs_fail('EROFS', `touch: ${targetPath}: a projected file takes text (--withContents)`);
   }
-  const written: VfsOutcome = await dispatcher.write(targetPath, content ?? '');
+  const written: VfsOutcome = content === undefined
+    ? await dispatcher.write(targetPath, '', { existing: 'keep' })
+    : await dispatcher.write(targetPath, content);
   return written.ok || written.errno !== 'EISDIR' ? written : vfs_fail('EISDIR', `Is a directory: a folder already holds ${targetPath}`);
 }
 

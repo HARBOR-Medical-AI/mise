@@ -158,9 +158,9 @@ async function upload_run(localPath: string, remotePath: string, jobsGiven: numb
     rendered += `${chalk.gray(`  Total: ${bytes_format(summary.transferSize)} in ${summary.duration.toFixed(1)}s (${bytes_format(summary.speed)}/s)`)}\n`;
     rendered += transferLeftovers_render(summary.failedPaths, summary.cancelledCount, 'uploaded');
 
-    // A file that landed under another name because its own was taken must
-    // say so: the store has no overwrite, and an upload reported as plain
-    // success leaves the operator believing they replaced something.
+    // What the proved writes left behind (a copy kept at a staging or
+    // recovery name) must say so: an upload reported as plain success
+    // leaves the operator believing nothing else changed.
     for (;;) {
       const note: StackMessage | undefined = errorStack.stack_pop();
       if (note === undefined) break;

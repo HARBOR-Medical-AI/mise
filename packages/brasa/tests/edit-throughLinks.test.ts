@@ -25,6 +25,7 @@ const dispatcher_get = async () => (await import('../src/core/filesystem.js')).v
 
 // salsa's dispatcher is the session's own in a ChRIS session; here, the store's.
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
+  fileWrite_bind: async (): Promise<undefined> => undefined,
   // salsa's proved write stands in as the store's own write, refusing as the store refuses.
   file_write: async (path: string, content: Blob): Promise<boolean> => {
     const written: VfsOutcome = await (await dispatcher_get()).write(path, await content.text());

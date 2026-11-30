@@ -55,6 +55,8 @@ export interface UploadReceipt {
  * @param filename - The name asked for.
  * @param stillCurrent - Asked immediately before the post, when given: whether
  *   the client is still the session's; false posts nothing.
+ * @param sent - Told once the post has left, when given (a failure before it
+ *   left, such as no connection made, tells nothing).
  * @returns The stored file's id and path, or Err with the reason stacked
  *   when the upload failed or CUBE's answer names no usable id or path.
  *
@@ -69,6 +71,7 @@ export async function file_uploadReceipted(
   uploadDir: string,
   filename: string,
   stillCurrent?: () => Promise<boolean>,
+  sent?: () => void,
 ): Promise<Result<UploadReceipt>> {
   const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
   const fullPath: string = normalizedUploadDir.endsWith('/') ? normalizedUploadDir + filename : `${normalizedUploadDir}/${filename}`;
@@ -77,8 +80,8 @@ export async function file_uploadReceipted(
   watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
   let uploaded: Record<string, unknown>;
   try {
-    const upload: UserFileUpload = { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal };
-    uploaded = await client_userFileUpload(client, stillCurrent === undefined ? upload : { ...upload, stillCurrent });
+    const upload: UserFileUpload = { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal, stillCurrent };
+    uploaded = await client_userFileUpload(client, upload, sent);
   } catch (error: unknown) {
     const errorMsg: string = error instanceof Error ? error.message : String(error);
     errorStack.stack_push("error", `Failed to upload file ${filename} to ${uploadDir}: ${errorMsg}`);

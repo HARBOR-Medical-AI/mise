@@ -493,6 +493,92 @@ describe('the acts are bound to one client', () => {
     expect((await io.holderClient_bind()).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('ChRIS client is not initialized');
   });
+
+  it('makes a folder on the bound client, and asks nothing once the connection has changed', async () => {
+    const post = jest.fn(async () => ({ data: [{ id: 9, path: 'home/ada/new' }] }));
+    const bound: Client = Object.assign(client_make(), { getFileBrowserFolders: jest.fn(async () => ({ post })) });
+    let now: Client = bound;
+    const acts: HolderClient = new HolderClient(bound, async () => now);
+    expect(await acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'made' });
+    expect(post).toHaveBeenCalledWith({ path: '/home/ada/new' });
+    now = client_make();
+    expect((await acts.folder_create('/home/ada/other')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('Did not make the folder /home/ada/other: the connection to CUBE changed');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a folder is made only on the bound client, and only an answer naming it is a folder made', () => {
+  /** What the SDK throws when CUBE answered a status, or when no reply came. */
+  function sdkError_make(status: number | null): Error {
+    const error: Error = new Error(status === null ? 'No server response!' : 'Bad server response!');
+    return Object.assign(error, status === null ? { request: {} } : { request: {}, response: { status, data: 'Bad server response!' } });
+  }
+
+  /** A bound client whose folder list posts with `post`, the session's client asked through `now`. */
+  function folderActs_make(post: jest.Mock, now: () => Client | null, beforeList?: () => void): { acts: HolderClient; bound: Client } {
+    const bound: Client = Object.assign(client_make(), {
+      getFileBrowserFolders: jest.fn(async () => { beforeList?.(); return { post }; }),
+    });
+    return { acts: new HolderClient(bound, async () => now()), bound };
+  }
+
+  it('a connection that changes while the folder list is read: nothing is posted', async () => {
+    const post = jest.fn(async () => ({ data: [{ id: 9, path: 'home/ada/new' }] }));
+    let current: Client | null = null;
+    const made = folderActs_make(post, () => current, () => { current = client_make(); });
+    current = made.bound;
+    expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+    expect(errorStack.stack_pop()?.message).toContain('Did not make the folder /home/ada/new: the connection to CUBE changed');
+  });
+
+  it('an answer that names no folder, several, another path or no usable id is not a folder made', async () => {
+    for (const data of [null, [], [{ id: 9, path: 'home/ada/new' }, { id: 10, path: 'home/ada/new' }], [{ id: 9, path: 'home/ada/other' }], [{ id: '9', path: 'home/ada/new' }]]) {
+      const post = jest.fn(async () => ({ data }));
+      const made = folderActs_make(post, () => made.bound);
+      expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
+    }
+  });
+
+  it('a 5xx or no reply to the post is settled by a fresh proof of the path on the bound client: a folder there is present, its maker unknown, never made', async () => {
+    for (const status of [500, 503, null]) {
+      const post = jest.fn(async () => { throw sdkError_make(status); });
+      const made = folderActs_make(post, () => made.bound);
+      cube_route((_method: string, url: string) => (url === `${ROOT}filebrowser/search/?path=%2Fhome%2Fada%2Fnew` ? { status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) } : undefined));
+      expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'present' });
+      cube_route(() => ({ status: 200, body: collection_make([], { total: 0 }) }));
+      expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
+      const said: string = status === null ? 'CUBE gave no reply' : `CUBE answered ${String(status)}`;
+      expect(errorStack.stack_pop()?.message).toContain(`The folder /home/ada/new was asked to be made and ${said}: no folder is there now`);
+      expect(post).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('a 400 that says the folder is there is no folder made, and no proof is asked', async () => {
+    const post = jest.fn(async () => { throw Object.assign(sdkError_make(400), { response: { status: 400, data: { path: ['Path already exists.'] } } }); });
+    const made = folderActs_make(post, () => made.bound);
+    expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'existed' });
+    expect(asked).toEqual([]);
+  });
+
+  it('an error the SDK raised before sending (a null request, a null response) is an error, and no proof is asked', async () => {
+    const post = jest.fn(async () => { throw Object.assign(new Error('Invalid URL'), { request: null, response: null }); });
+    const made = folderActs_make(post, () => made.bound);
+    cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) }));
+    expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain("Error creating folder '/home/ada/new': Invalid URL");
+    expect(asked).toEqual([]);
+  });
+
+  it('the session\'s boolean folder_create is true only for a folder made: one there after an unanswered post is an error, its maker unknown', async () => {
+    const post = jest.fn(async () => { throw sdkError_make(503); });
+    const made = folderActs_make(post, () => made.bound);
+    mockClientGet.mockResolvedValue(made.bound);
+    cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) }));
+    expect((await io.folder_create('/home/ada/new')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('The folder /home/ada/new is there, but CUBE did not answer the request to make it: who made it is not known');
+  });
 });
 
 describe('a request that changes anything and gets no reply was asked, and is not known', () => {
@@ -523,6 +609,37 @@ describe('a request that changes anything and gets no reply was asked, and is no
     expect((await folder_moveById(client_make(), 7, { from: '/home/ada/old', to: '/home/ada/new' })).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('The move of folder ID 7 to /home/ada/new was asked and CUBE gave no reply: CUBE says it is at /home/ada/old');
     expect(mutations()).toHaveLength(2);
+  });
+
+  it('a gateway\'s 502, 503 or 504 to a delete is no reply: unanswered, never a refusal, and asked once', async () => {
+    for (const status of [502, 503, 504]) {
+      asked = [];
+      cube_answerInTurn(status);
+      expect(await folder_deleteById(client_make(), 7)).toEqual({ ok: true, value: 'unanswered' });
+      expect(await file_deleteById(client_make(), 41)).toEqual({ ok: true, value: 'unanswered' });
+      expect(await link_deleteById(client_make(), 5)).toEqual({ ok: true, value: 'unanswered' });
+      expect(mutations()).toHaveLength(3);
+    }
+  });
+
+  it('a gateway\'s 5xx to a move asks where the item is, and never asks the move again', async () => {
+    for (const status of [502, 503, 504]) {
+      asked = [];
+      cube_route((method: string, url: string) => {
+        if (method === 'PUT') return { status };
+        return { status: 200, body: collection_make([item_make(url.includes('userfiles') ? { id: 5, fname: 'new/name.txt' } : { id: 7, path: 'home/ada/old' })]) };
+      });
+      expect(await file_moveById(client_make(), 5, '/new/name.txt')).toEqual({ ok: true, value: true });
+      expect((await folder_moveById(client_make(), 7, { from: '/home/ada/old', to: '/home/ada/new' })).ok).toBe(false);
+      expect(errorStack.stack_pop()?.message).toContain(`The move of folder ID 7 to /home/ada/new was asked and CUBE answered ${String(status)}: CUBE says it is at /home/ada/old`);
+      expect(mutations()).toHaveLength(2);
+    }
+  });
+
+  it('any other 5xx to a delete is a refusal, as before', async () => {
+    cube_answerInTurn(500);
+    expect((await file_deleteById(client_make(), 41)).ok).toBe(false);
+    expect(mutations()).toHaveLength(1);
   });
 });
 
@@ -633,13 +750,32 @@ describe('an upload goes to the address built from the client\'s API root, and f
     expect(asked.map((one: Asked): string => one.url)).toEqual([`${ROOT}userfiles/`, `${ROOT}userfiles/`]);
   });
 
+  it('an upload is told sent only once its POST left: a connection never made tells nothing, an answer or a lost reply tells it', async () => {
+    const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    const unconnected: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+    const lost: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    const unrouted: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read EHOSTUNREACH'), { code: 'EHOSTUNREACH', syscall: 'read' }) });
+    const told: string[] = [];
+    for (const [name, answer] of [['refused', unconnected], ['lost', lost], ['unrouted', unrouted], ['answered', null]] as const) {
+      fetchSpy.mockImplementationOnce(async (): Promise<Response> => {
+        if (answer !== null) throw answer;
+        return new Response(JSON.stringify(STORED), { status: 500 });
+      });
+      expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt', (): void => { told.push(name); })).ok).toBe(false);
+    }
+    expect(told).toEqual(['lost', 'unrouted', 'answered']);
+  });
+
   it('a connection that changes just before the POST: no POST at all', async () => {
     const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
     cube_takeUploads(201);
     let asks: number = 0;
     const acts: HolderClient = new HolderClient(client, async () => (asks++ === 0 ? client : client_make()));
-    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(false);
+    const sent = jest.fn();
+    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt', sent)).ok).toBe(false);
     expect(asked).toEqual([]);
+    expect(sent).not.toHaveBeenCalled();
     expect(errorStack.stack_pop()?.message).toContain('the connection to CUBE changed');
   });
 });
