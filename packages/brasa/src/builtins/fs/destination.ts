@@ -1,5 +1,5 @@
 /**
- * @file The destination a move or a copy was not given.
+ * @file The destination a move or a copy was not given, and one that must be a folder.
  *
  * A value-taking flag given no value asks for it (#442). A required
  * OPERAND is the same sentence with the same answer: `mv foo` names what to
@@ -11,8 +11,29 @@
  * from scratch: it opens where the source already lives, and offers the
  * source's own name, so a rename is a rename rather than a transcription.
  *
+ * Several sources, or a target directory, go into one folder: that folder
+ * is proved once, before anything is moved or copied, and anything else
+ * there refuses the whole command.
+ *
+ * Key components:
+ * - destination_ask, destination_missing, operands_fix: the destination asked for.
+ * - targetFolder_prove: the destination proved one folder, or why not.
+ *
+ * Typical usage:
+ * ```ts
+ * const refused: string | null = await targetFolder_prove(dispatcher, 'cp', '/home/ada/docs', '/home/ada/docs');
+ * ```
+ *
+ * Dependencies: the session's filesystem (fond's dispatcher) and the
+ * question asked of the operator.
+ *
  * @module
  */
+
+import { errno_words, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
+
+import { holderKind_isFolder, holders_say } from './entries.js';
+
 /** What a verb needs said about the destination it is asking for. */
 export interface DestinationAsk {
   /** The verb asking, for the message and for its refusal. */
@@ -114,4 +135,35 @@ export async function operands_fix(operands: string[]): Promise<string[]> {
     }
   }
   return fixed;
+}
+
+/**
+ * Proves the folder several sources, or a target directory, go into: one
+ * folder (or a mount point), on the proof of the mount that owns it. A
+ * mount that does not take entries into a folder (`intoFolder_offered`), or
+ * offers no proof, refuses the command as a whole, as does anything else
+ * there: nothing, a file or a link, several holders, or a proof that failed.
+ *
+ * @param dispatcher - The session's filesystem.
+ * @param verb - `cp` or `mv`, for the words.
+ * @param destStore - The destination where the store keeps it.
+ * @param destPath - The destination as the session names it, for the words.
+ * @returns Null when it is one folder; else the refusal, naming it and why.
+ *
+ * @example
+ * ```ts
+ * const refused: string | null = await targetFolder_prove(dispatcher, 'mv', '/home/ada/c', '/home/ada/c');
+ * ```
+ */
+export async function targetFolder_prove(dispatcher: VFSDispatcher, verb: 'cp' | 'mv', destStore: string, destPath: string): Promise<string | null> {
+  const nothing: string = `nothing was ${verb === 'cp' ? 'copied' : 'moved'}`;
+  if (!dispatcher.intoFolder_offered(destStore) || !dispatcher.holderProof_offered(destStore)) {
+    return `${verb}: target '${destPath}': its mount does not take entries into a folder; ${nothing}`;
+  }
+  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(destStore);
+  if (proof.ok && proof.value.kind === 'held' && holderKind_isFolder(proof.value.holder)) return null;
+  const why: string = !proof.ok ? proof.reason ?? errno_words(proof.errno)
+    : proof.value.kind === 'absent' ? errno_words('ENOENT')
+      : proof.value.kind === 'ambiguous' ? `${holders_say(proof.value.holders)} share it` : errno_words('ENOTDIR');
+  return `${verb}: target '${destPath}': ${why}; ${nothing}`;
 }

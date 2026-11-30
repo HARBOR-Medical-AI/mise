@@ -325,6 +325,25 @@ describe('resources_getAll', () => {
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never);
     expect(await resource.resources_getAll()).toBeNull();
+    expect(resource.firstPage_isWhole()).toBe(true);
+  });
+
+  it('says its null is no empty collection when no whole first page came: never bound, or answered with no list', async () => {
+    const unbound: ChRISResource = new ChRISResource();
+    expect(await unbound.resources_getAll()).toBeNull();
+    expect(unbound.firstPage_isWhole()).toBe(false);
+    const nothing: ChRISResource = new ChRISResource();
+    nothing.binding_applyGet({}, jest.fn(async () => null) as never);
+    expect(await nothing.resources_getAll()).toBeNull();
+    expect(nothing.firstPage_isWhole()).toBe(false);
+    const itemless: ChRISResource = new ChRISResource();
+    itemless.binding_applyGet({}, jest.fn(async () => {
+      const list: ListResource = listResource_make([]);
+      delete (list.collection as { items?: unknown }).items;
+      return list;
+    }) as never);
+    expect(await itemless.resources_getAll()).toBeNull();
+    expect(itemless.firstPage_isWhole()).toBe(false);
   });
 
   it('says a walk stopped short rather than passing it off as the end', async () => {

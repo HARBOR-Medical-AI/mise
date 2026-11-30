@@ -4,7 +4,7 @@
  * @module
  */
 
-import { vfsOutcome_convertToResult } from '@fnndsc/fond';
+import { vfsOutcome_convertToResult, type StackMessage } from '@fnndsc/fond';
 import * as path from 'path';
 import {
   ChRISEmbeddedResourceGroup,
@@ -67,6 +67,65 @@ export interface FileShareOptions {
   [key: string]: unknown;
 }
 
+/** The contexts cumin builds for a folder's three listings. */
+const FOLDER_CONTEXTS: Readonly<Record<string, string>> = { files: "ChRISFilesContext", links: "ChRISLinksContext", dirs: "ChRISDirsContext" };
+
+/** A folder's listing context, made. */
+interface FolderGroupFound {
+  /** The making's kind. */
+  kind: "made";
+  /** The context. */
+  group: ChRISEmbeddedResourceGroup<ChrisPathNode>;
+}
+
+/** No folder at the path that CUBE's lookup found, or a projection's path. */
+interface FolderGroupMissing {
+  /** The making's kind. */
+  kind: "missing";
+}
+
+/** The lookup raised an error, or the asset is not one a folder lists. */
+interface FolderGroupFailed {
+  /** The making's kind. */
+  kind: "failed";
+  /** Why, in words. */
+  reason: string;
+  /** Whether cumin already said it on the error stack. */
+  said: boolean;
+}
+
+/** What making a folder's listing context came to. */
+type FolderGroupMade = FolderGroupFound | FolderGroupMissing | FolderGroupFailed;
+
+/**
+ * Makes the listing context of one of a folder's three collections, saying
+ * which of the three answers it got. cumin answers null both for a folder
+ * its lookup did not find (said as a warning) and for a lookup that failed
+ * (said as an error); the error said on the way tells them apart.
+ *
+ * @param assetName - The type of asset ('files', 'links', 'dirs').
+ * @param path - The ChRIS path.
+ * @returns What the making came to.
+ */
+async function folderGroup_make(assetName: string, path: string): Promise<FolderGroupMade> {
+  // A projection path (/proc, /net/pacs, /etc, /usr/share, or an ancestor of
+  // one) has no CUBE folder of files behind it: its provider lists it. Asking
+  // cumin to build a folder context for it cannot succeed, and a path walk
+  // that visits every ancestor turns that failure into a wall of identical errors.
+  if (vfsDispatcher.path_isVirtual(path)) return { kind: "missing" };
+  const context: string | undefined = FOLDER_CONTEXTS[assetName];
+  if (context === undefined) return { kind: "failed", reason: `Unsupported asset type: ${assetName}`, said: false };
+  const mark: number = errorStack.checkpoint_mark();
+  try {
+    const group: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = (await objContext_create(context, `folder:${path}`)) as ChRISEmbeddedResourceGroup<ChrisPathNode> | null;
+    if (group) return { kind: "made", group };
+  } catch (error: unknown) {
+    return { kind: "failed", reason: `Error creating ChRISEmbeddedResourceGroup for ${assetName}: ${String(error)}`, said: false };
+  }
+  const failed: string | undefined = errorStack.stack_getAll().slice(mark).find((message: StackMessage): boolean => message.type === "error")?.message;
+  return failed === undefined ? { kind: "missing" } : { kind: "failed", reason: failed, said: true };
+}
+
 /**
  * Creates a ChRISEmbeddedResourceGroup for a specific asset type (files, links, dirs).
  * This function encapsulates the logic from `FileController.handler_create`.
@@ -79,60 +138,22 @@ export async function files_getGroup(
   assetName: string,
   path?: string
 ): Promise<ChRISEmbeddedResourceGroup<ChrisPathNode> | null> {
-  if (!path) {
-    const fileContext: string | null = await chrisContext.current_get(
-      Context.ChRISfolder
-    );
-    path = fileContext ? fileContext : "/";
-  }
+  const at: string = path ?? await folderCurrent_get();
+  const made: FolderGroupMade = await folderGroup_make(assetName, at);
+  if (made.kind === "made") return made.group;
+  if (made.kind === "failed" && !made.said) errorStack.stack_push("error", made.reason);
+  else if (!vfsDispatcher.path_isVirtual(at)) errorStack.stack_push("error", `Failed to initialize ChRIS context for ${assetName} at ${at}`);
+  return null;
+}
 
-  // A projection path (/proc, /net/pacs, /etc, /usr/share, or an ancestor of
-  // one) has no CUBE folder of files behind it: its provider lists it. Asking
-  // cumin to build a folder context for it cannot succeed, and a path walk
-  // that visits every ancestor — `cd` resolving a /proc job's links, a
-  // listing probing parents — turns that failure into a wall of identical
-  // errors. The group a projection would answer with is no group at all.
-  if (vfsDispatcher.path_isVirtual(path)) {
-    return null;
-  }
-
-  let chrisFileSystemGroup: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = null;
-
-  try {
-    switch (assetName) {
-      case "files":
-        chrisFileSystemGroup = (await objContext_create(
-          "ChRISFilesContext",
-          `folder:${path}`
-        )) as ChRISEmbeddedResourceGroup<ChrisPathNode>;
-        break;
-      case "links":
-        chrisFileSystemGroup = (await objContext_create(
-          "ChRISLinksContext",
-          `folder:${path}`
-        )) as ChRISEmbeddedResourceGroup<ChrisPathNode>;
-        break;
-      case "dirs":
-        chrisFileSystemGroup = (await objContext_create(
-          "ChRISDirsContext",
-          `folder:${path}`
-        )) as ChRISEmbeddedResourceGroup<ChrisPathNode>;
-        break;
-      default:
-        errorStack.stack_push("error", `Unsupported asset type: ${assetName}`);
-        return null;
-    }
-
-    if (!chrisFileSystemGroup) {
-      errorStack.stack_push("error", `Failed to initialize ChRIS context for ${assetName} at ${path}`);
-      return null;
-    }
-  } catch (error: unknown) {
-    errorStack.stack_push("error", `Error creating ChRISEmbeddedResourceGroup for ${assetName}: ${error}`);
-    return null;
-  }
-
-  return chrisFileSystemGroup;
+/**
+ * The session's current folder, the root when it has none.
+ *
+ * @returns The folder.
+ */
+async function folderCurrent_get(): Promise<string> {
+  const fileContext: string | null = await chrisContext.current_get(Context.ChRISfolder);
+  return fileContext ? fileContext : "/";
 }
 
 /**
@@ -176,11 +197,11 @@ export async function files_listAll(options: ListOptions, assetName: string = "f
 export type ListingOutcome =
   /** The folder answered, with these entries (possibly none of them). */
   | { kind: "listing"; data: FilteredResourceData }
-  /** The folder answered and holds nothing of this kind. */
+  /** The folder answered, its first page received whole, and holds nothing of this kind. */
   | { kind: "empty" }
-  /** No such folder, or no context to resolve one against. */
+  /** No listing could be made for the path: no folder is there that CUBE's lookup found. Only a proof says whether one is. */
   | { kind: "missing" }
-  /** The folder exists as far as anyone knows; the server would not say. */
+  /** The listing could not be read: the server refused, the lookup failed, or the answer was no whole list. */
   | { kind: "refused"; error: Error };
 
 /**
@@ -190,6 +211,11 @@ export type ListingOutcome =
  * an empty folder, a missing one and a refusal are told apart. A caller that
  * renders a listing must use this — "nothing here" and "I could not read it"
  * look identical to an operator otherwise, and only one of them is true.
+ * `empty` is answered only for a first page actually received, a list
+ * carrying its items, with none in it; a walk that fetched no such page
+ * (never bound, or answered with no list) is `refused`. A lookup of the
+ * folder that failed (an error said on the way) is `refused`, never
+ * `missing`.
  *
  * @param options - Search options (limit and offset are managed internally).
  * @param assetName - The type of asset to list ('files', 'links', 'dirs').
@@ -201,17 +227,34 @@ export async function files_listOutcome(
   assetName: string = "files",
   path?: string,
 ): Promise<ListingOutcome> {
-  const group: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = await files_getGroup(assetName, path);
-  if (!group) {
-    return { kind: "missing" };
-  }
+  const made: FolderGroupMade = await folderGroup_make(assetName, path ?? await folderCurrent_get());
+  if (made.kind === "missing") return { kind: "missing" };
+  if (made.kind === "failed") return { kind: "refused", error: new Error(made.reason) };
+  const group: ChRISEmbeddedResourceGroup<ChrisPathNode> = made.group;
   try {
     const data: FilteredResourceData | null = await group.asset.resources_getAll(options);
-    if (data === null || !data.tableData) return { kind: "empty" };
-    return { kind: "listing", data };
+    if (data !== null) return { kind: "listing", data };
+    if (group.asset.firstPage_isWhole()) return { kind: "empty" };
+    return { kind: "refused", error: new Error(`the ${assetName} of ${path ?? "the folder"} did not come as a list`) };
   } catch (error: unknown) {
     return { kind: "refused", error: error instanceof Error ? error : new Error(String(error)) };
   }
+}
+
+/**
+ * Whether a path is a projection's (a mount's, or a folder of mounts):
+ * no folder of CUBE's files stands behind it.
+ *
+ * @param path - The absolute path.
+ * @returns True when a mount owns it, or it is a parent of one.
+ *
+ * @example
+ * ```ts
+ * if (path_isProjection('/net')) return Ok([]);
+ * ```
+ */
+export function path_isProjection(path: string): boolean {
+  return vfsDispatcher.path_isVirtual(path);
 }
 
 /**

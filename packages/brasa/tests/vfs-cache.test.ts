@@ -18,6 +18,7 @@ const mockCacheInvalidate = jest.fn((key: string) => { cacheStore.delete(key); }
 const mockStackPush = jest.fn();
 const mockCheckpointDrain = jest.fn((_mark: number): unknown[] => []);
 const mockStackSearch = jest.fn<(needle: string) => string[]>(() => []);
+const mockStackAll = jest.fn<() => Array<{ type: string; message: string }>>(() => []);
 const mockFeedTagsByFeed = jest.fn(async (): Promise<{ ok: boolean; value?: Map<number, string[]> }> => ({ ok: true, value: new Map() }));
 const mockGridRender = jest.fn(() => 'GRID');
 const mockLongRender = jest.fn(() => 'LONG');
@@ -35,6 +36,7 @@ cuminMock_install(() => ({
   Err: () => ({ ok: false as const }),
   errorStack: {
     stack_search: (needle: string) => mockStackSearch(needle),
+    stack_getAll: () => mockStackAll(),
     stack_push: mockStackPush,
     stack_pop: jest.fn(() => ({ message: 'listing failed' })),
     checkpoint_mark: jest.fn(() => 0),
@@ -69,6 +71,7 @@ beforeEach(() => {
   cacheStore.clear();
   mockGetCWD.mockResolvedValue('/home/chris');
   mockApplySort.mockImplementation((items: unknown) => items);
+  mockStackAll.mockReturnValue([]);
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -89,6 +92,19 @@ describe('VFS.data_get caching', () => {
     mockDispatcherList.mockResolvedValue(ok([item('b')]));
     const result = await new VFS().data_get('/data');
     expect(result.ok).toBe(true);
+    expect(mockCacheSet).toHaveBeenCalledWith('/data', [item('b')]);
+  });
+
+  it('shows a listing that said it could not read part of the folder, and never keeps it as whole: the next read asks again', async () => {
+    mockDispatcherList.mockResolvedValue(ok([item('b')]));
+    mockStackAll.mockReturnValue([{ type: 'error', message: 'Cannot fully list /data: could not read files (500)' }]);
+    const first = await new VFS().data_get('/data');
+    expect(first.ok && first.value).toEqual([item('b')]);
+    expect(mockCacheSet).not.toHaveBeenCalled();
+    mockStackAll.mockReturnValue([]);
+    const second = await new VFS().data_get('/data');
+    expect(second.ok).toBe(true);
+    expect(mockDispatcherList).toHaveBeenCalledTimes(2);
     expect(mockCacheSet).toHaveBeenCalledWith('/data', [item('b')]);
   });
 

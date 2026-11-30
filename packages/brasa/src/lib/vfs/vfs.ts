@@ -17,7 +17,7 @@ import type { ListingCache } from '../../core/backend.js';
 import { spinner } from '../spinner.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 import { listingItemsFromVfs_make } from './listing.js';
-import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook } from '@fnndsc/fond';
+import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook, type StackMessage } from '@fnndsc/fond';
 import { itemType_isContainer, listingLook_get } from '../../core/itemKinds.js';
 import { backendInstalled_get } from '../../core/backend.js';
 
@@ -142,10 +142,13 @@ export class VFS {
       const vfsResult = await vfsDispatcher_get().list(await storePath_resolve(effectivePath), options);
       if (vfsResult.ok) {
         const items: ListingItem[] = listingItemsFromVfs_make(vfsResult.value);
+        // A listing that said it could not read part of what it lists (an
+        // error left beside its rows) is shown, and never kept as whole.
+        const partial: boolean = errorStack.stack_getAll().slice(beforeList).some((message: StackMessage): boolean => message.type === 'error');
 
         // Cache the results, where the backend lets them be kept, unless a
         // change to the folder landed while they were being read.
-        if (cacheable) {
+        if (cacheable && !partial) {
           if (since === undefined) listCache.cache_set(effectivePath, items);
           else listCache.cache_set(effectivePath, items, { since });
         }

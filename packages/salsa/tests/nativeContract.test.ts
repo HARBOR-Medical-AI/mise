@@ -219,6 +219,7 @@ function mockCube_isEmpty(id: number): Result<boolean> {
 jest.mock('@fnndsc/cumin', () => ({ ...jest.requireActual('@fnndsc/cumin'), chrisIO: { holderClient_bind: async () => Ok(mockIO) } }));
 
 jest.mock('../src/files/index', () => ({
+  path_isProjection: (): boolean => false,
   files_listOutcome: async (_opts: unknown, asset: string, folder: string) => mockCube_list(asset, folder),
   files_listWhole: async (asset: string, folder: string) => mockCube_list(asset, folder),
   files_listAll: async (_opts: unknown, asset: string, folder: string) => {

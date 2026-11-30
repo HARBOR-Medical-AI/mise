@@ -37,7 +37,7 @@ import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { path_resolve, storePath_resolve } from '../utils.js';
-import { destination_ask, destination_missing, operands_fix } from './destination.js';
+import { destination_ask, destination_missing, operands_fix, targetFolder_prove } from './destination.js';
 import { holders_say } from './entries.js';
 
 /** Outcome of one move source, for the envelope model. */
@@ -77,7 +77,7 @@ async function mv_handle(args: CommandArguments<typeof MV_GRAMMAR>): Promise<Com
   // `--target-directory <dir>` names the TARGET DIRECTORY, so every operand
   // is a source: the shell's own answer to "several things, one destination".
   const target: string | undefined = args.options.targetDirectory;
-  if (target !== undefined) return mv_run({ sources: paths, dest: target });
+  if (target !== undefined) return mv_run({ sources: paths, dest: target, intoFolder: true });
   // `-t` alone is that line with the directory not said: a question
   // (an-absent-value-is-a-question), and the answer wants a directory:
   // `mv a b` without it means rename a ONTO b, the right reading of that
@@ -94,7 +94,7 @@ async function mv_handle(args: CommandArguments<typeof MV_GRAMMAR>): Promise<Com
       exitCode_set(1);
       return envelope_error('', undefined, `${chalk.red(destination_missing('mv'))}\n`);
     }
-    return mv_run({ sources, dest: chosen });
+    return mv_run({ sources, dest: chosen, intoFolder: args.options.askTarget });
   }
   // The last operand is the destination, all others are sources.
   return mv_run({ sources: paths.slice(0, -1), dest: paths[paths.length - 1] ?? '' });
@@ -149,7 +149,7 @@ interface EntryMove {
   destStore: string;
   /** The source as the session names it, for what mv says. */
   srcPath: string;
-  /** Whether the destination was written with a trailing slash. */
+  /** Whether the destination must be one folder (a trailing slash, several sources, a target directory). */
   intoFolder: boolean;
 }
 
@@ -168,7 +168,7 @@ interface EntryMove {
  */
 async function entry_move(dispatcher: VFSDispatcher, move: EntryMove): Promise<VfsOutcome> {
   const { srcStore, destStore, srcPath, intoFolder }: EntryMove = move;
-  if (!dispatcher.holderProof_offered(srcStore) || !dispatcher.holderProof_offered(destStore)) return dispatcher.rename(srcStore, destStore);
+  if (!dispatcher.holderProof_offered(srcStore) || !dispatcher.holderProof_offered(destStore)) return dispatcher.rename(srcStore, destStore, { mvNaming: true, intoFolder });
   const source: VfsOutcome<HolderProof> = await dispatcher.holder_prove(srcStore);
   if (!source.ok) return source;
   if (source.value.kind === 'absent') return vfs_fail('ENOENT', `Source not found: ${srcPath}`);
@@ -196,97 +196,125 @@ export interface MvOptions {
   sources: string[];
   /** Destination path (a directory when several sources are given). */
   dest: string;
+  /** The destination must be one folder (a target directory): anything else refuses the command. Several sources, or a trailing slash, ask it too. */
+  intoFolder?: boolean;
+}
+
+/** What a move says as it goes, and each source's outcome. */
+interface MoveReport {
+  /** The progress and results. */
+  rendered: string;
+  /** Every refusal, each in its mount's words. */
+  renderedErr: string;
+  /** Each source, moved or not. */
+  outcomes: MvOutcome[];
+}
+
+/** One move's place: the session's filesystem and its listings, the destination as named and as kept, and how it is asked. */
+interface MovePlace {
+  /** The session's filesystem. */
+  dispatcher: VFSDispatcher;
+  /** The session's listing cache. */
+  listCache: ListingCache;
+  /** The destination as the session names it. */
+  destPath: string;
+  /** The destination where the store keeps it. */
+  destStore: string;
+  /** The destination must be one folder. */
+  intoFolder: boolean;
+  /** How many sources there are, for what is said. */
+  count: number;
+}
+
+/**
+ * Moves one source, the entry itself: moving a link moves the link, not
+ * what it points at.
+ *
+ * @param place - Where it goes, and how.
+ * @param src - The source as written.
+ * @param report - What is said, and the outcomes.
+ */
+async function source_move(place: MovePlace, src: string, report: MoveReport): Promise<void> {
+  try {
+    const srcPath: string = await path_resolve(src);
+    const srcStore: string = await storePath_resolve(srcPath, { entry: true });
+    report.rendered += place.count > 1 ? `${chalk.gray(`Moving ${srcPath}...`)}\n` : `Moving ${srcPath} to ${place.destPath}...\n`;
+    const moved: VfsOutcome = await entry_move(place.dispatcher, { srcStore, destStore: place.destStore, srcPath, intoFolder: place.intoFolder });
+    if (place.count === 1) report.rendered += `${mv_render(srcPath, place.destPath, moved.ok)}\n`;
+    if (!moved.ok) {
+      // The mount said WHY; a bare "Failed to move" makes an operator guess at a reason already known.
+      const said: string = moved.reason ?? vfsRefusal_text('rename', moved, srcPath, place.destPath);
+      report.renderedErr += `${chalk.red(said.startsWith('mv:') ? said : `mv: ${said}`)}\n`;
+    }
+    report.outcomes.push({ source: srcPath, moved: moved.ok });
+    // The source's parent and the moved subtree: listings cached beneath the
+    // old path would otherwise serve the vanished tree until their TTL expires.
+    if (moved.ok) listings_invalidate(place.listCache, [srcPath, srcStore]);
+  } catch (e: unknown) {
+    const msg: string = e instanceof Error ? e.message : String(e);
+    report.renderedErr += `${chalk.red(`mv: ${src}: ${msg}`)}\n`;
+    report.outcomes.push({ source: src, moved: false });
+  }
+}
+
+/**
+ * The move's envelope: what was said, the summary for several sources, and
+ * each source's outcome.
+ *
+ * @param report - What was said, and the outcomes.
+ * @param destPath - The destination as the session names it.
+ * @param several - Whether there were several sources.
+ * @returns The envelope, an error when any source was not moved.
+ */
+function mvEnvelope_make(report: MoveReport, destPath: string, several: boolean): CommandEnvelope {
+  const successCount: number = report.outcomes.filter((outcome: MvOutcome): boolean => outcome.moved).length;
+  const failCount: number = report.outcomes.length - successCount;
+  let rendered: string = report.rendered;
+  if (several) {
+    rendered += failCount === 0
+      ? `${chalk.green(`✓ Moved ${successCount} file(s) to ${destPath}`)}\n`
+      : `${chalk.yellow(`⚠ Moved ${successCount} file(s), ${failCount} failed`)}\n`;
+  }
+  const modelData: MvModelData = { dest: destPath, outcomes: report.outcomes, moved: successCount, failed: failCount };
+  if (failCount === 0) return envelope_ok(rendered, { kind: 'fs.mv', data: modelData });
+  const envelope: CommandEnvelope = envelope_error(rendered, undefined, report.renderedErr || undefined);
+  envelope.model = { kind: 'fs.mv', data: modelData };
+  return envelope;
 }
 
 /**
  * Moves or renames files or directories: the shared typed core behind the
- * parsed builtin and the typed API.
+ * parsed builtin and the typed API. Several sources, a trailing slash, or a
+ * target directory go into one folder, proved once before anything is
+ * moved; anything else there refuses the whole command, every source
+ * reported not moved.
  *
- * @param options - Sources and destination.
+ * @param options - Sources, destination, and whether the destination must be a folder.
  * @returns An envelope whose rendered text reports results and whose
  *   `fs.mv` model carries per-source outcomes.
  */
 export async function mv_run(options: MvOptions): Promise<CommandEnvelope> {
-  const sources: string[] = options.sources;
-  const dest: string = options.dest;
-
+  const { sources, dest }: MvOptions = options;
   if (sources.length === 0 || dest === '') {
     return envelope_error(`${chalk.red('Usage: mv <source...> <dest>')}\n`);
   }
-
   const destPath: string = await path_resolve(dest);
   // Written where the store keeps it: into a linked folder lands in the link's target.
   const destStore: string = await storePath_resolve(destPath);
-  const listCache: ListingCache = listingCache_get();
   const dispatcher: VFSDispatcher = vfsDispatcher_get();
-  let successCount: number = 0;
-  let failCount: number = 0;
-  let rendered: string = '';
-  let renderedErr: string = '';
-  const outcomes: MvOutcome[] = [];
-
-  for (const src of sources) {
-    try {
-      const srcPath: string = await path_resolve(src);
-      // The entry itself: moving a link moves the link, not what it points at.
-      const srcStore: string = await storePath_resolve(srcPath, { entry: true });
-
-      // For multiple sources, show which file we're moving
-      if (sources.length > 1) {
-        rendered += `${chalk.gray(`Moving ${srcPath}...`)}\n`;
-      } else {
-        rendered += `Moving ${srcPath} to ${destPath}...\n`;
-      }
-
-      const moved: VfsOutcome = await entry_move(dispatcher, { srcStore, destStore, srcPath, intoFolder: dest.endsWith('/') });
-      const success: boolean = moved.ok;
-
-      if (sources.length === 1) {
-        rendered += `${mv_render(srcPath, destPath, success)}\n`;
-      }
-      if (!moved.ok) {
-        // The mount said WHY; a bare "Failed to move" makes an operator
-        // guess at a reason that was already known.
-        const said: string = moved.reason ?? vfsRefusal_text('rename', moved, srcPath, destPath);
-        renderedErr += `${chalk.red(said.startsWith('mv:') ? said : `mv: ${said}`)}\n`;
-      }
-
-      outcomes.push({ source: srcPath, moved: success });
-      if (success) {
-        successCount++;
-        // Invalidate the source's parent AND the moved subtree: listings
-        // cached beneath the old path would otherwise serve the vanished
-        // tree until their TTL expires.
-        listings_invalidate(listCache, [srcPath, srcStore]);
-      } else {
-        failCount++;
-      }
-    } catch (e: unknown) {
-      const msg: string = e instanceof Error ? e.message : String(e);
-      renderedErr += `${chalk.red(`mv: ${src}: ${msg}`)}\n`;
-      outcomes.push({ source: src, moved: false });
-      failCount++;
-    }
+  const intoFolder: boolean = options.intoFolder === true || sources.length > 1 || dest.endsWith('/');
+  const report: MoveReport = { rendered: '', renderedErr: '', outcomes: [] };
+  const refused: string | null = intoFolder ? await targetFolder_prove(dispatcher, 'mv', destStore, destPath) : null;
+  if (refused !== null) {
+    report.renderedErr = `${chalk.red(refused)}\n`;
+    report.outcomes = (await operands_fix(sources)).map((source: string): MvOutcome => ({ source, moved: false }));
+    return mvEnvelope_make(report, destPath, sources.length > 1);
   }
-
-  // Invalidate the destination subtree (a moved directory replaces whatever
-  // listings were cached beneath it) and its parent.
+  const listCache: ListingCache = listingCache_get();
+  const place: MovePlace = { dispatcher, listCache, destPath, destStore, intoFolder, count: sources.length };
+  for (const src of sources) await source_move(place, src, report);
+  // The destination subtree (a moved directory replaces whatever listings
+  // were cached beneath it) and its parent.
   listings_invalidate(listCache, [destPath, destStore]);
-
-  // Summary for multiple files
-  if (sources.length > 1) {
-    if (failCount === 0) {
-      rendered += `${chalk.green(`✓ Moved ${successCount} file(s) to ${destPath}`)}\n`;
-    } else {
-      rendered += `${chalk.yellow(`⚠ Moved ${successCount} file(s), ${failCount} failed`)}\n`;
-    }
-  }
-
-  const modelData: MvModelData = { dest: destPath, outcomes, moved: successCount, failed: failCount };
-  if (failCount > 0) {
-    const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);
-    envelope.model = { kind: 'fs.mv', data: modelData };
-    return envelope;
-  }
-  return envelope_ok(rendered, { kind: 'fs.mv', data: modelData });
+  return mvEnvelope_make(report, destPath, sources.length > 1);
 }

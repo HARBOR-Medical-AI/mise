@@ -156,7 +156,7 @@ describe('a rename hands its naming to the mount', () => {
     const d = new VFSDispatcher(recorder('', [], { rename: async (...args: unknown[]): Promise<VfsOutcome> => { calls.push(args); return vfs_ok(true); } }));
     await d.rename('/a', '/b');
     await d.rename('/a', '/b', { mvNaming: true, intoFolder: true });
-    expect(calls).toEqual([['/a', '/b'], ['/a', '/b', { mvNaming: true, intoFolder: true }]]);
+    expect(calls).toEqual([['/a', '/b'], ['/a', '/b', expect.objectContaining({ mvNaming: true, intoFolder: true })]]);
   });
 
   it('moves nothing out of or into a parent of mounts, or a path below one, as asked or as resolved', async () => {

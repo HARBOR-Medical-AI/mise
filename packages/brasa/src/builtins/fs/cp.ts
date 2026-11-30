@@ -32,9 +32,8 @@ import { command_declare, type CommandArguments, type CommandGrammar } from '../
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import type { ListingCache } from '../../core/backend.js';
-import { destination_ask, destination_missing, operands_fix } from './destination.js';
+import { destination_ask, destination_missing, operands_fix, targetFolder_prove } from './destination.js';
 import { cp_render, vfsRefusal_text, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
-import { pathEntry_find, entry_isFolder } from './entries.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 
@@ -77,7 +76,7 @@ async function cp_handle(args: CommandArguments<typeof CP_GRAMMAR>): Promise<Com
   // `--target-directory <dir>` names the TARGET DIRECTORY, so every operand
   // is a source: the shell's own answer to "several things, one destination".
   const target: string | undefined = args.options.targetDirectory;
-  if (target !== undefined) return cp_run({ sources: paths, dest: target, recursive });
+  if (target !== undefined) return cp_run({ sources: paths, dest: target, recursive, intoFolder: true });
   // `-t` alone is that line with the directory not said: a question
   // (an-absent-value-is-a-question), and the answer wants a directory:
   // `cp a b` without it means copy a ONTO b, the right reading of that line
@@ -93,7 +92,7 @@ async function cp_handle(args: CommandArguments<typeof CP_GRAMMAR>): Promise<Com
       exitCode_set(1);
       return envelope_error('', undefined, `${chalk.red(destination_missing('cp'))}\n`);
     }
-    return cp_run({ sources, dest: chosen, recursive });
+    return cp_run({ sources, dest: chosen, recursive, intoFolder: args.options.askTarget });
   }
   // The last operand is the destination, all others are sources.
   return cp_run({ sources: paths.slice(0, -1), dest: paths[paths.length - 1] ?? '', recursive });
@@ -149,6 +148,8 @@ export interface CpOptions {
   dest: string;
   /** Copy directories recursively. */
   recursive?: boolean;
+  /** The destination must be one folder (a target directory): anything else refuses the command. Several sources ask it too. */
+  intoFolder?: boolean;
 }
 
 /**
@@ -165,94 +166,120 @@ function destination_invalidate(listCache: ListingCache, names: readonly string[
   }
 }
 
+/** What a copy says as it goes, and each source's outcome. */
+interface CopyReport {
+  /** The progress and results. */
+  rendered: string;
+  /** Every refusal, each in its mount's words. */
+  renderedErr: string;
+  /** Each source, copied or not. */
+  outcomes: CpOutcome[];
+}
+
+/** One copy's place: the session's filesystem, the destination as named and as kept, and how the copy is asked. */
+interface CopyPlace {
+  /** The session's filesystem. */
+  dispatcher: VFSDispatcher;
+  /** The destination as the session names it. */
+  destPath: string;
+  /** The destination where the store keeps it. */
+  destStore: string;
+  /** Whether folders are copied, and whether the destination must be one folder. */
+  recursive: boolean;
+  /** The destination must be one folder. */
+  intoFolder: boolean;
+  /** How many sources there are, for what is said. */
+  count: number;
+}
+
+/**
+ * Copies one source. The mount chooses the final path alone: into a folder
+ * the destination holds, under the name the source was written with
+ * (before any link on it was followed).
+ *
+ * @param place - Where it goes, and how.
+ * @param src - The source as written.
+ * @param report - What is said, and the outcomes.
+ */
+async function source_copy(place: CopyPlace, src: string, report: CopyReport): Promise<void> {
+  try {
+    const srcPath: string = await path_resolve(src);
+    report.rendered += place.count > 1 ? `${chalk.gray(`Copying ${srcPath}...`)}\n` : `Copying ${srcPath} to ${place.destPath}...\n`;
+    const name: string = path.posix.basename(srcPath);
+    // Copied from where the store keeps it (a /proc data path, a link); named as it was asked.
+    const copied: VfsOutcome = await place.dispatcher.cp(await storePath_resolve(srcPath), place.destStore, {
+      recursive: place.recursive,
+      ...(place.intoFolder ? { intoFolder: true } : {}),
+      ...(name === '' ? {} : { name }),
+    });
+    if (place.count === 1) report.rendered += `${cp_render(srcPath, place.destPath, copied.ok)}\n`;
+    if (!copied.ok) {
+      // The mount said WHY; one `cp:`, as mv says its own.
+      const said: string = copied.reason ?? vfsRefusal_text('cp', copied, srcPath, place.destPath);
+      report.renderedErr += `${chalk.red(said.startsWith('cp:') ? said : `cp: ${said}`)}\n`;
+    }
+    report.outcomes.push({ source: srcPath, copied: copied.ok });
+  } catch (e: unknown) {
+    const msg: string = e instanceof Error ? e.message : String(e);
+    report.renderedErr += `${chalk.red(`cp: ${src}: ${msg}`)}\n`;
+    report.outcomes.push({ source: src, copied: false });
+  }
+}
+
+/**
+ * The copy's envelope: what was said, the summary for several sources, and
+ * each source's outcome.
+ *
+ * @param report - What was said, and the outcomes.
+ * @param destPath - The destination as the session names it.
+ * @param several - Whether there were several sources.
+ * @returns The envelope, an error when any source was not copied.
+ */
+function cpEnvelope_make(report: CopyReport, destPath: string, several: boolean): CommandEnvelope {
+  const successCount: number = report.outcomes.filter((outcome: CpOutcome): boolean => outcome.copied).length;
+  const failCount: number = report.outcomes.length - successCount;
+  let rendered: string = report.rendered;
+  if (several) {
+    rendered += failCount === 0
+      ? `${chalk.green(`✓ Copied ${successCount} file(s) to ${destPath}`)}\n`
+      : `${chalk.yellow(`⚠ Copied ${successCount} file(s), ${failCount} failed`)}\n`;
+  }
+  const modelData: CpModelData = { dest: destPath, outcomes: report.outcomes, copied: successCount, failed: failCount };
+  if (failCount === 0) return envelope_ok(rendered, { kind: 'fs.cp', data: modelData });
+  const envelope: CommandEnvelope = envelope_error(rendered, undefined, report.renderedErr || undefined);
+  envelope.model = { kind: 'fs.cp', data: modelData };
+  return envelope;
+}
+
 /**
  * Copies files or directories: the shared typed core behind the parsed
- * builtin and the typed API.
+ * builtin and the typed API. Several sources, or a target directory, go
+ * into one folder, proved once before anything is copied; anything else
+ * there refuses the whole command, every source reported not copied.
  *
- * @param options - Sources, destination, and the recursive flag.
+ * @param options - Sources, destination, the recursive flag, and whether the destination must be a folder.
  * @returns An envelope whose rendered text reports results and whose
  *   `fs.cp` model carries per-source outcomes.
  */
 export async function cp_run(options: CpOptions): Promise<CommandEnvelope> {
-  const sources: string[] = options.sources;
-  const dest: string = options.dest;
-
+  const { sources, dest }: CpOptions = options;
   if (sources.length === 0 || dest === '') {
     return envelope_error(`${chalk.red('Usage: cp [-r] <source...> <dest>')}\n`);
   }
-
-  const recursive: boolean = options.recursive ?? false;
-
   const destPath: string = await path_resolve(dest);
   // Written where the store keeps it: into a linked folder lands in the link's target.
   const destStore: string = await storePath_resolve(destPath);
-  const listCache: ListingCache = listingCache_get();
-  let successCount: number = 0;
-  let failCount: number = 0;
-  let rendered: string = '';
-  let renderedErr: string = '';
-  const outcomes: CpOutcome[] = [];
-
-  for (const src of sources) {
-    try {
-      const srcPath: string = await path_resolve(src);
-
-      // For multiple sources, show which file we're copying
-      if (sources.length > 1) {
-        rendered += `${chalk.gray(`Copying ${srcPath}...`)}\n`;
-      } else {
-        rendered += `Copying ${srcPath} to ${destPath}...\n`;
-      }
-
-      // Into a folder the destination names, the copy keeps its name.
-      const dispatcher: VFSDispatcher = vfsDispatcher_get();
-      const finalDest: string = entry_isFolder(await pathEntry_find(dispatcher, destStore)) && !dispatcher.path_isVirtual(destStore)
-        ? path.posix.join(destStore, path.posix.basename(srcPath))
-        : destStore;
-      // Copied from where the store keeps it (a /proc data path, a link); named as it was asked.
-      const copied: VfsOutcome = await dispatcher.cp(await storePath_resolve(srcPath), finalDest, { recursive });
-      const success: boolean = copied.ok;
-
-      if (sources.length === 1) {
-        rendered += `${cp_render(srcPath, destPath, success)}\n`;
-      }
-
-      if (!copied.ok) {
-        // The mount said WHY; a bare "Failed to copy" makes an operator
-        // guess at a reason that was already known. One `cp:`, as mv says its own.
-        const said: string = copied.reason ?? vfsRefusal_text('cp', copied, srcPath, destPath);
-        renderedErr += `${chalk.red(said.startsWith('cp:') ? said : `cp: ${said}`)}\n`;
-      }
-      outcomes.push({ source: srcPath, copied: success });
-      if (success) {
-        successCount++;
-      } else {
-        failCount++;
-      }
-    } catch (e: unknown) {
-      const msg: string = e instanceof Error ? e.message : String(e);
-      renderedErr += `${chalk.red(`cp: ${src}: ${msg}`)}\n`;
-      outcomes.push({ source: src, copied: false });
-      failCount++;
-    }
+  const dispatcher: VFSDispatcher = vfsDispatcher_get();
+  const intoFolder: boolean = options.intoFolder === true || sources.length > 1;
+  const report: CopyReport = { rendered: '', renderedErr: '', outcomes: [] };
+  const refused: string | null = intoFolder ? await targetFolder_prove(dispatcher, 'cp', destStore, destPath) : null;
+  if (refused !== null) {
+    report.renderedErr = `${chalk.red(refused)}\n`;
+    report.outcomes = (await operands_fix(sources)).map((source: string): CpOutcome => ({ source, copied: false }));
+    return cpEnvelope_make(report, destPath, sources.length > 1);
   }
-
-  destination_invalidate(listCache, [destPath, destStore]);
-
-  // Summary for multiple files
-  if (sources.length > 1) {
-    if (failCount === 0) {
-      rendered += `${chalk.green(`✓ Copied ${successCount} file(s) to ${destPath}`)}\n`;
-    } else {
-      rendered += `${chalk.yellow(`⚠ Copied ${successCount} file(s), ${failCount} failed`)}\n`;
-    }
-  }
-
-  const modelData: CpModelData = { dest: destPath, outcomes, copied: successCount, failed: failCount };
-  if (failCount > 0) {
-    const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);
-    envelope.model = { kind: 'fs.cp', data: modelData };
-    return envelope;
-  }
-  return envelope_ok(rendered, { kind: 'fs.cp', data: modelData });
+  const place: CopyPlace = { dispatcher, destPath, destStore, recursive: options.recursive ?? false, intoFolder, count: sources.length };
+  for (const src of sources) await source_copy(place, src, report);
+  destination_invalidate(listingCache_get(), [destPath, destStore]);
+  return cpEnvelope_make(report, destPath, sources.length > 1);
 }

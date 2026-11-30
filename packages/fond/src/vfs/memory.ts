@@ -12,7 +12,8 @@ import * as path from 'path';
 import { Result, Ok, Err } from '../result.js';
 import { errorStack } from '../errorStack.js';
 import type { VFSProvider, VFSItem, CpOptions, HolderProof, RenameOptions, WriteOptions } from './provider.js';
-import { vfs_ok, vfs_fail, vfs_failHeld, type VfsOutcome } from './outcome.js';
+import { childPath_join, copyShortfall_say, type CopyRefusal } from './naming.js';
+import { vfs_ok, vfs_fail, vfs_failHeld, errno_words, type VfsErrno, type VfsOutcome } from './outcome.js';
 
 /** One entry: a folder, or a file and its bytes. */
 interface MemoryNode {
@@ -27,10 +28,31 @@ interface MemoryNode {
  */
 export type MemorySeed = Readonly<Record<string, string | null>>;
 
+/** How an entry is named at a destination: into a folder there, whether a folder is required, and the name it takes. */
+interface EntryNaming {
+  /** Into a folder the destination holds, the entry takes a name there. */
+  readonly into: boolean;
+  /** Anything but one folder at the destination is refused. */
+  readonly required: boolean;
+  /** The name it takes in the folder; absent, its own. */
+  readonly name?: string;
+}
+
+/** One entry a copy did not write: its errno, and why in words. */
+interface EntryRefusal {
+  /** Why, as a kernel says it. */
+  readonly errno: VfsErrno;
+  /** Why, in words. */
+  readonly cause: string;
+}
+
 /** A filesystem held in memory, answering every operation the contract names. */
 export class MemoryVfsProvider implements VFSProvider {
   /** The prefix it claims; empty for a session's whole filesystem. */
   prefix: string;
+
+  /** A copy or a move into a folder proves it one folder and refuses anything else. */
+  readonly intoFolderOffered: boolean = true;
 
   /** Who owns what it holds, as a listing says. */
   private readonly owner: string;
@@ -211,18 +233,21 @@ export class MemoryVfsProvider implements VFSProvider {
   }
 
   /**
-   * The path a rename gives its entry: mv's naming, chosen here alone, puts
-   * it into a folder the destination holds (or one written with a slash)
-   * under its own name.
+   * The path an entry takes at a destination, chosen here alone for a
+   * rename and a copy alike: into a folder the destination holds, under
+   * the name asked (one component, directly inside it) or its own; a
+   * destination that must be a folder and is not, refused.
    *
    * @param from - The entry's key.
    * @param named - The destination's key.
-   * @param options - The naming asked for.
-   * @returns The entry's new key.
+   * @param naming - Whether it goes into a folder there, whether one is required, and its name.
+   * @returns The entry's new key, or why not (`ENOENT`, `ENOTDIR`, `EINVAL`).
    */
-  private renameTarget_derive(from: string, named: string, options: RenameOptions): string {
-    const into: boolean = options.intoFolder === true || (options.mvNaming === true && this.nodes.get(named)?.type === 'dir');
-    return into ? path.posix.join(named, path.posix.basename(from)) : named;
+  private entryTarget_derive(from: string, named: string, naming: EntryNaming): VfsOutcome<string> {
+    const there: MemoryNode | undefined = this.nodes.get(named);
+    if (naming.into && there?.type === 'dir') return childPath_join(named, naming.name ?? path.posix.basename(from));
+    if (naming.required) return vfs_fail(there === undefined ? 'ENOENT' : 'ENOTDIR');
+    return vfs_ok(named);
   }
 
   /**
@@ -247,8 +272,10 @@ export class MemoryVfsProvider implements VFSProvider {
     if (node === undefined) return vfs_fail('ENOENT');
     if (from === this.root_get()) return vfs_fail('EPERM');
     if (named === from || named.startsWith(`${from}/`)) return vfs_fail('EINVAL', `cannot move ${from} to ${named}: a destination inside what is moved`);
-    const to: string = this.renameTarget_derive(from, named, options);
-    const refused: VfsOutcome | null = this.parent_check(to);
+    const target: VfsOutcome<string> = this.entryTarget_derive(from, named, { into: options.intoFolder === true || options.mvNaming === true, required: options.intoFolder === true });
+    if (!target.ok) return target;
+    const to: string = target.value;
+    const refused: VfsOutcome | null = this.parent_check(to) ?? this.finalPath_refuse(options, to);
     if (refused !== null) return refused;
     if (this.nodes.has(to)) return vfs_fail('EEXIST', `Destination exists: ${to}`);
     // The entry and, for a folder, everything under it take the new name.
@@ -283,24 +310,115 @@ export class MemoryVfsProvider implements VFSProvider {
     return vfs_ok(true);
   }
 
+  /**
+   * The refusal the caller's check of a path to be written gives, if any.
+   *
+   * @param options - The act's options, holding the check when one was given.
+   * @param final - The path about to be written.
+   * @returns The refusal, or null when the path may be written.
+   */
+  private finalPath_refuse(options: Pick<CpOptions, 'finalPath_check'>, final: string): VfsOutcome | null {
+    const allowed: VfsOutcome | undefined = options.finalPath_check?.(final);
+    return allowed === undefined || allowed.ok ? null : allowed;
+  }
+
+  /**
+   * Copies an entry, and for a folder all it holds, create-only: into a
+   * folder the destination holds it takes the name asked (or its own); a
+   * file never replaces anything, and a folder already there takes in only
+   * the children it does not hold. Each child held there is refused, and
+   * what is below it with it; the refusal says the first and how many.
+   *
+   * @param src - The path copied.
+   * @param dest - Its new path, or a folder it goes into.
+   * @param options - Whether a folder may be copied, whether the destination
+   *   must be a folder, the name, and the check of each path written.
+   * @returns Done, or why not.
+   *
+   * @example
+   * ```ts
+   * await mount.cp('/home/docs', '/home/backup', { recursive: true }); // /home/backup/docs when backup is a folder
+   * ```
+   */
   async cp(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
     const from: string = this.key_derive(src);
-    const to: string = this.key_derive(dest);
     const node: MemoryNode | undefined = this.nodes.get(from);
     if (node === undefined) return vfs_fail('ENOENT');
-    if (node.type === 'dir' && !options.recursive) return vfs_fail('EISDIR');
-    const refused: VfsOutcome | null = this.parent_check(to);
+    if (node.type === 'dir' && options.recursive !== true) return vfs_fail('EISDIR');
+    const target: VfsOutcome<string> = this.entryTarget_derive(from, this.key_derive(dest), { into: true, required: options.intoFolder === true, ...(options.name === undefined ? {} : { name: options.name }) });
+    if (!target.ok) return target;
+    const to: string = target.value;
+    if (to === from || (node.type === 'dir' && to.startsWith(`${from}/`))) return vfs_fail('EINVAL', `cannot copy ${from} to ${to}: a destination inside what is copied`);
+    const refused: VfsOutcome | null = this.parent_check(to) ?? this.copyRoot_refuse(node, to) ?? this.finalPath_refuse(options, to);
     if (refused !== null) return refused;
-    const target: MemoryNode | undefined = this.nodes.get(to);
-    if (target !== undefined && (target.type === 'dir') !== (node.type === 'dir')) {
-      return vfs_fail(target.type === 'dir' ? 'EISDIR' : 'ENOTDIR');
-    }
-    for (const key of [...this.nodes.keys()]) {
-      if (key === from || key.startsWith(`${from}/`)) {
-        const copied: MemoryNode = this.nodes.get(key) as MemoryNode;
-        this.nodes.set(to + key.slice(from.length), { ...copied, content: Buffer.from(copied.content) });
+    if (!this.nodes.has(to)) this.nodes.set(to, { ...node, content: Buffer.from(node.content) });
+    return node.type === 'dir' ? this.copyChildren_write(from, to, options) : vfs_ok(true);
+  }
+
+  /**
+   * The refusal of a copy's root that something holds: a file never
+   * replaces a file or a folder, and a folder never a file. A folder there
+   * for a folder is taken in, child by child.
+   *
+   * @param node - What is copied.
+   * @param to - Where it goes.
+   * @returns The refusal, or null.
+   */
+  private copyRoot_refuse(node: MemoryNode, to: string): VfsOutcome | null {
+    const held: MemoryNode | undefined = this.nodes.get(to);
+    if (held === undefined || (held.type === 'dir' && node.type === 'dir')) return null;
+    if (node.type === 'dir') return vfs_fail('ENOTDIR');
+    return held.type === 'dir' ? vfs_fail('EISDIR') : vfs_fail('EEXIST', `Destination exists: ${to}`);
+  }
+
+  /**
+   * Writes everything below a copied folder, parents first, create-only.
+   *
+   * @param from - The source folder's key.
+   * @param to - The folder it became.
+   * @param options - The check of each path written.
+   * @returns Done, or the first refusal's errno with the tally in words.
+   */
+  private copyChildren_write(from: string, to: string, options: CpOptions): VfsOutcome {
+    const below: string[] = [...this.nodes.keys()].filter((key: string): boolean => key.startsWith(`${from}/`)).sort();
+    const refusedFolders: string[] = [];
+    let failed: number = 0;
+    let untried: number = 0;
+    let first: CopyRefusal | null = null;
+    let firstErrno: VfsErrno = 'EIO';
+    for (const key of below) {
+      const relative: string = key.slice(from.length + 1);
+      if (refusedFolders.some((folder: string): boolean => relative.startsWith(`${folder}/`))) {
+        untried++;
+        continue;
       }
+      const refusal: EntryRefusal | null = this.copyEntry_write(key, `${to}/${relative}`, options);
+      if (refusal === null) continue;
+      failed++;
+      if (first === null) {
+        first = { relative, cause: refusal.cause };
+        firstErrno = refusal.errno;
+      }
+      if (this.nodes.get(key)?.type === 'dir') refusedFolders.push(relative);
     }
-    return vfs_ok(true);
+    if (first === null) return vfs_ok(true);
+    return vfs_fail(firstErrno, copyShortfall_say(to, { total: below.length, failed, untried, first }));
+  }
+
+  /**
+   * Writes one entry below a copied folder, unless its path is refused or held.
+   *
+   * @param key - The entry's key.
+   * @param target - Its place in the copy.
+   * @param options - The check of each path written.
+   * @returns Null when written, else why not.
+   */
+  private copyEntry_write(key: string, target: string, options: CpOptions): EntryRefusal | null {
+    const refused: VfsOutcome | null = this.finalPath_refuse(options, target);
+    if (refused !== null && !refused.ok) return { errno: refused.errno, cause: refused.reason ?? errno_words(refused.errno) };
+    if (this.nodes.has(target)) return { errno: 'EEXIST', cause: 'already held: nothing is copied onto it' };
+    const node: MemoryNode = this.nodes.get(key) as MemoryNode;
+    this.nodes.set(target, { ...node, content: Buffer.from(node.content) });
+    return null;
   }
 }

@@ -55,11 +55,46 @@ export interface VFSItem {
 }
 
 /**
+ * A check of the path a copy or a move will write, made by the mount once
+ * it has settled that path and before it writes there: the dispatcher's
+ * answer to who owns it (`EXDEV` for another mount's) and, for a copy,
+ * whether it lies in what is copied (`EINVAL`).
+ *
+ * @param final - The absolute path about to be written.
+ * @returns Done when the write may go there, or why not.
+ *
+ * @example
+ * ```ts
+ * const check: FinalPathCheck = (final: string): VfsOutcome => vfs_ok(true);
+ * ```
+ */
+export type FinalPathCheck = (final: string) => VfsOutcome;
+
+/**
  * Options for VFS copy operations.
  */
 export interface CpOptions {
   /** Recursively copy subdirectories. */
   recursive?: boolean;
+  /**
+   * The destination must be one folder the copy goes into, keeping its
+   * name (several sources, a target directory): anything else there is
+   * refused and nothing is written (`ENOENT`, `ENOTDIR`, `EPERM`).
+   */
+  intoFolder?: boolean;
+  /**
+   * The name the copy takes inside a folder the destination holds: the
+   * source's name as the operator wrote it, before any link was followed.
+   * One component, which the mount checks; absent, the source's own name.
+   */
+  name?: string;
+  /**
+   * Asked of every path the copy is about to write, before it writes there.
+   *
+   * @param final - The absolute path about to be written.
+   * @returns Done when the write may go there, or why not.
+   */
+  finalPath_check?(final: string): VfsOutcome;
 }
 
 /**
@@ -134,6 +169,13 @@ export interface RenameOptions {
   readonly mvNaming?: boolean;
   /** The destination was written with a trailing slash: a folder the entry goes into, keeping its name. */
   readonly intoFolder?: boolean;
+  /**
+   * Asked of the path the entry will take, once the mount has settled it and before it moves anything.
+   *
+   * @param final - The absolute path the entry will take.
+   * @returns Done when the move may go there, or why not.
+   */
+  finalPath_check?(final: string): VfsOutcome;
 }
 
 /**
@@ -206,6 +248,13 @@ export interface VFSProvider {
    * copies only within itself, and the dispatcher refuses any other pair.
    */
   readonly copiesOut?: boolean;
+
+  /**
+   * Whether this mount's `cp` and `rename` honour `intoFolder`: the
+   * destination proved one folder, and anything else refused with nothing
+   * written. Absent or false, an act that needs a folder is not asked of it.
+   */
+  readonly intoFolderOffered?: boolean;
 
   /**
    * Proves that nothing stands at a path this mount owns.

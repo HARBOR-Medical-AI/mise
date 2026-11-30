@@ -59,6 +59,17 @@ describe('cp through a link', () => {
     expect([...store.entries.keys()].some((key: string): boolean => key.startsWith(`${VIA_FEED}/`))).toBe(false);
   });
 
+  it('copies a linked folder itself into a folder under the link\'s own name, holding what the link points at', async () => {
+    store.entries.set(`${HOME}/backup`, { type: 'dir' });
+    const envelope: CommandEnvelope = await builtin_cp(['-r', VIA_FEED, `${HOME}/backup`]);
+    expect(envelope.status).toBe('ok');
+    const copy: string = `${HOME}/backup/home_alice_uploads_set`;
+    expect(store.entries.get(copy)?.type).toBe('dir');
+    expect(store.entries.get(`${copy}/hello.txt`)?.content).toBe('hello\nworld\n');
+    expect(store.entries.get(`${copy}/inner/deep.txt`)?.content).toBe('deep\n');
+    expect(store.entries.has(`${HOME}/backup/set`)).toBe(false);
+  });
+
   it('forgets the listings of the destination by both its names', async () => {
     await builtin_cp([`${LINKED}/hello.txt`, `${VIA_PROC}/copy.txt`]);
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${VIA_PROC}/copy.txt`);

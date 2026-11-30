@@ -148,6 +148,8 @@ export class ChRISResource {
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
   private _lazyMethodName: string | null = null;
   private _lazyObjProvider: (() => Promise<unknown>) | null = null;
+  /** Whether the last `resources_getAll` walk's first page came as a list carrying an array of items. */
+  private _firstPageWhole: boolean = false;
 
   constructor() {
     // Client initialization is deferred
@@ -343,6 +345,7 @@ export class ChRISResource {
     let allTableData: Record<string, unknown>[] = [];
     let selectedFields: string[] = [];
     let stopped: string | null = null;
+    this._firstPageWhole = false;
 
     while (true) {
       const pageOptions: Partial<ListOptions> = { ...options, limit, offset };
@@ -366,6 +369,7 @@ export class ChRISResource {
         if (offset > 0 && this.rawCount_read() === null) {
           throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list of items`);
         }
+        if (offset === 0) this._firstPageWhole = this.rawCount_read() !== null;
         result = this.resources_filterByFields(await this.resourceFields_get(asked));
       } catch (error: unknown) {
         // A walk that never started is a FAILED listing and stays a failure:
@@ -423,6 +427,23 @@ export class ChRISResource {
         },
       }),
     };
+  }
+
+  /**
+   * Whether the last {@link resources_getAll} walk's first page was fetched
+   * and came as a list carrying an array of items. Its null answers "nothing
+   * here" only then: a resource never bound to a fetch, or a first answer
+   * that is no list, gives null too, and says nothing.
+   *
+   * @returns True when the first page came whole.
+   *
+   * @example
+   * ```ts
+   * const empty: boolean = (await resource.resources_getAll()) === null && resource.firstPage_isWhole();
+   * ```
+   */
+  firstPage_isWhole(): boolean {
+    return this._firstPageWhole;
   }
 
   /**

@@ -227,7 +227,7 @@ describe('cp success (through the shared retrieve engine)', () => {
 
     expect((await provider.cp('/net/pacs/query_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(true);
     expect(mockEngine.retrieve_fireAndWatch).toHaveBeenCalled();
-    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial');
+    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial', {});
   });
 
   it('parses real listing paths (with the /queries/ segment) for cp', async () => {
@@ -245,7 +245,7 @@ describe('cp success (through the shared retrieve engine)', () => {
     mockCopyRecursively.mockResolvedValue(true);
 
     expect((await provider.cp('/net/pacs/queries/q_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(true);
-    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial');
+    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial', {});
   });
 
   it('skips the watch entirely when the series is already registered', async () => {
