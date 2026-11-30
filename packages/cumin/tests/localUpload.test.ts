@@ -70,6 +70,24 @@ describe('nothing is placed anywhere but below the destination', () => {
     expect(landed).toEqual(['/home/ada/inbox/study/scan.txt']);
   });
 
+  it('a folder written through a link is read where it was listed: each child joined to the path as written, never folded', async () => {
+    const spelled: Record<string, string> = { '/fixture/link/../scan.txt': 'where the link leads' };
+    const disk: IStorageProvider = {
+      isDirectory: async (where: string): Promise<boolean> => where === '/fixture/link/..',
+      readdir: async (): Promise<string[]> => ['scan.txt'],
+      readBinary: async (where: string): Promise<ArrayBuffer | null> => (where in spelled ? new TextEncoder().encode(spelled[where]).buffer as ArrayBuffer : null),
+      join: (left: string, right: string): string => path.posix.join(left, right),
+      basename: (where: string): string => path.posix.basename(where),
+    } as unknown as IStorageProvider;
+    const read: string[] = [];
+    const reading: LocalFileStore = async (content: Blob, target: string): Promise<boolean> => {
+      read.push(`${target} ${await content.text()}`);
+      return true;
+    };
+    expect(await localPath_upload(disk, '/fixture/link/..', '/home/ada/inbox', reading, 'fixture')).toBe(true);
+    expect(read).toEqual(['/home/ada/inbox/fixture/scan.txt where the link leads']);
+  });
+
   it('an entry named .. or holding a slash is refused, and its siblings are stored', async () => {
     const odd: Record<string, string[] | string> = { '/fixture/study': ['..', 'a/b', 'scan.txt'], '/fixture/study/scan.txt': 'scan' };
     expect(await localPath_upload(disk_make(odd), '/fixture/study', '/home/ada/inbox', store)).toBe(false);

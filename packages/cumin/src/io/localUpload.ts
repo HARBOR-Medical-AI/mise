@@ -39,13 +39,15 @@ import { errorStack } from "../error/errorStack.js";
 export type LocalFileStore = (content: Blob, target: string) => Promise<boolean>;
 
 /**
- * A ChRIS path one name further down.
+ * A path one name further down, the folder's spelling kept as written (a
+ * local `link/..` is not folded, so a child is read where its folder was
+ * listed): a ChRIS path, or a local one.
  *
- * @param folder - The ChRIS folder.
- * @param name - The name in it.
+ * @param folder - The folder, as written.
+ * @param name - The name in it, one entry (no slash, not `.` or `..`).
  * @returns The joined path, one slash between.
  */
-function remotePath_join(folder: string, name: string): string {
+function path_joinOne(folder: string, name: string): string {
   return folder.endsWith('/') ? folder + name : `${folder}/${name}`;
 }
 
@@ -101,9 +103,9 @@ async function localTree_store(provider: IStorageProvider, localPath: string, ta
     if (folder ?? await provider.isDirectory(localPath)) {
       let stored: boolean = true;
       for (const entry of await provider.readdir(localPath)) {
-        const child: string = provider.join(localPath, entry);
+        const child: string = path_joinOne(localPath, entry);
         if (!name_isBelow(entry)) stored = placeOutside_say(child, target);
-        else if (!await localTree_store(provider, child, remotePath_join(target, entry), store)) stored = false;
+        else if (!await localTree_store(provider, child, path_joinOne(target, entry), store)) stored = false;
       }
       return stored;
     }
@@ -151,5 +153,5 @@ export async function localPath_upload(provider: IStorageProvider, localPath: st
   if (folderName === null) return localTree_store(provider, localPath, remotePath, store, true);
   const name: string = folderName ?? provider.basename(localPath);
   if (!name_isBelow(name)) return placeOutside_say(localPath, remotePath);
-  return localTree_store(provider, localPath, remotePath_join(remotePath, name), store, true);
+  return localTree_store(provider, localPath, path_joinOne(remotePath, name), store, true);
 }
