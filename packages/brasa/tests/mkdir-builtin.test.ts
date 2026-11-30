@@ -168,6 +168,18 @@ describe('mkdir', () => {
     expect(await itemNames_list('/home/chris')).not.toContain('a.txt:dir');
   });
 
+  it('-p takes what the mount proved holds the path, never the first row its parent lists: twins, or something unnamed, are not a folder', async () => {
+    // The listing shows `here` as a folder; the mount's proof found a folder and a file sharing it, or could not say.
+    for (const held of [{ kind: 'ambiguous', holders: ['dir', 'file'] }, null] as const) {
+      (state.store as Partial<VFSProvider>).mkdirTree = async () => ({ ok: false, errno: 'EEXIST', held });
+      const twins: CommandEnvelope = await builtin_mkdir(['-p', 'here']);
+      expect(twins.status).toBe('error');
+      expect(twins.renderedErr).toContain("mkdir: cannot create directory 'here': File exists");
+    }
+    (state.store as Partial<VFSProvider>).mkdirTree = async () => ({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'dir' } });
+    expect((await builtin_mkdir(['-p', 'here'])).status).toBe('ok');
+  });
+
   it('says each path\'s refusal without abandoning the rest', async () => {
     const envelope: CommandEnvelope = await builtin_mkdir(['a.txt', 'b']);
     expect(envelope.status).toBe('error');

@@ -12,7 +12,7 @@ import * as path from 'path';
 import { Result, Ok, Err } from '../result.js';
 import { errorStack } from '../errorStack.js';
 import type { VFSProvider, VFSItem, CpOptions, HolderProof, RenameOptions, WriteOptions } from './provider.js';
-import { vfs_ok, vfs_fail, type VfsOutcome } from './outcome.js';
+import { vfs_ok, vfs_fail, vfs_failHeld, type VfsOutcome } from './outcome.js';
 
 /** One entry: a folder, or a file and its bytes. */
 interface MemoryNode {
@@ -163,7 +163,8 @@ export class MemoryVfsProvider implements VFSProvider {
 
   async mkdirTree(where: string): Promise<VfsOutcome> {
     const key: string = this.key_derive(where);
-    if (this.nodes.has(key)) return vfs_fail('EEXIST');
+    const there: MemoryNode | undefined = this.nodes.get(key);
+    if (there !== undefined) return vfs_failHeld({ kind: 'held', holder: there.type });
     const parts: string[] = key.split('/').filter((part: string): boolean => part.length > 0);
     let walked: string = '';
     for (const part of parts) {

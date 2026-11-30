@@ -25,7 +25,7 @@ jest.mock('@fnndsc/cumin', () => ({
 }));
 jest.mock('../src/jobs/index', () => mockJobs);
 
-import { procCache_get, Ok, Err, ProcFeed, ProcInstance } from '@fnndsc/cumin';
+import { procCache_get, Ok, Err, HolderClient, ProcFeed, ProcInstance } from '@fnndsc/cumin';
 import {
   ProcVfsProvider,
   feedStatus_derive,
@@ -537,10 +537,29 @@ describe("a feed's note under /proc", () => {
   it('renames the feed by its title, first line trimmed, and the cache says so at once', async () => {
     mockFeedRename.mockResolvedValueOnce(Ok(true));
     expect((await provider.write('/proc/jobs/feed_5/title', '  Brain run v2  \nignored')).ok).toBe(true);
-    expect(mockFeedRename).toHaveBeenCalledWith(5, 'Brain run v2');
+    expect(mockFeedRename).toHaveBeenCalledWith(5, 'Brain run v2', undefined);
     expect((await provider.read('/proc/jobs/feed_5/title')).ok && (await provider.read('/proc/jobs/feed_5/title'))).toEqual({ ok: true, value: 'Brain run v2' });
     mockFeedRename.mockResolvedValueOnce(Err());
     expect((await provider.write('/proc/jobs/feed_5/title', 'x')).ok).toBe(false);
+  });
+
+  it('a save handed the binding it was read under goes to that binding, title and note alike', async () => {
+    const client = {} as never;
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    expect((await provider.write('/proc/jobs/feed_5/note', 'bound words', { identity: acts })).ok).toBe(true);
+    expect(mockFeedNoteUpdate).toHaveBeenLastCalledWith(5, { content: 'bound words' }, acts);
+    mockFeedRename.mockResolvedValueOnce(Ok(true));
+    expect((await provider.write('/proc/jobs/feed_5/title', 'Bound', { identity: acts })).ok).toBe(true);
+    expect(mockFeedRename).toHaveBeenLastCalledWith(5, 'Bound', acts);
+  });
+
+  it('a save read with no connection (an identity that is no binding) is refused: nothing is asked of CUBE', async () => {
+    mockFeedNoteUpdate.mockClear();
+    const unbound = { current_is: async (): Promise<boolean> => false };
+    const refused = await provider.write('/proc/jobs/feed_5/note', 'stray words', { identity: unbound });
+    expect(refused.ok).toBe(false);
+    expect(mockFeedNoteUpdate).not.toHaveBeenCalled();
+    expect(puts).not.toContainEqual({ content: 'stray words' });
   });
 
   it('refuses any other write by name', async () => {

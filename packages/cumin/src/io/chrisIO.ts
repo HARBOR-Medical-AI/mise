@@ -350,10 +350,11 @@ export class ChrisIO {
   /**
    * Downloads a file from ChRIS by its ID.
    * @param fileId - The ID of the file to download.
+   * @param bound - The client an act was bound to, read on instead of the session's now.
    * @returns A Promise resolving to a Buffer of the file content, or null on failure.
    */
-  async file_download(fileId: number): Promise<Buffer | null> {
-    const client: Client | null = await this.client_get();
+  async file_download(fileId: number, bound?: Client): Promise<Buffer | null> {
+    const client: Client | null = bound ?? await this.client_get();
     if (!client) {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return null;
@@ -371,7 +372,6 @@ export class ChrisIO {
       }
 
       const blob: unknown = await userFile.getFileBlob();
-      
       if (!blob) {
          errorStack.stack_push("error", `File ID ${fileId} exists but returned no content/blob.`);
          return null;

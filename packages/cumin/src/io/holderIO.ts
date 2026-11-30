@@ -19,8 +19,9 @@
  * An answer about an item is one item, of that id, at a usable path, or it
  * is no answer. A request that changes anything and gets no reply has been
  * asked and is not known: a delete says so (`unanswered`), and a move asks
- * where the item is before it says anything. A gateway's 502, 503 or 504 to
- * such a request is no reply either, and nothing is asked again.
+ * where the item is before it says anything. A 502, 503 or 504 to such a
+ * request leaves its outcome unknown, just as no reply does, and nothing is
+ * asked again; the words then say what CUBE answered.
  *
  * All of it is done on one client (`HolderClient`, `./holderClient.js`):
  * the one the proof was made with, which is asked to be still the
@@ -77,9 +78,10 @@ const HTTP_OK: number = 200;
 const HTTP_BAD_REQUEST: number = 400;
 
 /**
- * The statuses a gateway in front of CUBE answers when CUBE itself gave no
- * answer in time, or none it could pass on (502, 503, 504). A change asked
- * of CUBE and answered so may have been done: it is no reply, never a refusal.
+ * The statuses a gateway in front of CUBE, or CUBE itself, answers when the
+ * request's own outcome did not come back (502, 503, 504). A change asked
+ * of CUBE and answered so may have been done: it is followed as no reply
+ * is, never taken for a refusal, and said as the status it was.
  */
 const GATEWAY_SILENCES: ReadonlySet<number> = new Set([502, 503, 504]);
 
@@ -141,6 +143,17 @@ function answer_accepts(answer: CubeAnswer | null): boolean {
 }
 
 /**
+ * Whether an answer to a change leaves what was done unknown: none came,
+ * or a 502, 503 or 504 did.
+ *
+ * @param answer - The answer, or none.
+ * @returns True when the change may or may not have been made.
+ */
+function answer_isUnknown(answer: CubeAnswer | null): boolean {
+  return answer === null || GATEWAY_SILENCES.has(answer.status);
+}
+
+/**
  * What CUBE answered, in words.
  *
  * @param answer - The answer, or none.
@@ -189,7 +202,7 @@ function storePath_spell(raw: unknown): string | null {
 function delete_settle(asked: Result<CubeAnswer | null>, failed: string, notFound?: string | null): Result<DeleteAnswer> {
   if (!asked.ok) return Err<DeleteAnswer>();
   const answer: CubeAnswer | null = asked.value;
-  if (answer === null) return Ok("unanswered");
+  if (answer === null || answer_isUnknown(answer)) return Ok("unanswered");
   if (answer_accepts(answer)) return Ok("accepted");
   const missing: boolean = answer.status === HTTP_NOT_FOUND;
   if (missing && notFound === null) return Ok("absent");
@@ -207,8 +220,9 @@ function delete_settle(asked: Result<CubeAnswer | null>, failed: string, notFoun
  * @param act - The act, for the words (`delete`, `move`).
  * @param guard - The row's address and the question before the request.
  * @param asked - The method, and a PUT's fields.
- * @returns What CUBE answered (null when no answer came, or only a gateway's
- *   502, 503 or 504 did); Err when nothing was asked (the reason stacked).
+ * @returns What CUBE answered (null when no answer came; a 502, 503 or 504
+ *   is returned as it came, and leaves what was done unknown,
+ *   {@link answer_isUnknown}); Err when nothing was asked (the reason stacked).
  */
 async function act_request(client: Client, holder: StoreHolder, act: string, guard: ActGuard, asked: ActRequest): Promise<Result<CubeAnswer | null>> {
   const refusal: string | null = itemHref_refusal(client, holder, act);
@@ -221,10 +235,7 @@ async function act_request(client: Client, holder: StoreHolder, act: string, gua
     errorStack.stack_push("error", `Did not ${act} ${holder.kind === "dir" ? "folder" : holder.kind} ID ${String(holder.id)}: the connection to CUBE changed after it was proved; nothing was asked`);
     return Err<CubeAnswer | null>();
   }
-  const answer: CubeAnswer | null = await cube_ask(client, url, asked.method, asked.template === undefined ? {} : { template: asked.template });
-  // A gateway's 5xx says only that CUBE's own answer did not come back: what
-  // was asked may have been done, so it is followed as a request with no reply.
-  return Ok(answer !== null && GATEWAY_SILENCES.has(answer.status) ? null : answer);
+  return Ok(await cube_ask(client, url, asked.method, asked.template === undefined ? {} : { template: asked.template }));
 }
 
 /**
@@ -326,7 +337,7 @@ export async function folder_moveById(client: Client, id: number, places: Folder
   }
   const asked: Result<CubeAnswer | null> = await act_request(client, { kind: "dir", id, href: guard.href ?? null }, "move", guard, { method: "PUT", template: { path: places.to } });
   if (!asked.ok) return Err<boolean>();
-  if (asked.value === null) return moveUnanswered_settle(client, "dir", id, places.to);
+  if (answer_isUnknown(asked.value)) return moveUnanswered_settle(client, "dir", id, places.to, asked.value);
   if (answer_accepts(asked.value)) return Ok(true);
   errorStack.stack_push("error", `Failed to move folder ID ${String(id)} to ${places.to}: ${answer_say(asked.value)}`);
   return Err<boolean>();
@@ -495,28 +506,30 @@ export async function file_moveById(client: Client, id: number, destPath: string
     if (!second.ok) return Err<boolean>();
     last = second.value;
   }
-  if (last === null) return moveUnanswered_settle(client, "file", id, destPath);
+  if (answer_isUnknown(last)) return moveUnanswered_settle(client, "file", id, destPath, last);
   if (answer_accepts(last)) return Ok(true);
   errorStack.stack_push("error", `Failed to move file ID ${String(id)} to ${destPath}: ${answer_say(last)}`);
   return Err<boolean>();
 }
 
 /**
- * A move that was asked and got no reply: it may have happened, so the
- * item is asked where it is, and that is the answer.
+ * A move that was asked and got no reply, or a 502, 503 or 504: it may have
+ * happened, so the item is asked where it is, and that is the answer.
  *
  * @param client - The connected client.
  * @param kind - A folder or a file.
  * @param id - Its id.
  * @param to - Where it was to go.
- * @returns Ok(true) when it is seen there; Err otherwise, naming what was found.
+ * @param answer - What CUBE answered the move, when anything came.
+ * @returns Ok(true) when it is seen there; Err otherwise, naming what CUBE answered and what was found.
  */
-async function moveUnanswered_settle(client: Client, kind: "dir" | "file", id: number, to: string): Promise<Result<boolean>> {
+async function moveUnanswered_settle(client: Client, kind: "dir" | "file", id: number, to: string, answer: CubeAnswer | null): Promise<Result<boolean>> {
   const word: string = kind === "dir" ? "folder" : "file";
   const at: Result<string | null> = kind === "dir" ? await folder_pathById(client, id) : await file_locate(client, id);
   if (at.ok && at.value === to) return Ok(true);
   const found: string = !at.ok ? "where it is now could not be learned" : at.value === null ? `CUBE has no ${word} of that id now` : `CUBE says it is at ${at.value}`;
-  errorStack.stack_push("error", `The move of ${word} ID ${String(id)} to ${to} was asked and CUBE gave no reply: ${found}`);
+  const said: string = answer === null ? "CUBE gave no reply" : `CUBE answered ${String(answer.status)}`;
+  errorStack.stack_push("error", `The move of ${word} ID ${String(id)} to ${to} was asked and ${said}: ${found}`);
   return Err<boolean>();
 }
 

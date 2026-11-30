@@ -109,7 +109,7 @@ async function configWrite_run(args: SubcommandArguments<typeof CONFIG_GRAMMAR, 
 
   // Bound before the operand is resolved: the write goes to the client the
   // path was resolved through, or, once the connection changed, nowhere.
-  const bound: HolderClient | undefined = await fileWrite_bind();
+  const bound: HolderClient | null = await fileWrite_bind();
   const shown: string = await path_resolve(rawPath);
   const remotePath: string = await storePath_resolve(rawPath);
   // One proved write, for a fresh document and an existing one alike: an

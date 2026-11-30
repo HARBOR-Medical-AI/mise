@@ -282,13 +282,18 @@ export async function file_store(acts: HolderClient, target: string, content: Bl
 
 /**
  * The client a write goes to: the one it was bound to when what it writes
- * was read, while that is still the session's, else the session's now.
+ * was read, while that is still the session's; none when that bind failed;
+ * the session's now when no binding was given.
  *
  * @param target - The path, for the words.
- * @param bound - The client bound when the content was read, when it was.
+ * @param bound - The client bound when the content was read; null when that bind failed; undefined when none was asked for.
  * @returns The client, or null (the reason stacked; nothing was asked).
  */
-async function writeClient_take(target: string, bound: HolderClient | undefined): Promise<HolderClient | null> {
+async function writeClient_take(target: string, bound: HolderClient | null | undefined): Promise<HolderClient | null> {
+  if (bound === null) {
+    errorStack.stack_push('error', `Could not write ${target}: there was no connection to CUBE when the file was read. Nothing was written.`);
+    return null;
+  }
   if (bound === undefined) {
     const made: Result<HolderClient> = await chrisIO.holderClient_bind();
     if (made.ok) return made.value;
@@ -305,21 +310,22 @@ async function writeClient_take(target: string, bound: HolderClient | undefined)
  * edit's read), for {@link file_write} to be given: the save then goes to
  * that client, or, once the connection has changed, nowhere.
  *
- * @returns The binding; undefined when there is no connection now (the
- *   write then binds, and says so, when it is asked).
+ * @returns The binding; null when there is no connection now (a write
+ *   given null is refused, and says so, when it is asked: it is never
+ *   bound later, to whatever connection there is then).
  *
  * @example
  * ```ts
- * const bound: HolderClient | undefined = await fileWrite_bind();
+ * const bound: HolderClient | null = await fileWrite_bind();
  * const saved: boolean = await file_write('/home/ada/notes.txt', new Blob(['edited']), bound);
  * ```
  */
-export async function fileWrite_bind(): Promise<HolderClient | undefined> {
+export async function fileWrite_bind(): Promise<HolderClient | null> {
   const mark: number = errorStack.checkpoint_mark();
   const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
   if (bound.ok) return bound.value;
   errorStack.checkpoint_drain(mark);
-  return undefined;
+  return null;
 }
 
 /** What a write says when the connection changed between reading what it writes and writing it. */
@@ -334,14 +340,15 @@ const CONNECTION_CHANGED_READ: string = 'the connection to CUBE changed after th
  * completed) and nothing is written: a listing that failed or was cut short
  * is not taken for an empty one. The proof and every step after it go to
  * one client: the one bound when the content was read, when the caller
- * bound one (a connection changed since refuses the write, unasked), else
- * the session's, bound here.
+ * bound one (a connection changed since refuses the write, unasked; a bind
+ * that failed then, given as null, refuses it too), else the session's,
+ * bound here.
  *
  * @param written - The CUBE path; one written without its leading slash
  *   is read from the root.
  * @param content - The content.
  * @param bound - The client bound when what is written was read (an
- *   edit's read), when there was one.
+ *   edit's read); null when that bind failed; omitted when none was asked for.
  * @returns True when the path holds the content; false otherwise, with the
  *   reason on the error stack.
  *
@@ -350,7 +357,7 @@ const CONNECTION_CHANGED_READ: string = 'the connection to CUBE changed after th
  * const written: boolean = await file_write('/home/ada/notes.txt', new Blob(['draft']));
  * ```
  */
-export async function file_write(written: string, content: Blob, bound?: HolderClient): Promise<boolean> {
+export async function file_write(written: string, content: Blob, bound?: HolderClient | null): Promise<boolean> {
   // One name for the proof, the upload and the comparison with what CUBE
   // says it stored: CUBE answers with the path from the root.
   const target: string = path.posix.resolve('/', written);

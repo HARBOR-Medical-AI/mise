@@ -27,6 +27,7 @@ import { pacsQueryModel_build } from './query.model.js';
 import { pacsAnswer_render } from './query.view.js';
 import { ignoredKeys_hint } from './query.ignored.js';
 import { csvFile_write, pacsAnswer_renderCsv, pacsAnswer_renderTable, type CsvWrite, type PacsAnswerLevel } from './query.csv.js';
+import { writeWarnings_render } from '../fs/writeReport.js';
 import { series_cubePathGet } from './pacsUtils.js';
 import { screen } from '@fnndsc/chili/screen/screen.js';
 import { spinner } from '../../lib/spinner.js';
@@ -841,7 +842,9 @@ async function csv_deliver(
   if (target === null) return { ok: true, rendered: csv };
 
   const written: CsvWrite = await csvFile_write(csv, target, force);
-  if (!written.ok) return { ok: false, message: `query: ${written.message}` };
+  // What the write left behind (a table kept at a recovery name) is said, done or not.
+  const warned: string = writeWarnings_render('query', written.warnings);
+  if (!written.ok) return { ok: false, message: `query: ${written.message}\n${warned}`.trimEnd() };
   // A folder that had to be made is said, not discovered later.
   const made: string = written.created === undefined
     ? ''
@@ -854,7 +857,7 @@ async function csv_deliver(
   // The file went where it was sent; the screen, asked for the table,
   // shows the same rows beside the word that they were written.
   const shown: string = table ? `\n${pacsAnswer_renderTable(model, level)}` : '';
-  return { ok: true, rendered: `${made}${gone}${chalk.green(`✓ wrote ${written.path}`)}\n${shown}`, written: written.path };
+  return { ok: true, rendered: `${made}${gone}${chalk.green(`✓ wrote ${written.path}`)}\n${warned}${shown}`, written: written.path };
 }
 
 

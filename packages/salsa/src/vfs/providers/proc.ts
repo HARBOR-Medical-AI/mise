@@ -28,7 +28,7 @@
  * @module
  */
 
-import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsOutcome, type VFSSubtree, type VFSSubtreeEntry } from '@fnndsc/fond';
+import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsOutcome, type VFSSubtree, type VFSSubtreeEntry, type WriteOptions } from '@fnndsc/fond';
 import { type ProcRosterSyncKind,
   chrisConnection,
   errorStack,
@@ -55,6 +55,7 @@ import { type ProcRosterSyncKind,
   feedNote_get,
   feedNote_update,
   feed_rename,
+  HolderClient,
   type FeedNote,
 } from '@fnndsc/cumin';
 import { identityCache_usable, identityOwned_make } from '@fnndsc/cumin';
@@ -1156,30 +1157,39 @@ export class ProcVfsProvider implements VFSProvider {
   async touch(_pathStr: string): Promise<boolean> { return false; }
   async upload(_localPath: string, _remotePath: string): Promise<boolean> { return false; }
   /** @inheritdoc */
-  async write(pathStr: string, content: string): Promise<VfsOutcome> {
-    return vfsOutcome_convertFromBoolean(await this.file_write(pathStr, content), 'EROFS');
+  async write(pathStr: string, content: string, options: WriteOptions = {}): Promise<VfsOutcome> {
+    return vfsOutcome_convertFromBoolean(await this.file_write(pathStr, content, options), 'EROFS');
   }
 
   /**
    * Writes a projected file. One file under /proc takes writes: a feed's
    * note (`/proc/jobs/feed_N/note`), whose content is replaced whole; its
-   * title stands. Anything else is refused by name.
+   * title stands. Anything else is refused by name. Given the identity it
+   * was read under, the write is made on that binding's client and asked of
+   * it after the lookups, immediately before CUBE is changed; an identity
+   * that is no binding of CUBE's (a read made with no connection) refuses it.
    *
    * @param pathStr - The projected path.
    * @param content - The new content, whole.
+   * @param options - The identity it was read under, when given.
    * @returns True when it was written.
    */
-  private async file_write(pathStr: string, content: string): Promise<boolean> {
+  private async file_write(pathStr: string, content: string, options: WriteOptions): Promise<boolean> {
     const { feedID, instanceID, virtualFile } = procPath_parse(pathStr.replace(/\/$/, ''));
+    const bound: HolderClient | undefined = options.identity instanceof HolderClient ? options.identity : undefined;
+    if (options.identity !== undefined && bound === undefined) {
+      errorStack.stack_push('error', `${pathStr}: not saved: there was no connection to CUBE when it was read; nothing was asked`);
+      return false;
+    }
     if (feedID !== null && instanceID === null && virtualFile === 'note') {
-      const done: Result<boolean> = await feedNote_update(feedID, { content });
+      const done: Result<boolean> = await feedNote_update(feedID, { content }, bound);
       return done.ok;
     }
     if (feedID !== null && instanceID === null && virtualFile === 'title') {
       // The title is the feed's name: its first line, trimmed, renames it,
       // and the roster the cache serves says so at once.
       const name: string = (content.split('\n')[0] ?? '').trim();
-      const done: Result<boolean> = await feed_rename(feedID, name);
+      const done: Result<boolean> = await feed_rename(feedID, name, bound);
       if (done.ok) {
         const feed: ProcFeed | undefined = procCache_get().feed_get(feedID);
         if (feed !== undefined) feed.title = name;

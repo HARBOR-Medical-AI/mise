@@ -151,6 +151,27 @@ export interface WriteOptions {
    * (`touch`); a missing one is made with the content.
    */
   readonly existing?: 'replace' | 'keep';
+  /**
+   * The identity what is written was read under (an edit's read). A mount
+   * that writes to a backend makes the write on it, asks it immediately
+   * before the backend is changed, and refuses the write when it is no
+   * longer the session's, or is not one the mount can write under. A mount
+   * that keeps its files itself ignores it.
+   */
+  readonly identity?: WriteIdentity;
+}
+
+/**
+ * The identity a write was read under, as a mount is handed it.
+ *
+ * @example
+ * ```ts
+ * const unbound: WriteIdentity = { current_is: async (): Promise<boolean> => false };
+ * ```
+ */
+export interface WriteIdentity {
+  /** Whether the session's connection is still the one the write was read under. */
+  current_is(): Promise<boolean>;
 }
 
 /** One entry of a subtree a mount answers whole, from what it already holds. */
@@ -277,7 +298,8 @@ export interface VFSProvider {
    * turn.
    *
    * @param path - The absolute path of the folder.
-   * @returns Done, or why not (`EEXIST` when something is already there).
+   * @returns Done, or why not (`EEXIST` when something is already there,
+   *   with what holds it when the mount proved that, `vfs_failHeld`).
    */
   mkdirTree?(path: string): Promise<VfsOutcome>;
 

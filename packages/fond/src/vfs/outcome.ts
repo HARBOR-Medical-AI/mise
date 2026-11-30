@@ -11,6 +11,7 @@
  */
 import { Result, Ok, Err } from '../result.js';
 import { errorStack, type StackMessage } from '../errorStack.js';
+import type { HolderProof } from './provider.js';
 
 /** Why a filesystem operation failed. */
 export type VfsErrno =
@@ -27,10 +28,29 @@ export type VfsErrno =
   | 'EINPROGRESS' // the store accepted the request and has not been seen to finish it
   | 'EIO';        // the store failed
 
-/** An operation's answer: its value, or why it failed and, perhaps, the mount's own reason. */
+/**
+ * An operation's answer: its value, or why it failed and, perhaps, the
+ * mount's own reason. An `EEXIST` may say what the mount proved holds the
+ * path (`held`): a proof, or null when something is there that the mount
+ * could not name; absent when the mount does not say.
+ */
 export type VfsOutcome<T = true> =
-  | { ok: true; value: T }
-  | { ok: false; errno: VfsErrno; reason?: string };
+  | {
+    /** Done. */
+    ok: true;
+    /** What the operation gives back. */
+    value: T;
+  }
+  | {
+    /** Not done. */
+    ok: false;
+    /** Why, as a kernel says it. */
+    errno: VfsErrno;
+    /** The mount's own words, when it knows more than the errno says. */
+    reason?: string;
+    /** For an `EEXIST`, what the mount proved holds the path; null when it could not name it; absent when it does not say. */
+    held?: HolderProof | null;
+  };
 
 /**
  * A success.
@@ -51,6 +71,21 @@ export function vfs_ok<T>(value: T): VfsOutcome<T> {
  */
 export function vfs_fail<T = never>(errno: VfsErrno, reason?: string): VfsOutcome<T> {
   return reason === undefined ? { ok: false, errno } : { ok: false, errno, reason };
+}
+
+/**
+ * An `EEXIST`, carrying what the mount proved holds the path.
+ *
+ * @param held - The proof; null when something is there that the mount could not name.
+ * @returns The outcome.
+ *
+ * @example
+ * ```ts
+ * const twins: VfsOutcome = vfs_failHeld({ kind: 'ambiguous', holders: ['dir', 'file'] });
+ * ```
+ */
+export function vfs_failHeld<T = never>(held: HolderProof | null): VfsOutcome<T> {
+  return { ok: false, errno: 'EEXIST', held };
 }
 
 /**

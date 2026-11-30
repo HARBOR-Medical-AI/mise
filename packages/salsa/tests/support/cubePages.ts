@@ -9,14 +9,14 @@
  * Key components:
  * - Rows, Paged: a listing's rows, and its pages with the count each reports.
  * - href_of: the address CUBE gives a row of a kind.
- * - CubePages: what a case's CUBE holds, served to the memo's context lookup
- *   and to a proof's fresh look at a folder alike.
+ * - CubePages: what a case's CUBE holds, served to the memo's context lookup,
+ *   to a proof's fresh look at a folder, and to a folder opened by its id.
  *
  * @module
  */
 
 import { ListResource } from '@fnndsc/chrisapi';
-import { ChRISResource, type FilteredResourceData, type FolderAsset, type FolderOpening } from '@fnndsc/cumin';
+import { ChRISResource, type FilteredResourceData, type FolderAsset, type FolderOpening, type FreshFolder } from '@fnndsc/cumin';
 
 /** A listing's rows. */
 export type Rows = Array<Record<string, unknown>>;
@@ -80,7 +80,9 @@ const CONTEXTS: Record<string, string> = { ChRISDirsContext: 'dirs', ChRISFilesC
  * What a case's CUBE holds: each listing keyed `<dirs|files|links> <folder>`
  * over {@link ABOVE}, and the folders it has none for. A listing not named
  * holds nothing and answers in full. The memo's lookup and a fresh one find
- * the same.
+ * the same. A folder opened by its id reads `<asset> #<id>` where a case
+ * names one (the folder at a path since replaced), else the listing at the
+ * path a `dirs` row gives that id.
  */
 export class CubePages {
   /** Each listing, keyed `<asset> <folder>`. */
@@ -102,6 +104,25 @@ export class CubePages {
     const kind: string = CONTEXTS[context] ?? 'files';
     return { asset: resource_make(kind, this.answers[`${kind} ${folder}`] ?? { pages: [[]] }) };
   };
+
+  /** The path a `dirs` row gives a folder's id, or null when none does. */
+  private folderPath_find(id: number): string | null {
+    for (const [key, paged] of Object.entries(this.answers)) {
+      if (!key.startsWith('dirs ')) continue;
+      const row: Record<string, unknown> | undefined = paged.pages.flat().find((one: Record<string, unknown>): boolean => one.id === id);
+      if (row !== undefined) return `/${String(row.path)}`;
+    }
+    return null;
+  }
+
+  /** A folder opened by its id, as a copy's walk opens one a whole listing named: its listings walked whole by cumin's own walk. */
+  byId_open = (id: number): FreshFolder => ({
+    id,
+    listing_readWhole: async (asset: FolderAsset): Promise<FilteredResourceData> => {
+      const paged: Paged = this.answers[`${asset} #${String(id)}`] ?? this.answers[`${asset} ${String(this.folderPath_find(id))}`] ?? { pages: [[]] };
+      return resource_make(asset, paged).resources_getWhole(undefined, { hrefs: true });
+    },
+  });
 
   /** The folder at a path found fresh, as a proof bound to an act finds it: its listings walked whole by cumin's own walk. */
   fresh_open = async (folderPath: string): Promise<FolderOpening> => {

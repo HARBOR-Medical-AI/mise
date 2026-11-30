@@ -178,8 +178,8 @@ describe('csvFile_write', () => {
     // The write invalidates the folder's cached listing, so the cache is
     // part of the seam: a table CUBE holds that `ls` cannot see is the
     // defect this covers.
+    // fond's own error stack: what a write leaves on it is what the result says.
     cuminMock_install(() => ({
-      errorStack: { stack_pop: jest.fn() },
       listCache_get: (): { cache_invalidate: (path: string) => void } => ({ cache_invalidate: invalidate }),
     }));
     jest.unstable_mockModule('../src/builtins/utils.js', () => ({
@@ -258,6 +258,33 @@ describe('csvFile_write', () => {
     expect(invalidate).toHaveBeenCalledWith('/home/chris/audits');
     expect(invalidate).toHaveBeenCalledWith('/home/chris');
     if (result.ok) expect(result.created).toBe('/home/chris/audits');
+  });
+
+  it('a forced replace whose cleanup failed says where the old table was left, beside "wrote"', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    place.mockImplementation(async () => {
+      errorStack.stack_push('warning', '/home/chris/audits/a.csv was rewritten; the old content was left at /home/chris/audits/.a.csv.mise-old-1a2b');
+      return { ok: true, value: { done: 'replaced', created: null } };
+    });
+    const write = await write_load();
+    const forced = await write('csv', '~/audits/a.csv', true);
+    expect(forced.ok).toBe(true);
+    expect(forced.warnings).toEqual(['/home/chris/audits/a.csv was rewritten; the old content was left at /home/chris/audits/.a.csv.mise-old-1a2b']);
+    expect(errorStack.stack_getAll()).toEqual([]);
+  });
+
+  it('a write that failed part way still forgets the listings it may have changed, and says what it left', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    place.mockImplementation(async () => {
+      errorStack.stack_push('warning', 'The new content was left at /home/chris/audits/.a.csv.mise-new-1a2b');
+      return { ok: false, errno: 'EIO', reason: 'Could not rewrite /home/chris/audits/a.csv: the file there could not be set aside. It is as it was.' };
+    });
+    const write = await write_load();
+    const failed = await write('csv', '~/audits/a.csv', true);
+    expect(failed.ok).toBe(false);
+    expect(failed.warnings).toEqual(['The new content was left at /home/chris/audits/.a.csv.mise-new-1a2b']);
+    expect(invalidate).toHaveBeenCalledWith('/home/chris/audits');
+    expect(invalidate).toHaveBeenCalledWith('/home/chris');
   });
 
   it('answers with the path it actually wrote, resolved, and no folder made', async () => {

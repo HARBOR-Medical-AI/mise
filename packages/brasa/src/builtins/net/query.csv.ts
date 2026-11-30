@@ -203,10 +203,32 @@ export function pacsAnswer_renderTable(model: PacsQueryModel, level: PacsAnswerL
   return `${out.join('\n')}\n`;
 }
 
-/** Where a written table landed, or why it did not. */
+/**
+ * Where a written table landed, or why it did not; either way, every
+ * warning the write left (a copy it could not remove, at the name it is
+ * kept under), so nothing it left behind goes unsaid.
+ */
 export type CsvWrite =
-  | { ok: true; path: string; created?: string; replaced?: boolean }
-  | { ok: false; message: string };
+  | {
+    /** Written. */
+    ok: true;
+    /** Where it landed, resolved. */
+    path: string;
+    /** The folder made for it, when one was. */
+    created?: string;
+    /** True when a table that was there was replaced. */
+    replaced?: boolean;
+    /** What the write left behind and said so. */
+    warnings: readonly string[];
+  }
+  | {
+    /** Not written. */
+    ok: false;
+    /** Why. */
+    message: string;
+    /** What the write left behind and said so. */
+    warnings: readonly string[];
+  };
 
 /**
  * Paths a file cannot be written to.
@@ -282,7 +304,7 @@ export async function csvFile_write(
     // re-upload over an existing path answers 500 and threw straight
     // through this call. A store's bad day is a refusal, not an outage.
     const why: string = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `${destination} could not be written: ${why}` };
+    return { ok: false, message: `${destination} could not be written: ${why}`, warnings: [] };
   }
 }
 
@@ -301,6 +323,8 @@ async function csvFile_put(
 ): Promise<CsvWrite> {
   const { storePath_resolve, error_stripDebugPrefix } = await import('../utils.js');
   const { file_place } = await import('@fnndsc/salsa');
+  const { errorStack } = await import('@fnndsc/fond');
+  const { writeReport_take } = await import('../fs/writeReport.js');
   // Where the store keeps it: through a `/proc` job's `data` and any link.
   const resolved: string = await storePath_resolve(destination);
 
@@ -308,37 +332,46 @@ async function csvFile_put(
     return {
       ok: false,
       message: `${resolved} is a provider, not storage: nothing can be written there`,
+      warnings: [],
     };
   }
 
   const cut: number = resolved.lastIndexOf('/');
   const parent: string = cut <= 0 ? '/' : resolved.slice(0, cut);
   const name: string = resolved.slice(cut + 1);
-  if (name === '') return { ok: false, message: `${resolved} names a folder, not a file` };
+  if (name === '') return { ok: false, message: `${resolved} names a folder, not a file`, warnings: [] };
 
+  const mark: number = errorStack.checkpoint_mark();
   const placed: VfsOutcome<PlaceReceipt> = await file_place(resolved, csv, { existing: force ? 'replace' : 'refuse', parent: 'make' });
-  if (!placed.ok) {
-    // An audit table quietly replacing another audit table is the silent
-    // workaround the principles forbid: it takes saying so twice.
-    if (placed.errno === 'EEXIST') return { ok: false, message: `${resolved} already exists; pass --force to overwrite it` };
-    const why: string = placed.reason === undefined ? placed.errno : error_stripDebugPrefix(placed.reason);
-    return { ok: false, message: `could not write ${resolved}: ${why}` };
-  }
-  const created: string | null = placed.value.created;
+  // Every warning the write left is said, done or not: a forced replace
+  // whose cleanup failed leaves the old table at a recovery name.
+  const warnings: readonly string[] = writeReport_take(mark).warnings;
+  // An audit table quietly replacing another audit table is the silent
+  // workaround the principles forbid: it takes saying so twice. Refused
+  // so, nothing was written, and no listing is behind.
+  if (!placed.ok && placed.errno === 'EEXIST') return { ok: false, message: `${resolved} already exists; pass --force to overwrite it`, warnings };
   // The folder's cached listing is now wrong, and nothing else will say
   // so: the write went straight to CUBE, while `ls` and every browser
   // read the cache. Every fs verb invalidates what it changed; this one
-  // does too, and, for a folder it made, the listing that shows that.
+  // does too, and the listing that shows a folder it made. A write that
+  // failed part way (a folder made, a table staged or set aside) changed
+  // them as well, and whether it made the folder is not known then.
+  const created: string | null = placed.ok ? placed.value.created : null;
   const { listCache_get } = await import('@fnndsc/cumin');
   listCache_get().cache_invalidate(parent);
-  if (created !== null) {
+  if (!placed.ok || created !== null) {
     const above: number = parent.lastIndexOf('/');
     listCache_get().cache_invalidate(above <= 0 ? '/' : parent.slice(0, above));
+  }
+  if (!placed.ok) {
+    const why: string = placed.reason === undefined ? placed.errno : error_stripDebugPrefix(placed.reason);
+    return { ok: false, message: `could not write ${resolved}: ${why}`, warnings };
   }
   return {
     ok: true,
     path: resolved,
     ...(created === null ? {} : { created }),
     ...(placed.value.done === 'replaced' ? { replaced: true } : {}),
+    warnings,
   };
 }

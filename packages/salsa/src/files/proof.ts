@@ -26,7 +26,9 @@
  * - holders_describe: the holders of an ambiguous path, in words.
  * - folderEmptiness_prove: prove whether a proved folder holds nothing, asked of it by its id.
  * - folderHolders_prove: one whole proof of every name a folder holds, for an act that writes many into it.
- * - listingRows_place: one whole listing's rows placed, or nothing proved (a copy's source walk).
+ * - listingRows_place: one whole listing's rows placed, or nothing proved.
+ * - freshListingRows_place: the same, of a folder opened by its id (a copy's source walk).
+ * - pathProof_convertToHolderProof: a proof as a mount hands it on.
  *
  * Typical usage:
  * ```ts
@@ -49,6 +51,7 @@
 import * as path from 'path';
 
 import { errorStack, Ok, Err, type FilteredResourceData, type FolderOpening, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
+import type { HolderProof } from '@fnndsc/fond';
 
 import { files_listWhole, type ListingOutcome, type PathHolder } from './index.js';
 import { listedRow_name } from './listing.js';
@@ -535,6 +538,24 @@ export function listingRows_place(outcome: ListingOutcome, asset: 'dirs' | 'file
 }
 
 /**
+ * Every row of one listing of a folder known by its id, read whole on the
+ * client that folder was opened on, and placed directly inside its path.
+ *
+ * @param folder - The folder, opened by its id.
+ * @param asset - Which listing.
+ * @param folderPath - The folder's path, which every row must be directly inside.
+ * @returns The rows placed; Err when the listing proves nothing (the reason stacked).
+ *
+ * @example
+ * ```ts
+ * const files: Result<readonly PlacedRow[]> = await freshListingRows_place(acts.folder_openById(70), 'files', '/home/ada/src/sub');
+ * ```
+ */
+export async function freshListingRows_place(folder: FreshFolder, asset: 'dirs' | 'files' | 'links', folderPath: string): Promise<Result<readonly PlacedRow[]>> {
+  return listingRows_place(await freshListing_read(folder, asset), asset, folderPath);
+}
+
+/**
  * What every name in a folder is held by: one whole proof of the folder,
  * for an act that writes many names into it (a copy's children). The folder
  * is found fresh on the act's client, never through the memo of lookups,
@@ -594,6 +615,23 @@ export function holders_describe(holders: readonly PathHolderRecord[]): string {
   const only: PathHolder | undefined = [...kinds][0];
   if (kinds.size === 1 && only !== undefined) return `${String(holders.length)} ${holderKind_word(only)}s`;
   return [...kinds].map((kind: PathHolder): string => `a ${holderKind_word(kind)}`).join(' and ');
+}
+
+/**
+ * A proof as a mount hands it on: the holders' kinds, without their ids.
+ *
+ * @param proof - The proof.
+ * @returns The same proof, in fond's words.
+ *
+ * @example
+ * ```ts
+ * pathProof_convertToHolderProof({ kind: 'held', holder: { kind: 'dir', id: 7, href: null } }); // { kind: 'held', holder: 'dir' }
+ * ```
+ */
+export function pathProof_convertToHolderProof(proof: PathProof): HolderProof {
+  if (proof.kind === 'absent') return { kind: 'absent' };
+  if (proof.kind === 'held') return { kind: 'held', holder: proof.holder.kind };
+  return { kind: 'ambiguous', holders: proof.holders.map((holder: PathHolderRecord): string => holder.kind) };
 }
 
 /**

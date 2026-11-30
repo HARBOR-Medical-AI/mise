@@ -2,7 +2,7 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 import { cuminMock_install } from './support/cuminMock.js';
 
 const mockVfsRead = jest.fn(async (_p: string): Promise<{ ok: boolean; value?: string; errno?: string }> => ({ ok: true, value: 'the note' }));
-const mockVfsWrite = jest.fn(async (_p: string, _c: string) => ({ ok: true as const, value: true as const }));
+const mockVfsWrite = jest.fn(async (_p: string, _c: string, _o?: unknown) => ({ ok: true as const, value: true as const }));
 // salsa's proved write: the store a saved edit lands in.
 const mockWrite = jest.fn<(target: string, content: Blob, bound?: unknown) => Promise<boolean>>();
 /** The client a save is bound to when the file is read. */
@@ -160,6 +160,16 @@ describe('builtin_edit', () => {
     expect(mockWrite.mock.calls[0]?.[2]).toBe(mockBound);
   });
 
+  it('a bind that failed at the read is handed on as failed (null), never as "bind now"', async () => {
+    mockBind.mockResolvedValueOnce(null);
+    mockCat.mockResolvedValue(ok('original'));
+    mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
+    mockWrite.mockImplementation(write_refuse('[file_write] | Could not write /home/chris/notes.txt: there was no connection to CUBE when the file was read. Nothing was written.'));
+    const env = await builtin_edit(['notes.txt']);
+    expect(mockWrite.mock.calls[0]?.[2]).toBeNull();
+    expect((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toContain('Your edits are preserved at: ');
+  });
+
   it('a connection changed while the editor was open refuses the save, and the edit is kept', async () => {
     mockCat.mockResolvedValue(ok('original'));
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
@@ -284,9 +294,20 @@ describe('builtin_edit on a projected file', () => {
     const env = await builtin_edit(['/proc/jobs/feed_12/note']);
     expect(mockVfsRead).toHaveBeenCalledWith('/proc/jobs/feed_12/note');
     expect(mockLocalEdit).toHaveBeenCalledWith({ content: 'the note', extension: '.txt', path: '/proc/jobs/feed_12/note', named: '/proc/jobs/feed_12/note' });
-    expect(mockVfsWrite).toHaveBeenCalledWith('/proc/jobs/feed_12/note', 'edited');
+    expect(mockVfsWrite).toHaveBeenCalledWith('/proc/jobs/feed_12/note', 'edited', { identity: mockBound });
     expect(env.status).toBe('ok');
     expect(mockCat).not.toHaveBeenCalled();
+  });
+
+  it('a save of a note read with no connection is handed an identity a CUBE projection refuses, and the edit is kept', async () => {
+    mockBind.mockResolvedValueOnce(null);
+    mockLocalEdit.mockResolvedValueOnce({ content: 'edited', changed: true });
+    mockVfsWrite.mockResolvedValueOnce({ ok: false as const, errno: 'EROFS' as const } as never);
+    const env = await builtin_edit(['/proc/jobs/feed_12/note']);
+    const handed = mockVfsWrite.mock.calls[0]?.[2] as { identity: { current_is: () => Promise<boolean> } } | undefined;
+    expect(handed?.identity).toBeDefined();
+    expect(await handed?.identity.current_is()).toBe(false);
+    expect(env.status).toBe('error');
   });
 
   it('writes nothing back when a pane opened the note', async () => {

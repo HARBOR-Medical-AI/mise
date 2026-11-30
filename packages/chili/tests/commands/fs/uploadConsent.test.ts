@@ -1,11 +1,12 @@
 /**
- * @file A folder upload asks, or stops, before anything is sent.
+ * @file A folder upload asks, or stops, before anything is sent; each file is stored on proof of what holds its name.
  *
- * The lookup is real: salsa's `pathHolders_prove` and its strict listing run,
- * and only cumin's resource group is a stand-in, one per listing of one
- * folder. So what is proved here is the whole way from "CUBE answered this"
- * to "this many files were sent", and the number sent is what every case
- * asserts.
+ * The lookup is real: salsa's upload plan, its proofs and their placing of
+ * rows run, and only CUBE's answers are stand-ins: cumin's resource group
+ * for a listing made through the memo, and the bound client's fresh look
+ * at a folder and its upload. So what is proved here is the whole way from
+ * "CUBE answered this" to "this many files were sent", and the number sent
+ * is what every case asserts.
  */
 import fs from 'fs';
 import os from 'os';
@@ -13,11 +14,22 @@ import path from 'path';
 
 const mockObjCreate = jest.fn();
 const mockUpload = jest.fn();
+const mockOpenFresh = jest.fn();
+/** The client an upload is bound to: its fresh look at a folder, and its upload. */
+const mockIO = {
+  client: {},
+  current_is: jest.fn(async () => true),
+  folder_openFresh: mockOpenFresh,
+  file_uploadReceipted: mockUpload,
+  file_locate: jest.fn(),
+  file_moveById: jest.fn(),
+  file_deleteById: jest.fn(async () => ({ ok: true, value: 'accepted' })),
+};
 
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
   objContext_create: mockObjCreate,
-  chrisIO: { client_get: jest.fn(), file_upload: mockUpload },
+  chrisIO: { client_get: jest.fn(), holderClient_bind: jest.fn(async () => ({ ok: true, value: mockIO })) },
 }));
 jest.mock('../../../src/utils/cli', () => ({
   path_resolveChrisFs: async (where: string | undefined): Promise<string> => where ?? '/',
@@ -40,6 +52,21 @@ type Answer = Rows | Error | 'unmade';
  */
 function cube_answer(answers: Record<string, Answer>): void {
   const contexts: Record<string, string> = { ChRISDirsContext: 'dirs', ChRISFilesContext: 'files', ChRISLinksContext: 'links' };
+  // The bound client's fresh look: a folder with any listing that cannot be made is not there for it.
+  mockOpenFresh.mockImplementation(async (folder: string) => {
+    if (['dirs', 'files', 'links'].some((asset: string): boolean => answers[`${asset} ${folder}`] === 'unmade')) return { kind: 'missing' };
+    return {
+      kind: 'found',
+      folder: {
+        id: 900,
+        listing_readWhole: async (asset: string): Promise<{ tableData: Rows; selectedFields: string[] }> => {
+          const answer: Answer = answers[`${asset} ${folder}`] ?? [];
+          if (answer instanceof Error) throw answer;
+          return { tableData: answer === 'unmade' ? [] : answer, selectedFields: [] };
+        },
+      },
+    };
+  });
   mockObjCreate.mockImplementation(async (context: string, where: string) => {
     const answer: Answer = answers[`${contexts[context]} ${where.replace(/^folder:/, '')}`] ?? [];
     if (answer === 'unmade') return null;
@@ -74,7 +101,7 @@ async function folder_make(name: string): Promise<string> {
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockUpload.mockResolvedValue(true);
+  mockUpload.mockImplementation(async (_content: Blob, dir: string, name: string) => ({ ok: true, value: { id: 500, path: `${dir}/${name}` } }));
   (prompt_confirmOrThrow as jest.Mock).mockResolvedValue(undefined);
   tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'chili-consent-'));
 });
@@ -182,11 +209,10 @@ describe('a folder upload goes ahead', () => {
     expect(summary.transferredCount).toBe(1);
   });
 
-  it('with no lookup and no question under --force', async () => {
+  it('with no question under --force, into a folder already there', async () => {
     const local: string = await folder_make('study');
-    cube_answer({ ...REMOTE_IS_THERE, 'files /remote': new Error('500 Internal Server Error') });
+    cube_answer({ ...REMOTE_IS_THERE, 'dirs /remote': [{ id: 4, path: 'remote/study' }] });
     const summary = await files_uploadWithProgress(local, '/remote', { force: true });
-    expect(mockObjCreate).not.toHaveBeenCalled();
     expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
     expect(summary.transferredCount).toBe(1);
   });
@@ -204,13 +230,66 @@ describe('a folder written as "."', () => {
 });
 
 describe('a single file', () => {
-  it('goes into an existing folder with no lookup and no question', async () => {
+  it('goes into an existing folder with no question, its name proved free', async () => {
     const local: string = path.join(tmpDir, 'scan.dcm');
     await fs.promises.writeFile(local, 'scan');
-    cube_answer({ ...REMOTE_IS_THERE, 'files /remote': new Error('500 Internal Server Error') });
+    cube_answer(REMOTE_IS_THERE);
     const summary = await files_uploadWithProgress(local, '/remote');
     expect(mockObjCreate).not.toHaveBeenCalled();
     expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
     expect(summary.transferredCount).toBe(1);
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm');
+  });
+
+  it('onto a held name is refused, and says so: nothing is posted, no twin is left', async () => {
+    const local: string = path.join(tmpDir, 'scan.dcm');
+    await fs.promises.writeFile(local, 'scan');
+    cube_answer({ ...REMOTE_IS_THERE, 'files /remote': [{ id: 9, fname: 'remote/scan.dcm' }] });
+    const notices: string[] = [];
+    const summary = await files_uploadWithProgress(local, '/remote', { onNotice: (message: string): void => { notices.push(message); } });
+    expect(summary.transferredCount).toBe(0);
+    expect(summary.failedPaths).toEqual([local]);
+    expect(notices).toContain(`Error uploading ${local}: Not uploaded: a file already holds /remote/scan.dcm; nothing was written onto it`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('into a folder whose listing is refused is not posted: a name not proved free is not written', async () => {
+    const local: string = path.join(tmpDir, 'scan.dcm');
+    await fs.promises.writeFile(local, 'scan');
+    cube_answer({ ...REMOTE_IS_THERE, 'files /remote': new Error('500 Internal Server Error') });
+    const summary = await files_uploadWithProgress(local, '/remote');
+    expect(summary.failedCount).toBe(1);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a folder merged into', () => {
+  it('a file held inside a folder the operator agreed to merge into is replaced, as "overwrite" said, through the proved swap', async () => {
+    const local: string = await folder_make('study');
+    await fs.promises.writeFile(path.join(local, 'notes.txt'), 'new notes');
+    const answers: Record<string, Answer> = { ...REMOTE_IS_THERE, 'dirs /remote': [{ id: 4, path: 'remote/study' }], 'files /remote/study': [{ id: 31, fname: 'remote/study/scan.dcm' }] };
+    cube_answer(answers);
+    // Where each file is, by id: the upload puts one there, a move moves it, and CUBE's listing follows the old file aside.
+    const places: Map<number, string> = new Map([[31, '/remote/study/scan.dcm']]);
+    let nextId: number = 500;
+    mockUpload.mockImplementation(async (_content: Blob, dir: string, name: string) => {
+      const id: number = nextId++;
+      places.set(id, `${dir}/${name}`);
+      return { ok: true, value: { id, path: `${dir}/${name}` } };
+    });
+    mockIO.file_locate.mockImplementation(async (id: number) => ({ ok: true, value: places.get(id) ?? null }));
+    mockIO.file_moveById.mockImplementation(async (id: number, dest: string) => {
+      places.set(id, dest);
+      if (id === 31) answers['files /remote/study'] = [];
+      return { ok: true, value: true };
+    });
+    const confirm = jest.fn(async (): Promise<void> => undefined);
+    const summary = await files_uploadWithProgress(local, '/remote', { confirm, jobs: 1 });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(summary.transferredCount).toBe(2);
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', 'notes.txt');
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', expect.stringMatching(/^\.scan\.dcm\.mise-new-/));
+    expect(mockIO.file_deleteById).toHaveBeenCalledWith(31);
+    expect([...places.values()].filter((at: string): boolean => at === '/remote/study/scan.dcm')).toHaveLength(1);
   });
 });

@@ -2,12 +2,14 @@
  * @file Copying inside CUBE, create-only: nothing a copy writes lands on a name something already holds.
  *
  * CUBE has no copy; a copy downloads each file and stores it again. Its
- * source is read whole first: every folder walked through the strict
- * listing (`files_listWhole`), its folders, files and links each read in
- * full, every row placed directly inside the folder it was listed in. A
- * listing refused, one cut short, or a row that cannot be placed fails the
- * copy before anything is written; each file is then read by the id that
- * walk gave it, never found again by name.
+ * source is proved first, fresh on the copy's one client (one folder at the
+ * path), and read whole by id: that folder's folders, files and links each
+ * read in full at its own collections, every row placed directly inside
+ * the folder it was listed in, each folder below then read by the id its
+ * row gave, never found again by a path or through the session's memo of
+ * lookups. A listing refused, one cut short, or a row that cannot be
+ * placed fails the copy before anything is written; each file's bytes are
+ * then read by the id that walk gave it, on the same client.
  *
  * Every destination folder is proved whole once, fresh on the copy's one
  * client (`folderHolders_prove`), and each child the copy would write into
@@ -20,7 +22,8 @@
  *
  * Key components:
  * - SourceEntry: one entry of a source read whole: where it is below the source, what it is, its id.
- * - sourceTree_walk: read a source folder whole, recursively.
+ * - SourceFolder: a folder of a source, by its id, its path and its name below the source.
+ * - sourceTree_walk: read a proved source folder whole, recursively, by id.
  * - files_copyRecursively: copy a folder into a destination path, create-only.
  * - files_copy: copy one file to a path nothing holds.
  * - path_copy: the native mount's `cp`, on proof of the source and the destination.
@@ -30,21 +33,21 @@
  * const copied: boolean = await files_copyRecursively('/home/ada/study', '/home/ada/study-copy');
  * ```
  *
- * Dependencies: the strict listing of `./index.js`, the proofs of
- * `./proof.js`, the create-only write of `./replace.js`, and cumin's
- * `chrisIO` (a file's bytes by id; the session's client, bound as a
- * `HolderClient`). Paths are absolute CUBE paths.
+ * Dependencies: the proofs of `./proof.js` (and its placing of a listing
+ * read by id), the create-only write of `./replace.js`, and cumin's
+ * `chrisIO` (a file's bytes by id, on the bound client; the session's
+ * client, bound as a `HolderClient`). Paths are absolute CUBE paths.
  *
  * @module
  */
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, runtimeOutput_data, runtimeOutput_err, type HolderClient, type Result } from '@fnndsc/cumin';
+import { chrisIO, errorStack, runtimeOutput_data, runtimeOutput_err, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
 import { vfs_fail, vfs_failFromStack, vfs_ok, type CpOptions, type VfsOutcome } from '@fnndsc/fond';
 
-import { files_listWhole, type ListingOutcome, type PathHolder } from './index.js';
-import { folderHolders_prove, holders_describe, listingRows_place, pathHolders_answer, type FolderHolders, type PathAnswer, type PathHolderRecord, type PlacedRow } from './proof.js';
+import type { PathHolder } from './index.js';
+import { folderHolders_prove, freshListingRows_place, holders_describe, pathHolders_answer, type FolderHolders, type PathAnswer, type PathHolderRecord, type PlacedRow } from './proof.js';
 import { file_createProved, file_store, type StoreDone } from './replace.js';
 
 /**
@@ -64,53 +67,73 @@ export interface SourceEntry {
   readonly id: number;
 }
 
+/**
+ * One folder of a source: its id (from its proof, or the row that named
+ * it), its path, and its name below the source.
+ *
+ * @example
+ * ```ts
+ * const folder: SourceFolder = { id: 70, path: '/home/ada/study/anat', relative: 'anat' };
+ * ```
+ */
+export interface SourceFolder {
+  /** Its id in CUBE: every listing of it is read by this id. */
+  readonly id: number;
+  /** Its absolute path, which every row listed in it must be directly inside. */
+  readonly path: string;
+  /** Its name below the source: plain parts joined by `/`; '' for the source itself. */
+  readonly relative: string;
+}
+
 /** A folder's three listings, in the order a walk reads them. */
 const SOURCE_LISTS: ReadonlyArray<'dirs' | 'files' | 'links'> = ['files', 'links', 'dirs'];
 
 /**
- * One folder of a source, read whole, into the entries, its folders walked
- * in turn (each before what it holds).
+ * One folder of a source, read whole by its id on the copy's client, into
+ * the entries, its folders walked in turn by the ids their rows gave (each
+ * before what it holds).
  *
+ * @param acts - The copy's client.
  * @param folder - The folder.
- * @param relative - Its name below the source ('' for the source itself).
  * @param entries - Where the entries go.
  * @returns True when it and everything below it were read whole; false otherwise (stacked).
  */
-async function sourceFolder_walk(folder: string, relative: string, entries: SourceEntry[]): Promise<boolean> {
-  const inner: string[] = [];
+async function sourceFolder_walk(acts: HolderClient, folder: SourceFolder, entries: SourceEntry[]): Promise<boolean> {
+  const opened: FreshFolder = acts.folder_openById(folder.id);
+  const inner: SourceFolder[] = [];
   for (const asset of SOURCE_LISTS) {
-    const outcome: ListingOutcome = await files_listWhole(asset, folder);
-    const placed: Result<readonly PlacedRow[]> = listingRows_place(outcome, asset, folder);
+    const placed: Result<readonly PlacedRow[]> = await freshListingRows_place(opened, asset, folder.path);
     if (!placed.ok) return false;
     for (const row of placed.value) {
-      const named: string = relative === '' ? row.name : `${relative}/${row.name}`;
+      const named: string = folder.relative === '' ? row.name : `${folder.relative}/${row.name}`;
       entries.push({ relative: named, kind: row.holder.kind, id: row.holder.id });
-      if (row.holder.kind === 'dir') inner.push(row.name);
+      if (row.holder.kind === 'dir') inner.push({ id: row.holder.id, path: path.posix.join(folder.path, row.name), relative: named });
     }
   }
-  for (const name of inner) {
-    if (!await sourceFolder_walk(path.posix.join(folder, name), relative === '' ? name : `${relative}/${name}`, entries)) return false;
+  for (const below of inner) {
+    if (!await sourceFolder_walk(acts, below, entries)) return false;
   }
   return true;
 }
 
 /**
- * Reads a source folder whole, recursively: its folders, files and links,
- * each listing in full and every row placed, each folder before what it
- * holds.
+ * Reads a proved source folder whole, recursively, by id on the copy's
+ * client: its folders, files and links, each listing in full and every row
+ * placed, each folder before what it holds.
  *
- * @param root - The source folder's absolute path.
+ * @param acts - The client the source was proved on.
+ * @param root - The source folder, by the id its proof gave, and its absolute path.
  * @returns Every entry below it; Err when any listing was refused, cut
  *   short, or could not be placed (the reason stacked).
  *
  * @example
  * ```ts
- * const walked: Result<SourceEntry[]> = await sourceTree_walk('/home/ada/study');
+ * const walked: Result<SourceEntry[]> = await sourceTree_walk(acts, { id: 7, path: '/home/ada/study' });
  * ```
  */
-export async function sourceTree_walk(root: string): Promise<Result<SourceEntry[]>> {
+export async function sourceTree_walk(acts: HolderClient, root: Omit<SourceFolder, 'relative'>): Promise<Result<SourceEntry[]>> {
   const entries: SourceEntry[] = [];
-  return await sourceFolder_walk(root, '', entries) ? { ok: true, value: entries } : { ok: false };
+  return await sourceFolder_walk(acts, { ...root, relative: '' }, entries) ? { ok: true, value: entries } : { ok: false };
 }
 
 /** A copy under way: its client, where it writes, what each destination folder holds, and its tally. */
@@ -162,7 +185,7 @@ async function entry_write(run: CopyRun, entry: SourceEntry, target: string): Pr
     return false;
   }
   runtimeOutput_data(`  Copying file: ${path.posix.basename(entry.relative)}\n`);
-  const bytes: Buffer | null = await chrisIO.file_download(entry.id);
+  const bytes: Buffer | null = await chrisIO.file_download(entry.id, run.acts.client);
   const written: boolean = bytes !== null && await file_createProved(run.acts, target, new Blob([new Uint8Array(bytes)]));
   if (!written) runtimeOutput_err(`  Warning: Failed to copy file ${entry.relative} to ${target}: ${bytes === null ? `its content (ID ${String(entry.id)}) could not be read` : errorStack.stack_pop()?.message ?? 'no reason given'}\n`);
   return written;
@@ -214,17 +237,17 @@ async function destinationRoot_settle(acts: HolderClient, dest: string): Promise
 }
 
 /**
- * Copies a folder into a destination folder, create-only, on a bound client.
+ * Copies a proved folder into a destination folder, create-only, on a bound client.
  *
  * @param acts - The client every proof and write goes to.
- * @param src - The source folder.
+ * @param src - The source folder, by the id its proof gave, and its path.
  * @param dest - The folder it becomes.
  * @returns True when every entry was copied; false otherwise (said).
  */
-async function tree_copy(acts: HolderClient, src: string, dest: string): Promise<boolean> {
-  const walked: Result<SourceEntry[]> = await sourceTree_walk(src);
+async function tree_copy(acts: HolderClient, src: Omit<SourceFolder, 'relative'>, dest: string): Promise<boolean> {
+  const walked: Result<SourceEntry[]> = await sourceTree_walk(acts, src);
   if (!walked.ok) {
-    errorStack.stack_push('error', `copy: ${src} could not be read whole: nothing was copied`);
+    errorStack.stack_push('error', `copy: ${src.path} could not be read whole: nothing was copied`);
     return false;
   }
   if (!await destinationRoot_settle(acts, dest)) return false;
@@ -249,8 +272,9 @@ async function copyClient_bind(target: string): Promise<HolderClient | null> {
 
 /**
  * Recursively copies a folder to a destination path within ChRIS,
- * create-only: the source read whole first, each destination folder proved
- * whole once, and each child whose name is held there refused and said.
+ * create-only: the source proved one folder, fresh, and read whole by id
+ * first, each destination folder proved whole once, and each child whose
+ * name is held there refused and said.
  *
  * @param srcPath - The source folder's path.
  * @param destPath - The folder it becomes (made when nothing holds it; a folder there is copied into).
@@ -262,8 +286,13 @@ async function copyClient_bind(target: string): Promise<HolderClient | null> {
  * ```
  */
 export async function files_copyRecursively(srcPath: string, destPath: string): Promise<boolean> {
+  const src: string = path.posix.resolve('/', srcPath);
   const acts: HolderClient | null = await copyClient_bind(destPath);
-  return acts !== null && tree_copy(acts, path.posix.resolve('/', srcPath), path.posix.resolve('/', destPath));
+  if (acts === null) return false;
+  const source: VfsOutcome<PathHolderRecord> = copySource_settle(await pathHolders_answer(src, acts), src, true);
+  if (source.ok && source.value.kind === 'dir') return tree_copy(acts, { id: source.value.id, path: src }, path.posix.resolve('/', destPath));
+  errorStack.stack_push('error', source.ok ? `Source is not a folder: ${src}` : source.reason ?? `Source could not be proved one folder: ${src}`);
+  return false;
 }
 
 /**
@@ -275,7 +304,7 @@ export async function files_copyRecursively(srcPath: string, destPath: string): 
  * @returns What was stored, or why not (`EEXIST` a file there; `EISDIR`, `EPERM`, `EIO`).
  */
 async function fileHolder_copy(acts: HolderClient, source: PathHolderRecord, dest: string): Promise<VfsOutcome<StoreDone>> {
-  const bytes: Buffer | null = await chrisIO.file_download(source.id);
+  const bytes: Buffer | null = await chrisIO.file_download(source.id, acts.client);
   if (bytes === null) return vfs_fail('EIO', `the source file (ID ${String(source.id)}) could not be read`);
   return file_store(acts, dest, new Blob([new Uint8Array(bytes)]), 'refuse');
 }
@@ -351,7 +380,7 @@ export async function path_copy(src: string, dest: string, options: CpOptions): 
   if (there.kind === 'error') return vfs_failFromStack(there.notDirectory ? 'ENOTDIR' : 'EIO');
   const intoFolder: boolean = (there.kind === 'held' && there.holder.kind === 'dir') || dest.endsWith('/');
   const final: string = intoFolder ? path.posix.join(dest, path.posix.basename(src)) : dest;
-  if (source.value.kind === 'dir') return await tree_copy(acts, src, final) ? vfs_ok(true) : vfs_failFromStack('EIO');
+  if (source.value.kind === 'dir') return await tree_copy(acts, { id: source.value.id, path: src }, final) ? vfs_ok(true) : vfs_failFromStack('EIO');
   const copied: VfsOutcome<StoreDone> = await fileHolder_copy(acts, source.value, final);
   if (copied.ok) return vfs_ok(true);
   if (copied.errno === 'EEXIST') {

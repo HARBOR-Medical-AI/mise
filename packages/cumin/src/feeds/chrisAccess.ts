@@ -14,6 +14,7 @@
 import { itemData_get, listData_get, type Client, type Feed, shape_object, type Shape } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import { errorStack } from "../error/errorStack.js";
+import type { HolderClient } from "../io/holderClient.js";
 import { Result, Ok, Err } from "../utils/result.js";
 
 /** A row of a feed's permissions: its fields are read only after a check of their own. */
@@ -50,10 +51,11 @@ const PERMISSIONS_PAGE: number = 100;
  *
  * @param feedId - The feed.
  * @param doing - What was being done, for the error.
+ * @param bound - The binding a change is made under; the session's client now when not given.
  * @returns The feed, or null with the error stacked.
  */
-async function feed_reach(feedId: number, doing: string): Promise<Feed | null> {
-  const client: Client | null = await chrisConnection.client_get();
+async function feed_reach(feedId: number, doing: string, bound?: HolderClient): Promise<Feed | null> {
+  const client: Client | null = bound?.client ?? await chrisConnection.client_get();
   if (!client) {
     errorStack.stack_push('error', 'Not connected to ChRIS.');
     return null;
@@ -148,20 +150,28 @@ export async function feedShare_revoke(feedId: number, kind: FeedGrantKind, name
 }
 
 /**
- * Renames a feed (its title).
+ * Renames a feed (its title). Given the binding the title was read under,
+ * the feed is looked up on that client, and the binding is asked to be
+ * still the session's after the lookup, immediately before the rename: a
+ * connection that changed refuses it, and nothing is asked.
  *
  * @param feedId - The feed.
  * @param name - The new name.
+ * @param bound - The binding the title was read under; the session's client now when not given.
  * @returns True when CUBE took it.
  */
-export async function feed_rename(feedId: number, name: string): Promise<Result<boolean>> {
+export async function feed_rename(feedId: number, name: string, bound?: HolderClient): Promise<Result<boolean>> {
   if (name.trim() === '') {
     errorStack.stack_push('error', `feed ${feedId}: a feed's name cannot be empty`);
     return Err();
   }
   try {
-    const feed: Feed | null = await feed_reach(feedId, 'rename');
+    const feed: Feed | null = await feed_reach(feedId, 'rename', bound);
     if (feed === null) return Err();
+    if (bound !== undefined && !await bound.current_is()) {
+      errorStack.stack_push('error', `Did not rename feed ${String(feedId)}: the connection to CUBE changed after its title was read; nothing was asked`);
+      return Err();
+    }
     await feed.put({ name });
     return Ok(true);
   } catch (error: unknown) {

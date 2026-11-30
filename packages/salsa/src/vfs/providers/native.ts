@@ -31,7 +31,7 @@ import {
   type ListingOutcome,
 } from "../../files/index.js";
 import { path_move } from "../../files/move.js";
-import { pathHolders_answer, type PathAnswer, type PathHolderRecord } from "../../files/proof.js";
+import { pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer } from "../../files/proof.js";
 import { path_remove, REMOVAL_WAIT, type RemovalOutcome, type RemovalScope, type RemovalWait } from "../../files/removal.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
 import { vfsItems_sort } from "../sort.js";
@@ -353,9 +353,7 @@ export class NativeVfsProvider implements VFSProvider {
     const answer: PathAnswer | null = await freshAnswer_prove(target);
     if (answer === null) return vfs_failFromStack('EIO');
     if (answer.kind === 'error') return vfs_failFromStack(answer.notDirectory ? 'ENOTDIR' : 'EIO');
-    if (answer.kind === 'absent') return vfs_ok({ kind: 'absent' });
-    if (answer.kind === 'held') return vfs_ok({ kind: 'held', holder: answer.holder.kind });
-    return vfs_ok({ kind: 'ambiguous', holders: answer.holders.map((holder: PathHolderRecord): string => holder.kind) });
+    return vfs_ok(pathProof_convertToHolderProof(answer));
   }
 
   /** @inheritdoc */

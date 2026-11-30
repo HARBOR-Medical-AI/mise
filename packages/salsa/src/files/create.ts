@@ -8,9 +8,12 @@
  * as the caller asked (`file_store` of `./replace.js`), and a folder or
  * several holders at the name refuse the write.
  *
- * CUBE makes a folder's missing parents with it, in one request; a proof
- * of a path whose parents are missing climbs them, each proved absent, to
- * the first folder that is there, and a file met on the way is `ENOTDIR`.
+ * CUBE makes a folder's missing parents with it, in one request; before it
+ * is asked, every folder on the way is proved: each missing one absent, up
+ * to the first that is there, which must be exactly one folder. A file met
+ * on the way is `ENOTDIR`; a folder and a file (or two of either) sharing
+ * a name on the way is `EPERM`, and nothing is made. A path already held
+ * is `EEXIST`, carrying what the proof found there (`vfs_failHeld`).
  *
  * Key components:
  * - files_mkdir: make a folder (and its parents) unless something else holds it.
@@ -36,10 +39,10 @@
 import * as path from 'path';
 
 import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
-import { vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_fail, vfs_failFromStack, vfs_failHeld, vfs_ok, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
 import { parentFolder_prove } from './move.js';
-import { holders_describe, pathHolders_answer, type PathAnswer, type ProofFailure } from './proof.js';
+import { holders_describe, pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer, type ProofFailure } from './proof.js';
 import { file_store, file_write, type FileAtPath, type StoreDone } from './replace.js';
 
 /**
@@ -123,12 +126,35 @@ export async function path_mkdir(target: string): Promise<VfsOutcome> {
 }
 
 /**
+ * Every folder on the way to a folder a tree is made at, proved on the
+ * act's client: from its parent up, each missing one absent, to the first
+ * that is there, which must be exactly one folder.
+ *
+ * @param acts - The client the act is bound to.
+ * @param target - The folder to be made.
+ * @returns Done, or why not (`ENOTDIR` a file or a link on the way, `EPERM`
+ *   several holders sharing a name on the way, `EIO` a proof not made).
+ */
+async function treeWay_prove(acts: HolderClient, target: string): Promise<VfsOutcome> {
+  for (let at: string = path.posix.dirname(target); at !== '/'; at = path.posix.dirname(at)) {
+    const above: PathAnswer = await pathHolders_answer(at, acts);
+    if (above.kind === 'error') return proofFailure_outcome(above);
+    if (above.kind === 'absent') continue;
+    if (above.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(above.holders)} share ${at}, and no folder is made under it`);
+    return above.holder.kind === 'dir' ? vfs_ok(true) : vfs_fail('ENOTDIR', `Not a directory: a ${above.holder.kind} holds ${at}, where a folder is needed`);
+  }
+  return vfs_ok(true);
+}
+
+/**
  * Makes a folder and its missing parents (`mkdir -p`), in CUBE's one
- * request: on proof that nothing holds the path, each missing parent proved
- * absent up to the first folder that is there.
+ * request: on proof that nothing holds the path, and that every folder on
+ * the way is one folder or proved absent ({@link treeWay_prove}).
  *
  * @param target - The folder's absolute path.
- * @returns Done, or why not (`EEXIST` anything there, `ENOTDIR` a file on the way, `EIO`).
+ * @returns Done, or why not (`EEXIST` anything there, carrying what holds
+ *   it, null when CUBE said a folder arrived; `ENOTDIR` a file on the way,
+ *   `EPERM` twins on the way, `EIO`).
  *
  * @example
  * ```ts
@@ -140,17 +166,20 @@ export async function path_mkdirTree(target: string): Promise<VfsOutcome> {
   if (acts === null) return vfs_failFromStack('EIO');
   const there: PathAnswer = await pathHolders_answer(target, acts);
   if (there.kind === 'error') return proofFailure_outcome(there);
-  if (there.kind !== 'absent') return vfs_fail('EEXIST');
+  if (there.kind !== 'absent') return vfs_failHeld(pathProof_convertToHolderProof(there));
+  const way: VfsOutcome = await treeWay_prove(acts, target);
+  if (!way.ok) return way;
   const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
   if (!made.ok) return made;
-  return made.value ? vfs_ok(true) : vfs_fail('EEXIST');
+  return made.value ? vfs_ok(true) : vfs_failHeld(null);
 }
 
 /**
  * Makes a folder at a path, and its missing parents, unless something other
  * than a folder holds it: a folder already there is a success, as CUBE
- * calls it; a file or a link there, several holders, a file above it, or a
- * path that could not be proved is not, and nothing is made.
+ * calls it; a file or a link there, several holders, a file above it, a
+ * name on the way that several things share, or a path that could not be
+ * proved is not, and nothing is made.
  *
  * @param folderPath - The folder's CUBE path.
  * @returns True when a folder is at the path; false otherwise, with the
@@ -174,6 +203,11 @@ export async function files_mkdir(folderPath: string): Promise<boolean> {
   if (there.kind !== 'absent') {
     const what: string = there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders);
     errorStack.stack_push('error', `File exists: ${what} already ${there.kind === 'held' ? 'holds' : 'hold'} ${target}`);
+    return false;
+  }
+  const way: VfsOutcome = await treeWay_prove(acts, target);
+  if (!way.ok) {
+    if (way.reason !== undefined) errorStack.stack_push('error', way.reason);
     return false;
   }
   return (await acts.folder_create(target)).ok;
@@ -267,7 +301,7 @@ function writeFailure_take(mark: number, errno: VfsErrno): VfsOutcome<never> {
 
 /**
  * Whether a file's parent is a folder, proved; made when asked and nothing
- * holds it.
+ * holds it, every folder on the way proved first ({@link treeWay_prove}).
  *
  * @param acts - The client the write is bound to.
  * @param target - The file's path.
@@ -281,6 +315,8 @@ async function placeParent_settle(acts: HolderClient, target: string, parent: 'r
   if (above.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(above.holders)} share ${folder}, and nothing is written into it`);
   if (above.kind === 'held') return above.holder.kind === 'dir' ? vfs_ok(null) : vfs_fail('ENOTDIR');
   if (parent === 'require') return vfs_fail('ENOENT');
+  const way: VfsOutcome = await treeWay_prove(acts, folder);
+  if (!way.ok) return way;
   const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(folder), 'EIO');
   return made.ok ? vfs_ok(made.value ? folder : null) : made;
 }

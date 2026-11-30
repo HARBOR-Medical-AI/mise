@@ -528,7 +528,7 @@ describe('file_locate: where a file is, by its id', () => {
 describe('folder operations', () => {
   it('creates a folder', async () => {
     mockClientGet.mockResolvedValue({
-      getFileBrowserFolders: jest.fn(async () => ({ post: jest.fn(async () => ({ data: {} })) })),
+      getFileBrowserFolders: jest.fn(async () => ({ post: jest.fn(async () => ({ data: [{ id: 9, path: 'uploads/data' }] })) })),
     });
     const result = await io().folder_create('/uploads/data');
     expect(result.ok).toBe(true);

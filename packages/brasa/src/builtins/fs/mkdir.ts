@@ -21,15 +21,15 @@
  *
  * @module
  */
-import { errno_words, vfsOutcome_convertToResult, mkdir_render, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
-import chalk from 'chalk';
-import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { pathEntry_find, entry_isFolder, folderTree_make } from './entries.js';
-import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
+import { errno_words, errorStack, vfsOutcome_convertToResult, mkdir_render, type Result, type StackMessage, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import chalk from 'chalk';
+
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
+import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
+import { pathEntry_find, entry_isFolder, folderTree_make, holderKind_isFolder } from './entries.js';
 
 /** Outcome of one mkdir target, for the envelope model. */
 export interface MkdirOutcome {
@@ -68,6 +68,23 @@ async function virtualFolder_make(targetPath: string, parents: boolean): Promise
     }
   }
   return { path: targetPath, created: vfsOutcome_convertToResult(await vfsDispatcher_get().mkdir(targetPath), 'mkdir', targetPath).ok };
+}
+
+/**
+ * Whether what `-p` found at its path is a folder, so the path is done: by
+ * what the mount proved holds it, when the refusal carries that (several
+ * holders, or something it could not name, are not a folder); else, for a
+ * mount that says nothing, by what its parent lists.
+ *
+ * @param dispatcher - The session's filesystem.
+ * @param targetPath - The path.
+ * @param made - The `EEXIST` the mount answered.
+ * @returns True only for one folder there.
+ */
+async function existingFolder_is(dispatcher: VFSDispatcher, targetPath: string, made: VfsOutcome): Promise<boolean> {
+  if (made.ok) return false;
+  if (made.held !== undefined) return made.held?.kind === 'held' && holderKind_isFolder(made.held.holder);
+  return entry_isFolder(await pathEntry_find(dispatcher, targetPath));
 }
 
 /**
@@ -212,7 +229,7 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
         continue;
       }
       if (made.errno === 'EEXIST') {
-        if (parents && entry_isFolder(await pathEntry_find(dispatcher, targetPath))) {
+        if (parents && await existingFolder_is(dispatcher, targetPath, made)) {
           outcomes.push({ path: shown, created: false, existed: true });
         } else {
           renderedErr += `${chalk.red(`mkdir: cannot create directory '${pathArg}': File exists`)}\n`;

@@ -24,7 +24,7 @@
  * @module
  */
 
-import { folder_openFresh, folder_post, type FolderOpening } from "./holderFolder.js";
+import { folder_openById, folder_openFresh, folder_post, type FolderOpening, type FreshFolder } from "./holderFolder.js";
 import {
   file_deleteById,
   file_locate,
@@ -259,8 +259,25 @@ export class HolderClient {
   }
 
   /**
+   * {@link folder_openById}, on this client: a folder a whole listing named,
+   * its listings read by that id, never found again by a path.
+   *
+   * @param id - The folder's id.
+   * @returns As {@link folder_openById}.
+   *
+   * @example
+   * ```ts
+   * const folder: FreshFolder = acts.folder_openById(70);
+   * ```
+   */
+  folder_openById(id: number): FreshFolder {
+    return folder_openById(this.client, id);
+  }
+
+  /**
    * {@link folder_post}, on this client, asked only while it is still the
-   * session's, asked immediately before the post.
+   * session's: at the start, and again after the folder list is read,
+   * immediately before the post.
    *
    * @param folderPath - The folder's path.
    * @returns As {@link folder_post}; Err, nothing asked, when the connection changed.
@@ -275,7 +292,7 @@ export class HolderClient {
       errorStack.stack_push("error", `Did not make the folder ${folderPath}: the connection to CUBE changed after the place was proved; nothing was asked`);
       return Err<boolean>();
     }
-    return folder_post(this.client, folderPath);
+    return folder_post(this.client, folderPath, async (): Promise<boolean> => this.current_is());
   }
 
   /**

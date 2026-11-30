@@ -59,9 +59,9 @@ jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: 
 jest.unstable_mockModule('../src/builtins/net/query.csv.js', () => ({
   pacsAnswer_renderCsv: (): string => '"MRN"\n"1234"\n',
   pacsAnswer_renderTable: (_model: unknown, level: string = 'study'): string => `TABLE ${level}\n`,
-  csvFile_write: (csv: string, destination: string): Promise<{ ok: boolean; path?: string; message?: string }> =>
+  csvFile_write: (csv: string, destination: string): Promise<{ ok: boolean; path?: string; message?: string; warnings: string[] }> =>
     mockFilesCreate(csv, destination).then((written: boolean) => (
-      written ? { ok: true, path: destination } : { ok: false, message: `could not write ${destination}` })),
+      written ? { ok: true, path: destination, warnings: [] } : { ok: false, message: `could not write ${destination}`, warnings: [] })),
 }));
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   error_stripDebugPrefix: (message: string): string => message.replace(/^\[[^\]]+\]\s*\|\s*/, ''),

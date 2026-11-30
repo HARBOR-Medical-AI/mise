@@ -77,10 +77,10 @@ describe('every mutation root reaches only whole listings', () => {
   });
 
   it('the walk is followed across modules, into a copy\'s whole source walk', () => {
-    // With the strict listing forbidden, the copy's own read of its source is found: the walk is not vacuous.
-    const strict: ClosureRules = { ...rules, forbidden: new Set(['files_listWhole']), allowed: new Set() };
+    // With the read of a folder by its id forbidden, the copy's own read of its source is found: the walk is not vacuous.
+    const strict: ClosureRules = { ...rules, forbidden: new Set(['freshListingRows_place']), allowed: new Set() };
     const cp: ClosureRoot[] = ROOTS.filter((root: ClosureRoot): boolean => root.name === 'cp');
-    expect(breaches_say(closureBreaches_find(program, cp, strict))).toContain('NativeVfsProvider.cp -> path_copy -> tree_copy -> sourceTree_walk -> sourceFolder_walk -> files_listWhole');
+    expect(breaches_say(closureBreaches_find(program, cp, strict))).toContain('NativeVfsProvider.cp -> path_copy -> tree_copy -> sourceTree_walk -> sourceFolder_walk -> freshListingRows_place');
   });
 });
 

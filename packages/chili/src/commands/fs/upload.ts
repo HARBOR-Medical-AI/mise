@@ -8,9 +8,8 @@ import path from "path";
 import chalk from "chalk";
 import { glob } from "glob";
 
-import { chrisIO, TRANSFER_JOBS_DEFAULT, transferPool_run, type TransferPoolResult, type TransferSettled } from "@fnndsc/cumin";
-import { files_uploadPath, pathHolders_prove, type PathHolderRecord, type PathProof } from "@fnndsc/salsa";
-import { errorStack, type Result, type StackMessage } from "@fnndsc/fond";
+import { TRANSFER_JOBS_DEFAULT, transferPool_run, type TransferPoolResult, type TransferSettled } from "@fnndsc/cumin";
+import { files_uploadPath, uploadPlan_make, type UploadPlan } from "@fnndsc/salsa";
 import { chiliLog } from "../../screen/output.js";
 import { prompt_confirmOrThrow } from "../../utils/input_format.js";
 import { path_resolveChrisFs } from "../../utils/cli.js";
@@ -220,27 +219,17 @@ async function localFiles_scan(localPaths: readonly string[], remotePath: string
 }
 
 /**
- * Uploads one scanned file to its ChRIS path.
+ * Uploads one scanned file to its ChRIS path, through salsa's proved store.
  *
  * @param file - The local file and its ChRIS path.
+ * @param plan - The upload's plan (salsa's `uploadPlan_make`).
  * @returns The bytes sent.
- * @throws {Error} When CUBE did not take it, with the reasons the upload
- *   noted, so the transfer pool tries it again and then names it.
+ * @throws {Error} When the store did not take it, with its reasons, so the
+ *   transfer pool tries it again and then names it.
  */
-async function uploadFile_send(file: UploadFileInfo): Promise<number> {
+async function uploadFile_send(file: UploadFileInfo, plan: UploadPlan): Promise<number> {
   const fileContent: NonSharedBuffer = await fs.promises.readFile(file.hostPath);
-  const fileBlob: Blob = new Blob([new Uint8Array(fileContent)]);
-  const lastSlash: number = file.chrisPath.lastIndexOf('/');
-  const dir: string = file.chrisPath.substring(0, lastSlash) || '/';
-  const filename: string = file.chrisPath.substring(lastSlash + 1);
-  const since: number = errorStack.checkpoint_mark();
-  if (!await chrisIO.file_upload(fileBlob, dir, filename)) {
-    const reasons: string = errorStack.checkpoint_drain(since)
-      .map((note: StackMessage): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim())
-      .filter((line: string): boolean => line.length > 0)
-      .join('; ');
-    throw new Error(reasons.length > 0 ? reasons : "CUBE did not take it");
-  }
+  await plan.file_store(file.chrisPath, new Blob([new Uint8Array(fileContent)]));
   return fileContent.length;
 }
 
@@ -286,57 +275,14 @@ async function directoryTargets_derive(localPaths: readonly string[], remotePath
 }
 
 /**
- * Settles, for every folder about to be uploaded, that its place in ChRIS
- * is free or that the operator agrees to merge into what is there.
- *
- * Nothing here is caught. The question was once asked inside a `try` whose
- * `catch` meant "the listing failed, carry on", so a "no", and a prompt that
- * could not be shown, were both swallowed and the upload went ahead. A place
- * that cannot be checked is not a free place either: only proved absence,
- * or a yes, lets a folder through.
- *
- * @param targets - The ChRIS path each folder source lands at.
- * @param options - The upload's options, for the injected confirmation.
- * @returns Nothing: it returns when every target is settled.
- * @throws {Error} When a target could not be checked, when a file or a link
- *   holds a target's path, when the operator declines, or when the question
- *   cannot be asked. Nothing has been sent in any of these cases.
- */
-async function directoryTargets_confirm(targets: readonly string[], options: UploadOptions): Promise<void> {
-  for (const target of targets) {
-    const since: number = errorStack.checkpoint_mark();
-    const proof: Result<PathProof> = await pathHolders_prove(target);
-    if (!proof.ok) {
-      const reasons: string = errorStack.checkpoint_drain(since)
-        .map((note: StackMessage): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim())
-        .filter((line: string): boolean => line.length > 0)
-        .join('; ');
-      throw new Error(`Cannot tell whether '${target}' is already in ChRIS${reasons.length > 0 ? ` (${reasons})` : ''}. Nothing was uploaded.`);
-    }
-    if (proof.value.kind === 'absent') continue;
-    const holders: readonly PathHolderRecord[] = proof.value.kind === 'held' ? [proof.value.holder] : proof.value.holders;
-    const other: PathHolderRecord | undefined = holders.find((holder: PathHolderRecord): boolean => holder.kind !== 'dir');
-    if (other !== undefined) {
-      throw new Error(`A ${other.kind} already holds '${target}' in ChRIS, and a folder cannot be uploaded onto it. Nothing was uploaded.`);
-    }
-    const message: string = `Target '${target}' already exists in ChRIS. Merge/overwrite? (y/N)`;
-    if (options.confirm) {
-      await options.confirm(message);
-    } else {
-      await prompt_confirmOrThrow(message);
-    }
-  }
-}
-
-/**
  * Uploads files and optionally emits structured progress events.
  * @param localPath - Local path (file or directory) or a host-local glob.
  * @param remotePath - Remote ChRIS path.
  * @param options - Upload options, including an optional progress callback.
  * @returns Promise<UploadSummary> with upload statistics.
- * @throws {Error} Before anything is sent, when a folder's place in ChRIS
- *   could not be checked, is held by a file or a link, or the operator
- *   declined to merge into it (`directoryTargets_confirm`).
+ * @throws {Error} Before anything is sent, when there is no connection, or
+ *   a folder's place in ChRIS could not be checked, is held by a file or a
+ *   link, or the operator declined to merge into it (salsa's `uploadPlan_make`).
  */
 export async function files_uploadWithProgress(
   localPath: string,
@@ -368,9 +314,7 @@ export async function files_uploadWithProgress(
 
   // Asked and settled before the first file is sent: a "no" at the second
   // of two folders must not leave the first already uploaded.
-  if (!options.force) {
-    await directoryTargets_confirm(await directoryTargets_derive(localPaths, resolvedRemote), options);
-  }
+  const plan: UploadPlan = await uploadPlan_make(await directoryTargets_derive(localPaths, resolvedRemote), options.force ? null : (options.confirm ?? prompt_confirmOrThrow));
 
   // Upload files
   const summary: UploadSummary = {
@@ -400,7 +344,7 @@ export async function files_uploadWithProgress(
   });
 
   let settledCount: number = 0;
-  const result: TransferPoolResult<UploadFileInfo, number> = await transferPool_run(fileList, uploadFile_send, {
+  const result: TransferPoolResult<UploadFileInfo, number> = await transferPool_run(fileList, (file: UploadFileInfo): Promise<number> => uploadFile_send(file, plan), {
     jobs: options.jobs ?? TRANSFER_JOBS_DEFAULT,
     ...(options.signal !== undefined ? { signal: options.signal } : {}),
     onSettled: (settled: TransferSettled<UploadFileInfo, number>): void => {
