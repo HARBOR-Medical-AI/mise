@@ -77,6 +77,17 @@ describe('several sources into one destination, proved a folder first', () => {
     expect(acts).toEqual([]);
   });
 
+  it('a proof that throws refuses it too, each verb whole, saying why, nothing asked of the store', async () => {
+    store.holder_prove = async (): Promise<VfsOutcome<HolderProof>> => { throw new Error('socket hang up'); };
+    for (const [verb, run] of [['cp', builtin_cp], ['mv', builtin_mv]] as const) {
+      const envelope: CommandEnvelope = await run(['/home/chris/a.txt', '/home/chris/b.txt', '/backup']);
+      expect(envelope.status).toBe('error');
+      expect(envelope.renderedErr).toContain(`${verb}: target '/backup': could not be proved a folder (socket hang up); nothing was`);
+      expect(envelope.model?.data).toMatchObject({ failed: 2 });
+    }
+    expect(acts).toEqual([]);
+  });
+
   it('a folder: each act is asked with the folder required', async () => {
     expect((await builtin_cp(['a.txt', 'b.txt', 'docs'])).status).toBe('ok');
     expect(acts.map((act: unknown[]) => act[3])).toEqual([expect.objectContaining({ intoFolder: true, name: 'a.txt' }), expect.objectContaining({ intoFolder: true, name: 'b.txt' })]);
@@ -106,6 +117,16 @@ describe('one source is handed over as written', () => {
     filesystem_reset({ '/home/chris/a.txt': 'alpha', '/backup': null });
     expect((await builtin_cp(['-r', '.', '/backup'])).status).toBe('ok');
     expect(await names_list('/backup/chris')).toEqual(['a.txt:file']);
+  });
+
+  it('an absolute path ending in `.` or `..` is named after the folder it stands for', async () => {
+    filesystem_reset({ '/home/chris/study/a.txt': 'alpha', '/home/chris/study/sub/b.txt': 'beta', '/backup': null });
+    expect((await builtin_cp(['-r', '/home/chris/study/.', '/backup'])).status).toBe('ok');
+    expect(await names_list('/backup/study')).toEqual(['a.txt:file', 'sub:dir']);
+    expect((await builtin_cp(['-r', '/home/chris/study/sub/..', '/home/chris'])).status).toBe('error');
+    expect(acts[1]?.[3]).toMatchObject({ name: 'study' });
+    expect((await builtin_cp(['-r', '/home/chris/study/sub/./', '/backup'])).status).toBe('ok');
+    expect(await names_list('/backup/sub')).toEqual(['b.txt:file']);
   });
 });
 

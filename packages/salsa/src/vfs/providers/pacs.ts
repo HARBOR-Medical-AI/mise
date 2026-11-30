@@ -6,7 +6,7 @@
  * @module
  */
 
-import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_fail, vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, type VfsOutcome } from '@fnndsc/fond';
 import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, type QueryIndex, type QueryIndexEntry, type SeriesStorageState, type Client } from "@fnndsc/cumin";
 
 import { copyFolder_prove } from "../../files/copy.js";
@@ -465,6 +465,11 @@ export class PacsVfsProvider implements VFSProvider {
 
   /** @inheritdoc */
   async cp(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
+    // A series is copied out, into a folder of CUBE's; never into this mount, whatever asks.
+    const at: string = path.posix.resolve("/", dest);
+    if (at === this.prefix || at.startsWith(`${this.prefix}/`)) {
+      return vfs_fail("EXDEV", `cp: ${dest} is in the PACS mount: a series is copied only into a folder of CUBE's, and nothing was retrieved`);
+    }
     return vfsOutcome_convertFromBoolean(await this.copy_run(src, dest, options), 'EIO');
   }
 

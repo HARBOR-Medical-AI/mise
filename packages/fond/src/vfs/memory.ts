@@ -110,6 +110,17 @@ export class MemoryVfsProvider implements VFSProvider {
   }
 
   /**
+   * Whether a key is a folder's own, or lies below it: the root holds every key.
+   *
+   * @param folder - The folder's key.
+   * @param key - The key asked about.
+   * @returns True when the key is the folder or inside it.
+   */
+  private key_isWithin(folder: string, key: string): boolean {
+    return key === folder || key.startsWith(folder === '/' ? '/' : `${folder}/`);
+  }
+
+  /**
    * The entries directly in a folder.
    *
    * @param folder - The folder's key.
@@ -348,7 +359,7 @@ export class MemoryVfsProvider implements VFSProvider {
     const target: VfsOutcome<string> = this.entryTarget_derive(from, this.key_derive(dest), { into: true, required: options.intoFolder === true, ...(options.name === undefined ? {} : { name: options.name }) });
     if (!target.ok) return target;
     const to: string = target.value;
-    if (to === from || (node.type === 'dir' && to.startsWith(`${from}/`))) return vfs_fail('EINVAL', `cannot copy ${from} to ${to}: a destination inside what is copied`);
+    if (to === from || (node.type === 'dir' && this.key_isWithin(from, to))) return vfs_fail('EINVAL', `cannot copy ${from} to ${to}: a destination inside what is copied`);
     const refused: VfsOutcome | null = this.parent_check(to) ?? this.copyRoot_refuse(node, to) ?? this.finalPath_refuse(options, to);
     if (refused !== null) return refused;
     if (!this.nodes.has(to)) this.nodes.set(to, { ...node, content: Buffer.from(node.content) });
@@ -380,14 +391,14 @@ export class MemoryVfsProvider implements VFSProvider {
    * @returns Done, or the first refusal's errno with the tally in words.
    */
   private copyChildren_write(from: string, to: string, options: CpOptions): VfsOutcome {
-    const below: string[] = [...this.nodes.keys()].filter((key: string): boolean => key.startsWith(`${from}/`)).sort();
+    const below: string[] = [...this.nodes.keys()].filter((key: string): boolean => key !== from && this.key_isWithin(from, key)).sort();
     const refusedFolders: string[] = [];
     let failed: number = 0;
     let untried: number = 0;
     let first: CopyRefusal | null = null;
     let firstErrno: VfsErrno = 'EIO';
     for (const key of below) {
-      const relative: string = key.slice(from.length + 1);
+      const relative: string = key.slice(from === '/' ? 1 : from.length + 1);
       if (refusedFolders.some((folder: string): boolean => relative.startsWith(`${folder}/`))) {
         untried++;
         continue;

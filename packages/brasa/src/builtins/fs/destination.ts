@@ -30,7 +30,7 @@
  * @module
  */
 
-import { errno_words, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
+import { errno_words, vfs_fail, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
 
 import { holderKind_isFolder, holders_say } from './entries.js';
 
@@ -138,6 +138,22 @@ export async function operands_fix(operands: string[]): Promise<string[]> {
 }
 
 /**
+ * The proof of what holds a target, a proof that threw taken as one that
+ * failed (`EIO`, with its words): a target never proved is never a folder.
+ *
+ * @param dispatcher - The session's filesystem.
+ * @param destStore - The target where the store keeps it.
+ * @returns The proof, or why none was made.
+ */
+async function targetProof_take(dispatcher: VFSDispatcher, destStore: string): Promise<VfsOutcome<HolderProof>> {
+  try {
+    return await dispatcher.holder_prove(destStore);
+  } catch (error: unknown) {
+    return vfs_fail('EIO', `could not be proved a folder (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
+/**
  * Proves the folder several sources, or a target directory, go into: one
  * folder (or a mount point), on the proof of the mount that owns it. A
  * mount that does not take entries into a folder (`intoFolder_offered`), or
@@ -160,7 +176,7 @@ export async function targetFolder_prove(dispatcher: VFSDispatcher, verb: 'cp' |
   if (!dispatcher.intoFolder_offered(destStore) || !dispatcher.holderProof_offered(destStore)) {
     return `${verb}: target '${destPath}': its mount does not take entries into a folder; ${nothing}`;
   }
-  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(destStore);
+  const proof: VfsOutcome<HolderProof> = await targetProof_take(dispatcher, destStore);
   if (proof.ok && proof.value.kind === 'held' && holderKind_isFolder(proof.value.holder)) return null;
   const why: string = !proof.ok ? proof.reason ?? errno_words(proof.errno)
     : proof.value.kind === 'absent' ? errno_words('ENOENT')

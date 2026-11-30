@@ -8,7 +8,7 @@
 
 import path from "path";
 
-import { Result, Ok, Err, errorStack, chrisIO, type FolderOpening, type HolderClient } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, chrisIO, type FilteredResourceData, type FolderOpening, type FreshFolder, type HolderClient } from "@fnndsc/cumin";
 import {
   vfs_ok,
   vfs_fail,
@@ -121,8 +121,8 @@ export class NativeVfsProvider implements VFSProvider {
    * the listing fails with it. An empty folder is one whose three listings
    * were each read, whole first pages with nothing in them. When no
    * listing could be made at all, the path is settled fresh
-   * ({@link folderUnlisted_settle}): a folder found there and not read, or
-   * any proof that failed, is an error, and "No such file or directory"
+   * ({@link folderUnlisted_settle}): a folder found there is listed by its
+   * id, one not read whole or any proof that failed is an error, and "No such file or directory"
    * only when its parent proves nothing there. A folder of mounts has no
    * folder of CUBE's behind it: the store holds nothing there.
    *
@@ -150,7 +150,7 @@ export class NativeVfsProvider implements VFSProvider {
         return Err();
       }
       if (outcomes.every((outcome: ListingOutcome): boolean => outcome.kind !== 'missing')) return Ok([]);
-      return await folderUnlisted_settle(resolvedPath);
+      return await folderUnlisted_settle(resolvedPath, options);
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
       errorStack.stack_push("error", `Native VFS list failed: ${msg}`);
@@ -449,26 +449,62 @@ function listingsUnread_name(outcomes: readonly ListingOutcome[], rowsRead: bool
   return unread;
 }
 
+/** How a listing is sorted. */
+interface ListingSort {
+  /** The field the rows are sorted by. */
+  sort?: "name" | "size" | "date" | "owner";
+  /** Whether the order is reversed. */
+  reverse?: boolean;
+}
+
+/**
+ * Lists a folder opened fresh, by its id: its three listings each read
+ * whole. A listing refused, or cut short by the server's own count, fails
+ * the listing; rows are never shown as the whole folder when they are not.
+ *
+ * @param target - The folder's path, for the words.
+ * @param folder - The folder, opened fresh.
+ * @param options - Sorting parameters.
+ * @returns The rows; Err with the reason stacked.
+ */
+async function folderOpened_list(target: string, folder: FreshFolder, options?: ListingSort): Promise<Result<VFSItem[]>> {
+  const outcomes: ListingOutcome[] = [];
+  for (const [asset, , word] of LISTED_KINDS) {
+    try {
+      const data: FilteredResourceData = await folder.listing_readWhole(asset);
+      if (data.incomplete !== undefined) throw new Error(data.incomplete.reason);
+      outcomes.push({ kind: "listing", data });
+    } catch (error: unknown) {
+      errorStack.stack_push("error", `Cannot list ${target}: the folder is there, and its ${word} could not be read (${error instanceof Error ? error.message : String(error)})`);
+      return Err();
+    }
+  }
+  return Ok(vfsItems_sort(listedRows_collect(outcomes), options?.sort, options?.reverse));
+}
+
 /**
  * Settles a path no listing could be made for, fresh on the session's
- * client: the folder is opened first (a folder there, not read, is an
- * error), and only when none is found is its parent asked, through the
- * whole proof of the path (CUBE's search can hide a shared folder its
- * parent's listing shows). Only an absence proved there is "No such file
- * or directory". Never through a cached listing or the memo of lookups.
+ * client: the folder is opened first (a folder there is listed by its id,
+ * whatever the memo of lookups said), and only when none is found is its
+ * parent asked, through the whole proof of the path (CUBE's search can hide
+ * a shared folder its parent's listing shows). Only an absence proved there
+ * is "No such file or directory". Never through a cached listing or the
+ * memo of lookups.
  *
  * @param target - The path.
- * @returns Err always, the reason stacked.
+ * @param options - Sorting parameters, for a folder found.
+ * @returns The rows of a folder found; else Err, the reason stacked.
  */
-async function folderUnlisted_settle(target: string): Promise<Result<VFSItem[]>> {
+async function folderUnlisted_settle(target: string, options?: ListingSort): Promise<Result<VFSItem[]>> {
   const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
   if (!bound.ok) {
     errorStack.stack_push('error', `Cannot list ${target}: there is no connection to CUBE`);
     return Err();
   }
   const opened: FolderOpening = await bound.value.folder_openFresh(target);
-  if (opened.kind !== 'missing') {
-    errorStack.stack_push('error', `Cannot list ${target}: ${opened.kind === 'refused' ? opened.reason : 'the folder is there, and its listings could not be read'}`);
+  if (opened.kind === 'found') return folderOpened_list(target, opened.folder, options);
+  if (opened.kind === 'refused') {
+    errorStack.stack_push('error', `Cannot list ${target}: ${opened.reason}`);
     return Err();
   }
   const answer: PathAnswer = await pathHolders_answer(target, bound.value);

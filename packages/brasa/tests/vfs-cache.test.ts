@@ -228,10 +228,8 @@ describe('VFS.list rendering and refresh', () => {
   it('says what a listing could not read, and still shows what it read', async () => {
     // The provider names the refused sub-listing; that reason travels with
     // the answer instead of being dropped for looking like success (#462).
-    cacheStore.set('/home/chris', { data: [item('a')], fresh: true });
-    mockStackSearch.mockReturnValue([
-      'error: Cannot fully list /home/chris: could not read files (Internal server error)',
-    ]);
+    mockDispatcherList.mockResolvedValue(ok([item('a')]));
+    mockStackAll.mockReturnValue([{ type: 'error', message: 'Cannot fully list /home/chris: could not read files (Internal server error)' }]);
     const envelope = await new VFS().list();
     expect(envelope.rendered).toContain('GRID');
     expect(envelope.renderedErr).toContain('could not read files');
@@ -239,12 +237,11 @@ describe('VFS.list rendering and refresh', () => {
   });
 
   it('says so even when nothing at all could be read', async () => {
-    cacheStore.set('/home/chris', { data: [], fresh: true });
-    mockStackSearch.mockReturnValue([
-      'error: Cannot fully list /home/chris: could not read files (Internal server error)',
-    ]);
+    mockDispatcherList.mockResolvedValue(ok([]));
+    mockStackAll.mockReturnValue([{ type: 'error', message: 'Cannot fully list /home/chris: could not read files (Internal server error)' }]);
     const envelope = await new VFS().list();
     expect(envelope.renderedErr).toContain('could not read files');
+    expect(mockCacheSet).not.toHaveBeenCalled();
   });
 
   it('reports errors from the stack', async () => {

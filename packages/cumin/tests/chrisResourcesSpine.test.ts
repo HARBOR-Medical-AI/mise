@@ -346,6 +346,26 @@ describe('resources_getAll', () => {
     expect(itemless.firstPage_isWhole()).toBe(false);
   });
 
+  it('says its null is no empty collection when the server counts rows it did not send, as the whole walk does', async () => {
+    const counted: ChRISResource = new ChRISResource();
+    counted.binding_applyGet({}, jest.fn(async () => listResource_make([], 'resources', false, 1)) as never);
+    expect(await counted.resources_getAll()).toBeNull();
+    expect(counted.firstPage_isWhole()).toBe(false);
+    await expect(counted.resources_getWhole()).resolves.toMatchObject({ incomplete: { reason: expect.stringContaining('the server counts 1 and sent 0') } });
+  });
+
+  it('takes a walk that kept no rows of every row the server counted as whole', async () => {
+    const filtered: ChRISResource = new ChRISResource();
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(100), 'resources', true, 150))
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(50, 100), 'resources', false, 150));
+    filtered.binding_applyGet({}, fetch as never);
+    expect(await filtered.resources_getAll({ name: 'nobody' })).toBeNull();
+    expect(filtered.firstPage_isWhole()).toBe(true);
+  });
+
   it('says a walk stopped short rather than passing it off as the end', async () => {
     // CUBE is known to refuse some queries beyond an offset. Returning what
     // was gathered as though it were everything is the defect (#401): the

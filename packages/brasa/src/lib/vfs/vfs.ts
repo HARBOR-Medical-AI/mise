@@ -6,20 +6,21 @@
  *
  * @module
  */
-import { session } from '../../session/index.js';
-import chalk from 'chalk';
 import * as path from 'path';
-import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
+
+import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook } from '@fnndsc/fond';
 import { type ListingItem, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { listingCache_get, listingCache_holds, vfsDispatcher_get } from '../../core/filesystem.js';
-import { storePath_resolve } from '../../core/paths.js';
-import type { ListingCache } from '../../core/backend.js';
-import { spinner } from '../spinner.js';
+import chalk from 'chalk';
+
+import { folderListing_read, type FolderListing } from './folderListing.js';
+import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
+import { backendInstalled_get, type ListingCache } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
-import { listingItemsFromVfs_make } from './listing.js';
-import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sort, type ListingLook, type StackMessage } from '@fnndsc/fond';
+import { listingCache_get, listingCache_holds, vfsDispatcher_get } from '../../core/filesystem.js';
 import { itemType_isContainer, listingLook_get } from '../../core/itemKinds.js';
-import { backendInstalled_get } from '../../core/backend.js';
+import { storePath_resolve } from '../../core/paths.js';
+import { session } from '../../session/index.js';
+import { spinner } from '../spinner.js';
 
 /**
  * Virtual File System Router.
@@ -27,16 +28,16 @@ import { backendInstalled_get } from '../../core/backend.js';
  */
 /**
  * A resolved directory listing with its freshness.
- *
- * @property path - The absolute path listed.
- * @property items - The entries.
- * @property fresh - True when current; false when served stale with a
- *   revalidation running behind it.
  */
 export interface VfsListing {
+  /** The absolute path listed. */
   path: string;
+  /** The entries. */
   items: ListingItem[];
+  /** True when current; false when served stale with a revalidation running behind it. */
   fresh: boolean;
+  /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
+  unread?: string;
 }
 
 export class VFS {
@@ -59,27 +60,29 @@ export class VFS {
   /**
    * Re-fetches one listing behind a stale serve and publishes the fresh
    * result as an ambient `fs.listing` envelope, so every surface showing
-   * that path repaints. One fetch per path at a time.
+   * that path repaints. One fetch per path at a time, on an error stack of
+   * its own. A read that could not reach the whole folder replaces nothing
+   * and announces nothing: the stale listing stands.
    *
    * @param effectivePath - The absolute path to refresh.
    */
   private listing_revalidate(effectivePath: string): Promise<void> {
     const inflight: Promise<void> | undefined = this.revalidating.get(effectivePath);
     if (inflight) return inflight;
-    const run: Promise<void> = (async (): Promise<void> => {
+    const run: Promise<void> = errorStack.scope_run(async (): Promise<void> => {
       // A change while this read is out (an rm, an upload) makes what it
       // brings back the folder as it was: the cache does not keep it.
       const since: number | undefined = listingCache_get().stamp_take?.();
-      const fetched = await vfsDispatcher_get().list(await storePath_resolve(effectivePath), {});
-      if (!fetched.ok) return;
-      const items: ListingItem[] = listingItemsFromVfs_make(fetched.value);
+      const fetched: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), {});
+      if (!fetched.ok || fetched.value.unread !== null) return;
+      const items: ListingItem[] = fetched.value.items;
       if (since === undefined) listingCache_get().cache_set(effectivePath, items);
       else listingCache_get().cache_set(effectivePath, items, { since });
       ambient_publish({
         kind: 'envelope',
         envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items, fresh: true }] } },
       });
-    })()
+    })
       .catch((): void => { /* the stale listing stands until the next visit */ })
       .finally((): void => { this.revalidating.delete(effectivePath); });
     this.revalidating.set(effectivePath, run);
@@ -139,21 +142,21 @@ export class VFS {
       const beforeList: number = errorStack.checkpoint_mark();
       const since: number | undefined = listCache.stamp_take?.();
       // Listed where the store keeps it (a /proc data path, a link); kept and said under the name asked.
-      const vfsResult = await vfsDispatcher_get().list(await storePath_resolve(effectivePath), options);
+      const vfsResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), options);
       if (vfsResult.ok) {
-        const items: ListingItem[] = listingItemsFromVfs_make(vfsResult.value);
         // A listing that said it could not read part of what it lists (an
-        // error left beside its rows) is shown, and never kept as whole.
-        const partial: boolean = errorStack.stack_getAll().slice(beforeList).some((message: StackMessage): boolean => message.type === 'error');
+        // error left beside its rows) is shown with that reason, and never
+        // kept as whole.
+        const { items, unread } = vfsResult.value;
 
         // Cache the results, where the backend lets them be kept, unless a
         // change to the folder landed while they were being read.
-        if (cacheable && !partial) {
+        if (cacheable && unread === null) {
           if (since === undefined) listCache.cache_set(effectivePath, items);
           else listCache.cache_set(effectivePath, items, { since });
         }
 
-        return Ok({ path: effectivePath, items, fresh: true });
+        return Ok(unread === null ? { path: effectivePath, items, fresh: true } : { path: effectivePath, items, fresh: true, unread });
       }
 
       // `ls FILE` names the file, as POSIX ls does: a path that will not
@@ -202,11 +205,11 @@ export class VFS {
     } else {
       // The parent is read only to find one name; what it could not read is not this answer's.
       const parentMark: number = errorStack.checkpoint_mark();
-      const parentResult = await vfsDispatcher_get().list(await storePath_resolve(parentPath), options);
+      const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
       errorStack.checkpoint_drain(parentMark);
       if (parentResult.ok) {
-        parentItems = listingItemsFromVfs_make(parentResult.value);
-        listCache.cache_set(parentPath, parentItems);
+        parentItems = parentResult.value.items;
+        if (parentResult.value.unread === null) listCache.cache_set(parentPath, parentItems);
       }
     }
 
@@ -244,12 +247,12 @@ export class VFS {
     let parentItems: ListingItem[] | null = listingCache_get().cache_get<ListingItem[]>(parentPath)?.data ?? null;
     if (parentItems === null) {
       const parentMark: number = errorStack.checkpoint_mark();
-      const parent = await vfsDispatcher_get().list(await storePath_resolve(parentPath), {});
+      const parent: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), {});
       // The parent was only asked to find one name; what it could not read is not this listing's.
       errorStack.checkpoint_drain(parentMark);
       if (!parent.ok) return null;
-      parentItems = listingItemsFromVfs_make(parent.value);
-      if (listingCache_holds(parentPath)) listingCache_get().cache_set(parentPath, parentItems);
+      parentItems = parent.value.items;
+      if (parent.value.unread === null && listingCache_holds(parentPath)) listingCache_get().cache_set(parentPath, parentItems);
     }
     const item: ListingItem | undefined = parentItems.find((candidate: ListingItem): boolean => candidate.name === baseName);
     if (!item || itemType_isContainer(item.type)) return null;
@@ -327,12 +330,8 @@ export class VFS {
     const result: Result<ListingItem[]> = listing.ok ? Ok(listing.value.items) : Err();
 
     // Clear loading timeout and indicator
-    if (spinnerDelayTimeout) {
-      clearTimeout(spinnerDelayTimeout);
-    }
-    if (spinnerStarted) {
-      spinner.stop();
-    }
+    if (spinnerDelayTimeout) clearTimeout(spinnerDelayTimeout);
+    if (spinnerStarted) spinner.stop();
 
     if (!result.ok) {
       const lastError = errorStack.stack_pop();
@@ -347,13 +346,11 @@ export class VFS {
     }
 
     // A listing that could not read part of what it holds says so, and
-    // still shows what it read: the provider names the sub-resource that
-    // failed, and that reason travels with the answer rather than being
-    // dropped for looking like success (#462).
-    const unread: string[] = errorStack.stack_search('Cannot fully list');
-    const partial: string = unread.length === 0
-      ? ''
-      : `${chalk.yellow(error_stripDebugPrefix(unread[unread.length - 1] ?? ''))}\n`;
+    // still shows what it read: the mount names what failed, and that
+    // reason travels with the answer rather than being dropped for looking
+    // like success (#462).
+    const unread: string | undefined = listing.ok ? listing.value.unread : undefined;
+    const partial: string = unread === undefined ? '' : `${chalk.yellow(error_stripDebugPrefix(unread))}\n`;
 
     if (result.value.length === 0) {
       return partial === '' ? envelope_ok('') : envelope_error('', undefined, partial);
@@ -372,11 +369,7 @@ export class VFS {
       rendered += `${chalk.gray('(cached, refreshing...)')}\n`;
     }
 
-    if (partial !== '') {
-      const envelope: CommandEnvelope = envelope_error(rendered, undefined, partial);
-      return envelope;
-    }
-    return envelope_ok(rendered);
+    return partial === '' ? envelope_ok(rendered) : envelope_error(rendered, undefined, partial);
   }
 
   // Removed legacy virtual directory list helpers (fully unified under StaticVfsProvider and VFSDispatcher)

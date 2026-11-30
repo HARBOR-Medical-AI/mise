@@ -5,15 +5,16 @@
  *
  * @module
  */
-import { Minimatch, minimatch } from 'minimatch';
-import { listingItemsFromVfs_make } from './vfs/listing.js';
-import { session } from '../session/index.js';
-import type { ListingItem } from '@fnndsc/menu';
-import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
-import { path_resolve, storePath_resolve } from '../core/paths.js';
-import { listingCache_get, vfsDispatcher_get } from '../core/filesystem.js';
-import type { ListingCache } from '../core/backend.js';
 import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
+import type { ListingItem } from '@fnndsc/menu';
+import { Minimatch, minimatch } from 'minimatch';
+
+import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
+import { folderListing_read, type FolderListing } from './vfs/folderListing.js';
+import type { ListingCache } from '../core/backend.js';
+import { listingCache_get } from '../core/filesystem.js';
+import { path_resolve, storePath_resolve } from '../core/paths.js';
+import { session } from '../session/index.js';
 
 /**
  * Checks if a string contains wildcard characters.
@@ -42,11 +43,11 @@ async function directoryItems_list(logicalDir: string): Promise<ListingItem[] | 
   const listCache: ListingCache = listingCache_get();
   const cached = listCache.cache_get<ListingItem[]>(physicalDir);
   if (cached) return cached.data;
-  const vfsResult = await vfsDispatcher_get().list(physicalDir);
-  if (!vfsResult.ok) return null;
-  const items: ListingItem[] = listingItemsFromVfs_make(vfsResult.value);
-  listCache.cache_set(physicalDir, items);
-  return items;
+  const listed: Result<FolderListing> = await folderListing_read(physicalDir);
+  if (!listed.ok) return null;
+  // What it read is matched; only the whole folder is kept.
+  if (listed.value.unread === null) listCache.cache_set(physicalDir, listed.value.items);
+  return listed.value.items;
 }
 
 /**

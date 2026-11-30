@@ -63,7 +63,7 @@ describe('cp -r src dest, by what dest is', () => {
       'files /home/ada/dst/src': { pages: [[{ id: 90, fname: 'home/ada/dst/src/one.txt' }]] },
     });
     const copied: VfsOutcome = await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true });
-    expect(copied).toEqual(vfs_fail('EIO', 'copy to /home/ada/dst/src: 1 of 3 entries not copied, the first one.txt (already held); nothing was written over'));
+    expect(copied).toEqual(vfs_fail('EEXIST', 'copy to /home/ada/dst/src: 1 of 3 entries not copied, the first one.txt (already held); nothing was written over'));
     expect(folders_made()).toEqual(['/home/ada/dst/src/sub']);
     expect(uploads_list()).toEqual(['/home/ada/dst/src/sub/two.txt']);
     const asked: string[] = [...folders_made(), ...uploads_list(), ...mockIO.folder_openFresh.mock.calls.map((call: unknown[]) => String(call[0]))];
@@ -117,6 +117,14 @@ describe('a copy into itself', () => {
     expect(await provider.cp('/home/ada/src', '/home/ada', { recursive: true })).toMatchObject({ ok: false, errno: 'EINVAL' });
     nothingWritten();
   });
+
+  it('the copy PACS makes is refused the same, an empty folder into its own child or onto itself', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/empty' }]] } }, ['/home/ada/empty/child']);
+    expect(await files_copyRecursively('/home/ada/empty', '/home/ada/empty/child')).toBe(false);
+    expect(stack_says('cannot copy /home/ada/empty to /home/ada/empty/child: a destination inside what is copied')).toBe(true);
+    expect(await files_copyRecursively('/home/ada/empty', '/home/ada/empty/')).toBe(false);
+    nothingWritten();
+  });
 });
 
 describe('every failure of a copy fails it, and says the first and how many', () => {
@@ -150,6 +158,32 @@ describe('every failure of a copy fails it, and says the first and how many', ()
   });
 });
 
+describe('a folder proved there for a merge', () => {
+  it('gone while the source is read takes nothing, and the copy fails, an empty source included', async () => {
+    cube_serve({
+      'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/empty' }, { id: 80, path: 'home/ada/dst' }]] },
+      'dirs /home/ada/dst': { pages: [[{ id: 81, path: 'home/ada/dst/empty' }]] },
+    });
+    const opened: (id: number) => unknown = mockIO.folder_openById.getMockImplementation() as (id: number) => unknown;
+    mockIO.folder_openById.mockImplementation((id: number) => {
+      if (id === 79) cube.serve({ ...cube.answers, 'dirs /home/ada/dst': { pages: [[]] } }, ['/home/ada/dst/empty']);
+      return opened(id);
+    });
+    const copied: VfsOutcome = await provider.cp('/home/ada/empty', '/home/ada/dst', { recursive: true });
+    expect(copied).toMatchObject({ ok: false, reason: 'copy: /home/ada/dst/empty was a folder to copy into, and could not be proved one once the source was read: nothing was copied' });
+    nothingWritten();
+  });
+
+  it('still standing after the source is read is copied into', async () => {
+    cube_serve({
+      'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/empty' }, { id: 80, path: 'home/ada/dst' }]] },
+      'dirs /home/ada/dst': { pages: [[{ id: 81, path: 'home/ada/dst/empty' }]] },
+    });
+    expect(await provider.cp('/home/ada/empty', '/home/ada/dst', { recursive: true })).toEqual(vfs_ok(true));
+    nothingWritten();
+  });
+});
+
 describe('every path a copy writes is asked of the check it was given', () => {
   /** A check that refuses one path and what is below it as another mount's. */
   const refusing = (blocked: string) => ({
@@ -166,10 +200,10 @@ describe('every path a copy writes is asked of the check it was given', () => {
     nothingWritten();
   });
 
-  it('each entry below it: one refused is said, and what is below it is left untouched', async () => {
+  it('each entry below it: one refused is said with its own errno, and what is below it is left untouched', async () => {
     source_serve({}, ['/home/ada/dst']);
     const copied: VfsOutcome = await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true, ...refusing('/home/ada/dst/sub') });
-    expect(copied).toEqual(vfs_fail('EIO', 'copy to /home/ada/dst: 1 of 3 entries not copied, the first sub (/home/ada/dst/sub is another mount\'s); 1 entry below a refused folder not tried; nothing was written over'));
+    expect(copied).toEqual(vfs_fail('EXDEV', 'copy to /home/ada/dst: 1 of 3 entries not copied, the first sub (/home/ada/dst/sub is another mount\'s); 1 entry below a refused folder not tried; nothing was written over'));
     expect(folders_made()).toEqual(['/home/ada/dst']);
     expect(uploads_list()).toEqual(['/home/ada/dst/one.txt']);
   });

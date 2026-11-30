@@ -18,13 +18,14 @@
  */
 import * as path from 'path';
 
+import type { Result } from '@fnndsc/fond';
 import type { ListingItem } from '@fnndsc/menu';
 
-import { session } from '../../session/index.js';
-import { listingItemsFromVfs_make } from '../vfs/listing.js';
 import { partialPath_split, completions_build } from './pathComplete.helpers.js';
 import { backendInstalled_get, type ListingCache } from '../../core/backend.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
+import { listingCache_get } from '../../core/filesystem.js';
+import { session } from '../../session/index.js';
+import { folderListing_read, type FolderListing } from '../vfs/folderListing.js';
 
 /**
  * The entries of the folder a partial path names that start with its last
@@ -70,9 +71,9 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
   } else {
     try {
       // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
-      const vfsResult = await vfsDispatcher_get().list(absDirToList);
-      if (vfsResult.ok) {
-        items = listingItemsFromVfs_make(vfsResult.value);
+      const listed: Result<FolderListing> = await folderListing_read(absDirToList);
+      if (listed.ok) {
+        items = listed.value.items;
       }
 
       // Names completed at the root even when its listing lacks them.
@@ -85,7 +86,8 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
         }
       }
 
-      if (items.length > 0) {
+      // Only a whole listing is kept; what a partial or failed one offered completes this once.
+      if (items.length > 0 && listed.ok && listed.value.unread === null) {
         listCache.cache_set(absDirToList, items);
       }
     } catch {

@@ -109,3 +109,14 @@ describe('every path a PACS copy writes is asked of the check it was given', () 
     nothingWritten();
   });
 });
+
+describe('a destination in the PACS mount', () => {
+  it('is refused before anything is retrieved: a series is copied only into a folder of CUBE\'s', async () => {
+    expect(await provider.cp(SERIES, '/net/pacs/other', { recursive: true })).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(await provider.cp(STUDY, '/home/../net/pacs', { recursive: true })).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(mockPacs.pacsQuery_resultDecode).not.toHaveBeenCalled();
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+});

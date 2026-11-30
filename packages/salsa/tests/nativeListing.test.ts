@@ -51,10 +51,19 @@ describe('a folder\'s listing that could not be read', () => {
     expect(stack_says('Cannot fully list /home/ada/x: could not read files')).toBe(true);
   });
 
-  it('a folder found and not read is an error', async () => {
+  it('a folder the memo missed and a fresh look finds is listed by its id', async () => {
+    cube_serve({ 'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]] }, 'dirs /home/ada/x': { pages: [[{ id: 7, path: 'home/ada/x/sub' }]] } });
+    mockObjCreate.mockImplementation(async (context: string, where: string) => (where === 'folder:/home/ada/x' ? null : cube.context_create(context, where)));
+    expect(names_list(await provider.list('/home/ada/x'))).toEqual(['a.txt', 'sub']);
+    expect(mockIO.folder_openFresh).toHaveBeenCalledWith('/home/ada/x');
+    expect(errorStack.stack_getAll()).toEqual([]);
+  });
+
+  it('a folder found fresh and not read whole is an error', async () => {
+    cube_serve({ 'files /home/ada/x': { pages: [[{ id: 31, fname: 'home/ada/x/a.txt' }]], total: 4 } });
     mockObjCreate.mockImplementation(async (context: string, where: string) => (where === 'folder:/home/ada/x' ? null : cube.context_create(context, where)));
     expect(await provider.list('/home/ada/x')).toEqual({ ok: false });
-    expect(stack_says('Cannot list /home/ada/x: the folder is there, and its listings could not be read')).toBe(true);
+    expect(stack_says('Cannot list /home/ada/x: the folder is there, and its files could not be read (files: the server counts 4 and sent 1)')).toBe(true);
   });
 
   it('a folder its parent lists, which CUBE will not open, is an error, not an empty folder', async () => {
@@ -65,6 +74,13 @@ describe('a folder\'s listing that could not be read', () => {
 
   it('a walk that fetched no whole first page is no empty folder', async () => {
     mockObjCreate.mockImplementation(async () => ({ asset: { resources_getAll: async (): Promise<null> => null } }));
+    const outcome: ListingOutcome = await files_listOutcome({ limit: 1000, offset: 0 }, 'files', '/home/ada/x');
+    expect(outcome.kind).toBe('refused');
+    expect(await provider.list('/home/ada/x')).toEqual({ ok: false });
+  });
+
+  it('a first page that counts a row it did not send is no empty folder', async () => {
+    cube_serve({ 'files /home/ada/x': { pages: [[]], total: 1 } });
     const outcome: ListingOutcome = await files_listOutcome({ limit: 1000, offset: 0 }, 'files', '/home/ada/x');
     expect(outcome.kind).toBe('refused');
     expect(await provider.list('/home/ada/x')).toEqual({ ok: false });

@@ -205,7 +205,9 @@ async function source_copy(place: CopyPlace, src: string, report: CopyReport): P
   try {
     const srcPath: string = await path_resolve(src);
     report.rendered += place.count > 1 ? `${chalk.gray(`Copying ${srcPath}...`)}\n` : `Copying ${srcPath} to ${place.destPath}...\n`;
-    const name: string = path.posix.basename(srcPath);
+    // Named by the logical path, its `.` and `..` settled as written, before any link is followed.
+    const logical: string = path.posix.resolve('/', srcPath);
+    const name: string = logical.slice(logical.lastIndexOf('/') + 1);
     // Copied from where the store keeps it (a /proc data path, a link); named as it was asked.
     const copied: VfsOutcome = await place.dispatcher.cp(await storePath_resolve(srcPath), place.destStore, {
       recursive: place.recursive,

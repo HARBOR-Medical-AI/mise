@@ -90,6 +90,13 @@ describe('the memory mount copies create-only', () => {
     expect(await mount.cp('/a', '/', { recursive: true, name: 'a' })).toMatchObject({ ok: false, errno: 'EINVAL' });
     expect(await tree_list(mount, '/a')).toEqual(['/a/b', '/a/x.txt']);
   });
+
+  it('the root is never copied below itself, under any name', async () => {
+    const mount = new MemoryVfsProvider('', { '/a/x.txt': 'x', '/backup': null });
+    expect(await mount.cp('/', '/backup', { recursive: true, name: 'root' })).toMatchObject({ ok: false, errno: 'EINVAL' });
+    expect(await mount.cp('/', '/fresh', { recursive: true })).toMatchObject({ ok: false, errno: 'EINVAL' });
+    expect(await tree_list(mount, '/')).toEqual(['/a', '/a/x.txt', '/backup']);
+  });
 });
 
 describe('the name a copy takes in a folder is one component', () => {
@@ -140,6 +147,20 @@ describe('every path a mount is about to write is checked', () => {
     const copied: VfsOutcome = await store.cp('/src', '/dst', { recursive: true, finalPath_check: refusing });
     expect(copied).toEqual(vfs_fail('EXDEV', 'copy to /dst: 1 of 3 entries not copied, the first mnt (another mount\'s); 1 entry below a refused folder not tried; nothing was written over'));
     expect(await tree_list(store, '/dst')).toEqual(['/dst/keep.txt']);
+  });
+
+  it('a mount that copies out is never asked to copy into itself; a mount that copies within itself still does', async () => {
+    const d = new VFSDispatcher(new MemoryVfsProvider('', { '/home/results': null }));
+    const pull = jest.fn(async (): Promise<VfsOutcome> => vfs_ok(true));
+    d.provider_register({ prefix: '/net/pacs', copiesOut: true, list: async (): Promise<Result<VFSItem[]>> => Ok([]), cp: pull });
+    const tools = new MemoryVfsProvider('/tools', { '/tools/a.txt': 'a' });
+    d.provider_register(tools);
+    expect(await d.cp('/net/pacs/q/Study_S1', '/net/pacs/other', { recursive: true })).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(pull).not.toHaveBeenCalled();
+    expect(await d.cp('/net/pacs/q/Study_S1', '/home/results', { recursive: true })).toEqual(vfs_ok(true));
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(await d.cp('/tools/a.txt', '/tools/b.txt', {})).toEqual(vfs_ok(true));
+    expect(await tools.read('/tools/b.txt')).toEqual(vfs_ok('a'));
   });
 
   it('a move\'s derived path another mount owns is EXDEV, and nothing moves', async () => {
