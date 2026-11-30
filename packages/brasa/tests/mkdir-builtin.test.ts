@@ -8,7 +8,7 @@
  * @module
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { MemoryVfsProvider, VFSDispatcher, errorStack, type VFSProvider, type MemorySeed } from '@fnndsc/fond';
+import { MemoryVfsProvider, VFSDispatcher, errorStack, vfs_okPresent, type VFSProvider, type MemorySeed } from '@fnndsc/fond';
 import type { CommandEnvelope } from '@fnndsc/menu';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
@@ -178,6 +178,19 @@ describe('mkdir', () => {
     }
     (state.store as Partial<VFSProvider>).mkdirTree = async () => ({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'dir' } });
     expect((await builtin_mkdir(['-p', 'here'])).status).toBe('ok');
+  });
+
+  it('a folder there whose maker is not known (the store did not answer) is said as there, never created, and is no failure', async () => {
+    (state.store as Partial<VFSProvider>).mkdir = async () => vfs_okPresent(true);
+    (state.store as Partial<VFSProvider>).mkdirTree = async () => vfs_okPresent(true);
+    for (const args of [['raced'], ['-p', 'raced/deeper']]) {
+      const envelope: CommandEnvelope = await builtin_mkdir(args);
+      const shown: string = `/home/chris/${args[args.length - 1]}`;
+      expect(envelope.status).toBe('ok');
+      expect(envelope.rendered).toContain(`Directory there: ${shown} (CUBE did not answer the request to make it: who made it is not known)`);
+      expect(envelope.rendered).not.toContain('Created directory');
+      expect(envelope.model).toEqual({ kind: 'fs.mkdir', data: [{ path: shown, created: false, present: true }] });
+    }
   });
 
   it('says each path\'s refusal without abandoning the rest', async () => {

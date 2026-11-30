@@ -76,7 +76,9 @@ type Place =
   | 'unknown';
 
 /**
- * Whether a path is proved to hold nothing, on the write's client.
+ * Whether a path is proved to hold nothing, on the write's client. A proof
+ * that throws proves nothing (its reason stacked), never a failure that
+ * skips the words naming where each copy is.
  *
  * @param acts - The client the write is bound to.
  * @param target - The absolute CUBE path.
@@ -84,8 +86,13 @@ type Place =
  *   the proof failed (its reason is then on the error stack).
  */
 async function path_proveIsFree(acts: HolderClient, target: string): Promise<boolean> {
-  const proof: Result<PathProof> = await pathHolders_prove(target, acts);
-  return proof.ok && proof.value.kind === 'absent';
+  try {
+    const proof: Result<PathProof> = await pathHolders_prove(target, acts);
+    return proof.ok && proof.value.kind === 'absent';
+  } catch (error: unknown) {
+    errorStack.stack_push('error', `Whether ${target} is free could not be asked: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
 }
 
 /**
@@ -178,7 +185,8 @@ async function file_moveProved(acts: HolderClient, fileId: number, origin: strin
  * An id is only deleted at the path it is taken to be at. A file that
  * another writer has moved since is theirs now, and one CUBE will not
  * locate is not known to be ours to remove. Nothing is removed once the
- * connection to CUBE has changed.
+ * connection to CUBE has changed. A removal that throws is one not
+ * confirmed: what came before it stands, and the warning names the path.
  *
  * @param acts - The client the write is bound to.
  * @param fileId - The file.
@@ -196,7 +204,13 @@ async function leftover_remove(acts: HolderClient, fileId: number, where: string
     errorStack.stack_push('warning', `${what} was left at ${where}: ${CONNECTION_CHANGED}`);
     return;
   }
-  const removed: Result<DeleteAnswer> = await acts.file_deleteById(fileId);
+  let removed: Result<DeleteAnswer>;
+  try {
+    removed = await acts.file_deleteById(fileId);
+  } catch (error: unknown) {
+    errorStack.stack_push('warning', `${what} may be left at ${where}: its removal was not confirmed (${error instanceof Error ? error.message : String(error)})`);
+    return;
+  }
   if (!removed.ok) errorStack.stack_push('warning', `${what} was left at ${where}`);
   else if (removed.value !== 'accepted') errorStack.stack_push('warning', `${what} may be left at ${where}: CUBE gave no reply to its removal`);
 }

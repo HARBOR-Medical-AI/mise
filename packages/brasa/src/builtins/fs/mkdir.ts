@@ -37,6 +37,8 @@ export interface MkdirOutcome {
   created: boolean;
   /** Already a folder, and `-p` says that is fine. */
   existed?: boolean;
+  /** There now, but the store did not answer the request to make it: who made it is not known. */
+  present?: boolean;
 }
 
 /** Typed invocation options for mkdir. */
@@ -99,6 +101,17 @@ function refusal_said(doing: string): string {
   const said: string = error_stripDebugPrefix(reason.message);
   // The dispatcher's refusal already names the verb; a provider's names the operand first.
   return said.startsWith('mkdir:') ? said : `${doing}: ${said.replace(/^[^:]*: /, '')}`;
+}
+
+/**
+ * Says a folder that is there after a request the store did not answer:
+ * there, never "created", and who made it is not known.
+ *
+ * @param shown - The folder as the session names it.
+ * @returns The line.
+ */
+function folderPresent_render(shown: string): string {
+  return chalk.yellow(`Directory there: ${shown} (CUBE did not answer the request to make it: who made it is not known)`);
 }
 
 /**
@@ -223,8 +236,9 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
       }
       const made: VfsOutcome = parents ? await folderTree_make(dispatcher, targetPath) : await dispatcher.mkdir(targetPath);
       if (made.ok) {
-        rendered += `${mkdir_render(shown, true)}\n`;
-        outcomes.push({ path: shown, created: true });
+        const present: boolean = made.present === true;
+        rendered += `${present ? folderPresent_render(shown) : mkdir_render(shown, true)}\n`;
+        outcomes.push(present ? { path: shown, created: false, present } : { path: shown, created: true });
         listings_forget(shown, targetPath, parents);
         continue;
       }
@@ -259,7 +273,7 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
     }
   }
 
-  const anyFailed: boolean = outcomes.some((outcome: MkdirOutcome): boolean => !outcome.created && outcome.existed !== true);
+  const anyFailed: boolean = outcomes.some((outcome: MkdirOutcome): boolean => !outcome.created && outcome.existed !== true && outcome.present !== true);
   const model: { kind: string; data: MkdirOutcome[] } = { kind: 'fs.mkdir', data: outcomes };
   if (anyFailed) {
     const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);

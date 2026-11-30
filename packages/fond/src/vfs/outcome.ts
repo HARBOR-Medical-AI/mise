@@ -32,7 +32,8 @@ export type VfsErrno =
  * An operation's answer: its value, or why it failed and, perhaps, the
  * mount's own reason. An `EEXIST` may say what the mount proved holds the
  * path (`held`): a proof, or null when something is there that the mount
- * could not name; absent when the mount does not say.
+ * could not name; absent when the mount does not say. A success may say
+ * that what it was to make is there with its maker not known (`present`).
  */
 export type VfsOutcome<T = true> =
   | {
@@ -40,6 +41,8 @@ export type VfsOutcome<T = true> =
     ok: true;
     /** What the operation gives back. */
     value: T;
+    /** What was to be made is there, but the store did not answer the request to make it: whether this made it or found it is not known. */
+    present?: true;
   }
   | {
     /** Not done. */
@@ -60,6 +63,23 @@ export type VfsOutcome<T = true> =
  */
 export function vfs_ok<T>(value: T): VfsOutcome<T> {
   return { ok: true, value };
+}
+
+/**
+ * A success whose maker is not known: what was to be made is there, but the
+ * store did not answer the request to make it, so it may have been made by
+ * this request or found there. Never reported as made.
+ *
+ * @param value - What the operation gives back.
+ * @returns The outcome, `present` set.
+ *
+ * @example
+ * ```ts
+ * return vfs_okPresent(true);
+ * ```
+ */
+export function vfs_okPresent<T>(value: T): VfsOutcome<T> {
+  return { ok: true, value, present: true };
 }
 
 /**

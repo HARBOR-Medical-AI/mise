@@ -44,7 +44,7 @@
 import * as path from 'path';
 
 import { chrisIO, errorStack, type FolderPosted, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
-import { vfs_fail, vfs_failFromStack, vfs_failHeld, vfs_ok, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_fail, vfs_failFromStack, vfs_failHeld, vfs_ok, vfs_okPresent, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
 import { parentFolder_prove } from './move.js';
 import { holders_describe, pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer, type ProofFailure } from './proof.js';
@@ -121,15 +121,15 @@ function folderPosted_say(target: string, posted: FolderPosted): void {
  *
  * @param acts - The client the act is bound to.
  * @param target - The folder.
- * @returns Done (made, or there with its maker unknown, said), or why not
- *   (`EEXIST` CUBE said it was there already, `EIO`).
+ * @returns Done: made, or there with its maker unknown (`present`, and
+ *   said); or why not (`EEXIST` CUBE said it was there already, `EIO`).
  */
 async function folderProved_post(acts: HolderClient, target: string): Promise<VfsOutcome> {
   const made: VfsOutcome<FolderPosted> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
   if (!made.ok) return made;
   if (made.value === 'existed') return vfs_fail('EEXIST');
   folderPosted_say(target, made.value);
-  return vfs_ok(true);
+  return made.value === 'present' ? vfs_okPresent(true) : vfs_ok(true);
 }
 
 /**
@@ -137,8 +137,9 @@ async function folderProved_post(acts: HolderClient, target: string): Promise<Vf
  * that nothing holds the path, and that its parent is a folder.
  *
  * @param target - The folder's absolute path.
- * @returns Done, or why not (`EEXIST` anything there, `ENOENT` no parent,
- *   `ENOTDIR` a file on the way, `EPERM`, `EIO`).
+ * @returns Done (`present` when CUBE did not answer and the folder is
+ *   there, its maker unknown), or why not (`EEXIST` anything there,
+ *   `ENOENT` no parent, `ENOTDIR` a file on the way, `EPERM`, `EIO`).
  *
  * @example
  * ```ts
@@ -189,12 +190,15 @@ async function treeWay_prove(acts: HolderClient, target: string): Promise<VfsOut
 /**
  * Makes a folder and its missing parents (`mkdir -p`), in CUBE's one
  * request: on proof that nothing holds the path, and that every folder on
- * the way is one folder or proved absent ({@link treeWay_prove}).
+ * the way is one folder or proved absent ({@link treeWay_prove}). A path
+ * already held is said only once the way to it is proved too, since `-p`
+ * takes a folder there as done.
  *
  * @param target - The folder's absolute path.
- * @returns Done, or why not (`EEXIST` anything there, carrying what holds
- *   it, null when CUBE said a folder arrived; `ENOTDIR` a file on the way,
- *   `EPERM` twins on the way, `EIO`).
+ * @returns Done (`present` when CUBE did not answer and the folder is
+ *   there, its maker unknown), or why not (`EEXIST` anything there,
+ *   carrying what holds it, null when CUBE said a folder arrived; `ENOTDIR`
+ *   a file on the way, `EPERM` twins on the way, `EIO`).
  *
  * @example
  * ```ts
@@ -206,9 +210,9 @@ export async function path_mkdirTree(target: string): Promise<VfsOutcome> {
   if (acts === null) return vfs_failFromStack('EIO');
   const there: PathAnswer = await pathHolders_answer(target, acts);
   if (there.kind === 'error') return proofFailure_outcome(there);
-  if (there.kind !== 'absent') return vfs_failHeld(pathProof_convertToHolderProof(there));
   const way: VfsOutcome = await treeWay_prove(acts, target);
   if (!way.ok) return way;
+  if (there.kind !== 'absent') return vfs_failHeld(pathProof_convertToHolderProof(there));
   const made: VfsOutcome = await folderProved_post(acts, target);
   return !made.ok && made.errno === 'EEXIST' ? vfs_failHeld(null) : made;
 }

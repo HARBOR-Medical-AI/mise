@@ -686,7 +686,7 @@ describe('a folder whose making CUBE did not answer, though one is there after, 
 
   it('mkdir says the folder is there and that who made it is not known', async () => {
     mockIO.folder_create.mockResolvedValue(Ok('present'));
-    expect(await provider.mkdir('/home/ada/new')).toEqual({ ok: true, value: true });
+    expect(await provider.mkdir('/home/ada/new')).toEqual({ ok: true, value: true, present: true });
     expect(await files_mkdir('/home/ada/new2')).toBe(true);
     expect(await file_place('/home/ada/out/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toEqual({ ok: true, value: { done: 'created', created: null } });
     expect(stack_says('/home/ada/new is there now, but CUBE did not answer the request to make it: whether this made it or found it there is not known')).toBe(true);

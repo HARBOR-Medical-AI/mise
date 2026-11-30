@@ -385,7 +385,9 @@ async function uploadTarget_settle(acts: HolderClient, target: string, confirm: 
  * at settled before anything is sent, so a "no" at the second of two
  * folders leaves the first unsent.
  *
- * @param targets - The CUBE path each folder source lands at.
+ * @param targets - The CUBE path each folder source lands at; each is read
+ *   from the root, as every file stored through the plan is, so the folder
+ *   asked about is the one merged into (`/dest/./study` is `/dest/study`).
  * @param confirm - How a merge into a folder already there is asked; null
  *   when the upload is forced (a merge is then taken as agreed).
  * @returns The plan every file is stored through.
@@ -400,7 +402,8 @@ async function uploadTarget_settle(acts: HolderClient, target: string, confirm: 
 export async function uploadPlan_make(targets: readonly string[], confirm: UploadConfirm | null): Promise<UploadPlan> {
   const acts: HolderClient = await uploadClient_bind();
   const merged: string[] = [];
-  for (const target of targets) {
+  for (const written of targets) {
+    const target: string = path.posix.resolve('/', written);
     if (await uploadTarget_settle(acts, target, confirm)) merged.push(target);
   }
   return new UploadPlan(acts, merged, confirm === null);
@@ -442,9 +445,10 @@ export async function uploadPlanCreateOnly_make(): Promise<UploadPlan> {
  * folder lands under the destination by its own name, as `cp -r` puts it,
  * and a file at the destination path itself. Each file is stored through a
  * plan that asks nothing and replaces nothing, so a held name refuses that
- * file and says so.
+ * file and says so. The local path is resolved first, so a folder written
+ * `study/old/..` lands as `study`, never above the destination.
  *
- * @param localPath - The local filesystem path.
+ * @param localPath - The local filesystem path; a relative one is read from the working directory.
  * @param remotePath - The ChRIS destination path.
  * @returns True when every file was stored; false otherwise, with the reasons on the error stack.
  *
@@ -461,5 +465,6 @@ export async function files_uploadPath(localPath: string, remotePath: string): P
     errorStack.stack_push('error', error instanceof Error ? error.message : String(error));
     return false;
   }
-  return chrisIO.uploadLocalPath(localPath, remotePath, (content: Blob, target: string): Promise<boolean> => plan.file_tryStore(target, content));
+  // A folder lands under its own name: the one its path resolves to (`study/old/..` is `study`, `..` the working folder's parent).
+  return chrisIO.uploadLocalPath(path.resolve(localPath), remotePath, (content: Blob, target: string): Promise<boolean> => plan.file_tryStore(target, content));
 }

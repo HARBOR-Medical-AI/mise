@@ -5,7 +5,10 @@
  * caller gives, at the ChRIS path it lands at. A folder lands under the
  * destination by its own name, as `cp -r` puts it, and every file and
  * folder below it under its own name once: `study/series/scan.txt`
- * uploaded to `/dest` lands at `/dest/study/series/scan.txt`.
+ * uploaded to `/dest` lands at `/dest/study/series/scan.txt`. Nothing is
+ * placed anywhere but below the destination: a name that is empty, `.`,
+ * `..` or holds a slash refuses what it names, so a folder is handed here
+ * by its path resolved (salsa's `files_uploadPath` resolves it).
  *
  * Key components:
  * - LocalFileStore: stores one local file's content at its ChRIS path.
@@ -47,6 +50,29 @@ function remotePath_join(folder: string, name: string): string {
 }
 
 /**
+ * Whether a name is one entry below a folder: not empty, not `.` or `..`,
+ * and with no slash in it.
+ *
+ * @param name - The name.
+ * @returns True when it lands below the folder it is joined to.
+ */
+function name_isBelow(name: string): boolean {
+  return name.length > 0 && name !== "." && name !== ".." && !name.includes("/");
+}
+
+/**
+ * Says a local entry whose name would land outside the destination.
+ *
+ * @param localPath - The local file or folder.
+ * @param folder - The ChRIS folder it would land in.
+ * @returns False, the walk's answer for it.
+ */
+function placeOutside_say(localPath: string, folder: string): false {
+  errorStack.stack_push("error", `Not uploaded: ${localPath} has no name that lands below ${folder}`);
+  return false;
+}
+
+/**
  * Says why a walk could not go on at a local path.
  *
  * @param localPath - The local file or folder.
@@ -75,7 +101,9 @@ async function localTree_store(provider: IStorageProvider, localPath: string, ta
     if (folder ?? await provider.isDirectory(localPath)) {
       let stored: boolean = true;
       for (const entry of await provider.readdir(localPath)) {
-        if (!await localTree_store(provider, provider.join(localPath, entry), remotePath_join(target, entry), store)) stored = false;
+        const child: string = provider.join(localPath, entry);
+        if (!name_isBelow(entry)) stored = placeOutside_say(child, target);
+        else if (!await localTree_store(provider, child, remotePath_join(target, entry), store)) stored = false;
       }
       return stored;
     }
@@ -93,10 +121,13 @@ async function localTree_store(provider: IStorageProvider, localPath: string, ta
 /**
  * Walks a local file or folder for an upload, each file handed to the
  * caller's store (never posted here). A folder lands under the destination
- * by its own name (`cp -r`), a file at the destination path itself.
+ * by its own name (`cp -r`), a file at the destination path itself. A
+ * folder with no name of its own below the destination (the root, or one
+ * written `old/..` or `..`, not resolved) is refused and said: it is never
+ * placed beside or above the destination.
  *
  * @param provider - The local storage.
- * @param localPath - The local file or folder.
+ * @param localPath - The local file or folder, its path resolved.
  * @param remotePath - The ChRIS destination.
  * @param store - Stores one file's content at its ChRIS path; false (its reason stacked) when it did not.
  * @returns True when every file was stored; false otherwise, with the reasons on the error stack.
@@ -113,5 +144,8 @@ export async function localPath_upload(provider: IStorageProvider, localPath: st
   } catch (error: unknown) {
     return walkFailure_say(localPath, error);
   }
-  return localTree_store(provider, localPath, folder ? remotePath_join(remotePath, provider.basename(localPath)) : remotePath, store, folder);
+  if (!folder) return localTree_store(provider, localPath, remotePath, store, false);
+  const name: string = provider.basename(localPath);
+  if (!name_isBelow(name)) return placeOutside_say(localPath, remotePath);
+  return localTree_store(provider, localPath, remotePath_join(remotePath, name), store, true);
 }
