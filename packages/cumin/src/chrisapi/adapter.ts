@@ -312,8 +312,13 @@ export interface UserFileUpload {
   readonly stillCurrent?: () => Promise<boolean>;
 }
 
-/** What a failed fetch's cause says when no connection was made: nothing of the request left. */
-const UNCONNECTED_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+/**
+ * What a failed fetch's cause says when no connection was made: nothing of
+ * the request left. Only codes that arise before a connection exists; a lost
+ * route (`ENETUNREACH`, `EHOSTUNREACH`) can also end a socket whose request
+ * already arrived, so it counts as sent.
+ */
+const UNCONNECTED_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
 
 /**
  * Whether a fetch failed before its request left: the connection was never

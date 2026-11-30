@@ -755,15 +755,16 @@ describe('an upload goes to the address built from the client\'s API root, and f
     const acts: HolderClient = new HolderClient(client, async () => client);
     const unconnected: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
     const lost: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    const unrouted: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('read EHOSTUNREACH'), { code: 'EHOSTUNREACH', syscall: 'read' }) });
     const told: string[] = [];
-    for (const [name, answer] of [['refused', unconnected], ['lost', lost], ['answered', null]] as const) {
+    for (const [name, answer] of [['refused', unconnected], ['lost', lost], ['unrouted', unrouted], ['answered', null]] as const) {
       fetchSpy.mockImplementationOnce(async (): Promise<Response> => {
         if (answer !== null) throw answer;
         return new Response(JSON.stringify(STORED), { status: 500 });
       });
       expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt', (): void => { told.push(name); })).ok).toBe(false);
     }
-    expect(told).toEqual(['lost', 'answered']);
+    expect(told).toEqual(['lost', 'unrouted', 'answered']);
   });
 
   it('a connection that changes just before the POST: no POST at all', async () => {
