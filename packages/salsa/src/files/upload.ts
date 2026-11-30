@@ -445,8 +445,10 @@ export async function uploadPlanCreateOnly_make(): Promise<UploadPlan> {
  * folder lands under the destination by its own name, as `cp -r` puts it,
  * and a file at the destination path itself. Each file is stored through a
  * plan that asks nothing and replaces nothing, so a held name refuses that
- * file and says so. The local path is resolved first, so a folder written
- * `study/old/..` lands as `study`, never above the destination.
+ * file and says so. The local path is read as written, as the shell would
+ * read it; a folder lands under the last name of its path resolved
+ * (`study/old/..` as `study`, never above the destination), and one written with `.` last
+ * (`.`, `study/.`) puts its contents in the destination itself.
  *
  * @param localPath - The local filesystem path; a relative one is read from the working directory.
  * @param remotePath - The ChRIS destination path.
@@ -465,6 +467,18 @@ export async function files_uploadPath(localPath: string, remotePath: string): P
     errorStack.stack_push('error', error instanceof Error ? error.message : String(error));
     return false;
   }
-  // A folder lands under its own name: the one its path resolves to (`study/old/..` is `study`, `..` the working folder's parent).
-  return chrisIO.uploadLocalPath(path.resolve(localPath), remotePath, (content: Blob, target: string): Promise<boolean> => plan.file_tryStore(target, content));
+  return chrisIO.uploadLocalPath(localPath, remotePath, (content: Blob, target: string): Promise<boolean> => plan.file_tryStore(target, content), localFolderName_find(localPath));
+}
+
+/**
+ * The name a local folder lands under in an upload: none (its contents in
+ * the destination itself) when `.` is its last part, else the last name of
+ * its path resolved as written (`study/old/..` is `study`). Only the name is
+ * resolved; the folder is read by its path as written.
+ *
+ * @param localPath - The local path, as written.
+ * @returns The folder's name, or null for its contents.
+ */
+function localFolderName_find(localPath: string): string | null {
+  return path.basename(localPath) === '.' ? null : path.basename(path.resolve(localPath));
 }

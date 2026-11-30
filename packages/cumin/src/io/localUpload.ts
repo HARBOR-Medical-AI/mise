@@ -127,9 +127,12 @@ async function localTree_store(provider: IStorageProvider, localPath: string, ta
  * placed beside or above the destination.
  *
  * @param provider - The local storage.
- * @param localPath - The local file or folder, its path resolved.
+ * @param localPath - The local file or folder, read as written.
  * @param remotePath - The ChRIS destination.
  * @param store - Stores one file's content at its ChRIS path; false (its reason stacked) when it did not.
+ * @param folderName - The name a folder lands under, when the caller found
+ *   it (its real path's last name); null when its contents land in the
+ *   destination itself; left out, the last name of `localPath`.
  * @returns True when every file was stored; false otherwise, with the reasons on the error stack.
  *
  * @example
@@ -137,7 +140,7 @@ async function localTree_store(provider: IStorageProvider, localPath: string, ta
  * const stored: boolean = await localPath_upload(provider, '/tmp/study', '/home/ada', store);
  * ```
  */
-export async function localPath_upload(provider: IStorageProvider, localPath: string, remotePath: string, store: LocalFileStore): Promise<boolean> {
+export async function localPath_upload(provider: IStorageProvider, localPath: string, remotePath: string, store: LocalFileStore, folderName?: string | null): Promise<boolean> {
   let folder: boolean;
   try {
     folder = await provider.isDirectory(localPath);
@@ -145,7 +148,8 @@ export async function localPath_upload(provider: IStorageProvider, localPath: st
     return walkFailure_say(localPath, error);
   }
   if (!folder) return localTree_store(provider, localPath, remotePath, store, false);
-  const name: string = provider.basename(localPath);
+  if (folderName === null) return localTree_store(provider, localPath, remotePath, store, true);
+  const name: string = folderName ?? provider.basename(localPath);
   if (!name_isBelow(name)) return placeOutside_say(localPath, remotePath);
   return localTree_store(provider, localPath, remotePath_join(remotePath, name), store, true);
 }

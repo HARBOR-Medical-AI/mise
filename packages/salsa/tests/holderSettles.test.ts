@@ -1,5 +1,5 @@
 /**
- * @file A write says what it came to: a rewrite's copies named when a proof throws, a cleanup not confirmed kept apart from the write, a folder there with its maker unknown never "made", `-p` over a held path only on a proved way, a merge scope read as the files are, and a local folder named by the path it resolves to.
+ * @file A write says what it came to: a rewrite's copies named when a proof throws, a cleanup not confirmed kept apart from the write, a folder there with its maker unknown never "made", `-p` over a held path only on a proved way, a merge scope read as the files are, and a local folder read as written, named by its path resolved (contents only when written with `.` last).
  *
  * salsa's proofs, the proved swap, the folder post and the upload plan all
  * run, through cumin's own resource walk; only CUBE's answers are stand-ins:
@@ -149,9 +149,9 @@ describe('an upload\'s merge scope is the folder its files are read under', () =
   });
 });
 
-describe('a local folder uploaded lands under the name its path resolves to', () => {
-  it('study/old/.. lands under the destination as study: nothing is posted one level above it', async () => {
-    const tree: Record<string, string[] | string> = { '/fixture/study': ['old', 'scan.txt'], '/fixture/study/old': [], '/fixture/study/scan.txt': 'scan' };
+describe('a local folder uploaded is read as written and lands under the name its path resolves to', () => {
+  /** Serves a local tree, each path looked up resolved, through a real ChrisIO walk. */
+  function localTree_serve(tree: Record<string, string[] | string>): void {
     const local: ChrisIO = new ChrisIO();
     local.storageProvider_set({
       isDirectory: async (where: string): Promise<boolean> => Array.isArray(tree[path.posix.resolve(where)]),
@@ -161,7 +161,29 @@ describe('a local folder uploaded lands under the name its path resolves to', ()
       basename: (where: string): string => path.posix.basename(where),
     } as never);
     mockUploadLocal.mockImplementation((...args: Parameters<ChrisIO['uploadLocalPath']>) => local.uploadLocalPath(...args));
+  }
+
+  /** Where each upload was posted. */
+  function posted(): string[] {
+    return mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`);
+  }
+
+  it('study/old/.. lands under the destination as study: nothing is posted one level above it', async () => {
+    localTree_serve({ '/fixture/study': ['old', 'scan.txt'], '/fixture/study/old': [], '/fixture/study/scan.txt': 'scan' });
     expect(await files_uploadPath('/fixture/study/old/..', '/home/ada/inbox')).toBe(true);
-    expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`)).toEqual(['/home/ada/inbox/study/scan.txt']);
+    expect(posted()).toEqual(['/home/ada/inbox/study/scan.txt']);
+  });
+
+  it('a folder written with . last puts its contents in the destination itself', async () => {
+    localTree_serve({ '/fixture/study': ['scan.txt'], '/fixture/study/scan.txt': 'scan' });
+    expect(await files_uploadPath('/fixture/study/.', '/home/ada/inbox')).toBe(true);
+    expect(posted()).toEqual(['/home/ada/inbox/scan.txt']);
+  });
+
+  it('a path through a link is read as written, never shortened first: only its name is resolved', async () => {
+    localTree_serve({ '/fixture': ['scan.txt'], '/fixture/scan.txt': 'scan' });
+    expect(await files_uploadPath('/fixture/link/..', '/home/ada/inbox')).toBe(true);
+    expect(mockUploadLocal.mock.calls[0]?.[0]).toBe('/fixture/link/..');
+    expect(posted()).toEqual(['/home/ada/inbox/fixture/scan.txt']);
   });
 });

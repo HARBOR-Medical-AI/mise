@@ -743,14 +743,15 @@ export class ChrisIO {
    * @param localPath - The path on the local filesystem.
    * @param remotePath - The destination path on ChRIS: a directory lands under it by its own name (`cp -r`).
    * @param store - Stores one file's content at its ChRIS path; false (its reason stacked) when it did not.
+   * @param folderName - The name a directory lands under; null for its contents in the destination itself.
    * @returns True when every file was stored; false otherwise (stacked).
    */
-  async uploadLocalPath(localPath: string, remotePath: string, store: LocalFileStore): Promise<boolean> {
+  async uploadLocalPath(localPath: string, remotePath: string, store: LocalFileStore, folderName?: string | null): Promise<boolean> {
     if (!this.storageProvider) {
       errorStack.stack_push("error", "Storage provider not configured in ChrisIO.");
       return false;
     }
-    return localPath_upload(this.storageProvider, localPath, remotePath, store);
+    return localPath_upload(this.storageProvider, localPath, remotePath, store, folderName);
   }
 
   /**
