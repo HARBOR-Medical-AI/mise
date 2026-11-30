@@ -253,6 +253,29 @@ describe('a single file', () => {
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
+  it('under --force onto a name one file holds replaces it through the proved swap, with no question', async () => {
+    const local: string = path.join(tmpDir, 'scan.dcm');
+    await fs.promises.writeFile(local, 'scan');
+    const answers: Record<string, Answer> = { ...REMOTE_IS_THERE, 'files /remote': [{ id: 9, fname: 'remote/scan.dcm' }] };
+    cube_answer(answers);
+    const places: Map<number, string> = new Map([[9, '/remote/scan.dcm']]);
+    mockUpload.mockImplementation(async (_content: Blob, dir: string, name: string) => {
+      places.set(500, `${dir}/${name}`);
+      return { ok: true, value: { id: 500, path: `${dir}/${name}` } };
+    });
+    mockIO.file_locate.mockImplementation(async (id: number) => ({ ok: true, value: places.get(id) ?? null }));
+    mockIO.file_moveById.mockImplementation(async (id: number, dest: string) => {
+      places.set(id, dest);
+      if (id === 9) answers['files /remote'] = [];
+      return { ok: true, value: true };
+    });
+    const summary = await files_uploadWithProgress(local, '/remote/', { force: true });
+    expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
+    expect(summary.transferredCount).toBe(1);
+    expect(mockIO.file_deleteById).toHaveBeenCalledWith(9);
+    expect(places.get(500)).toBe('/remote/scan.dcm');
+  });
+
   it('into a folder whose listing is refused is not posted: a name not proved free is not written', async () => {
     const local: string = path.join(tmpDir, 'scan.dcm');
     await fs.promises.writeFile(local, 'scan');

@@ -9,7 +9,11 @@
  * row gave, never found again by a path or through the session's memo of
  * lookups. A listing refused, one cut short, or a row that cannot be
  * placed fails the copy before anything is written; each file's bytes are
- * then read by the id that walk gave it, on the same client.
+ * then read by the id that walk gave it, on the same client. Each source
+ * folder's names are settled as it is read, before anything is written: a
+ * holder listed twice is one, and a name distinct holders share (two
+ * files, a folder and a file) is refused and said, and nothing is copied
+ * for it, nor below it.
  *
  * Every destination folder is proved whole once, fresh on the copy's one
  * client (`folderHolders_prove`), and each child the copy would write into
@@ -18,11 +22,14 @@
  * what the source holds below it along). A child free by the proof is
  * written create-only (`file_createProved`, `HolderClient.folder_create`):
  * one that arrives between the proof and the write is not written over. A
- * link in the source is said and not copied.
+ * link in the source is said and not copied. A folder whose making CUBE did
+ * not answer, though one is there after, may not be the copy's: it is
+ * taken as held, and what the source holds below it is skipped and said.
  *
  * Key components:
  * - SourceEntry: one entry of a source read whole: where it is below the source, what it is, its id.
  * - SourceFolder: a folder of a source, by its id, its path and its name below the source.
+ * - SourceTwin, SourceTree: a name distinct holders share in a source, and a source read whole.
  * - sourceTree_walk: read a proved source folder whole, recursively, by id.
  * - files_copyRecursively: copy a folder into a destination path, create-only.
  * - files_copy: copy one file to a path nothing holds.
@@ -43,7 +50,7 @@
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, runtimeOutput_data, runtimeOutput_err, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
+import { chrisIO, errorStack, runtimeOutput_data, runtimeOutput_err, type FolderPosted, type FreshFolder, type HolderClient, type Result } from '@fnndsc/cumin';
 import { vfs_fail, vfs_failFromStack, vfs_ok, type CpOptions, type VfsOutcome } from '@fnndsc/fond';
 
 import type { PathHolder } from './index.js';
@@ -85,33 +92,89 @@ export interface SourceFolder {
   readonly relative: string;
 }
 
+/**
+ * A name distinct holders share in a source folder: nothing is copied for it.
+ *
+ * @example
+ * ```ts
+ * const twin: SourceTwin = { relative: 'f.txt', holders: [{ kind: 'file', id: 41, href: null }, { kind: 'file', id: 42, href: null }] };
+ * ```
+ */
+export interface SourceTwin {
+  /** Its name below the source folder. */
+  readonly relative: string;
+  /** Every distinct holder of the name. */
+  readonly holders: readonly PathHolderRecord[];
+}
+
+/**
+ * A source read whole: every entry to copy, each folder before what it
+ * holds, and every name distinct holders share.
+ *
+ * @example
+ * ```ts
+ * const tree: SourceTree = { entries: [{ relative: 'a.txt', kind: 'file', id: 41 }], twins: [] };
+ * ```
+ */
+export interface SourceTree {
+  /** The entries, each its name's one holder. */
+  readonly entries: SourceEntry[];
+  /** The names refused: distinct holders share each. */
+  readonly twins: SourceTwin[];
+}
+
 /** A folder's three listings, in the order a walk reads them. */
 const SOURCE_LISTS: ReadonlyArray<'dirs' | 'files' | 'links'> = ['files', 'links', 'dirs'];
 
 /**
- * One folder of a source, read whole by its id on the copy's client, into
- * the entries, its folders walked in turn by the ids their rows gave (each
- * before what it holds).
+ * Every name a source folder's three listings hold, with its distinct
+ * holders: a holder listed twice (the same kind, id and address) is one.
+ *
+ * @param opened - The folder, opened by its id.
+ * @param folderPath - Its path.
+ * @returns Each name's holders, in the order the listings named them; null when a listing proved nothing (stacked).
+ */
+async function sourceNames_settle(opened: FreshFolder, folderPath: string): Promise<Map<string, PathHolderRecord[]> | null> {
+  const names: Map<string, PathHolderRecord[]> = new Map();
+  for (const asset of SOURCE_LISTS) {
+    const placed: Result<readonly PlacedRow[]> = await freshListingRows_place(opened, asset, folderPath);
+    if (!placed.ok) return null;
+    for (const row of placed.value) {
+      const holders: PathHolderRecord[] = names.get(row.name) ?? [];
+      const same: boolean = holders.some((one: PathHolderRecord): boolean => one.kind === row.holder.kind && one.id === row.holder.id && one.href === row.holder.href);
+      if (!same) holders.push(row.holder);
+      names.set(row.name, holders);
+    }
+  }
+  return names;
+}
+
+/**
+ * One folder of a source, read whole by its id on the copy's client, its
+ * names settled, into the tree, its folders walked in turn by the ids their
+ * rows gave (each before what it holds).
  *
  * @param acts - The copy's client.
  * @param folder - The folder.
- * @param entries - Where the entries go.
+ * @param tree - Where the entries and the twins go.
  * @returns True when it and everything below it were read whole; false otherwise (stacked).
  */
-async function sourceFolder_walk(acts: HolderClient, folder: SourceFolder, entries: SourceEntry[]): Promise<boolean> {
-  const opened: FreshFolder = acts.folder_openById(folder.id);
+async function sourceFolder_walk(acts: HolderClient, folder: SourceFolder, tree: SourceTree): Promise<boolean> {
+  const names: Map<string, PathHolderRecord[]> | null = await sourceNames_settle(acts.folder_openById(folder.id), folder.path);
+  if (names === null) return false;
   const inner: SourceFolder[] = [];
-  for (const asset of SOURCE_LISTS) {
-    const placed: Result<readonly PlacedRow[]> = await freshListingRows_place(opened, asset, folder.path);
-    if (!placed.ok) return false;
-    for (const row of placed.value) {
-      const named: string = folder.relative === '' ? row.name : `${folder.relative}/${row.name}`;
-      entries.push({ relative: named, kind: row.holder.kind, id: row.holder.id });
-      if (row.holder.kind === 'dir') inner.push({ id: row.holder.id, path: path.posix.join(folder.path, row.name), relative: named });
+  for (const [name, holders] of names) {
+    const named: string = folder.relative === '' ? name : `${folder.relative}/${name}`;
+    const sole: PathHolderRecord | undefined = holders.length === 1 ? holders[0] : undefined;
+    if (sole === undefined) {
+      tree.twins.push({ relative: named, holders });
+      continue;
     }
+    tree.entries.push({ relative: named, kind: sole.kind, id: sole.id });
+    if (sole.kind === 'dir') inner.push({ id: sole.id, path: path.posix.join(folder.path, name), relative: named });
   }
   for (const below of inner) {
-    if (!await sourceFolder_walk(acts, below, entries)) return false;
+    if (!await sourceFolder_walk(acts, below, tree)) return false;
   }
   return true;
 }
@@ -119,21 +182,22 @@ async function sourceFolder_walk(acts: HolderClient, folder: SourceFolder, entri
 /**
  * Reads a proved source folder whole, recursively, by id on the copy's
  * client: its folders, files and links, each listing in full and every row
- * placed, each folder before what it holds.
+ * placed, each folder before what it holds, and each folder's names
+ * settled (a name distinct holders share is a twin, not an entry).
  *
  * @param acts - The client the source was proved on.
  * @param root - The source folder, by the id its proof gave, and its absolute path.
- * @returns Every entry below it; Err when any listing was refused, cut
- *   short, or could not be placed (the reason stacked).
+ * @returns Every entry below it, and every twin; Err when any listing was
+ *   refused, cut short, or could not be placed (the reason stacked).
  *
  * @example
  * ```ts
- * const walked: Result<SourceEntry[]> = await sourceTree_walk(acts, { id: 7, path: '/home/ada/study' });
+ * const walked: Result<SourceTree> = await sourceTree_walk(acts, { id: 7, path: '/home/ada/study' });
  * ```
  */
-export async function sourceTree_walk(acts: HolderClient, root: Omit<SourceFolder, 'relative'>): Promise<Result<SourceEntry[]>> {
-  const entries: SourceEntry[] = [];
-  return await sourceFolder_walk(acts, { ...root, relative: '' }, entries) ? { ok: true, value: entries } : { ok: false };
+export async function sourceTree_walk(acts: HolderClient, root: Omit<SourceFolder, 'relative'>): Promise<Result<SourceTree>> {
+  const tree: SourceTree = { entries: [], twins: [] };
+  return await sourceFolder_walk(acts, { ...root, relative: '' }, tree) ? { ok: true, value: tree } : { ok: false };
 }
 
 /** A copy under way: its client, where it writes, what each destination folder holds, and its tally. */
@@ -169,6 +233,18 @@ async function destinationNames_get(run: CopyRun, folder: string): Promise<Set<s
 }
 
 /**
+ * Why a folder the copy asked for is not taken as the copy's.
+ *
+ * @param posted - What the post came to: a folder there already, or one there whose maker is not known.
+ * @returns The words, after a colon.
+ */
+function folderNotMade_say(posted: FolderPosted): string {
+  return posted === 'present'
+    ? ': CUBE did not answer the request to make it, and a folder there now may not be the copy\'s; it is taken as held, and nothing is copied into it'
+    : ': a folder arrived there first';
+}
+
+/**
  * Writes one source entry into its place, create-only.
  *
  * @param run - The copy.
@@ -179,9 +255,9 @@ async function destinationNames_get(run: CopyRun, folder: string): Promise<Set<s
 async function entry_write(run: CopyRun, entry: SourceEntry, target: string): Promise<boolean> {
   if (entry.kind === 'dir') {
     runtimeOutput_data(`  Creating directory: ${target}\n`);
-    const made: Result<boolean> = await run.acts.folder_create(target);
-    if (made.ok && made.value) return true;
-    runtimeOutput_err(`  Warning: Failed to create directory ${target}${made.ok ? ': a folder arrived there first' : ''}\n`);
+    const made: Result<FolderPosted> = await run.acts.folder_create(target);
+    if (made.ok && made.value === 'made') return true;
+    runtimeOutput_err(`  Warning: Failed to create directory ${target}${made.ok ? folderNotMade_say(made.value) : ''}\n`);
     return false;
   }
   runtimeOutput_data(`  Copying file: ${path.posix.basename(entry.relative)}\n`);
@@ -232,8 +308,9 @@ async function destinationRoot_settle(acts: HolderClient, dest: string): Promise
     errorStack.stack_push('error', `Destination exists: ${dest} is held by ${there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders)}; nothing was copied`);
     return false;
   }
-  const made: Result<boolean> = await acts.folder_create(dest);
-  return made.ok;
+  const made: Result<FolderPosted> = await acts.folder_create(dest);
+  if (made.ok && made.value === 'present') errorStack.stack_push('error', `copy: ${dest}${folderNotMade_say('present')}`);
+  return made.ok && made.value !== 'present';
 }
 
 /**
@@ -245,14 +322,18 @@ async function destinationRoot_settle(acts: HolderClient, dest: string): Promise
  * @returns True when every entry was copied; false otherwise (said).
  */
 async function tree_copy(acts: HolderClient, src: Omit<SourceFolder, 'relative'>, dest: string): Promise<boolean> {
-  const walked: Result<SourceEntry[]> = await sourceTree_walk(acts, src);
+  const walked: Result<SourceTree> = await sourceTree_walk(acts, src);
   if (!walked.ok) {
     errorStack.stack_push('error', `copy: ${src.path} could not be read whole: nothing was copied`);
     return false;
   }
   if (!await destinationRoot_settle(acts, dest)) return false;
   const run: CopyRun = { acts, dest, held: new Map(), skipped: [], copied: 0, failed: 0 };
-  for (const entry of walked.value) await entry_copy(run, entry);
+  for (const twin of walked.value.twins) {
+    runtimeOutput_err(`  Warning: ${holders_describe(twin.holders)} share ${path.posix.join(src.path, twin.relative)}: nothing is copied for that name\n`);
+    run.failed++;
+  }
+  for (const entry of walked.value.entries) await entry_copy(run, entry);
   runtimeOutput_data(`Copied ${String(run.copied)} items, ${String(run.failed)} failed\n`);
   return run.failed === 0;
 }

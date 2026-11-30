@@ -15,6 +15,7 @@
  * - FolderOpening: found, missing (no folder at the path for this client), or refused.
  * - folder_openFresh: find the folder at a path now.
  * - folder_openById: a folder a whole listing named, read by its id.
+ * - FolderPosted: what a folder post came to (made, there already, or there with its maker unknown).
  * - folder_post: ask CUBE to make a folder (and its missing parents) at a path.
  *
  * Typical usage:
@@ -224,6 +225,19 @@ const HTTP_BAD_REQUEST: number = 400;
 /** The first status of a server's error: an answer that does not say what was done. */
 const HTTP_SERVER_ERROR: number = 500;
 
+/**
+ * What a folder post came to: `made` (CUBE's answer names that one folder),
+ * `existed` (CUBE refused it as already there), or `present` (the post was
+ * sent and its answer said nothing, and a folder is at the path now: who
+ * made it, this post or another, is not known).
+ *
+ * @example
+ * ```ts
+ * const posted: FolderPosted = 'present';
+ * ```
+ */
+export type FolderPosted = "made" | "existed" | "present";
+
 /** The SDK's list of folders, which a new folder is posted to. */
 type SdkFolders = Awaited<ReturnType<Client["getFileBrowserFolders"]>>;
 
@@ -256,17 +270,18 @@ function folderExists_detect(error: unknown): boolean {
 
 /**
  * What a post that threw says of what was done: nothing known, for a
- * server's error (5xx) or a request asked with no reply; null for an
- * answer that refused it.
+ * server's error (5xx) or a request sent with no reply; null for an answer
+ * that refused it, and for an error raised before anything was sent (the
+ * SDK's own error then carries a null request and a null response).
  *
  * @param error - What the post threw.
- * @returns `CUBE answered 503` or `CUBE gave no reply`; null for a refusal.
+ * @returns `CUBE answered 503` or `CUBE gave no reply`; null for a refusal or nothing sent.
  */
 function postUnknown_say(error: unknown): string | null {
   const response: object | undefined = errorResponse_read(error);
   if (response === undefined) {
-    const asked: boolean = error !== null && typeof error === "object" && Reflect.get(error, "request") !== undefined;
-    return asked ? "CUBE gave no reply" : null;
+    const request: unknown = error !== null && typeof error === "object" ? Reflect.get(error, "request") : undefined;
+    return request !== undefined && request !== null ? "CUBE gave no reply" : null;
   }
   const status: unknown = Reflect.get(response, "status");
   return typeof status === "number" && status >= HTTP_SERVER_ERROR ? `CUBE answered ${String(status)}` : null;
@@ -291,20 +306,21 @@ function folderMade_read(response: unknown, folderPath: string): boolean {
 
 /**
  * A folder post whose outcome is not known: settled by a fresh proof of
- * the path, on the same client. A folder there is made; anything else is
- * an error that says what was found.
+ * the path, on the same client. A folder there is `present`, never `made`:
+ * its being there does not say this post made it. Anything else is an
+ * error that says what was found.
  *
  * @param client - The client the post was made on.
  * @param folderPath - The folder's path.
  * @param said - What CUBE answered, in words.
- * @returns Ok(true) when a folder is there; Err otherwise (the reason stacked).
+ * @returns Ok('present') when a folder is there; Err otherwise (the reason stacked).
  */
-async function folderPostUnknown_settle(client: Client, folderPath: string, said: string): Promise<Result<boolean>> {
+async function folderPostUnknown_settle(client: Client, folderPath: string, said: string): Promise<Result<FolderPosted>> {
   const opened: FolderOpening = await folder_openFresh(client, folderPath);
-  if (opened.kind === "found") return Ok(true);
+  if (opened.kind === "found") return Ok<FolderPosted>("present");
   const found: string = opened.kind === "missing" ? "no folder is there now" : opened.reason;
   errorStack.stack_push("error", `The folder ${folderPath} was asked to be made and ${said}: ${found}`);
-  return Err<boolean>();
+  return Err<FolderPosted>();
 }
 
 /**
@@ -312,46 +328,48 @@ async function folderPostUnknown_settle(client: Client, folderPath: string, said
  * the folder's missing parents with it, and answers a folder already there
  * with a refusal that says so. The guard is asked after the folder list is
  * read and immediately before the post; false posts nothing. A post whose
- * outcome is not known (a server's error, or no reply) is settled by a
- * fresh proof of the path on the same client.
+ * outcome is not known (a server's error, or a request sent with no reply)
+ * is settled by a fresh proof of the path on the same client; an error
+ * raised before the request was sent is an error, and nothing is asked.
  *
  * @param client - The client.
  * @param folderPath - The folder's path.
  * @param stillCurrent - Whether the client is still the session's, asked immediately before the post.
- * @returns Ok(true) when CUBE made it (its answer names exactly that one
- *   folder, or, unknown, a folder is then found there), Ok(false) when CUBE
- *   says it is already there; Err otherwise (the reason stacked).
+ * @returns Ok('made') when CUBE's answer names exactly that one folder,
+ *   Ok('existed') when CUBE says it is already there, Ok('present') when
+ *   the answer said nothing and a folder is found there after; Err
+ *   otherwise (the reason stacked).
  *
  * @example
  * ```ts
- * const made: Result<boolean> = await folder_post(client, '/home/ada/new');
+ * const made: Result<FolderPosted> = await folder_post(client, '/home/ada/new');
  * ```
  */
-export async function folder_post(client: Client, folderPath: string, stillCurrent?: () => Promise<boolean>): Promise<Result<boolean>> {
+export async function folder_post(client: Client, folderPath: string, stillCurrent?: () => Promise<boolean>): Promise<Result<FolderPosted>> {
   let folders: SdkFolders;
   try {
     folders = await client.getFileBrowserFolders();
   } catch (error: unknown) {
     errorStack.stack_push("error", `Did not make the folder ${folderPath}: CUBE's list of folders could not be read (${error instanceof Error ? error.message : String(error)}); nothing was asked`);
-    return Err<boolean>();
+    return Err<FolderPosted>();
   }
   if (stillCurrent !== undefined && !await stillCurrent()) {
     errorStack.stack_push("error", `Did not make the folder ${folderPath}: the connection to CUBE changed after the place was proved; nothing was asked`);
-    return Err<boolean>();
+    return Err<FolderPosted>();
   }
   try {
-    if (folderMade_read(await folders.post({ path: folderPath }), folderPath)) return Ok(true);
+    if (folderMade_read(await folders.post({ path: folderPath }), folderPath)) return Ok<FolderPosted>("made");
     errorStack.stack_push("error", `Failed to create folder: ${folderPath}. CUBE's answer does not name that one folder.`);
-    return Err<boolean>();
+    return Err<FolderPosted>();
   } catch (error: unknown) {
     if (folderExists_detect(error)) {
       errorStack.stack_push("warning", `Folder '${folderPath}' already exists.`);
-      return Ok(false);
+      return Ok<FolderPosted>("existed");
     }
     const unknown: string | null = postUnknown_say(error);
     if (unknown !== null) return folderPostUnknown_settle(client, folderPath, unknown);
     const errorMessage: string = error instanceof Error ? error.message : String(error);
     errorStack.stack_push("error", `Error creating folder '${folderPath}': ${errorMessage}`);
-    return Err<boolean>();
+    return Err<FolderPosted>();
   }
 }

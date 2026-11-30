@@ -15,7 +15,7 @@ import {
   objContext_create,
   Result,
 } from "@fnndsc/cumin";
-import { vfsDispatcher, VFSItem } from "@fnndsc/salsa";
+import { uploadPlanCreateOnly_make, vfsDispatcher, VFSItem, type UploadPlan } from "@fnndsc/salsa";
 import chalk from "chalk";
 import fs from "fs";
 import path from "path";
@@ -698,7 +698,8 @@ function transmissionSummary_get(transfer: TransferDetail): Tranmission {
 }
 
 /**
- * Pushes files from the local filesystem to ChRIS.
+ * Pushes files from the local filesystem to ChRIS, each through salsa's
+ * create-only upload plan: a held name refuses that file.
  *
  * @param scanRecord - The ScanRecord of files to push.
  * @param progressBar - The CLI progress bar instance.
@@ -711,26 +712,17 @@ async function chris_push(
   let summary: TransferDetail = transferDetail_init();
   summary.startTime = Date.now();
 
+  let plan: UploadPlan | null = null;
   for (const [index, file] of scanRecord.fileInfo.entries()) {
     try {
       if (!file.hostPath) {
         continue;
       }
       const fileContent: Buffer = await fs.promises.readFile(file.hostPath);
-      const fileBlob: Blob = new Blob([new Uint8Array(fileContent)]);
-      const uploadResult: boolean = await chrisIO.file_upload(
-        fileBlob,
-        path.dirname(file.chrisPath),
-        path.basename(file.chrisPath)
-      );
-
-      if (uploadResult) {
-        summary.transferredCount++;
-        summary.transferSize += fileContent.length;
-      } else {
-        summary.failedCount++;
-        chiliLog(chalk.yellow(`Failed to upload: ${file.hostPath}`));
-      }
+      plan ??= await uploadPlanCreateOnly_make();
+      await plan.file_store(file.chrisPath, new Blob([new Uint8Array(fileContent)]));
+      summary.transferredCount++;
+      summary.transferSize += fileContent.length;
     } catch (error: unknown) {
       summary.failedCount++;
       chiliLog(

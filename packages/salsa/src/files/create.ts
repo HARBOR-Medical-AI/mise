@@ -9,11 +9,14 @@
  * several holders at the name refuse the write.
  *
  * CUBE makes a folder's missing parents with it, in one request; before it
- * is asked, every folder on the way is proved: each missing one absent, up
- * to the first that is there, which must be exactly one folder. A file met
- * on the way is `ENOTDIR`; a folder and a file (or two of either) sharing
- * a name on the way is `EPERM`, and nothing is made. A path already held
- * is `EEXIST`, carrying what the proof found there (`vfs_failHeld`).
+ * is asked, every folder on the way is proved, up to the root: each missing
+ * one absent, and every one that is there exactly one folder, the parent
+ * already there included. A file met on the way is `ENOTDIR`; a folder and
+ * a file (or two of either) sharing a name on the way is `EPERM`, and
+ * nothing is made. A path already held is `EEXIST`, carrying what the proof
+ * found there (`vfs_failHeld`). A post whose answer said nothing, with a
+ * folder found there after, is a folder there whose maker is not known:
+ * the act succeeds and says so (a warning), never claiming it made it.
  *
  * Key components:
  * - files_mkdir: make a folder (and its parents) unless something else holds it.
@@ -38,7 +41,7 @@
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
+import { chrisIO, errorStack, type FolderPosted, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
 import { vfs_fail, vfs_failFromStack, vfs_failHeld, vfs_ok, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
 import { parentFolder_prove } from './move.js';
@@ -100,6 +103,34 @@ function proofFailure_outcome(answer: ProofFailure): VfsOutcome<never> {
 }
 
 /**
+ * Says a folder post that came to a folder there whose maker is not known:
+ * CUBE's answer said nothing, so this act may have made it or found it.
+ *
+ * @param target - The folder.
+ * @param posted - What the post came to.
+ */
+function folderPosted_say(target: string, posted: FolderPosted): void {
+  if (posted !== 'present') return;
+  errorStack.stack_push('warning', `${target} is there now, but CUBE did not answer the request to make it: whether this made it or found it there is not known`);
+}
+
+/**
+ * Asks CUBE to make a folder proved free, on the act's client.
+ *
+ * @param acts - The client the act is bound to.
+ * @param target - The folder.
+ * @returns Done (made, or there with its maker unknown, said), or why not
+ *   (`EEXIST` CUBE said it was there already, `EIO`).
+ */
+async function folderProved_post(acts: HolderClient, target: string): Promise<VfsOutcome> {
+  const made: VfsOutcome<FolderPosted> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
+  if (!made.ok) return made;
+  if (made.value === 'existed') return vfs_fail('EEXIST');
+  folderPosted_say(target, made.value);
+  return vfs_ok(true);
+}
+
+/**
  * Makes one folder, its parent a folder that is there (`mkdir`): on proof
  * that nothing holds the path, and that its parent is a folder.
  *
@@ -120,28 +151,33 @@ export async function path_mkdir(target: string): Promise<VfsOutcome> {
   if (there.kind !== 'absent') return vfs_fail('EEXIST');
   const parent: VfsOutcome = await parentFolder_prove(acts, target);
   if (!parent.ok) return parent;
-  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
-  if (!made.ok) return made;
-  return made.value ? vfs_ok(true) : vfs_fail('EEXIST');
+  return folderProved_post(acts, target);
 }
 
 /**
  * Every folder on the way to a folder a tree is made at, proved on the
- * act's client: from its parent up, each missing one absent, to the first
- * that is there, which must be exactly one folder.
+ * act's client, from its parent up to the root: each missing one absent,
+ * and each one there exactly one folder (the first found, the parent
+ * included, does not end the walk: twins further up refuse it too).
  *
  * @param acts - The client the act is bound to.
  * @param target - The folder to be made.
  * @returns Done, or why not (`ENOTDIR` a file or a link on the way, `EPERM`
- *   several holders sharing a name on the way, `EIO` a proof not made).
+ *   several holders sharing a name on the way, `EIO` a proof not made, or
+ *   one that finds nothing above a folder it found).
  */
 async function treeWay_prove(acts: HolderClient, target: string): Promise<VfsOutcome> {
+  let found: boolean = false;
   for (let at: string = path.posix.dirname(target); at !== '/'; at = path.posix.dirname(at)) {
     const above: PathAnswer = await pathHolders_answer(at, acts);
     if (above.kind === 'error') return proofFailure_outcome(above);
-    if (above.kind === 'absent') continue;
+    if (above.kind === 'absent') {
+      if (found) return vfs_fail('EIO', `Cannot check the way to ${target}: nothing holds ${at}, above a folder found there`);
+      continue;
+    }
     if (above.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(above.holders)} share ${at}, and no folder is made under it`);
-    return above.holder.kind === 'dir' ? vfs_ok(true) : vfs_fail('ENOTDIR', `Not a directory: a ${above.holder.kind} holds ${at}, where a folder is needed`);
+    if (above.holder.kind !== 'dir') return vfs_fail('ENOTDIR', `Not a directory: a ${above.holder.kind} holds ${at}, where a folder is needed`);
+    found = true;
   }
   return vfs_ok(true);
 }
@@ -169,9 +205,8 @@ export async function path_mkdirTree(target: string): Promise<VfsOutcome> {
   if (there.kind !== 'absent') return vfs_failHeld(pathProof_convertToHolderProof(there));
   const way: VfsOutcome = await treeWay_prove(acts, target);
   if (!way.ok) return way;
-  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(target), 'EIO');
-  if (!made.ok) return made;
-  return made.value ? vfs_ok(true) : vfs_failHeld(null);
+  const made: VfsOutcome = await folderProved_post(acts, target);
+  return !made.ok && made.errno === 'EEXIST' ? vfs_failHeld(null) : made;
 }
 
 /**
@@ -210,7 +245,9 @@ export async function files_mkdir(folderPath: string): Promise<boolean> {
     if (way.reason !== undefined) errorStack.stack_push('error', way.reason);
     return false;
   }
-  return (await acts.folder_create(target)).ok;
+  const made: Result<FolderPosted> = await acts.folder_create(target);
+  if (made.ok) folderPosted_say(target, made.value);
+  return made.ok;
 }
 
 /**
@@ -317,8 +354,10 @@ async function placeParent_settle(acts: HolderClient, target: string, parent: 'r
   if (parent === 'require') return vfs_fail('ENOENT');
   const way: VfsOutcome = await treeWay_prove(acts, folder);
   if (!way.ok) return way;
-  const made: VfsOutcome<boolean> = vfsOutcome_convertFromResult(await acts.folder_create(folder), 'EIO');
-  return made.ok ? vfs_ok(made.value ? folder : null) : made;
+  const made: VfsOutcome<FolderPosted> = vfsOutcome_convertFromResult(await acts.folder_create(folder), 'EIO');
+  if (!made.ok) return made;
+  folderPosted_say(folder, made.value);
+  return vfs_ok(made.value === 'made' ? folder : null);
 }
 
 /**

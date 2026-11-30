@@ -176,7 +176,7 @@ const mockIO = {
   folder_create: jest.fn(async (where: string) => {
     const there: boolean = mockState.cube.get(where)?.type === 'dir';
     mockState.cube.folder_make(where);
-    return Ok(!there);
+    return Ok(there ? 'existed' : 'made');
   }),
   // An upload lands at the name asked for, and CUBE answers where it stored it.
   file_uploadReceipted: jest.fn(async (content: Blob, dir: string, name: string) => {

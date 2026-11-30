@@ -24,7 +24,7 @@
  * @module
  */
 
-import { folder_openById, folder_openFresh, folder_post, type FolderOpening, type FreshFolder } from "./holderFolder.js";
+import { folder_openById, folder_openFresh, folder_post, type FolderOpening, type FolderPosted, type FreshFolder } from "./holderFolder.js";
 import {
   file_deleteById,
   file_locate,
@@ -284,13 +284,13 @@ export class HolderClient {
    *
    * @example
    * ```ts
-   * const made: Result<boolean> = await acts.folder_create('/home/ada/new');
+   * const made: Result<FolderPosted> = await acts.folder_create('/home/ada/new');
    * ```
    */
-  async folder_create(folderPath: string): Promise<Result<boolean>> {
+  async folder_create(folderPath: string): Promise<Result<FolderPosted>> {
     if (!await this.current_is()) {
       errorStack.stack_push("error", `Did not make the folder ${folderPath}: the connection to CUBE changed after the place was proved; nothing was asked`);
-      return Err<boolean>();
+      return Err<FolderPosted>();
     }
     return folder_post(this.client, folderPath, async (): Promise<boolean> => this.current_is());
   }

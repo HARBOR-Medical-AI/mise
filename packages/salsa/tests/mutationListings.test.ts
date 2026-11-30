@@ -51,6 +51,10 @@ const ROOTS: readonly ClosureRoot[] = [
   { file: path.join(SRC, 'files/removal.ts'), name: 'folderByPath_delete' },
   { file: path.join(SRC, 'files/index.ts'), name: 'files_delete' },
   { file: path.join(SRC, 'files/replace.ts'), name: 'file_write' },
+  { file: path.join(SRC, 'files/upload.ts'), name: 'uploadPlan_make' },
+  { file: path.join(SRC, 'files/upload.ts'), name: 'files_uploadPath' },
+  { file: path.join(SRC, 'files/upload.ts'), className: 'UploadPlan', name: 'file_store' },
+  { file: path.join(SRC, 'files/upload.ts'), className: 'UploadPlan', name: 'file_tryStore' },
 ];
 
 /** A program over every file a tsconfig names. */
@@ -80,7 +84,7 @@ describe('every mutation root reaches only whole listings', () => {
     // With the read of a folder by its id forbidden, the copy's own read of its source is found: the walk is not vacuous.
     const strict: ClosureRules = { ...rules, forbidden: new Set(['freshListingRows_place']), allowed: new Set() };
     const cp: ClosureRoot[] = ROOTS.filter((root: ClosureRoot): boolean => root.name === 'cp');
-    expect(breaches_say(closureBreaches_find(program, cp, strict))).toContain('NativeVfsProvider.cp -> path_copy -> tree_copy -> sourceTree_walk -> sourceFolder_walk -> freshListingRows_place');
+    expect(breaches_say(closureBreaches_find(program, cp, strict))).toContain('NativeVfsProvider.cp -> path_copy -> tree_copy -> sourceTree_walk -> sourceFolder_walk -> sourceNames_settle -> freshListingRows_place');
   });
 });
 

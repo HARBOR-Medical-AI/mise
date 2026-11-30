@@ -8,7 +8,7 @@
  */
 
 import { HolderClient } from "./holderClient.js";
-import { folder_post } from "./holderFolder.js";
+import { folder_post, type FolderPosted } from "./holderFolder.js";
 import {
   file_deleteById as fileById_delete,
   file_locate as fileById_locate,
@@ -599,7 +599,8 @@ export class ChrisIO {
       errorStack.stack_push("error", "ChRIS client is not initialized");
       return Err();
     }
-    return folder_post(client, folderPath);
+    const posted: Result<FolderPosted> = await folder_post(client, folderPath);
+    return posted.ok ? Ok(posted.value !== "existed") : Err<boolean>();
   }
 
   /**
@@ -728,13 +729,14 @@ export class ChrisIO {
   }
 
   /**
-   * Uploads a local directory or file to ChRIS recursively.
+   * Walks a local directory or file for an upload, each file handed to the caller's store (never posted here).
    * @param localPath - The path on the local filesystem.
    * @param remotePath - The destination path on ChRIS. For directories, follows Unix cp semantics:
    *                     the source directory name is appended to remotePath.
+   * @param store - Stores one file's content at its ChRIS path; false (its reason stacked) when it did not.
    * @returns Promise<boolean> success status.
    */
-  async uploadLocalPath(localPath: string, remotePath: string): Promise<boolean> {
+  async uploadLocalPath(localPath: string, remotePath: string, store: LocalFileStore): Promise<boolean> {
     if (!this.storageProvider) {
       errorStack.stack_push("error", "Storage provider not configured in ChrisIO.");
       return false;
@@ -760,7 +762,7 @@ export class ChrisIO {
              ? targetDir + entry
              : targetDir + '/' + entry;
 
-          const result: boolean = await this.uploadLocalPath(childLocal, childRemote);
+          const result: boolean = await this.uploadLocalPath(childLocal, childRemote, store);
           if (!result) success = false;
         }
         return success;
@@ -774,20 +776,7 @@ export class ChrisIO {
 
         const blob: Blob = new Blob([content]);
 
-        // Split remotePath into dir and filename
-        // Since remote path is ChRIS path (Unix-like), we split by last '/'
-        const lastSlashIndex: number = remotePath.lastIndexOf('/');
-        let dir: string = "";
-        let name: string = remotePath;
-        if (lastSlashIndex !== -1) {
-          dir = remotePath.substring(0, lastSlashIndex);
-          name = remotePath.substring(lastSlashIndex + 1);
-        }
-
-        // If dir is empty, use root
-        if (!dir) dir = "/";
-
-        return await this.file_upload(blob, dir, name);
+        return await store(blob, remotePath);
       }
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
@@ -821,6 +810,16 @@ export class ChrisIO {
     return await this.file_upload(uploadFileBlob, this.chrisFolder, filename);
   }
 }
+
+/**
+ * Stores one local file's content at its ChRIS path, for {@link ChrisIO.uploadLocalPath}.
+ *
+ * @example
+ * ```ts
+ * const store: LocalFileStore = async (content: Blob, target: string): Promise<boolean> => plan_store(target, content);
+ * ```
+ */
+export type LocalFileStore = (content: Blob, target: string) => Promise<boolean>;
 
 /**
  * Global ChRIS IO instance.

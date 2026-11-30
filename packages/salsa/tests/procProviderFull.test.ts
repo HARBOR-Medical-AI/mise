@@ -24,6 +24,15 @@ jest.mock('@fnndsc/cumin', () => ({
   feed_rename: (...args: unknown[]) => mockFeedRename(...args),
 }));
 jest.mock('../src/jobs/index', () => mockJobs);
+// The data-facts reads a topology load and a finished sweep start in the
+// background outlive the test that started them (a 30 s pause between
+// rounds, a late import of the DICOM reader) and kept jest from exiting:
+// none of these cases is about them, so they read nothing here.
+jest.mock('../src/dag/feedData', () => ({
+  ...jest.requireActual('../src/dag/feedData'),
+  procDataFacts_feed: jest.fn(async (): Promise<boolean> => false),
+  procDataFacts_sweep: jest.fn(async (): Promise<number> => 0),
+}));
 
 import { procCache_get, Ok, Err, HolderClient, ProcFeed, ProcInstance } from '@fnndsc/cumin';
 import {

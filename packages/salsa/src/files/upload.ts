@@ -13,11 +13,18 @@
  *   arrives between the proof and the write is not written over, and no
  *   twin is left beside it;
  * - a name one file holds, inside a folder the operator agreed to merge
- *   into ("Merge/overwrite?", or a forced upload), is replaced through the
- *   proved swap (`file_replace`), the old content kept until the new is at
- *   its name;
+ *   into ("Merge/overwrite?"), or anywhere in a forced upload, is replaced
+ *   through the proved swap (`file_replace`), the old content kept until
+ *   the new is at its name;
  * - any other held name (a file outside such a folder, a folder, a link,
  *   several holders) refuses that file, says so, and writes nothing.
+ *
+ * A file that failed is tried again only when nothing was asked of CUBE
+ * that could change anything (no upload, move, delete or folder made): a
+ * failure after such a request may have left the store half changed (a
+ * replacement at its name, the original set aside), so it is final
+ * (`TransferFinalError`), and its words, which name where each copy is,
+ * are the ones said.
  *
  * Before anything is sent, each folder the upload lands at is settled:
  * proved free, or held by a folder the operator agrees to merge into. A
@@ -28,6 +35,8 @@
  * - UploadConfirm: how a merge into a folder already there is asked.
  * - UploadPlan: the upload's client, the folders merged into, and each destination folder's proof.
  * - uploadPlan_make: bind the client and settle every folder the upload lands at.
+ * - uploadPlanCreateOnly_make: a plan that asks nothing and replaces nothing (`path upload`).
+ * - files_uploadPath: a local file or folder uploaded create-only (`chefs upload`).
  *
  * Typical usage:
  * ```ts
@@ -44,7 +53,7 @@
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
+import { chrisIO, errorStack, TransferFinalError, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
 
 import { folderHolders_prove, holders_describe, pathHolders_answer, type FolderHolders, type PathAnswer, type PathHolderRecord } from './proof.js';
 import { file_createProved, file_replace } from './replace.js';
@@ -101,6 +110,52 @@ function heldBy_say(holders: readonly PathHolderRecord[]): string {
   return sole === undefined ? holders_describe(holders) : `a ${sole.kind === 'dir' ? 'folder' : sole.kind}`;
 }
 
+/** The requests of a bound client that may change something in CUBE. */
+const CHANGING_ACTS: ReadonlySet<string | symbol> = new Set([
+  'file_uploadReceipted', 'file_moveById', 'file_deleteById', 'folder_create', 'folder_deleteById', 'folder_moveById', 'link_deleteById',
+]);
+
+/** A client watched for requests that may change something. */
+interface WatchedActs {
+  /** The same client, every request passed through. */
+  readonly acts: HolderClient;
+  /**
+   * Whether any request that may change something was asked through it.
+   *
+   * @returns True once one was.
+   */
+  changed_ask(): boolean;
+}
+
+/**
+ * The upload's client, watched: every request that may change something is
+ * noted before it is asked, so a failure can say whether anything could
+ * have changed.
+ *
+ * @param acts - The upload's client.
+ * @returns The watched client, and the question.
+ */
+function actsWatched_make(acts: HolderClient): WatchedActs {
+  let sent: boolean = false;
+  const handler: ProxyHandler<HolderClient> = {};
+  // A Proxy calls its handler's trap by the name `get`.
+  handler.get = (target: HolderClient, name: string | symbol): unknown => {
+    const value: unknown = Reflect.get(target, name, target);
+    if (typeof value !== 'function') return value;
+    return (...args: unknown[]): unknown => {
+      if (CHANGING_ACTS.has(name)) sent = true;
+      return Reflect.apply(value, target, args);
+    };
+  };
+  const watched: HolderClient = new Proxy(acts, handler);
+  return {
+    acts: watched,
+    changed_ask(): boolean {
+      return sent;
+    },
+  };
+}
+
 /**
  * Proves a destination folder, fresh on the upload's client: not there (every
  * name free), or one folder read whole; anything else proves nothing.
@@ -130,7 +185,8 @@ async function destinationFolder_prove(acts: HolderClient, folder: string): Prom
 
 /**
  * An upload under way: its one client, the folders the operator agreed to
- * merge into, and each destination folder's proof, made once.
+ * merge into, whether it is forced, and each destination folder's proof,
+ * made once.
  *
  * @example
  * ```ts
@@ -145,16 +201,21 @@ export class UploadPlan {
   /** The folders a merge was agreed for: a file one holds below them is replaced. */
   readonly merged: readonly string[];
 
+  /** Whether the upload is forced: a file one file holds is replaced wherever it lands. */
+  readonly forced: boolean;
+
   /** Each destination folder's proof, asked once. */
   private readonly folders: Map<string, Promise<FolderProved>> = new Map();
 
   /**
    * @param acts - The upload's client.
    * @param merged - The folders a merge was agreed for.
+   * @param forced - Whether the upload is forced.
    */
-  constructor(acts: HolderClient, merged: readonly string[]) {
+  constructor(acts: HolderClient, merged: readonly string[], forced: boolean) {
     this.acts = acts;
     this.merged = merged;
+    this.forced = forced;
   }
 
   /**
@@ -173,32 +234,34 @@ export class UploadPlan {
   }
 
   /**
-   * Whether a file lands below a folder a merge was agreed for.
+   * Whether a file one file holds is to be replaced: the upload is forced,
+   * or the file lands below a folder a merge was agreed for.
    *
    * @param target - The file's path.
-   * @returns True when it does.
+   * @returns True when it is.
    */
-  private merged_holds(target: string): boolean {
-    return this.merged.some((folder: string): boolean => target.startsWith(folder.endsWith('/') ? folder : `${folder}/`));
+  private replace_isAgreed(target: string): boolean {
+    return this.forced || this.merged.some((folder: string): boolean => target.startsWith(folder.endsWith('/') ? folder : `${folder}/`));
   }
 
   /**
    * Stores one file on the proof of its folder (see the module's rules).
    *
+   * @param acts - The client the writes go to: the upload's, perhaps watched.
    * @param target - The file's path.
    * @param content - Its content.
    * @returns True when the path holds the content; false otherwise (stacked).
    */
-  private async file_settle(target: string, content: Blob): Promise<boolean> {
+  private async file_settle(acts: HolderClient, target: string, content: Blob): Promise<boolean> {
     const proved: FolderProved = await this.folder_get(path.posix.dirname(target));
     if ('refusal' in proved) {
       errorStack.stack_push('error', proved.refusal);
       return false;
     }
     const held: readonly PathHolderRecord[] = proved.names.get(path.posix.basename(target)) ?? [];
-    if (held.length === 0) return file_createProved(this.acts, target, content);
+    if (held.length === 0) return file_createProved(acts, target, content);
     const sole: PathHolderRecord | undefined = held.length === 1 ? held[0] : undefined;
-    if (sole?.kind === 'file' && this.merged_holds(target)) return file_replace(target, content, sole.id, this.acts);
+    if (sole?.kind === 'file' && this.replace_isAgreed(target)) return file_replace(target, content, sole.id, acts);
     errorStack.stack_push('error', `Not uploaded: ${heldBy_say(held)} already ${held.length === 1 ? 'holds' : 'hold'} ${target}; nothing was written onto it`);
     return false;
   }
@@ -209,8 +272,10 @@ export class UploadPlan {
    * @param target - The file's absolute CUBE path.
    * @param content - Its content.
    * @returns Nothing, once the path holds the content.
-   * @throws {Error} When it does not, with every reason the store left, so
-   *   the transfer pool tries it again and then names it.
+   * @throws {Error} When it does not and nothing that could change CUBE was
+   *   asked, with every reason the store left: the transfer pool tries it again.
+   * @throws {TransferFinalError} When it does not after such a request: the
+   *   pool does not try it again, and the reasons name where each copy is.
    *
    * @example
    * ```ts
@@ -219,7 +284,27 @@ export class UploadPlan {
    */
   async file_store(target: string, content: Blob): Promise<void> {
     const since: number = errorStack.checkpoint_mark();
-    if (!await this.file_settle(target, content)) throw new Error(reasons_take(since, 'CUBE did not take it'));
+    const watched: WatchedActs = actsWatched_make(this.acts);
+    if (await this.file_settle(watched.acts, target, content)) return;
+    const reasons: string = reasons_take(since, 'CUBE did not take it');
+    throw watched.changed_ask() ? new TransferFinalError(reasons) : new Error(reasons);
+  }
+
+  /**
+   * Stores one file of the upload, on the proof of its folder, for a caller
+   * that does not retry: its reasons are left on the error stack.
+   *
+   * @param target - The file's absolute CUBE path.
+   * @param content - Its content.
+   * @returns True when the path holds the content; false otherwise (stacked).
+   *
+   * @example
+   * ```ts
+   * const stored: boolean = await plan.file_tryStore('/home/ada/a.txt', new Blob(['a']));
+   * ```
+   */
+  async file_tryStore(target: string, content: Blob): Promise<boolean> {
+    return this.file_settle(this.acts, path.posix.resolve('/', target), content);
   }
 }
 
@@ -269,12 +354,68 @@ async function uploadTarget_settle(acts: HolderClient, target: string, confirm: 
  * ```
  */
 export async function uploadPlan_make(targets: readonly string[], confirm: UploadConfirm | null): Promise<UploadPlan> {
+  const acts: HolderClient = await uploadClient_bind();
+  const merged: string[] = [];
+  for (const target of targets) {
+    if (await uploadTarget_settle(acts, target, confirm)) merged.push(target);
+  }
+  return new UploadPlan(acts, merged, confirm === null);
+}
+
+/**
+ * The session's client, bound for an upload.
+ *
+ * @returns The binding.
+ * @throws {Error} When there is no connection (nothing has been sent).
+ */
+async function uploadClient_bind(): Promise<HolderClient> {
   const since: number = errorStack.checkpoint_mark();
   const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
   if (!bound.ok) throw new Error(`There is no connection to CUBE (${reasons_take(since, 'no client')}). Nothing was uploaded.`);
-  const merged: string[] = [];
-  for (const target of targets) {
-    if (await uploadTarget_settle(bound.value, target, confirm)) merged.push(target);
+  return bound.value;
+}
+
+/**
+ * Begins an upload that asks nothing and replaces nothing: every file is
+ * stored create-only, and a held name refuses that file (a word with no
+ * question and no `--force`, such as `path upload`).
+ *
+ * @returns The plan every file is stored through.
+ * @throws {Error} When there is no connection (nothing has been sent).
+ *
+ * @example
+ * ```ts
+ * const plan: UploadPlan = await uploadPlanCreateOnly_make();
+ * await plan.file_store('/home/ada/a.txt', new Blob(['a']));
+ * ```
+ */
+export async function uploadPlanCreateOnly_make(): Promise<UploadPlan> {
+  return new UploadPlan(await uploadClient_bind(), [], false);
+}
+
+/**
+ * Uploads a local file or folder to ChRIS, create-only (`chefs upload`): a
+ * folder lands under the destination by its own name, as `cp -r` puts it,
+ * and a file at the destination path itself. Each file is stored through a
+ * plan that asks nothing and replaces nothing, so a held name refuses that
+ * file and says so.
+ *
+ * @param localPath - The local filesystem path.
+ * @param remotePath - The ChRIS destination path.
+ * @returns True when every file was stored; false otherwise, with the reasons on the error stack.
+ *
+ * @example
+ * ```ts
+ * const uploaded: boolean = await files_uploadPath('/tmp/study', '/home/ada');
+ * ```
+ */
+export async function files_uploadPath(localPath: string, remotePath: string): Promise<boolean> {
+  let plan: UploadPlan;
+  try {
+    plan = await uploadPlanCreateOnly_make();
+  } catch (error: unknown) {
+    errorStack.stack_push('error', error instanceof Error ? error.message : String(error));
+    return false;
   }
-  return new UploadPlan(bound.value, merged);
+  return chrisIO.uploadLocalPath(localPath, remotePath, (content: Blob, target: string): Promise<boolean> => plan.file_tryStore(target, content));
 }

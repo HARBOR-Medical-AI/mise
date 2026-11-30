@@ -13,7 +13,6 @@ const mockIO = {
   folder_moveByPath: jest.fn(),
   file_moveById: jest.fn(),
   file_deleteById: jest.fn(),
-  uploadLocalPath: jest.fn(),
 };
 const mockPipeline = { fileContent_getPipeline: jest.fn(), fileContent_getPipelineBinary: jest.fn() };
 const mockRegular = {
@@ -47,7 +46,6 @@ import {
   files_listOutcome,
   fileFields_get,
   files_touch,
-  files_uploadPath,
   files_share,
   fileContent_get,
   fileContent_getBinary,
@@ -211,11 +209,7 @@ describe('files_touch with content', () => {
 
 });
 
-describe('uploadPath / share', () => {
-  it('uploadPath delegates to chrisIO', async () => {
-    mockIO.uploadLocalPath.mockResolvedValue(true);
-    expect(await files_uploadPath('/local', '/remote')).toBe(true);
-  });
+describe('share', () => {
   it('share says it cannot, shares nothing and writes nothing to the output', async () => {
     const written: string[] = [];
     const out = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown): boolean => { written.push(String(chunk)); return true; });

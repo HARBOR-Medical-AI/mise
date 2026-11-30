@@ -30,8 +30,8 @@ import { vfsDispatcher } from '../vfs/dispatcher.js';
 
 export { files_listRecursive, files_listRecursiveChecked, listedRow_name, storePath_bare, type CheckedListing, type FsItem, type ListedRow, type RefusedRow } from './listing.js';
 export { file_place, files_create, files_mkdir, files_touch, path_mkdir, path_mkdirTree, type PlaceOptions, type PlaceReceipt } from './create.js';
-export { files_copy, files_copyRecursively, path_copy, sourceTree_walk, type SourceEntry, type SourceFolder } from './copy.js';
-export { UploadPlan, uploadPlan_make, type UploadConfirm } from './upload.js';
+export { files_copy, files_copyRecursively, path_copy, sourceTree_walk, type SourceEntry, type SourceFolder, type SourceTree, type SourceTwin } from './copy.js';
+export { UploadPlan, files_uploadPath, uploadPlan_make, uploadPlanCreateOnly_make, type UploadConfirm } from './upload.js';
 
 /**
  * Determines whether a given ChRIS path refers to a directory.
@@ -52,17 +52,6 @@ export async function files_path_isDirectory(targetPath: string): Promise<boolea
     const candidate: string = entry.path || entry.fname || "";
     return candidate === targetPath || path.posix.basename(candidate) === name;
   });
-}
-
-/**
- * Uploads a local file or directory to ChRIS recursively.
- *
- * @param localPath - The local filesystem path.
- * @param remotePath - The ChRIS destination path.
- * @returns Promise<boolean> success.
- */
-export async function files_uploadPath(localPath: string, remotePath: string): Promise<boolean> {
-  return await chrisIO.uploadLocalPath(localPath, remotePath);
 }
 
 /** What holds a CUBE path: folders, files and links may each hold the same one. */

@@ -10,7 +10,9 @@
  * all move their files through it.
  *
  * A file that fails is tried once more, then reported by the caller's
- * item; the rest continue. A cancel (the line's abort signal) starts nothing
+ * item; the rest continue. A failure the work marks final
+ * ({@link TransferFinalError}: something may already have changed, so a
+ * second try could act on a half-done first) is not tried again. A cancel (the line's abort signal) starts nothing
  * new, does not retry, and hands each transfer in flight the same signal,
  * so a stream can stop where it is. Each attempt runs in an error-stack
  * scope of its own, so transfers side by side never drain each other's
@@ -19,6 +21,7 @@
  *
  * Key components:
  * - transferPool_run: runs the work over the items, bounded, with one retry.
+ * - TransferFinalError: a failure the work says is not to be tried again.
  * - transferJobs_check: whether a number is a number of jobs the pool takes.
  * - TRANSFER_JOBS_DEFAULT, TRANSFER_JOBS_MAX: the bounds every command shares.
  *
@@ -44,6 +47,25 @@ export const TRANSFER_JOBS_MAX: number = 32;
 
 /** How many more times a failed file is tried. */
 export const TRANSFER_RETRIES: number = 1;
+
+/**
+ * A failure that is not to be tried again: the work may have changed
+ * something before it failed, so a second try could act on what the first
+ * left half done, and its words (where each copy is) would replace the
+ * first's.
+ *
+ * @example
+ * ```ts
+ * throw new TransferFinalError('Could not rewrite /home/ada/a.txt: the old content is at /home/ada/.a.txt.mise-old-1f2e');
+ * ```
+ */
+export class TransferFinalError extends Error {
+  /** @param message - Why the item failed, with whatever a person needs to recover it. */
+  constructor(message: string) {
+    super(message);
+    this.name = 'TransferFinalError';
+  }
+}
 
 /**
  * The work for one item: moves it, and answers what the caller keeps.
@@ -135,10 +157,30 @@ export interface TransferPoolResult<T, R> {
   readonly cancelled: T[];
 }
 
-/** One attempt's outcome, with the notes it left on its own stack. */
-type AttemptOutcome<R> =
-  | { readonly ok: true; readonly value: R; readonly notes: StackMessage[] }
-  | { readonly ok: false; readonly reason: string; readonly notes: StackMessage[] };
+/** An attempt that moved its item, with the notes it left on its own stack. */
+interface AttemptDone<R> {
+  /** It moved. */
+  readonly ok: true;
+  /** What the work answered. */
+  readonly value: R;
+  /** The notes it left. */
+  readonly notes: StackMessage[];
+}
+
+/** An attempt that failed, with the notes it left on its own stack. */
+interface AttemptFailed {
+  /** It failed. */
+  readonly ok: false;
+  /** Why, in its words. */
+  readonly reason: string;
+  /** Whether the failure is marked final ({@link TransferFinalError}): it is not tried again. */
+  readonly final: boolean;
+  /** The notes it left. */
+  readonly notes: StackMessage[];
+}
+
+/** One attempt's outcome. */
+type AttemptOutcome<R> = AttemptDone<R> | AttemptFailed;
 
 /**
  * Whether a number is a number of jobs the pool takes, and why not.
@@ -184,14 +226,14 @@ async function attempt_run<T, R>(work: TransferWork<T, R>, item: T, signal: Abor
       const value: R = await work(item, signal);
       return { ok: true, value, notes: errorStack.checkpoint_drain(0) };
     } catch (error: unknown) {
-      return { ok: false, reason: reason_read(error), notes: errorStack.checkpoint_drain(0) };
+      return { ok: false, reason: reason_read(error), final: error instanceof TransferFinalError, notes: errorStack.checkpoint_drain(0) };
     }
   });
 }
 
 /**
  * Runs the work over the items, at most `jobs` at once, each failed item
- * tried once more.
+ * tried once more, unless its failure is a {@link TransferFinalError}.
  *
  * Items start in their order; they end in whatever order they finish, and
  * `onSettled` hears them so. An item whose attempt fails while the signal
@@ -228,7 +270,7 @@ export async function transferPool_run<T, R>(
     for (;;) {
       attempts++;
       const outcome: AttemptOutcome<R> = await attempt_run(work, item, signal);
-      const last: boolean = outcome.ok || signal.aborted || attempts > retries;
+      const last: boolean = outcome.ok || outcome.final || signal.aborted || attempts > retries;
       // A retried attempt's notes are the retry's to say; only the last
       // attempt's reach the caller.
       if (last) errorStack.stack_restore(outcome.notes);

@@ -499,7 +499,7 @@ describe('the acts are bound to one client', () => {
     const bound: Client = Object.assign(client_make(), { getFileBrowserFolders: jest.fn(async () => ({ post })) });
     let now: Client = bound;
     const acts: HolderClient = new HolderClient(bound, async () => now);
-    expect(await acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: true });
+    expect(await acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'made' });
     expect(post).toHaveBeenCalledWith({ path: '/home/ada/new' });
     now = client_make();
     expect((await acts.folder_create('/home/ada/other')).ok).toBe(false);
@@ -541,12 +541,12 @@ describe('a folder is made only on the bound client, and only an answer naming i
     }
   });
 
-  it('a 5xx or no reply to the post is settled by a fresh proof of the path on the bound client', async () => {
+  it('a 5xx or no reply to the post is settled by a fresh proof of the path on the bound client: a folder there is present, its maker unknown, never made', async () => {
     for (const status of [500, 503, null]) {
       const post = jest.fn(async () => { throw sdkError_make(status); });
       const made = folderActs_make(post, () => made.bound);
       cube_route((_method: string, url: string) => (url === `${ROOT}filebrowser/search/?path=%2Fhome%2Fada%2Fnew` ? { status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) } : undefined));
-      expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: true });
+      expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'present' });
       cube_route(() => ({ status: 200, body: collection_make([], { total: 0 }) }));
       expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
       const said: string = status === null ? 'CUBE gave no reply' : `CUBE answered ${String(status)}`;
@@ -558,7 +558,16 @@ describe('a folder is made only on the bound client, and only an answer naming i
   it('a 400 that says the folder is there is no folder made, and no proof is asked', async () => {
     const post = jest.fn(async () => { throw Object.assign(sdkError_make(400), { response: { status: 400, data: { path: ['Path already exists.'] } } }); });
     const made = folderActs_make(post, () => made.bound);
-    expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: false });
+    expect(await made.acts.folder_create('/home/ada/new')).toEqual({ ok: true, value: 'existed' });
+    expect(asked).toEqual([]);
+  });
+
+  it('an error the SDK raised before sending (a null request, a null response) is an error, and no proof is asked', async () => {
+    const post = jest.fn(async () => { throw Object.assign(new Error('Invalid URL'), { request: null, response: null }); });
+    const made = folderActs_make(post, () => made.bound);
+    cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) }));
+    expect((await made.acts.folder_create('/home/ada/new')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain("Error creating folder '/home/ada/new': Invalid URL");
     expect(asked).toEqual([]);
   });
 });
