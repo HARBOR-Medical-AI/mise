@@ -11,7 +11,9 @@
  * CUBE makes a folder's missing parents with it, in one request; before it
  * is asked, every folder on the way is proved, up to the root: each missing
  * one absent, and every one that is there exactly one folder, the parent
- * already there included. A file met on the way is `ENOTDIR`; a folder and
+ * already there included. A folder already there is taken as one (by
+ * `files_mkdir`, as a placed write's parent, as `mkdir`'s parent) only on
+ * the same proof of the way above it. A file met on the way is `ENOTDIR`; a folder and
  * a file (or two of either) sharing a name on the way is `EPERM`, and
  * nothing is made. A path already held is `EEXIST`, carrying what the proof
  * found there (`vfs_failHeld`). A post whose answer said nothing, with a
@@ -151,6 +153,8 @@ export async function path_mkdir(target: string): Promise<VfsOutcome> {
   if (there.kind !== 'absent') return vfs_fail('EEXIST');
   const parent: VfsOutcome = await parentFolder_prove(acts, target);
   if (!parent.ok) return parent;
+  const way: VfsOutcome = await treeWay_prove(acts, target);
+  if (!way.ok) return way;
   return folderProved_post(acts, target);
 }
 
@@ -234,17 +238,19 @@ export async function files_mkdir(folderPath: string): Promise<boolean> {
     if (there.notDirectory) errorStack.stack_push('error', `Not a directory: a file holds a folder above ${target}`);
     return false;
   }
-  if (there.kind === 'held' && there.holder.kind === 'dir') return true;
-  if (there.kind !== 'absent') {
+  const folder: boolean = there.kind === 'held' && there.holder.kind === 'dir';
+  if (!folder && there.kind !== 'absent') {
     const what: string = there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders);
     errorStack.stack_push('error', `File exists: ${what} already ${there.kind === 'held' ? 'holds' : 'hold'} ${target}`);
     return false;
   }
+  // A folder already there is one only on a way proved whole, as a folder made would be.
   const way: VfsOutcome = await treeWay_prove(acts, target);
   if (!way.ok) {
     if (way.reason !== undefined) errorStack.stack_push('error', way.reason);
     return false;
   }
+  if (folder) return true;
   const made: Result<FolderPosted> = await acts.folder_create(target);
   if (made.ok) folderPosted_say(target, made.value);
   return made.ok;
@@ -350,10 +356,12 @@ async function placeParent_settle(acts: HolderClient, target: string, parent: 'r
   const above: PathAnswer = await pathHolders_answer(folder, acts);
   if (above.kind === 'error') return proofFailure_outcome(above);
   if (above.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(above.holders)} share ${folder}, and nothing is written into it`);
-  if (above.kind === 'held') return above.holder.kind === 'dir' ? vfs_ok(null) : vfs_fail('ENOTDIR');
-  if (parent === 'require') return vfs_fail('ENOENT');
+  if (above.kind === 'held' && above.holder.kind !== 'dir') return vfs_fail('ENOTDIR');
+  if (above.kind === 'absent' && parent === 'require') return vfs_fail('ENOENT');
+  // A parent already there is written into only on a way proved whole, as one made would be.
   const way: VfsOutcome = await treeWay_prove(acts, folder);
   if (!way.ok) return way;
+  if (above.kind === 'held') return vfs_ok(null);
   const made: VfsOutcome<FolderPosted> = vfsOutcome_convertFromResult(await acts.folder_create(folder), 'EIO');
   if (!made.ok) return made;
   folderPosted_say(folder, made.value);

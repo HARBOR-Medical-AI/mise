@@ -15,7 +15,9 @@
  * Every step acts on a file by its id, never on "whatever is at this path",
  * and only after CUBE has said the id is at the path it is taken to be at.
  * A move's reply can be lost though the move happened, so after an error
- * the store is asked where the file is before anything is undone. And one
+ * the store is asked where the file is before anything is undone; a move
+ * or a look that throws is read the same way, never as a failure that
+ * skips the words naming where each copy is. And one
  * rule covers every branch: nothing is moved or deleted unless both its id
  * and its place are known. When either is uncertain, the copies stay and
  * the error names their paths.
@@ -52,7 +54,7 @@
 import { randomBytes } from 'crypto';
 import * as path from 'path';
 
-import { chrisIO, errorStack, type DeleteAnswer, type HolderClient, type Result, type UploadReceipt } from '@fnndsc/cumin';
+import { chrisIO, Err, errorStack, type DeleteAnswer, type HolderClient, type Result, type UploadReceipt } from '@fnndsc/cumin';
 import { vfs_fail, vfs_ok, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
 import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof } from './proof.js';
@@ -95,8 +97,26 @@ async function path_proveIsFree(acts: HolderClient, target: string): Promise<boo
  * @returns True only when CUBE answered and named that path.
  */
 async function file_isAt(acts: HolderClient, fileId: number, expected: string): Promise<boolean> {
-  const where: Result<string | null> = await acts.file_locate(fileId);
+  const where: Result<string | null> = await filePlace_ask(acts, fileId);
   return where.ok && where.value === expected;
+}
+
+/**
+ * Where CUBE says a file is, asked by its id. A lookup that throws is an
+ * answer not had (its reason stacked), never a failure that skips the words
+ * naming where each copy is.
+ *
+ * @param acts - The client the write is bound to.
+ * @param fileId - The file.
+ * @returns Its path, null when CUBE has no such file; Err when CUBE did not say.
+ */
+async function filePlace_ask(acts: HolderClient, fileId: number): Promise<Result<string | null>> {
+  try {
+    return await acts.file_locate(fileId);
+  } catch (error: unknown) {
+    errorStack.stack_push('error', `Where file ID ${String(fileId)} is could not be asked: ${error instanceof Error ? error.message : String(error)}`);
+    return Err<string | null>();
+  }
 }
 
 /** What a write says when its connection to CUBE changed under it. */
@@ -135,12 +155,17 @@ async function file_moveProved(acts: HolderClient, fileId: number, origin: strin
     else if (!await path_proveIsFree(acts, destination)) stopped = 'blocked';
     return stopped === null;
   };
-  await acts.file_moveById(fileId, destination, recheck);
+  try {
+    await acts.file_moveById(fileId, destination, recheck);
+  } catch (error: unknown) {
+    // A move that threw may still have happened: where the file is decides.
+    errorStack.stack_push('error', `The move of ${origin} to ${destination} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
   if (stopped !== null) {
     errorStack.stack_push('error', `${destination} could not be shown free a second time, or the file was no longer at ${origin}: the move was not asked for again`);
     return stopped;
   }
-  const where: Result<string | null> = await acts.file_locate(fileId);
+  const where: Result<string | null> = await filePlace_ask(acts, fileId);
   if (!where.ok) return 'unknown';
   if (where.value === destination) return 'destination';
   if (where.value === origin) return 'origin';

@@ -20,11 +20,13 @@
  *   several holders) refuses that file, says so, and writes nothing.
  *
  * A file that failed is tried again only when nothing was asked of CUBE
- * that could change anything (no upload, move, delete or folder made): a
- * failure after such a request may have left the store half changed (a
- * replacement at its name, the original set aside), so it is final
+ * that could change anything (no upload whose POST left, move, delete or
+ * folder made): a failure after such a request, a returned one or a
+ * thrown one alike, may have left the store half changed (a replacement
+ * at its name, the original set aside), so it is final
  * (`TransferFinalError`), and its words, which name where each copy is,
- * are the ones said.
+ * are the ones said. An upload that failed before its POST left changed
+ * nothing, and is tried again.
  *
  * Before anything is sent, each folder the upload lands at is settled:
  * proved free, or held by a folder the operator agrees to merge into. A
@@ -53,7 +55,7 @@
 
 import * as path from 'path';
 
-import { chrisIO, errorStack, TransferFinalError, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
+import { chrisIO, errorStack, TransferFinalError, type HolderClient, type Result, type StackMessage, type UploadReceipt } from '@fnndsc/cumin';
 
 import { folderHolders_prove, holders_describe, pathHolders_answer, type FolderHolders, type PathAnswer, type PathHolderRecord } from './proof.js';
 import { file_createProved, file_replace } from './replace.js';
@@ -110,10 +112,38 @@ function heldBy_say(holders: readonly PathHolderRecord[]): string {
   return sole === undefined ? holders_describe(holders) : `a ${sole.kind === 'dir' ? 'folder' : sole.kind}`;
 }
 
-/** The requests of a bound client that may change something in CUBE. */
+/**
+ * The requests of a bound client that may change something in CUBE, each
+ * counted as asked once it is called. An upload is not among them: it is
+ * counted once its POST left ({@link uploadWatched_make}).
+ */
 const CHANGING_ACTS: ReadonlySet<string | symbol> = new Set([
-  'file_uploadReceipted', 'file_moveById', 'file_deleteById', 'folder_create', 'folder_deleteById', 'folder_moveById', 'link_deleteById',
+  'file_moveById', 'file_deleteById', 'folder_create', 'folder_deleteById', 'folder_moveById', 'link_deleteById',
 ]);
+
+/**
+ * A bound client's upload, watched: it counts as sent once cumin says its
+ * POST left, or once CUBE took it, or when it threw (what it did is then
+ * not known). An upload that failed before its POST left (no connection,
+ * the connection changed, nothing could be reached) is not sent.
+ *
+ * @param acts - The upload's client.
+ * @param sentNote - Notes that the upload was sent.
+ * @returns The upload, as the client's own is called.
+ */
+function uploadWatched_make(acts: HolderClient, sentNote: () => void): HolderClient['file_uploadReceipted'] {
+  return async (content: Blob, uploadDir: string, filename: string): Promise<Result<UploadReceipt>> => {
+    let receipt: Result<UploadReceipt>;
+    try {
+      receipt = await acts.file_uploadReceipted(content, uploadDir, filename, sentNote);
+    } catch (error: unknown) {
+      sentNote();
+      throw error;
+    }
+    if (receipt.ok) sentNote();
+    return receipt;
+  };
+}
 
 /** A client watched for requests that may change something. */
 interface WatchedActs {
@@ -129,17 +159,19 @@ interface WatchedActs {
 
 /**
  * The upload's client, watched: every request that may change something is
- * noted before it is asked, so a failure can say whether anything could
- * have changed.
+ * noted before it is asked (an upload, once its POST left), so a failure
+ * can say whether anything could have changed.
  *
  * @param acts - The upload's client.
  * @returns The watched client, and the question.
  */
 function actsWatched_make(acts: HolderClient): WatchedActs {
   let sent: boolean = false;
+  const upload_watched: HolderClient['file_uploadReceipted'] = uploadWatched_make(acts, (): void => { sent = true; });
   const handler: ProxyHandler<HolderClient> = {};
   // A Proxy calls its handler's trap by the name `get`.
   handler.get = (target: HolderClient, name: string | symbol): unknown => {
+    if (name === 'file_uploadReceipted') return upload_watched;
     const value: unknown = Reflect.get(target, name, target);
     if (typeof value !== 'function') return value;
     return (...args: unknown[]): unknown => {
@@ -267,9 +299,11 @@ export class UploadPlan {
   }
 
   /**
-   * Stores one file of the upload, on the proof of its folder.
+   * Stores one file of the upload, on the proof of its folder. A store that
+   * threw is a store that did not: its words join the reasons it left.
    *
-   * @param target - The file's absolute CUBE path.
+   * @param target - The file's CUBE path; one written without its leading
+   *   slash is read from the root.
    * @param content - Its content.
    * @returns Nothing, once the path holds the content.
    * @throws {Error} When it does not and nothing that could change CUBE was
@@ -285,7 +319,11 @@ export class UploadPlan {
   async file_store(target: string, content: Blob): Promise<void> {
     const since: number = errorStack.checkpoint_mark();
     const watched: WatchedActs = actsWatched_make(this.acts);
-    if (await this.file_settle(watched.acts, target, content)) return;
+    try {
+      if (await this.file_settle(watched.acts, path.posix.resolve('/', target), content)) return;
+    } catch (error: unknown) {
+      errorStack.stack_push('error', error instanceof Error ? error.message : String(error));
+    }
     const reasons: string = reasons_take(since, 'CUBE did not take it');
     throw watched.changed_ask() ? new TransferFinalError(reasons) : new Error(reasons);
   }
@@ -309,15 +347,18 @@ export class UploadPlan {
 }
 
 /**
- * Settles one folder an upload lands at: free (proved absent), or a folder
- * the operator agrees to merge into (asked, unless the upload is forced).
+ * Settles one folder an upload lands at: free (proved absent), or the one
+ * folder there, which the operator agrees to merge into (asked, unless the
+ * upload is forced). Its holders are told apart as every proof tells them:
+ * a row listed twice is one holder.
  *
  * @param acts - The upload's client.
  * @param target - The folder's path.
  * @param confirm - How a merge is asked; null when the upload is forced.
  * @returns True when a merge into a folder there was agreed; false when nothing is there.
  * @throws {Error} When the place could not be checked, a file or a link
- *   holds it, or the operator declined (nothing has been sent).
+ *   holds it, several things share it (two folders, a folder and a file), or the
+ *   operator declined (nothing has been sent).
  */
 async function uploadTarget_settle(acts: HolderClient, target: string, confirm: UploadConfirm | null): Promise<boolean> {
   const since: number = errorStack.checkpoint_mark();
@@ -331,6 +372,9 @@ async function uploadTarget_settle(acts: HolderClient, target: string, confirm: 
   const other: PathHolderRecord | undefined = holders.find((holder: PathHolderRecord): boolean => holder.kind !== 'dir');
   if (other !== undefined) {
     throw new Error(`A ${other.kind} already holds '${target}' in ChRIS, and a folder cannot be uploaded onto it. Nothing was uploaded.`);
+  }
+  if (proof.kind === 'ambiguous') {
+    throw new Error(`Cannot upload into '${target}': ${holders_describe(proof.holders)} share it in ChRIS, and no one of them is the folder to merge into. Nothing was uploaded.`);
   }
   if (confirm !== null) await confirm(`Target '${target}' already exists in ChRIS. Merge/overwrite? (y/N)`);
   return true;

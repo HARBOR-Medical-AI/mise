@@ -608,6 +608,18 @@ describe('uploadLocalPath', () => {
     expect(store.mock.calls.map((call: unknown[]) => call[1])).toEqual(['/home/chris/dir/x.txt', '/home/chris/dir/y.txt']);
   });
 
+  it('names each nested folder once: study/series/scan.txt lands at /dest/study/series/scan.txt', async () => {
+    store.mockClear();
+    const tree: Record<string, string[]> = { '/local/study': ['series', 'top.txt'], '/local/study/series': ['scan.txt'] };
+    storage.isDirectory.mockImplementation(async (where: string): Promise<boolean> => where in tree);
+    storage.readdir.mockImplementation(async (where: string): Promise<string[]> => tree[where] ?? []);
+    storage.readBinary.mockResolvedValue(new TextEncoder().encode('d').buffer);
+    expect(await connectedIO().uploadLocalPath('/local/study', '/dest', store)).toBe(true);
+    expect(store.mock.calls.map((call: unknown[]) => call[1])).toEqual(['/dest/study/series/scan.txt', '/dest/study/top.txt']);
+    storage.isDirectory.mockReset();
+    storage.readdir.mockReset();
+  });
+
   it('fails when a local file cannot be read, or the store does not take it', async () => {
     storage.isDirectory.mockResolvedValue(false);
     storage.readBinary.mockResolvedValue(null);

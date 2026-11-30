@@ -237,7 +237,8 @@ async function attempt_run<T, R>(work: TransferWork<T, R>, item: T, signal: Abor
  *
  * Items start in their order; they end in whatever order they finish, and
  * `onSettled` hears them so. An item whose attempt fails while the signal
- * has fired counts as cancelled, not failed.
+ * has fired counts as cancelled, not failed, unless its failure is a
+ * {@link TransferFinalError}: that is reported as failed, with its words.
  *
  * @param items - What to move.
  * @param work - Moves one item; throws to fail it.
@@ -279,7 +280,9 @@ export async function transferPool_run<T, R>(
         options.onSettled?.({ item, ok: true, value: outcome.value, attempts });
         return;
       }
-      if (signal.aborted) {
+      // A final failure is reported even once a cancel has come: its words
+      // say where each copy is, and a cancel says nothing of that.
+      if (signal.aborted && !outcome.final) {
         result.cancelled.push(item);
         return;
       }

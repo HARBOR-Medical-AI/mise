@@ -225,7 +225,7 @@ describe('a folder written as "."', () => {
     const confirm = jest.fn(async (): Promise<void> => undefined);
     const summary = await files_uploadWithProgress(`${local}/.`, '/remote', { confirm });
     expect(summary.actualTargetPath).toBe('/remote');
-    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm');
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm', expect.any(Function));
   });
 });
 
@@ -238,7 +238,7 @@ describe('a single file', () => {
     expect(mockObjCreate).not.toHaveBeenCalled();
     expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
     expect(summary.transferredCount).toBe(1);
-    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm');
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm', expect.any(Function));
   });
 
   it('onto a held name is refused, and says so: nothing is posted, no twin is left', async () => {
@@ -310,8 +310,8 @@ describe('a folder merged into', () => {
     const summary = await files_uploadWithProgress(local, '/remote', { confirm, jobs: 1 });
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(summary.transferredCount).toBe(2);
-    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', 'notes.txt');
-    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', expect.stringMatching(/^\.scan\.dcm\.mise-new-/));
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', 'notes.txt', expect.any(Function));
+    expect(mockUpload).toHaveBeenCalledWith(expect.any(Blob), '/remote/study', expect.stringMatching(/^\.scan\.dcm\.mise-new-/), expect.any(Function));
     expect(mockIO.file_deleteById).toHaveBeenCalledWith(31);
     expect([...places.values()].filter((at: string): boolean => at === '/remote/study/scan.dcm')).toHaveLength(1);
   });

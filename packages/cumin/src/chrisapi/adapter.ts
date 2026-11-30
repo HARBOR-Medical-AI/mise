@@ -312,6 +312,29 @@ export interface UserFileUpload {
   readonly stillCurrent?: () => Promise<boolean>;
 }
 
+/** What a failed fetch's cause says when no connection was made: nothing of the request left. */
+const UNCONNECTED_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/**
+ * Whether a fetch failed before its request left: the connection was never
+ * made (refused, no such host, no route, no connection in time). Its cause
+ * says so by its code, or, for several addresses tried, every one's code.
+ *
+ * @param error - What fetch rejected with.
+ * @returns True only when no connection was made; false for anything else, which may have sent the request.
+ */
+function fetchUnsent_is(error: unknown): boolean {
+  const cause: unknown = error !== null && typeof error === 'object' ? Reflect.get(error, 'cause') : undefined;
+  if (cause === null || typeof cause !== 'object') return false;
+  const code: unknown = Reflect.get(cause, 'code');
+  if (typeof code === 'string') return UNCONNECTED_CODES.has(code);
+  const tried: unknown = Reflect.get(cause, 'errors');
+  return Array.isArray(tried) && tried.length > 0 && tried.every((one: unknown): boolean => {
+    const each: unknown = one !== null && typeof one === 'object' ? Reflect.get(one, 'code') : undefined;
+    return typeof each === 'string' && UNCONNECTED_CODES.has(each);
+  });
+}
+
 /**
  * Posts one file to CUBE's user files, the multipart form chrisapi's
  * `uploadFile` sends, over fetch, at the address given and no other: no
@@ -324,11 +347,13 @@ export interface UserFileUpload {
  *
  * @param client - Connected CUBE client whose token authorizes the upload.
  * @param upload - The address, the path, the bytes, the signal, and the question asked before the post.
+ * @param sent - Told once the post has left, when given: CUBE answered, or
+ *   the request failed after it went out (anything but a failure to connect).
  * @returns The new file's fields (`id`, `fname`, …), decoded from the Collection+JSON item.
  * @throws {Error} When no address was built, the connection changed, CUBE
  *   answers with a redirect or refuses (its reason in the message), or the signal's reason.
  */
-export async function client_userFileUpload(client: Client, upload: UserFileUpload): Promise<Record<string, unknown>> {
+export async function client_userFileUpload(client: Client, upload: UserFileUpload, sent?: () => void): Promise<Record<string, unknown>> {
   if (upload.url === null) throw new Error("no address of CUBE's own can be built for the upload; nothing was asked");
   const form: FormData = new FormData();
   form.append('upload_path', upload.uploadPath);
@@ -339,7 +364,14 @@ export async function client_userFileUpload(client: Client, upload: UserFileUplo
   if (upload.stillCurrent !== undefined && !await upload.stillCurrent()) {
     throw new Error('the connection to CUBE changed after the place was proved; nothing was asked');
   }
-  const response: Response = await fetch(upload.url, { method: 'POST', headers, body: form, redirect: 'manual', signal: upload.signal });
+  let response: Response;
+  try {
+    response = await fetch(upload.url, { method: 'POST', headers, body: form, redirect: 'manual', signal: upload.signal });
+  } catch (error: unknown) {
+    if (!fetchUnsent_is(error)) sent?.();
+    throw error;
+  }
+  sent?.();
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
     // The redirect's target is never named: it may carry a user, a query or a fragment.
     throw new Error(`CUBE answered the upload with a redirect (HTTP ${String(response.status)}), which was not followed; the upload goes only to CUBE's own address for user files, at ${new URL(upload.url).origin}`);

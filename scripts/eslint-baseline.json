@@ -261,7 +261,7 @@
     "jsdoc/require-returns-check": 9,
     "jsdoc/require-throws-type": 3,
     "jsdoc/require-yields": 2,
-    "jsdoc/tag-lines": 59,
+    "jsdoc/tag-lines": 58,
     "local/file-overview-sections": 182,
     "max-depth": 14,
     "prefer-const": 7

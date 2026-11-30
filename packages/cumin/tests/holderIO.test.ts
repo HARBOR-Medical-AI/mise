@@ -570,6 +570,15 @@ describe('a folder is made only on the bound client, and only an answer naming i
     expect(errorStack.stack_pop()?.message).toContain("Error creating folder '/home/ada/new': Invalid URL");
     expect(asked).toEqual([]);
   });
+
+  it('the session\'s boolean folder_create is true only for a folder made: one there after an unanswered post is an error, its maker unknown', async () => {
+    const post = jest.fn(async () => { throw sdkError_make(503); });
+    const made = folderActs_make(post, () => made.bound);
+    mockClientGet.mockResolvedValue(made.bound);
+    cube_route(() => ({ status: 200, body: collection_make([item_make({ id: 9, path: 'home/ada/new' })], { total: 1 }) }));
+    expect((await io.folder_create('/home/ada/new')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('The folder /home/ada/new is there, but CUBE did not answer the request to make it: who made it is not known');
+  });
 });
 
 describe('a request that changes anything and gets no reply was asked, and is not known', () => {
@@ -741,13 +750,31 @@ describe('an upload goes to the address built from the client\'s API root, and f
     expect(asked.map((one: Asked): string => one.url)).toEqual([`${ROOT}userfiles/`, `${ROOT}userfiles/`]);
   });
 
+  it('an upload is told sent only once its POST left: a connection never made tells nothing, an answer or a lost reply tells it', async () => {
+    const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
+    const acts: HolderClient = new HolderClient(client, async () => client);
+    const unconnected: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+    const lost: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) });
+    const told: string[] = [];
+    for (const [name, answer] of [['refused', unconnected], ['lost', lost], ['answered', null]] as const) {
+      fetchSpy.mockImplementationOnce(async (): Promise<Response> => {
+        if (answer !== null) throw answer;
+        return new Response(JSON.stringify(STORED), { status: 500 });
+      });
+      expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt', (): void => { told.push(name); })).ok).toBe(false);
+    }
+    expect(told).toEqual(['lost', 'answered']);
+  });
+
   it('a connection that changes just before the POST: no POST at all', async () => {
     const client: Client = clientAdvertising_make(`${ROOT}userfiles/`);
     cube_takeUploads(201);
     let asks: number = 0;
     const acts: HolderClient = new HolderClient(client, async () => (asks++ === 0 ? client : client_make()));
-    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(false);
+    const sent = jest.fn();
+    expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt', sent)).ok).toBe(false);
     expect(asked).toEqual([]);
+    expect(sent).not.toHaveBeenCalled();
     expect(errorStack.stack_pop()?.message).toContain('the connection to CUBE changed');
   });
 });

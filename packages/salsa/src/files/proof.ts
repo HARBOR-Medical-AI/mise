@@ -404,25 +404,40 @@ async function parentListings_read(where: ProofPlace, acts: HolderClient | undef
 }
 
 /**
- * Holders as a proof: one, several, or none. Holders are told apart by kind
- * and id: CUBE lists some links twice, and that is one link. Two rows of
- * one kind and id with different addresses are not one thing told twice,
- * and prove nothing.
+ * The distinct holders of one name. Holders are told apart by kind and id:
+ * CUBE lists some rows twice, and that is one holder. Two rows of one kind
+ * and id with different addresses are not one thing told twice, and prove
+ * nothing.
  *
- * @param found - Every holder the listings named.
+ * @param found - Every holder the listings named for the name.
  * @param clean - The path, for the words.
- * @returns The proof, or the failure (stacked).
+ * @returns Each distinct holder, in the order first listed; null when one
+ *   is listed at two addresses (stacked).
  */
-function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAnswer {
+function holders_distinct(found: readonly PathHolderRecord[], clean: string): PathHolderRecord[] | null {
   const distinct: PathHolderRecord[] = [];
   for (const holder of found) {
     const seen: PathHolderRecord | undefined = distinct.find((one: PathHolderRecord): boolean => one.kind === holder.kind && one.id === holder.id);
     if (seen === undefined) distinct.push(holder);
     else if (seen.href !== holder.href) {
       errorStack.stack_push('error', `Cannot check ${clean}: CUBE lists the ${holder.kind} of that name (id ${String(holder.id)}) twice, at two addresses`);
-      return UNPROVED;
+      return null;
     }
   }
+  return distinct;
+}
+
+/**
+ * Holders as a proof: one, several, or none, told apart as
+ * {@link holders_distinct} tells them.
+ *
+ * @param found - Every holder the listings named.
+ * @param clean - The path, for the words.
+ * @returns The proof, or the failure (stacked).
+ */
+function proof_settle(found: readonly PathHolderRecord[], clean: string): PathAnswer {
+  const distinct: PathHolderRecord[] | null = holders_distinct(found, clean);
+  if (distinct === null) return UNPROVED;
   const first: PathHolderRecord | undefined = distinct[0];
   if (first === undefined) return { kind: 'absent' };
   return distinct.length === 1 ? { kind: 'held', holder: first } : { kind: 'ambiguous', holders: distinct };
@@ -561,7 +576,9 @@ export async function freshListingRows_place(folder: FreshFolder, asset: 'dirs' 
  * is found fresh on the act's client, never through the memo of lookups,
  * and its three listings are read whole by its id; a folder that is not
  * there, a listing refused or cut short, or a row that cannot be placed
- * proves nothing.
+ * proves nothing. A name's holders are told apart as a path's proof tells
+ * them ({@link holders_distinct}): a row listed twice is one holder, and
+ * one listed at two addresses proves nothing.
  *
  * @param acts - The client the act is bound to.
  * @param folder - The folder's absolute CUBE path.
@@ -580,11 +597,17 @@ export async function folderHolders_prove(acts: HolderClient, folder: string): P
     errorStack.stack_push('error', `Cannot read ${folder} whole: ${opened.kind === 'refused' ? opened.reason : "no folder of CUBE's is there"}`);
     return Err();
   }
-  const held: Map<string, PathHolderRecord[]> = new Map();
+  const listed: Map<string, PathHolderRecord[]> = new Map();
   for (const [asset] of HOLDER_KINDS) {
     const placed: Result<readonly PlacedRow[]> = listingRows_place(await freshListing_read(opened.folder, asset), asset, folder);
     if (!placed.ok) return Err();
-    for (const row of placed.value) held.set(row.name, [...(held.get(row.name) ?? []), row.holder]);
+    for (const row of placed.value) listed.set(row.name, [...(listed.get(row.name) ?? []), row.holder]);
+  }
+  const held: Map<string, PathHolderRecord[]> = new Map();
+  for (const [name, holders] of listed) {
+    const distinct: PathHolderRecord[] | null = holders_distinct(holders, path.posix.join(folder, name));
+    if (distinct === null) return Err();
+    held.set(name, distinct);
   }
   return Ok(held);
 }

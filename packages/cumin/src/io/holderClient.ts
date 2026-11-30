@@ -302,6 +302,8 @@ export class HolderClient {
    * @param content - The content.
    * @param uploadDir - The folder to upload into.
    * @param filename - The name asked for.
+   * @param sent - Told once the post has left, when given: an upload that
+   *   failed before then (the connection changed, none could be made) changed nothing.
    * @returns As {@link file_uploadReceipted}; Err, nothing asked, when the connection changed.
    *
    * @example
@@ -309,11 +311,11 @@ export class HolderClient {
    * const receipt: Result<UploadReceipt> = await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt');
    * ```
    */
-  async file_uploadReceipted(content: Blob, uploadDir: string, filename: string): Promise<Result<UploadReceipt>> {
+  async file_uploadReceipted(content: Blob, uploadDir: string, filename: string, sent?: () => void): Promise<Result<UploadReceipt>> {
     if (!await this.current_is()) {
       errorStack.stack_push("error", `Did not upload ${filename} to ${uploadDir}: the connection to CUBE changed after the place was proved; nothing was asked`);
       return Err<UploadReceipt>();
     }
-    return file_uploadReceipted(this.client, content, uploadDir, filename, async (): Promise<boolean> => this.current_is());
+    return file_uploadReceipted(this.client, content, uploadDir, filename, async (): Promise<boolean> => this.current_is(), sent);
   }
 }

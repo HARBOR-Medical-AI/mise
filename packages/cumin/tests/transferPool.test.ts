@@ -185,6 +185,18 @@ describe('transferPool_run', () => {
     expect(result.cancelled.sort((a: number, b: number): number => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
+  it('a final failure in flight when a cancel comes is reported with its words; what had not started is cancelled', async () => {
+    const controller: AbortController = new AbortController();
+    const running: Promise<TransferPoolResult<number, number>> = transferPool_run([1, 2], (_n: number, signal: AbortSignal): Promise<number> => new Promise<number>((_resolve: (value: number) => void, reject: (error: Error) => void): void => {
+      signal.addEventListener('abort', (): void => { reject(new TransferFinalError('partly done; the old content is at /a/.x.mise-old-1')); });
+    }), { jobs: 1, signal: controller.signal });
+    await tick();
+    controller.abort();
+    const result: TransferPoolResult<number, number> = await running;
+    expect(result.failed).toEqual([{ item: 1, reason: 'partly done; the old content is at /a/.x.mise-old-1', attempts: 1 }]);
+    expect(result.cancelled).toEqual([2]);
+  });
+
   it('starts nothing when the signal has fired already', async () => {
     const controller: AbortController = new AbortController();
     controller.abort();
