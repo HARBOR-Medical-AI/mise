@@ -509,18 +509,23 @@ async function outgoing_judge(outgoing: string, closed: readonly ClosedFile[] | 
   return { closed: closedEntries, unclosed, folders: walked.folders, kept };
 }
 
+/** What emptying the outgoing folder could not do. */
+interface EmptyingFailures {
+  /** The entries that could not be removed. */
+  readonly entries: readonly OutgoingEntry[];
+  /** Each path that could not be removed, entry or folder, with why. */
+  readonly said: readonly string[];
+}
+
 /**
- * Whether a folder holds nothing now.
+ * One path and why it could not be removed, in words.
  *
- * @param folder - The folder.
- * @returns True when it can be read and is empty.
+ * @param path - The path.
+ * @param error - What the removal threw.
+ * @returns The words.
  */
-function folderEmpty_is(folder: Buffer): boolean {
-  try {
-    return readdirSync(folder).length === 0;
-  } catch {
-    return false;
-  }
+function removalRefused_say(path: Buffer, error: unknown): string {
+  return `${pathBytes_show(path)} (${errnoCode_get(error) ?? String(error)})`;
 }
 
 /**
@@ -529,55 +534,78 @@ function folderEmpty_is(folder: Buffer): boolean {
  * into that is empty by then. An entry that came after the walk stays, and
  * so does the folder that holds it; a folder the walk could not look inside
  * is never among them; the outgoing folder itself stays, since a berth's
- * places are mounts.
+ * places are mounts. An entry or a folder that cannot be removed is kept
+ * and said, and the rest go on.
  *
  * @param entries - The entries judged: none of them a folder.
  * @param folders - The folders walked into, each after the folders inside it.
- * @returns Each entry that could not be removed, with why.
+ * @returns What could not be removed.
  */
-function folder_empty(entries: readonly OutgoingEntry[], folders: readonly Buffer[]): string[] {
+function folder_empty(entries: readonly OutgoingEntry[], folders: readonly Buffer[]): EmptyingFailures {
   const walkedFolders: ReadonlySet<Buffer> = new Set<Buffer>(folders);
-  const refused: string[] = [];
+  const failed: OutgoingEntry[] = [];
+  const said: string[] = [];
+  const byPath: ReadonlyMap<Buffer, OutgoingEntry> = new Map<Buffer, OutgoingEntry>(entries.map((entry: OutgoingEntry): [Buffer, OutgoingEntry] => [entry.path, entry]));
   for (const path of [...entries.map((entry: OutgoingEntry): Buffer => entry.path), ...folders]) {
     const folder: boolean = walkedFolders.has(path);
-    if (folder && !folderEmpty_is(path)) continue;
-    // A link (to a folder too) goes as a link, which a removal without `recursive` refuses for a folder's link.
-    const link: boolean = !folder && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
     try {
+      // A folder that holds anything (what came while clear ran, or what it could not remove) stays.
+      if (folder && readdirSync(path).length > 0) continue;
+      // A link (to a folder too) goes as a link, which a removal without `recursive` refuses for a folder's link.
+      const link: boolean = !folder && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
       // A folder found empty, a link, or one entry that is not a folder: never a tree.
       rmSync(path, { recursive: folder || link, force: true });
     } catch (error: unknown) {
-      if (!folder) refused.push(`${pathBytes_show(path)} (${errnoCode_get(error) ?? String(error)})`);
+      if (folder && errnoCode_get(error) === 'ENOENT') continue;
+      said.push(removalRefused_say(path, error));
+      const entry: OutgoingEntry | undefined = byPath.get(path);
+      if (entry !== undefined) failed.push(entry);
     }
   }
-  return refused;
+  return { entries: failed, said };
 }
 
 /**
- * The closed files a clear leaves recorded: those of the files it judged
- * that still stand, since a file not removed is still the one the close
- * returned; none when every one went.
+ * The closed files a clear leaves recorded while it removes: every record
+ * of an entry it is about to remove is retired first, so a removal that
+ * stops part way never leaves a record of a file already gone.
  *
  * @param closed - The files recorded closed; null when the list cannot be read.
- * @param judged - The entries the clear judged.
+ * @param judged - The entries the clear is about to remove.
  * @returns The files still recorded.
  */
-function closedSurvivors_keep(closed: readonly ClosedFile[] | null, judged: readonly OutgoingEntry[]): readonly ClosedFile[] | null {
-  const standing: ReadonlySet<string> = new Set<string>(judged
-    .filter((entry: OutgoingEntry): boolean => entry.name !== null && lstatSync(entry.path, { throwIfNoEntry: false }) !== undefined)
-    .map((entry: OutgoingEntry): string => entry.name ?? ''));
-  if (standing.size === 0) return [];
-  return closed === null ? null : closed.filter((file: ClosedFile): boolean => standing.has(file.name));
+function closedJudged_retire(closed: readonly ClosedFile[] | null, judged: readonly OutgoingEntry[]): readonly ClosedFile[] | null {
+  const removing: ReadonlySet<string> = new Set<string>(judged.flatMap((entry: OutgoingEntry): string[] => (entry.name === null ? [] : [entry.name])));
+  return closed === null ? null : closed.filter((file: ClosedFile): boolean => !removing.has(file.name));
+}
+
+/**
+ * The closed files a clear leaves recorded once it has removed: the
+ * records retired for entries it could not remove come back, since such a
+ * file is still the one the close returned; none at all when everything went.
+ *
+ * @param now - The files recorded closed now.
+ * @param before - The files recorded closed before the clear.
+ * @param failed - The entries it could not remove.
+ * @param whole - Whether the clear removed everything it judged and kept no folder.
+ * @returns The files recorded.
+ */
+function closedFailed_restore(now: readonly ClosedFile[] | null, before: readonly ClosedFile[] | null, failed: readonly OutgoingEntry[], whole: boolean): readonly ClosedFile[] | null {
+  if (whole) return [];
+  const standing: ReadonlySet<string> = new Set<string>(failed.flatMap((entry: OutgoingEntry): string[] => (entry.name === null ? [] : [entry.name])));
+  const restored: ClosedFile[] = (before ?? []).filter((file: ClosedFile): boolean => standing.has(file.name));
+  return now === null ? null : [...now, ...restored];
 }
 
 /**
  * What stands in the outgoing folder after a clear, in words.
  *
  * @param outgoing - The outgoing folder.
- * @param kept - The folders the clear could not look inside.
+ * @param kept - The entries the clear kept: folders it could not look inside, and what it could not remove.
  * @returns The words after `cleared N anchors`.
  */
 function outgoingAfter_say(outgoing: string, kept: number): string {
+  // `kept` counts every entry clear kept on purpose or could not remove; only with none did the rest come while it ran.
   let staying: number;
   try {
     staying = readdirSync(outgoing).length;
@@ -616,17 +644,20 @@ async function clear_run(): Promise<CommandEnvelope> {
   for (const name of readdirSync(places.anchors)) {
     if (name !== BERTH_STATE_FILE) rmSync(join(places.anchors, name), { recursive: true, force: true });
   }
-  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [] }));
-  const refused: string[] = folder_empty([...judged.closed, ...judged.unclosed], judged.folders);
-  // A clear consumes the close's receipt for what it removed: a file of the same name and bytes written later is
-  // asked about until the next close; a file it could not remove keeps its record.
-  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, closed: closedSurvivors_keep(now.closed, [...judged.closed, ...judged.unclosed]) }));
-  for (const one of refused) sink_dataLine(`berth: clear: could not remove ${one}`);
-  if (refused.length > 0) exitCode_set(1);
+  const removing: OutgoingEntry[] = [...judged.closed, ...judged.unclosed];
+  // A clear consumes the close's receipt for what it removes: the records go before the files do, so a file of the
+  // same name and bytes written later is asked about until the next close; a file it could not remove gets its
+  // record back.
+  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [], closed: closedJudged_retire(now.closed, removing) }));
+  const failures: EmptyingFailures = folder_empty(removing, judged.folders);
+  const whole: boolean = failures.said.length === 0 && judged.kept.length === 0;
+  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, closed: closedFailed_restore(now.closed, state.closed, failures.entries, whole) }));
+  for (const one of failures.said) sink_dataLine(`berth: clear: could not remove ${one}`);
+  if (failures.said.length > 0) exitCode_set(1);
   for (const folder of judged.kept) {
     sink_dataLine(`berth: clear: kept ${pathBytes_show(folder.path)}: a folder clear cannot look inside (${folder.name === null ? 'its name is not UTF-8 text' : 'it cannot be read'}); remove it yourself`);
   }
-  return envelope_ok(`${chalk.gray(`cleared ${count_say(state.anchors.length, 'anchor')}${outgoingAfter_say(places.outgoing, judged.kept.length)}`)}\n`);
+  return envelope_ok(`${chalk.gray(`cleared ${count_say(state.anchors.length, 'anchor')}${outgoingAfter_say(places.outgoing, judged.kept.length + failures.said.length)}`)}\n`);
 }
 
 /** What a `berth` line may hold. */

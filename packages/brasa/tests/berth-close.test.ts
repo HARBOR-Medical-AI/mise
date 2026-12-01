@@ -817,6 +817,52 @@ describe('berth close, then berth clear: what the close returned', () => {
     expect(berthState_read(anchors).closed).toEqual([]);
   });
 
+  it('a removal stopped part way retires the records of what went and keeps the record of what could not go', async () => {
+    // As root every folder can be searched.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    chmodSync(join(outgoing, 'results'), 0o444);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'results'), 0o755);
+    expect(result.status).toBe('ok');
+    expect(process.exitCode).toBe(1);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'results', 'seg.nii')} (EACCES)`);
+    expect(existsSync(join(outgoing, 'notes.md'))).toBe(false);
+    expect(closedNames()).toEqual(['results/seg.nii']);
+  });
+
+  it('refuses a close whose folder link at the top cannot be listed, naming it', async () => {
+    // As root every folder can be listed.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(outside);
+    symlinkSync(outside, join(outgoing, 'data'));
+    chmodSync(outside, 0o000);
+    const result = await builtin_berth(['close']);
+    chmodSync(outside, 0o755);
+    expect(strip(result.renderedErr)).toBe(`berth: close: a folder close cannot look inside (its name is not UTF-8 text, or it cannot be read): ${join(outgoing, 'data')}; rename or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('an outgoing folder it cannot read after the upload closes nothing and leaves what clear will ask about unknown', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'results') chmodSync(outgoing, 0o000);
+    };
+    mockPluginRun.mockImplementationOnce(async () => {
+      chmodSync(outgoing, 0o755);
+      return { id: instanceNext++, plugin_name: 'pl-dsdircopy', feed_id: 5 };
+    });
+    expect((await builtin_berth(['close'])).status).toBe('ok');
+    expect(dataLines).toContain(`berth: close: cannot read ${outgoing} (EACCES) after the upload; nothing is recorded as closed, and what berth clear will ask about is not known`);
+    expect(dataLines.some((line: string): boolean => line.includes('nothing to ask about'))).toBe(false);
+    expect(closedNames()).toEqual(['berth.json']);
+  });
+
   it('the record edited after the close is asked about', async () => {
     anchors_stand(SUB01);
     await builtin_berth(['close']);

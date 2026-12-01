@@ -773,6 +773,20 @@ describe('berth clear', () => {
     expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 2 entries\n`);
   });
 
+  it('says a folder it could not prune as not removed, with exit status 1, never as one that came while it ran', async () => {
+    // As root every folder can be written.
+    if (process.getuid?.() === 0) return;
+    mkdirSync(join(outgoing, 'a', 'b'), { recursive: true });
+    writeFileSync(join(outgoing, 'a', 'b', 'f.txt'), 'f');
+    chmodSync(join(outgoing, 'a'), 0o555);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'a'), 0o755);
+    expect(existsSync(join(outgoing, 'a', 'b', 'f.txt'))).toBe(false);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'a', 'b')} (EACCES)`);
+    expect(process.exitCode).toBe(1);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+  });
+
   it('never removes a folder it cannot read', async () => {
     // As root every folder can be read.
     if (process.getuid?.() === 0) return;

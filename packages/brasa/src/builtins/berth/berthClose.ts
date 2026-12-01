@@ -315,7 +315,8 @@ async function uploadListing_read(folder: string): Promise<Map<string, number> |
 /**
  * What a close records as closed, once the upload is in: the work hashed
  * again and the folder it uploaded to listed in CUBE, then decided
- * (berthClosed.ts). A folder that cannot be read again closes nothing.
+ * (berthClosed.ts). A folder that cannot be read again closes nothing, and
+ * says so: what clear will ask about is then not known.
  *
  * @param outgoing - The outgoing folder.
  * @param folder - The CUBE folder the close uploaded to.
@@ -326,9 +327,10 @@ async function closedFiles_settle(outgoing: string, folder: string, before: Work
   let after: WorkHashed;
   try {
     after = await outgoingWork_hash(outgoing);
-  } catch {
-    // The folder cannot be read again: nothing is seen unchanged, so nothing is closed.
-    after = { entries: [], files: new Map<string, ClosedFile>() };
+  } catch (error: unknown) {
+    // Nothing is seen unchanged, so nothing is closed; how much clear will ask about is not known.
+    sink_dataLine(`berth: close: ${error instanceof Error ? error.message : String(error)} after the upload; nothing is recorded as closed, and what berth clear will ask about is not known`);
+    return [];
   }
   return closedFiles_decide(folder, before, after, await uploadListing_read(folder));
 }
@@ -336,7 +338,9 @@ async function closedFiles_settle(outgoing: string, folder: string, before: Work
 /**
  * The entries inside a folder link at the top of the work, walked as the
  * upload walks them: the link followed, then folders walked into and
- * everything else classified by `stat`. None for any other entry.
+ * everything else classified by `stat`. None for any other entry. A link
+ * `stat` says is a folder that cannot be listed is itself a folder close
+ * cannot look inside.
  *
  * @param entry - An entry of the work.
  * @param outgoing - The outgoing folder.
@@ -344,8 +348,16 @@ async function closedFiles_settle(outgoing: string, folder: string, before: Work
  */
 function linkedFolderEntries_list(entry: OutgoingEntry, outgoing: string): OutgoingEntry[] {
   if (entry.kind !== 'other' || entry.path.lastIndexOf(SEPARATOR) !== Buffer.byteLength(outgoing)) return [];
+  let folder: boolean;
+  try {
+    folder = statSync(entry.path, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch {
+    // The upload's own `stat` fails on it too, as an error rather than a wait.
+    folder = false;
+  }
+  if (!folder) return [];
   const listed: Dirent<Buffer>[] | null = folderEntries_read(entry.path);
-  if (listed === null) return [];
+  if (listed === null) return [{ ...entry, kind: 'folder' }];
   const walk: WalkFill = { entries: [], folders: [] };
   // Only what each entry is matters here, not its name.
   folder_walk(entry.path, listed, entry.name ?? '', walk);
