@@ -264,20 +264,37 @@ async function source_move(place: MovePlace, src: string, report: MoveReport): P
 }
 
 /**
- * Refuses a source ending in `.` or `..` as written, said and reported not
- * moved: resolved, `link/.` would name the link. A destination so written
- * (`mv file .`) is a folder, and is not refused.
+ * Refuses each source ending in `.` or `..` as written, and says so:
+ * resolved, `link/.` would name the link. A destination so written
+ * (`mv file .`) is a folder, and is not refused. Nothing is awaited.
  *
- * @param src - The source as written.
- * @param report - What is said, and the outcomes.
- * @returns True when it was refused.
+ * @param sources - The sources as written.
+ * @param report - What is said.
+ * @returns For each source, in order, whether it was refused.
  */
-function dottedSource_refuse(src: string, report: MoveReport): boolean {
-  const dotted: VfsOutcome<never> | null = dotOperand_refuse(src);
-  if (dotted === null || dotted.ok) return false;
-  report.renderedErr += `${chalk.red(`mv: ${src}: ${dotted.reason ?? errno_words(dotted.errno)}`)}\n`;
-  report.outcomes.push({ source: src, moved: false });
-  return true;
+function dottedSources_refuse(sources: readonly string[], report: MoveReport): boolean[] {
+  return sources.map((src: string): boolean => {
+    const dotted: VfsOutcome<never> | null = dotOperand_refuse(src);
+    if (dotted === null || dotted.ok) return false;
+    report.renderedErr += `${chalk.red(`mv: ${src}: ${dotted.reason ?? errno_words(dotted.errno)}`)}\n`;
+    return true;
+  });
+}
+
+/**
+ * Reports every source not moved, in order: a refused one as written, the
+ * rest as the session names them.
+ *
+ * @param report - The outcomes.
+ * @param sources - The sources as written.
+ * @param dotted - Which were refused as written.
+ */
+async function sourcesUnmoved_report(report: MoveReport, sources: readonly string[], dotted: readonly boolean[]): Promise<void> {
+  const fixed: string[] = await operands_fix(sources.filter((_src: string, index: number): boolean => !dotted[index]));
+  let next: number = 0;
+  for (const [index, src] of sources.entries()) {
+    report.outcomes.push({ source: dotted[index] ? src : fixed[next++] ?? src, moved: false });
+  }
 }
 
 /**
@@ -321,26 +338,34 @@ export async function mv_run(options: MvOptions): Promise<CommandEnvelope> {
   if (sources.length === 0 || dest === '') {
     return envelope_error(`${chalk.red('Usage: mv <source...> <dest>')}\n`);
   }
-  // Each source ending in `.` or `..` is refused before the destination is looked at.
+  // Each source ending in `.` or `..` is refused before the destination is
+  // looked at, and its outcome keeps its place among the others.
   const report: MoveReport = { rendered: '', renderedErr: '', outcomes: [] };
-  const movable: string[] = sources.filter((src: string): boolean => !dottedSource_refuse(src, report));
+  const dotted: boolean[] = dottedSources_refuse(sources, report);
+  const several: boolean = sources.length > 1;
+  if (dotted.every((refused: boolean): boolean => refused)) {
+    await sourcesUnmoved_report(report, sources, dotted);
+    return mvEnvelope_make(report, dest, several);
+  }
   const destPath: string = await path_resolve(dest);
-  if (movable.length === 0) return mvEnvelope_make(report, destPath, sources.length > 1);
   // Written where the store keeps it: into a linked folder lands in the link's target.
   const destStore: string = await storePath_resolve(destPath);
   const dispatcher: VFSDispatcher = vfsDispatcher_get();
-  const intoFolder: boolean = options.intoFolder === true || sources.length > 1 || dest.endsWith('/');
+  const intoFolder: boolean = options.intoFolder === true || several || dest.endsWith('/');
   const refused: string | null = intoFolder ? await targetFolder_prove(dispatcher, 'mv', destStore, destPath) : null;
   if (refused !== null) {
     report.renderedErr += `${chalk.red(refused)}\n`;
-    report.outcomes.push(...(await operands_fix(movable)).map((source: string): MvOutcome => ({ source, moved: false })));
-    return mvEnvelope_make(report, destPath, sources.length > 1);
+    await sourcesUnmoved_report(report, sources, dotted);
+    return mvEnvelope_make(report, destPath, several);
   }
   const listCache: ListingCache = listingCache_get();
   const place: MovePlace = { dispatcher, listCache, destPath, destStore, intoFolder, count: sources.length };
-  for (const src of movable) await source_move(place, src, report);
+  for (const [index, src] of sources.entries()) {
+    if (dotted[index]) report.outcomes.push({ source: src, moved: false });
+    else await source_move(place, src, report);
+  }
   // The destination subtree (a moved directory replaces whatever listings
   // were cached beneath it) and its parent.
   listings_invalidate(listCache, [destPath, destStore]);
-  return mvEnvelope_make(report, destPath, sources.length > 1);
+  return mvEnvelope_make(report, destPath, several);
 }
