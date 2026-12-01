@@ -37,8 +37,8 @@ export type NotesLoader = (name: string) => PackageNotes | null;
 /** The default loader: node resolution from here, so a hoisted or nested install both answer. */
 export function notes_load(name: string): PackageNotes | null {
   try {
-    const req = createRequire(import.meta.url);
-    const manifest: string = req.resolve(`${name}/package.json`);
+    const module_require: NodeJS.Require = createRequire(import.meta.url);
+    const manifest: string = module_require.resolve(`${name}/package.json`);
     const text: string = fs.readFileSync(path.join(path.dirname(manifest), 'dist', 'notes.json'), 'utf8');
     return JSON.parse(text) as PackageNotes;
   } catch {

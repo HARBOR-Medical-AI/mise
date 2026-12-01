@@ -234,15 +234,15 @@ const CFS_PATH_KIND: ArgumentKind = {
  * @returns The candidates, a folder ending in `/`; none when the folder cannot be read.
  */
 async function hostPaths_list(partial: string): Promise<string[]> {
-  const { readdirSync } = await import('node:fs');
-  const { homedir } = await import('node:os');
-  const expanded: string = partial.startsWith('~/') ? join(homedir(), partial.slice(2)) : partial;
+  const nodeFs: typeof import('node:fs') = await import('node:fs');
+  const nodeOs: typeof import('node:os') = await import('node:os');
+  const expanded: string = partial.startsWith('~/') ? join(nodeOs.homedir(), partial.slice(2)) : partial;
   const folder: string = expanded.endsWith('/') ? expanded : dirname(expanded);
   const typedFolder: string = partial.endsWith('/') ? partial : partial.slice(0, partial.lastIndexOf('/') + 1);
   const prefix: string = expanded.endsWith('/') ? '' : expanded.slice(expanded.lastIndexOf('/') + 1);
   let entries: Dirent[] = [];
   try {
-    entries = readdirSync(resolve(folder === '' ? '.' : folder), { withFileTypes: true });
+    entries = nodeFs.readdirSync(resolve(folder === '' ? '.' : folder), { withFileTypes: true });
   } catch {
     return [];
   }

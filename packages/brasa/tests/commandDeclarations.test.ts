@@ -453,7 +453,7 @@ describe('completion, read from the declaration', () => {
       mkdirSync(join(root, 'anchors'));
       mkdirSync(join(root, 'outgoing'));
       const anchor = { name: 'sub-01', path: '/x/sub-01', node: null, feed: null, files: [], anchoredAt: '2026-11-14T00:00:00Z' };
-      berthState_write(join(root, 'anchors'), { version: 1, anchors: [anchor, { ...anchor, name: 'weights' }], lastClosedAt: null });
+      berthState_write(join(root, 'anchors'), { version: 1, anchors: [anchor, { ...anchor, name: 'weights' }], lastClosedAt: null, closed: [] });
       process.env['MISE_BERTH_ANCHORS'] = join(root, 'anchors');
       process.env['MISE_BERTH_OUTGOING'] = join(root, 'outgoing');
       expect(await declaredWord_complete(berthCommand, ['drop'], 's')).toEqual(['sub-01']);

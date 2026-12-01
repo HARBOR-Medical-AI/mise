@@ -1,0 +1,221 @@
+/**
+ * @file What the last close returned, decided on evidence: the entries of the
+ * outgoing folder as walked, each regular file's size and SHA-256, what a
+ * close records as closed and how a clear matches an entry against it.
+ *
+ * A name that is not UTF-8 text is never a key. A close records a file only
+ * when its bytes did not change between its two hashes and CUBE lists it at
+ * the size hashed; a clear counts an entry closed only when the record holds
+ * its name with the size and hash it has now. The berth's own `berth.json` is
+ * recorded from the text the close wrote last, never read back. This module
+ * touches no disk: the walk and the reads are the close's (berthClose.ts),
+ * the removal is the clear's (berth.ts).
+ *
+ * Key components:
+ * - OutgoingEntry, OutgoingWalk, WorkHashed, FileDigest, ClearJudgement: the shapes.
+ * - name_text: a name's bytes as text, when they come back whole.
+ * - closedFiles_decide: what a close records, from its two hashes and CUBE's listing.
+ * - closedRecord_match / digests_agree: how a clear matches an entry.
+ * - closedReceipt_make: the record's own entry, from the text the close wrote.
+ *
+ * Typical usage:
+ * ```ts
+ * const closed: ClosedFile[] = closedFiles_decide(folder, before, after, listing);
+ * ```
+ *
+ * Dependencies: Node.js crypto; the session's sink.
+ *
+ * @module
+ */
+
+import { createHash } from 'node:crypto';
+
+import { BERTH_RECORD_FILE } from './berthRecord.js';
+import type { ClosedFile } from './berthState.js';
+import { count_say } from './berthWords.js';
+import { sink_dataLine } from '../../core/sink.js';
+
+/**
+ * One entry of the outgoing folder, as walked.
+ *
+ * @example
+ * ```ts
+ * const entry: OutgoingEntry = { name: 'results/seg.nii', path: Buffer.from('/outgoing/results/seg.nii'), kind: 'file', size: 7 };
+ * ```
+ */
+export interface OutgoingEntry {
+  /** Its name relative to the outgoing folder, with `/` between parts; null when its own name is not UTF-8 text. */
+  readonly name: string | null;
+  /** Its path, as the bytes the filesystem holds. */
+  readonly path: Buffer;
+  /** A regular file, a link followed to one; or anything else, never read. */
+  readonly kind: 'file' | 'other';
+  /** A regular file's size in bytes; 0 for anything else. */
+  readonly size: number;
+}
+
+/**
+ * The outgoing folder as walked: its entries, and the folders walked into.
+ *
+ * @example
+ * ```ts
+ * const walk: OutgoingWalk = { entries: [], folders: [Buffer.from('/outgoing/results')] };
+ * ```
+ */
+export interface OutgoingWalk {
+  /** Every entry that is not a folder walked into. */
+  readonly entries: readonly OutgoingEntry[];
+  /** Every folder walked into, each after the folders inside it. */
+  readonly folders: readonly Buffer[];
+}
+
+/**
+ * The work as hashed before an upload: every entry, and the regular files by name.
+ *
+ * @example
+ * ```ts
+ * const before: WorkHashed = { entries: [], files: new Map() };
+ * ```
+ */
+export interface WorkHashed {
+  /** Every entry of the work. */
+  readonly entries: readonly OutgoingEntry[];
+  /** Its regular files that could be read, by name, with their sizes and hashes. */
+  readonly files: ReadonlyMap<string, ClosedFile>;
+}
+
+/**
+ * What a clear judged: the entries closed, the entries not, and the folders walked.
+ *
+ * @example
+ * ```ts
+ * const judged: ClearJudgement = { closed: [], unclosed: [], folders: [] };
+ * ```
+ */
+export interface ClearJudgement {
+  /** The entries the last close returned as they stand. */
+  readonly closed: readonly OutgoingEntry[];
+  /** Every other entry. */
+  readonly unclosed: readonly OutgoingEntry[];
+  /** The folders walked into, each after the folders inside it. */
+  readonly folders: readonly Buffer[];
+}
+
+/**
+ * One file's size and SHA-256, as read.
+ *
+ * @example
+ * ```ts
+ * const digest: FileDigest = { size: 5, sha256: 'e3b0c442…' };
+ * ```
+ */
+export interface FileDigest {
+  /** The bytes read. */
+  readonly size: number;
+  /** Their SHA-256, in lowercase hex. */
+  readonly sha256: string;
+}
+
+/**
+ * A name as text, when its bytes are UTF-8 text that comes back to the same bytes.
+ *
+ * @param raw - The name's bytes.
+ * @returns The text; null when it does not come back whole.
+ *
+ * @example
+ * ```ts
+ * name_text(Buffer.from([0x66, 0xff])); // null
+ * ```
+ */
+export function name_text(raw: Buffer): string | null {
+  const text: string = raw.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(raw) ? text : null;
+}
+
+/**
+ * The record's own entry: the text the close wrote last, hashed as written,
+ * never read back. The berth's record is a receipt (CUBE's copy has no node
+ * yet), so an edit to it after the close makes a clear ask.
+ *
+ * @param text - The text written.
+ * @returns The entry.
+ *
+ * @example
+ * ```ts
+ * closedReceipt_make('{}\n'); // { name: 'berth.json', size: 3, sha256: '…' }
+ * ```
+ */
+export function closedReceipt_make(text: string): ClosedFile {
+  const bytes: Buffer = Buffer.from(text, 'utf8');
+  return { name: BERTH_RECORD_FILE, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+/**
+ * Whether two hashes of a file agree.
+ *
+ * @param one - One.
+ * @param other - The other, or none.
+ * @returns True when both are there with the same size and hash.
+ *
+ * @example
+ * ```ts
+ * digests_agree(file, file); // true
+ * ```
+ */
+export function digests_agree(one: ClosedFile, other: ClosedFile | undefined): boolean {
+  return other !== undefined && other.size === one.size && other.sha256 === one.sha256;
+}
+
+/**
+ * What a close records as closed, once the upload is in: every file hashed
+ * before it whose bytes are the same after it and that CUBE lists under the
+ * folder at that size. What it cannot stand behind is said, with the counts
+ * expected and listed; "changed" only for bytes seen to change.
+ *
+ * @param folder - The CUBE folder the close uploaded to.
+ * @param before - The work as hashed before the upload.
+ * @param after - The work's files as hashed after it, by name.
+ * @param listing - What CUBE lists under the folder, sizes by name; or why it could not be listed.
+ * @returns The files closed.
+ *
+ * @example
+ * ```ts
+ * const closed: ClosedFile[] = closedFiles_decide('/home/alice/berth/0b6c…', before, after, listing);
+ * ```
+ */
+export function closedFiles_decide(folder: string, before: WorkHashed, after: ReadonlyMap<string, ClosedFile>, listing: ReadonlyMap<string, number> | string): ClosedFile[] {
+  const expected: number = before.entries.length;
+  if (typeof listing === 'string') {
+    sink_dataLine(`berth: close: cannot list ${folder} to check the upload (${listing}): ${String(expected)} expected, none listed; ${count_say(expected, 'file')} not recorded as closed, so berth clear will ask about them`);
+    return [];
+  }
+  const files: ClosedFile[] = [...before.files.values()];
+  const changed: number = files.filter((file: ClosedFile): boolean => after.has(file.name) && !digests_agree(file, after.get(file.name))).length;
+  const closed: ClosedFile[] = files.filter((file: ClosedFile): boolean => digests_agree(file, after.get(file.name)) && listing.get(file.name) === file.size);
+  if (closed.length < expected) {
+    const listed: number = before.entries.filter((entry: OutgoingEntry): boolean => entry.name !== null && listing.has(entry.name)).length;
+    const changes: string = changed > 0 ? `; ${count_say(changed, 'file')} changed during the upload` : '';
+    sink_dataLine(`berth: close: ${folder} lists ${String(listed)} of the ${String(expected)} expected${changes}; ${count_say(expected - closed.length, 'file')} not recorded as closed, so berth clear will ask about them`);
+  }
+  return closed;
+}
+
+/**
+ * The record a clear compares an entry with: the closed file of its name and
+ * size, for a regular file with a text name; none otherwise, and none when
+ * the state's list cannot be read.
+ *
+ * @param entry - The entry.
+ * @param recorded - The files closed, by name; null when the state's list cannot be read.
+ * @returns The record, or null when the entry is not closed whatever its bytes.
+ *
+ * @example
+ * ```ts
+ * closedRecord_match(entry, recorded); // { name: 'notes.md', size: 5, sha256: '…' }
+ * ```
+ */
+export function closedRecord_match(entry: OutgoingEntry, recorded: ReadonlyMap<string, ClosedFile> | null): ClosedFile | null {
+  if (recorded === null || entry.kind !== 'file' || entry.name === null) return null;
+  const closed: ClosedFile | undefined = recorded.get(entry.name);
+  return closed === undefined || closed.size !== entry.size ? null : closed;
+}

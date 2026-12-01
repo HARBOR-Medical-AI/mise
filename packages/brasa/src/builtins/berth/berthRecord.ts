@@ -15,6 +15,7 @@
  * - anchorChanges_compare: what differs between the files anchored and the files ChRIS holds at the close.
  * - anchorChanges_any: whether anything differs.
  * - berthSource_read: the git commit of a folder, when it is in a repository.
+ * - berthRecord_text: the record as the file holds it.
  * - berthRecord_write: writes the record into a folder.
  *
  * Typical usage:
@@ -285,19 +286,34 @@ export function berthSource_read(folder: string): BerthSource | null {
 }
 
 /**
+ * The record as `berth.json` holds it: the exact text written.
+ *
+ * @param record - The record.
+ * @returns The text.
+ *
+ * @example
+ * ```ts
+ * berthRecord_text(record); // '{\n  "version": 1,\n …}\n'
+ * ```
+ */
+export function berthRecord_text(record: BerthRecord): string {
+  return `${JSON.stringify({ ...record, version: BERTH_RECORD_VERSION }, null, 2)}\n`;
+}
+
+/**
  * Writes the record into a folder as `berth.json`.
  *
  * @param folder - The outgoing folder.
  * @param record - The record.
- * @returns The file written.
+ * @returns The text written.
  *
  * @example
  * ```ts
- * berthRecord_write('/outgoing', record); // '/outgoing/berth.json'
+ * berthRecord_write('/outgoing', record); // the text of '/outgoing/berth.json'
  * ```
  */
 export function berthRecord_write(folder: string, record: BerthRecord): string {
-  const file: string = join(folder, BERTH_RECORD_FILE);
-  writeFileSync(file, `${JSON.stringify({ ...record, version: BERTH_RECORD_VERSION }, null, 2)}\n`, { mode: 0o644 });
-  return file;
+  const text: string = berthRecord_text(record);
+  writeFileSync(join(folder, BERTH_RECORD_FILE), text, { mode: 0o644 });
+  return text;
 }

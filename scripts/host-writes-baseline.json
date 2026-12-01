@@ -169,7 +169,7 @@
   },
   "packages/brasa/src/builtins/berth/berth.ts::folder_empty::fs.rmSync": {
     "count": 1,
-    "reason": "reviewed: empties a berth-owned folder (close)"
+    "reason": "reviewed: clear removes the outgoing entries it walked and judged, then the folders it walked into that are empty by then; berth-owned paths from its own walk, no CUBE name in them"
   },
   "packages/brasa/src/builtins/berth/berth.ts::stagingFolder_clear::fs.rmSync": {
     "count": 1,

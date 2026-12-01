@@ -68,8 +68,8 @@ function brasaVersion_load(): string {
  */
 function packageVersion_load(name: string): string {
   try {
-    const req = createRequire(import.meta.url);
-    return (req(`${name}/package.json`) as PackageJson).version;
+    const module_require: NodeJS.Require = createRequire(import.meta.url);
+    return (module_require(`${name}/package.json`) as PackageJson).version;
   } catch {
     return injectedVersion_get(name);
   }
