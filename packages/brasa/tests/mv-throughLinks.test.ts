@@ -124,6 +124,19 @@ describe('mv through a link', () => {
     expect(store.calls.filter((call: string): boolean => call.startsWith('rename'))).toEqual([]);
   });
 
+  it('moves the sources it was given, though the caller changes its list while the move runs', async () => {
+    store.entries.set(`${HOME}/dest`, { type: 'dir' });
+    store.entries.set(`${HOME}/first.txt`, { type: 'file', content: 'first\n' });
+    store.entries.set(`${HOME}/second.txt`, { type: 'file', content: 'second\n' });
+    const sources: string[] = [`${HOME}/first.txt`];
+    const running: Promise<CommandEnvelope> = mv_run({ sources, dest: `${HOME}/dest` });
+    sources[0] = `${HOME}/second.txt`;
+    const envelope: CommandEnvelope = await running;
+    expect(envelope.status).toBe('ok');
+    expect(store.entries.get(`${HOME}/dest/first.txt`)?.content).toBe('first\n');
+    expect(store.entries.get(`${HOME}/second.txt`)?.content).toBe('second\n');
+  });
+
   it('moves into the folder a destination of . names: only a source so written is refused', async () => {
     const envelope: CommandEnvelope = await builtin_mv([`${LINKED}/hello.txt`, '.']);
     expect(envelope.status).toBe('ok');

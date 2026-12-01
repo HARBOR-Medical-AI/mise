@@ -334,7 +334,10 @@ function mvEnvelope_make(report: MoveReport, destPath: string, several: boolean)
  *   `fs.mv` model carries per-source outcomes.
  */
 export async function mv_run(options: MvOptions): Promise<CommandEnvelope> {
-  const { sources, dest }: MvOptions = options;
+  // One copy of the sources, taken at entry, is checked, moved and reported:
+  // a caller changing its array meanwhile changes nothing here.
+  const sources: readonly string[] = [...options.sources];
+  const dest: string = options.dest;
   if (sources.length === 0 || dest === '') {
     return envelope_error(`${chalk.red('Usage: mv <source...> <dest>')}\n`);
   }
