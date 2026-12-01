@@ -328,9 +328,8 @@ async function destinationFolder_settle(dest: string, options: CpOptions): Promi
  * Readies a copy's destination before anything is retrieved: no series
  * CUBE already holds may be copied into itself, then the destination is
  * settled one folder ({@link destinationFolder_settle}). When the register
- * could not be read, a destination not there is refused, since the copy
- * cannot tell it is outside the series' own folders; a folder there is
- * copied into, each series' copy checking its own path before it writes.
+ * could not be read the copy is refused whole, whatever the destination,
+ * since it cannot tell the destination is outside every series' own folder.
  *
  * @param plan - The series to retrieve.
  * @param studyUID - Their study.
@@ -341,10 +340,7 @@ async function destinationFolder_settle(dest: string, options: CpOptions): Promi
 async function destination_ready(plan: readonly SeriesPlanned[], studyUID: string, dest: string, options: CpOptions): Promise<VfsOutcome<FolderSettled>> {
   const unread: VfsOutcome<string | null> = await seriesIntoSelf_refuse(plan, studyUID, dest);
   if (!unread.ok) return unread;
-  if (unread.value !== null && options.intoFolder !== true) {
-    const proved: VfsOutcome = await copyFolder_prove(dest);
-    if (!proved.ok && proved.errno === 'ENOENT') return vfs_fail('EIO', `cp: cannot check that ${dest} is outside the series' own folders (the register could not be read: ${unread.value}); make ${dest} first, or try again: nothing was retrieved or copied`);
-  }
+  if (unread.value !== null) return vfs_fail('EIO', `cp: cannot check that ${dest} is outside the series' own folders (the register could not be read: ${unread.value}); try again: nothing was retrieved or copied`);
   return destinationFolder_settle(dest, options);
 }
 

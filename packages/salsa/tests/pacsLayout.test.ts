@@ -19,7 +19,7 @@ const mockEngine = {
 jest.mock('../src/retrieve/watch', () => mockEngine);
 
 import { chrisConnection, Ok, type Result, type SeriesStorageState } from '@fnndsc/cumin';
-import { vfs_fail, vfs_ok, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_fail, vfs_ok, type CpOptions, type VfsOutcome } from '@fnndsc/fond';
 
 import { PacsVfsProvider } from '../src/vfs/providers/pacs';
 import { cube, cube_serve, nothingWritten, output_silence, stage_reset, uploads_list } from './support/holderStage';
@@ -181,26 +181,18 @@ describe('a series already registered, copied into its own folder', () => {
     nothingWritten();
   });
 
-  it('with the register unreadable, a destination not there is refused: EIO, nothing made, nothing retrieved', async () => {
+  it.each([
+    ['a destination not there', '/home/ada/pacs/SE1/out', { recursive: true }],
+    ['a folder there', '/home/ada/results', { recursive: true }],
+    ['a folder that must be there', '/home/ada/results', { recursive: true, intoFolder: true }],
+  ])('with the register unreadable, %s is refused whole: EIO, nothing made, nothing retrieved', async (_case: string, dest: string, options: CpOptions) => {
     jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
-    cube.missing.push('/home/ada/pacs/SE1/out');
-    expect(await provider.cp(SERIES, '/home/ada/pacs/SE1/out', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining('cp: cannot check that /home/ada/pacs/SE1/out is outside the series\' own folders (the register could not be read: ') });
+    if (dest.endsWith('/out')) cube.missing.push(dest);
+    expect(await provider.cp(SERIES, dest, options)).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringContaining(`cp: cannot check that ${dest} is outside the series' own folders (the register could not be read: `) });
     expect(mockIO.folder_create).not.toHaveBeenCalled();
     expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
     expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
     nothingWritten();
-  });
-
-  it('with the register unreadable, a folder there unrelated to the series is copied into', async () => {
-    jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
-    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toEqual(vfs_ok(true));
-    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/results/Series_SE1_Axial']]);
-    expect(uploads_list()).toEqual(['/home/ada/results/Series_SE1_Axial/1.dcm']);
-  });
-
-  it('a register that could not be read proves nothing: a folder that must be there is copied into', async () => {
-    jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
-    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true })).toEqual(vfs_ok(true));
   });
 });
 
