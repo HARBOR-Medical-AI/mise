@@ -748,6 +748,75 @@ describe('berth close, then berth clear: what the close returned', () => {
     expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('notes');
   });
 
+  it('refuses a close whose record path is a FIFO, naming it, before anything is written or uploaded', async () => {
+    anchors_stand(SUB01);
+    execFileSync('mkfifo', [join(outgoing, 'berth.json')]);
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: ${join(outgoing, 'berth.json')} is not a regular file, and the close writes its record there; move or remove it first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a close whose work holds a folder it cannot look inside, its name escaped', async () => {
+    anchors_stand(SUB01);
+    mkdirSync(Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([0xfe])]));
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: a folder close cannot look inside (its name is not UTF-8 text, or it cannot be read): ${outgoing}/run-\\xfe; rename or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(existsSync(join(outgoing, 'berth.json'))).toBe(false);
+  });
+
+  it('refuses a FIFO behind a folder link at the top of the work, which the upload follows; its name escaped', async () => {
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(join(outside, 'deep'), { recursive: true });
+    execFileSync('mkfifo', [join(outside, 'deep', 'pipe')]);
+    symlinkSync(outside, Buffer.concat([Buffer.from(outgoing), Buffer.from('/data-'), Buffer.from([0xff])]));
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: an entry that cannot be uploaded (a FIFO, a socket or a device): ${outgoing}/data-\\xff/deep/pipe; move or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('a healthy folder link at the top of the work still closes', async () => {
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(join(outside, 'deep'), { recursive: true });
+    writeFileSync(join(outside, 'deep', 'w.bin'), 'W');
+    symlinkSync(outside, join(outgoing, 'data'));
+    expect((await builtin_berth(['close'])).status).toBe('ok');
+    expect(uploaded.has(`${folder_uploaded()}/data/deep/w.bin`)).toBe(true);
+  });
+
+  it('a file renamed during the upload is said as one to ask about, not two', async () => {
+    anchors_stand(SUB01);
+    rmSync(join(outgoing, 'results'), { recursive: true });
+    rmSync(join(outgoing, 'notes.md'));
+    writeFileSync(join(outgoing, 'a.txt'), 'A');
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'a.txt') renameSync(join(outgoing, 'a.txt'), join(outgoing, 'b.txt'));
+    };
+    await builtin_berth(['close']);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 1 of the 1 expected; 1 file appeared during the upload; 1 file not recorded as closed, so berth clear will ask about them`);
+  });
+
+  it('a clear that cannot remove a file keeps its record, and retires the records of what it removed', async () => {
+    // As root every folder can be written.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    chmodSync(outgoing, 0o555);
+    const result = await builtin_berth(['clear']);
+    chmodSync(outgoing, 0o755);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'notes.md')} (EACCES)`);
+    expect(process.exitCode).toBe(1);
+    expect(result.status).toBe('ok');
+    expect(closedNames()).toEqual(['berth.json', 'notes.md']);
+    expect(existsSync(join(outgoing, 'results', 'seg.nii'))).toBe(false);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(readdirSync(outgoing)).toEqual([]);
+    expect(berthState_read(anchors).closed).toEqual([]);
+  });
+
   it('the record edited after the close is asked about', async () => {
     anchors_stand(SUB01);
     await builtin_berth(['close']);

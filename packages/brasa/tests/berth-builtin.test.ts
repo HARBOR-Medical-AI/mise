@@ -756,17 +756,21 @@ describe('berth clear', () => {
     expect(readFileSync(join(locked, 'outgoing', 'work.txt'), 'utf8')).toBe('work');
   });
 
-  it('never removes a folder it cannot look inside, and says it kept it and why', async () => {
-    const odd: Buffer = Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([0xff])]);
-    mkdirSync(odd);
-    for (const name of ['a', 'b', 'c']) writeFileSync(Buffer.concat([odd, Buffer.from(`/${name}.txt`)]), name);
+  it('never removes a folder it cannot look inside, and says it kept it and why, each name told apart by its bytes', async () => {
+    for (const last of [0xfe, 0xff]) {
+      const odd: Buffer = Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([last])]);
+      mkdirSync(odd);
+      for (const name of ['a', 'b', 'c']) writeFileSync(Buffer.concat([odd, Buffer.from(`/${name}.txt`)]), name);
+    }
     writeFileSync(join(outgoing, 'loose.txt'), 'loose');
     const result = await builtin_berth(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(1));
-    expect(readdirSync(odd)).toHaveLength(3);
+    for (const last of [0xfe, 0xff]) expect(readdirSync(Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([last])]))).toHaveLength(3);
     expect(existsSync(join(outgoing, 'loose.txt'))).toBe(false);
-    expect(dataLines).toContain(`berth: clear: kept ${odd.toString('utf8')}: a folder clear cannot look inside (its name is not UTF-8 text); remove it yourself`);
-    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+    for (const shown of ['fe', 'ff']) {
+      expect(dataLines).toContain(`berth: clear: kept ${outgoing}/run-\\x${shown}: a folder clear cannot look inside (its name is not UTF-8 text); remove it yourself`);
+    }
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 2 entries\n`);
   });
 
   it('never removes a folder it cannot read', async () => {

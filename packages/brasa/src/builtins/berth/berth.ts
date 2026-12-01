@@ -55,7 +55,7 @@ import { TRANSFER_JOBS_OPTION, transferJobs_resolve, type TransferJobs } from '.
 import { repl_confirm } from '../../core/question.js';
 import { sink_dataLine, sink_get } from '../../core/sink.js';
 import { close_run, fileDigest_read, outgoing_walk, WORK_TITLE } from './berthClose.js';
-import { closedRecord_match, digests_agree, errnoCode_get, type ClearJudgement, type FileDigest, type OutgoingEntry, type OutgoingWalk } from './berthClosed.js';
+import { closedRecord_match, digests_agree, errnoCode_get, pathBytes_show, type ClearJudgement, type FileDigest, type OutgoingEntry, type OutgoingWalk } from './berthClosed.js';
 import {
   berthHome_get, berthPath_resolve, nodeStatus_get, remoteEntry_read, remoteFile_locate, remoteFile_open, remoteFiles_memoRun, remoteTree_list,
   type RemoteBytes, type RemoteEntry, type RemoteFile,
@@ -533,17 +533,41 @@ function folderEmpty_is(folder: Buffer): boolean {
  *
  * @param entries - The entries judged: none of them a folder.
  * @param folders - The folders walked into, each after the folders inside it.
+ * @returns Each entry that could not be removed, with why.
  */
-function folder_empty(entries: readonly OutgoingEntry[], folders: readonly Buffer[]): void {
+function folder_empty(entries: readonly OutgoingEntry[], folders: readonly Buffer[]): string[] {
   const walkedFolders: ReadonlySet<Buffer> = new Set<Buffer>(folders);
+  const refused: string[] = [];
   for (const path of [...entries.map((entry: OutgoingEntry): Buffer => entry.path), ...folders]) {
     const folder: boolean = walkedFolders.has(path);
     if (folder && !folderEmpty_is(path)) continue;
     // A link (to a folder too) goes as a link, which a removal without `recursive` refuses for a folder's link.
     const link: boolean = !folder && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
-    // A folder found empty, a link, or one entry that is not a folder: never a tree.
-    rmSync(path, { recursive: folder || link, force: true });
+    try {
+      // A folder found empty, a link, or one entry that is not a folder: never a tree.
+      rmSync(path, { recursive: folder || link, force: true });
+    } catch (error: unknown) {
+      if (!folder) refused.push(`${pathBytes_show(path)} (${errnoCode_get(error) ?? String(error)})`);
+    }
   }
+  return refused;
+}
+
+/**
+ * The closed files a clear leaves recorded: those of the files it judged
+ * that still stand, since a file not removed is still the one the close
+ * returned; none when every one went.
+ *
+ * @param closed - The files recorded closed; null when the list cannot be read.
+ * @param judged - The entries the clear judged.
+ * @returns The files still recorded.
+ */
+function closedSurvivors_keep(closed: readonly ClosedFile[] | null, judged: readonly OutgoingEntry[]): readonly ClosedFile[] | null {
+  const standing: ReadonlySet<string> = new Set<string>(judged
+    .filter((entry: OutgoingEntry): boolean => entry.name !== null && lstatSync(entry.path, { throwIfNoEntry: false }) !== undefined)
+    .map((entry: OutgoingEntry): string => entry.name ?? ''));
+  if (standing.size === 0) return [];
+  return closed === null ? null : closed.filter((file: ClosedFile): boolean => standing.has(file.name));
 }
 
 /**
@@ -592,11 +616,15 @@ async function clear_run(): Promise<CommandEnvelope> {
   for (const name of readdirSync(places.anchors)) {
     if (name !== BERTH_STATE_FILE) rmSync(join(places.anchors, name), { recursive: true, force: true });
   }
-  // A clear consumes the close's receipt: a file of the same name and bytes written later is asked about until the next close.
-  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [], closed: [] }));
-  folder_empty([...judged.closed, ...judged.unclosed], judged.folders);
+  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [] }));
+  const refused: string[] = folder_empty([...judged.closed, ...judged.unclosed], judged.folders);
+  // A clear consumes the close's receipt for what it removed: a file of the same name and bytes written later is
+  // asked about until the next close; a file it could not remove keeps its record.
+  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, closed: closedSurvivors_keep(now.closed, [...judged.closed, ...judged.unclosed]) }));
+  for (const one of refused) sink_dataLine(`berth: clear: could not remove ${one}`);
+  if (refused.length > 0) exitCode_set(1);
   for (const folder of judged.kept) {
-    sink_dataLine(`berth: clear: kept ${folder.path.toString('utf8')}: a folder clear cannot look inside (${folder.name === null ? 'its name is not UTF-8 text' : 'it cannot be read'}); remove it yourself`);
+    sink_dataLine(`berth: clear: kept ${pathBytes_show(folder.path)}: a folder clear cannot look inside (${folder.name === null ? 'its name is not UTF-8 text' : 'it cannot be read'}); remove it yourself`);
   }
   return envelope_ok(`${chalk.gray(`cleared ${count_say(state.anchors.length, 'anchor')}${outgoingAfter_say(places.outgoing, judged.kept.length)}`)}\n`);
 }

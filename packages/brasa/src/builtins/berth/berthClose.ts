@@ -43,7 +43,7 @@
  * @module
  */
 import { createHash, randomUUID, type Hash } from 'node:crypto';
-import { createReadStream, fstatSync, readdirSync, statSync, type Dirent, type ReadStream } from 'node:fs';
+import { createReadStream, fstatSync, lstatSync, readdirSync, statSync, type Dirent, type ReadStream } from 'node:fs';
 import { hostname } from 'node:os';
 import { posix } from 'node:path';
 
@@ -54,7 +54,7 @@ import { envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { repl_confirm } from '../../core/question.js';
 import { sink_dataLine } from '../../core/sink.js';
-import { closedFiles_decide, closedReceipt_make, errnoCode_get, name_text, type FileDigest, type OutgoingEntry, type OutgoingWalk, type WorkHashed } from './berthClosed.js';
+import { closedFiles_decide, closedReceipt_make, errnoCode_get, name_text, pathBytes_show, type FileDigest, type OutgoingEntry, type OutgoingWalk, type WorkHashed } from './berthClosed.js';
 import {
   berthHome_get, feedName_set, feedRoot_create, folderContents_upload, pluginChild_run, remoteEntry_read, remoteTree_list,
   type AttachOutcome, type RemoteEntry, type RemoteFile, type UploadOutcome,
@@ -334,17 +334,61 @@ async function closedFiles_settle(outgoing: string, folder: string, before: Work
 }
 
 /**
- * Refuses a close whose work holds a FIFO, a socket or a device: the upload
- * would wait on it for ever. Refused before anything is written or uploaded.
+ * The entries inside a folder link at the top of the work, walked as the
+ * upload walks them: the link followed, then folders walked into and
+ * everything else classified by `stat`. None for any other entry.
  *
+ * @param entry - An entry of the work.
+ * @param outgoing - The outgoing folder.
+ * @returns The entries the upload would meet through it.
+ */
+function linkedFolderEntries_list(entry: OutgoingEntry, outgoing: string): OutgoingEntry[] {
+  if (entry.kind !== 'other' || entry.path.lastIndexOf(SEPARATOR) !== Buffer.byteLength(outgoing)) return [];
+  const listed: Dirent<Buffer>[] | null = folderEntries_read(entry.path);
+  if (listed === null) return [];
+  const walk: WalkFill = { entries: [], folders: [] };
+  // Only what each entry is matters here, not its name.
+  folder_walk(entry.path, listed, entry.name ?? '', walk);
+  return walk.entries;
+}
+
+/**
+ * Entries named by their paths, each told apart by its bytes.
+ *
+ * @param entries - The entries.
+ * @returns The names, joined.
+ */
+function entriesNamed_say(entries: readonly OutgoingEntry[]): string {
+  return entries.map((entry: OutgoingEntry): string => pathBytes_show(entry.path)).join(', ');
+}
+
+/**
+ * Refuses a close whose upload would wait for ever or send what close
+ * cannot see: a FIFO, a socket or a device, in the work or behind a folder
+ * link at its top; a folder close cannot look inside; and a record path
+ * (`berth.json`) that is not a regular file. Refused before anything is
+ * written or uploaded.
+ *
+ * @param outgoing - The outgoing folder.
  * @param work - The work of the outgoing folder.
  * @throws {BerthRefusal} Naming each such entry.
  */
-function specialEntries_refuse(work: readonly OutgoingEntry[]): void {
-  const special: OutgoingEntry[] = work.filter((entry: OutgoingEntry): boolean => entry.kind === 'special');
-  if (special.length === 0) return;
-  const named: string = special.map((entry: OutgoingEntry): string => entry.path.toString('utf8')).join(', ');
-  throw new BerthRefusal(`close: ${special.length === 1 ? 'an entry' : `${String(special.length)} entries`} that cannot be uploaded (a FIFO, a socket or a device): ${named}; move or remove them first`);
+function uploadBlockers_refuse(outgoing: string, work: readonly OutgoingEntry[]): void {
+  const met: OutgoingEntry[] = [...work, ...work.flatMap((entry: OutgoingEntry): OutgoingEntry[] => linkedFolderEntries_list(entry, outgoing))];
+  const special: OutgoingEntry[] = met.filter((entry: OutgoingEntry): boolean => entry.kind === 'special');
+  if (special.length > 0) {
+    const what: string = special.length === 1 ? 'an entry' : `${String(special.length)} entries`;
+    throw new BerthRefusal(`close: ${what} that cannot be uploaded (a FIFO, a socket or a device): ${entriesNamed_say(special)}; move or remove them first`);
+  }
+  const unseen: OutgoingEntry[] = met.filter((entry: OutgoingEntry): boolean => entry.kind === 'folder');
+  if (unseen.length > 0) {
+    const what: string = unseen.length === 1 ? 'a folder' : `${String(unseen.length)} folders`;
+    throw new BerthRefusal(`close: ${what} close cannot look inside (its name is not UTF-8 text, or it cannot be read): ${entriesNamed_say(unseen)}; rename or remove them first`);
+  }
+  const record: Buffer = Buffer.concat([Buffer.from(outgoing), SEPARATOR, Buffer.from(BERTH_RECORD_FILE)]);
+  if (lstatSync(record, { throwIfNoEntry: false })?.isFile() === false) {
+    throw new BerthRefusal(`close: ${pathBytes_show(record)} is not a regular file, and the close writes its record there; move or remove it first`);
+  }
 }
 
 /**
@@ -665,7 +709,7 @@ export async function close_run(places: BerthPlaces, request: CloseRequest): Pro
   if (request.infeed !== null && request.newfeed) throw new BerthRefusal('close: --infeed and --newfeed are two places; give one');
   const work: OutgoingEntry[] = outgoingWork_list(places.outgoing);
   if (work.length === 0) throw new BerthRefusal(`close: ${places.outgoing} is empty; nothing to close`);
-  specialEntries_refuse(work);
+  uploadBlockers_refuse(places.outgoing, work);
   const state: BerthState = berthState_read(places.anchors);
   const placement: BerthPlacement = closePlacement_decide(state.anchors, request);
   const home: string = (await berthHome_get()).replace(/\/$/, '');

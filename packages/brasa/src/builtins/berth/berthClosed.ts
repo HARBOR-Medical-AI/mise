@@ -158,6 +158,37 @@ export function closedReceipt_make(text: string): ClosedFile {
 }
 
 /**
+ * A path's bytes as words that tell any two paths apart: UTF-8 text as it
+ * is, a backslash as `\\`, and each byte that is not part of UTF-8 text as
+ * `\xHH`.
+ *
+ * @param path - The path's bytes.
+ * @returns The words.
+ *
+ * @example
+ * ```ts
+ * pathBytes_show(Buffer.from([0x72, 0x2d, 0xfe])); // 'r-\\xfe'
+ * ```
+ */
+export function pathBytes_show(path: Buffer): string {
+  let shown: string = '';
+  for (let at: number = 0; at < path.length;) {
+    const lead: number = path[at] ?? 0;
+    const length: number = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+    const part: Buffer = path.subarray(at, at + length);
+    const text: string = part.toString('utf8');
+    if (part.length === length && (lead < 0x80 || lead >= 0xc0) && Buffer.from(text, 'utf8').equals(part)) {
+      shown += text === '\\' ? '\\\\' : text;
+      at += length;
+    } else {
+      shown += `\\x${lead.toString(16).padStart(2, '0')}`;
+      at += 1;
+    }
+  }
+  return shown;
+}
+
+/**
  * The code of a system error (`ENOENT`, `EACCES`), when it has one.
  *
  * @param error - What was thrown.
@@ -213,19 +244,33 @@ export function closedFiles_decide(folder: string, before: WorkHashed, after: Wo
   const appeared: number = after.entries.filter((entry: OutgoingEntry): boolean => !walkedBefore.has(entry.path.toString('latin1'))).length;
   const appearedSaid: string = appeared > 0 ? `; ${count_say(appeared, 'file')} appeared during the upload` : '';
   if (typeof listing === 'string') {
-    sink_dataLine(`berth: close: cannot list ${folder} to check the upload (${listing}): ${String(expected)} expected, none listed${appearedSaid}; ${count_say(expected + appeared, 'file')} not recorded as closed, so berth clear will ask about them`);
+    sink_dataLine(`berth: close: cannot list ${folder} to check the upload (${listing}): ${String(expected)} expected, none listed${appearedSaid}; ${clearAsks_say(after, [])}`);
     return [];
   }
   const files: ClosedFile[] = [...before.files.values()];
   const changed: number = files.filter((file: ClosedFile): boolean => after.files.has(file.name) && !digests_agree(file, after.files.get(file.name))).length;
   const closed: ClosedFile[] = files.filter((file: ClosedFile): boolean => digests_agree(file, after.files.get(file.name)) && listing.get(file.name) === file.size);
-  const unverified: number = expected - closed.length + appeared;
-  if (unverified > 0) {
+  if (closed.length < expected || appeared > 0) {
     const listed: number = before.entries.filter((entry: OutgoingEntry): boolean => entry.name !== null && listing.has(entry.name)).length;
     const changes: string = changed > 0 ? `; ${count_say(changed, 'file')} changed during the upload` : '';
-    sink_dataLine(`berth: close: ${folder} lists ${String(listed)} of the ${String(expected)} expected${changes}${appearedSaid}; ${count_say(unverified, 'file')} not recorded as closed, so berth clear will ask about them`);
+    sink_dataLine(`berth: close: ${folder} lists ${String(listed)} of the ${String(expected)} expected${changes}${appearedSaid}; ${clearAsks_say(after, closed)}`);
   }
   return closed;
+}
+
+/**
+ * What a clear will ask about after this close, in words: every entry of
+ * the work as it stands after the upload that is not closed, less the
+ * folders clear keeps without asking.
+ *
+ * @param after - The work as walked and hashed after the upload.
+ * @param closed - The files the close records as closed.
+ * @returns The words.
+ */
+function clearAsks_say(after: WorkHashed, closed: readonly ClosedFile[]): string {
+  const closedNames: ReadonlySet<string> = new Set<string>(closed.map((file: ClosedFile): string => file.name));
+  const asked: number = after.entries.filter((entry: OutgoingEntry): boolean => entry.kind !== 'folder' && (entry.name === null || !closedNames.has(entry.name))).length;
+  return asked === 0 ? 'berth clear has nothing to ask about' : `${count_say(asked, 'file')} not recorded as closed, so berth clear will ask about them`;
 }
 
 /**
