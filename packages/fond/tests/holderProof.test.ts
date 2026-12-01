@@ -28,17 +28,27 @@ function recorder(prefix: string, seen: string[], extra: Partial<VFSProvider> = 
 beforeEach(() => errorStack.stack_clear());
 
 describe('a proof and the act it allows are about one place', () => {
-  it('asks the owning provider with the path every operation is resolved to', async () => {
+  it('asks the owning provider with the path every removal is resolved to: the entry, only its folder resolved', async () => {
     const seen: string[] = [];
     const d = new VFSDispatcher(recorder('', seen));
     const asked: string[] = [];
     d.pathResolver_register(async (p: string): Promise<string> => { asked.push(p); return `/store${p}`; });
-    expect(await d.holder_prove('/home/ada/x')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
+    expect(await d.holder_prove('/home/ada/x', { entry: true })).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
     await d.rm('/home/ada/x');
     await d.rmTree('/home/ada/x');
     await d.rmdir('/home/ada/x');
-    expect(asked).toEqual(['/home/ada/x', '/home/ada/x', '/home/ada/x', '/home/ada/x']);
+    expect(asked).toEqual(['/home/ada', '/home/ada', '/home/ada', '/home/ada']);
     expect(seen).toEqual(['prove:/store/home/ada/x', 'rm:/store/home/ada/x', 'rmTree:/store/home/ada/x', 'rmdir:/store/home/ada/x']);
+  });
+
+  it('a proof not of the entry resolves the whole path, as a destination is', async () => {
+    const seen: string[] = [];
+    const d = new VFSDispatcher(recorder('', seen));
+    const asked: string[] = [];
+    d.pathResolver_register(async (p: string): Promise<string> => { asked.push(p); return `/store${p}`; });
+    await d.holder_prove('/home/ada/x');
+    expect(asked).toEqual(['/home/ada/x']);
+    expect(seen).toEqual(['prove:/store/home/ada/x']);
   });
 
   it('fails the proof as the operation fails when the path does not resolve', async () => {
@@ -58,6 +68,36 @@ describe('a proof and the act it allows are about one place', () => {
     await d.holder_prove('/mnt/mem/a');
     await d.rm('/mnt/mem/a');
     expect(seen).toEqual(['prove:/mnt/mem/a', 'rm:/mnt/mem/a']);
+  });
+});
+
+describe('a link named as the operand is acted on as itself', () => {
+  /** A store whose folder `/home/ada/link` is a link to `/home/ada/target`, resolved at any depth. */
+  function linked(seen: string[]): VFSDispatcher {
+    const d = new VFSDispatcher(recorder('', seen, { rename: async (src: string, dest: string): Promise<VfsOutcome> => { seen.push(`rename:${src}>${dest}`); return vfs_ok(true); } }));
+    d.pathResolver_register(async (p: string): Promise<string> => p.replace(/^\/home\/ada\/link(?=\/|$)/, '/home/ada/target'));
+    return d;
+  }
+
+  it('proves, removes and moves the link itself, never what it points at', async () => {
+    const seen: string[] = [];
+    const d: VFSDispatcher = linked(seen);
+    await d.holder_prove('/home/ada/link', { entry: true });
+    await d.rm('/home/ada/link');
+    await d.rmTree('/home/ada/link');
+    await d.rmdir('/home/ada/link');
+    await d.rename('/home/ada/link', '/home/ada/kept');
+    expect(seen).toEqual(['prove:/home/ada/link', 'rm:/home/ada/link', 'rmTree:/home/ada/link', 'rmdir:/home/ada/link', 'rename:/home/ada/link>/home/ada/kept']);
+  });
+
+  it('follows the link on the way to an entry below it, and at the end of a destination or a proof not of the entry', async () => {
+    const seen: string[] = [];
+    const d: VFSDispatcher = linked(seen);
+    await d.holder_prove('/home/ada/link/x', { entry: true });
+    await d.rm('/home/ada/link/x');
+    await d.holder_prove('/home/ada/link');
+    await d.rename('/home/ada/a.txt', '/home/ada/link');
+    expect(seen).toEqual(['prove:/home/ada/target/x', 'rm:/home/ada/target/x', 'prove:/home/ada/target', 'rename:/home/ada/a.txt>/home/ada/target']);
   });
 });
 
@@ -108,11 +148,22 @@ describe('a path that resolves into another mount is that mount\'s, and nothing 
     expect(await d.holder_prove('/home/ada/alias')).toEqual({ ok: false, errno: 'EXDEV', reason: 'prove: /home/ada/alias resolves to /mnt/team/report, which another mount owns' });
   });
 
-  it('rm, rm -r and rmdir of the alias remove nothing, and say so: no success for a file left in place', async () => {
+  it('the alias named itself is the fallback\'s own entry: proved and removed there, never the report it leads to', async () => {
     const { d, team } = twoMounts();
-    expect(await d.rm('/home/ada/alias')).toEqual({ ok: false, errno: 'EXDEV', reason: 'rm: /home/ada/alias resolves to /mnt/team/report, which another mount owns' });
-    expect(await d.rmTree('/home/ada/docs')).toMatchObject({ ok: false, errno: 'EXDEV' });
-    expect(await d.rmdir('/home/ada/docs')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(await d.holder_prove('/home/ada/alias', { entry: true })).toEqual({ ok: true, value: { kind: 'absent' } });
+    expect(await d.rm('/home/ada/alias')).toEqual(vfs_fail('ENOENT'));
+    expect(await d.rmTree('/home/ada/docs')).toEqual(vfs_fail('ENOENT'));
+    expect(await d.rmdir('/home/ada/docs')).toEqual(vfs_fail('ENOENT'));
+    expect(await team.holder_prove('/mnt/team/report')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
+    expect(await team.holder_prove('/mnt/team/docs')).toEqual({ ok: true, value: { kind: 'held', holder: 'dir' } });
+  });
+
+  it('rm, rm -r and rmdir below the alias remove nothing, and say so: no success for a file left in place', async () => {
+    const { d, team } = twoMounts();
+    expect(await d.holder_prove('/home/ada/docs/a', { entry: true })).toEqual({ ok: false, errno: 'EXDEV', reason: 'prove: /home/ada/docs/a resolves to /mnt/team/docs/a, which another mount owns' });
+    expect(await d.rm('/home/ada/docs/a')).toEqual({ ok: false, errno: 'EXDEV', reason: 'rm: /home/ada/docs/a resolves to /mnt/team/docs/a, which another mount owns' });
+    expect(await d.rmTree('/home/ada/docs/a')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(await d.rmdir('/home/ada/docs/a')).toMatchObject({ ok: false, errno: 'EXDEV' });
     expect(await team.holder_prove('/mnt/team/report')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
     expect(await team.holder_prove('/mnt/team/docs/a')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
     // The mount's own path is removed through the mount, as ever.
@@ -127,7 +178,7 @@ describe('a path that resolves into another mount is that mount\'s, and nothing 
     expect(await d.rm('/net')).toEqual({ ok: false, errno: 'EXDEV', reason: 'rm: /net is a folder of mounts, and nothing is removed from it' });
     expect(await d.rmTree('/net/stray')).toMatchObject({ ok: false, errno: 'EXDEV' });
     d.pathResolver_register(async (p: string): Promise<string> => (p === '/home/link' ? '/net/stray' : p));
-    expect(await d.rmdir('/home/link')).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(await d.rmdir('/home/link/sub')).toMatchObject({ ok: false, errno: 'EXDEV' });
     expect(seen).toEqual([]);
   });
 });

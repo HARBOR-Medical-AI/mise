@@ -42,8 +42,9 @@
  *
  * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (the session's
  * client, bound as a `HolderClient`: a delete by id, a folder's place and
- * emptiness by id, and whether a holder is gone), and cumin's error stack,
- * whose newest reason a refusal takes. Paths are absolute CUBE paths.
+ * emptiness by id, and whether a holder is gone), cumin's error stack,
+ * whose newest reason a refusal takes, and the path mapper, which forgets
+ * what passed through a removed entry. Paths are absolute CUBE paths.
  *
  * @module
  */
@@ -51,6 +52,7 @@
 import { chrisIO, errorStack, type DeleteAnswer, type HolderClient, type Result, type StackMessage } from '@fnndsc/cumin';
 import type { VfsErrno } from '@fnndsc/fond';
 
+import { pathMapper_get } from './pathMapper.js';
 import { folderEmptiness_prove, holders_describe, pathHolders_answer, type PathAnswer, type PathHolderRecord } from './proof.js';
 
 /**
@@ -272,6 +274,8 @@ export async function holder_remove(acts: HolderClient, holder: PathHolderRecord
   if (holder.id === 0) return { kind: 'refused', errno: 'EPERM', holder, reason: 'the root is not removed' };
   const asked: DeleteAnswer | RemovalOutcome = await delete_ask(acts, holder, target);
   if (typeof asked !== 'string') return asked;
+  // Asked, and perhaps done: no mapping through it may lead on to what a link pointed at.
+  pathMapper_get().entry_forget(target);
   const deadline: number = Date.now() + wait.timeoutMs;
   let lastSaid: string = 'it gave no answer that says';
   // No question is begun once the deadline has passed, and an answer counts only when it came before it.

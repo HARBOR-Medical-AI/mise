@@ -70,14 +70,27 @@ beforeEach(() => {
 });
 
 describe('a path that resolves into another mount is that mount\'s', () => {
-  it('rm -f of an alias that resolves to a file another memory mount holds is an error, and the file stays', async () => {
+  /** A store and a team mount; the store's `alias` resolves to the team's report, and its `team` to the team's root. */
+  function aliased(): MemoryVfsProvider {
     const team: MemoryVfsProvider = new MemoryVfsProvider('/mnt/team', { '/mnt/team/report': 'r' });
     state.dispatcher = new VFSDispatcher(new MemoryVfsProvider('', { '/home/me/notes.txt': 'n' }));
     state.dispatcher.provider_register(team);
-    state.dispatcher.pathResolver_register(async (p: string): Promise<string> => (p === '/home/me/alias' ? '/mnt/team/report' : p));
+    state.dispatcher.pathResolver_register(async (p: string): Promise<string> => p.replace(/^\/home\/me\/alias$/, '/mnt/team/report').replace(/^\/home\/me\/team(?=\/|$)/, '/mnt/team'));
+    return team;
+  }
+
+  it('rm -f of an alias named itself is the store\'s own entry: proved absent there, and the report it leads to stays', async () => {
+    const team: MemoryVfsProvider = aliased();
     const removed = await rm_run({ ...RM, force: true, paths: ['/home/me/alias'] });
+    expect(removed.status).toBe('ok');
+    expect(await team.holder_prove('/mnt/team/report')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
+  });
+
+  it('rm -f of a file below an alias that resolves into another mount is an error, and the file stays', async () => {
+    const team: MemoryVfsProvider = aliased();
+    const removed = await rm_run({ ...RM, force: true, paths: ['/home/me/team/report'] });
     expect(removed.status).toBe('error');
-    expect(removed.renderedErr).toContain('/home/me/alias resolves to /mnt/team/report, which another mount owns');
+    expect(removed.renderedErr).toContain('/home/me/team/report resolves to /mnt/team/report, which another mount owns');
     expect(await team.holder_prove('/mnt/team/report')).toEqual({ ok: true, value: { kind: 'held', holder: 'file' } });
   });
 });

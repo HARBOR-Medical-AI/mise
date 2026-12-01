@@ -64,6 +64,22 @@ describe('a folder is made only on proof that nothing holds its name', () => {
     nothingWritten();
   });
 
+  it('a name ending in .chrislink keeps its exact name and kind: only a link row drops the mark', async () => {
+    cube_serve({
+      'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/scan.chrislink' }]] },
+      'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/notes.chrislink' }]] },
+      'links /home/ada': { pages: [[{ id: 5, fname: 'home/ada/kept.chrislink', path: 'home/ada/notes.chrislink' }]] },
+    });
+    expect(await provider.mkdir('/home/ada/scan.chrislink')).toEqual({ ok: false, errno: 'EEXIST' });
+    expect(await provider.mkdirTree('/home/ada/scan.chrislink')).toEqual({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'file' } });
+    expect(await provider.mkdirTree('/home/ada/notes.chrislink')).toEqual({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'dir' } });
+    expect(await provider.mkdirTree('/home/ada/kept')).toEqual({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'link' } });
+    expect(await provider.mkdir('/home/ada/scan')).toEqual({ ok: true, value: true });
+    expect(await provider.mkdir('/home/ada/notes')).toEqual({ ok: true, value: true });
+    expect(await provider.mkdir('/home/ada/kept.chrislink.d')).toEqual({ ok: true, value: true });
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/scan'], ['/home/ada/notes'], ['/home/ada/kept.chrislink.d']]);
+  });
+
   it('a folder that arrived between the proof and the request is EEXIST to mkdir', async () => {
     mockIO.folder_create.mockResolvedValue(Ok('existed'));
     expect(await provider.mkdir('/home/ada/raced')).toEqual({ ok: false, errno: 'EEXIST' });

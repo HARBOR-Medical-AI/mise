@@ -35,7 +35,7 @@ import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { repl_confirm } from '../../core/question.js';
 import { sink_get } from '../../core/sink.js';
 import { path_resolve, storePath_resolve } from '../utils.js';
-import { folderTree_remove, holderKind_isFolder, holders_say } from './entries.js';
+import { dotOperand_refuse, folderTree_remove, holderKind_isFolder, holders_say } from './entries.js';
 
 /**
  * Prompts the user for confirmation.
@@ -149,7 +149,7 @@ async function entry_remove(dispatcher: VFSDispatcher, target: string, recursive
   if (!dispatcher.holderProof_offered(target)) {
     return { type: null, outcome: recursive ? await dispatcher.rmTree(target) : await dispatcher.rm(target) };
   }
-  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target);
+  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target, { entry: true });
   if (!proof.ok) return { type: null, outcome: proof };
   const held: HolderProof = proof.value;
   if (held.kind === 'absent') return { type: null, outcome: force ? vfs_ok(true) : vfs_fail('ENOENT'), absent: true };
@@ -228,6 +228,12 @@ interface FixedTarget {
   target: string;
 }
 
+/** An operand that could not be fixed: the failure, reported in its place. */
+interface UnfixedTarget {
+  /** Why: a refusal, or what resolving it threw. */
+  failure: unknown;
+}
+
 /**
  * Forgets the listings a removal changed: the folder that held the entry and
  * everything cached beneath it, by the session's path and by the store's.
@@ -242,6 +248,25 @@ function listings_forget(fixed: FixedTarget): void {
     // a later re-upload to the same path must not inherit still-fresh
     // nested listings from the deleted tree.
     listCache.cache_invalidateTree?.(at);
+  }
+}
+
+/**
+ * Fixes one operand before any question: as the session names it, and the
+ * entry itself in the store. An operand ending in `.` or `..` is refused
+ * as written, before it is resolved: resolving it would name the folder
+ * before it (`link/.` is not `link`).
+ *
+ * @param pathArg - The operand as typed.
+ * @returns The fixed target, or the failure to report in its place.
+ */
+async function target_fix(pathArg: string): Promise<FixedTarget | UnfixedTarget> {
+  const dotted: VfsOutcome<never> | null = dotOperand_refuse(pathArg);
+  if (dotted !== null && !dotted.ok) return { failure: new Error(dotted.reason ?? errno_words(dotted.errno)) };
+  try {
+    return { shown: await path_resolve(pathArg), target: await storePath_resolve(pathArg, { entry: true }) };
+  } catch (failure: unknown) {
+    return { failure };
   }
 }
 
@@ -267,14 +292,8 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
   // open the session runs other commands, and a `cd` among them must not
   // turn the answer into a removal somewhere else. A path that does not
   // resolve keeps its failure, reported in its place below.
-  const fixed: Array<FixedTarget | { failure: unknown }> = [];
-  for (const pathArg of paths) {
-    try {
-      fixed.push({ shown: await path_resolve(pathArg), target: await storePath_resolve(pathArg, { entry: true }) });
-    } catch (failure: unknown) {
-      fixed.push({ failure });
-    }
-  }
+  const fixed: Array<FixedTarget | UnfixedTarget> = [];
+  for (const pathArg of paths) fixed.push(await target_fix(pathArg));
 
   // One question for the whole list, asked before anything is removed and
   // naming what will go. A refusal removes nothing at all — there is no
@@ -345,7 +364,7 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
   for (let index: number = 0; index < paths.length; index++) {
     const pathArg: string = paths[index] as string;
     try {
-      const resolution: FixedTarget | { failure: unknown } = fixed[index] as FixedTarget | { failure: unknown };
+      const resolution: FixedTarget | UnfixedTarget = fixed[index] as FixedTarget | UnfixedTarget;
       if ('failure' in resolution) throw resolution.failure;
       const target: string = resolution.target;
 

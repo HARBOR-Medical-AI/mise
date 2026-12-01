@@ -153,6 +153,19 @@ export interface HolderAbsent {
 }
 
 /**
+ * How a proof of what holds a path reads its last part.
+ *
+ * @example
+ * ```ts
+ * const forRemoval: HolderProofOptions = { entry: true };
+ * ```
+ */
+export interface HolderProofOptions {
+  /** The last part names the entry itself (rm, rmdir, a rename's source): a link there is the link. Absent, a link there is followed. */
+  readonly entry?: boolean;
+}
+
+/**
  * How a rename names what it moves.
  *
  * @example

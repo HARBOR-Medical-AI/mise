@@ -503,6 +503,32 @@ export class PathMapper {
   }
 
   /**
+   * Forgets every mapping that passes through an entry just removed or
+   * moved: by its store path and, under any other name, by a path whose
+   * folder maps to the entry's folder and whose last part is its name, with
+   * everything below each. A removed link's target is then never reached
+   * by its old name from a mapping still fresh.
+   *
+   * @param storePath - The entry's store path (its folder resolved).
+   *
+   * @example
+   * ```ts
+   * pathMapper_get().entry_forget('/home/ada/link');
+   * ```
+   */
+  entry_forget(storePath: string): void {
+    const folder: string = path.posix.dirname(storePath);
+    const name: string = path.posix.basename(storePath);
+    const through: string[] = [storePath];
+    for (const [key] of this.cache) {
+      const keyFolder: string = path.posix.dirname(key);
+      const mapped: string | undefined = keyFolder === '/' ? '/' : this.cache.get(keyFolder)?.physicalPath;
+      if (path.posix.basename(key) === name && mapped === folder) through.push(key);
+    }
+    for (const key of through) this.cache_invalidate(key);
+  }
+
+  /**
    * Clears all cached mappings.
    */
   cache_clear(): void {

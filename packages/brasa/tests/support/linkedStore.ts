@@ -7,7 +7,9 @@
  * The store is a map of paths to entries, served by a fallback provider
  * that records every operation it is asked; `/proc/jobs` is a mount that
  * stands for the run's output folder, as salsa's does; the backend's link
- * walk follows the store's links at any depth, as the ChRIS backend's does.
+ * walk follows the store's links at any depth, as the ChRIS backend's does,
+ * and the dispatcher resolves the store's paths through the session's own
+ * resolver, as a ChRIS session's does.
  *
  * Typical usage:
  * ```ts
@@ -25,6 +27,7 @@ import { posix } from 'node:path';
 import { Ok, Err, childPath_join, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type CpOptions, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome, type WriteOptions } from '@fnndsc/fond';
 
 import { backend_install } from '../../src/core/backend.js';
+import { storePath_resolve } from '../../src/core/paths.js';
 
 /** The person whose home the store holds. */
 export const HOME: string = '/home/alice';
@@ -249,6 +252,9 @@ export function linkedStore_install(): LinkedStore {
   const store: LinkedStore = { entries: entries_seed(), calls: [], refusing: new Set() };
   const dispatcher: VFSDispatcher = new VFSDispatcher(storeProvider_make(store));
   dispatcher.provider_register(procProvider_make(store.calls));
+  // The resolver a ChRIS session registers (`chrisMounts_register`, logical
+  // mode): every path the store is handed goes through it once more.
+  dispatcher.pathResolver_register(async (logicalPath: string): Promise<string> => storePath_resolve(logicalPath));
   backend_install({
     id: 'linked-store',
     session: { home_get: async (): Promise<string> => HOME },

@@ -71,6 +71,35 @@ describe('mv through a link', () => {
     expect(store.entries.has(`${LINKED}/hello.txt`)).toBe(true);
   });
 
+  it.each([[`${VIA_FEED}/.`], [`${VIA_PROC}/..`]])('refuses to move %s as written, and nothing is renamed', async (operand: string) => {
+    const envelope: CommandEnvelope = await builtin_mv([operand, `${HOME}/kept`]);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain(`mv: ${operand}: its last part`);
+    expect(store.calls.filter((call: string): boolean => call.startsWith('rename'))).toEqual([]);
+    expect(store.entries.get(VIA_FEED)?.type).toBe('link');
+    expect(store.entries.get(LINKED)?.type).toBe('dir');
+  });
+
+  it('refuses a source ending in . before the question a lone source asks', async () => {
+    const envelope: CommandEnvelope = await builtin_mv([`${VIA_FEED}/.`]);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain(`mv: ${VIA_FEED}/.: its last part names no entry of its own, and nothing is moved`);
+    expect(store.calls).toEqual([]);
+  });
+
+  it('moves into a folder through a link to a link, several sources or a trailing slash: the destination is followed to its folder', async () => {
+    const chained: string = `${HOME}/l1`;
+    store.entries.set(chained, { type: 'link', target: VIA_FEED });
+    store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
+    store.entries.set(`${HOME}/b.txt`, { type: 'file', content: 'b\n' });
+    store.entries.set(`${HOME}/c.txt`, { type: 'file', content: 'c\n' });
+    expect((await builtin_mv([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
+    expect((await builtin_mv([`${HOME}/c.txt`, `${chained}/`])).status).toBe('ok');
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) expect(store.entries.get(`${LINKED}/${name}`)?.type).toBe('file');
+    expect(store.entries.get(chained)).toEqual({ type: 'link', target: VIA_FEED });
+    expect(store.entries.get(VIA_FEED)).toEqual({ type: 'link', target: LINKED });
+  });
+
   it('forgets the listings of source and destination by both their names', async () => {
     await builtin_mv([`${VIA_PROC}/hello.txt`, `${VIA_PROC}/inner`]);
     expect(mockInvalidate).toHaveBeenCalledWith(VIA_PROC);
