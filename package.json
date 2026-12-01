@@ -84,6 +84,7 @@
       "glob": "^11.1.0"
     },
     "adm-zip": "npm:empty-npm-package@1.0.0",
-    "cross-spawn": "^7.1.0"
+    "cross-spawn": "^7.1.0",
+    "ws": "^8.23.0"
   }
 }
