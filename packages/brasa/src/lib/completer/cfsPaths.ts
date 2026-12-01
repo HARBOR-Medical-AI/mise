@@ -25,7 +25,7 @@ import { partialPath_split, completions_build } from './pathComplete.helpers.js'
 import { backendInstalled_get, type ListingCache } from '../../core/backend.js';
 import { listingCache_get } from '../../core/filesystem.js';
 import { session } from '../../session/index.js';
-import { folderListing_read, type FolderListing } from '../vfs/folderListing.js';
+import { folderListing_keep, folderListing_read, type FolderListing } from '../vfs/folderListing.js';
 
 /**
  * The entries of the folder a partial path names that start with its last
@@ -69,22 +69,36 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
   if (cached) {
     items = cached.data;
   } else {
-    try {
-      // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
-      const listed: Result<FolderListing> = await folderListing_read(absDirToList);
-      if (listed.ok) {
-        items = listed.value.items;
-        // Only a whole listing is kept, and only what it listed; what a
-        // partial or failed one offered completes this once.
-        if (items.length > 0 && listed.value.unread === null) listCache.cache_set(absDirToList, items);
-      }
-    } catch {
-      // A folder that cannot be listed (permissions, not a folder) completes nothing of its own.
-    }
+    items = await folderItems_read(absDirToList, listCache);
   }
 
   // The partial's own style (tilde or relative) is kept, and a folder ends in "/".
   return completions_build(rootWords_add(absDirToList, items), prefix, partial);
+}
+
+/**
+ * Reads a folder to complete in, keeping a whole listing unless a change
+ * to the folder landed while it was read.
+ *
+ * @param folder - The folder.
+ * @param listCache - The listing cache.
+ * @returns What it listed; none when it could not be listed.
+ */
+async function folderItems_read(folder: string, listCache: ListingCache): Promise<ListingItem[]> {
+  try {
+    // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
+    const since: number | undefined = listCache.stamp_take?.();
+    const listed: Result<FolderListing> = await folderListing_read(folder);
+    if (!listed.ok) return [];
+    const items: ListingItem[] = listed.value.items;
+    // Only a whole listing is kept, and only what it listed; what a
+    // partial or failed one offered completes this once.
+    if (items.length > 0 && listed.value.unread === null) folderListing_keep(listCache, folder, items, since);
+    return items;
+  } catch {
+    // A folder that cannot be listed (permissions, not a folder) completes nothing of its own.
+    return [];
+  }
 }
 
 /**

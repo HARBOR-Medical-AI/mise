@@ -244,15 +244,20 @@ export async function cohort_write(state: GatherState): Promise<void> {
 export async function pathKind_determine(address: string): Promise<GatherKind | null> {
   if (address.startsWith('/net/pacs/')) return 'series';
   const parent: string = path.posix.dirname(address);
-  let listed: Result<FolderListing>;
   try {
     if (await files_path_isDirectory(await storePath_resolve(address))) return 'dir';
-    // Not a directory is not the same as a file: a path that names nothing
-    // must not be gathered as one, or a typo becomes a member a run would
-    // be handed and refused on. Its parent is asked whether it is there.
-    listed = await folderListing_read(parent);
   } catch {
-    return null;
+    // A lookup that failed proves nothing either way: the parent's row decides.
+  }
+  // Not a directory is not the same as a file: a path that names nothing
+  // must not be gathered as one, or a typo becomes a member a run would
+  // be handed and refused on. Its parent is asked whether it is there; a
+  // read that failed outright, returned or thrown, is no proof of absence.
+  let listed: Result<FolderListing>;
+  try {
+    listed = await folderListing_read(parent);
+  } catch (error: unknown) {
+    throw new Error(`${parent} could not be read (${error_stripDebugPrefix(error instanceof Error ? error.message : String(error))})`);
   }
   if (!listed.ok) {
     const said: string | undefined = errorStack.stack_pop()?.message;

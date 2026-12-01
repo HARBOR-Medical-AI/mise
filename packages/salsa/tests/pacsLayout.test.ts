@@ -18,7 +18,7 @@ const mockEngine = {
 };
 jest.mock('../src/retrieve/watch', () => mockEngine);
 
-import { chrisConnection, Ok } from '@fnndsc/cumin';
+import { chrisConnection, Ok, type Result, type SeriesStorageState } from '@fnndsc/cumin';
 import { vfs_fail, vfs_ok, type VfsOutcome } from '@fnndsc/fond';
 
 import { PacsVfsProvider } from '../src/vfs/providers/pacs';
@@ -41,6 +41,9 @@ function cube_stage(): void {
 
 let provider: PacsVfsProvider;
 
+/** The cumin the provider reads, its series register stood in. */
+const cuminMocked: { seriesStorage_resolveMany: (...args: unknown[]) => Promise<Result<Map<string, SeriesStorageState>>> } = jest.requireMock('@fnndsc/cumin');
+
 beforeAll(output_silence);
 
 beforeEach(() => {
@@ -48,6 +51,11 @@ beforeEach(() => {
   provider = new PacsVfsProvider();
   cube_stage();
   jest.spyOn(chrisConnection, 'client_get').mockResolvedValue({} as never);
+  // CUBE's register of the study's series: each under /home/ada/pacs.
+  jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue(Ok(new Map([
+    ['SE1', { fileCount: 0, folderPath: '/home/ada/pacs/SE1' }],
+    ['SE2', { fileCount: 0, folderPath: '/home/ada/pacs/SE2' }],
+  ])));
   mockPacs.pacsServers_list.mockResolvedValue(Ok([{ id: 7 }]));
   mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial']])));
   // Each series is in CUBE already, registered under /home/ada/pacs.
@@ -112,6 +120,25 @@ describe('a destination not there yet', () => {
     nothingWritten();
   });
 
+  it('made for the copy, and every series failed before any copy: the failure says it was made and is empty', async () => {
+    results_unmade();
+    mockEngine.retrieveTasks_skipComplete.mockResolvedValue(0);
+    mockEngine.retrieve_fireAndWatch.mockResolvedValue(1);
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringMatching(/; \/home\/ada\/results was made for this copy and is empty$/) });
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/results']]);
+  });
+
+  it('made for the copy, and the series refused once its copy began: the failure says it was made and holds no series whole', async () => {
+    results_unmade();
+    const options = {
+      recursive: true,
+      finalPath_check(final: string): VfsOutcome {
+        return final.startsWith('/home/ada/results/Series_SE1') ? vfs_fail('EXDEV', 'another mount\'s') : vfs_ok(true);
+      },
+    };
+    expect(await provider.cp(SERIES, '/home/ada/results', options)).toEqual(vfs_fail('EXDEV', 'another mount\'s; /home/ada/results was made for this copy, and no series was copied into it whole'));
+  });
+
   it('the folder it would make is asked of the check first: refused, nothing retrieved, nothing made', async () => {
     results_unmade();
     const options = {
@@ -133,6 +160,21 @@ describe('the whole plan is checked before anything is retrieved', () => {
     expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
     expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
     nothingWritten();
+  });
+});
+
+describe('a series already registered, copied into its own folder', () => {
+  it('is EINVAL before the destination is made or anything retrieved', async () => {
+    cube.missing.push('/home/ada/pacs/SE1/out');
+    expect(await provider.cp(SERIES, '/home/ada/pacs/SE1/out', { recursive: true })).toEqual(vfs_fail('EINVAL', 'cp: cannot copy /home/ada/pacs/SE1 to /home/ada/pacs/SE1/out/Series_SE1_Axial: a destination inside what is copied: nothing was retrieved or copied'));
+    expect(mockIO.folder_create).not.toHaveBeenCalled();
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('a register that could not be read proves nothing: the copy goes on', async () => {
+    jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true })).toEqual(vfs_ok(true));
   });
 });
 
@@ -179,6 +221,22 @@ describe('a destination lost once the retrieve began', () => {
   it('a study of two, lost during the first retrieve: the second is not retrieved, and that is said', async () => {
     mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial'], ['SE2', 'Sag']])));
     results_goneDuring('SE1');
+    const copied: VfsOutcome = await provider.cp(STUDY, '/home/ada/results', { recursive: true, intoFolder: true });
+    expect(copied).toEqual(vfs_fail('ENOENT', 'cp: /home/ada/results is not a folder to copy into (nothing is there) once the retrieve began: 1 of 2 series retrieved, none copied; the rest not retrieved'));
+    expect(mockEngine.retrieveTasks_skipComplete).toHaveBeenCalledTimes(1);
+    nothingWritten();
+  });
+
+  it('a study of two, lost while the first is copied: said as that loss, and the second is not retrieved', async () => {
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial'], ['SE2', 'Sag']])));
+    const opened: (id: number) => unknown = mockIO.folder_openById.getMockImplementation() as (id: number) => unknown;
+    mockIO.folder_openById.mockImplementation((id: number) => {
+      if (id === 82) {
+        cube.answers['dirs /home/ada'] = { pages: [[{ id: 81, path: 'home/ada/pacs' }]] };
+        cube.missing.push('/home/ada/results');
+      }
+      return opened(id);
+    });
     const copied: VfsOutcome = await provider.cp(STUDY, '/home/ada/results', { recursive: true, intoFolder: true });
     expect(copied).toEqual(vfs_fail('ENOENT', 'cp: /home/ada/results is not a folder to copy into (nothing is there) once the retrieve began: 1 of 2 series retrieved, none copied; the rest not retrieved'));
     expect(mockEngine.retrieveTasks_skipComplete).toHaveBeenCalledTimes(1);

@@ -184,6 +184,19 @@ describe('the folder a file is copied into, proved again once its bytes are read
     nothingWritten();
   });
 
+  it('-t: gone after it was proved again, when the store proves the copy\'s own path: ENOENT, never a free child that makes it again', async () => {
+    source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
+    let read: boolean = false;
+    mockDownload.mockImplementation(async (id: number) => { read = true; return Buffer.from(`bytes of ${String(id)}`); });
+    const fresh: (where: string) => unknown = mockIO.folder_openFresh.getMockImplementation() as (where: string) => unknown;
+    mockIO.folder_openFresh.mockImplementation((where: string) => {
+      if (read && where === '/home/ada/dst') cube.serve({ ...cube.answers, 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] } }, ['/home/ada/dst', '/home/ada/dst/a.txt']);
+      return fresh(where);
+    });
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/dst', { intoFolder: true })).toMatchObject({ ok: false, errno: 'ENOENT', reason: expect.stringContaining('Could not write /home/ada/dst/a.txt: /home/ada/dst, the folder it goes into, is gone. Nothing was written.') });
+    nothingWritten();
+  });
+
   it('a file there in its place while the bytes are read: ENOTDIR, nothing stored', async () => {
     source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
     mockDownload.mockImplementation(async (id: number) => {

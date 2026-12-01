@@ -57,6 +57,9 @@ const filesByFolder: Map<string, string[]> = new Map([
   ['/home/chris/uploads', ['notes.txt', 'brain']],
 ]);
 
+/** Folders whose read throws, with what it throws. */
+const throwingFolders: Map<string, string> = new Map();
+
 /** Folders the fake filesystem lists only in part, with the error it leaves beside the rows. */
 const cutFolders: Map<string, string> = new Map();
 
@@ -67,6 +70,8 @@ const cutFolders: Map<string, string> = new Map();
  * @returns Its names, or a failure when it holds none.
  */
 function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: string }> } {
+  const thrown: string | undefined = throwingFolders.get(folder);
+  if (thrown !== undefined) throw new Error(thrown);
   const cut: string | undefined = cutFolders.get(folder);
   if (cut !== undefined) errorStack.stack_push('error', cut);
   const held: string[] | undefined = filesByFolder.get(folder);
@@ -381,6 +386,19 @@ describe('what is not there', () => {
     expect(envelope.renderedErr).toContain('/home/chris/locked could not be read (Cannot list /home/chris/locked: 403 Forbidden)');
     expect(envelope.renderedErr).not.toContain('nothing is there');
     expect(stored).toBeNull();
+  });
+
+  it('a parent whose read threw is no proof either: refused with why, never "nothing is there"', async () => {
+    throwingFolders.set('/home/chris/uploads', 'provider read timed out');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      expect(envelope.status).toBe('error');
+      expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read (provider read timed out)');
+      expect(envelope.renderedErr).not.toContain('nothing is there');
+      expect(stored).toBeNull();
+    } finally {
+      throwingFolders.clear();
+    }
   });
 
   it('refuses to gather a path that names nothing, before taking anything', async () => {

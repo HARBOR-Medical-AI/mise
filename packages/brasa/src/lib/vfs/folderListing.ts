@@ -10,6 +10,7 @@
  * Key components:
  * - FolderListing: a folder's rows, and what the read could not reach.
  * - folderListing_read: list one folder and tell whole from partial.
+ * - folderListing_keep: keep a whole listing, unless a change overtook its read.
  *
  * Typical usage:
  * ```ts
@@ -25,6 +26,7 @@ import { errorStack, Ok, Err, type Result, type StackMessage, type VFSItem } fro
 import type { ListingItem } from '@fnndsc/menu';
 
 import { listingItemsFromVfs_make } from './listing.js';
+import type { ListingCache } from '../../core/backend.js';
 import { vfsDispatcher_get } from '../../core/filesystem.js';
 
 /** How a listing is sorted. */
@@ -70,4 +72,26 @@ export async function folderListing_read(physicalPath: string, options?: Listing
   if (!listed.ok) return Err();
   const errors: StackMessage[] = errorStack.stack_getAll().slice(mark).filter((message: StackMessage): boolean => message.type === 'error');
   return Ok({ items: listingItemsFromVfs_make(listed.value), unread: errors.at(-1)?.message ?? null });
+}
+
+/**
+ * Keeps a whole listing in the cache, unless its folder was invalidated
+ * after `since`: a read begun before a change (an upload, an rm) brings back
+ * the folder as it was, and kept it would stand as current.
+ *
+ * @param cache - The listing cache.
+ * @param physicalPath - The folder listed.
+ * @param items - Its rows, read whole.
+ * @param since - The cache's stamp taken before the read; undefined when the cache keeps none.
+ *
+ * @example
+ * ```ts
+ * const since: number | undefined = cache.stamp_take?.();
+ * const listed: Result<FolderListing> = await folderListing_read('/home/ada');
+ * if (listed.ok && listed.value.unread === null) folderListing_keep(cache, '/home/ada', listed.value.items, since);
+ * ```
+ */
+export function folderListing_keep(cache: ListingCache, physicalPath: string, items: ListingItem[], since: number | undefined): void {
+  if (since === undefined) cache.cache_set(physicalPath, items);
+  else cache.cache_set(physicalPath, items, { since });
 }

@@ -298,18 +298,23 @@ function store_refuse(errno: VfsErrno, words: string): VfsOutcome<never> {
  * @param target - The absolute CUBE path, from the root.
  * @param content - The content.
  * @param existing - What becomes of a file already there.
+ * @param folderRequired - True when the folder the path is in must already
+ *   be there (a copy into a folder): one proved absent refuses the write,
+ *   where otherwise storing would make it.
  * @returns What was done; or why not (`EEXIST` a file refused, `EISDIR` a
  *   folder, `EPERM` several holders or a link, `ENOTDIR` a file on the
- *   way, `EIO` otherwise), its words on the error stack.
+ *   way, `ENOENT` a required folder gone, `EIO` otherwise), its words on
+ *   the error stack.
  *
  * @example
  * ```ts
  * const stored: VfsOutcome<StoreDone> = await file_store(acts, '/home/ada/notes.txt', new Blob(['draft']), 'refuse');
  * ```
  */
-export async function file_store(acts: HolderClient, target: string, content: Blob, existing: FileAtPath): Promise<VfsOutcome<StoreDone>> {
+export async function file_store(acts: HolderClient, target: string, content: Blob, existing: FileAtPath, folderRequired: boolean = false): Promise<VfsOutcome<StoreDone>> {
   const answer: PathAnswer = await pathHolders_answer(target, acts);
   if (answer.kind === 'error') return store_refuse(answer.notDirectory ? 'ENOTDIR' : 'EIO', `Could not write ${target}: what holds that path could not be learned. Nothing was written.`);
+  if (answer.kind === 'absent' && folderRequired && answer.folderAbsent === true) return store_refuse('ENOENT', `Could not write ${target}: ${path.posix.dirname(target)}, the folder it goes into, is gone. Nothing was written.`);
   if (answer.kind === 'absent') return await file_createProved(acts, target, content) ? vfs_ok('created') : vfs_fail('EIO');
   if (answer.kind === 'ambiguous') return store_refuse('EPERM', `Could not write ${target}: ${holders_describe(answer.holders)} hold that path. Nothing was written.`);
   const sole: PathHolderRecord = answer.holder;

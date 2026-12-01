@@ -583,7 +583,9 @@ async function fileHolder_copy(acts: HolderClient, source: PathHolderRecord, des
   if (bytes === null) return vfs_fail('EIO', `the source file (ID ${String(source.id)}) could not be read`);
   const still: VfsOutcome = into === null ? vfs_ok(true) : await copyFolder_proveOn(acts, into);
   if (!still.ok) return vfs_fail(still.errno, `copy: ${still.reason ?? `${into ?? dest} is not a folder to copy into`} once the source was read: nothing was copied`);
-  return file_store(acts, dest, new Blob([new Uint8Array(bytes)]), 'refuse');
+  // A copy into a folder never makes it: one gone by the time the store
+  // proves its own path refuses, where a free path would make it again.
+  return file_store(acts, dest, new Blob([new Uint8Array(bytes)]), 'refuse', into !== null);
 }
 
 /**

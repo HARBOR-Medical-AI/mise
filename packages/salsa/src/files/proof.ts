@@ -111,11 +111,14 @@ export interface AmbiguousProof {
  * @example
  * ```ts
  * const free: AbsentProof = { kind: 'absent' };
+ * const noFolder: AbsentProof = { kind: 'absent', folderAbsent: true };
  * ```
  */
 export interface AbsentProof {
   /** The proof's kind. */
   readonly kind: 'absent';
+  /** True when the folder the path would be in is itself proved absent: a write there makes that folder too. */
+  readonly folderAbsent?: boolean;
 }
 
 /**
@@ -486,7 +489,7 @@ export async function pathHolders_answer(target: string, acts?: HolderClient): P
   if (!unmade) return proof_settle(found, clean);
   const above: PathAnswer = await pathHolders_answer(parent, acts);
   if (above.kind === 'error') return above;
-  if (above.kind === 'absent' && found.length === 0) return { kind: 'absent' };
+  if (above.kind === 'absent' && found.length === 0) return { kind: 'absent', folderAbsent: true };
   if (above.kind === 'held' && above.holder.kind === 'file') {
     errorStack.stack_push('error', `Cannot check ${clean}: a file holds ${parent}, where a folder is needed`);
     return { kind: 'error', notDirectory: true };

@@ -10,7 +10,7 @@ import type { ListingItem } from '@fnndsc/menu';
 import { Minimatch, minimatch } from 'minimatch';
 
 import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
-import { folderListing_read, type FolderListing } from './vfs/folderListing.js';
+import { folderListing_keep, folderListing_read, type FolderListing } from './vfs/folderListing.js';
 import type { KeptListing, ListingCache } from '../core/backend.js';
 import { error_stripDebugPrefix } from '../core/errorText.js';
 import { listingCache_get } from '../core/filesystem.js';
@@ -49,13 +49,14 @@ async function directoryItems_list(logicalDir: string, pattern: string): Promise
   const listCache: ListingCache = listingCache_get();
   const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(physicalDir);
   if (cached?.fresh === true) return cached.data;
+  const since: number | undefined = listCache.stamp_take?.();
   const listed: Result<FolderListing> = await folderListing_read(physicalDir);
   if (!listed.ok) return null;
   if (listed.value.unread !== null) {
     errorStack.stack_push('error', `cannot expand '${pattern}': ${logicalDir} could not be read whole (${error_stripDebugPrefix(listed.value.unread)})`);
     return 'partial';
   }
-  listCache.cache_set(physicalDir, listed.value.items);
+  folderListing_keep(listCache, physicalDir, listed.value.items, since);
   return listed.value.items;
 }
 

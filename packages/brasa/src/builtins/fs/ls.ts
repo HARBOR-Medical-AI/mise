@@ -22,9 +22,7 @@
 import { answerNumbering_derive, handle_word, numberedFooter_render, type NumberedHandle } from '../../session/answer.js';
 import chalk from 'chalk';
 import { path_resolve } from '../utils.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { itemType_isContainer } from '../../core/itemKinds.js';
-import { errorStack, type Result, type VFSItem } from '@fnndsc/fond';
+import { listingCache_get } from '../../core/filesystem.js';
 import type { ListingCache } from '../../core/backend.js';
 import { session } from '../../session/index.js';
 import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
@@ -137,22 +135,6 @@ function longHandles_add(rendered: string, listings: ReadonlyArray<LsListing>): 
   return `${text}${text.endsWith('\n') ? '' : '\n'}${chalk.gray(numberedFooter_render(handles))}\n`;
 }
 
-/**
- * Whether a path is a folder, as its parent lists it (a mount point counts).
- *
- * @param target - The absolute path.
- * @returns True for a folder; false for a file or for nothing there.
- */
-async function folder_is(target: string): Promise<boolean> {
-  const clean: string = target.length > 1 && target.endsWith('/') ? target.slice(0, -1) : target;
-  if (clean === '/') return true;
-  const slash: number = clean.lastIndexOf('/');
-  const mark: number = errorStack.checkpoint_mark();
-  const siblings: Result<VFSItem[]> = await vfsDispatcher_get().list(clean.slice(0, slash) || '/');
-  errorStack.checkpoint_drain(mark);
-  return siblings.ok && siblings.value.some((item: VFSItem): boolean => item.name === clean.slice(slash + 1) && itemType_isContainer(item.type));
-}
-
 /** Typed invocation options for ls. */
 export interface LsOptions {
   /** Paths to list; empty or omitted lists the session cwd. */
@@ -200,41 +182,62 @@ interface LsDrawn {
   listings: LsListing[];
 }
 
+/** One target as listed: its envelope, and its entries when it listed. */
+interface LsRead {
+  /** The listing as rendered, or its failure. */
+  envelope: CommandEnvelope;
+  /** The entries, whole or in part; absent when the target did not list. */
+  listing?: VfsListing;
+}
+
 /**
- * Lists each target in order and draws its block: a folder among several
- * under its own `name:` header, a blank line between blocks. A folder read
- * only in part keeps its header and rows, and what it could not read is
- * said under its own name, in the text and in its model entry.
+ * Lists each target, in argument order.
+ *
+ * @param targets - The resolved targets; undefined for the working directory.
+ * @param options - The listing options.
+ * @returns Each target's listing, in the same order.
+ */
+async function targets_list(targets: ReadonlyArray<string | undefined>, options: Parameters<typeof vfs.list>[1]): Promise<LsRead[]> {
+  const reads: LsRead[] = [];
+  for (const target of targets) {
+    const kept: { listing?: VfsListing } = {};
+    const envelope: CommandEnvelope = await vfs.list(target, options, kept);
+    reads.push(kept.listing === undefined ? { envelope } : { envelope, listing: kept.listing });
+  }
+  return reads;
+}
+
+/**
+ * Draws each target's block in order: a folder among several under its own
+ * `name:` header, a blank line between blocks. A folder read only in part
+ * keeps its header and rows, and what it could not read is said under its
+ * own name, in the text and in its model entry.
  *
  * @param order - The targets' indices, in drawn order.
- * @param targets - The resolved targets; undefined for the working directory.
+ * @param reads - Each target's listing, by index.
  * @param pathArgs - The paths as written, for the headers.
  * @param folders - The indices that are folders among several operands.
- * @param options - The listing options.
  * @returns The drawn blocks.
  */
-async function blocks_draw(
+function blocks_draw(
   order: ReadonlyArray<number>,
-  targets: ReadonlyArray<string | undefined>,
+  reads: ReadonlyArray<LsRead>,
   pathArgs: ReadonlyArray<string>,
   folders: ReadonlySet<number>,
-  options: Parameters<typeof vfs.list>[1],
-): Promise<LsDrawn> {
+): LsDrawn {
   const drawn: LsDrawn = { rendered: '', renderedErr: '', anyFailed: false, listings: [] };
   let blocks: number = 0;
   for (const index of order) {
-    const kept: { listing?: VfsListing } = {};
-    const envelope: CommandEnvelope = await vfs.list(targets[index], options, kept);
+    const { envelope, listing } = reads[index];
     // A listing kept its rows, whole or in part: its block is drawn under its name.
-    const listing: VfsListing | undefined = kept.listing;
-    if (folders.has(index) && listing !== undefined) {
+    if (folders.has(index)) {
       drawn.rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
       blocks++;
-    } else if (listing !== undefined && blocks === 0 && targets.length > 1) {
+    } else if (listing !== undefined && blocks === 0 && reads.length > 1) {
       blocks++;
     }
     drawn.rendered += envelope.rendered;
-    if (listing?.unread !== undefined && targets.length > 1) {
+    if (listing?.unread !== undefined && reads.length > 1) {
       drawn.renderedErr += `${chalk.yellow(`ls: ${pathArgs[index]}: ${error_stripDebugPrefix(listing.unread)}`)}\n`;
     } else if (envelope.renderedErr !== undefined) {
       drawn.renderedErr += envelope.renderedErr;
@@ -316,16 +319,20 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
 
   // Several operands read as a shell gives them: files first, together, then
   // each folder under its own `name:` header, a blank line between blocks.
+  // A folder is what listed as one: its own listing says so, even where its
+  // parent could not be read to name it.
+  const reads: LsRead[] = await targets_list(targets, options);
   const order: number[] = targets.map((_target: string | undefined, index: number): number => index);
   const folders: Set<number> = new Set<number>();
   if (targets.length > 1 && !options.directory) {
     for (const index of order) {
-      if (await folder_is(targets[index] as string)) folders.add(index);
+      const listing: VfsListing | undefined = reads[index].listing;
+      if (listing !== undefined && listing.entry !== true) folders.add(index);
     }
     order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
   }
 
-  const drawn: LsDrawn = await blocks_draw(order, targets, pathArgs, folders, options);
+  const drawn: LsDrawn = blocks_draw(order, reads, pathArgs, folders);
   rendered += drawn.rendered;
   renderedErr += drawn.renderedErr;
   const anyFailed: boolean = drawn.anyFailed;

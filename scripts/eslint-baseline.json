@@ -93,7 +93,7 @@
     "@typescript-eslint/return-await": 2,
     "complexity": 67,
     "import/first": 49,
-    "import/order": 1040,
+    "import/order": 1037,
     "jsdoc/check-param-names": 59,
     "jsdoc/check-tag-names": 262,
     "jsdoc/no-multi-asterisks": 1,
@@ -107,7 +107,7 @@
     "jsdoc/require-throws-type": 7,
     "jsdoc/tag-lines": 3,
     "local/file-overview-sections": 539,
-    "max-depth": 48,
+    "max-depth": 47,
     "prefer-const": 1
   },
   "packages/calypso": {

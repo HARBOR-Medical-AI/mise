@@ -12,7 +12,7 @@ import { Result, Ok, Err, errorStack, grid_render, long_render, listingItems_sor
 import { type ListingItem, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import chalk from 'chalk';
 
-import { folderListing_read, type FolderListing } from './folderListing.js';
+import { folderListing_keep, folderListing_read, type FolderListing } from './folderListing.js';
 import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
 import { backendInstalled_get, type KeptListing, type ListingCache } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
@@ -38,6 +38,8 @@ export interface VfsListing {
   fresh: boolean;
   /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
   unread?: string;
+  /** True when the path is not a folder: its one row is its own entry, found in its parent. */
+  entry?: boolean;
 }
 
 export class VFS {
@@ -76,8 +78,7 @@ export class VFS {
       const fetched: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), {});
       if (!fetched.ok || fetched.value.unread !== null) return;
       const items: ListingItem[] = fetched.value.items;
-      if (since === undefined) listingCache_get().cache_set(effectivePath, items);
-      else listingCache_get().cache_set(effectivePath, items, { since });
+      folderListing_keep(listingCache_get(), effectivePath, items, since);
       ambient_publish({
         kind: 'envelope',
         envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items, fresh: true }] } },
@@ -134,7 +135,7 @@ export class VFS {
         // descend into, so return the matching cached entry itself.
         const parentLeaf: ListingItem | null = this.leafFromParentCache_get(effectivePath);
         if (parentLeaf) {
-          return Ok({ path: effectivePath, items: [parentLeaf], fresh: true });
+          return Ok({ path: effectivePath, items: [parentLeaf], fresh: true, entry: true });
         }
       }
 
@@ -152,8 +153,7 @@ export class VFS {
         // Cache the results, where the backend lets them be kept, unless a
         // change to the folder landed while they were being read.
         if (cacheable && unread === null) {
-          if (since === undefined) listCache.cache_set(effectivePath, items);
-          else listCache.cache_set(effectivePath, items, { since });
+          folderListing_keep(listCache, effectivePath, items, since);
         }
 
         return Ok(unread === null ? { path: effectivePath, items, fresh: true } : { path: effectivePath, items, fresh: true, unread });
@@ -166,7 +166,7 @@ export class VFS {
       const entry: ListingItem | null = await this.entryFromParent_fetch(effectivePath);
       if (entry !== null) {
         errorStack.checkpoint_drain(beforeList);
-        return Ok({ path: effectivePath, items: [entry], fresh: true });
+        return Ok({ path: effectivePath, items: [entry], fresh: true, entry: true });
       }
       return Err();
     } catch (error: unknown) {
@@ -209,12 +209,13 @@ export class VFS {
     } else {
       // The parent is read only to find one name; what it could not read is not this answer's.
       const parentMark: number = errorStack.checkpoint_mark();
+      const since: number | undefined = listCache.stamp_take?.();
       const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
       errorStack.checkpoint_drain(parentMark);
       if (parentResult.ok) {
         parentItems = parentResult.value.items;
         parentWhole = parentResult.value.unread === null;
-        if (parentWhole) listCache.cache_set(parentPath, parentItems);
+        if (parentWhole) folderListing_keep(listCache, parentPath, parentItems, since);
       }
     }
 
@@ -257,12 +258,13 @@ export class VFS {
     let parentItems: ListingItem[] | null = cached?.fresh === true ? cached.data : null;
     if (parentItems === null) {
       const parentMark: number = errorStack.checkpoint_mark();
+      const since: number | undefined = listingCache_get().stamp_take?.();
       const parent: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), {});
       // The parent was only asked to find one name; what it could not read is not this listing's.
       errorStack.checkpoint_drain(parentMark);
       if (!parent.ok) return null;
       parentItems = parent.value.items;
-      if (parent.value.unread === null && listingCache_holds(parentPath)) listingCache_get().cache_set(parentPath, parentItems);
+      if (parent.value.unread === null && listingCache_holds(parentPath)) folderListing_keep(listingCache_get(), parentPath, parentItems, since);
     }
     const item: ListingItem | undefined = parentItems.find((candidate: ListingItem): boolean => candidate.name === baseName);
     if (!item || itemType_isContainer(item.type)) return null;

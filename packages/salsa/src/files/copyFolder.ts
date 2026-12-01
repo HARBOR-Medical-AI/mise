@@ -119,6 +119,9 @@ export async function copyFolder_prove(dest: string): Promise<VfsOutcome> {
   return copyFolder_proveOn(acts, dest);
 }
 
+/** How the folder a copy goes into came to be there: `held` already, or `made` for this copy. */
+export type FolderSettled = 'held' | 'made';
+
 /**
  * Settles the folder a copy goes into, made when nothing holds it: one
  * folder there is taken as it is; nothing there, directly in a folder
@@ -127,20 +130,25 @@ export async function copyFolder_prove(dest: string): Promise<VfsOutcome> {
  *
  * @param dest - The folder's absolute path.
  * @param options - The check asked of the folder before it is made.
- * @returns Done when one folder is there to copy into; else why not: a
- *   file, several holders, no folder above it, a proof that failed, a
- *   check's refusal, or a folder that turned up before it was made (`EEXIST`).
+ * @returns Whether one folder was there already or was made for the copy;
+ *   else why not: a file, several holders, no folder above it, a proof
+ *   that failed, a check's refusal, or a folder that turned up before it
+ *   was made (`EEXIST`).
  *
  * @example
  * ```ts
- * const settled: VfsOutcome = await copyFolder_settle('/home/ada/results');
+ * const settled: VfsOutcome<FolderSettled> = await copyFolder_settle('/home/ada/results');
+ * const made: boolean = settled.ok && settled.value === 'made';
  * ```
  */
-export async function copyFolder_settle(dest: string, options: Pick<CpOptions, 'finalPath_check'> = {}): Promise<VfsOutcome> {
+export async function copyFolder_settle(dest: string, options: Pick<CpOptions, 'finalPath_check'> = {}): Promise<VfsOutcome<FolderSettled>> {
   const acts: HolderClient | null = await copyClient_bind(dest);
   if (acts === null) return vfs_failFromStack('EIO');
   const there: PathAnswer = await pathHolders_answer(dest, acts);
-  if (there.kind !== 'absent') return copyFolder_judge(dest, there);
+  if (there.kind !== 'absent') {
+    const judged: VfsOutcome = copyFolder_judge(dest, there);
+    return judged.ok ? vfs_ok('held') : judged;
+  }
   const parent: string = path.posix.dirname(dest);
   const above: VfsOutcome = await copyFolder_proveOn(acts, parent);
   if (!above.ok) return vfs_fail(above.errno, `${dest} could not be made: ${above.reason ?? errno_words(above.errno)}`);
@@ -148,5 +156,5 @@ export async function copyFolder_settle(dest: string, options: Pick<CpOptions, '
   if (!allowed.ok) return allowed;
   const made: Result<FolderPosted> = await acts.folder_create(dest);
   if (!made.ok) return vfs_failFromStack('EIO');
-  return made.value === 'made' ? vfs_ok(true) : vfs_fail('EEXIST', `${dest} was proved free${folderNotMade_say(made.value)}`);
+  return made.value === 'made' ? vfs_ok('made') : vfs_fail('EEXIST', `${dest} was proved free${folderNotMade_say(made.value)}`);
 }
