@@ -48,8 +48,13 @@ export interface OutgoingEntry {
   readonly name: string | null;
   /** Its path, as the bytes the filesystem holds. */
   readonly path: Buffer;
-  /** A regular file, a link followed to one; or anything else, never read. */
-  readonly kind: 'file' | 'other';
+  /**
+   * A regular file, a link followed to one; a FIFO, a socket or a device
+   * (`special`), never read nor uploaded; a folder the walk could not look
+   * inside (`folder`: its name is not text, or it cannot be read), never
+   * removed; or anything else (a link to a folder, an entry `stat` refuses).
+   */
+  readonly kind: 'file' | 'special' | 'folder' | 'other';
   /** A regular file's size in bytes; 0 for anything else. */
   readonly size: number;
 }
@@ -89,7 +94,7 @@ export interface WorkHashed {
  *
  * @example
  * ```ts
- * const judged: ClearJudgement = { closed: [], unclosed: [], folders: [] };
+ * const judged: ClearJudgement = { closed: [], unclosed: [], folders: [], kept: [] };
  * ```
  */
 export interface ClearJudgement {
@@ -99,6 +104,8 @@ export interface ClearJudgement {
   readonly unclosed: readonly OutgoingEntry[];
   /** The folders walked into, each after the folders inside it. */
   readonly folders: readonly Buffer[];
+  /** The folders the walk could not look inside: never removed. */
+  readonly kept: readonly OutgoingEntry[];
 }
 
 /**
@@ -151,6 +158,22 @@ export function closedReceipt_make(text: string): ClosedFile {
 }
 
 /**
+ * The code of a system error (`ENOENT`, `EACCES`), when it has one.
+ *
+ * @param error - What was thrown.
+ * @returns The code, or null.
+ *
+ * @example
+ * ```ts
+ * errnoCode_get(Object.assign(new Error('gone'), { code: 'ENOENT' })); // 'ENOENT'
+ * ```
+ */
+export function errnoCode_get(error: unknown): string | null {
+  // Not `instanceof Error`: an error from another realm (a test's VM, a worker) is still an error.
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : null;
+}
+
+/**
  * Whether two hashes of a file agree.
  *
  * @param one - One.
@@ -170,11 +193,12 @@ export function digests_agree(one: ClosedFile, other: ClosedFile | undefined): b
  * What a close records as closed, once the upload is in: every file hashed
  * before it whose bytes are the same after it and that CUBE lists under the
  * folder at that size. What it cannot stand behind is said, with the counts
- * expected and listed; "changed" only for bytes seen to change.
+ * expected and listed, the files that appeared during the upload, and
+ * "changed" only for bytes seen to change.
  *
  * @param folder - The CUBE folder the close uploaded to.
  * @param before - The work as hashed before the upload.
- * @param after - The work's files as hashed after it, by name.
+ * @param after - The work as walked and hashed after it.
  * @param listing - What CUBE lists under the folder, sizes by name; or why it could not be listed.
  * @returns The files closed.
  *
@@ -183,19 +207,23 @@ export function digests_agree(one: ClosedFile, other: ClosedFile | undefined): b
  * const closed: ClosedFile[] = closedFiles_decide('/home/alice/berth/0b6c…', before, after, listing);
  * ```
  */
-export function closedFiles_decide(folder: string, before: WorkHashed, after: ReadonlyMap<string, ClosedFile>, listing: ReadonlyMap<string, number> | string): ClosedFile[] {
+export function closedFiles_decide(folder: string, before: WorkHashed, after: WorkHashed, listing: ReadonlyMap<string, number> | string): ClosedFile[] {
   const expected: number = before.entries.length;
+  const walkedBefore: ReadonlySet<string> = new Set<string>(before.entries.map((entry: OutgoingEntry): string => entry.path.toString('latin1')));
+  const appeared: number = after.entries.filter((entry: OutgoingEntry): boolean => !walkedBefore.has(entry.path.toString('latin1'))).length;
+  const appearedSaid: string = appeared > 0 ? `; ${count_say(appeared, 'file')} appeared during the upload` : '';
   if (typeof listing === 'string') {
-    sink_dataLine(`berth: close: cannot list ${folder} to check the upload (${listing}): ${String(expected)} expected, none listed; ${count_say(expected, 'file')} not recorded as closed, so berth clear will ask about them`);
+    sink_dataLine(`berth: close: cannot list ${folder} to check the upload (${listing}): ${String(expected)} expected, none listed${appearedSaid}; ${count_say(expected + appeared, 'file')} not recorded as closed, so berth clear will ask about them`);
     return [];
   }
   const files: ClosedFile[] = [...before.files.values()];
-  const changed: number = files.filter((file: ClosedFile): boolean => after.has(file.name) && !digests_agree(file, after.get(file.name))).length;
-  const closed: ClosedFile[] = files.filter((file: ClosedFile): boolean => digests_agree(file, after.get(file.name)) && listing.get(file.name) === file.size);
-  if (closed.length < expected) {
+  const changed: number = files.filter((file: ClosedFile): boolean => after.files.has(file.name) && !digests_agree(file, after.files.get(file.name))).length;
+  const closed: ClosedFile[] = files.filter((file: ClosedFile): boolean => digests_agree(file, after.files.get(file.name)) && listing.get(file.name) === file.size);
+  const unverified: number = expected - closed.length + appeared;
+  if (unverified > 0) {
     const listed: number = before.entries.filter((entry: OutgoingEntry): boolean => entry.name !== null && listing.has(entry.name)).length;
     const changes: string = changed > 0 ? `; ${count_say(changed, 'file')} changed during the upload` : '';
-    sink_dataLine(`berth: close: ${folder} lists ${String(listed)} of the ${String(expected)} expected${changes}; ${count_say(expected - closed.length, 'file')} not recorded as closed, so berth clear will ask about them`);
+    sink_dataLine(`berth: close: ${folder} lists ${String(listed)} of the ${String(expected)} expected${changes}${appearedSaid}; ${count_say(unverified, 'file')} not recorded as closed, so berth clear will ask about them`);
   }
   return closed;
 }

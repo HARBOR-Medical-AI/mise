@@ -737,6 +737,51 @@ describe('berth clear', () => {
     expect(readdirSync(join(outgoing, 'results'))).toEqual(['late.nii']);
   });
 
+  it('refuses a clear whose outgoing folder cannot be read, before any anchor or the state is touched', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    await builtin_berth(['anchor', '~/uploads/weights']);
+    const locked: string = join(root, 'locked');
+    mkdirSync(join(locked, 'outgoing'), { recursive: true });
+    writeFileSync(join(locked, 'outgoing', 'work.txt'), 'work');
+    chmodSync(locked, 0o000);
+    process.env['MISE_BERTH_OUTGOING'] = join(locked, 'outgoing');
+    const result = await builtin_berth(['clear']);
+    chmodSync(locked, 0o755);
+    expect(strip(result.renderedErr)).toBe(`berth: clear: cannot read ${join(locked, 'outgoing')} (EACCES)\n`);
+    expect(process.exitCode).toBe(1);
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(existsSync(join(anchors, 'weights'))).toBe(true);
+    expect(berthState_read(anchors).anchors).toHaveLength(1);
+    expect(readFileSync(join(locked, 'outgoing', 'work.txt'), 'utf8')).toBe('work');
+  });
+
+  it('never removes a folder it cannot look inside, and says it kept it and why', async () => {
+    const odd: Buffer = Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([0xff])]);
+    mkdirSync(odd);
+    for (const name of ['a', 'b', 'c']) writeFileSync(Buffer.concat([odd, Buffer.from(`/${name}.txt`)]), name);
+    writeFileSync(join(outgoing, 'loose.txt'), 'loose');
+    const result = await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(1));
+    expect(readdirSync(odd)).toHaveLength(3);
+    expect(existsSync(join(outgoing, 'loose.txt'))).toBe(false);
+    expect(dataLines).toContain(`berth: clear: kept ${odd.toString('utf8')}: a folder clear cannot look inside (its name is not UTF-8 text); remove it yourself`);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+  });
+
+  it('never removes a folder it cannot read', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    mkdirSync(join(outgoing, 'locked'));
+    writeFileSync(join(outgoing, 'locked', 'held.txt'), 'held');
+    chmodSync(join(outgoing, 'locked'), 0o000);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'locked'), 0o755);
+    expect(readFileSync(join(outgoing, 'locked', 'held.txt'), 'utf8')).toBe('held');
+    expect(dataLines).toContain(`berth: clear: kept ${join(outgoing, 'locked')}: a folder clear cannot look inside (it cannot be read); remove it yourself`);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+  });
+
   it('asks about a FIFO, never opening it, and keeps it when declined', async () => {
     execFileSync('mkfifo', [join(outgoing, 'pipe')]);
     closed_record(['pipe', '']);

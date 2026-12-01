@@ -43,7 +43,7 @@
  * @module
  */
 import { createHash, randomUUID, type Hash } from 'node:crypto';
-import { createReadStream, existsSync, fstatSync, readdirSync, statSync, type Dirent, type ReadStream } from 'node:fs';
+import { createReadStream, fstatSync, readdirSync, statSync, type Dirent, type ReadStream } from 'node:fs';
 import { hostname } from 'node:os';
 import { posix } from 'node:path';
 
@@ -54,7 +54,7 @@ import { envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { repl_confirm } from '../../core/question.js';
 import { sink_dataLine } from '../../core/sink.js';
-import { closedFiles_decide, closedReceipt_make, name_text, type FileDigest, type OutgoingEntry, type OutgoingWalk, type WorkHashed } from './berthClosed.js';
+import { closedFiles_decide, closedReceipt_make, errnoCode_get, name_text, type FileDigest, type OutgoingEntry, type OutgoingWalk, type WorkHashed } from './berthClosed.js';
 import {
   berthHome_get, feedName_set, feedRoot_create, folderContents_upload, pluginChild_run, remoteEntry_read, remoteTree_list,
   type AttachOutcome, type RemoteEntry, type RemoteFile, type UploadOutcome,
@@ -113,18 +113,21 @@ interface WalkFill {
 }
 
 /**
- * One entry as walked: a regular file when its name is text and `stat`,
- * links followed, says so; anything else otherwise.
+ * One entry as walked, by what `stat`, links followed, says it is: a
+ * regular file; a FIFO, a socket or a device; a folder the walk could not
+ * look inside; or anything else.
  *
  * @param path - Its path.
  * @param name - Its name, or null when its name is not text.
+ * @param folder - Whether the entry itself is a folder (one the walk did not walk into).
  * @returns The entry.
  */
-function entry_classify(path: Buffer, name: string | null): OutgoingEntry {
-  if (name === null) return { name, path, kind: 'other', size: 0 };
+function entry_classify(path: Buffer, name: string | null, folder: boolean): OutgoingEntry {
+  if (folder) return { name, path, kind: 'folder', size: 0 };
   try {
     const stats: ReturnType<typeof statSync> = statSync(path, { throwIfNoEntry: false });
     if (stats?.isFile() === true) return { name, path, kind: 'file', size: stats.size };
+    if (stats !== undefined && (stats.isFIFO() || stats.isSocket() || stats.isCharacterDevice() || stats.isBlockDevice())) return { name, path, kind: 'special', size: 0 };
   } catch {
     // An entry that cannot be stat'ed is not a regular file.
   }
@@ -165,7 +168,7 @@ function folder_walk(folder: Buffer, listed: readonly Dirent<Buffer>[], prefix: 
       walk.folders.push(path);
       continue;
     }
-    walk.entries.push(entry_classify(path, name));
+    walk.entries.push(entry_classify(path, name, entry.isDirectory()));
   }
 }
 
@@ -174,7 +177,7 @@ function folder_walk(folder: Buffer, listed: readonly Dirent<Buffer>[], prefix: 
  *
  * @param outgoing - The outgoing folder.
  * @returns Its entries and the folders under it; none when it is not there.
- * @throws {Error} When it is there and cannot be read: an unread folder is never an empty one.
+ * @throws {Error} When it cannot be read for any reason but its absence: an unread folder is never an empty one.
  *
  * @example
  * ```ts
@@ -183,10 +186,14 @@ function folder_walk(folder: Buffer, listed: readonly Dirent<Buffer>[], prefix: 
  */
 export function outgoing_walk(outgoing: string): OutgoingWalk {
   const walk: WalkFill = { entries: [], folders: [] };
-  if (!existsSync(outgoing)) return walk;
   const top: Buffer = Buffer.from(outgoing);
-  const listed: Dirent<Buffer>[] | null = folderEntries_read(top);
-  if (listed === null) throw new Error(`cannot read ${outgoing}`);
+  let listed: Dirent<Buffer>[];
+  try {
+    listed = readdirSync(top, { withFileTypes: true, encoding: 'buffer' });
+  } catch (error: unknown) {
+    if (errnoCode_get(error) === 'ENOENT') return walk;
+    throw new Error(`cannot read ${outgoing} (${errnoCode_get(error) ?? String(error)})`);
+  }
   folder_walk(top, listed, '', walk);
   return walk;
 }
@@ -231,7 +238,12 @@ export async function fileDigest_read(path: Buffer): Promise<FileDigest | null> 
     await new Promise<void>((resolve: () => void, reject: (error: Error) => void): void => {
       const stream: ReadStream = createReadStream(path);
       stream.on('open', (fd: number): void => {
-        if (!fstatSync(fd).isFile()) stream.destroy(new Error('not a regular file'));
+        // A file that cannot be stat'ed once open is a file that cannot be read.
+        try {
+          if (!fstatSync(fd).isFile()) stream.destroy(new Error('not a regular file'));
+        } catch (error: unknown) {
+          stream.destroy(error instanceof Error ? error : new Error(String(error)));
+        }
       });
       stream.on('data', (chunk: string | Buffer): void => {
         const bytes: Buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
@@ -311,14 +323,28 @@ async function uploadListing_read(folder: string): Promise<Map<string, number> |
  * @returns The files closed.
  */
 async function closedFiles_settle(outgoing: string, folder: string, before: WorkHashed): Promise<ClosedFile[]> {
-  let after: Map<string, ClosedFile>;
+  let after: WorkHashed;
   try {
-    after = await outgoingFiles_hash(outgoingWork_list(outgoing));
+    after = await outgoingWork_hash(outgoing);
   } catch {
     // The folder cannot be read again: nothing is seen unchanged, so nothing is closed.
-    after = new Map<string, ClosedFile>();
+    after = { entries: [], files: new Map<string, ClosedFile>() };
   }
   return closedFiles_decide(folder, before, after, await uploadListing_read(folder));
+}
+
+/**
+ * Refuses a close whose work holds a FIFO, a socket or a device: the upload
+ * would wait on it for ever. Refused before anything is written or uploaded.
+ *
+ * @param work - The work of the outgoing folder.
+ * @throws {BerthRefusal} Naming each such entry.
+ */
+function specialEntries_refuse(work: readonly OutgoingEntry[]): void {
+  const special: OutgoingEntry[] = work.filter((entry: OutgoingEntry): boolean => entry.kind === 'special');
+  if (special.length === 0) return;
+  const named: string = special.map((entry: OutgoingEntry): string => entry.path.toString('utf8')).join(', ');
+  throw new BerthRefusal(`close: ${special.length === 1 ? 'an entry' : `${String(special.length)} entries`} that cannot be uploaded (a FIFO, a socket or a device): ${named}; move or remove them first`);
 }
 
 /**
@@ -639,6 +665,7 @@ export async function close_run(places: BerthPlaces, request: CloseRequest): Pro
   if (request.infeed !== null && request.newfeed) throw new BerthRefusal('close: --infeed and --newfeed are two places; give one');
   const work: OutgoingEntry[] = outgoingWork_list(places.outgoing);
   if (work.length === 0) throw new BerthRefusal(`close: ${places.outgoing} is empty; nothing to close`);
+  specialEntries_refuse(work);
   const state: BerthState = berthState_read(places.anchors);
   const placement: BerthPlacement = closePlacement_decide(state.anchors, request);
   const home: string = (await berthHome_get()).replace(/\/$/, '');

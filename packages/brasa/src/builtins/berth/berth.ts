@@ -38,7 +38,7 @@
  *
  * @module
  */
-import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 import chalk from 'chalk';
@@ -55,7 +55,7 @@ import { TRANSFER_JOBS_OPTION, transferJobs_resolve, type TransferJobs } from '.
 import { repl_confirm } from '../../core/question.js';
 import { sink_dataLine, sink_get } from '../../core/sink.js';
 import { close_run, fileDigest_read, outgoing_walk, WORK_TITLE } from './berthClose.js';
-import { closedRecord_match, digests_agree, type ClearJudgement, type FileDigest, type OutgoingEntry, type OutgoingWalk } from './berthClosed.js';
+import { closedRecord_match, digests_agree, errnoCode_get, type ClearJudgement, type FileDigest, type OutgoingEntry, type OutgoingWalk } from './berthClosed.js';
 import {
   berthHome_get, berthPath_resolve, nodeStatus_get, remoteEntry_read, remoteFile_locate, remoteFile_open, remoteFiles_memoRun, remoteTree_list,
   type RemoteBytes, type RemoteEntry, type RemoteFile,
@@ -499,12 +499,14 @@ async function outgoing_judge(outgoing: string, closed: readonly ClosedFile[] | 
   const walked: OutgoingWalk = outgoing_walk(outgoing);
   const closedEntries: OutgoingEntry[] = [];
   const unclosed: OutgoingEntry[] = [];
+  const kept: OutgoingEntry[] = walked.entries.filter((entry: OutgoingEntry): boolean => entry.kind === 'folder');
   for (const entry of walked.entries) {
+    if (entry.kind === 'folder') continue;
     const record: ClosedFile | null = closedRecord_match(entry, recorded);
     const digest: FileDigest | null = record === null ? null : await fileDigest_read(entry.path);
     (record !== null && digest !== null && digests_agree(record, { name: record.name, ...digest }) ? closedEntries : unclosed).push(entry);
   }
-  return { closed: closedEntries, unclosed, folders: walked.folders };
+  return { closed: closedEntries, unclosed, folders: walked.folders, kept };
 }
 
 /**
@@ -523,19 +525,45 @@ function folderEmpty_is(folder: Buffer): boolean {
 
 /**
  * Empties the outgoing folder of what a clear judged: each entry it walked,
- * then each folder it walked into that is empty by then. An entry that came
- * after the walk stays, and so does the folder that holds it; the outgoing
- * folder itself stays, since a berth's places are mounts.
+ * one by one and never a folder's whole tree, then each folder it walked
+ * into that is empty by then. An entry that came after the walk stays, and
+ * so does the folder that holds it; a folder the walk could not look inside
+ * is never among them; the outgoing folder itself stays, since a berth's
+ * places are mounts.
  *
- * @param entries - The entries judged.
+ * @param entries - The entries judged: none of them a folder.
  * @param folders - The folders walked into, each after the folders inside it.
  */
 function folder_empty(entries: readonly OutgoingEntry[], folders: readonly Buffer[]): void {
   const walkedFolders: ReadonlySet<Buffer> = new Set<Buffer>(folders);
   for (const path of [...entries.map((entry: OutgoingEntry): Buffer => entry.path), ...folders]) {
-    if (walkedFolders.has(path) && !folderEmpty_is(path)) continue;
-    rmSync(path, { recursive: true, force: true });
+    const folder: boolean = walkedFolders.has(path);
+    if (folder && !folderEmpty_is(path)) continue;
+    // A link (to a folder too) goes as a link, which a removal without `recursive` refuses for a folder's link.
+    const link: boolean = !folder && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    // A folder found empty, a link, or one entry that is not a folder: never a tree.
+    rmSync(path, { recursive: folder || link, force: true });
   }
+}
+
+/**
+ * What stands in the outgoing folder after a clear, in words.
+ *
+ * @param outgoing - The outgoing folder.
+ * @param kept - The folders the clear could not look inside.
+ * @returns The words after `cleared N anchors`.
+ */
+function outgoingAfter_say(outgoing: string, kept: number): string {
+  let staying: number;
+  try {
+    staying = readdirSync(outgoing).length;
+  } catch (error: unknown) {
+    if (errnoCode_get(error) !== 'ENOENT') return `; ${outgoing} cannot be read after the clear (${errnoCode_get(error) ?? String(error)})`;
+    staying = 0;
+  }
+  if (staying === 0) return ` and emptied ${outgoing}`;
+  const came: string = kept === 0 ? ' that came while clear ran' : '';
+  return ` and ${outgoing} keeps ${String(staying)} ${staying === 1 ? 'entry' : 'entries'}${came}`;
 }
 
 /**
@@ -564,11 +592,13 @@ async function clear_run(): Promise<CommandEnvelope> {
   for (const name of readdirSync(places.anchors)) {
     if (name !== BERTH_STATE_FILE) rmSync(join(places.anchors, name), { recursive: true, force: true });
   }
-  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [] }));
+  // A clear consumes the close's receipt: a file of the same name and bytes written later is asked about until the next close.
+  berthState_update(places.anchors, (now: BerthState): BerthState => ({ ...now, anchors: [], closed: [] }));
   folder_empty([...judged.closed, ...judged.unclosed], judged.folders);
-  const staying: number = existsSync(places.outgoing) ? readdirSync(places.outgoing).length : 0;
-  const outgoing: string = staying === 0 ? `emptied ${places.outgoing}` : `${places.outgoing} keeps ${String(staying)} ${staying === 1 ? 'entry' : 'entries'} that came while clear ran`;
-  return envelope_ok(`${chalk.gray(`cleared ${count_say(state.anchors.length, 'anchor')} and ${outgoing}`)}\n`);
+  for (const folder of judged.kept) {
+    sink_dataLine(`berth: clear: kept ${folder.path.toString('utf8')}: a folder clear cannot look inside (${folder.name === null ? 'its name is not UTF-8 text' : 'it cannot be read'}); remove it yourself`);
+  }
+  return envelope_ok(`${chalk.gray(`cleared ${count_say(state.anchors.length, 'anchor')}${outgoingAfter_say(places.outgoing, judged.kept.length)}`)}\n`);
 }
 
 /** What a `berth` line may hold. */

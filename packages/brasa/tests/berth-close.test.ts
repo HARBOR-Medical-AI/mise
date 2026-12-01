@@ -67,6 +67,8 @@ function upload_fake(local: string, target: string): { transferredCount: number;
     let content: string;
     try {
       if (uploadFailures.has(basename(path))) throw new Error('refused');
+      // The real uploader waits for ever on a FIFO; the double fails it unread.
+      if (!statSync(path).isFile()) throw new Error('not a regular file');
       content = readFileSync(path, 'utf8');
     } catch {
       failedCount += 1;
@@ -676,6 +678,7 @@ describe('berth close, then berth clear: what the close returned', () => {
       if (basename(local) === 'results') writeFileSync(join(outgoing, 'results', 'late.nii'), 'LATE');
     };
     await builtin_berth(['close']);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 2 of the 2 expected; 1 file appeared during the upload; 1 file not recorded as closed, so berth clear will ask about them`);
     expect(closedNames()).toEqual(['berth.json', 'notes.md', 'results/seg.nii']);
     await clear_decline(1);
     expect(readFileSync(join(outgoing, 'results', 'late.nii'), 'utf8')).toBe('LATE');
@@ -719,6 +722,30 @@ describe('berth close, then berth clear: what the close returned', () => {
     await clear_decline(2);
     expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('NOTEZ');
     expect(readFileSync(join(outgoing, 'old.txt'), 'utf8')).toBe('old');
+  });
+
+  it('refuses a close whose outgoing folder holds a FIFO, naming it, before anything is written or uploaded', async () => {
+    anchors_stand(SUB01);
+    execFileSync('mkfifo', [join(outgoing, 'results', 'pipe')]);
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: an entry that cannot be uploaded (a FIFO, a socket or a device): ${join(outgoing, 'results', 'pipe')}; move or remove them first\n`);
+    expect(process.exitCode).toBe(1);
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(existsSync(join(outgoing, 'berth.json'))).toBe(false);
+    expect(berthState_read(anchors).lastClosedAt).toBeNull();
+  });
+
+  it('a clear consumes the receipt: the same name and bytes written after it are asked about until the next close', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(berthState_read(anchors).closed).toEqual([]);
+    writeFileSync(join(outgoing, 'notes.md'), 'notes');
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(`berth: clear: ${outgoing} holds 1 file not yet closed; remove them and every anchor?`);
+    expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('notes');
   });
 
   it('the record edited after the close is asked about', async () => {
