@@ -70,6 +70,18 @@ describe('cp through a link', () => {
     expect(store.entries.has(`${HOME}/backup/set`)).toBe(false);
   });
 
+  it('copies into a folder through a link to a link, with several sources or a target directory: the destination is followed to its folder', async () => {
+    const chained: string = `${HOME}/l1`;
+    store.entries.set(chained, { type: 'link', target: VIA_FEED });
+    store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
+    store.entries.set(`${HOME}/b.txt`, { type: 'file', content: 'b\n' });
+    store.entries.set(`${HOME}/c.txt`, { type: 'file', content: 'c\n' });
+    expect((await builtin_cp([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
+    expect((await builtin_cp(['--target-directory', chained, `${HOME}/c.txt`])).status).toBe('ok');
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) expect(store.entries.get(`${LINKED}/${name}`)?.content).toBe(`${name[0] ?? ''}\n`);
+    expect(store.entries.get(chained)).toEqual({ type: 'link', target: VIA_FEED });
+  });
+
   it('forgets the listings of the destination by both its names', async () => {
     await builtin_cp([`${LINKED}/hello.txt`, `${VIA_PROC}/copy.txt`]);
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${VIA_PROC}/copy.txt`);

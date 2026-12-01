@@ -14,7 +14,7 @@
 
 import { Result, Ok, Err } from "../result.js";
 import { errorStack } from "../errorStack.js";
-import { VFSProvider, VFSItem, CpOptions, type HolderProof, type RenameOptions, type VFSSubtree, type WriteOptions } from "./provider.js";
+import { VFSProvider, VFSItem, CpOptions, type HolderProof, type HolderProofOptions, type RenameOptions, type VFSSubtree, type WriteOptions } from "./provider.js";
 import * as path from "path";
 
 import { vfs_ok, vfs_fail, type VfsOutcome } from "./outcome.js";
@@ -298,7 +298,9 @@ export class VFSDispatcher {
 
   /**
    * The path a provider is asked with: as given for a mount, and through
-   * the path resolver for the fallback, when one is registered. An
+   * the path resolver for the fallback, when one is registered. An entry
+   * (what rm, rmdir and a rename's source act on) has only its folder
+   * resolved (the root is the root): a link it names is the link, never what it points at. An
    * operation never proceeds on a guessed path: a path that does not
    * resolve fails the operation.
    *
@@ -306,11 +308,14 @@ export class VFSDispatcher {
    * @param pathStr - The path as asked.
    * @param what - How a resolution failure names the path (`source path`, `path`).
    * @param operation - The verb, for the failure's words.
+   * @param entry - The last part names the entry itself, unresolved.
    * @returns The path to ask with, or why the operation cannot proceed.
    */
-  private async pathFor_provider(provider: VFSProvider, pathStr: string, what: string, operation: string): Promise<VfsOutcome<string>> {
+  private async pathFor_provider(provider: VFSProvider, pathStr: string, what: string, operation: string, entry: boolean = false): Promise<VfsOutcome<string>> {
     if (provider !== this.defaultProvider || !this.pathResolver) return vfs_ok(pathStr);
+    const at: string = path_canonicalize(pathStr);
     try {
+      if (entry) return vfs_ok(at === '/' ? at : path.posix.join(await this.pathResolver(path.posix.dirname(at)), path.posix.basename(at)));
       return vfs_ok(await this.pathResolver(pathStr));
     } catch (e: unknown) {
       const msg: string = e instanceof Error ? e.message : String(e);
@@ -561,6 +566,8 @@ export class VFSDispatcher {
    * so does one with an operand no mount owns (a parent of mounts, or a
    * path below one), as asked or as resolved: such a path is handed to the
    * fallback only for want of an owner, and nothing behind it is a folder.
+   * The source is the entry itself (a link is the link); a link at the end
+   * of the destination is followed.
    *
    * @param src - The absolute path now.
    * @param dest - The absolute path it takes, or with `mvNaming` a folder it goes into.
@@ -571,9 +578,9 @@ export class VFSDispatcher {
     const provider: VFSProvider = this.provider_get(src);
     if (provider !== this.provider_get(dest)) return vfs_fail('EXDEV');
     if (!provider.rename) return vfs_fail('EROFS');
-    const asked: VfsOutcome<never> | null = this.renameOwnerless_refuse(src) ?? this.renameOwnerless_refuse(dest);
+    const asked: VfsOutcome<never> | null = this.mutationOwnerless_refuse(src, 'mv') ?? this.mutationOwnerless_refuse(dest, 'mv');
     if (asked !== null) return asked;
-    const from: VfsOutcome<string> = await this.pathFor_provider(provider, src, 'source path', 'mv');
+    const from: VfsOutcome<string> = await this.pathFor_provider(provider, src, 'source path', 'mv', true);
     if (!from.ok) return from;
     const to: VfsOutcome<string> = await this.pathFor_provider(provider, dest, 'destination path', 'mv');
     if (!to.ok) return to;
@@ -582,7 +589,7 @@ export class VFSDispatcher {
     // than the one its spelling picked. Each is owned by its canonical name.
     const operands: ReadonlyArray<readonly [string, string]> = [[src, from.value], [dest, to.value]];
     for (const [operand, resolved] of operands) {
-      const refused: VfsOutcome<never> | null = this.renameOwnerless_refuse(resolved) ?? this.ownerElsewhere_refuse(provider, operand, resolved, 'mv');
+      const refused: VfsOutcome<never> | null = this.mutationOwnerless_refuse(resolved, 'mv') ?? this.ownerElsewhere_refuse(provider, operand, resolved, 'mv');
       if (refused !== null) return refused;
     }
     if (options === undefined) return provider.rename(from.value, to.value);
@@ -595,20 +602,6 @@ export class VFSDispatcher {
         return final_check(final);
       },
     });
-  }
-
-  /**
-   * The refusal of a rename with an operand no mount owns: a parent of
-   * mounts, or a path below one that the fallback would be handed for want
-   * of an owner. Nothing is moved out of one or into one.
-   *
-   * @param pathStr - An operand, as asked or as resolved.
-   * @returns `EXDEV`, or null when every step up has an owner.
-   */
-  private renameOwnerless_refuse(pathStr: string): VfsOutcome<never> | null {
-    const ownerless: string | null = this.ownerless_find(pathStr);
-    if (ownerless === null) return null;
-    return vfs_fail('EXDEV', `mv: ${ownerless} is a folder of mounts, and nothing is moved out of it or into it`);
   }
 
   /**
@@ -649,27 +642,30 @@ export class VFSDispatcher {
 
   /**
    * Proves what holds a path, through the mount that owns it, resolved as
-   * every operation on that path is resolved (the same provider, the same
+   * the act it decides is resolved (the same provider, the same
    * `pathFor_provider`), so a proof and the act it allows are about one
-   * place. A path no provider owns, or one whose proof would walk up through
-   * a parent of mounts, is an error: mount names are not an absence. So is
-   * one that resolves to a path another mount owns (`EXDEV`): the provider
-   * chosen for the path as asked holds nothing of that path's.
+   * place: the entry itself for rm, rmdir and a rename's source (`entry`),
+   * a link at the end followed for anything else. A path no provider owns,
+   * or one whose proof would walk up through a parent of mounts, is an
+   * error: mount names are not an absence. So is one that resolves to a
+   * path another mount owns (`EXDEV`): the provider chosen for the path as
+   * asked holds nothing of that path's.
    *
    * @param pathStr - The absolute path.
+   * @param options - Whether the last part names the entry itself.
    * @returns What holds it, or why that could not be proved.
    *
    * @example
    * ```ts
-   * const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove('/home/ada/x');
+   * const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove('/home/ada/x', { entry: true });
    * ```
    */
-  async holder_prove(pathStr: string): Promise<VfsOutcome<HolderProof>> {
+  async holder_prove(pathStr: string, options: HolderProofOptions = {}): Promise<VfsOutcome<HolderProof>> {
     const unowned: VfsOutcome<never> | null = this.ownerless_refuse(pathStr);
     if (unowned !== null) return unowned;
     const provider: VFSProvider = this.provider_get(pathStr);
     if (!provider.holder_prove) return vfs_fail('EROFS', `cannot prove what holds ${path_canonicalize(pathStr)}: its mount offers no proof`);
-    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'prove');
+    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', 'prove', options.entry === true);
     if (!at.ok) return at;
     const resolved: VfsOutcome<never> | null = this.ownerless_refuse(at.value) ?? this.ownerElsewhere_refuse(provider, pathStr, at.value, 'prove');
     return resolved ?? provider.holder_prove(at.value);
@@ -695,7 +691,8 @@ export class VFSDispatcher {
   }
 
   /**
-   * The path a removal hands its provider, owned as rename's operands are:
+   * The path a removal hands its provider, the entry itself (only its folder
+   * resolved: a link is removed, never what it points at), owned as rename's operands are:
    * no operand a parent of mounts (or below one), as asked or as resolved,
    * and the resolved path the same provider's own.
    *
@@ -705,26 +702,27 @@ export class VFSDispatcher {
    * @returns The path to ask with, or why the removal is not asked (`EXDEV`, `EIO`).
    */
   private async removalPath_resolve(provider: VFSProvider, pathStr: string, operation: string): Promise<VfsOutcome<string>> {
-    const asked: VfsOutcome<never> | null = this.removalOwnerless_refuse(pathStr, operation);
+    const asked: VfsOutcome<never> | null = this.mutationOwnerless_refuse(pathStr, operation);
     if (asked !== null) return asked;
-    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', operation);
+    const at: VfsOutcome<string> = await this.pathFor_provider(provider, pathStr, 'path', operation, true);
     if (!at.ok) return at;
-    return this.removalOwnerless_refuse(at.value, operation) ?? this.ownerElsewhere_refuse(provider, pathStr, at.value, operation) ?? at;
+    return this.mutationOwnerless_refuse(at.value, operation) ?? this.ownerElsewhere_refuse(provider, pathStr, at.value, operation) ?? at;
   }
 
   /**
-   * The refusal of a removal with a path no mount owns: a parent of mounts,
-   * or a path below one that the fallback would be handed for want of an
-   * owner. Nothing is removed from one.
+   * The refusal of a rename or a removal with an operand no mount owns: a
+   * parent of mounts, or a path below one that the fallback would be handed
+   * for want of an owner. Nothing is moved out of one or into one, or removed.
    *
-   * @param pathStr - The path, as asked or as resolved.
-   * @param operation - The verb.
+   * @param pathStr - An operand, as asked or as resolved.
+   * @param operation - The verb (`mv`, `rm`, `rmdir`).
    * @returns `EXDEV`, or null when every step up has an owner.
    */
-  private removalOwnerless_refuse(pathStr: string, operation: string): VfsOutcome<never> | null {
+  private mutationOwnerless_refuse(pathStr: string, operation: string): VfsOutcome<never> | null {
     const ownerless: string | null = this.ownerless_find(pathStr);
     if (ownerless === null) return null;
-    return vfs_fail('EXDEV', `${operation}: ${ownerless} is a folder of mounts, and nothing is removed from it`);
+    const nothing: string = operation === 'mv' ? 'moved out of it or into it' : 'removed from it';
+    return vfs_fail('EXDEV', `${operation}: ${ownerless} is a folder of mounts, and nothing is ${nothing}`);
   }
 
   /**

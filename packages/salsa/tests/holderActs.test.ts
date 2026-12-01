@@ -38,6 +38,8 @@ import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { pathHolders_prove, type PathProof } from '../src/files/proof';
 import { folderByPath_delete, path_remove } from '../src/files/removal';
 import { files_move, path_move } from '../src/files/move';
+import { PathMapper, logicalPath_resolve, pathMapper_get } from '../src/files/pathMapper';
+import { VFSDispatcher } from '@fnndsc/fond';
 import { CubePages, href_of, type Paged, type Rows } from './support/cubePages';
 
 /** What the case's CUBE holds, served to the memo's lookup and to a fresh one alike. */
@@ -442,6 +444,93 @@ describe('a move into what is moved, or of a link', () => {
       ok: false, errno: 'EPERM', reason: '/home/ada/l is a link, and a link cannot be moved; remove it and make it again: nothing was moved',
     });
     nothingChanged();
+  });
+});
+
+describe('a name ending in .chrislink is a link\'s only among the links', () => {
+  it('moves a file and a folder so named by their ids, keeping their exact names and kinds; a link drops the mark', async () => {
+    cube_serve({
+      'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/scan.chrislink' }]] },
+      'dirs /home/ada': { pages: [[{ id: 7, path: 'home/ada/notes.chrislink' }]] },
+      'links /home/ada': { pages: [[{ id: 5, fname: 'home/ada/kept.chrislink' }]] },
+    });
+    mockIO.file_locate.mockResolvedValue(Ok('/home/ada/scan.chrislink'));
+    expect(await provider.rename('/home/ada/scan.chrislink', '/home/ada/notes.chrislink', { mvNaming: true })).toEqual({ ok: true, value: true });
+    expect(mockIO.file_moveById).toHaveBeenCalledWith(31, '/home/ada/notes.chrislink/scan.chrislink', expect.any(Function), href_of('files', 31));
+    expect(await provider.rename('/home/ada/notes.chrislink', '/home/ada/renamed.chrislink')).toEqual({ ok: true, value: true });
+    expect(mockIO.folder_moveById).toHaveBeenCalledWith(7, '/home/ada/notes.chrislink', '/home/ada/renamed.chrislink', href_of('dirs', 7));
+    expect(await provider.rename('/home/ada/scan', '/home/ada/x')).toEqual({ ok: false, errno: 'ENOENT', reason: 'Source not found: /home/ada/scan' });
+    expect(await provider.rename('/home/ada/notes', '/home/ada/x')).toEqual({ ok: false, errno: 'ENOENT', reason: 'Source not found: /home/ada/notes' });
+    expect(await provider.rename('/home/ada/kept.chrislink', '/home/ada/x')).toEqual({ ok: false, errno: 'ENOENT', reason: 'Source not found: /home/ada/kept.chrislink' });
+    expect(await provider.rename('/home/ada/kept', '/home/ada/x')).toMatchObject({ ok: false, errno: 'EPERM' });
+    expect(mockIO.file_moveById).toHaveBeenCalledTimes(1);
+    expect(mockIO.folder_moveById).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a removed or moved entry leaves no fresh mapping that leads past it', () => {
+  /** CUBE with `/home/ada/link` a link to `/data`, and `/home/bob/l1` a link to `/home/ada`; the first left out when `gone`. */
+  function links_serve(gone: boolean): void {
+    cube_serve({
+      'links /home/ada': { pages: [gone ? [] : [{ id: 5, fname: 'home/ada/link.chrislink', path: 'data' }]] },
+      'links /home/bob': { pages: [[{ id: 6, fname: 'home/bob/l1.chrislink', path: 'home/ada' }]] },
+    });
+  }
+
+  beforeEach(() => pathMapper_get().cache_clear());
+
+  it('forgets every mapping through a removed link, by its own name and through another link', async () => {
+    links_serve(false);
+    expect(await logicalPath_resolve('/home/ada/link/child')).toEqual(Ok('/data/child'));
+    expect(await logicalPath_resolve('/home/bob/l1/link/child')).toEqual(Ok('/data/child'));
+    expect(await provider.rm('/home/ada/link')).toEqual({ ok: true, value: true });
+    links_serve(true);
+    expect(await logicalPath_resolve('/home/ada/link/child')).toEqual(Ok('/home/ada/link/child'));
+    expect(await logicalPath_resolve('/home/bob/l1/link/child')).toEqual(Ok('/home/ada/link/child'));
+  });
+
+  it('forgets what was mapped through a folder moved away: a link made at its name is followed', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/f' }]] } });
+    expect(await logicalPath_resolve('/home/ada/f/x')).toEqual(Ok('/home/ada/f/x'));
+    expect(await provider.rename('/home/ada/f', '/home/ada/g')).toEqual({ ok: true, value: true });
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/g' }]] }, 'links /home/ada': { pages: [[{ id: 5, fname: 'home/ada/f.chrislink', path: 'data' }]] } });
+    expect(await logicalPath_resolve('/home/ada/f/x')).toEqual(Ok('/data/x'));
+  });
+
+  it('forgets an alias into a folder removed whole: a link inside it, reached through the alias, is no longer followed', async () => {
+    const inside: Paged = { pages: [[{ id: 9, fname: 'home/ada/tree/sub/l.chrislink', path: 'data' }]] };
+    const alias: Paged = { pages: [[{ id: 5, fname: 'home/ada/a.chrislink', path: 'home/ada/tree/sub' }]] };
+    cube_serve({ 'links /home/ada': alias, 'links /home/ada/tree/sub': inside, 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/tree' }]] } });
+    expect(await logicalPath_resolve('/home/ada/a/l/x')).toEqual(Ok('/data/x'));
+    expect(await provider.rmTree('/home/ada/tree')).toEqual({ ok: true, value: true });
+    cube_serve({ 'links /home/ada': alias });
+    expect(await logicalPath_resolve('/home/ada/a/l/x')).toEqual(Ok('/home/ada/tree/sub/l/x'));
+  });
+
+  it('forgets a name found to be no link once a folder holding a link of that name is moved there', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/old' }, { id: 7, path: 'home/ada/new' }]] }, 'links /home/ada/old': { pages: [[{ id: 5, fname: 'home/ada/old/inner.chrislink', path: 'data' }]] } });
+    expect(await logicalPath_resolve('/home/ada/new/inner/x')).toEqual(Ok('/home/ada/new/inner/x'));
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/old' }]] }, 'links /home/ada/old': { pages: [[{ id: 5, fname: 'home/ada/old/inner.chrislink', path: 'data' }]] } });
+    expect(await provider.rename('/home/ada/old', '/home/ada/new')).toEqual({ ok: true, value: true });
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/new' }]] }, 'links /home/ada/new': { pages: [[{ id: 5, fname: 'home/ada/new/inner.chrislink', path: 'data' }]] } });
+    expect(await logicalPath_resolve('/home/ada/new/inner/x')).toEqual(Ok('/data/x'));
+  });
+
+  it('asks the real path mapper only the folder of an entry removed through the dispatcher, and removes the link itself', async () => {
+    links_serve(false);
+    const dispatcher: VFSDispatcher = new VFSDispatcher(provider);
+    dispatcher.pathResolver_register(async (p: string): Promise<string> => { const followed: Result<string> = await logicalPath_resolve(p); return followed.ok ? followed.value : p; });
+    expect(await logicalPath_resolve('/home/ada/link')).toEqual(Ok('/data'));
+    const asked: jest.SpyInstance = jest.spyOn(PathMapper.prototype, 'logicalPath_resolve');
+    expect(await dispatcher.holder_prove('/home/ada/link', { entry: true })).toEqual({ ok: true, value: { kind: 'held', holder: 'link' } });
+    expect(await dispatcher.rm('/home/ada/link')).toEqual({ ok: true, value: true });
+    expect(asked.mock.calls).toEqual([['/home/ada'], ['/home/ada']]);
+    asked.mockRestore();
+    expect(mockIO.link_deleteById).toHaveBeenCalledWith(5, href_of('links', 5));
+    expect(mockIO.folder_deleteById).not.toHaveBeenCalled();
+    links_serve(true);
+    // A folder made at the link's name afterwards is made there, never at what it pointed at.
+    expect(await logicalPath_resolve('/home/ada/link')).toEqual(Ok('/home/ada/link'));
   });
 });
 

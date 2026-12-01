@@ -38,7 +38,7 @@ import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { path_resolve, storePath_resolve } from '../utils.js';
-import { holderKind_isFolder, holders_say } from './entries.js';
+import { dotOperand_refuse, holderKind_isFolder, holders_say } from './entries.js';
 
 /** Outcome of one rmdir target, for the envelope model. */
 export interface RmdirOutcome {
@@ -128,7 +128,7 @@ function parentListings_forget(shown: string, target: string): void {
  */
 async function folder_remove(dispatcher: VFSDispatcher, target: string): Promise<VfsOutcome> {
   if (!dispatcher.holderProof_offered(target)) return dispatcher.rmdir(target);
-  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target);
+  const proof: VfsOutcome<HolderProof> = await dispatcher.holder_prove(target, { entry: true });
   if (!proof.ok) return proof;
   if (proof.value.kind === 'absent') return vfs_fail('ENOENT');
   if (proof.value.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_say(proof.value.holders)} share ${target}, and neither is removed`);
@@ -152,11 +152,13 @@ export async function rmdir_run(paths: readonly string[]): Promise<CommandEnvelo
   let renderedErr: string = '';
   const outcomes: RmdirOutcome[] = [];
   for (const pathArg of paths) {
-    const shown: string = await path_resolve(pathArg);
-    const target: string = await storePath_resolve(pathArg, { entry: true });
+    // An operand ending in `.` or `..` is refused as written, before anything is resolved or asked.
+    const dotted: VfsOutcome<never> | null = dotOperand_refuse(pathArg);
+    const shown: string = dotted === null ? await path_resolve(pathArg) : pathArg;
+    const target: string = dotted === null ? await storePath_resolve(pathArg, { entry: true }) : pathArg;
     // Every mount says why it will not: a folder that is not there, that
     // holds something, or a tag a feed still wears.
-    const removed: VfsOutcome = await folder_remove(vfsDispatcher_get(), target);
+    const removed: VfsOutcome = dotted ?? await folder_remove(vfsDispatcher_get(), target);
     const refusal: string | null = removed.ok ? null : rmdirRefusal_text(removed, pathArg);
     if (refusal !== null) renderedErr += `${chalk.red(refusal)}\n`;
     // Accepted and not seen done is not removed, and the parent's listing is stale all the same.

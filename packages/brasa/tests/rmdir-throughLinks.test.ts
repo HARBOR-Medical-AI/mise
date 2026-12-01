@@ -10,7 +10,7 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
 }));
 
-const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
+const { linkedStore_install, OUTPUT, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
 const { builtin_rmdir } = await import('../src/builtins/fs/rmdir.js');
 
 type LinkedStore = ReturnType<typeof linkedStore_install>;
@@ -49,5 +49,31 @@ describe('rmdir through a link', () => {
     expect(store.calls).not.toContain(`rmdir ${VIA_FEED}`);
     expect(store.entries.has(LINKED)).toBe(true);
     expect(store.entries.get(VIA_FEED)?.type).toBe('link');
+  });
+
+  it('asks of a link to an empty folder as the link: not a folder, and the empty folder stays', async () => {
+    const toEmpty: string = `${OUTPUT}/to_empty`;
+    store.entries.set(toEmpty, { type: 'link', target: `${LINKED}/empty` });
+    const envelope = await builtin_rmdir([toEmpty]);
+    expect(envelope.renderedErr).toContain(`rmdir: failed to remove '${toEmpty}': Not a directory`);
+    expect(store.calls.filter((call: string): boolean => call.startsWith('rmdir'))).toEqual([]);
+    expect(store.entries.get(`${LINKED}/empty`)?.type).toBe('dir');
+    expect(store.entries.get(toEmpty)?.type).toBe('link');
+  });
+
+  it('refuses an operand ending in . before any path is resolved', async () => {
+    const envelope = await builtin_rmdir(['/home/alice/scratch/.', 'scratch/..']);
+    expect(envelope.renderedErr).toContain("rmdir: failed to remove '/home/alice/scratch/.': its last part '.' names no entry of its own");
+    expect(envelope.renderedErr).toContain("rmdir: failed to remove 'scratch/..': its last part '..' names no entry of its own");
+    expect(store.walks).toEqual([]);
+    expect(store.calls).toEqual([]);
+  });
+
+  it.each([[`${VIA_FEED}/empty/.`], [`${VIA_PROC}/empty/..`]])('refuses %s as written, and nothing is removed', async (operand: string) => {
+    const envelope = await builtin_rmdir([operand]);
+    expect(envelope.renderedErr).toContain(`rmdir: failed to remove '${operand}': its last part`);
+    expect(store.calls.filter((call: string): boolean => call.startsWith('rmdir'))).toEqual([]);
+    expect(store.entries.get(`${LINKED}/empty`)?.type).toBe('dir');
+    expect(process.exitCode).toBe(1);
   });
 });

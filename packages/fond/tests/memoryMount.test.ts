@@ -31,6 +31,32 @@ describe('the memory mount, beyond the contract', () => {
     expect((await mount.read('/home/moved/x'))).toEqual(vfs_ok('x'));
   });
 
+  it('refuses a folder moved into a folder of its own before any entry moves; a sibling, even one sharing its name\'s start, takes it whole', async () => {
+    const mount = new MemoryVfsProvider('', { '/d/sub/x': 'x', '/d/y': 'y' });
+    /** Every entry and its content, from the proof and the reads. */
+    const tree_read = async (): Promise<string[]> => {
+      const held: string[] = [];
+      for (const at of ['/d', '/d/sub', '/d/sub/x', '/d/y', '/dd', '/e', '/d/sub/d']) {
+        const proof = await mount.holder_prove(at);
+        const text = await mount.read(at);
+        held.push(`${at}:${proof.ok ? proof.value.kind : proof.errno}:${text.ok ? text.value : text.errno}`);
+      }
+      return held;
+    };
+    const before: string[] = await tree_read();
+    expect(await mount.rename('/d', '/d/sub')).toMatchObject({ ok: false, errno: 'EINVAL' });
+    expect(await mount.rename('/d', '/d/sub', { mvNaming: true })).toMatchObject({ ok: false, errno: 'EINVAL' });
+    expect(await mount.rename('/d', '/d/sub', { intoFolder: true })).toMatchObject({ ok: false, errno: 'EINVAL' });
+    expect(await tree_read()).toEqual(before);
+    expect(await mount.rename('/d', '/dd')).toEqual(vfs_ok(true));
+    expect(await mount.read('/dd/sub/x')).toEqual(vfs_ok('x'));
+    expect(await mount.rename('/dd', '/e', { mvNaming: true })).toEqual(vfs_ok(true));
+    expect(await mount.read('/e/sub/x')).toEqual(vfs_ok('x'));
+    expect(await mount.read('/e/y')).toEqual(vfs_ok('y'));
+    expect(await mount.holder_prove('/d')).toEqual({ ok: true, value: { kind: 'absent' } });
+    expect(await mount.holder_prove('/dd')).toEqual({ ok: true, value: { kind: 'absent' } });
+  });
+
   it('copies a file, and a folder only when asked to recurse, leaving the source as it was', async () => {
     const mount = new MemoryVfsProvider('', { '/home/a.txt': 'alpha', '/home/docs/b.txt': 'beta' });
     expect(await mount.cp('/home/a.txt', '/home/c.txt', {})).toEqual(vfs_ok(true));

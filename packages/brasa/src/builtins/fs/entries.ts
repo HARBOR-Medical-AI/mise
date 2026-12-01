@@ -4,7 +4,7 @@
  *
  * @module
  */
-import { vfs_ok, vfs_failFromStack, errorStack, type Result, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
+import { vfs_ok, vfs_fail, vfs_failFromStack, errorStack, type Result, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
 
 /**
  * What holds a path, as its parent lists it.
@@ -63,6 +63,25 @@ export function holderKind_isFolder(kind: string): boolean {
  */
 export function holders_say(kinds: readonly string[]): string {
   return kinds.map((kind: string): string => `a ${kind === 'dir' ? 'folder' : kind}`).join(' and ');
+}
+
+/**
+ * The refusal of an operand whose last part is `.` or `..`, as written: it
+ * names a folder by way of its own entries, and normalising it away would
+ * act on whatever the path before it names (`link/.` is not `link`).
+ *
+ * @param operand - The operand as typed.
+ * @returns `EINVAL` with why, or null for any other operand.
+ *
+ * @example
+ * ```ts
+ * dotOperand_refuse('scratch/..'); // EINVAL
+ * ```
+ */
+export function dotOperand_refuse(operand: string): VfsOutcome<never> | null {
+  const last: string | undefined = operand.split('/').filter((part: string): boolean => part !== '').pop();
+  if (last !== '.' && last !== '..') return null;
+  return vfs_fail('EINVAL', `its last part '${last}' names no entry of its own, and is refused`);
 }
 
 /**
