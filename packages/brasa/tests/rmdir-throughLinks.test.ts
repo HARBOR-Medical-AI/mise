@@ -61,6 +61,14 @@ describe('rmdir through a link', () => {
     expect(store.entries.get(toEmpty)?.type).toBe('link');
   });
 
+  it('refuses an operand ending in . before any path is resolved', async () => {
+    const envelope = await builtin_rmdir(['/home/alice/scratch/.', 'scratch/..']);
+    expect(envelope.renderedErr).toContain("rmdir: failed to remove '/home/alice/scratch/.': its last part '.' names no entry of its own");
+    expect(envelope.renderedErr).toContain("rmdir: failed to remove 'scratch/..': its last part '..' names no entry of its own");
+    expect(store.walks).toEqual([]);
+    expect(store.calls).toEqual([]);
+  });
+
   it.each([[`${VIA_FEED}/empty/.`], [`${VIA_PROC}/empty/..`]])('refuses %s as written, and nothing is removed', async (operand: string) => {
     const envelope = await builtin_rmdir([operand]);
     expect(envelope.renderedErr).toContain(`rmdir: failed to remove '${operand}': its last part`);

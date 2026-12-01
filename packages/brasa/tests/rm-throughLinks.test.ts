@@ -71,6 +71,15 @@ describe('rm through a link', () => {
     expect(store.entries.has(`${LINKED}/hello.txt`)).toBe(true);
   });
 
+  it.each([[VIA_PROC], [VIA_FEED]])('takes the link, then finds nothing below where it was: what it pointed at stays (%s)', async (via: string) => {
+    const envelope = await builtin_rm(['-r', via, `${via}/hello.txt`]);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain(`rm: cannot remove '${via}/hello.txt': No such file or directory`);
+    expect(store.entries.has(VIA_FEED)).toBe(false);
+    expect(store.entries.get(`${LINKED}/hello.txt`)?.content).toBe('hello\nworld\n');
+    expect(store.calls).toEqual([`rm ${VIA_FEED}`]);
+  });
+
   it.each([[`${VIA_FEED}/.`], [`${VIA_FEED}/..`], [`${VIA_PROC}/./`], ['.']])('refuses %s as written, and nothing is asked or removed', async (operand: string) => {
     const before: string[] = [...store.entries.keys()];
     const envelope = await builtin_rm(['-r', operand]);

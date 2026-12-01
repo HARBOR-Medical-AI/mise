@@ -497,6 +497,25 @@ describe('a removed or moved entry leaves no fresh mapping that leads past it', 
     expect(await logicalPath_resolve('/home/ada/f/x')).toEqual(Ok('/data/x'));
   });
 
+  it('forgets an alias into a folder removed whole: a link inside it, reached through the alias, is no longer followed', async () => {
+    const inside: Paged = { pages: [[{ id: 9, fname: 'home/ada/tree/sub/l.chrislink', path: 'data' }]] };
+    const alias: Paged = { pages: [[{ id: 5, fname: 'home/ada/a.chrislink', path: 'home/ada/tree/sub' }]] };
+    cube_serve({ 'links /home/ada': alias, 'links /home/ada/tree/sub': inside, 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/tree' }]] } });
+    expect(await logicalPath_resolve('/home/ada/a/l/x')).toEqual(Ok('/data/x'));
+    expect(await provider.rmTree('/home/ada/tree')).toEqual({ ok: true, value: true });
+    cube_serve({ 'links /home/ada': alias });
+    expect(await logicalPath_resolve('/home/ada/a/l/x')).toEqual(Ok('/home/ada/tree/sub/l/x'));
+  });
+
+  it('forgets a name found to be no link once a folder holding a link of that name is moved there', async () => {
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/old' }, { id: 7, path: 'home/ada/new' }]] }, 'links /home/ada/old': { pages: [[{ id: 5, fname: 'home/ada/old/inner.chrislink', path: 'data' }]] } });
+    expect(await logicalPath_resolve('/home/ada/new/inner/x')).toEqual(Ok('/home/ada/new/inner/x'));
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/old' }]] }, 'links /home/ada/old': { pages: [[{ id: 5, fname: 'home/ada/old/inner.chrislink', path: 'data' }]] } });
+    expect(await provider.rename('/home/ada/old', '/home/ada/new')).toEqual({ ok: true, value: true });
+    cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/new' }]] }, 'links /home/ada/new': { pages: [[{ id: 5, fname: 'home/ada/new/inner.chrislink', path: 'data' }]] } });
+    expect(await logicalPath_resolve('/home/ada/new/inner/x')).toEqual(Ok('/data/x'));
+  });
+
   it('asks the real path mapper only the folder of an entry removed through the dispatcher, and removes the link itself', async () => {
     links_serve(false);
     const dispatcher: VFSDispatcher = new VFSDispatcher(provider);

@@ -152,12 +152,13 @@ export async function rmdir_run(paths: readonly string[]): Promise<CommandEnvelo
   let renderedErr: string = '';
   const outcomes: RmdirOutcome[] = [];
   for (const pathArg of paths) {
-    const shown: string = await path_resolve(pathArg);
-    const target: string = await storePath_resolve(pathArg, { entry: true });
+    // An operand ending in `.` or `..` is refused as written, before anything is resolved or asked.
+    const dotted: VfsOutcome<never> | null = dotOperand_refuse(pathArg);
+    const shown: string = dotted === null ? await path_resolve(pathArg) : pathArg;
+    const target: string = dotted === null ? await storePath_resolve(pathArg, { entry: true }) : pathArg;
     // Every mount says why it will not: a folder that is not there, that
-    // holds something, or a tag a feed still wears. An operand ending in
-    // `.` or `..` is refused as written, before anything is asked.
-    const removed: VfsOutcome = dotOperand_refuse(pathArg) ?? await folder_remove(vfsDispatcher_get(), target);
+    // holds something, or a tag a feed still wears.
+    const removed: VfsOutcome = dotted ?? await folder_remove(vfsDispatcher_get(), target);
     const refusal: string | null = removed.ok ? null : rmdirRefusal_text(removed, pathArg);
     if (refusal !== null) renderedErr += `${chalk.red(refusal)}\n`;
     // Accepted and not seen done is not removed, and the parent's listing is stale all the same.

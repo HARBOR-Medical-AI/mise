@@ -90,6 +90,16 @@ describe('a link named as the operand is acted on as itself', () => {
     expect(seen).toEqual(['prove:/home/ada/link', 'rm:/home/ada/link', 'rmTree:/home/ada/link', 'rmdir:/home/ada/link', 'rename:/home/ada/link>/home/ada/kept']);
   });
 
+  it('takes the root as the root, never as what a resolver says it is: the provider\'s own protection of its root applies', async () => {
+    const fallback: MemoryVfsProvider = new MemoryVfsProvider('', { '/scratch/keep': 'k' });
+    const d = new VFSDispatcher(fallback);
+    d.pathResolver_register(async (p: string): Promise<string> => (p === '/' ? '/scratch' : p));
+    expect(await d.rmTree('/')).toEqual(vfs_fail('EPERM'));
+    expect(await d.rmdir('/')).toMatchObject({ ok: false });
+    expect(await d.holder_prove('/', { entry: true })).toEqual({ ok: true, value: { kind: 'held', holder: 'dir' } });
+    expect(await fallback.read('/scratch/keep')).toEqual(vfs_ok('k'));
+  });
+
   it('follows the link on the way to an entry below it, and at the end of a destination or a proof not of the entry', async () => {
     const seen: string[] = [];
     const d: VFSDispatcher = linked(seen);

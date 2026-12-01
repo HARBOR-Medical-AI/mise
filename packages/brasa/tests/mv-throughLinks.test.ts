@@ -80,6 +80,30 @@ describe('mv through a link', () => {
     expect(store.entries.get(LINKED)?.type).toBe('dir');
   });
 
+  it('refuses a source ending in . before the destination is looked at', async () => {
+    const envelope: CommandEnvelope = await builtin_mv(['scratch/.', '/missing-target/']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain("mv: scratch/.: its last part '.' names no entry of its own");
+    expect(envelope.renderedErr).not.toContain('missing-target');
+    expect(store.walks).toEqual([]);
+    expect(store.calls).toEqual([]);
+  });
+
+  it('moves into the folder a destination of . names: only a source so written is refused', async () => {
+    const envelope: CommandEnvelope = await builtin_mv([`${LINKED}/hello.txt`, '.']);
+    expect(envelope.status).toBe('ok');
+    expect(store.entries.get(`${HOME}/hello.txt`)?.content).toBe('hello\nworld\n');
+  });
+
+  it('moves the link, then finds nothing below where it was: what it pointed at stays', async () => {
+    store.entries.set(`${HOME}/dest`, { type: 'dir' });
+    const envelope: CommandEnvelope = await builtin_mv([VIA_FEED, `${VIA_FEED}/hello.txt`, `${HOME}/dest`]);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain(`Source not found: ${VIA_FEED}/hello.txt`);
+    expect(store.entries.get(`${HOME}/dest/home_alice_uploads_set`)).toEqual({ type: 'link', target: LINKED });
+    expect(store.entries.get(`${LINKED}/hello.txt`)?.content).toBe('hello\nworld\n');
+  });
+
   it('refuses a source ending in . before the question a lone source asks', async () => {
     const envelope: CommandEnvelope = await builtin_mv([`${VIA_FEED}/.`]);
     expect(envelope.status).toBe('error');

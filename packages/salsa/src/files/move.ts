@@ -37,8 +37,8 @@
  *
  * Dependencies: the proofs of `./proof.js`, cumin's `chrisIO` (the session's
  * client, bound as a `HolderClient`: a folder's and a file's move by id, a
- * file's place by id), fond's outcome, and the path mapper, which forgets
- * what passed through a moved entry.
+ * file's place by id), fond's outcome, and the path mapper, cleared by a
+ * move asked.
  *
  * @module
  */
@@ -48,7 +48,7 @@ import * as path from 'path';
 import { chrisIO, errorStack, type HolderClient, type Result } from '@fnndsc/cumin';
 import { vfs_fail, vfs_failFromStack, vfs_ok, vfsRefusal_text, type RenameOptions, type VfsOutcome } from '@fnndsc/fond';
 
-import { pathMapper_get } from './pathMapper.js';
+import { linkCache_clear } from './pathMapper.js';
 import { holders_describe, pathHolders_answer, pathHolders_prove, type PathAnswer, type PathHolderRecord, type PathProof, type ProofFailure } from './proof.js';
 
 /**
@@ -229,8 +229,8 @@ export async function holder_move(acts: HolderClient, holder: PathHolderRecord, 
   const allowed: VfsOutcome = naming.finalPath_check?.(final.value) ?? vfs_ok(true);
   if (!allowed.ok) return allowed;
   const moved: VfsOutcome = await holder_moveTo(acts, holder, src, final.value);
-  // Asked, and perhaps done: no mapping through the old path may lead on.
-  pathMapper_get().entry_forget(src);
+  // Asked, and perhaps done: no mapping, under any name, may lead through the old path or miss the new one.
+  linkCache_clear();
   return moved;
 }
 

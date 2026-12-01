@@ -58,6 +58,8 @@ export interface LinkedStore {
   readonly calls: string[];
   /** Folders that refuse every write in them (`EACCES`), to stand for CUBE refusing one. */
   readonly refusing: Set<string>;
+  /** Each path the backend's link walk was asked to follow, in order. */
+  readonly walks: string[];
 }
 
 /**
@@ -249,7 +251,7 @@ function procProvider_make(calls: string[]): VFSProvider {
  * @returns The store, freshly seeded.
  */
 export function linkedStore_install(): LinkedStore {
-  const store: LinkedStore = { entries: entries_seed(), calls: [], refusing: new Set() };
+  const store: LinkedStore = { entries: entries_seed(), calls: [], refusing: new Set(), walks: [] };
   const dispatcher: VFSDispatcher = new VFSDispatcher(storeProvider_make(store));
   dispatcher.provider_register(procProvider_make(store.calls));
   // The resolver a ChRIS session registers (`chrisMounts_register`, logical
@@ -258,7 +260,7 @@ export function linkedStore_install(): LinkedStore {
   backend_install({
     id: 'linked-store',
     session: { home_get: async (): Promise<string> => HOME },
-    vfs: { dispatcher, path_physical: async (path: string): Promise<string> => links_follow(store.entries, path) },
+    vfs: { dispatcher, path_physical: async (path: string): Promise<string> => { store.walks.push(path); return links_follow(store.entries, path); } },
   } as never);
   return store;
 }

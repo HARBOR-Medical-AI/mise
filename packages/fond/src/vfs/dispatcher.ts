@@ -300,7 +300,7 @@ export class VFSDispatcher {
    * The path a provider is asked with: as given for a mount, and through
    * the path resolver for the fallback, when one is registered. An entry
    * (what rm, rmdir and a rename's source act on) has only its folder
-   * resolved: a link it names is the link, never what it points at. An
+   * resolved (the root is the root): a link it names is the link, never what it points at. An
    * operation never proceeds on a guessed path: a path that does not
    * resolve fails the operation.
    *
@@ -315,7 +315,7 @@ export class VFSDispatcher {
     if (provider !== this.defaultProvider || !this.pathResolver) return vfs_ok(pathStr);
     const at: string = path_canonicalize(pathStr);
     try {
-      if (entry && at !== '/') return vfs_ok(path.posix.join(await this.pathResolver(path.posix.dirname(at)), path.posix.basename(at)));
+      if (entry) return vfs_ok(at === '/' ? at : path.posix.join(await this.pathResolver(path.posix.dirname(at)), path.posix.basename(at)));
       return vfs_ok(await this.pathResolver(pathStr));
     } catch (e: unknown) {
       const msg: string = e instanceof Error ? e.message : String(e);

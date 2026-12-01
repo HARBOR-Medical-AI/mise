@@ -220,10 +220,14 @@ export async function builtin_rm(args: string[]): Promise<CommandEnvelope> {
   return declaredCommand_run(rmCommand, args);
 }
 
-/** One operand fixed before any question: where it is shown, and the store entry acted on. */
-interface FixedTarget {
-  /** The path as the session names it, for what rm says. */
+/** One operand fixed before any question: the path as the session names it. */
+interface FixedOperand {
+  /** The absolute path as the session names it, for what rm says. */
   shown: string;
+}
+
+/** One operand at its turn: where it is shown, and the store entry acted on. */
+interface FixedTarget extends FixedOperand {
   /** The entry itself in the store: a link, not what it points at. */
   target: string;
 }
@@ -252,19 +256,21 @@ function listings_forget(fixed: FixedTarget): void {
 }
 
 /**
- * Fixes one operand before any question: as the session names it, and the
- * entry itself in the store. An operand ending in `.` or `..` is refused
- * as written, before it is resolved: resolving it would name the folder
- * before it (`link/.` is not `link`).
+ * Fixes one operand before any question, as the session names it; where
+ * the store keeps it is asked only at its turn, after the removals before
+ * it (`rm link link/child` must not reach what the link pointed at). An
+ * operand ending in `.` or `..` is refused as written, before it is
+ * resolved: resolving it would name the folder before it (`link/.` is not
+ * `link`).
  *
  * @param pathArg - The operand as typed.
- * @returns The fixed target, or the failure to report in its place.
+ * @returns The fixed operand, or the failure to report in its place.
  */
-async function target_fix(pathArg: string): Promise<FixedTarget | UnfixedTarget> {
+async function target_fix(pathArg: string): Promise<FixedOperand | UnfixedTarget> {
   const dotted: VfsOutcome<never> | null = dotOperand_refuse(pathArg);
   if (dotted !== null && !dotted.ok) return { failure: new Error(dotted.reason ?? errno_words(dotted.errno)) };
   try {
-    return { shown: await path_resolve(pathArg), target: await storePath_resolve(pathArg, { entry: true }) };
+    return { shown: await path_resolve(pathArg) };
   } catch (failure: unknown) {
     return { failure };
   }
@@ -288,11 +294,12 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
     return envelope_error('', undefined, `${chalk.red('Usage: rm [-rfiI] <path> [path...]')}\n`);
   }
 
-  // Every target is fixed before any question is asked: while a question is
-  // open the session runs other commands, and a `cd` among them must not
-  // turn the answer into a removal somewhere else. A path that does not
-  // resolve keeps its failure, reported in its place below.
-  const fixed: Array<FixedTarget | UnfixedTarget> = [];
+  // Every operand is fixed, as an absolute path, before any question is
+  // asked: while a question is open the session runs other commands, and a
+  // `cd` among them must not turn the answer into a removal somewhere else.
+  // Where the store keeps it is asked at its turn, after the removals
+  // before it. A path that does not resolve keeps its failure, said below.
+  const fixed: Array<FixedOperand | UnfixedTarget> = [];
   for (const pathArg of paths) fixed.push(await target_fix(pathArg));
 
   // One question for the whole list, asked before anything is removed and
@@ -364,9 +371,8 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
   for (let index: number = 0; index < paths.length; index++) {
     const pathArg: string = paths[index] as string;
     try {
-      const resolution: FixedTarget | UnfixedTarget = fixed[index] as FixedTarget | UnfixedTarget;
-      if ('failure' in resolution) throw resolution.failure;
-      const target: string = resolution.target;
+      const operand: FixedOperand | UnfixedTarget = fixed[index] as FixedOperand | UnfixedTarget;
+      if ('failure' in operand) throw operand.failure;
 
       if (interactive) {
         let confirmed: boolean = false;
@@ -388,7 +394,8 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
         }
       }
 
-      const removed: EntryRemoval = await entry_remove(dispatcher, target, recursive, force);
+      const resolution: FixedTarget = { shown: operand.shown, target: await storePath_resolve(operand.shown, { entry: true }) };
+      const removed: EntryRemoval = await entry_remove(dispatcher, resolution.target, recursive, force);
       // Accepted and not seen done is not removed (it fails below), and what
       // is cached of the place is stale all the same.
       if (vfsOutcome_isUnconfirmed(removed.outcome)) listings_forget(resolution);
