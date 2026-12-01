@@ -120,15 +120,15 @@ describe('a destination not there yet', () => {
     nothingWritten();
   });
 
-  it('made for the copy, and every series failed before any copy: the failure says it was made and is empty', async () => {
+  it('made for the copy, and every series failed before any copy: the failure says it was made and this copy wrote nothing there', async () => {
     results_unmade();
     mockEngine.retrieveTasks_skipComplete.mockResolvedValue(0);
     mockEngine.retrieve_fireAndWatch.mockResolvedValue(1);
-    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringMatching(/; \/home\/ada\/results was made for this copy and is empty$/) });
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO', reason: expect.stringMatching(/; \/home\/ada\/results was made for this copy, and this copy wrote nothing there$/) });
     expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/results']]);
   });
 
-  it('made for the copy, and the series refused once its copy began: the failure says it was made and holds no series whole', async () => {
+  it('made for the copy, and the series refused once its copy began: the failure says it was made and this copy wrote no series there whole', async () => {
     results_unmade();
     const options = {
       recursive: true,
@@ -136,7 +136,15 @@ describe('a destination not there yet', () => {
         return final.startsWith('/home/ada/results/Series_SE1') ? vfs_fail('EXDEV', 'another mount\'s') : vfs_ok(true);
       },
     };
-    expect(await provider.cp(SERIES, '/home/ada/results', options)).toEqual(vfs_fail('EXDEV', 'another mount\'s; /home/ada/results was made for this copy, and no series was copied into it whole'));
+    expect(await provider.cp(SERIES, '/home/ada/results', options)).toEqual(vfs_fail('EXDEV', 'another mount\'s; /home/ada/results was made for this copy, and this copy wrote no series there whole'));
+  });
+
+  it('with the register unreadable, an unrelated destination is made once the series is found, and the copy lands', async () => {
+    results_unmade();
+    jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toEqual(vfs_ok(true));
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/results'], ['/home/ada/results/Series_SE1_Axial']]);
+    expect(uploads_list()).toEqual(['/home/ada/results/Series_SE1_Axial/1.dcm']);
   });
 
   it('the folder it would make is asked of the check first: refused, nothing retrieved, nothing made', async () => {
@@ -169,6 +177,15 @@ describe('a series already registered, copied into its own folder', () => {
     expect(await provider.cp(SERIES, '/home/ada/pacs/SE1/out', { recursive: true })).toEqual(vfs_fail('EINVAL', 'cp: cannot copy /home/ada/pacs/SE1 to /home/ada/pacs/SE1/out/Series_SE1_Axial: a destination inside what is copied: nothing was retrieved or copied'));
     expect(mockIO.folder_create).not.toHaveBeenCalled();
     expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('with the register unreadable, the series found inside its own folder: EINVAL, the destination never made, nothing retrieved', async () => {
+    jest.spyOn(cuminMocked, 'seriesStorage_resolveMany').mockResolvedValue({ ok: false } as never);
+    cube.missing.push('/home/ada/pacs/SE1/out');
+    expect(await provider.cp(SERIES, '/home/ada/pacs/SE1/out', { recursive: true })).toEqual(vfs_fail('EINVAL', 'cp: cannot copy /home/ada/pacs/SE1 to /home/ada/pacs/SE1/out/Series_SE1_Axial: a destination inside what is copied: the series was not copied, and /home/ada/pacs/SE1/out was not made for it'));
+    expect(mockIO.folder_create).not.toHaveBeenCalled();
+    expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
     nothingWritten();
   });
 

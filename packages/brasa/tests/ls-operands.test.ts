@@ -17,7 +17,7 @@ const dispatcher: VFSDispatcher = new VFSDispatcher(new MemoryVfsProvider('', {
 }));
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => dispatcher,
-  listingCache_get: () => ({ cache_invalidate: jest.fn() }),
+  listingCache_get: () => ({ cache_get: () => null, cache_invalidate: jest.fn() }),
 }));
 // Each listing renders as the names it holds (a file renders as itself), and hands its entries back as vfs.list does when it listed.
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
