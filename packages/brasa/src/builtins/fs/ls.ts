@@ -32,6 +32,7 @@ import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { error_stripDebugPrefix } from '../../core/errorText.js';
 
 /** Valid sort fields for ls. */
 type LsSortField = 'name' | 'size' | 'date' | 'owner';
@@ -183,6 +184,91 @@ export interface LsListing {
   items: ListingItem[];
   /** False when the listing was served stale; a refresh follows on the ambient bus. */
   fresh?: boolean;
+  /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
+  unread?: string;
+}
+
+/** The blocks of a listing as drawn: their text, what went wrong, and the entries per target. */
+interface LsDrawn {
+  /** The listing text, block after block. */
+  rendered: string;
+  /** What each block could not list or read, naming its path when there are several. */
+  renderedErr: string;
+  /** Whether any target failed or was read only in part. */
+  anyFailed: boolean;
+  /** The entries per target, in drawn order. */
+  listings: LsListing[];
+}
+
+/**
+ * Lists each target in order and draws its block: a folder among several
+ * under its own `name:` header, a blank line between blocks. A folder read
+ * only in part keeps its header and rows, and what it could not read is
+ * said under its own name, in the text and in its model entry.
+ *
+ * @param order - The targets' indices, in drawn order.
+ * @param targets - The resolved targets; undefined for the working directory.
+ * @param pathArgs - The paths as written, for the headers.
+ * @param folders - The indices that are folders among several operands.
+ * @param options - The listing options.
+ * @returns The drawn blocks.
+ */
+async function blocks_draw(
+  order: ReadonlyArray<number>,
+  targets: ReadonlyArray<string | undefined>,
+  pathArgs: ReadonlyArray<string>,
+  folders: ReadonlySet<number>,
+  options: Parameters<typeof vfs.list>[1],
+): Promise<LsDrawn> {
+  const drawn: LsDrawn = { rendered: '', renderedErr: '', anyFailed: false, listings: [] };
+  let blocks: number = 0;
+  for (const index of order) {
+    const kept: { listing?: VfsListing } = {};
+    const envelope: CommandEnvelope = await vfs.list(targets[index], options, kept);
+    // A listing kept its rows, whole or in part: its block is drawn under its name.
+    const listing: VfsListing | undefined = kept.listing;
+    if (folders.has(index) && listing !== undefined) {
+      drawn.rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
+      blocks++;
+    } else if (listing !== undefined && blocks === 0 && targets.length > 1) {
+      blocks++;
+    }
+    drawn.rendered += envelope.rendered;
+    if (listing?.unread !== undefined && targets.length > 1) {
+      drawn.renderedErr += `${chalk.yellow(`ls: ${pathArgs[index]}: ${error_stripDebugPrefix(listing.unread)}`)}\n`;
+    } else if (envelope.renderedErr !== undefined) {
+      drawn.renderedErr += envelope.renderedErr;
+    }
+    if (envelope.status === 'error') drawn.anyFailed = true;
+    // The entries for the model: the listing vfs.list just rendered, the
+    // rows a partial read kept among them and what it could not read.
+    if (listing !== undefined) {
+      drawn.listings.push({ path: listing.path, items: listing.items, fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
+    }
+  }
+  return drawn;
+}
+
+/**
+ * Forgets the kept listing of each path named, or of the working directory
+ * when none is: `ls -f` reads them afresh.
+ *
+ * @param pathArgs - The paths as written.
+ * @returns What was forgotten, a line each.
+ */
+async function listings_forget(pathArgs: ReadonlyArray<string>): Promise<string> {
+  const listCache: ListingCache = listingCache_get();
+  // The named listing only. A refresh used to clear EVERY listing too,
+  // so one REFRESH press made the next navigation anywhere fetch again
+  // — /bin included, seconds — for a staleness nobody had claimed.
+  const forgotten: string[] = pathArgs.length === 0 ? [await session.getCWD()] : [];
+  for (const pathArg of pathArgs) forgotten.push(await path_resolve(pathArg));
+  let said: string = '';
+  for (const resolvedPath of forgotten) {
+    said += `${chalk.gray(`[Cache] Invalidating: ${resolvedPath}`)}\n`;
+    listCache.cache_invalidate?.(resolvedPath);
+  }
+  return said;
 }
 
 /**
@@ -216,23 +302,7 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
   let rendered: string = '';
   let renderedErr: string = '';
 
-  if (shouldRefresh) {
-    const listCache: ListingCache = listingCache_get();
-    if (pathArgs.length === 0) {
-      const cwd: string = await session.getCWD();
-      rendered += `${chalk.gray(`[Cache] Invalidating: ${cwd}`)}\n`;
-      // The named listing only. A refresh used to clear EVERY listing too,
-      // so one REFRESH press made the next navigation anywhere fetch again
-      // — /bin included, seconds — for a staleness nobody had claimed.
-      listCache.cache_invalidate?.(cwd);
-    } else {
-      for (const pathArg of pathArgs) {
-        const resolvedPath: string = await path_resolve(pathArg);
-        rendered += `${chalk.gray(`[Cache] Invalidating: ${resolvedPath}`)}\n`;
-        listCache.cache_invalidate?.(resolvedPath);
-      }
-    }
-  }
+  if (shouldRefresh) rendered += await listings_forget(pathArgs);
 
   // One or more listings, in argument order; each returns its own envelope.
   const targets: Array<string | undefined> = [];
@@ -255,30 +325,11 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
     order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
   }
 
-  let anyFailed: boolean = false;
-  let blocks: number = 0;
-  const listings: LsListing[] = [];
-  for (const index of order) {
-    const target: string | undefined = targets[index];
-    const kept: { listing?: VfsListing } = {};
-    const envelope: CommandEnvelope = await vfs.list(target, options, kept);
-    if (folders.has(index) && envelope.status !== 'error') {
-      rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
-      blocks++;
-    } else if (envelope.status !== 'error' && blocks === 0 && targets.length > 1) {
-      blocks++;
-    }
-    rendered += envelope.rendered;
-    if (envelope.renderedErr !== undefined) {
-      renderedErr += envelope.renderedErr;
-    }
-    if (envelope.status === 'error') anyFailed = true;
-    // The entries for the model: the listing vfs.list just rendered, the
-    // rows a partial read kept among them, its failure the command's.
-    if (kept.listing !== undefined) {
-      listings.push({ path: kept.listing.path, items: kept.listing.items, fresh: kept.listing.fresh });
-    }
-  }
+  const drawn: LsDrawn = await blocks_draw(order, targets, pathArgs, folders, options);
+  rendered += drawn.rendered;
+  renderedErr += drawn.renderedErr;
+  const anyFailed: boolean = drawn.anyFailed;
+  const listings: LsListing[] = drawn.listings;
 
   // A failed listing is a failed command: aggregating error envelopes into an
   // ok status would let `ls missing-dir` exit 0.

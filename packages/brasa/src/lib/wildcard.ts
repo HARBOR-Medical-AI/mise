@@ -11,9 +11,10 @@ import { Minimatch, minimatch } from 'minimatch';
 
 import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
 import { folderListing_read, type FolderListing } from './vfs/folderListing.js';
-import type { ListingCache } from '../core/backend.js';
+import type { KeptListing, ListingCache } from '../core/backend.js';
 import { error_stripDebugPrefix } from '../core/errorText.js';
 import { listingCache_get } from '../core/filesystem.js';
+import { itemType_isContainer } from '../core/itemKinds.js';
 import { path_resolve, storePath_resolve } from '../core/paths.js';
 import { session } from '../session/index.js';
 
@@ -37,6 +38,7 @@ export interface WildcardMatch {
  * Lists a directory for expansion, through a CFS link and the listing cache.
  * A listing that could not reach the whole folder is no ground to expand on:
  * the words it would give stand for only part of what the pattern names.
+ * Nor is a kept listing gone stale: the folder is read whole again.
  *
  * @param logicalDir - The directory as the caller spells it.
  * @param pattern - The word being expanded, for the refusal.
@@ -45,8 +47,8 @@ export interface WildcardMatch {
 async function directoryItems_list(logicalDir: string, pattern: string): Promise<ListingItem[] | null | 'partial'> {
   const physicalDir: string = await storePath_resolve(logicalDir);
   const listCache: ListingCache = listingCache_get();
-  const cached = listCache.cache_get<ListingItem[]>(physicalDir);
-  if (cached) return cached.data;
+  const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(physicalDir);
+  if (cached?.fresh === true) return cached.data;
   const listed: Result<FolderListing> = await folderListing_read(physicalDir);
   if (!listed.ok) return null;
   if (listed.value.unread !== null) {
@@ -93,12 +95,13 @@ async function wildcardMatches_expand(
       const next: WildcardMatch[] = [];
       for (const parent of matches) {
         // Past the first level a file has nothing under it, nor a link or
-        // other entry that cannot be listed; a folder that cannot be is no ground.
+        // other entry that cannot be listed; a container that cannot be (a
+        // folder, a mount, a kind the backend's look holds others in) is no ground.
         if (index > first && parent.type === 'file') continue;
         const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, value);
         if (items === 'partial') return Err();
         if (items === null) {
-          if (index === first || parent.type === 'dir' || parent.type === 'vfs') return Err();
+          if (index === first || itemType_isContainer(parent.type)) return Err();
           continue;
         }
         const kept: ListingItem[] = items

@@ -14,7 +14,7 @@ import chalk from 'chalk';
 
 import { folderListing_read, type FolderListing } from './folderListing.js';
 import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
-import { backendInstalled_get, type ListingCache } from '../../core/backend.js';
+import { backendInstalled_get, type KeptListing, type ListingCache } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 import { listingCache_get, listingCache_holds, vfsDispatcher_get } from '../../core/filesystem.js';
 import { itemType_isContainer, listingLook_get } from '../../core/itemKinds.js';
@@ -195,14 +195,15 @@ export class VFS {
       return Ok([{ name: '/', type: 'vfs', size: 0, owner: 'root', date: '' }]);
     }
 
-    // Fetch parent listing (use cache when available)
+    // Fetch parent listing (use cache when it is current)
     const listCache: ListingCache = listingCache_get();
     let parentItems: ListingItem[] | null = null;
 
     // Whether the parent was read whole: only then is a name it lacks absent.
+    // A kept listing gone stale is not that proof; the parent is read again.
     let parentWhole: boolean = false;
-    const cached = listCache.cache_get<ListingItem[]>(parentPath);
-    if (cached) {
+    const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(parentPath);
+    if (cached?.fresh === true) {
       parentItems = cached.data;
       parentWhole = true;
     } else {
@@ -252,7 +253,8 @@ export class VFS {
     if (absolutePath === '/') return null;
     const baseName: string = path.posix.basename(absolutePath);
     const parentPath: string = path.posix.dirname(absolutePath);
-    let parentItems: ListingItem[] | null = listingCache_get().cache_get<ListingItem[]>(parentPath)?.data ?? null;
+    const cached: KeptListing<ListingItem[]> | null = listingCache_get().cache_get<ListingItem[]>(parentPath);
+    let parentItems: ListingItem[] | null = cached?.fresh === true ? cached.data : null;
     if (parentItems === null) {
       const parentMark: number = errorStack.checkpoint_mark();
       const parent: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), {});
@@ -268,16 +270,18 @@ export class VFS {
   }
 
   /**
-   * Finds a non-directory target in its cached parent listing.
+   * Finds a non-directory target in its cached parent listing, when that
+   * listing is current.
    *
    * @param absolutePath - Absolute path whose parent was previously listed.
-   * @returns The matching leaf item, or null when absent or directory-like.
+   * @returns The matching leaf item, or null when absent, directory-like, or the parent's kept listing is stale.
    */
   private leafFromParentCache_get(absolutePath: string): ListingItem | null {
     const baseName: string = path.posix.basename(absolutePath);
     const parentPath: string = path.posix.dirname(absolutePath);
-    const cached = listingCache_get().cache_get<ListingItem[]>(parentPath);
-    if (!cached) return null;
+    const cached: KeptListing<ListingItem[]> | null = listingCache_get().cache_get<ListingItem[]>(parentPath);
+    // A kept listing gone stale may name what has gone: the path is read instead.
+    if (cached?.fresh !== true) return null;
 
     const item: ListingItem | undefined = cached.data.find(
       (candidate: ListingItem): boolean => candidate.name === baseName,

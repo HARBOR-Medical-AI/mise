@@ -32,6 +32,7 @@ import type { EnvelopeModel, ListingItem } from '@fnndsc/menu';
 import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
 
 import { error_stripDebugPrefix } from '../../core/errorText.js';
+import { itemType_isContainer } from '../../core/itemKinds.js';
 import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
 import { storePath_resolve } from '../utils.js';
 import { GATHER_MODEL_KIND } from './gather.kind.js';
@@ -233,29 +234,33 @@ export async function cohort_write(state: GatherState): Promise<void> {
  *
  * A PACS projection is a series: the query answer's own addresses are the
  * only things in the tree that name one. Everything else is asked of the
- * filesystem, and what is not a directory is a file.
+ * filesystem: a directory is one; otherwise its parent's row for it says
+ * its kind (a container is a directory, anything else a file).
  *
  * @param address - A resolved VFS path; a folder is asked where the store keeps it.
- * @returns The member kind to record, or null when nothing is at the path.
- * @throws {Error} When its parent was read only in part without it: its absence is not proved.
+ * @returns The member kind to record, or null when its parent, read whole, does not hold it.
+ * @throws {Error} When its parent could not be read, or was read only in part without it: its absence is not proved.
  */
 export async function pathKind_determine(address: string): Promise<GatherKind | null> {
   if (address.startsWith('/net/pacs/')) return 'series';
   const parent: string = path.posix.dirname(address);
-  let unread: string | null = null;
+  let listed: Result<FolderListing>;
   try {
     if (await files_path_isDirectory(await storePath_resolve(address))) return 'dir';
     // Not a directory is not the same as a file: a path that names nothing
     // must not be gathered as one, or a typo becomes a member a run would
     // be handed and refused on. Its parent is asked whether it is there.
-    const listed: Result<FolderListing> = await folderListing_read(parent);
-    if (!listed.ok) return null;
-    if (listed.value.items.some((item: ListingItem): boolean => item.name === path.posix.basename(address))) return 'file';
-    unread = listed.value.unread;
+    listed = await folderListing_read(parent);
   } catch {
     return null;
   }
-  if (unread !== null) throw new Error(`${parent} could not be read whole (${error_stripDebugPrefix(unread)})`);
+  if (!listed.ok) {
+    const said: string | undefined = errorStack.stack_pop()?.message;
+    throw new Error(`${parent} could not be read${said === undefined ? '' : ` (${error_stripDebugPrefix(said)})`}`);
+  }
+  const row: ListingItem | undefined = listed.value.items.find((item: ListingItem): boolean => item.name === path.posix.basename(address));
+  if (row !== undefined) return itemType_isContainer(row.type) ? 'dir' : 'file';
+  if (listed.value.unread !== null) throw new Error(`${parent} could not be read whole (${error_stripDebugPrefix(listed.value.unread)})`);
   return null;
 }
 

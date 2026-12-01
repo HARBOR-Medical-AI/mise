@@ -5,7 +5,7 @@
  * and cumin's own resource walk all run; only CUBE's answers are stand-ins
  * (`./support/holderStage`).
  */
-import { cuminMock_make, mockIO } from './support/holderMocks';
+import { cuminMock_make, mockDownload, mockIO } from './support/holderMocks';
 
 jest.mock('@fnndsc/cumin', () => cuminMock_make());
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
@@ -169,6 +169,35 @@ describe('the folder a copy goes into, proved again before anything is written',
     const copied: VfsOutcome = await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true, intoFolder: true });
     expect(copied).toMatchObject({ ok: false, errno: 'EIO', reason: 'copy: /home/ada/dst is no folder to copy into once the source was read (nothing there): nothing was copied' });
     nothingWritten();
+  });
+});
+
+describe('the folder a file is copied into, proved again once its bytes are read', () => {
+  it.each([['-t', { intoFolder: true }], ['a folder named as the destination', {}]])('%s: gone while the bytes are read, nothing is stored, so nothing makes it again', async (_how: string, asked: { intoFolder?: boolean }) => {
+    source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
+    mockDownload.mockImplementation(async (id: number) => {
+      cube.serve({ ...cube.answers, 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] } }, ['/home/ada/dst', '/home/ada/dst/a.txt']);
+      return Buffer.from(`bytes of ${String(id)}`);
+    });
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/dst', asked)).toEqual(vfs_fail('ENOENT', 'copy: /home/ada/dst is not a folder to copy into (nothing is there) once the source was read: nothing was copied'));
+    expect(mockDownload).toHaveBeenCalledTimes(1);
+    nothingWritten();
+  });
+
+  it('a file there in its place while the bytes are read: ENOTDIR, nothing stored', async () => {
+    source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
+    mockDownload.mockImplementation(async (id: number) => {
+      cube.serve({ ...cube.answers, 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] }, 'files /home/ada': { pages: [[{ id: 40, fname: 'home/ada/a.txt' }, { id: 96, fname: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
+      return Buffer.from(`bytes of ${String(id)}`);
+    });
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/dst', { intoFolder: true })).toMatchObject({ ok: false, errno: 'ENOTDIR' });
+    nothingWritten();
+  });
+
+  it('the folder still there: the file is stored in it', async () => {
+    source_serve({ 'dirs /home/ada': { pages: [[{ id: 80, path: 'home/ada/dst' }]] } }, ['/home/ada/dst/a.txt']);
+    expect(await provider.cp('/home/ada/a.txt', '/home/ada/dst', { intoFolder: true })).toEqual(vfs_ok(true));
+    expect(uploads_list()).toEqual(['/home/ada/dst/a.txt']);
   });
 });
 

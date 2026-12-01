@@ -77,6 +77,8 @@ export interface FsListing {
   items: FsListingEntry[];
   /** False when the session served this listing stale; a refresh follows on its own. */
   fresh?: boolean;
+  /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
+  unread?: string;
 }
 
 /**
@@ -406,11 +408,13 @@ export class FilesPanel {
   private frameTopObserver: ResizeObserver | null = null;
   /** Whether the listing on stage was served stale. */
   private stale: boolean = false;
+  /** What each listing on stage read only in part could not read, as `path: why`. */
+  private unread: string[] = [];
   /** The session's home directory, `/home/<user>`, once the prompt says who. */
   private home: string | null = null;
   /** Where the way up is the way out: its path, and what the updir row reads there. */
   private ceiling: { path: string; word: string } | null = null;
-  /** The pane's state span, kept only to wear the STALE underline class. */
+  /** The pane's state span, kept to wear the STALE underline class (a partial listing's too) and say what a partial one could not read. */
   private readonly stateSpan: HTMLElement | null;
   /** Told which row was indicated, for the regard; nothing until the surface says. */
   private indicate: ((entry: FsListingEntry, path: string) => void) | null = null;
@@ -1327,7 +1331,11 @@ export class FilesPanel {
     // Honest-wait: a listing served stale says so on the bar until the
     // session's refresh replaces it.
     this.stale = listings.some((listing: FsListing): boolean => listing.fresh === false);
-    barState_toggle(this.stateSpan, 'stale', this.stale);
+    // A listing read only in part wears the same warning, PARTIAL on the
+    // state line, and says per path what it could not read when asked.
+    this.unread = listings.flatMap((listing: FsListing): string[] => (listing.unread === undefined ? [] : [`${listing.path}: ${listing.unread}`]));
+    barState_toggle(this.stateSpan, 'stale', this.stale || this.unread.length > 0);
+    if (this.stateSpan !== null) this.stateSpan.title = this.unread.join('\n');
     this.listing.painter_set(this.viewMode === 'list' ? null : (block: ListingBlock<FileRow>, into: HTMLElement): void => this.cards_paint(block, into));
     const blocks: ListingBlock<FileRow>[] = listings.map((listing: FsListing): ListingBlock<FileRow> => this.block_build(listing));
     // A catalogue leads with what ran lately: the same rows /bin holds,
@@ -1633,6 +1641,7 @@ export class FilesPanel {
     if (this.following) words.push('CWD');
     if (parts.selecting) words.push('SELECT');
     words.push(this.stale ? 'STALE' : parts.filter);
+    if (this.unread.length > 0) words.push('PARTIAL');
     if (parts.selected > 0) {
       // How many are selected, and — when a filter hides some of them —
       // how many of those the operator can currently see, since a verb over

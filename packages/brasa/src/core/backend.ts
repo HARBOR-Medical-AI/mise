@@ -180,10 +180,26 @@ export interface BackendFallback {
   readonly declaration?: (command: string) => Promise<CommandDeclaration | null>;
 }
 
+/**
+ * A kept listing, and whether it is still current.
+ *
+ * @example
+ * ```ts
+ * const kept: KeptListing<ListingItem[]> | null = listingCache_get().cache_get<ListingItem[]>('/home/ada');
+ * if (kept?.fresh === true) return kept.data;
+ * ```
+ */
+export interface KeptListing<T> {
+  /** The listing kept. */
+  data: T;
+  /** False once it has gone stale: it may be shown, never acted on as whole. */
+  fresh: boolean;
+}
+
 /** A listing cache: listings kept for a while, each saying whether it is still current. */
 export interface ListingCache {
   /** A kept listing and whether it is current, or null when none is kept. */
-  cache_get<T = unknown>(path: string): { data: T; fresh: boolean } | null;
+  cache_get<T = unknown>(path: string): KeptListing<T> | null;
   /** Keeps a listing; with `since`, only when nothing invalidated its folder after that stamp. */
   cache_set<T = unknown>(path: string, data: T, options?: { since?: number }): void;
   /** A stamp to take before fetching a listing, handed back to `cache_set` as `since`. */

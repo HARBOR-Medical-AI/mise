@@ -34,7 +34,10 @@ const mockEngine = {
 jest.mock('../src/retrieve/watch', () => mockEngine);
 // The files barrel stands in, so the copy module's own imports do not load the dispatcher (which builds this provider).
 jest.mock('../src/files/index', () => ({}));
+// The destination's proofs stand in too: these cases are the retrieve's; tests/pacsLayout.test.ts proves the destination through salsa's own walk.
+const mockFolderProved = jest.fn(async () => ({ ok: true, value: true }));
 jest.mock('../src/files/copy', () => ({ ...jest.requireActual('../src/files/copy'), files_copyTree: mockCopyTree }));
+jest.mock('../src/files/copyFolder', () => ({ ...jest.requireActual('../src/files/copyFolder'), copyFolder_prove: mockFolderProved, copyFolder_settle: mockFolderProved }));
 jest.mock('../src/vfs/providers/pacs_content', () => mockContent);
 
 import { Ok, Err, errorStack, queryIndex_get } from '@fnndsc/cumin';

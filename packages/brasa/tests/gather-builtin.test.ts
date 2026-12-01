@@ -70,8 +70,12 @@ function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: s
   const cut: string | undefined = cutFolders.get(folder);
   if (cut !== undefined) errorStack.stack_push('error', cut);
   const held: string[] | undefined = filesByFolder.get(folder);
-  return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name })) };
+  if (held === undefined) errorStack.stack_push('error', `Cannot list ${folder}: 403 Forbidden`);
+  return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name, type: rowTypes.get(`${folder}/${name}`) ?? 'file' })) };
 }
+
+/** The kind each listed row says it is, by path; a file when not named here. */
+const rowTypes: Map<string, string> = new Map();
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   fileContent_get: async (): Promise<{ ok: boolean; value?: string }> => (
@@ -354,6 +358,29 @@ describe('what is not there', () => {
     } finally {
       cutFolders.clear();
     }
+  });
+
+  it('a folder the directory lookup missed but a partial parent lists as one is gathered as a folder', async () => {
+    cutFolders.set('/home/chris/uploads', 'Cannot list page 2: CUBE answered 500');
+    filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain', 'data']);
+    rowTypes.set('/home/chris/uploads/data', 'dir');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/data']);
+      expect(envelope.status).toBe('ok');
+      expect(JSON.parse(stored ?? '{}').series).toEqual([expect.objectContaining({ vfsPath: '/home/chris/uploads/data', kind: 'dir' })]);
+    } finally {
+      cutFolders.clear();
+      filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain']);
+      rowTypes.clear();
+    }
+  });
+
+  it('a parent whose read was refused outright is no proof either: refused with why, never "nothing is there"', async () => {
+    const envelope = await builtin_gather(['add', '/home/chris/locked/scan.dcm']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain('/home/chris/locked could not be read (Cannot list /home/chris/locked: 403 Forbidden)');
+    expect(envelope.renderedErr).not.toContain('nothing is there');
+    expect(stored).toBeNull();
   });
 
   it('refuses to gather a path that names nothing, before taking anything', async () => {

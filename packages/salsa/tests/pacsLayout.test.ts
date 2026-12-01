@@ -68,6 +68,64 @@ describe('a series lands directly under the destination', () => {
   });
 });
 
+describe('a destination not there yet', () => {
+  /** /home/ada without results, and results listed there once it is made. */
+  function results_unmade(): void {
+    cube.answers['dirs /home/ada'] = { pages: [[{ id: 81, path: 'home/ada/pacs' }]] };
+    cube.missing.push('/home/ada/results');
+    mockIO.folder_create.mockImplementation(async (where: string) => {
+      cube.missing = cube.missing.filter((folder: string): boolean => folder !== where);
+      if (where === '/home/ada/results') cube.answers['dirs /home/ada'] = { pages: [[{ id: 80, path: 'home/ada/results' }, { id: 81, path: 'home/ada/pacs' }]] };
+      return Ok('made');
+    });
+  }
+
+  it('cp -r …/Series_X results/ with results absent makes it, and the series lands at results/Series_<uid>_<desc> on one retrieve', async () => {
+    results_unmade();
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toEqual(vfs_ok(true));
+    expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/results'], ['/home/ada/results/Series_SE1_Axial']]);
+    expect(uploads_list()).toEqual(['/home/ada/results/Series_SE1_Axial/1.dcm']);
+    expect(mockEngine.retrieveTasks_skipComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('a folder that turns up before it is made refuses the copy before anything is retrieved', async () => {
+    results_unmade();
+    mockIO.folder_create.mockResolvedValue(Ok('existed'));
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toMatchObject({ ok: false, errno: 'EEXIST', reason: expect.stringContaining('/home/ada/results was proved free: a folder arrived there first') });
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+  });
+
+  it('with no folder above it: ENOENT, nothing retrieved, nothing made', async () => {
+    cube.missing.push('/home/ada/nowhere', '/home/ada/nowhere/results');
+    expect(await provider.cp(SERIES, '/home/ada/nowhere/results', { recursive: true })).toMatchObject({ ok: false, errno: 'ENOENT', reason: expect.stringContaining('/home/ada/nowhere/results could not be made: /home/ada/nowhere is not a folder to copy into (nothing is there)') });
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('a file where it would be: ENOTDIR, nothing retrieved, nothing made', async () => {
+    cube.answers['dirs /home/ada'] = { pages: [[{ id: 81, path: 'home/ada/pacs' }]] };
+    cube.answers['files /home/ada'] = { pages: [[{ id: 99, fname: 'home/ada/results' }]] };
+    expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true })).toMatchObject({ ok: false, errno: 'ENOTDIR', reason: expect.stringContaining('/home/ada/results is not a folder to copy into (a file is there)') });
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+
+  it('the folder it would make is asked of the check first: refused, nothing retrieved, nothing made', async () => {
+    results_unmade();
+    const options = {
+      recursive: true,
+      finalPath_check(final: string): VfsOutcome {
+        return final === '/home/ada/results' ? vfs_fail('EXDEV', 'another mount\'s') : vfs_ok(true);
+      },
+    };
+    expect(await provider.cp(SERIES, '/home/ada/results', options)).toMatchObject({ ok: false, errno: 'EXDEV' });
+    expect(mockEngine.retrieveTasks_skipComplete).not.toHaveBeenCalled();
+    nothingWritten();
+  });
+});
+
 describe('the whole plan is checked before anything is retrieved', () => {
   it.each([['a slash', 'SE2/../../x'], ['a NUL', 'SE2\0'], ['a slash to climb by', '../..']])('a later series whose name holds %s: nothing retrieved, nothing written', async (_what: string, uid: string) => {
     mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial'], [uid, 'Sag']])));
@@ -94,6 +152,45 @@ describe('a destination that must be a folder', () => {
     });
     expect(await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true })).toMatchObject({ ok: false, errno: 'ENOTDIR', reason: expect.stringContaining('/home/ada/results is not a folder to copy into (a file is there)') });
     nothingWritten();
+  });
+});
+
+describe('a destination lost once the retrieve began', () => {
+  /** results gone while the retrieve of the series named is out. */
+  function results_goneDuring(uid: string): void {
+    mockEngine.retrieveTasks_skipComplete.mockImplementation(async (tasks: Array<Record<string, unknown>>) => {
+      const task: Record<string, unknown> = tasks[0] ?? {};
+      if (task.seriesUID === uid) {
+        cube.answers['dirs /home/ada'] = { pages: [[{ id: 81, path: 'home/ada/pacs' }]] };
+        cube.missing.push('/home/ada/results');
+      }
+      Object.assign(task, { status: 'pulled', cubePathDir: `home/ada/pacs/${String(task.seriesUID)}` });
+      return 1;
+    });
+  }
+
+  it('-t, one series: says it was retrieved and none copied, never "nothing was retrieved"', async () => {
+    results_goneDuring('SE1');
+    const copied: VfsOutcome = await provider.cp(SERIES, '/home/ada/results', { recursive: true, intoFolder: true });
+    expect(copied).toEqual(vfs_fail('ENOENT', 'cp: /home/ada/results is not a folder to copy into (nothing is there) once the retrieve began: 1 of 1 series retrieved, none copied'));
+    nothingWritten();
+  });
+
+  it('a study of two, lost during the first retrieve: the second is not retrieved, and that is said', async () => {
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial'], ['SE2', 'Sag']])));
+    results_goneDuring('SE1');
+    const copied: VfsOutcome = await provider.cp(STUDY, '/home/ada/results', { recursive: true, intoFolder: true });
+    expect(copied).toEqual(vfs_fail('ENOENT', 'cp: /home/ada/results is not a folder to copy into (nothing is there) once the retrieve began: 1 of 2 series retrieved, none copied; the rest not retrieved'));
+    expect(mockEngine.retrieveTasks_skipComplete).toHaveBeenCalledTimes(1);
+    nothingWritten();
+  });
+
+  it('a study of two, lost during the second retrieve: the first copied is said too', async () => {
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(decoded_make([['SE1', 'Axial'], ['SE2', 'Sag']])));
+    results_goneDuring('SE2');
+    const copied: VfsOutcome = await provider.cp(STUDY, '/home/ada/results', { recursive: true, intoFolder: true });
+    expect(copied).toEqual(vfs_fail('ENOENT', 'cp: /home/ada/results is not a folder to copy into (nothing is there) once the retrieve began: 2 of 2 series retrieved, 1 copied'));
+    expect(uploads_list()).toEqual(['/home/ada/results/Series_SE1_Axial/1.dcm']);
   });
 });
 

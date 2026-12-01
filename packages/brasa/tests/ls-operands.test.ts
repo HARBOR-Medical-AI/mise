@@ -19,13 +19,15 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => dispatcher,
   listingCache_get: () => ({ cache_invalidate: jest.fn() }),
 }));
-// Each listing renders as the names it holds (a file renders as itself).
+// Each listing renders as the names it holds (a file renders as itself), and hands its entries back as vfs.list does when it listed.
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   vfs: {
-    list: async (target: string) => {
+    list: async (target: string, _options: unknown, kept?: { listing?: unknown }) => {
       const listed = await dispatcher.list(target);
       const names: string = listed.ok ? listed.value.map((item) => item.name).join(' ') : target.split('/').pop() ?? '';
-      return target.endsWith('missing') ? { status: 'error', rendered: '', renderedErr: `Cannot list ${target}\n` } : { status: 'ok', rendered: `${names}\n` };
+      if (target.endsWith('missing')) return { status: 'error', rendered: '', renderedErr: `Cannot list ${target}\n` };
+      if (kept !== undefined) kept.listing = { path: target, items: listed.ok ? listed.value : [], fresh: true };
+      return { status: 'ok', rendered: `${names}\n` };
     },
     listing_get: async (target: string) => ({ ok: true, value: { path: target, items: [], fresh: true } }),
   },

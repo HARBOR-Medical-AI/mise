@@ -8,7 +8,7 @@
  * @module
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { MemoryVfsProvider, VFSDispatcher, Err, errorStack, vfs_fail, type HolderProof, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
+import { LISTING_CORE_KINDS, MemoryVfsProvider, VFSDispatcher, Err, Ok, errorStack, vfs_fail, type HolderProof, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
 
 /** A store whose every read fails, as CUBE answering 500 does. */
 const failingStore: VFSProvider = {
@@ -27,11 +27,61 @@ const failingStore: VFSProvider = {
 const dispatcher: VFSDispatcher = new VFSDispatcher(failingStore);
 dispatcher.provider_register(new MemoryVfsProvider('/tools', { '/tools/fslint': 'x' }));
 
+/** The listing CUBE could not read in a shared feed's owner's home, as the native mount names it. */
+let ownerUnread: string = 'links (403 Forbidden)';
+
+/** A store over a shared feed's owner's home: its folders and files read, one listing refused, said beside the rows as the native mount says it. */
+const ownerStore: VFSProvider = {
+  prefix: '',
+  async list(at: string): Promise<Result<VFSItem[]>> {
+    errorStack.stack_push('error', `Cannot fully list ${at}: could not read ${ownerUnread}`);
+    return Ok([{ name: 'scan.dcm', type: 'file', size: 1, owner: 'owner', date: '' }, { name: 'feeds', type: 'dir', size: 0, owner: 'owner', date: '' }]);
+  },
+  async cp(): Promise<VfsOutcome> {
+    return vfs_fail('EIO', 'cp: not here');
+  },
+};
+/** The filesystem over that store. */
+const ownerDispatcher: VFSDispatcher = new VFSDispatcher(ownerStore);
+
+/** What a folder of the live store holds now, or why it will not list. */
+const live: Map<string, VFSItem[] | string> = new Map();
+
+/** A store answering from {@link live}: rows, or the refusal it names; a reason beside the rows for a folder in {@link liveCut}. */
+const liveStore: VFSProvider = {
+  prefix: '',
+  async list(at: string): Promise<Result<VFSItem[]>> {
+    const held: VFSItem[] | string | undefined = live.get(at);
+    if (held === undefined || typeof held === 'string') {
+      errorStack.stack_push('error', `Cannot list ${at}: ${held ?? 'No such file or directory'}`);
+      return Err();
+    }
+    const cut: string | undefined = liveCut.get(at);
+    if (cut !== undefined) errorStack.stack_push('error', cut);
+    return Ok(held);
+  },
+  async cp(): Promise<VfsOutcome> {
+    return vfs_fail('EIO', 'cp: not here');
+  },
+};
+/** Folders of the live store read only in part, with what the read leaves beside its rows. */
+const liveCut: Map<string, string> = new Map();
+/** The filesystem over that store. */
+const liveDispatcher: VFSDispatcher = new VFSDispatcher(liveStore);
+
+/** One row of the live store. */
+function row_make(name: string, type: string): VFSItem {
+  return { name, type, size: 0, owner: 'ada', date: '' } as VFSItem;
+}
+
+/** The filesystem the case reads. */
+let active: VFSDispatcher = dispatcher;
+
 interface Kept { data: unknown; fresh: boolean }
 const kept: Map<string, Kept> = new Map();
 const mockCacheSet = jest.fn((at: string, data: unknown): void => { kept.set(at, { data, fresh: true }); });
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
-  vfsDispatcher_get: () => dispatcher,
+  vfsDispatcher_get: () => active,
   listingCache_get: () => ({
     cache_get: (at: string): Kept | null => kept.get(at) ?? null,
     cache_set: mockCacheSet,
@@ -41,6 +91,12 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: async (): Promise<string> => '/' } }));
 jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
 
+// The installed backend lists a kind of its own that holds others (stratus: a region).
+(await import('../src/core/backend.js')).backend_install({
+  id: 'test',
+  session: { home_get: async (): Promise<string> => '/home/ada' } as never,
+  listingLook: { kinds: [...LISTING_CORE_KINDS, { type: 'region', mark: 'r', container: true }], name_colorize: (name: string): string => name },
+} as never);
 const { VFS } = await import('../src/lib/vfs/vfs.js');
 const { wildcard_expand } = await import('../src/lib/wildcard.js');
 const { cfsPaths_complete } = await import('../src/lib/completer/cfsPaths.js');
@@ -50,6 +106,10 @@ const { input_complete } = await import('../src/lib/completer/index.js');
 (await import('../src/core/commandRegistry.js')).commands_register({ declarations: [lsCommand] });
 
 beforeEach(() => {
+  active = dispatcher;
+  ownerUnread = 'links (403 Forbidden)';
+  live.clear();
+  liveCut.clear();
   kept.clear();
   mockCacheSet.mockClear();
   errorStack.stack_clear();
@@ -137,5 +197,81 @@ describe('a listing that could not reach the whole folder', () => {
     kept.clear();
     expect((await wildcard_expand('/tools/f*')).ok).toBe(true);
     expect(kept.has('/tools')).toBe(true);
+  });
+});
+
+describe('a folder whose links this identity may not read (a shared feed\'s owner\'s home)', () => {
+  beforeEach(() => {
+    active = ownerDispatcher;
+  });
+
+  it.each(['/owner/*', '/owner/*.dcm'])('%s expands nothing, and the refusal names the links not read', async (word: string) => {
+    expect((await wildcard_expand(word)).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain(`cannot expand '${word}': /owner could not be read whole (Cannot fully list /owner: could not read links (403 Forbidden))`);
+    expect(mockCacheSet).not.toHaveBeenCalled();
+  });
+
+  it('a refused files listing refuses the same way, naming it', async () => {
+    ownerUnread = 'files (403 Forbidden)';
+    expect((await wildcard_expand('/owner/*.dcm')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('could not read files (403 Forbidden)');
+  });
+});
+
+describe('a kept listing gone stale, or a container that would not list', () => {
+  beforeEach(() => {
+    active = liveDispatcher;
+  });
+
+  it('cp /in/* /backup over a stale /in {a}, live {a,b}: the glob reads /in whole again and gives both', async () => {
+    kept.set('/in', { data: [{ name: 'a', type: 'file' }], fresh: false });
+    live.set('/in', [row_make('a', 'file'), row_make('b', 'file')]);
+    expect(await wildcard_expand('/in/*')).toEqual({ ok: true, value: ['/in/a', '/in/b'] });
+    expect(kept.get('/in')).toEqual({ data: [expect.objectContaining({ name: 'a' }), expect.objectContaining({ name: 'b' })], fresh: true });
+  });
+
+  it('ls -d /in/b over a stale /in {a}: b is there, never "No such file or directory"', async () => {
+    kept.set('/in', { data: [{ name: 'a', type: 'file' }], fresh: false });
+    live.set('/in', [row_make('a', 'file'), row_make('b', 'file')]);
+    const envelope = await new VFS().list('/in/b', { directory: true });
+    expect(envelope.status).toBe('ok');
+    expect(envelope.rendered).toContain('b');
+  });
+
+  it('cp /in/*/x /backup with a second region whose listing is refused: the glob refuses', async () => {
+    live.set('/in', [row_make('east', 'region'), row_make('west', 'region')]);
+    live.set('/in/east', [row_make('x', 'file')]);
+    live.set('/in/west', '403 Forbidden');
+    expect((await wildcard_expand('/in/*/x')).ok).toBe(false);
+    expect(errorStack.stack_pop()?.message).toContain('Cannot list /in/west: 403 Forbidden');
+  });
+
+  it('completion offers the root\'s own words after a kept root listing too, and keeps none of them', async () => {
+    live.set('/', [row_make('home', 'dir')]);
+    expect(await cfsPaths_complete('/us')).toEqual(['/usr/']);
+    expect(kept.get('/')?.data).toEqual([expect.objectContaining({ name: 'home' })]);
+    expect(await cfsPaths_complete('/us')).toEqual(['/usr/']);
+    expect(kept.get('/')?.data).toEqual([expect.objectContaining({ name: 'home' })]);
+  });
+});
+
+describe('ls over several folders, one read only in part', () => {
+  beforeEach(() => {
+    active = liveDispatcher;
+  });
+
+  it('ls /a /b: each folder keeps its header, /b\'s reason is said under its name, and the model carries it', async () => {
+    live.set('/', [row_make('a', 'dir'), row_make('b', 'dir')]);
+    live.set('/a', [row_make('x', 'file')]);
+    live.set('/b', [row_make('y', 'file')]);
+    liveCut.set('/b', 'Cannot list page 2: CUBE answered 500');
+    const envelope = await builtin_ls(['/a', '/b']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.rendered).toBe('/a:\nx\n\n/b:\ny\n');
+    expect(envelope.renderedErr).toContain('ls: /b: Cannot list page 2: CUBE answered 500');
+    expect(envelope.model).toEqual({ kind: 'fs.listing', data: [
+      { path: '/a', items: [expect.objectContaining({ name: 'x' })], fresh: true },
+      { path: '/b', items: [expect.objectContaining({ name: 'y' })], fresh: true, unread: 'Cannot list page 2: CUBE answered 500' },
+    ] });
   });
 });

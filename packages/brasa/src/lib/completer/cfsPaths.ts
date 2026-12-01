@@ -78,20 +78,29 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
         // partial or failed one offered completes this once.
         if (items.length > 0 && listed.value.unread === null) listCache.cache_set(absDirToList, items);
       }
-
-      // Names completed at the root even when its listing lacks them: offered, never kept as listed.
-      if (absDirToList === '/' || absDirToList === '') {
-        const hasItem = (name: string): boolean => items.some((item: ListingItem): boolean => item.name === name);
-        const words: ListingItem[] = (backendInstalled_get()?.completion?.rootWords ?? ['usr'])
-          .filter((name: string): boolean => !hasItem(name))
-          .map((name: string): ListingItem => ({ name, type: 'vfs', size: 0, owner: 'root', date: new Date().toISOString() }));
-        items = [...items, ...words];
-      }
     } catch {
-      // A folder that cannot be listed (permissions, not a folder) completes nothing.
+      // A folder that cannot be listed (permissions, not a folder) completes nothing of its own.
     }
   }
 
   // The partial's own style (tilde or relative) is kept, and a folder ends in "/".
-  return completions_build(items, prefix, partial);
+  return completions_build(rootWords_add(absDirToList, items), prefix, partial);
+}
+
+/**
+ * The names completed at the root even when its listing lacks them, added
+ * to a copy of the rows: offered whether the listing was kept or read,
+ * never kept as listed.
+ *
+ * @param folder - The folder being completed in.
+ * @param items - Its rows, as kept or read.
+ * @returns The rows, with the root's own words after them at the root.
+ */
+function rootWords_add(folder: string, items: ListingItem[]): ListingItem[] {
+  if (folder !== '/' && folder !== '') return items;
+  const hasItem = (name: string): boolean => items.some((item: ListingItem): boolean => item.name === name);
+  const words: ListingItem[] = (backendInstalled_get()?.completion?.rootWords ?? ['usr'])
+    .filter((name: string): boolean => !hasItem(name))
+    .map((name: string): ListingItem => ({ name, type: 'vfs', size: 0, owner: 'root', date: new Date().toISOString() }));
+  return [...items, ...words];
 }
