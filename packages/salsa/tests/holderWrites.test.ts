@@ -7,37 +7,12 @@
  * count where a case needs one), and the requests on the bound client that
  * make, upload, move or delete. A page's `getItem` throws.
  */
-const mockObjCreate = jest.fn();
-/** The acts on the client a write is bound to. */
-const mockIO = {
-  /** The client the acts are bound to: a file's bytes are read on it. */
-  client: { bound: 'the copy\'s client' },
-  current_is: jest.fn(),
-  folder_create: jest.fn(),
-  file_uploadReceipted: jest.fn(),
-  file_locate: jest.fn(),
-  file_moveById: jest.fn(),
-  file_deleteById: jest.fn(),
-  folder_deleteById: jest.fn(),
-  link_deleteById: jest.fn(),
-  folder_pathById: jest.fn(),
-  holder_isGone: jest.fn(),
-  folder_openFresh: jest.fn(),
-  folder_openById: jest.fn(),
-};
-const mockBind = jest.fn();
-const mockDownload = jest.fn();
-const mockUploadLocal = jest.fn();
+import { cuminMock_make, mockBind, mockDownload, mockIO, mockObjCreate, mockUploadLocal } from './support/holderMocks';
 
-jest.mock('@fnndsc/cumin', () => ({
-  ...jest.requireActual('@fnndsc/cumin'),
-  objContext_create: mockObjCreate,
-  chrisContext: { current_get: jest.fn() },
-  chrisIO: { holderClient_bind: mockBind, file_download: mockDownload, uploadLocalPath: mockUploadLocal },
-}));
+jest.mock('@fnndsc/cumin', () => cuminMock_make());
 jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: (): boolean => false } }));
 
-import { ChrisIO, errorStack, Ok, Err, transferPool_run, type HolderClient, type Result, type TransferPoolResult } from '@fnndsc/cumin';
+import { ChrisIO, Ok, Err, transferPool_run, type HolderClient, type Result, type TransferPoolResult } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { files_create, files_mkdir, files_touch, file_place } from '../src/files/create';
 import { files_copy, files_copyRecursively } from '../src/files/copy';
@@ -45,71 +20,14 @@ import { files_delete, files_uploadPath } from '../src/files/index';
 import { file_write } from '../src/files/replace';
 import { uploadPlan_make } from '../src/files/upload';
 import { uploadPlanCreateOnly_make } from '../src/files/index';
-import { CubePages, type Paged, type Rows } from './support/cubePages';
-
-/** What the case's CUBE holds, served to the memo's lookup and to a fresh one alike. */
-const cube: CubePages = new CubePages();
-
-/** Serves a case's listings, over /home and /home/ada. */
-function cube_serve(named: Record<string, Paged>, missing: string[] = []): void {
-  cube.serve(named, missing);
-  mockObjCreate.mockImplementation(cube.context_create);
-}
-
-/** A hundred files, a full first page. */
-const HUNDRED_FILES: Rows = Array.from({ length: 100 }, (_unused: unknown, index: number) => ({ id: 2000 + index, fname: `home/ada/f${index}` }));
-
-/** A hundred folders, a full first page. */
-const HUNDRED_DIRS: Rows = Array.from({ length: 100 }, (_unused: unknown, index: number) => ({ id: 1000 + index, path: `home/ada/d${index}` }));
-
-/** Where each file is, by id: an upload puts one, a move moves one. */
-let places: Map<number, string> = new Map();
-/** The id the next upload is given. */
-let nextId: number = 500;
-
-/** Nothing was made, uploaded, moved or deleted. */
-function nothingWritten(): void {
-  for (const act of [mockIO.folder_create, mockIO.file_uploadReceipted, mockIO.file_moveById, mockIO.file_deleteById, mockIO.folder_deleteById, mockIO.link_deleteById]) {
-    expect(act).not.toHaveBeenCalled();
-  }
-}
-
-/** Every path the stack names, in its words. */
-function stack_says(words: string): boolean {
-  return errorStack.stack_getAll().some((message: { message: string }): boolean => message.message.includes(words));
-}
+import { cube, cube_serve, HUNDRED_DIRS, HUNDRED_FILES, nothingWritten, output_silence, places, stack_says, stage_reset } from './support/holderStage';
+import { type Paged, type Rows } from './support/cubePages';
 
 const provider: NativeVfsProvider = new NativeVfsProvider({ timeoutMs: 40, pollMs: 10 });
 
-beforeAll(() => {
-  jest.spyOn(process.stdout, 'write').mockImplementation((): boolean => true);
-  jest.spyOn(process.stderr, 'write').mockImplementation((): boolean => true);
-});
+beforeAll(output_silence);
 
-beforeEach(() => {
-  jest.clearAllMocks();
-  errorStack.stack_clear();
-  places = new Map();
-  nextId = 500;
-  cube_serve({});
-  mockBind.mockResolvedValue(Ok(mockIO));
-  mockIO.current_is.mockResolvedValue(true);
-  mockIO.folder_openFresh.mockImplementation(cube.fresh_open);
-  mockIO.folder_openById.mockImplementation(cube.byId_open);
-  mockIO.folder_create.mockResolvedValue(Ok('made'));
-  mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => {
-    const id: number = nextId++;
-    places.set(id, `${dir}/${name}`);
-    return Ok({ id, path: `${dir}/${name}` });
-  });
-  mockIO.file_locate.mockImplementation(async (id: number) => Ok(places.get(id) ?? null));
-  mockIO.file_moveById.mockImplementation(async (id: number, dest: string) => { places.set(id, dest); return Ok(true); });
-  mockIO.file_deleteById.mockResolvedValue(Ok('accepted'));
-  mockIO.folder_deleteById.mockResolvedValue(Ok('accepted'));
-  mockIO.link_deleteById.mockResolvedValue(Ok('accepted'));
-  mockIO.holder_isGone.mockResolvedValue(Ok(true));
-  mockDownload.mockImplementation(async (id: number) => Buffer.from(`bytes of ${String(id)}`));
-});
+beforeEach(stage_reset);
 
 describe('a folder is made only on proof that nothing holds its name', () => {
   it('mkdir makes nothing when a later page of the parent was refused, since the name may be on it', async () => {
@@ -586,7 +504,7 @@ describe('the legacy upload word stores each file through the proved, create-onl
 
   it('a target written without its leading slash is read from the root: stored at its name, never taken for a collision with itself', async () => {
     mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => {
-      const id: number = nextId++;
+      const id: number = 500;
       places.set(id, `/${dir.replace(/^\//, '')}/${name}`);
       return Ok({ id, path: places.get(id) });
     });

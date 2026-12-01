@@ -178,14 +178,14 @@ describe('cp', () => {
     const d: CubeVfsDispatcher = new CubeVfsDispatcher();
     d.pathResolver_register(async (p: string) => `/r${p}`);
     expect((await d.cp('/a', '/b', {} as never)).ok).toBe(true);
-    expect(providerFns.nativeCp).toHaveBeenCalledWith('/r/a', '/r/b', {});
+    expect(providerFns.nativeCp).toHaveBeenCalledWith('/r/a', '/r/b', expect.objectContaining({ finalPath_check: expect.any(Function) }));
   });
 
   it('dispatches provider-prefixed sources to the provider', async () => {
     providerFns.pacsCp.mockResolvedValue({ ok: true, value: true });
     const d: CubeVfsDispatcher = new CubeVfsDispatcher();
     expect((await d.cp('/net/pacs/queries/q1', '/home/chris', {} as never)).ok).toBe(true);
-    expect(providerFns.pacsCp).toHaveBeenCalledWith('/net/pacs/queries/q1', '/home/chris', {});
+    expect(providerFns.pacsCp).toHaveBeenCalledWith('/net/pacs/queries/q1', '/home/chris', expect.objectContaining({ finalPath_check: expect.any(Function) }));
   });
 
   it('fails the copy when path resolution throws, never guessing a path', async () => {

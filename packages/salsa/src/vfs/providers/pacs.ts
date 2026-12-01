@@ -6,8 +6,13 @@
  * @module
  */
 
-import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, type VfsOutcome } from '@fnndsc/fond';
-import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, type QueryIndex, type QueryIndexEntry, type SeriesStorageState, type Client } from "@fnndsc/cumin";
+import { errno_words, vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
+import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, seriesStorage_resolveMany, type QueryIndex, type SeriesStorageFilter, type QueryIndexEntry, type SeriesStorageState, type StackMessage, type Client } from "@fnndsc/cumin";
+
+import { files_copyTree } from "../../files/copy.js";
+import { copyFolder_prove, copyFolder_settle, type FolderSettled } from "../../files/copyFolder.js";
+import { listedRow_name } from "../../files/listing.js";
+import { destination_isWithin } from "../../files/move.js";
 import { retrieveTask_make, retrieve_fireAndWatch, retrieveTasks_skipComplete, type RetrieveTask, type RetrieveWatchEvents } from "../../retrieve/watch.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
 import { vfsItems_sort } from "../sort.js";
@@ -28,7 +33,6 @@ import {
   pacsServers_list,
   pacsQuery_resultDecode,
 } from "../../pacs/index.js";
-import { files_copyRecursively } from "../../files/index.js";
 import path from "path";
 import chalk from "chalk";
 import { pacsVfs_read, pacsVfs_readBinary } from "./pacs_content.js";
@@ -182,58 +186,214 @@ async function pacsServer_resolve(): Promise<Result<string>> {
   return Err();
 }
 
-async function series_retrieveAndCopy(
-  seriesItem: { uid: string; description: string; expectedFiles: number },
-  studyUID: string,
-  pacsserver: string,
-  dest: string,
-  idx: number,
-  total: number
-): Promise<boolean> {
-  runtimeOutput_data(`${chalk.cyan(`\n[PACS Retrieve ${idx + 1}/${total}] Processing series: ${seriesItem.description} (${seriesItem.uid})...`)}\n`);
+/** One series a copy retrieves. */
+interface SeriesPlanned {
+  /** Its UID, as the query decoded it. */
+  uid: string;
+  /** Its description. */
+  description: string;
+  /** How many files it holds, as the query counted them. */
+  expectedFiles: number;
+}
 
+/** Where a copy puts its series, and how it was asked. */
+interface SeriesLanding {
+  /** The destination folder. */
+  dest: string;
+  /** Whether a folder is required there, and the check of each path written. */
+  options: CpOptions;
+}
+
+/** What a copy out of PACS has done so far, series by series. */
+interface SeriesTally {
+  /** The series in the plan. */
+  readonly total: number;
+  /** Series begun. */
+  begun: number;
+  /** Series retrieved into CUBE, or found there whole. */
+  retrieved: number;
+  /** Series whose copy into the destination began. */
+  copiesBegun: number;
+  /** Series copied whole into the destination. */
+  copied: number;
+  /** Set once the destination is no longer one folder: nothing more is retrieved. */
+  destinationLost: boolean;
+}
+
+/** The study a series belongs to, and the PACS server it is retrieved from. */
+interface SeriesStudy {
+  /** The study's UID. */
+  uid: string;
+  /** The PACS server. */
+  server: string;
+}
+
+/**
+ * The folder a series lands in under a copy's destination, named from its
+ * decoded UID and description.
+ *
+ * @param item - The series.
+ * @returns `Series_<uid>_<desc>`, whitespace and slashes in the description made `_`.
+ */
+function seriesFolder_name(item: SeriesPlanned): string {
+  return `Series_${item.uid}_${item.description.replace(/[\s/]/g, "_")}`;
+}
+
+/**
+ * Checks every series name of a copy's plan before anything is retrieved:
+ * each must be one name directly under the destination (no `/`, no NUL,
+ * not empty, `.` or `..`), the rule every listing row is held to.
+ *
+ * @param plan - The series to retrieve.
+ * @param dest - The destination folder.
+ * @returns True when every name is one; false otherwise (the first refused, stacked).
+ */
+function seriesNames_check(plan: readonly SeriesPlanned[], dest: string): boolean {
+  for (const item of plan) {
+    const name: string = seriesFolder_name(item);
+    if (listedRow_name(dest, `${dest}/${name}`) !== name) {
+      errorStack.stack_push("error", `cp: the series ${JSON.stringify(item.uid)} would be named ${JSON.stringify(name)}, which is not one name directly in ${dest}: nothing was retrieved or copied`);
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * A refusal of a copy's destination, said as nothing retrieved or copied.
+ *
+ * @param dest - The destination.
+ * @param errno - Why it is no folder to copy into, as an errno.
+ * @param reason - Why, in words, when the refusal gave them.
+ * @returns The refusal, its errno kept.
+ */
+function destinationFolder_refuse(dest: string, errno: VfsErrno, reason: string | undefined): VfsOutcome<never> {
+  return vfs_fail(errno, `cp: ${reason ?? `${dest} is not a folder to copy into`}: nothing was retrieved or copied`);
+}
+
+/**
+ * Refuses a copy that would put a series inside the folder CUBE already
+ * registered it in (a series registered at /home/ada/A copied to
+ * /home/ada/A/out): the study's registered series are read once and each
+ * one's own path under the destination checked, both paths resolved as
+ * the copy resolves them, before the destination is made or anything
+ * retrieved. A register that could not be read proves nothing here; why
+ * is answered for {@link destination_ready} to judge.
+ *
+ * @param plan - The series to retrieve.
+ * @param studyUID - Their study.
+ * @param dest - The destination.
+ * @returns Null when the register was read and no registered series would be copied into itself; why it could not be read; else `EINVAL` and why.
+ */
+async function seriesIntoSelf_refuse(plan: readonly SeriesPlanned[], studyUID: string, dest: string): Promise<VfsOutcome<string | null>> {
+  const byStudy: SeriesStorageFilter = {};
+  byStudy.StudyInstanceUID = studyUID;
+  const mark: number = errorStack.checkpoint_mark();
+  const registered: Result<Map<string, SeriesStorageState>> = await seriesStorage_resolveMany([byStudy], { counts: false });
+  const said: string = errorStack.checkpoint_drain(mark)
+    .map((note: StackMessage): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim())
+    .filter((line: string): boolean => line.length > 0)
+    .join('; ');
+  if (!registered.ok) return vfs_ok(said.length > 0 ? said : 'CUBE gave no reason');
+  for (const item of plan) {
+    const folder: string | null | undefined = registered.value.get(item.uid)?.folderPath;
+    if (folder === null || folder === undefined) continue;
+    const source: string = path.posix.resolve("/", folder);
+    const final: string = path.posix.resolve("/", dest, seriesFolder_name(item));
+    if (destination_isWithin(source, final)) return vfs_fail('EINVAL', `cp: cannot copy ${source} to ${final}: a destination inside what is copied: nothing was retrieved or copied`);
+  }
+  return vfs_ok(null);
+}
+
+/**
+ * Settles a copy's destination before anything is retrieved. Every series
+ * lands in its own folder under it, so it is a folder whatever was asked:
+ * one that must be a folder already is proved one; otherwise one absent,
+ * directly in a folder, is made ({@link copyFolder_settle}).
+ *
+ * @param dest - The destination, as the dispatcher resolved it.
+ * @param options - Whether it must be a folder already, and the check of each path written.
+ * @returns Done when one folder is there; else its errno and why.
+ */
+async function destinationFolder_settle(dest: string, options: CpOptions): Promise<VfsOutcome<FolderSettled>> {
+  if (options.intoFolder === true) {
+    const proved: VfsOutcome = await copyFolder_prove(dest);
+    return proved.ok ? vfs_ok('held') : destinationFolder_refuse(dest, proved.errno, proved.reason);
+  }
+  const settled: VfsOutcome<FolderSettled> = await copyFolder_settle(dest, options);
+  return settled.ok ? settled : destinationFolder_refuse(dest, settled.errno, settled.reason);
+}
+
+/**
+ * Readies a copy's destination before anything is retrieved: no series
+ * CUBE already holds may be copied into itself, then the destination is
+ * settled one folder ({@link destinationFolder_settle}). When the register
+ * could not be read the copy is refused whole, whatever the destination,
+ * since it cannot tell the destination is outside every series' own folder.
+ *
+ * @param plan - The series to retrieve.
+ * @param studyUID - Their study.
+ * @param dest - The destination.
+ * @param options - Whether it must be a folder already, and the check of each path written.
+ * @returns Whether the folder was there or made for the copy; else its errno and why.
+ */
+async function destination_ready(plan: readonly SeriesPlanned[], studyUID: string, dest: string, options: CpOptions): Promise<VfsOutcome<FolderSettled>> {
+  const unread: VfsOutcome<string | null> = await seriesIntoSelf_refuse(plan, studyUID, dest);
+  if (!unread.ok) return unread;
+  if (unread.value !== null) return vfs_fail('EIO', `cp: cannot check that ${dest} is outside the series' own folders (the register could not be read: ${unread.value}); try again: nothing was retrieved or copied`);
+  return destinationFolder_settle(dest, options);
+}
+
+/**
+ * A failed copy's words, when the destination was made for it and no
+ * series went into it whole: the folder is left, and said to be. Only
+ * what this copy did is said; another writer may have put something there.
+ *
+ * @param dest - The destination.
+ * @param failed - The copy's first refusal.
+ * @param tally - What the copy did.
+ * @returns The refusal, saying what became of the folder made for it.
+ */
+function madeFolder_say(dest: string, failed: VfsOutcome, tally: SeriesTally): VfsOutcome {
+  if (failed.ok || tally.copied > 0 || tally.destinationLost) return failed;
+  const left: string = tally.copiesBegun === 0 ? ', and this copy wrote nothing there' : ', and this copy wrote no series there whole';
+  return vfs_fail(failed.errno, `${failed.reason ?? errno_words(failed.errno)}; ${dest} was made for this copy${left}`);
+}
+
+/**
+ * Retrieves one series into CUBE, unless it is there already, and finds
+ * the folder CUBE registered it in.
+ *
+ * @param seriesItem - The series.
+ * @param studyUID - Its study.
+ * @param pacsserver - The PACS server.
+ * @returns The folder's absolute path, or null (said).
+ */
+async function series_retrieve(seriesItem: SeriesPlanned, studyUID: string, pacsserver: string): Promise<string | null> {
   const client: Client | null = await chrisConnection.client_get();
   if (!client) {
     runtimeOutput_err(`${chalk.red("  ✗ Not connected to ChRIS.")}\n`);
-    return false;
+    return null;
   }
-
   // One retrieve engine for cp and pull alike: bounded, retried firing plus
-  // the LONK watch, replacing this provider's former 5-second polling loop.
-  const task: RetrieveTask = retrieveTask_make({
-    label: seriesItem.description,
-    seriesUID: seriesItem.uid,
-    studyUID,
-    pacsName: pacsserver,
-    // The decode's instance count enables the idempotency skip: a series
-    // already fully registered in CUBE is copied without refiring.
-    expectedFiles: seriesItem.expectedFiles,
-  });
-
-  const alreadyThere: number = await retrieveTasks_skipComplete([task]);
-  if (alreadyThere === 0) {
+  // the LONK watch. The decode's instance count enables the idempotency
+  // skip: a series already fully registered in CUBE is copied without refiring.
+  const task: RetrieveTask = retrieveTask_make({ label: seriesItem.description, seriesUID: seriesItem.uid, studyUID, pacsName: pacsserver, expectedFiles: seriesItem.expectedFiles });
+  if (await retrieveTasks_skipComplete([task]) === 0) {
     const events: RetrieveWatchEvents = {
       task: (t: RetrieveTask, status: string): void => {
-        if (status === 'running' && t.actualFiles > 0) {
-          runtimeOutput_data(`${chalk.gray(`     ${t.actualFiles} file(s) received...`)}\n`);
-        } else if (status === 'error') {
-          runtimeOutput_err(`${chalk.red("  ✗ PACS retrieve reported an error.")}\n`);
-        } else if (status === 'stalled' || status === 'timeout') {
-          runtimeOutput_err(`${chalk.red(`  ✗ PACS retrieve ${status}.`)}\n`);
-        }
+        if (status === 'running' && t.actualFiles > 0) runtimeOutput_data(`${chalk.gray(`     ${t.actualFiles} file(s) received...`)}\n`);
+        else if (status === 'error') runtimeOutput_err(`${chalk.red("  ✗ PACS retrieve reported an error.")}\n`);
+        else if (status === 'stalled' || status === 'timeout') runtimeOutput_err(`${chalk.red(`  ✗ PACS retrieve ${status}.`)}\n`);
       },
     };
     runtimeOutput_data(`${chalk.gray("  -> Firing PACS retrieve and watching progress...")}\n`);
-    const firingErrors: number = await retrieve_fireAndWatch([task], pacsserver, client, events);
-    if (firingErrors > 0) {
+    if (await retrieve_fireAndWatch([task], pacsserver, client, events) > 0) {
       runtimeOutput_err(`${chalk.red(`  ✗ Retrieve could not be fired for series ${seriesItem.uid}.`)}\n`);
-      return false;
+      return null;
     }
-    if (task.status !== 'pulled') {
-      return false;
-    }
+    if (task.status !== 'pulled') return null;
   }
-
   runtimeOutput_data(`${chalk.gray("  -> Finding folder path on ChRIS storage...")}\n`);
   let folderPath: string | null = task.cubePathDir;
   if (folderPath === null) {
@@ -242,23 +402,64 @@ async function series_retrieveAndCopy(
   }
   if (!folderPath) {
     runtimeOutput_err(`${chalk.red(`  ✗ No registered folder path found for series UID ${seriesItem.uid}`)}\n`);
-    return false;
+    return null;
   }
+  return folderPath.startsWith("/") ? folderPath : "/" + folderPath;
+}
 
-  const absoluteFolderPath: string = folderPath.startsWith("/") ? folderPath : "/" + folderPath;
-  const cleanDesc: string = seriesItem.description.replace(/[\s/]/g, "_");
-  const targetSeriesFolder: string = path.posix.join(dest, `Series_${seriesItem.uid}_${cleanDesc}`);
+/**
+ * The refusal of a copy whose destination is no longer one folder once a
+ * series was retrieved: what was retrieved and copied before it is said,
+ * and nothing more is retrieved.
+ *
+ * @param dest - The destination.
+ * @param refused - Why it is no folder to copy into now.
+ * @param tally - What the copy has done so far, marked lost.
+ * @returns The refusal, its errno kept.
+ */
+function destinationFolder_lose(dest: string, refused: VfsOutcome, tally: SeriesTally): VfsOutcome {
+  if (refused.ok) return refused;
+  tally.destinationLost = true;
+  const copied: string = tally.copied === 0 ? 'none' : String(tally.copied);
+  const rest: string = tally.begun < tally.total ? '; the rest not retrieved' : '';
+  return vfs_fail(refused.errno, `cp: ${refused.reason ?? `${dest} is not a folder to copy into`} once the retrieve began: ${String(tally.retrieved)} of ${String(tally.total)} series retrieved, ${copied} copied${rest}`);
+}
 
+/**
+ * Retrieves one series and copies it into its own folder under the
+ * destination, create-only. The destination is proved one folder again
+ * just before the copy into it; one lost meanwhile is said with what was
+ * retrieved and copied.
+ *
+ * @param seriesItem - The series.
+ * @param study - Its study's UID, and the PACS server.
+ * @param landing - The destination and the copy's options.
+ * @param tally - What the copy has done so far, counted on.
+ * @returns Done when it was copied whole; else the errno and why.
+ */
+async function series_retrieveAndCopy(seriesItem: SeriesPlanned, study: SeriesStudy, landing: SeriesLanding, tally: SeriesTally): Promise<VfsOutcome> {
+  tally.begun++;
+  runtimeOutput_data(`${chalk.cyan(`\n[PACS Retrieve ${String(tally.begun)}/${String(tally.total)}] Processing series: ${seriesItem.description} (${seriesItem.uid})...`)}\n`);
+  const absoluteFolderPath: string | null = await series_retrieve(seriesItem, study.uid, study.server);
+  if (absoluteFolderPath === null) return vfs_failFromStack('EIO');
+  tally.retrieved++;
+  const proved: VfsOutcome = await copyFolder_prove(landing.dest);
+  if (!proved.ok) return destinationFolder_lose(landing.dest, proved, tally);
+  const targetSeriesFolder: string = path.posix.join(landing.dest, seriesFolder_name(seriesItem));
   runtimeOutput_data(`${chalk.gray(`  -> Copying series files to '${targetSeriesFolder}'...`)}\n`);
+  tally.copiesBegun++;
   // store-path: the folder CUBE registered for the series, into a destination `cp` resolved (storePath_resolve, both ends).
-  const copySuccess: boolean = await files_copyRecursively(absoluteFolderPath, targetSeriesFolder);
-  if (!copySuccess) {
+  const copied: VfsOutcome = await files_copyTree(absoluteFolderPath, targetSeriesFolder, landing.options);
+  if (!copied.ok) {
     runtimeOutput_err(`${chalk.red(`  ✗ Recursive copy failed from '${absoluteFolderPath}' to '${targetSeriesFolder}'`)}\n`);
-    return false;
+    // A copy that failed because the destination went is that loss: said
+    // as one, and nothing more retrieved.
+    const still: VfsOutcome = await copyFolder_prove(landing.dest);
+    return still.ok ? copied : destinationFolder_lose(landing.dest, still, tally);
   }
-
+  tally.copied++;
   runtimeOutput_data(`${chalk.green(`  ✓ Series '${seriesItem.description}' copied successfully.`)}\n`);
-  return true;
+  return copied;
 }
 
 /**
@@ -270,6 +471,9 @@ export class PacsVfsProvider implements VFSProvider {
 
   /** A copy out of PACS into a feed's folder is a pull: the one copy across mounts that is offered. */
   readonly copiesOut: boolean = true;
+
+  /** A copy proves the destination one folder before the retrieve (made when nothing is there, unless one must be there already), and again before it copies. */
+  readonly intoFolderOffered: boolean = true;
 
   /**
    * Cache for decoded PACS query results to avoid redundant API hits.
@@ -392,49 +596,60 @@ export class PacsVfsProvider implements VFSProvider {
   }
 
   /** @inheritdoc */
-  async cp(src: string, dest: string, _options: CpOptions): Promise<VfsOutcome> {
-    return vfsOutcome_convertFromBoolean(await this.copy_run(src, dest, _options), 'EIO');
+  async cp(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
+    // A series is copied out, into a folder of CUBE's; never into this mount, whatever asks.
+    const at: string = path.posix.resolve("/", dest);
+    if (at === this.prefix || at.startsWith(`${this.prefix}/`)) {
+      return vfs_fail("EXDEV", `cp: ${dest} is in the PACS mount: a series is copied only into a folder of CUBE's, and nothing was retrieved`);
+    }
+    return this.copy_run(src, dest, options);
   }
 
   /**
-   * Triggers sequential synthetic PACS pulls and link-copies results to feed destination.
+   * Triggers sequential synthetic PACS pulls and copies each series into
+   * its own folder under the destination. The whole plan's names are
+   * checked first, and the destination settled one folder (made when
+   * nothing is there, directly in a folder, unless one must be there
+   * already), before anything is retrieved.
    *
    * @param src - Source PACS absolute virtual path.
    * @param dest - Destination native feed folder.
-   * @param options - Copy options like recursive.
+   * @param options - Whether the destination must be a folder already, and the check of each path written.
+   * @returns Done when every series was copied; else the first refusal's
+   *   errno and why, or, when the destination was lost once the retrieve
+   *   began, that loss and what was retrieved and copied before it.
    */
-  private async copy_run(src: string, dest: string, _options: CpOptions): Promise<boolean> {
+  private async copy_run(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
     try {
       const parsedResult: Result<{ studyUID: string; seriesUID?: string; queryId: number }> = cpSrc_parse(src);
-      if (!parsedResult.ok) return false;
+      if (!parsedResult.ok) return vfs_failFromStack('EIO');
       const { studyUID, seriesUID, queryId } = parsedResult.value;
 
       const decoded: PACSQueryDecodedResult | null = await this.queryResult_fetch(queryId);
-      if (!decoded?.json) {
-        errorStack.stack_push("error", `cp: Failed to decode query results for query ID ${queryId}`);
-        return false;
-      }
+      if (!decoded?.json) return vfs_fail('EIO', `cp: Failed to decode query results for query ID ${queryId}`);
 
-      const seriesResult: Result<{ uid: string; description: string; expectedFiles: number }[]> = seriesToRetrieve_build(decoded, studyUID, seriesUID, src);
-      if (!seriesResult.ok) return false;
-      const seriesToRetrieve: { uid: string; description: string; expectedFiles: number }[] = seriesResult.value;
+      const seriesResult: Result<SeriesPlanned[]> = seriesToRetrieve_build(decoded, studyUID, seriesUID, src);
+      if (!seriesResult.ok || !seriesNames_check(seriesResult.value, dest)) return vfs_failFromStack('EIO');
+      const seriesToRetrieve: SeriesPlanned[] = seriesResult.value;
 
       const serverResult: Result<string> = await pacsServer_resolve();
-      if (!serverResult.ok) return false;
-      const pacsserver: string = serverResult.value;
+      if (!serverResult.ok) return vfs_failFromStack('EIO');
+      const settled: VfsOutcome<FolderSettled> = await destination_ready(seriesToRetrieve, studyUID, dest, options);
+      if (!settled.ok) return settled;
 
       runtimeOutput_data(`${chalk.cyan(`[PACS Retrieve] Initiating sequential gather of ${seriesToRetrieve.length} series...`)}\n`);
 
-      let overallSuccess: boolean = true;
-      for (let i: number = 0; i < seriesToRetrieve.length; i++) {
-        const ok: boolean = await series_retrieveAndCopy(seriesToRetrieve[i], studyUID, pacsserver, dest, i, seriesToRetrieve.length);
-        if (!ok) overallSuccess = false;
+      let first: VfsOutcome = vfs_ok(true);
+      const tally: SeriesTally = { total: seriesToRetrieve.length, begun: 0, retrieved: 0, copiesBegun: 0, copied: 0, destinationLost: false };
+      for (const seriesItem of seriesToRetrieve) {
+        const copied: VfsOutcome = await series_retrieveAndCopy(seriesItem, { uid: studyUID, server: serverResult.value }, { dest, options }, tally);
+        if (!copied.ok && first.ok) first = copied;
+        if (tally.destinationLost) return copied;
       }
-      return overallSuccess;
+      return settled.value === 'made' ? madeFolder_say(dest, first, tally) : first;
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push("error", `PACS cp failed: ${msg}`);
-      return false;
+      return vfs_fail('EIO', `PACS cp failed: ${msg}`);
     }
   }
 

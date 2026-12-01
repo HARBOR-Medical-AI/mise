@@ -5,15 +5,18 @@
  *
  * @module
  */
-import { Minimatch, minimatch } from 'minimatch';
-import { listingItemsFromVfs_make } from './vfs/listing.js';
-import { session } from '../session/index.js';
-import type { ListingItem } from '@fnndsc/menu';
-import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
-import { path_resolve, storePath_resolve } from '../core/paths.js';
-import { listingCache_get, vfsDispatcher_get } from '../core/filesystem.js';
-import type { ListingCache } from '../core/backend.js';
 import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
+import type { ListingItem } from '@fnndsc/menu';
+import { Minimatch, minimatch } from 'minimatch';
+
+import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
+import { folderListing_keep, folderListing_read, type FolderListing } from './vfs/folderListing.js';
+import type { KeptListing, ListingCache } from '../core/backend.js';
+import { error_stripDebugPrefix } from '../core/errorText.js';
+import { listingCache_get } from '../core/filesystem.js';
+import { itemType_isContainer } from '../core/itemKinds.js';
+import { path_resolve, storePath_resolve } from '../core/paths.js';
+import { session } from '../session/index.js';
 
 /**
  * Checks if a string contains wildcard characters.
@@ -33,20 +36,28 @@ export interface WildcardMatch {
 
 /**
  * Lists a directory for expansion, through a CFS link and the listing cache.
+ * A listing that could not reach the whole folder is no ground to expand on:
+ * the words it would give stand for only part of what the pattern names.
+ * Nor is a kept listing gone stale: the folder is read whole again.
  *
  * @param logicalDir - The directory as the caller spells it.
- * @returns Its items, or null when it cannot be listed.
+ * @param pattern - The word being expanded, for the refusal.
+ * @returns Its items; null when it did not list; 'partial' (said) when it listed only in part.
  */
-async function directoryItems_list(logicalDir: string): Promise<ListingItem[] | null> {
+async function directoryItems_list(logicalDir: string, pattern: string): Promise<ListingItem[] | null | 'partial'> {
   const physicalDir: string = await storePath_resolve(logicalDir);
   const listCache: ListingCache = listingCache_get();
-  const cached = listCache.cache_get<ListingItem[]>(physicalDir);
-  if (cached) return cached.data;
-  const vfsResult = await vfsDispatcher_get().list(physicalDir);
-  if (!vfsResult.ok) return null;
-  const items: ListingItem[] = listingItemsFromVfs_make(vfsResult.value);
-  listCache.cache_set(physicalDir, items);
-  return items;
+  const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(physicalDir);
+  if (cached?.fresh === true) return cached.data;
+  const since: number | undefined = listCache.stamp_take?.();
+  const listed: Result<FolderListing> = await folderListing_read(physicalDir);
+  if (!listed.ok) return null;
+  if (listed.value.unread !== null) {
+    errorStack.stack_push('error', `cannot expand '${pattern}': ${logicalDir} could not be read whole (${error_stripDebugPrefix(listed.value.unread)})`);
+    return 'partial';
+  }
+  folderListing_keep(listCache, physicalDir, listed.value.items, since);
+  return listed.value.items;
 }
 
 /**
@@ -84,11 +95,14 @@ async function wildcardMatches_expand(
       const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (valueParts[index] ?? pattern);
       const next: WildcardMatch[] = [];
       for (const parent of matches) {
-        // Past the first level a match that is a file, or cannot be listed, has nothing under it.
+        // Past the first level a file has nothing under it, nor a link or
+        // other entry that cannot be listed; a container that cannot be (a
+        // folder, a mount, a kind the backend's look holds others in) is no ground.
         if (index > first && parent.type === 'file') continue;
-        const items: ListingItem[] | null = await directoryItems_list(parent.path);
+        const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, value);
+        if (items === 'partial') return Err();
         if (items === null) {
-          if (index === first) return Err();
+          if (index === first || itemType_isContainer(parent.type)) return Err();
           continue;
         }
         const kept: ListingItem[] = items

@@ -79,7 +79,7 @@ describe("VFSDispatcher Path Resolution Hook", () => {
     expect(cpSpy).toHaveBeenCalledWith(
       "/PUBLIC/file.txt",
       "/SHARED/file.txt",
-      {}
+      expect.objectContaining({ finalPath_check: expect.any(Function) })
     );
   });
 
@@ -89,7 +89,7 @@ describe("VFSDispatcher Path Resolution Hook", () => {
 
     expect(new PacsVfsProvider().copiesOut).toBe(true);
     expect((await dispatcher.cp("/net/pacs/queries/q1", "/home/rudolph/feed", {})).ok).toBe(true);
-    expect(pacsCp).toHaveBeenCalledWith("/net/pacs/queries/q1", "/home/rudolph/feeds/feed_7", {});
+    expect(pacsCp).toHaveBeenCalledWith("/net/pacs/queries/q1", "/home/rudolph/feeds/feed_7", expect.objectContaining({ finalPath_check: expect.any(Function) }));
     expect(cpSpy).not.toHaveBeenCalled();
   });
 

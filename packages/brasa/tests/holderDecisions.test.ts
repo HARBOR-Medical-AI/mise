@@ -44,7 +44,7 @@ jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
 const salsa = await import('@fnndsc/salsa');
 const { rm_run } = await import('../src/builtins/fs/rm.js');
 const { rmdir_run } = await import('../src/builtins/fs/rmdir.js');
-const { mv_run } = await import('../src/builtins/fs/mv.js');
+const { builtin_mv, mv_run } = await import('../src/builtins/fs/mv.js');
 
 /** rm's switches, none set. */
 const RM = { recursive: false, force: false, interactive: false, once: false };
@@ -188,11 +188,12 @@ describe('rmdir and mv decide on the proof first', () => {
 
   it('mv names a source not there, and hands the store mv\'s naming for one that is', async () => {
     const calls: unknown[][] = [];
-    const store: VFSProvider = store_make({ proof: vfs_ok({ kind: 'held', holder: 'file' }) }, []);
+    const store: VFSProvider = { ...store_make({}, []), intoFolderOffered: true };
+    store.holder_prove = async (where: string): Promise<VfsOutcome<HolderProof>> => vfs_ok({ kind: 'held', holder: where.endsWith('/docs') ? 'dir' : 'file' });
     store.rename = async (...args: unknown[]): Promise<VfsOutcome> => { calls.push(args); return vfs_ok(true); };
     state.dispatcher = new VFSDispatcher(store);
     expect((await mv_run({ sources: ['a.txt'], dest: 'docs/' })).status).toBe('ok');
-    expect(calls).toEqual([['/home/me/a.txt', '/home/me/docs', { mvNaming: true, intoFolder: true }]]);
+    expect(calls).toEqual([['/home/me/a.txt', '/home/me/docs', expect.objectContaining({ mvNaming: true, intoFolder: true })]]);
     state.dispatcher = new VFSDispatcher(store_make({ proof: vfs_ok({ kind: 'absent' }) }, []));
     expect((await mv_run({ sources: ['gone'], dest: 'docs' })).renderedErr).toContain('Source not found: /home/me/gone');
   });
@@ -238,6 +239,17 @@ describe('the tag projection has its own verbs and no proof', () => {
     session_make(asked);
     expect((await mv_run({ sources: ['/proc/tags/old'], dest: '/proc/tags/new' })).status).toBe('ok');
     expect(tagRename).toHaveBeenCalledWith('old', 'new');
+    expect(asked).toEqual([]);
+  });
+
+  it('mv of two tags into a third is refused whole, up front: the projection takes nothing into a folder, and no tag is written', async () => {
+    const asked: string[] = [];
+    session_make(asked);
+    const envelope = await builtin_mv(['/proc/tags/a', '/proc/tags/b', '/proc/tags/c']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain("mv: target '/proc/tags/c': its mount does not take entries into a folder; nothing was moved");
+    expect(envelope.model?.data).toMatchObject({ moved: 0, failed: 2 });
+    expect(tagRename).not.toHaveBeenCalled();
     expect(asked).toEqual([]);
   });
 

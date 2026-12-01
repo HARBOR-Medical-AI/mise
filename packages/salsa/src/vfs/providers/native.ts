@@ -8,7 +8,7 @@
 
 import path from "path";
 
-import { Result, Ok, Err, errorStack, listCache_get, chrisConnection, chrisIO, type HolderClient } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, chrisIO, type FolderOpening, type FreshFolder, type HolderClient } from "@fnndsc/cumin";
 import {
   vfs_ok,
   vfs_fail,
@@ -24,14 +24,14 @@ import {
 import { path_copy } from "../../files/copy.js";
 import { file_place, path_mkdir, path_mkdirTree, type PlaceReceipt } from "../../files/create.js";
 import {
-  files_listAll,
   files_listOutcome,
   fileContent_get,
   fileContent_getBinary,
+  path_isProjection,
   type ListingOutcome,
 } from "../../files/index.js";
 import { path_move } from "../../files/move.js";
-import { pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer } from "../../files/proof.js";
+import { pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer, type PathHolderRecord } from "../../files/proof.js";
 import { path_remove, REMOVAL_WAIT, type RemovalOutcome, type RemovalScope, type RemovalWait } from "../../files/removal.js";
 import { VFSProvider, VFSItem, CpOptions } from "../provider.js";
 import { vfsItems_sort } from "../sort.js";
@@ -100,6 +100,9 @@ export class NativeVfsProvider implements VFSProvider {
   /** Prefix matches everything. */
   prefix = "";
 
+  /** A copy or a move into a folder proves it one folder and refuses anything else (`path_copy`, `path_move`). */
+  readonly intoFolderOffered: boolean = true;
+
   /** How long a removal waits to see what it removed gone, and how often it asks. */
   private readonly removalWait: RemovalWait;
 
@@ -113,119 +116,30 @@ export class NativeVfsProvider implements VFSProvider {
   /**
    * Lists native ChRIS folder contents (dirs, files, links).
    *
+   * A sub-listing that could not be read is never an empty one: beside
+   * rows that were read it is named on the error stack, and with no rows
+   * the listing fails with it. An empty folder is one whose three listings
+   * were each read, whole first pages with nothing in them. When no
+   * listing could be made at all, the path is settled fresh
+   * ({@link folderUnlisted_settle}): a folder found there is listed by its
+   * id, one not read whole or any proof that failed is an error, and "No such file or directory"
+   * only when its parent proves nothing there. A folder of mounts has no
+   * folder of CUBE's behind it: the store holds nothing there.
+   *
    * @param pathStr - Absolute directory path.
    * @param options - Sorting parameters.
+   * @returns The rows, or Err with the reason stacked.
    */
   async list(
     pathStr: string,
     options?: { sort?: "name" | "size" | "date" | "owner"; reverse?: boolean }
   ): Promise<Result<VFSItem[]>> {
+    const resolvedPath: string = pathStr || "/";
+    if (path_isProjection(resolvedPath)) return Ok([]);
     try {
       const fetchOpts = { limit: 1000, offset: 0 };
-      const resolvedPath: string = pathStr || "/";
-
-      // Parallelize files/dirs/links API requests. The typed outcome tells a
-      // refusal from an empty folder, which is the whole point: they read
-      // the same on screen and only one of them is true (#462).
-      const outcomes: ListingOutcome[] = await Promise.all([
-        files_listOutcome(fetchOpts, "dirs", resolvedPath),
-        files_listOutcome(fetchOpts, "files", resolvedPath),
-        files_listOutcome(fetchOpts, "links", resolvedPath),
-      ]);
-      const results = outcomes.map((outcome: ListingOutcome) =>
-        outcome.kind === "refused"
-          ? { status: "rejected" as const, reason: outcome.error }
-          : { status: "fulfilled" as const, value: outcome.kind === "listing" ? outcome.data : null },
-      );
-
-      const [dirsResult, filesResult, linksResult] = results;
-
-      // A sub-listing that FAILED is not a sub-listing that was empty. The
-      // folders of a home root list while its files 500, and rendering the
-      // folders alone as the answer is the listing lying about the store
-      // (#462). What could not be read is named, and the caller decides
-      // what to do with a partial answer — it is never silently whole.
-      const unread: string[] = [];
-      const kinds: string[] = ['directories', 'files', 'links'];
-      results.forEach((settled, index: number): void => {
-        const kind: string = kinds[index] ?? 'entries';
-        if (settled.status === 'rejected') {
-          const reason: unknown = settled.reason;
-          const message: string = reason instanceof Error ? reason.message : String(reason);
-          unread.push(`${kind} (${message})`);
-          return;
-        }
-        const short = settled.value?.incomplete;
-        if (short !== undefined) unread.push(`${kind} (${short.reason})`);
-      });
-      if (unread.length > 0) {
-        errorStack.stack_push(
-          'error',
-          `Cannot fully list ${resolvedPath}: could not read ${unread.join(', ')}`,
-        );
-      }
-
-      // files_listAll returns null both for a failed folder resolution and for
-      // an existing folder whose collection is simply empty. When every
-      // sub-listing comes back empty-or-failed the two cases are
-      // indistinguishable here, so probe the parent listing: a missing folder
-      // must surface as an error, not render as an empty directory.
-      // Nothing came back from any of the three, and none of them refused:
-      // either the folder is empty or it is not there, and only the parent
-      // can say which.
-      const noneSucceeded: boolean = outcomes.every(
-        (outcome: ListingOutcome) => outcome.kind !== "listing",
-      );
-      if (noneSucceeded && resolvedPath !== "/") {
-        const dirExists: Result<boolean> = await path_checkIsDir(resolvedPath);
-        if (!dirExists.ok) {
-          // The probe itself failed: report the verification failure rather
-          // than claiming the folder is absent.
-          return Err();
-        }
-        if (!dirExists.value) {
-          errorStack.stack_push(
-            "error",
-            `Cannot list ${resolvedPath}: No such file or directory`
-          );
-          return Err();
-        }
-      }
-
-      const items: VFSItem[] = [];
-
-      const mapToItem = chrisRow_convertToItem;
-
-      if (dirsResult.status === "fulfilled" && dirsResult.value?.tableData) {
-        dirsResult.value.tableData.forEach((d: unknown) =>
-          items.push(mapToItem(d as ChrisFileOrDirRaw, "dir"))
-        );
-      }
-
-      if (filesResult.status === "fulfilled" && filesResult.value?.tableData) {
-        filesResult.value.tableData.forEach((f: unknown) =>
-          items.push(mapToItem(f as ChrisFileOrDirRaw, "file"))
-        );
-      }
-
-      if (linksResult.status === "fulfilled" && linksResult.value?.tableData) {
-        linksResult.value.tableData.forEach((l: unknown) =>
-          items.push(mapToItem(l as ChrisFileOrDirRaw, "link"))
-        );
-      }
-
-      // A directory listing is name-unique by definition; CUBE's links
-      // search can return the same row more than once (observed on /PUBLIC),
-      // so keep the first occurrence of each name.
-      const seen: Set<string> = new Set();
-      const unique: VFSItem[] = items.filter((item: VFSItem): boolean => {
-        if (seen.has(item.name)) return false;
-        seen.add(item.name);
-        return true;
-      });
-
-      const sorted: VFSItem[] = vfsItems_sort(unique, options?.sort, options?.reverse);
-      return Ok(sorted);
+      const outcomes: ListingOutcome[] = await Promise.all(LISTED_KINDS.map(([asset]: ListedKind) => files_listOutcome(fetchOpts, asset, resolvedPath)));
+      return listedOutcomes_answer(resolvedPath, outcomes, options) ?? await folderUnlisted_settle(resolvedPath, options);
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
       errorStack.stack_push("error", `Native VFS list failed: ${msg}`);
@@ -475,59 +389,140 @@ async function freshAnswer_prove(target: string): Promise<PathAnswer | null> {
   return bound.ok ? pathHolders_answer(target, bound.value) : null;
 }
 
+/** A folder's three listings, each with the kind of row it holds and its word. */
+type ListedKind = readonly ['dirs' | 'files' | 'links', 'dir' | 'file' | 'link', string];
+
+/** The three listings a native folder is read by, in the order its rows are shown. */
+const LISTED_KINDS: readonly ListedKind[] = [['dirs', 'dir', 'directories'], ['files', 'file', 'files'], ['links', 'link', 'links']];
+
 /**
- * Determines whether a given ChRIS path refers to a directory.
+ * Every row the three listings gave, as listing items, each name once: a
+ * folder's listing is name-unique, and CUBE's links search can return a row
+ * more than once (observed on /PUBLIC).
  *
- * Distinguishes "verified absent" from "could not verify": a listing failure
- * while probing must not masquerade as a missing directory, since callers use
- * this probe to decide between not-found errors and real operations.
- *
- * @param targetPath - The absolute ChRIS path to check.
- * @returns Ok(true/false) when the parent listing answered, Err when the
- *   probe itself failed (an error has been pushed to the stack).
+ * @param outcomes - The three listings, in {@link LISTED_KINDS}' order.
+ * @returns The items.
  */
-async function path_checkIsDir(targetPath: string): Promise<Result<boolean>> {
-  const parent: string = path.posix.dirname(targetPath);
-  const name: string = path.posix.basename(targetPath);
-  // A parent listed freshly already says which of its children are folders.
-  const kept = listCache_get().cache_get<VFSItem[]>(parent);
-  if (kept !== null && kept.fresh && Array.isArray(kept.data)) {
-    return Ok(kept.data.some((item: VFSItem): boolean => item.name === name && (item.type === "dir" || item.type === "vfs")));
-  }
-  // The folder lookup is memoised for the session, a miss included: asked
-  // once, it answers every later probe of the same path without CUBE. The
-  // parent is listed only when there is no client to ask.
-  const client = await chrisConnection.client_get();
-  const lookup = (client as { getFileBrowserFolderByPath?: (p: string) => Promise<unknown> } | null)?.getFileBrowserFolderByPath;
-  if (client !== null && typeof lookup === "function") {
-    try {
-      const folder: unknown = await lookup.call(client, targetPath);
-      return Ok(folder !== null && folder !== undefined);
-    } catch {
-      // A lookup that failed is not an answer: the listing below decides.
+function listedRows_collect(outcomes: readonly ListingOutcome[]): VFSItem[] {
+  const seen: Set<string> = new Set();
+  const items: VFSItem[] = [];
+  outcomes.forEach((outcome: ListingOutcome, index: number): void => {
+    if (outcome.kind !== 'listing') return;
+    const kind: 'dir' | 'file' | 'link' = LISTED_KINDS[index]?.[1] ?? 'file';
+    for (const row of outcome.data.tableData) {
+      const item: VFSItem = chrisRow_convertToItem(row, kind);
+      if (seen.has(item.name)) continue;
+      seen.add(item.name);
+      items.push(item);
     }
-  }
-  try {
-    const results = await files_listAll({ limit: 1000, offset: 0 }, "dirs", parent);
-    if (!results || !results.tableData) {
-      // files_listAll returns null for both an empty parent and a failed
-      // context: an empty parent simply has no dirs, so absent is the answer.
-      return Ok(false);
-    }
-    const found: boolean = results.tableData.some((entry: Record<string, unknown>) => {
-      const candidate: string =
-        typeof entry.path === "string" && entry.path.length > 0
-          ? entry.path
-          : typeof entry.fname === "string"
-            ? entry.fname
-            : "";
-      return candidate === targetPath || path.posix.basename(candidate) === name;
-    });
-    return Ok(found);
-  } catch (error: unknown) {
-    const msg: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push("error", `Cannot verify directory ${targetPath}: ${msg}`);
-    return Err();
-  }
+  });
+  return items;
 }
 
+/**
+ * The listings that could not be read, named with why: refused, or cut
+ * short; and, beside rows the others gave, one that could not be made.
+ *
+ * @param outcomes - The three listings, in {@link LISTED_KINDS}' order.
+ * @param rowsRead - Whether another listing gave rows.
+ * @returns Each unread listing, as `files (reason)`.
+ */
+function listingsUnread_name(outcomes: readonly ListingOutcome[], rowsRead: boolean): string[] {
+  const unread: string[] = [];
+  outcomes.forEach((outcome: ListingOutcome, index: number): void => {
+    const word: string = LISTED_KINDS[index]?.[2] ?? 'entries';
+    if (outcome.kind === 'refused') unread.push(`${word} (${outcome.error.message})`);
+    else if (outcome.kind === 'listing' && outcome.data.incomplete !== undefined) unread.push(`${word} (${outcome.data.incomplete.reason})`);
+    else if (outcome.kind === 'missing' && rowsRead) unread.push(`${word} (no listing could be made)`);
+  });
+  return unread;
+}
+
+/** How a listing is sorted. */
+interface ListingSort {
+  /** The field the rows are sorted by. */
+  sort?: "name" | "size" | "date" | "owner";
+  /** Whether the order is reversed. */
+  reverse?: boolean;
+}
+
+/**
+ * A folder's answer from its three listings: every row read, with what could
+ * not be read said beside them; Err when nothing was read and something
+ * failed; empty only when all three were read whole.
+ *
+ * @param target - The folder's path, for the words.
+ * @param outcomes - The three listings, in {@link LISTED_KINDS}' order.
+ * @param options - Sorting parameters.
+ * @returns The answer; null when a listing could not be made and none failed (only a proof settles it).
+ */
+function listedOutcomes_answer(target: string, outcomes: readonly ListingOutcome[], options?: ListingSort): Result<VFSItem[]> | null {
+  const items: VFSItem[] = listedRows_collect(outcomes);
+  const unread: string[] = listingsUnread_name(outcomes, items.length > 0);
+  if (items.length > 0) {
+    if (unread.length > 0) errorStack.stack_push('error', `Cannot fully list ${target}: could not read ${unread.join(', ')}`);
+    return Ok(vfsItems_sort(items, options?.sort, options?.reverse));
+  }
+  if (unread.length > 0) {
+    errorStack.stack_push('error', `Cannot list ${target}: could not read ${unread.join(', ')}`);
+    return Err();
+  }
+  return outcomes.every((outcome: ListingOutcome): boolean => outcome.kind !== 'missing') ? Ok([]) : null;
+}
+
+/**
+ * Lists a folder opened fresh, by its id: each of its three listings read
+ * whole and asked, whatever another answered. One refused, or cut short by
+ * the server's own count, is said beside the rows the others gave; rows are
+ * never shown as the whole folder when they are not.
+ *
+ * @param target - The folder's path, for the words.
+ * @param folder - The folder, opened fresh.
+ * @param options - Sorting parameters.
+ * @returns The rows (what was not read stacked); Err when none were read and a listing failed.
+ */
+async function folderOpened_list(target: string, folder: FreshFolder, options?: ListingSort): Promise<Result<VFSItem[]>> {
+  const outcomes: ListingOutcome[] = [];
+  for (const [asset] of LISTED_KINDS) {
+    try {
+      outcomes.push({ kind: "listing", data: await folder.listing_readWhole(asset) });
+    } catch (error: unknown) {
+      outcomes.push({ kind: "refused", error: error instanceof Error ? error : new Error(String(error)) });
+    }
+  }
+  return listedOutcomes_answer(`${target} (the folder is there)`, outcomes, options) ?? Ok([]);
+}
+
+/**
+ * Settles a path no listing could be made for, fresh on the session's
+ * client: the folder is opened first (a folder there is listed by its id,
+ * whatever the memo of lookups said), and only when none is found is its
+ * parent asked, through the whole proof of the path (CUBE's search can hide
+ * a shared folder its parent's listing shows). Only an absence proved there
+ * is "No such file or directory". Never through a cached listing or the
+ * memo of lookups.
+ *
+ * @param target - The path.
+ * @param options - Sorting parameters, for a folder found.
+ * @returns The rows of a folder found; else Err, the reason stacked.
+ */
+async function folderUnlisted_settle(target: string, options?: ListingSort): Promise<Result<VFSItem[]>> {
+  const bound: Result<HolderClient> = await chrisIO.holderClient_bind();
+  if (!bound.ok) {
+    errorStack.stack_push('error', `Cannot list ${target}: there is no connection to CUBE`);
+    return Err();
+  }
+  const opened: FolderOpening = await bound.value.folder_openFresh(target);
+  if (opened.kind === 'found') return folderOpened_list(target, opened.folder, options);
+  if (opened.kind === 'refused') {
+    errorStack.stack_push('error', `Cannot list ${target}: ${opened.reason}`);
+    return Err();
+  }
+  const answer: PathAnswer = await pathHolders_answer(target, bound.value);
+  if (answer.kind === 'error') return Err();
+  const folder: boolean = (answer.kind === 'held' && answer.holder.kind === 'dir') || (answer.kind === 'ambiguous' && answer.holders.some((holder: PathHolderRecord): boolean => holder.kind === 'dir'));
+  const why: string = answer.kind === 'absent' ? 'No such file or directory'
+    : folder ? 'its parent lists a folder there, and CUBE would not open it' : 'Not a directory';
+  errorStack.stack_push('error', `Cannot list ${target}: ${why}`);
+  return Err();
+}

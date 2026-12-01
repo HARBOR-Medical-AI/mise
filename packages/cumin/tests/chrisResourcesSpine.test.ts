@@ -325,6 +325,66 @@ describe('resources_getAll', () => {
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never);
     expect(await resource.resources_getAll()).toBeNull();
+    expect(resource.firstPage_isWhole()).toBe(true);
+  });
+
+  it('says its null is no empty collection when no whole first page came: never bound, or answered with no list', async () => {
+    const unbound: ChRISResource = new ChRISResource();
+    expect(await unbound.resources_getAll()).toBeNull();
+    expect(unbound.firstPage_isWhole()).toBe(false);
+    const nothing: ChRISResource = new ChRISResource();
+    nothing.binding_applyGet({}, jest.fn(async () => null) as never);
+    expect(await nothing.resources_getAll()).toBeNull();
+    expect(nothing.firstPage_isWhole()).toBe(false);
+    const itemless: ChRISResource = new ChRISResource();
+    itemless.binding_applyGet({}, jest.fn(async () => {
+      const list: ListResource = listResource_make([]);
+      delete (list.collection as { items?: unknown }).items;
+      return list;
+    }) as never);
+    expect(await itemless.resources_getAll()).toBeNull();
+    expect(itemless.firstPage_isWhole()).toBe(false);
+  });
+
+  it('says its null is no empty collection when the server counts rows it did not send, as the whole walk does', async () => {
+    const counted: ChRISResource = new ChRISResource();
+    counted.binding_applyGet({}, jest.fn(async () => listResource_make([], 'resources', false, 1)) as never);
+    expect(await counted.resources_getAll()).toBeNull();
+    expect(counted.firstPage_isWhole()).toBe(false);
+    await expect(counted.resources_getWhole()).resolves.toMatchObject({ incomplete: { reason: expect.stringContaining('the server counts 1 and sent 0') } });
+  });
+
+  it('says a walk with rows is short when the last page counts more than the server sent', async () => {
+    const counted: ChRISResource = new ChRISResource();
+    counted.resourceName = 'files';
+    counted.binding_applyGet({}, jest.fn(async () => listResource_make(rows_make(1), 'resources', false, 2)) as never);
+    const data = await counted.resources_getAll();
+    expect(data?.tableData).toHaveLength(1);
+    expect(data?.incomplete).toEqual({ gathered: 1, reason: 'stopped after 1: files: the server counts 2 and sent 1' });
+    expect(counted.firstPage_isWhole()).toBe(false);
+  });
+
+  it('counts what the server sent, not what was kept: a filtered walk of every counted row is whole', async () => {
+    const filtered: ChRISResource = new ChRISResource();
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(3), 'resources', false, 3));
+    filtered.binding_applyGet({}, fetch as never);
+    const data = await filtered.resources_getAll({ name: 'item-2' });
+    expect(data?.tableData).toHaveLength(1);
+    expect(data?.incomplete).toBeUndefined();
+  });
+
+  it('takes a walk that kept no rows of every row the server counted as whole', async () => {
+    const filtered: ChRISResource = new ChRISResource();
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(100), 'resources', true, 150))
+      .mockRejectedValueOnce(new Error('400 unknown query param'))
+      .mockResolvedValueOnce(listResource_make(rows_make(50, 100), 'resources', false, 150));
+    filtered.binding_applyGet({}, fetch as never);
+    expect(await filtered.resources_getAll({ name: 'nobody' })).toBeNull();
+    expect(filtered.firstPage_isWhole()).toBe(true);
   });
 
   it('says a walk stopped short rather than passing it off as the end', async () => {

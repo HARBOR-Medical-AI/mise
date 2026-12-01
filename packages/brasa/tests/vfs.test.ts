@@ -23,6 +23,7 @@ cuminMock_install(() => ({
   listCache_get: () => mockListCache,
   errorStack: {
     stack_search: () => [],
+    stack_getAll: () => [],
     stack_push: jest.fn(), 
     stack_pop: jest.fn().mockReturnValue({ message: 'Mocked Error Message', type: 'error' }),
     checkpoint_mark: jest.fn(() => 0),

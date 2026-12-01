@@ -44,6 +44,11 @@ describe('list / cp', () => {
     expect(r.ok && r.value.every((i) => i.type === 'file' && i.owner === 'root')).toBe(true);
   });
 
+  it('refuses a listing of one of its files as no folder', async () => {
+    expect((await etc.list('/etc/passwd')).ok).toBe(false);
+    expect((await etc.list('/etc/')).ok).toBe(true);
+  });
+
   it('cp is refused (read-only)', async () => {
     expect(await etc.cp('/etc/passwd', '/x', { recursive: false } as never)).toEqual({ ok: false, errno: 'EROFS', reason: 'cp: /etc is a read-only virtual directory' });
   });

@@ -22,7 +22,7 @@
  * @module
  */
 import { posix } from 'node:path';
-import { Ok, Err, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome, type WriteOptions } from '@fnndsc/fond';
+import { Ok, Err, childPath_join, errorStack, VFSDispatcher, vfs_ok, vfs_fail, type CpOptions, type HolderProof, type RenameOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome, type WriteOptions } from '@fnndsc/fond';
 
 import { backend_install } from '../../src/core/backend.js';
 
@@ -105,6 +105,7 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
   const refused = (path: string): boolean => refusing.has(parent(path)) || refusing.has(path);
   return {
     prefix: '',
+    intoFolderOffered: true,
     // What holds a path, from the map, as CUBE's mount proves it: what is
     // there, nothing below a folder or a missing parent, ENOTDIR below a file.
     async holder_prove(path: string): Promise<VfsOutcome<HolderProof>> {
@@ -179,6 +180,8 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
       const dest: string = into ? posix.join(named, posix.basename(src)) : named;
       calls.push(`rename ${src} ${dest}`);
       if (refused(src) || refused(dest)) return vfs_fail('EACCES');
+      const allowed: VfsOutcome | undefined = naming.finalPath_check?.(dest);
+      if (allowed !== undefined && !allowed.ok) return allowed;
       const moving: string[] = [...entries.keys()].filter((key: string): boolean => key === src || key.startsWith(`${src}/`));
       if (moving.length === 0) return vfs_fail('ENOENT');
       for (const key of moving) {
@@ -188,13 +191,24 @@ function storeProvider_make(store: LinkedStore): VFSProvider {
       }
       return vfs_ok(true);
     },
-    async cp(src: string, dest: string): Promise<VfsOutcome> {
-      calls.push(`cp ${src} ${dest}`);
-      if (refused(dest)) return vfs_fail('EACCES');
+    // A copy as CUBE's mount names it: into a folder the destination holds,
+    // under the name the source was written with; a folder with all it holds.
+    async cp(src: string, dest: string, options: CpOptions): Promise<VfsOutcome> {
       const entry: StoreEntry | undefined = entries.get(src);
       if (entry === undefined) return vfs_fail('ENOENT');
-      if (entries.get(parent(dest))?.type !== 'dir') return vfs_fail('ENOENT');
-      entries.set(dest, { ...entry });
+      const into: VfsOutcome<string> = entries.get(dest)?.type === 'dir' ? childPath_join(dest, options.name ?? posix.basename(src)) : vfs_ok(dest);
+      if (!into.ok) return into;
+      if (options.intoFolder === true && entries.get(dest)?.type !== 'dir') return vfs_fail(entries.has(dest) ? 'ENOTDIR' : 'ENOENT');
+      const final: string = into.value;
+      calls.push(`cp ${src} ${final}`);
+      if (refused(final)) return vfs_fail('EACCES');
+      if (entries.get(parent(final))?.type !== 'dir') return vfs_fail('ENOENT');
+      if (entries.has(final)) return vfs_fail('EEXIST');
+      const allowed: VfsOutcome | undefined = options.finalPath_check?.(final);
+      if (allowed !== undefined && !allowed.ok) return allowed;
+      for (const [key, held] of [...entries.entries()]) {
+        if (key === src || key.startsWith(`${src}/`)) entries.set(`${final}${key.slice(src.length)}`, { ...held });
+      }
       return vfs_ok(true);
     },
   };

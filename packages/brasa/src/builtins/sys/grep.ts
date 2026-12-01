@@ -36,29 +36,31 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { envelope_ok, envelope_error, type CommandEnvelope } from '@fnndsc/menu';
-
-import { stdin_take } from '../games/stdin.js';
 import { errorStack, errno_words, type Result, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
-import {
-  filterFile_read, filterRead_answer, filterSources_read, FILES_OPERAND, lines_join, lines_split, word_quote,
-  type FilterRead, type FilterSource,
-} from './textFilters.js';
-import { storePath_resolve } from '../utils.js';
-import { vfsDispatcher_get } from '../../core/filesystem.js';
-import { itemType_isContainer } from '../../core/itemKinds.js';
+import { envelope_ok, envelope_error, type CommandEnvelope } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { answerKinds_get } from '../../core/answerKinds.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run, declaredLine_parse } from '../../core/commandParse.js';
+import { error_stripDebugPrefix } from '../../core/errorText.js';
+import { vfsDispatcher_get } from '../../core/filesystem.js';
+import { exitCode_set } from '../../core/handlerRun.js';
+import { itemType_isContainer } from '../../core/itemKinds.js';
 import { listingIn_take, type ListingModel } from '../../core/listing.js';
-import { answerKinds_get } from '../../core/answerKinds.js';
 import { surface_get } from '../../core/surface.js';
+import type { ShellWord } from '../../lib/parser.js';
+import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
 import {
   answer_get, answerFilter_apply, answerNumbering_derive, answerOrdinals_attach, answerRow_key, answerRows_derive,
   handle_word, numberedFooter_render, type AnswerRow, type NumberedHandle,
 } from '../../session/answer.js';
-import { exitCode_set } from '../../core/handlerRun.js';
-import type { ShellWord } from '../../lib/parser.js';
+import { stdin_take } from '../games/stdin.js';
+import { storePath_resolve } from '../utils.js';
+import {
+  filterFile_read, filterRead_answer, filterSources_read, FILES_OPERAND, lines_join, lines_split, word_quote,
+  type FilterRead, type FilterSource,
+} from './textFilters.js';
 
 /**
  * What a grep line asks of a match: the flags that decide which lines (or
@@ -496,13 +498,15 @@ export function textSources_grep(
  */
 async function folder_walk(store: string, shown: string, read: FilterRead): Promise<void> {
   const mark: number = errorStack.checkpoint_mark();
-  const listed: Result<VFSItem[]> = await vfsDispatcher_get().list(store);
+  const listed: Result<FolderListing> = await folderListing_read(store);
   errorStack.checkpoint_drain(mark);
   if (!listed.ok) {
     read.errors += `grep: ${shown || '.'}: cannot list the folder\n`;
     return;
   }
-  for (const item of listed.value) {
+  // What was read is searched; what was not is said, never passed over.
+  if (listed.value.unread !== null) read.errors += `grep: ${shown || '.'}: the folder could not be read whole (${error_stripDebugPrefix(listed.value.unread)})\n`;
+  for (const item of listed.value.items) {
     const childStore: string = store === '/' ? `/${item.name}` : `${store}/${item.name}`;
     const childShown: string = shown === '' ? item.name : `${shown}/${item.name}`;
     if (itemType_isContainer(item.type)) { await folder_walk(childStore, childShown, read); continue; }

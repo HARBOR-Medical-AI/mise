@@ -91,3 +91,19 @@ describe('ChRISEmbeddedResourceGroup.create', () => {
     expect(await ChRISEmbeddedResourceGroup.create('Files', 'getFiles', 'nodelimiter')).toBeNull();
   });
 });
+
+describe('the level a folder lookup says its answer at, which a listing reads to tell a miss from a failure', () => {
+  it('a lookup that found no folder says warnings only', async () => {
+    mockClientGet.mockResolvedValue({ getFileBrowserFolderByPath: jest.fn(async () => null) });
+    expect(await ChRISEmbeddedResourceGroup.create('Files', 'getFiles', 'folder:/ghost')).toBeNull();
+    const levels: unknown[] = pushSpy.mock.calls.map((call: unknown[]) => call[0]);
+    expect(levels.length).toBeGreaterThan(0);
+    expect(levels.every((level: unknown): boolean => level === 'warning')).toBe(true);
+  });
+
+  it('a lookup that threw says an error, with why', async () => {
+    mockClientGet.mockResolvedValue({ getFileBrowserFolderByPath: jest.fn(async () => { throw new Error('socket hang up'); }) });
+    expect(await ChRISEmbeddedResourceGroup.create('Files', 'getFiles', 'folder:/home/ada')).toBeNull();
+    expect(pushSpy).toHaveBeenCalledWith('error', 'Failed to get contextObject of type folder for value /home/ada: socket hang up');
+  });
+});

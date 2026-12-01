@@ -17,6 +17,8 @@ const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./supp
 const { builtin_wc, builtin_head } = await import('../src/builtins/sys/textFilters.js');
 const { builtin_grep } = await import('../src/builtins/sys/grep.js');
 const { shellWords_tokenize, shellWords_values } = await import('../src/lib/parser.js');
+const { vfsDispatcher_get } = await import('../src/core/filesystem.js');
+const { Ok, errorStack } = await import('@fnndsc/fond');
 
 let store: ReturnType<typeof linkedStore_install>;
 
@@ -80,5 +82,22 @@ describe.each([['/proc/jobs', VIA_PROC], ['the feed path', VIA_FEED]])('a file t
 describe('grep -r with no folder named', () => {
   it('walks the working directory, names below it, and does not follow a link met on the way', async () => {
     expect((await builtin_grep(['-r', 'deep'])).rendered).toBe('uploads/set/inner/deep.txt:deep\n');
+  });
+});
+
+describe('grep -r over a folder read only in part', () => {
+  it('searches what was read, says the folder was not read whole, and fails', async () => {
+    const dispatcher = vfsDispatcher_get();
+    const list = dispatcher.list.bind(dispatcher);
+    dispatcher.list = async (...args: Parameters<typeof dispatcher.list>) => {
+      const listed = await list(...args);
+      if (args[0] !== `${LINKED}/inner` || !listed.ok) return listed;
+      errorStack.stack_push('error', 'Cannot list page 2: CUBE answered 500');
+      return Ok([]);
+    };
+    const envelope = await builtin_grep(['-r', 'e', VIA_FEED]);
+    expect(envelope.rendered).toBe(`${VIA_FEED}/hello.txt:hello\n`);
+    expect((envelope.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toBe(`grep: ${VIA_FEED}/inner: the folder could not be read whole (Cannot list page 2: CUBE answered 500)\n`);
+    expect(process.exitCode).toBe(1);
   });
 });

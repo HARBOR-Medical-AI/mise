@@ -137,7 +137,7 @@ describe('list / fields / delete delegate to the group asset', () => {
   it('files_listAll returns the walk, and null for empty or missing', async () => {
     mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: ['A'] }) }));
     expect(await files_listAll({} as never, 'files', '/p')).toEqual({ tableData: ['A'] });
-    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue(null) }));
+    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue(null), firstPage_isWhole: () => true }));
     expect(await files_listAll({} as never, 'files', '/p')).toBeNull();
     mockObjCreate.mockResolvedValue(null);
     expect(await files_listAll({} as never, 'files', '/p')).toBeNull();
@@ -147,8 +147,11 @@ describe('list / fields / delete delegate to the group asset', () => {
     // The three answers `files_listAll` spells the same way (#462).
     mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue({ tableData: ['A'] }) }));
     expect(await files_listOutcome({} as never, 'files', '/p')).toEqual({ kind: 'listing', data: { tableData: ['A'] } });
-    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue(null) }));
+    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue(null), firstPage_isWhole: () => true }));
     expect(await files_listOutcome({} as never, 'files', '/p')).toEqual({ kind: 'empty' });
+    // A null from a walk whose first page never came whole says nothing: it is no empty folder.
+    mockObjCreate.mockResolvedValue(group({ resources_getAll: jest.fn().mockResolvedValue(null), firstPage_isWhole: () => false }));
+    expect(await files_listOutcome({} as never, 'files', '/p')).toMatchObject({ kind: 'refused' });
     mockObjCreate.mockResolvedValue(null);
     expect(await files_listOutcome({} as never, 'files', '/p')).toEqual({ kind: 'missing' });
     mockObjCreate.mockResolvedValue(group({

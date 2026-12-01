@@ -8,6 +8,8 @@
  * has no name for survive a kernel rewrite.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { errorStack } from '@fnndsc/fond';
+
 import { cuminMock_install } from './support/cuminMock.js';
 
 /** The cohort file's content, as the fake filesystem holds it. */
@@ -55,6 +57,31 @@ const filesByFolder: Map<string, string[]> = new Map([
   ['/home/chris/uploads', ['notes.txt', 'brain']],
 ]);
 
+/** Folders whose read throws, with what it throws. */
+const throwingFolders: Map<string, string> = new Map();
+
+/** Folders the fake filesystem lists only in part, with the error it leaves beside the rows. */
+const cutFolders: Map<string, string> = new Map();
+
+/**
+ * Lists one folder of the fake filesystem.
+ *
+ * @param folder - The folder.
+ * @returns Its names, or a failure when it holds none.
+ */
+function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: string }> } {
+  const thrown: string | undefined = throwingFolders.get(folder);
+  if (thrown !== undefined) throw new Error(thrown);
+  const cut: string | undefined = cutFolders.get(folder);
+  if (cut !== undefined) errorStack.stack_push('error', cut);
+  const held: string[] | undefined = filesByFolder.get(folder);
+  if (held === undefined) errorStack.stack_push('error', `Cannot list ${folder}: 403 Forbidden`);
+  return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name, type: rowTypes.get(`${folder}/${name}`) ?? 'file' })) };
+}
+
+/** The kind each listed row says it is, by path; a file when not named here. */
+const rowTypes: Map<string, string> = new Map();
+
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   fileContent_get: async (): Promise<{ ok: boolean; value?: string }> => (
     stored === null ? { ok: false } : { ok: true, value: stored }
@@ -73,12 +100,11 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
         return answers.get(queryId) ?? null;
       },
     },
-    list: async (folder: string): Promise<{ ok: boolean; value?: Array<{ name: string }> }> => {
-      const held: string[] | undefined = filesByFolder.get(folder);
-      return held === undefined ? { ok: false } : { ok: true, value: held.map((name: string) => ({ name })) };
-    },
+    list: async (folder: string) => folderFake_list(folder),
   },
 }));
+// The session's filesystem is the same fake.
+jest.unstable_mockModule('../src/core/filesystem.js', () => ({ vfsDispatcher_get: () => ({ list: async (folder: string) => folderFake_list(folder) }) }));
 
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/touch.js', () => ({
   files_touch: async (_target: string, options: { withContents?: string }): Promise<boolean> => {
@@ -326,6 +352,55 @@ describe('cohort membership', () => {
 });
 
 describe('what is not there', () => {
+  it('a parent read only in part is no proof: refused with the read\'s reason, nothing taken', async () => {
+    cutFolders.set('/home/chris/uploads', 'Cannot list page 2: CUBE answered 500');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      expect(envelope.status).toBe('error');
+      expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read whole (Cannot list page 2: CUBE answered 500)');
+      expect(envelope.renderedErr).not.toContain('nothing is there');
+      expect(stored).toBeNull();
+    } finally {
+      cutFolders.clear();
+    }
+  });
+
+  it('a folder the directory lookup missed but a partial parent lists as one is gathered as a folder', async () => {
+    cutFolders.set('/home/chris/uploads', 'Cannot list page 2: CUBE answered 500');
+    filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain', 'data']);
+    rowTypes.set('/home/chris/uploads/data', 'dir');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/data']);
+      expect(envelope.status).toBe('ok');
+      expect(JSON.parse(stored ?? '{}').series).toEqual([expect.objectContaining({ vfsPath: '/home/chris/uploads/data', kind: 'dir' })]);
+    } finally {
+      cutFolders.clear();
+      filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain']);
+      rowTypes.clear();
+    }
+  });
+
+  it('a parent whose read was refused outright is no proof either: refused with why, never "nothing is there"', async () => {
+    const envelope = await builtin_gather(['add', '/home/chris/locked/scan.dcm']);
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain('/home/chris/locked could not be read (Cannot list /home/chris/locked: 403 Forbidden)');
+    expect(envelope.renderedErr).not.toContain('nothing is there');
+    expect(stored).toBeNull();
+  });
+
+  it('a parent whose read threw is no proof either: refused with why, never "nothing is there"', async () => {
+    throwingFolders.set('/home/chris/uploads', 'provider read timed out');
+    try {
+      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      expect(envelope.status).toBe('error');
+      expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read (provider read timed out)');
+      expect(envelope.renderedErr).not.toContain('nothing is there');
+      expect(stored).toBeNull();
+    } finally {
+      throwingFolders.clear();
+    }
+  });
+
   it('refuses to gather a path that names nothing, before taking anything', async () => {
     const envelope = await builtin_gather(['add', '/home/chris/uploads/brain', '/home/chris/uploads/nope.txt']);
     expect(envelope.status).toBe('error');

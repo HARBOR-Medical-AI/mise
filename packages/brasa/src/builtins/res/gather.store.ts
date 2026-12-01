@@ -22,14 +22,19 @@
  * @module
  */
 import path from 'path';
+
+import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.js';
+import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
 import { listCache_get, seriesStorage_resolveMany } from '@fnndsc/cumin';
 import type { ListCache, SeriesStorageFilter, SeriesStorageState } from '@fnndsc/cumin';
-import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
-import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
-import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.js';
-import { storePath_resolve } from '../utils.js';
 import { errorStack, type Result } from '@fnndsc/fond';
-import type { EnvelopeModel } from '@fnndsc/menu';
+import type { EnvelopeModel, ListingItem } from '@fnndsc/menu';
+import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
+
+import { error_stripDebugPrefix } from '../../core/errorText.js';
+import { itemType_isContainer } from '../../core/itemKinds.js';
+import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
+import { storePath_resolve } from '../utils.js';
 import { GATHER_MODEL_KIND } from './gather.kind.js';
 
 /** Where the session keeps the cohort it is working on. */
@@ -229,39 +234,39 @@ export async function cohort_write(state: GatherState): Promise<void> {
  *
  * A PACS projection is a series: the query answer's own addresses are the
  * only things in the tree that name one. Everything else is asked of the
- * filesystem, and what is not a directory is a file.
+ * filesystem: a directory is one; otherwise its parent's row for it says
+ * its kind (a container is a directory, anything else a file).
  *
  * @param address - A resolved VFS path; a folder is asked where the store keeps it.
- * @returns The member kind to record, or null when nothing is at the path.
+ * @returns The member kind to record, or null when its parent, read whole, does not hold it.
+ * @throws {Error} When its parent could not be read, or was read only in part without it: its absence is not proved.
  */
 export async function pathKind_determine(address: string): Promise<GatherKind | null> {
   if (address.startsWith('/net/pacs/')) return 'series';
+  const parent: string = path.posix.dirname(address);
   try {
     if (await files_path_isDirectory(await storePath_resolve(address))) return 'dir';
-    // Not a directory is not the same as a file: a path that names nothing
-    // must not be gathered as one, or a typo becomes a member a run would
-    // be handed and refused on. Its parent is asked whether it is there.
-    const parent: string = path.posix.dirname(address);
-    const leaf: string = path.posix.basename(address);
-    const listed: Result<string[]> = await folderEntries_list(parent);
-    if (!listed.ok || !listed.value.includes(leaf)) return null;
-    return 'file';
   } catch {
-    return null;
+    // A lookup that failed proves nothing either way: the parent's row decides.
   }
-}
-
-/**
- * The names a folder holds, files and folders alike.
- *
- * @param folder - The folder to list.
- * @returns Its entries' names, or a refusal when it cannot be listed.
- */
-async function folderEntries_list(folder: string): Promise<Result<string[]>> {
-  const { vfsDispatcher } = await import('@fnndsc/salsa');
-  const listed = await vfsDispatcher.list(folder);
-  if (!listed.ok) return { ok: false };
-  return { ok: true, value: listed.value.map((item: { name: string }): string => item.name) };
+  // Not a directory is not the same as a file: a path that names nothing
+  // must not be gathered as one, or a typo becomes a member a run would
+  // be handed and refused on. Its parent is asked whether it is there; a
+  // read that failed outright, returned or thrown, is no proof of absence.
+  let listed: Result<FolderListing>;
+  try {
+    listed = await folderListing_read(parent);
+  } catch (error: unknown) {
+    throw new Error(`${parent} could not be read (${error_stripDebugPrefix(error instanceof Error ? error.message : String(error))})`);
+  }
+  if (!listed.ok) {
+    const said: string | undefined = errorStack.stack_pop()?.message;
+    throw new Error(`${parent} could not be read${said === undefined ? '' : ` (${error_stripDebugPrefix(said)})`}`);
+  }
+  const row: ListingItem | undefined = listed.value.items.find((item: ListingItem): boolean => item.name === path.posix.basename(address));
+  if (row !== undefined) return itemType_isContainer(row.type) ? 'dir' : 'file';
+  if (listed.value.unread !== null) throw new Error(`${parent} could not be read whole (${error_stripDebugPrefix(listed.value.unread)})`);
+  return null;
 }
 
 /**

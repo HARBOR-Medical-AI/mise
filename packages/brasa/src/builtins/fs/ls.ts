@@ -22,9 +22,7 @@
 import { answerNumbering_derive, handle_word, numberedFooter_render, type NumberedHandle } from '../../session/answer.js';
 import chalk from 'chalk';
 import { path_resolve } from '../utils.js';
-import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
-import { itemType_isContainer } from '../../core/itemKinds.js';
-import { errorStack, type Result, type VFSItem } from '@fnndsc/fond';
+import { listingCache_get } from '../../core/filesystem.js';
 import type { ListingCache } from '../../core/backend.js';
 import { session } from '../../session/index.js';
 import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
@@ -32,6 +30,7 @@ import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { error_stripDebugPrefix } from '../../core/errorText.js';
 
 /** Valid sort fields for ls. */
 type LsSortField = 'name' | 'size' | 'date' | 'owner';
@@ -136,22 +135,6 @@ function longHandles_add(rendered: string, listings: ReadonlyArray<LsListing>): 
   return `${text}${text.endsWith('\n') ? '' : '\n'}${chalk.gray(numberedFooter_render(handles))}\n`;
 }
 
-/**
- * Whether a path is a folder, as its parent lists it (a mount point counts).
- *
- * @param target - The absolute path.
- * @returns True for a folder; false for a file or for nothing there.
- */
-async function folder_is(target: string): Promise<boolean> {
-  const clean: string = target.length > 1 && target.endsWith('/') ? target.slice(0, -1) : target;
-  if (clean === '/') return true;
-  const slash: number = clean.lastIndexOf('/');
-  const mark: number = errorStack.checkpoint_mark();
-  const siblings: Result<VFSItem[]> = await vfsDispatcher_get().list(clean.slice(0, slash) || '/');
-  errorStack.checkpoint_drain(mark);
-  return siblings.ok && siblings.value.some((item: VFSItem): boolean => item.name === clean.slice(slash + 1) && itemType_isContainer(item.type));
-}
-
 /** Typed invocation options for ls. */
 export interface LsOptions {
   /** Paths to list; empty or omitted lists the session cwd. */
@@ -183,6 +166,112 @@ export interface LsListing {
   items: ListingItem[];
   /** False when the listing was served stale; a refresh follows on the ambient bus. */
   fresh?: boolean;
+  /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
+  unread?: string;
+}
+
+/** The blocks of a listing as drawn: their text, what went wrong, and the entries per target. */
+interface LsDrawn {
+  /** The listing text, block after block. */
+  rendered: string;
+  /** What each block could not list or read, naming its path when there are several. */
+  renderedErr: string;
+  /** Whether any target failed or was read only in part. */
+  anyFailed: boolean;
+  /** The entries per target, in drawn order. */
+  listings: LsListing[];
+}
+
+/** One target as listed: its envelope, and its entries when it listed. */
+interface LsRead {
+  /** The listing as rendered, or its failure. */
+  envelope: CommandEnvelope;
+  /** The entries, whole or in part; absent when the target did not list. */
+  listing?: VfsListing;
+}
+
+/**
+ * Lists each target, in argument order.
+ *
+ * @param targets - The resolved targets; undefined for the working directory.
+ * @param options - The listing options.
+ * @returns Each target's listing, in the same order.
+ */
+async function targets_list(targets: ReadonlyArray<string | undefined>, options: Parameters<typeof vfs.list>[1]): Promise<LsRead[]> {
+  const reads: LsRead[] = [];
+  for (const target of targets) {
+    const kept: { listing?: VfsListing } = {};
+    const envelope: CommandEnvelope = await vfs.list(target, options, kept);
+    reads.push(kept.listing === undefined ? { envelope } : { envelope, listing: kept.listing });
+  }
+  return reads;
+}
+
+/**
+ * Draws each target's block in order: a folder among several under its own
+ * `name:` header, a blank line between blocks. A folder read only in part
+ * keeps its header and rows, and what it could not read is said under its
+ * own name, in the text and in its model entry.
+ *
+ * @param order - The targets' indices, in drawn order.
+ * @param reads - Each target's listing, by index.
+ * @param pathArgs - The paths as written, for the headers.
+ * @param folders - The indices that are folders among several operands.
+ * @returns The drawn blocks.
+ */
+function blocks_draw(
+  order: ReadonlyArray<number>,
+  reads: ReadonlyArray<LsRead>,
+  pathArgs: ReadonlyArray<string>,
+  folders: ReadonlySet<number>,
+): LsDrawn {
+  const drawn: LsDrawn = { rendered: '', renderedErr: '', anyFailed: false, listings: [] };
+  let blocks: number = 0;
+  for (const index of order) {
+    const { envelope, listing } = reads[index];
+    // A listing kept its rows, whole or in part: its block is drawn under its name.
+    if (folders.has(index)) {
+      drawn.rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
+      blocks++;
+    } else if (listing !== undefined && blocks === 0 && reads.length > 1) {
+      blocks++;
+    }
+    drawn.rendered += envelope.rendered;
+    if (listing?.unread !== undefined && reads.length > 1) {
+      drawn.renderedErr += `${chalk.yellow(`ls: ${pathArgs[index]}: ${error_stripDebugPrefix(listing.unread)}`)}\n`;
+    } else if (envelope.renderedErr !== undefined) {
+      drawn.renderedErr += envelope.renderedErr;
+    }
+    if (envelope.status === 'error') drawn.anyFailed = true;
+    // The entries for the model: the listing vfs.list just rendered, the
+    // rows a partial read kept among them and what it could not read.
+    if (listing !== undefined) {
+      drawn.listings.push({ path: listing.path, items: listing.items, fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
+    }
+  }
+  return drawn;
+}
+
+/**
+ * Forgets the kept listing of each path named, or of the working directory
+ * when none is: `ls -f` reads them afresh.
+ *
+ * @param pathArgs - The paths as written.
+ * @returns What was forgotten, a line each.
+ */
+async function listings_forget(pathArgs: ReadonlyArray<string>): Promise<string> {
+  const listCache: ListingCache = listingCache_get();
+  // The named listing only. A refresh used to clear EVERY listing too,
+  // so one REFRESH press made the next navigation anywhere fetch again
+  // — /bin included, seconds — for a staleness nobody had claimed.
+  const forgotten: string[] = pathArgs.length === 0 ? [await session.getCWD()] : [];
+  for (const pathArg of pathArgs) forgotten.push(await path_resolve(pathArg));
+  let said: string = '';
+  for (const resolvedPath of forgotten) {
+    said += `${chalk.gray(`[Cache] Invalidating: ${resolvedPath}`)}\n`;
+    listCache.cache_invalidate?.(resolvedPath);
+  }
+  return said;
 }
 
 /**
@@ -216,23 +305,7 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
   let rendered: string = '';
   let renderedErr: string = '';
 
-  if (shouldRefresh) {
-    const listCache: ListingCache = listingCache_get();
-    if (pathArgs.length === 0) {
-      const cwd: string = await session.getCWD();
-      rendered += `${chalk.gray(`[Cache] Invalidating: ${cwd}`)}\n`;
-      // The named listing only. A refresh used to clear EVERY listing too,
-      // so one REFRESH press made the next navigation anywhere fetch again
-      // — /bin included, seconds — for a staleness nobody had claimed.
-      listCache.cache_invalidate?.(cwd);
-    } else {
-      for (const pathArg of pathArgs) {
-        const resolvedPath: string = await path_resolve(pathArg);
-        rendered += `${chalk.gray(`[Cache] Invalidating: ${resolvedPath}`)}\n`;
-        listCache.cache_invalidate?.(resolvedPath);
-      }
-    }
-  }
+  if (shouldRefresh) rendered += await listings_forget(pathArgs);
 
   // One or more listings, in argument order; each returns its own envelope.
   const targets: Array<string | undefined> = [];
@@ -246,41 +319,24 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
 
   // Several operands read as a shell gives them: files first, together, then
   // each folder under its own `name:` header, a blank line between blocks.
+  // A folder is what listed as one: its own listing says so, even where its
+  // parent could not be read to name it.
+  const reads: LsRead[] = await targets_list(targets, options);
   const order: number[] = targets.map((_target: string | undefined, index: number): number => index);
   const folders: Set<number> = new Set<number>();
   if (targets.length > 1 && !options.directory) {
     for (const index of order) {
-      if (await folder_is(targets[index] as string)) folders.add(index);
+      const listing: VfsListing | undefined = reads[index].listing;
+      if (listing !== undefined && listing.entry !== true) folders.add(index);
     }
     order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
   }
 
-  let anyFailed: boolean = false;
-  let blocks: number = 0;
-  const listings: LsListing[] = [];
-  for (const index of order) {
-    const target: string | undefined = targets[index];
-    const kept: { listing?: VfsListing } = {};
-    const envelope: CommandEnvelope = await vfs.list(target, options, kept);
-    if (folders.has(index) && envelope.status !== 'error') {
-      rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
-      blocks++;
-    } else if (envelope.status !== 'error' && blocks === 0 && targets.length > 1) {
-      blocks++;
-    }
-    rendered += envelope.rendered;
-    if (envelope.renderedErr !== undefined) {
-      renderedErr += envelope.renderedErr;
-    }
-    if (envelope.status === 'error') {
-      anyFailed = true;
-      continue;
-    }
-    // The entries for the model: the listing vfs.list just rendered.
-    if (kept.listing !== undefined) {
-      listings.push({ path: kept.listing.path, items: kept.listing.items, fresh: kept.listing.fresh });
-    }
-  }
+  const drawn: LsDrawn = blocks_draw(order, reads, pathArgs, folders);
+  rendered += drawn.rendered;
+  renderedErr += drawn.renderedErr;
+  const anyFailed: boolean = drawn.anyFailed;
+  const listings: LsListing[] = drawn.listings;
 
   // A failed listing is a failed command: aggregating error envelopes into an
   // ok status would let `ls missing-dir` exit 0.

@@ -189,9 +189,14 @@ async function holder_moveTo(acts: HolderClient, holder: PathHolderRecord, src: 
  *
  * @param src - The source's path.
  * @param dest - The destination.
- * @returns True when a move there would put the source into itself.
+ * @returns True when a move or a copy there would put the source into itself.
+ *
+ * @example
+ * ```ts
+ * destination_isWithin('/home/ada/a', '/home/ada/a/b'); // true
+ * ```
  */
-function destination_isWithin(src: string, dest: string): boolean {
+export function destination_isWithin(src: string, dest: string): boolean {
   return dest === src || dest.startsWith(src === '/' ? '/' : `${src}/`);
 }
 
@@ -199,7 +204,8 @@ function destination_isWithin(src: string, dest: string): boolean {
  * Moves a proved holder, naming it as asked: the destination is proved, the
  * final name chosen (into a folder the entry keeps its name, under mv's
  * naming or a trailing slash), that place proved free and its folder there,
- * and the holder moved by its id. A destination that is the source, or lies
+ * the caller's check asked of that place (another mount's is `EXDEV`), and
+ * the holder moved by its id. A destination that is the source, or lies
  * inside it, is `EINVAL`.
  *
  * @param acts - The client the source was proved with.
@@ -218,6 +224,8 @@ export async function holder_move(acts: HolderClient, holder: PathHolderRecord, 
   if (destination_isWithin(src, dest)) return vfs_fail('EINVAL', `cannot move ${src} to ${dest}: a destination inside what is moved`);
   const final: VfsOutcome<string> = await destination_settle(acts, src, dest, naming);
   if (!final.ok) return final;
+  const allowed: VfsOutcome = naming.finalPath_check?.(final.value) ?? vfs_ok(true);
+  if (!allowed.ok) return allowed;
   return holder_moveTo(acts, holder, src, final.value);
 }
 

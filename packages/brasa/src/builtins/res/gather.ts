@@ -150,7 +150,12 @@ async function gather_add(operands: string[]): Promise<CommandEnvelope> {
   const incoming: GatherMember[] = [];
   for (const operand of operands) {
     const resolved: string = await path_resolve(operand);
-    const kind: GatherKind | null = await pathKind_determine(resolved);
+    let kind: GatherKind | null;
+    try {
+      kind = await pathKind_determine(resolved);
+    } catch (error: unknown) {
+      return gather_error(`gather: ${resolved}: ${error instanceof Error ? error.message : String(error)}; nothing was taken.`);
+    }
     // A path that names nothing is refused by name, before anything is
     // taken: a cohort holding a typo is a cohort a run will be refused on.
     if (kind === null) return gather_error(`gather: ${resolved}: nothing is there.`);

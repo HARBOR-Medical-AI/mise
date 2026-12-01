@@ -7,6 +7,7 @@
  * @module
  */
 
+import type { Dictionary, FilteredResourceData, Item, ListOptions, ResourceFieldsPerItem, ResourcesByFields, SimpleRecord, WholeWalk } from "./resourceShapes.js";
 import {
   resource_isList,
   collectionItems_get,
@@ -21,6 +22,8 @@ import { chrisConnection } from "../connect/chrisConnection.js";
 import { connectionConfig } from "../config/config.js";
 import { errorStack } from "../error/errorStack.js";
 
+export type { Dictionary, FilteredResourceData, Item, ListOptions, ResourceFieldsPerItem, ResourcesByFields, SimpleRecord, WholeWalk } from "./resourceShapes.js";
+
 /**
  * The part of a collection+json document a page walk reads.
  */
@@ -31,95 +34,12 @@ interface CollectionPage {
   links?: unknown;
 }
 
-/**
- * A simple record with string keys and unknown values.
- */
-export interface SimpleRecord {
-  [key: string]: unknown;
-}
-
-/**
- * Options for listing resources, including pagination.
- */
-export interface ListOptions extends SimpleRecord {
-  limit?: number;
-  offset?: number;
-}
-
-/**
- * Represents an item in a resource collection.
- */
-export interface Item {
-  data: Array<{ name: string; value: unknown }>;
-  href: string;
-  links: Array<unknown>;
-}
-
 /** A field of a collection item: its name is read as text. */
 const ITEM_FIELD_SHAPE: Shape<Item['data'][number]> = shape_build<Item['data'][number]>('a field of a collection item')(['name', 'string']);
 
 /** A collection item: its fields are walked as a list, each by name, and its address is split as text. */
 const ITEM_SHAPE: Shape<Item> = shape_build<Item>('a collection item')(['data', { rows: ITEM_FIELD_SHAPE }], ['href', 'string']);
 
-interface ResourcesFromOptions {
-  resources: ListResource | Resource | null;
-  options?: ListOptions | null;
-}
-
-/**
- * Contains items and the fields available for them.
- */
-export interface ResourceFieldsPerItem {
-  items: Item[];
-  fields: string[];
-}
-
-/**
- * Contains resources, items, options, and selected fields.
- */
-export interface ResourcesByFields extends ResourcesFromOptions {
-  items: Item[] | null;
-  fields: string[];
-}
-
-/**
- * Contains data filtered for table display and selected fields.
- */
-export interface FilteredResourceData {
-  tableData: Record<string, unknown>[];
-  selectedFields: string[];
-  /** Total count of items in the full collection (may exceed tableData.length when paginated). */
-  totalCount?: number;
-  /**
-   * Set when the walk could not finish — a page the server refused, or a
-   * bound the caller asked for and the collection exceeded. A listing that
-   * is short must say so; a surface that renders `tableData` without
-   * reading this is showing a page and calling it the answer.
-   */
-  incomplete?: {
-    /** How many were gathered before it stopped. */
-    gathered: number;
-    /** Why it stopped, in words a surface can render. */
-    reason: string;
-  };
-}
-
-/**
- * How a whole walk keeps its rows ({@link ChRISResource.resources_getWhole}).
- *
- * @example
- * ```ts
- * const walk: WholeWalk = { hrefs: true };
- * ```
- */
-export interface WholeWalk {
-  /** Keep each row's own REST address, as `href`, so a caller can act on the row without finding it again. */
-  hrefs?: boolean;
-}
-
-/**
- * A dictionary with string keys and primitive values.
- */
 /**
  * How many records a page asks for.
  *
@@ -129,11 +49,14 @@ export interface WholeWalk {
  */
 const PAGE_SIZE: number = 100;
 
-/**
- * A dictionary with string keys and primitive values.
- */
-export interface Dictionary {
-  [key: string]: string | number | boolean;
+/** What a `resources_getAll` walk saw of the pages the server sent. */
+interface WalkSeen {
+  /** Whether its first page came as a list carrying an array of items. */
+  firstWhole: boolean;
+  /** The rows the server sent, whatever was kept of them. */
+  received: number;
+  /** The largest count any page reported for the whole collection; -1 for none. */
+  reported: number;
 }
 
 /**
@@ -148,6 +71,8 @@ export class ChRISResource {
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
   private _lazyMethodName: string | null = null;
   private _lazyObjProvider: (() => Promise<unknown>) | null = null;
+  /** What the last `resources_getAll` walk saw. */
+  private _walkSeen: WalkSeen = { firstWhole: false, received: 0, reported: -1 };
 
   constructor() {
     // Client initialization is deferred
@@ -343,6 +268,7 @@ export class ChRISResource {
     let allTableData: Record<string, unknown>[] = [];
     let selectedFields: string[] = [];
     let stopped: string | null = null;
+    this._walkSeen = { firstWhole: false, received: 0, reported: -1 };
 
     while (true) {
       const pageOptions: Partial<ListOptions> = { ...options, limit, offset };
@@ -366,6 +292,7 @@ export class ChRISResource {
         if (offset > 0 && this.rawCount_read() === null) {
           throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list of items`);
         }
+        if (offset === 0) this._walkSeen.firstWhole = this.rawCount_read() !== null;
         result = this.resources_filterByFields(await this.resourceFields_get(asked));
       } catch (error: unknown) {
         // A walk that never started is a FAILED listing and stays a failure:
@@ -385,7 +312,7 @@ export class ChRISResource {
 
       // What the server sent, whatever was kept of it. A page that is not a
       // list says nothing of the kind, and the kept rows stand in for it.
-      const received: number = this.rawCount_read() ?? result?.tableData?.length ?? 0;
+      const received: number = this.pageReceived_note(result);
       const more: boolean | null = this.nextPage_read();
 
       if (received === 0) {
@@ -408,21 +335,64 @@ export class ChRISResource {
       offset += received;
     }
 
-    if (allTableData.length === 0) {
-      return null;
-    }
+    return this.walkAnswer_make(allTableData, selectedFields, stopped);
+  }
 
+  /**
+   * What a walk answers: its rows, and `incomplete` when it stopped short or
+   * the server counted more rows than it sent, though every page came.
+   *
+   * @param tableData - The rows kept.
+   * @param selectedFields - The fields they carry.
+   * @param stopped - Why the walk stopped short, or null when it did not.
+   * @returns The rows, or null when none were kept.
+   */
+  private walkAnswer_make(tableData: Record<string, unknown>[], selectedFields: string[], stopped: string | null): FilteredResourceData | null {
+    if (tableData.length === 0) return null;
+    const seen: WalkSeen = this._walkSeen;
+    const short: string | null = stopped
+      ?? (seen.reported > seen.received ? `${this._resourceName}: the server counts ${String(seen.reported)} and sent ${String(seen.received)}` : null);
     return {
-      tableData: allTableData,
+      tableData,
       selectedFields,
-      totalCount: allTableData.length,
-      ...(stopped === null ? {} : {
-        incomplete: {
-          gathered: allTableData.length,
-          reason: `stopped after ${allTableData.length}: ${stopped}`,
-        },
-      }),
+      totalCount: tableData.length,
+      ...(short === null ? {} : { incomplete: { gathered: tableData.length, reason: `stopped after ${tableData.length}: ${short}` } }),
     };
+  }
+
+  /**
+   * How many rows the server sent on the page last fetched, whatever was
+   * kept of them, noted with the count that page reports for the whole
+   * collection.
+   *
+   * @param result - What was kept of the page: it stands in for a page that is not a list.
+   * @returns The rows sent.
+   */
+  private pageReceived_note(result: FilteredResourceData | null): number {
+    const received: number = this.rawCount_read() ?? result?.tableData?.length ?? 0;
+    const page: ListResource | Resource | null = this.collection_read();
+    this._walkSeen.received += received;
+    if (resource_isList(page)) this._walkSeen.reported = Math.max(this._walkSeen.reported, this.pageCount_read(page));
+    return received;
+  }
+
+  /**
+   * Whether the last {@link resources_getAll} walk's first page was fetched
+   * and came as a list carrying an array of items, and the walk received as
+   * many rows as any page's count reports. Its null answers "nothing here"
+   * only then: a resource never bound to a fetch, a first answer that is no
+   * list, or a server that counts rows it did not send gives null too, and
+   * says nothing.
+   *
+   * @returns True when the first page came whole and no count contradicts the rows.
+   *
+   * @example
+   * ```ts
+   * const empty: boolean = (await resource.resources_getAll()) === null && resource.firstPage_isWhole();
+   * ```
+   */
+  firstPage_isWhole(): boolean {
+    return this._walkSeen.firstWhole && this._walkSeen.reported <= this._walkSeen.received;
   }
 
   /**

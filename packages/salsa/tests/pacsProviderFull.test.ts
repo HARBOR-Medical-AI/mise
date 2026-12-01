@@ -12,7 +12,7 @@ const mockPacs = {
   pacsRetrieve_statusForQuery: jest.fn(),
   pacsQuery_resultDecode: jest.fn(),
 };
-const mockCopyRecursively = jest.fn();
+const mockCopyTree = jest.fn();
 const mockContent = { pacsVfs_read: jest.fn(), pacsVfs_readBinary: jest.fn() };
 
 jest.mock('@fnndsc/cumin', () => ({
@@ -32,7 +32,12 @@ const mockEngine = {
   retrieve_fireAndWatch: jest.fn(),
 };
 jest.mock('../src/retrieve/watch', () => mockEngine);
-jest.mock('../src/files/index', () => ({ files_copyRecursively: mockCopyRecursively }));
+// The files barrel stands in, so the copy module's own imports do not load the dispatcher (which builds this provider).
+jest.mock('../src/files/index', () => ({}));
+// The destination's proofs stand in too: these cases are the retrieve's; tests/pacsLayout.test.ts proves the destination through salsa's own walk.
+const mockFolderProved = jest.fn(async () => ({ ok: true, value: true }));
+jest.mock('../src/files/copy', () => ({ ...jest.requireActual('../src/files/copy'), files_copyTree: mockCopyTree }));
+jest.mock('../src/files/copyFolder', () => ({ ...jest.requireActual('../src/files/copyFolder'), copyFolder_prove: mockFolderProved, copyFolder_settle: mockFolderProved }));
 jest.mock('../src/vfs/providers/pacs_content', () => mockContent);
 
 import { Ok, Err, errorStack, queryIndex_get } from '@fnndsc/cumin';
@@ -223,11 +228,11 @@ describe('cp success (through the shared retrieve engine)', () => {
       tasks[0].cubePathDir = '/PACS/SE1';
       return 0;
     });
-    mockCopyRecursively.mockResolvedValue(true);
+    mockCopyTree.mockResolvedValue({ ok: true, value: true });
 
     expect((await provider.cp('/net/pacs/query_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(true);
     expect(mockEngine.retrieve_fireAndWatch).toHaveBeenCalled();
-    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial');
+    expect(mockCopyTree).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial', {});
   });
 
   it('parses real listing paths (with the /queries/ segment) for cp', async () => {
@@ -242,10 +247,10 @@ describe('cp success (through the shared retrieve engine)', () => {
       tasks[0].cubePathDir = '/PACS/SE1';
       return 1;
     });
-    mockCopyRecursively.mockResolvedValue(true);
+    mockCopyTree.mockResolvedValue({ ok: true, value: true });
 
     expect((await provider.cp('/net/pacs/queries/q_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(true);
-    expect(mockCopyRecursively).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial');
+    expect(mockCopyTree).toHaveBeenCalledWith('/PACS/SE1', '/dest/Series_SE1_Axial', {});
   });
 
   it('skips the watch entirely when the series is already registered', async () => {
@@ -257,7 +262,7 @@ describe('cp success (through the shared retrieve engine)', () => {
       tasks[0].cubePathDir = '/PACS/SE1';
       return 1;
     });
-    mockCopyRecursively.mockResolvedValue(true);
+    mockCopyTree.mockResolvedValue({ ok: true, value: true });
 
     expect((await provider.cp('/net/pacs/query_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(true);
     expect(mockEngine.retrieve_fireAndWatch).not.toHaveBeenCalled();

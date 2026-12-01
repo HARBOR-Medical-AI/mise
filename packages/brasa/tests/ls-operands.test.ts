@@ -19,13 +19,20 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => dispatcher,
   listingCache_get: () => ({ cache_invalidate: jest.fn() }),
 }));
-// Each listing renders as the names it holds (a file renders as itself).
+// Each listing renders as the names it holds (a file renders as itself), and hands its entries back as vfs.list does when it listed.
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   vfs: {
-    list: async (target: string) => {
+    list: async (target: string, _options: unknown, kept?: { listing?: unknown }) => {
       const listed = await dispatcher.list(target);
       const names: string = listed.ok ? listed.value.map((item) => item.name).join(' ') : target.split('/').pop() ?? '';
-      return target.endsWith('missing') ? { status: 'error', rendered: '', renderedErr: `Cannot list ${target}\n` } : { status: 'ok', rendered: `${names}\n` };
+      if (target.endsWith('missing')) return { status: 'error', rendered: '', renderedErr: `Cannot list ${target}\n` };
+      // A folder under one that cannot be read lists directly, in part: one row and a refused page.
+      if (target.endsWith('secret/shared')) {
+        if (kept !== undefined) kept.listing = { path: target, items: [{ name: 'x' }], fresh: true, unread: 'page 2 refused' };
+        return { status: 'error', rendered: 'x\n', renderedErr: 'page 2 refused\n' };
+      }
+      if (kept !== undefined) kept.listing = listed.ok ? { path: target, items: listed.value, fresh: true } : { path: target, items: [{ name: names }], fresh: true, entry: true };
+      return { status: 'ok', rendered: `${names}\n` };
     },
     listing_get: async (target: string) => ({ ok: true, value: { path: target, items: [], fresh: true } }),
   },
@@ -42,6 +49,13 @@ describe('ls of several operands', () => {
   it('gives one operand no header, and -d none either', async () => {
     expect((await builtin_ls(['docs'])).rendered).toBe('b.txt\n');
     expect((await builtin_ls(['-d', 'docs', 'data'])).rendered).not.toContain('docs:');
+  });
+
+  it('heads a folder that lists directly though its parent cannot be read', async () => {
+    const envelope = await builtin_ls(['secret/shared', 'docs']);
+    expect(envelope.rendered).toBe('secret/shared:\nx\n\ndocs:\nb.txt\n');
+    expect(envelope.renderedErr).toContain('ls: secret/shared: page 2 refused');
+    expect(envelope.status).toBe('error');
   });
 
   it('heads no folder that could not be listed', async () => {

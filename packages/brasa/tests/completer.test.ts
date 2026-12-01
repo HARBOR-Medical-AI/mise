@@ -48,7 +48,7 @@ cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => (renderedErr !== undefined ? { status: 'error', rendered, renderedErr } : { status: 'error', rendered }),
   listCache_get: () => mockListCache,
-  errorStack: { stack_push: jest.fn(), stack_pop: jest.fn(), stack_search: () => [] },
+  errorStack: { stack_push: jest.fn(), stack_pop: jest.fn(), stack_search: () => [], checkpoint_mark: () => 0, stack_getAll: () => [], scope_run: <T>(fn: () => T): T => fn() },
   Ok: (val) => ({ ok: true, value: val }),
   Err: (err) => ({ ok: false, error: err })
 }));
@@ -115,6 +115,15 @@ describe('Tab Completion', () => {
         expect(hits).toContain('pl-dircopy-v2.0.0');
         expect(hits).toContain('pl-topologicalcopy-v1.5.2');
         expect(hits).toContain('pl-mri_convert-v3.1.0');
+        done();
+      });
+    });
+
+    it('never keeps the plugins alone as /bin\'s listing, which holds pipelines too', (done) => {
+      mockPlugins_listAll.mockResolvedValue({ tableData: [{ name: 'pl-dircopy', version: '1.0.0' }] });
+      input_complete('pl-', (err, result) => {
+        expect(result[0]).toContain('pl-dircopy-v1.0.0');
+        expect(mockListCache.cache_set).not.toHaveBeenCalledWith('/bin', expect.anything());
         done();
       });
     });
@@ -349,6 +358,15 @@ describe('Tab Completion', () => {
         const [hits, original] = result;
         expect(hits).toEqual([]);
         expect(original).toBe('');
+        done();
+      });
+    });
+
+    it('offers the root\'s own words, and keeps only what the root listed', (done) => {
+      mockVfsDispatcherList.mockResolvedValue({ ok: true, value: [{ name: 'home', type: 'dir', size: 0, owner: 'root', date: '' }] });
+      input_complete('ls /us', (err, result) => {
+        expect(result).toEqual([['/usr/'], '/us']);
+        expect(mockListCache.cache_set).toHaveBeenCalledWith('/', [expect.objectContaining({ name: 'home' })]);
         done();
       });
     });

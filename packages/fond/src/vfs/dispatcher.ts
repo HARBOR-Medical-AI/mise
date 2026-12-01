@@ -249,20 +249,9 @@ export class VFSDispatcher {
             // contrast cp(), where a guessed path could write wrongly.
           }
         }
-        // The store holding nothing here is an answer: the mounts are the
-        // listing, and what the store said is not left to fail the command.
-        const mark: number = errorStack.checkpoint_mark();
-        const fallbackResult: Result<VFSItem[]> = await this.defaultProvider.list(resolvedPathStr, options);
-        if (!fallbackResult.ok) errorStack.checkpoint_drain(mark);
-        if (fallbackResult.ok && fallbackResult.value) {
-          const fallbackItems: VFSItem[] = fallbackResult.value;
-          for (const item of fallbackItems) {
-            if (!virtualSubdirs.has(item.name)) {
-              vfsItems.push(item);
-            }
-          }
+        for (const item of await this.storeRows_beside(resolvedPathStr, options)) {
+          if (!virtualSubdirs.has(item.name)) vfsItems.push(item);
         }
-
         return Ok(vfsItems);
       }
     }
@@ -277,6 +266,34 @@ export class VFSDispatcher {
       }
     }
     return provider.list(pathStr, options);
+  }
+
+  /**
+   * What the store holds at a folder of mounts, listed beside the mounts.
+   * The store holding nothing there, by its own proof (`holder_prove`), is
+   * an answer, as is a session with no store. Any other failure to read it
+   * stays on the error stack as the listing's diagnostic, so a listing that
+   * could not read the store is never taken for a whole one.
+   *
+   * @param at - The folder, as the store is asked it.
+   * @param options - Sort controls.
+   * @returns The store's rows there; none when it holds none or could not be read.
+   */
+  private async storeRows_beside(at: string, options: Parameters<VFSProvider['list']>[1]): Promise<VFSItem[]> {
+    if (this.defaultProvider === VFS_FALLBACK_NONE) return [];
+    const mark: number = errorStack.checkpoint_mark();
+    const listed: Result<VFSItem[]> = await this.defaultProvider.list(at, options);
+    if (listed.ok) return listed.value;
+    const proofMark: number = errorStack.checkpoint_mark();
+    let absent: boolean = false;
+    try {
+      const proof: VfsOutcome<HolderProof> | undefined = await this.defaultProvider.holder_prove?.(at);
+      absent = proof?.ok === true && proof.value.kind === 'absent';
+    } catch {
+      absent = false;
+    }
+    errorStack.checkpoint_drain(absent ? mark : proofMark);
+    return [];
   }
 
   /**
@@ -327,10 +344,10 @@ export class VFSDispatcher {
    * either mount is asked anything, and again once the paths are resolved,
    * since a resolver can answer a path another mount owns:
    *
-   * - both paths in one mount: that mount copies;
+   * - both paths in one mount: it copies, or refuses its own destination;
    * - the source in a mount that declares `copiesOut`, the destination in
-   *   the fallback: the source's mount copies, and the destination is
-   *   resolved as the fallback resolves its own paths;
+   *   the fallback: the source's mount copies, the destination resolved as
+   *   the fallback resolves its own paths;
    * - anything else, a parent of mounts on either side included: `EXDEV`.
    *
    * @param asked - Source path.
@@ -347,9 +364,9 @@ export class VFSDispatcher {
     const destination: VFSProvider | null = this.owner_find(dest);
     if (source === null) return vfs_fail('EXDEV', `cp: ${src} is a folder of mounts, and holds nothing of its own to copy`);
     if (destination === null) return vfs_fail('EXDEV', `cp: ${dest} is a folder of mounts, and nothing is copied into it`);
-    const across: boolean = source !== destination;
-    if (across && !(source.copiesOut === true && destination === this.defaultProvider)) {
-      return vfs_fail('EXDEV', `cp: ${src} and ${dest} are on different mounts, and no copy between them is offered`);
+    const offered: boolean = source === destination || (source.copiesOut === true && destination === this.defaultProvider);
+    if (!offered) {
+      return vfs_fail('EXDEV', `cp: ${src} and ${dest}: they are on different mounts, and no copy between them is offered`);
     }
     const from: VfsOutcome<string> = await this.pathFor_provider(source, src, 'source path', 'cp');
     if (!from.ok) return from;
@@ -359,7 +376,66 @@ export class VFSDispatcher {
     const toPath: string = path_canonicalize(to.value);
     if (this.owner_find(fromPath) !== source) return vfs_fail('EXDEV', `cp: ${src} resolves to ${fromPath}, which another mount owns`);
     if (this.owner_find(toPath) !== destination) return vfs_fail('EXDEV', `cp: ${dest} resolves to ${toPath}, which another mount owns`);
-    return source.cp(fromPath, toPath, options);
+    return source.cp(fromPath, toPath, this.copyOptions_bind(options, destination, fromPath));
+  }
+
+  /**
+   * A copy's options with the check the mount asks of every path it would
+   * write: inside the source `EINVAL`, not the mount's own `EXDEV`, then the caller's.
+   *
+   * @param options - The copy's options, as asked.
+   * @param destination - The mount the destination belongs to.
+   * @param fromPath - The source, resolved and canonical.
+   * @returns The options, the check bound.
+   */
+  private copyOptions_bind(options: CpOptions, destination: VFSProvider, fromPath: string): CpOptions {
+    const inside: string = fromPath === '/' ? '/' : `${fromPath}/`;
+    const final_check = (final: string): VfsOutcome => {
+      const at: string = path_canonicalize(final);
+      if (at === fromPath || at.startsWith(inside)) return vfs_fail('EINVAL', `cp: cannot copy ${fromPath} to ${at}: a destination inside what is copied`);
+      const refused: VfsOutcome<never> | null = this.finalOwner_refuse(destination, at, 'cp');
+      if (refused !== null) return refused;
+      return options.finalPath_check === undefined ? vfs_ok(true) : options.finalPath_check(final);
+    };
+    return {
+      ...options,
+      finalPath_check(final: string): VfsOutcome {
+        return final_check(final);
+      },
+    };
+  }
+
+  /**
+   * The refusal of a path a copy or a move would write that is not the
+   * mount's own: below a folder of mounts, or another mount's.
+   *
+   * @param provider - The mount that writes.
+   * @param at - The path it would write, canonical.
+   * @param operation - The verb, for the words.
+   * @returns `EXDEV`, or null when the path is the mount's own.
+   */
+  private finalOwner_refuse(provider: VFSProvider, at: string, operation: string): VfsOutcome<never> | null {
+    const ownerless: string | null = this.ownerless_find(at);
+    if (ownerless !== null) return vfs_fail('EXDEV', `${operation}: ${ownerless} is a folder of mounts, and nothing is written into it`);
+    if (this.provider_get(at) === provider) return null;
+    return vfs_fail('EXDEV', `${operation}: ${at} is another mount's, and nothing is written there`);
+  }
+
+  /**
+   * Whether the mount that owns a destination honours `intoFolder`
+   * (`intoFolderOffered`); a path no mount owns takes nothing.
+   *
+   * @param pathStr - The destination.
+   * @returns True when its mount declares it.
+   *
+   * @example
+   * ```ts
+   * if (!dispatcher.intoFolder_offered('/proc/tags/qc')) refuse();
+   * ```
+   */
+  intoFolder_offered(pathStr: string): boolean {
+    const owner: VFSProvider | null = this.owner_find(path_canonicalize(pathStr));
+    return owner !== null && owner.intoFolderOffered === true;
   }
 
   /**
@@ -509,7 +585,16 @@ export class VFSDispatcher {
       const refused: VfsOutcome<never> | null = this.renameOwnerless_refuse(resolved) ?? this.ownerElsewhere_refuse(provider, operand, resolved, 'mv');
       if (refused !== null) return refused;
     }
-    return options === undefined ? provider.rename(from.value, to.value) : provider.rename(from.value, to.value, options);
+    if (options === undefined) return provider.rename(from.value, to.value);
+    // A naming that derives the entry's path in the mount: that path is checked once settled.
+    const final_check = (final: string): VfsOutcome =>
+      this.finalOwner_refuse(provider, path_canonicalize(final), 'mv') ?? (options.finalPath_check === undefined ? vfs_ok(true) : options.finalPath_check(final));
+    return provider.rename(from.value, to.value, {
+      ...options,
+      finalPath_check(final: string): VfsOutcome {
+        return final_check(final);
+      },
+    });
   }
 
   /**
