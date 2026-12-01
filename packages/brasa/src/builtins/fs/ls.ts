@@ -19,13 +19,11 @@
  *
  * @module
  */
-import { errorStack, type Result } from '@fnndsc/fond';
-
 import { answerNumbering_derive, handle_word, numberedFooter_render, type NumberedHandle } from '../../session/answer.js';
 import chalk from 'chalk';
 import { path_resolve } from '../utils.js';
 import { listingCache_get } from '../../core/filesystem.js';
-import type { KeptListing, ListingCache } from '../../core/backend.js';
+import type { ListingCache } from '../../core/backend.js';
 import { session } from '../../session/index.js';
 import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
 import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
@@ -33,9 +31,6 @@ import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
-import { itemType_isContainer } from '../../core/itemKinds.js';
-import { storePath_resolve } from '../../core/paths.js';
-import { folderListing_read, type FolderListing } from '../../lib/vfs/folderListing.js';
 
 /** Valid sort fields for ls. */
 type LsSortField = 'name' | 'size' | 'date' | 'owner';
@@ -187,68 +182,27 @@ interface LsDrawn {
   listings: LsListing[];
 }
 
-/** One target as listed: its envelope, its entries when it listed, and whether it is a folder among several. */
+/** One target as listed: its envelope, and its entries when it listed. */
 interface LsRead {
   /** The listing as rendered, or its failure. */
   envelope: CommandEnvelope;
   /** The entries, whole or in part; absent when the target did not list. */
   listing?: VfsListing;
-  /** Whether it listed as a folder among several operands, drawn under its own header. */
-  folder: boolean;
-}
-
-/** What an operand's parent names it: a folder, a file, or neither (unread, absent, or a link to follow). */
-type LsKind = 'folder' | 'file' | 'unnamed';
-
-/**
- * What an operand is, as its parent lists it (a mount point counts as a
- * folder). A mount may answer a listing of one of its files with a folder's
- * rows (`/etc/passwd`, a job's `note`), so the parent's row is the word.
- *
- * @param target - The absolute path.
- * @returns Its kind; `unnamed` when the parent could not be read or does not name it, or names a link.
- */
-async function operandKind_get(target: string): Promise<LsKind> {
-  const clean: string = target.length > 1 && target.endsWith('/') ? target.slice(0, -1) : target;
-  if (clean === '/') return 'folder';
-  const slash: number = clean.lastIndexOf('/');
-  const parentPath: string = clean.slice(0, slash) || '/';
-  const cached: KeptListing<ListingItem[]> | null = listingCache_get().cache_get<ListingItem[]>(parentPath);
-  let rows: ListingItem[] | null = cached?.fresh === true ? cached.data : null;
-  if (rows === null) {
-    // The parent is read only to name one operand; what it could not read is not this listing's.
-    const mark: number = errorStack.checkpoint_mark();
-    const parent: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), {});
-    errorStack.checkpoint_drain(mark);
-    if (!parent.ok) return 'unnamed';
-    rows = parent.value.items;
-  }
-  const row: ListingItem | undefined = rows.find((item: ListingItem): boolean => item.name === clean.slice(slash + 1));
-  // A link is followed, as POSIX ls follows one to a folder: its own listing says what it is.
-  if (row === undefined || row.type === 'link') return 'unnamed';
-  return itemType_isContainer(row.type) ? 'folder' : 'file';
 }
 
 /**
- * Lists each target, in argument order. Among several operands, one its
- * parent names a file is listed as that entry; one its parent names a
- * folder is a folder; one its parent cannot name (a folder under one that
- * cannot be read) is a folder when its own listing says so.
+ * Lists each target, in argument order.
  *
  * @param targets - The resolved targets; undefined for the working directory.
  * @param options - The listing options.
- * @param several - Whether the operands are drawn as several, folders under headers.
  * @returns Each target's listing, in the same order.
  */
-async function targets_list(targets: ReadonlyArray<string | undefined>, options: Parameters<typeof vfs.list>[1], several: boolean): Promise<LsRead[]> {
+async function targets_list(targets: ReadonlyArray<string | undefined>, options: Parameters<typeof vfs.list>[1]): Promise<LsRead[]> {
   const reads: LsRead[] = [];
   for (const target of targets) {
-    const kind: LsKind = several && target !== undefined ? await operandKind_get(target) : 'unnamed';
     const kept: { listing?: VfsListing } = {};
-    const envelope: CommandEnvelope = await vfs.list(target, kind === 'file' ? { ...options, directory: true } : options, kept);
-    const listing: VfsListing | undefined = kept.listing;
-    const folder: boolean = several && listing !== undefined && (kind === 'folder' || (kind === 'unnamed' && listing.entry !== true));
-    reads.push(listing === undefined ? { envelope, folder } : { envelope, listing, folder });
+    const envelope: CommandEnvelope = await vfs.list(target, options, kept);
+    reads.push(kept.listing === undefined ? { envelope } : { envelope, listing: kept.listing });
   }
   return reads;
 }
@@ -365,12 +319,18 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
 
   // Several operands read as a shell gives them: files first, together, then
   // each folder under its own `name:` header, a blank line between blocks.
-  // A folder is what its parent names one, or, where its parent could not
-  // be read to name it, what its own listing says is one.
-  const reads: LsRead[] = await targets_list(targets, options, targets.length > 1 && !options.directory);
+  // A folder is what listed as one: its own listing says so, even where its
+  // parent could not be read to name it.
+  const reads: LsRead[] = await targets_list(targets, options);
   const order: number[] = targets.map((_target: string | undefined, index: number): number => index);
-  const folders: Set<number> = new Set<number>(order.filter((index: number): boolean => reads[index].folder));
-  order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
+  const folders: Set<number> = new Set<number>();
+  if (targets.length > 1 && !options.directory) {
+    for (const index of order) {
+      const listing: VfsListing | undefined = reads[index].listing;
+      if (listing !== undefined && listing.entry !== true) folders.add(index);
+    }
+    order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
+  }
 
   const drawn: LsDrawn = blocks_draw(order, reads, pathArgs, folders);
   rendered += drawn.rendered;

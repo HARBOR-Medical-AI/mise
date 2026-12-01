@@ -873,6 +873,22 @@ export class ProcVfsProvider implements VFSProvider {
     return { entries, unanswered };
   }
 
+  /**
+   * Refuses a listing of a feed's or a job's own file (`note`, `status`,
+   * `log`): it is no folder, and a reader names it from its parent's row.
+   *
+   * @param clean - The path as asked, for the message.
+   * @param instanceID - The job's id, or null for a feed's own file.
+   * @param virtualFile - The file's name below the feed or job.
+   * @returns Err, with "Not a directory" for a file the folder lists and
+   *   "No such file or directory" for any other name.
+   */
+  private virtualFileListing_refuse(clean: string, instanceID: number | null, virtualFile: string): Result<VFSItem[]> {
+    const listed: ReadonlySet<string> = instanceID === null ? FEED_FILES : INSTANCE_FILES;
+    errorStack.stack_push('error', `${clean}: ${listed.has(virtualFile) ? 'Not a directory' : 'No such file or directory'}`);
+    return Err();
+  }
+
   async list(
     pathStr: string,
     _options?: { sort?: 'name' | 'size' | 'date' | 'owner'; reverse?: boolean }
@@ -911,6 +927,8 @@ export class ProcVfsProvider implements VFSProvider {
       const { vfsDispatcher } = await import('../dispatcher.js');
       return vfsDispatcher.list(target.value, _options);
     }
+
+    if (feedID !== null && virtualFile !== null) return this.virtualFileListing_refuse(clean, instanceID, virtualFile);
 
     // /proc/jobs/feed_N — list root instances + feed virtual files
     if (feedID !== null && instanceID === null) {

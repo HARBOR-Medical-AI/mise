@@ -1,14 +1,13 @@
 /**
- * @file ls of several operands takes a file for a file where its mount
- * answers a listing of that file with a folder's rows: `/etc` lists all of
- * itself for `/etc/passwd`, and a job lists the whole feed for its `note`.
- * The parent's row names the operand; it is drawn as that entry, with the
- * files, before the folders.
+ * @file ls of several operands takes a file on a mount for a file: `/etc`
+ * refuses a listing of `/etc/passwd`, and a job a listing of its `note`, as
+ * no folder, so each is named from its parent's row and drawn as that
+ * entry, with the files, before the folders.
  *
  * @module
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { MemoryVfsProvider, Ok, VFSDispatcher, type Result, type VFSItem, type VFSProvider } from '@fnndsc/fond';
+import { Err, MemoryVfsProvider, Ok, VFSDispatcher, type Result, type VFSItem, type VFSProvider } from '@fnndsc/fond';
 import { EtcVfsProvider } from '@fnndsc/salsa';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: jest.fn(async () => '/home/chris') } }));
@@ -26,11 +25,17 @@ function row_make(name: string, type: string): VFSItem {
   return { name, type, size: 0, owner: 'chris', date: '' } as VFSItem;
 }
 
-/** A mount like /proc: a feed's rows for the feed, and for any path under it, its files included. */
+/** The rows a feed lists, as /proc's do: its files, and a folder. */
+const FEED_ROWS: VFSItem[] = [row_make('note', 'file'), row_make('title', 'file'), row_make('data', 'dir')];
+
+/** A mount like /proc: a feed's rows for the feed and for its folder, and a listing of one of its files refused, as /proc refuses one. */
 const jobs: VFSProvider = {
   prefix: '/jobs',
-  list: async (at: string): Promise<Result<VFSItem[]>> =>
-    Ok(at === '/jobs' ? [row_make('feed_5', 'dir')] : [row_make('note', 'file'), row_make('title', 'file'), row_make('data', 'dir')]),
+  list: async (at: string): Promise<Result<VFSItem[]>> => {
+    if (at === '/jobs') return Ok([row_make('feed_5', 'dir')]);
+    if (at === '/jobs/feed_5' || at === '/jobs/feed_5/data') return Ok(FEED_ROWS);
+    return Err();
+  },
 } as unknown as VFSProvider;
 
 const dispatcher: VFSDispatcher = new VFSDispatcher(new MemoryVfsProvider('', { '/docs/b.txt': 'beta' }));
@@ -51,8 +56,8 @@ beforeEach((): void => {
   cache.cache_invalidate();
 });
 
-describe('ls of several operands, a mount that lists any path', () => {
-  it('draws /etc/passwd as a file before the folders, though /etc lists itself for it', async () => {
+describe('ls of several operands, a mount whose files do not list', () => {
+  it('draws /etc/passwd as a file before the folders', async () => {
     const envelope = await builtin_ls(['-1', '/docs', '/etc/passwd']);
     expect(plain_get(envelope.rendered)).toBe('passwd\n\n/docs:\nb.txt\n');
     expect(envelope.status).toBe('ok');
@@ -61,6 +66,12 @@ describe('ls of several operands, a mount that lists any path', () => {
   it('draws a job\'s note and title as files, not as two feed blocks', async () => {
     const envelope = await builtin_ls(['-1', '/jobs/feed_5/note', '/jobs/feed_5/title']);
     expect(plain_get(envelope.rendered)).toBe('note\ntitle\n');
+    expect(envelope.status).toBe('ok');
+  });
+
+  it('names /etc/passwd alone as a file', async () => {
+    const envelope = await builtin_ls(['-1', '/etc/passwd']);
+    expect(plain_get(envelope.rendered)).toBe('passwd\n');
     expect(envelope.status).toBe('ok');
   });
 

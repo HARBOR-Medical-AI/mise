@@ -7,7 +7,7 @@
  */
 
 import { errno_words, vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
-import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, seriesStorage_resolveMany, type QueryIndex, type SeriesStorageFilter, type QueryIndexEntry, type SeriesStorageState, type Client } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, seriesStorage_resolveMany, type QueryIndex, type SeriesStorageFilter, type QueryIndexEntry, type SeriesStorageState, type StackMessage, type Client } from "@fnndsc/cumin";
 
 import { files_copyTree } from "../../files/copy.js";
 import { copyFolder_prove, copyFolder_settle, type FolderSettled } from "../../files/copyFolder.js";
@@ -202,16 +202,7 @@ interface SeriesLanding {
   dest: string;
   /** Whether a folder is required there, and the check of each path written. */
   options: CpOptions;
-  /** Whether it was there, made for the copy, or is yet to be made. */
-  ready: DestinationReady;
 }
-
-/**
- * How a copy's destination stands before the retrieve: `held` already,
- * `made` for the copy, or `deferred`: not there, and made only once a
- * series' registered folder is known not to hold it.
- */
-type DestinationReady = FolderSettled | 'deferred';
 
 /** What a copy out of PACS has done so far, series by series. */
 interface SeriesTally {
@@ -284,31 +275,34 @@ function destinationFolder_refuse(dest: string, errno: VfsErrno, reason: string 
  * Refuses a copy that would put a series inside the folder CUBE already
  * registered it in (a series registered at /home/ada/A copied to
  * /home/ada/A/out): the study's registered series are read once and each
- * one's own path under the destination checked, before the destination is
- * made or anything retrieved. A lookup that fails proves nothing here: a
- * destination not there is then made only once each series' registered
- * folder is known ({@link seriesUnmade_check}).
+ * one's own path under the destination checked, both paths resolved as
+ * the copy resolves them, before the destination is made or anything
+ * retrieved. A register that could not be read proves nothing here; why
+ * is answered for {@link destination_ready} to judge.
  *
  * @param plan - The series to retrieve.
  * @param studyUID - Their study.
  * @param dest - The destination.
- * @returns True when the register was read and no registered series would be copied into itself; false when it could not be read; else `EINVAL` and why.
+ * @returns Null when the register was read and no registered series would be copied into itself; why it could not be read; else `EINVAL` and why.
  */
-async function seriesIntoSelf_refuse(plan: readonly SeriesPlanned[], studyUID: string, dest: string): Promise<VfsOutcome<boolean>> {
+async function seriesIntoSelf_refuse(plan: readonly SeriesPlanned[], studyUID: string, dest: string): Promise<VfsOutcome<string | null>> {
   const byStudy: SeriesStorageFilter = {};
   byStudy.StudyInstanceUID = studyUID;
   const mark: number = errorStack.checkpoint_mark();
   const registered: Result<Map<string, SeriesStorageState>> = await seriesStorage_resolveMany([byStudy], { counts: false });
-  errorStack.checkpoint_drain(mark);
-  if (!registered.ok) return vfs_ok(false);
+  const said: string = errorStack.checkpoint_drain(mark)
+    .map((note: StackMessage): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim())
+    .filter((line: string): boolean => line.length > 0)
+    .join('; ');
+  if (!registered.ok) return vfs_ok(said.length > 0 ? said : 'CUBE gave no reason');
   for (const item of plan) {
     const folder: string | null | undefined = registered.value.get(item.uid)?.folderPath;
     if (folder === null || folder === undefined) continue;
     const source: string = path.posix.resolve("/", folder);
-    const final: string = path.posix.join(dest, seriesFolder_name(item));
+    const final: string = path.posix.resolve("/", dest, seriesFolder_name(item));
     if (destination_isWithin(source, final)) return vfs_fail('EINVAL', `cp: cannot copy ${source} to ${final}: a destination inside what is copied: nothing was retrieved or copied`);
   }
-  return vfs_ok(true);
+  return vfs_ok(null);
 }
 
 /**
@@ -331,74 +325,27 @@ async function destinationFolder_settle(dest: string, options: CpOptions): Promi
 }
 
 /**
- * Settles a copy's destination, as {@link destinationFolder_settle} does,
- * except that one not there is not made yet: what it would be made in is
- * proved one folder, and its path asked of the check, before anything is
- * retrieved.
- *
- * @param dest - The destination.
- * @param options - The check of each path written.
- * @returns `held` for a folder there, `deferred` for one that can be made; else its errno and why.
- */
-async function destinationFolder_defer(dest: string, options: CpOptions): Promise<VfsOutcome<DestinationReady>> {
-  const proved: VfsOutcome = await copyFolder_prove(dest);
-  if (proved.ok) return vfs_ok('held');
-  if (proved.errno !== 'ENOENT') return destinationFolder_refuse(dest, proved.errno, proved.reason);
-  const above: VfsOutcome = await copyFolder_prove(path.posix.dirname(dest));
-  if (!above.ok) return destinationFolder_refuse(dest, above.errno, `${dest} could not be made: ${above.reason ?? errno_words(above.errno)}`);
-  const allowed: VfsOutcome = options.finalPath_check?.(dest) ?? vfs_ok(true);
-  return allowed.ok ? vfs_ok('deferred') : destinationFolder_refuse(dest, allowed.errno, allowed.reason);
-}
-
-/**
  * Readies a copy's destination before anything is retrieved: no series
  * CUBE already holds may be copied into itself, then the destination is
  * settled one folder ({@link destinationFolder_settle}). When the register
- * could not be read, one not there is made only once a series is known
- * not to hold it ({@link destinationFolder_defer}).
+ * could not be read, a destination not there is refused, since the copy
+ * cannot tell it is outside the series' own folders; a folder there is
+ * copied into, each series' copy checking its own path before it writes.
  *
  * @param plan - The series to retrieve.
  * @param studyUID - Their study.
  * @param dest - The destination.
  * @param options - Whether it must be a folder already, and the check of each path written.
- * @returns Whether the folder was there, made for the copy, or yet to be made; else its errno and why.
+ * @returns Whether the folder was there or made for the copy; else its errno and why.
  */
-async function destination_ready(plan: readonly SeriesPlanned[], studyUID: string, dest: string, options: CpOptions): Promise<VfsOutcome<DestinationReady>> {
-  const intoSelf: VfsOutcome<boolean> = await seriesIntoSelf_refuse(plan, studyUID, dest);
-  if (!intoSelf.ok) return intoSelf;
-  return intoSelf.value || options.intoFolder === true ? destinationFolder_settle(dest, options) : destinationFolder_defer(dest, options);
-}
-
-/**
- * Refuses a series whose registered folder would hold the destination not
- * yet made for it (one deferred because the register could not be read),
- * before that folder is made.
- *
- * @param source - The folder CUBE registered the series in.
- * @param seriesItem - The series.
- * @param landing - The destination and how it stands.
- * @returns Done unless the series' own folder under the destination would be inside its source; else `EINVAL` and why.
- */
-function seriesUnmade_check(source: string, seriesItem: SeriesPlanned, landing: SeriesLanding): VfsOutcome {
-  if (landing.ready !== 'deferred') return vfs_ok(true);
-  const final: string = path.posix.join(landing.dest, seriesFolder_name(seriesItem));
-  if (!destination_isWithin(source, final)) return vfs_ok(true);
-  return vfs_fail('EINVAL', `cp: cannot copy ${source} to ${final}: a destination inside what is copied: the series was not copied, and ${landing.dest} was not made for it`);
-}
-
-/**
- * Proves the destination one folder just before a series is copied into
- * it; one deferred is made now ({@link copyFolder_settle}).
- *
- * @param landing - The destination and how it stands, marked once made.
- * @returns Done when one folder is there; else its errno and why.
- */
-async function destination_reach(landing: SeriesLanding): Promise<VfsOutcome> {
-  if (landing.ready !== 'deferred') return copyFolder_prove(landing.dest);
-  const settled: VfsOutcome<FolderSettled> = await copyFolder_settle(landing.dest, landing.options);
-  if (!settled.ok) return settled;
-  landing.ready = settled.value;
-  return vfs_ok(true);
+async function destination_ready(plan: readonly SeriesPlanned[], studyUID: string, dest: string, options: CpOptions): Promise<VfsOutcome<FolderSettled>> {
+  const unread: VfsOutcome<string | null> = await seriesIntoSelf_refuse(plan, studyUID, dest);
+  if (!unread.ok) return unread;
+  if (unread.value !== null && options.intoFolder !== true) {
+    const proved: VfsOutcome = await copyFolder_prove(dest);
+    if (!proved.ok && proved.errno === 'ENOENT') return vfs_fail('EIO', `cp: cannot check that ${dest} is outside the series' own folders (the register could not be read: ${unread.value}); make ${dest} first, or try again: nothing was retrieved or copied`);
+  }
+  return destinationFolder_settle(dest, options);
 }
 
 /**
@@ -485,13 +432,12 @@ function destinationFolder_lose(dest: string, refused: VfsOutcome, tally: Series
 /**
  * Retrieves one series and copies it into its own folder under the
  * destination, create-only. The destination is proved one folder again
- * just before the copy into it (made then, when it was deferred and the
- * series' own folder does not hold it); one lost meanwhile is said with
- * what was retrieved and copied.
+ * just before the copy into it; one lost meanwhile is said with what was
+ * retrieved and copied.
  *
  * @param seriesItem - The series.
  * @param study - Its study's UID, and the PACS server.
- * @param landing - The destination, the copy's options, and how the destination stands.
+ * @param landing - The destination and the copy's options.
  * @param tally - What the copy has done so far, counted on.
  * @returns Done when it was copied whole; else the errno and why.
  */
@@ -501,9 +447,7 @@ async function series_retrieveAndCopy(seriesItem: SeriesPlanned, study: SeriesSt
   const absoluteFolderPath: string | null = await series_retrieve(seriesItem, study.uid, study.server);
   if (absoluteFolderPath === null) return vfs_failFromStack('EIO');
   tally.retrieved++;
-  const intoSelf: VfsOutcome = seriesUnmade_check(absoluteFolderPath, seriesItem, landing);
-  if (!intoSelf.ok) return intoSelf;
-  const proved: VfsOutcome = await destination_reach(landing);
+  const proved: VfsOutcome = await copyFolder_prove(landing.dest);
   if (!proved.ok) return destinationFolder_lose(landing.dest, proved, tally);
   const targetSeriesFolder: string = path.posix.join(landing.dest, seriesFolder_name(seriesItem));
   runtimeOutput_data(`${chalk.gray(`  -> Copying series files to '${targetSeriesFolder}'...`)}\n`);
@@ -694,20 +638,19 @@ export class PacsVfsProvider implements VFSProvider {
 
       const serverResult: Result<string> = await pacsServer_resolve();
       if (!serverResult.ok) return vfs_failFromStack('EIO');
-      const settled: VfsOutcome<DestinationReady> = await destination_ready(seriesToRetrieve, studyUID, dest, options);
+      const settled: VfsOutcome<FolderSettled> = await destination_ready(seriesToRetrieve, studyUID, dest, options);
       if (!settled.ok) return settled;
-      const landing: SeriesLanding = { dest, options, ready: settled.value };
 
       runtimeOutput_data(`${chalk.cyan(`[PACS Retrieve] Initiating sequential gather of ${seriesToRetrieve.length} series...`)}\n`);
 
       let first: VfsOutcome = vfs_ok(true);
       const tally: SeriesTally = { total: seriesToRetrieve.length, begun: 0, retrieved: 0, copiesBegun: 0, copied: 0, destinationLost: false };
       for (const seriesItem of seriesToRetrieve) {
-        const copied: VfsOutcome = await series_retrieveAndCopy(seriesItem, { uid: studyUID, server: serverResult.value }, landing, tally);
+        const copied: VfsOutcome = await series_retrieveAndCopy(seriesItem, { uid: studyUID, server: serverResult.value }, { dest, options }, tally);
         if (!copied.ok && first.ok) first = copied;
         if (tally.destinationLost) return copied;
       }
-      return landing.ready === 'made' ? madeFolder_say(dest, first, tally) : first;
+      return settled.value === 'made' ? madeFolder_say(dest, first, tally) : first;
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
       return vfs_fail('EIO', `PACS cp failed: ${msg}`);

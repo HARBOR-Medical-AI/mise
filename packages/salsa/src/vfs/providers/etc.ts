@@ -59,15 +59,23 @@ export class EtcVfsProvider implements VFSProvider {
   private groupRefresh: Promise<void> | null = null;
 
   /**
-   * Lists contents of /etc — the four virtual config files.
+   * Lists contents of /etc — the four virtual config files. Only /etc
+   * itself lists: each file is no folder, and the listing of one is
+   * refused, so a reader names it from its row in /etc.
    *
-   * @param path - Must be '/etc'.
-   * @returns VFSItems for each /etc file.
+   * @param path - The path listed.
+   * @returns VFSItems for each /etc file; Err ("Not a directory") for one of them, or for a name /etc does not hold ("No such file or directory").
    */
   async list(
-    _path: string,
+    path: string,
     _options?: { sort?: 'name' | 'size' | 'date' | 'owner'; reverse?: boolean }
   ): Promise<Result<VFSItem[]>> {
+    const clean: string = path.replace(/\/+$/, '');
+    if (clean !== this.prefix) {
+      const name: string = clean.slice(this.prefix.length + 1);
+      errorStack.stack_push('error', `${clean}: ${ETC_FILES.includes(name) ? 'Not a directory' : 'No such file or directory'}`);
+      return Err();
+    }
     const now: string = new Date().toISOString();
     const items: VFSItem[] = ETC_FILES.map((name: string): VFSItem => ({
       name,

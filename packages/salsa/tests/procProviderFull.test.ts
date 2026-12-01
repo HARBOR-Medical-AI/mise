@@ -189,6 +189,17 @@ describe('ProcVfsProvider.list', () => {
     expect(items.find((i) => i.type === 'job')).toMatchObject({ name: 'pl-dircopy_10', status: 'finishedSuccessfully' });
   });
 
+  it('refuses a listing of a feed\'s or a job\'s own file as no folder', async () => {
+    cache.feed_add(feed({ id: 5 }));
+    cache.instance_add({ id: 10, feedID: 5, parentID: null, pluginName: 'pl-dircopy', params: null, status: 'finishedSuccessfully' });
+    cache.topologyLoaded_mark(5);
+    mockClientGet.mockResolvedValue(pagingClient([], []));
+    for (const leaf of ['/proc/jobs/feed_5/note', '/proc/jobs/feed_5/title', '/proc/jobs/feed_5/status', '/proc/jobs/feed_5/pl-dircopy_10/log']) {
+      expect((await provider.list(leaf)).ok).toBe(false);
+    }
+    expect((await provider.list('/proc/jobs/feed_5/pl-dircopy_10')).ok).toBe(true);
+  });
+
   it('returns [] for an unknown feed', async () => {
     cache.topologyLoaded_mark(9);
     const r = await provider.list('/proc/jobs/feed_9');
