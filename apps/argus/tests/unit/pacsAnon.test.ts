@@ -70,7 +70,14 @@ describe('the pane\'s question, read and written', () => {
       'pacs query PatientID:MRN-TEST-0001 --note MRN-TEST-0002',
       'pacs query PatientID:MRN-TEST-0001 -x',
       'ls PatientID:MRN-TEST-0001',
+      'pacs query PatientID:MRN-TEST-0001 --title -x',
+      'pacs query --title "--anon" PatientID:MRN-TEST-0001',
+      `pacs query "it's $(echo MRN-TEST-0001) 'ok"`,
     ]) expect(paneQuery_parse(line)).toBeNull();
+  });
+
+  it('reads what double quotes hold as the kernel does: an operator in them is a character', () => {
+    expect(paneQuery_parse('pacs query PatientID:x --title "CT & MR; | <ok>"')?.options.get('title')).toBe('CT & MR; | <ok>');
   });
 });
 
@@ -105,6 +112,7 @@ describe('the PACS pane with ANON ON', () => {
       command_run: (): void => undefined,
       command_show: (): void => undefined,
       query_submit: (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => new Promise((resolve) => { sent.push({ line, shown, settle: resolve }); }),
+      cwd_get: (): string | null => '/home/chris/audits',
       pull_run: async () => [],
       note: (text: string): void => { notes.push(text); },
       workspace_close: (): void => undefined,
@@ -185,6 +193,52 @@ describe('the PACS pane with ANON ON', () => {
     sent[0]?.settle([answer_make(8)]);
     await settle();
     expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+  });
+
+  it('with the pill off, shows the fixed line for an answer whose own question was anonymised', async () => {
+    (document.getElementById('pacs-anon') as HTMLButtonElement).click();
+    command_type('pacs query --anon PatientID:MRN-TEST-42');
+    query_press();
+    expect(sent[0]?.shown).toBe(QUERY_LINE_HIDDEN);
+    sent[0]?.settle([answer_make(4)]);
+    await settle();
+    expect(panel.queryShown_get()).toBe(QUERY_LINE_HIDDEN);
+  });
+
+  it('says an export\'s end only for the answer still on stage, and a failed one visibly', async () => {
+    query_press();
+    sent[0]?.settle([answer_make(7)]);
+    await settle();
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    sent[1]?.settle([{ status: 'error', rendered: '', renderedErr: 'query: refused\n' } as WireEnvelope]);
+    await settle();
+    const wrote: HTMLElement = document.getElementById('pacs-wrote') as HTMLElement;
+    expect(wrote.hidden).toBe(false);
+    expect(wrote.textContent).toContain('EXPORT FAILED');
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    query_press();
+    sent[3]?.settle([answer_make(9)]);
+    await settle();
+    sent[2]?.settle([answer_make(7, '/home/chris/audit.csv')]);
+    await settle();
+    expect(wrote.textContent).not.toContain('/home/chris/audit.csv');
+  });
+
+  it('keeps the inputs it asked with: the server that answered and the patient list where it stood', async () => {
+    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.servers', data: { servers: [{ id: 1, identifier: 'PACSDCM', active: true }] } } } as WireEnvelope);
+    command_type('pacs query --patients @lists/ddh.txt');
+    query_press();
+    expect(sent[0]?.line).toBe("pacs query --anon --patients='@/home/chris/audits/lists/ddh.txt'");
+    sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(5), pacsName: 'PACSDCM' } } } as WireEnvelope]);
+    await settle();
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    expect(sent[1]?.line).toBe("pacs query --anon --pacsserver=PACSDCM --patients='@/home/chris/audits/lists/ddh.txt' --csv-to");
+  });
+
+  it('says ANON is in force when it asks a kept ordinary question under it', () => {
+    panel.query_replay('pacs query PatientID:MRN-TEST-0001');
+    expect(sent[0]?.line.startsWith('pacs query --anon ')).toBe(true);
+    expect(notes.join('\n')).toContain('ANON in force');
   });
 
   it('with ANON off, does not let an answer from elsewhere inherit a question under a query id it once asked', async () => {

@@ -445,8 +445,8 @@ describe('values an answer shows under --anon, each validated', () => {
       expect(said_read(answered)).not.toMatch(REAL_ANY);
       expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
       const shown = answered.model?.data?.studies?.[0];
-      expect(shown?.studyUID).toBe(TEXT_WITHHELD);
-      expect(shown?.series[0]?.seriesUID).toBe(TEXT_WITHHELD);
+      expect(shown?.studyUID).toMatch(/^‹withheld [0-9a-f]+›$/);
+      expect(shown?.series[0]?.seriesUID).toMatch(/^‹withheld [0-9a-f]+›$/);
       expect(shown?.series[0]?.fileCount).toBeUndefined();
       expect(shown?.series[1]?.fileCount).toBe(12);
       expect(shown?.series[1]?.pulledFiles).toBeUndefined();
@@ -463,7 +463,65 @@ describe('values an answer shows under --anon, each validated', () => {
   });
 });
 
+describe('values an answer shows under --anon, read whole and strictly', () => {
+  beforeEach(() => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 9, owner_username: 'chris' } });
+  });
+
+  it('reads a count only from a value that is digits and nothing else', async () => {
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, series: [{ SeriesInstanceUID: '1.2.3.4', NumberOfSeriesRelatedInstances: '987650001 (record number)', Modality: 'MR' }] }] } });
+    for (const format of [[], ['--series'], ['--csv', '--series']]) {
+      const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', ...format]) as unknown as Answered;
+      expect(said_read(answered)).not.toContain('987650001');
+      expect(answered.model?.data?.studies?.[0]?.series[0]?.fileCount).toBeUndefined();
+    }
+  });
+
+  it('shows a UID only in canonical form, with at least one dot, and keeps two withheld ones apart', async () => {
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '987654321', PatientID: REAL_ONE, series: [
+      { SeriesInstanceUID: '1.02.3', Modality: 'MR' }, { SeriesInstanceUID: '1.2.03', Modality: 'MR' }, { SeriesInstanceUID: '1.0.3', Modality: 'MR' },
+    ] }] } });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    const study = answered.model?.data?.studies?.[0];
+    expect(study?.studyUID).toMatch(/^‹withheld /);
+    const uids: unknown[] = (study?.series ?? []).map((series) => series.seriesUID);
+    expect(uids[0]).toMatch(/^‹withheld /);
+    expect(uids[1]).toMatch(/^‹withheld /);
+    expect(uids[0]).not.toBe(uids[1]);
+    expect(uids[2]).toBe('1.0.3');
+  });
+
+  it('names no server CUBE does not list, on the model, its rows or the CSV', async () => {
+    pacs_stub(null);
+    for (const words of [[`PatientID:${REAL_ONE}`, '--pacsserver', REAL_TWO], ['--patients', `${REAL_ONE},MRN-TEST-0003`, '--pacsserver', `PACSDCM,${REAL_TWO}`, '--csv']]) {
+      const answered = await builtin_query([...words, '--anon']) as unknown as Answered;
+      expect(said_read(answered)).not.toContain(REAL_TWO);
+      expect(JSON.stringify(answered.model)).not.toContain(REAL_TWO);
+    }
+    const listed = await builtin_query([`PatientID:${REAL_ONE}`, '--pacsserver', 'PACSDCM', '--anon']) as unknown as Answered;
+    expect((listed.model?.data as { pacsName?: string } | undefined)?.pacsName).toBe('PACSDCM');
+  });
+
+  it('withholds an answered time whose date is no calendar date, or whose fraction runs long', async () => {
+    for (const at of ['2025-02-30T12:00:00Z', '2024-01-15T12:00:00.987654321Z']) {
+      mockIndexFind.mockReturnValueOnce({ queryId: 9, server: 'PACSDCM', criteria: { PatientID: REAL_ONE }, owner: 'chris', answeredAt: at, hasResult: true });
+      mockDecode.mockResolvedValue({ ok: true, value: { json: [studyAnswer_make(REAL_ONE)] } });
+      const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', '--csv']) as unknown as Answered;
+      expect(said_read(answered)).not.toContain(at);
+      expect(modelJson_read(answered)).not.toContain(at);
+    }
+  });
+});
+
 describe('what a JSON question may ask, apart from what an answer shows', () => {
+  it('refuses a number for any UID, by a keyword ending in UID or by its tag', async () => {
+    for (const json of ['{"FrameOfReferenceUID": 1.2}', '{"referencedsopinstanceuid": 5}', '{"00200052": 1}', '{"(0020,0052)": 1}']) {
+      const answered = await builtin_query([json, '--anon']) as unknown as Answered;
+      expect(answered.status).toBe('error');
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   it('refuses a number for an identifier written as its DICOM tag, and for a UID', async () => {
     for (const json of ['{"00100020": 987650001}', '{"(0010,0020)": 987650001}', '{"StudyInstanceUID": 1.2}']) {
       const answered = await builtin_query([json, '--anon']) as unknown as Answered;

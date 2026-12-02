@@ -1547,9 +1547,12 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
     // answered to the pane, which owns the answer by its submission.
     query_submit: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => {
       terminal.line_echo(shown);
-      const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true });
+      // Claimed by the pane alone: the shared observers never see it, so its
+      // answer is drawn only where it was asked for.
+      const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true, observe: false });
       return outcome.envelopes;
     },
+    cwd_get: (): string | null => terminal.cwd_get(),
     // A pull pressed for is the operator's act, echoed into the transcript
     // and the console's history (the up arrow brings it back, as it did when
     // PULL N ran through the console), then run silently as a joblet; its

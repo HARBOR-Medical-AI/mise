@@ -177,20 +177,36 @@ function text_withhold(text: string): string {
   return text === '' ? '' : TEXT_WITHHELD;
 }
 
-/** A DICOM UID: digits and dots, no empty component, at most 64 characters. */
-const DICOM_UID: RegExp = /^(?=.{1,64}$)\d+(?:\.\d+)*$/;
+/** A DICOM UID: two or more components of digits without a leading zero (a lone 0 is one), dot-joined, at most 64 characters. */
+const DICOM_UID: RegExp = /^(?=.{1,64}$)(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))+$/;
+
+/** A server named in an answer that is no server CUBE lists, as shown. */
+export const SERVER_WITHHELD: string = '‹server›';
 
 /** A timestamp as mise writes one: ISO 8601, to the second, with its zone. */
-const TIMESTAMP: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const TIMESTAMP: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**
- * A UID as a row shows it: only when it is one.
+ * A UID as a row shows it: only when it is one. One that is not reads as a
+ * withheld mark with its own stand-in, so two rows whose UIDs are both
+ * withheld are still two rows to a surface that keys on them.
  *
  * @param uid - The UID the PACS sent.
- * @returns It, or the placeholder.
+ * @returns It, or its withheld mark.
  */
 function uid_show(uid: string): string {
-  return DICOM_UID.test(uid) ? uid : TEXT_WITHHELD;
+  return DICOM_UID.test(uid) ? uid : `‹withheld ${token_derive(uid)}›`;
+}
+
+/**
+ * A server as an answer shows it: only one CUBE lists.
+ *
+ * @param server - The server the answer names.
+ * @param servers - The servers CUBE lists.
+ * @returns It, or the fixed label.
+ */
+function server_show(server: string, servers: ReadonlySet<string>): string {
+  return servers.has(server) ? server : SERVER_WITHHELD;
 }
 
 /**
@@ -211,7 +227,9 @@ function count_show(count: number | undefined): number | undefined {
  */
 function provenance_show(provenance: PacsProvenance | undefined): PacsProvenance | undefined {
   if (provenance === undefined) return undefined;
-  const readable: boolean = TIMESTAMP.test(provenance.answeredAt) && !Number.isNaN(Date.parse(provenance.answeredAt));
+  const at: string = provenance.answeredAt;
+  // A timestamp whose date is not a calendar date (2025-02-30) is no timestamp.
+  const readable: boolean = TIMESTAMP.test(at) && date_isReal(at.slice(0, 10).replace(/-/g, '')) && !Number.isNaN(Date.parse(at));
   return readable ? provenance : { ...provenance, answeredAt: '' };
 }
 
@@ -248,14 +266,17 @@ function modalityRow_show(value: string): string {
 
 /**
  * One study as shown. Its paths and held state stay as they are; a date
- * that is not a real date, and a UID that is not one, are withheld.
+ * that is not a real date, a UID that is not one, and a server CUBE does
+ * not list are withheld.
  *
  * @param study - The study, as the PACS answered.
+ * @param servers - The servers CUBE lists.
  * @returns The study, saying no patient.
  */
-function study_standIn(study: PacsStudy): PacsStudy {
+function study_standIn(study: PacsStudy, servers: ReadonlySet<string>): PacsStudy {
   return {
     ...study,
+    ...(study.server === undefined ? {} : { server: server_show(study.server, servers) }),
     ...(study.studyUID === undefined ? {} : { studyUID: uid_show(study.studyUID) }),
     patientId: field_standIn('PatientID', study.patientId),
     patientName: field_standIn('PatientName', study.patientName),
@@ -272,11 +293,13 @@ function study_standIn(study: PacsStudy): PacsStudy {
  * reason for a question that could not be asked.
  *
  * @param patient - The patient row.
+ * @param servers - The servers CUBE lists.
  * @returns The row, saying no patient.
  */
-function patient_standIn(patient: PacsPatient): PacsPatient {
+function patient_standIn(patient: PacsPatient, servers: ReadonlySet<string>): PacsPatient {
   return {
     ...patient,
+    ...(patient.server === undefined ? {} : { server: server_show(patient.server, servers) }),
     patientId: field_standIn('PatientID', patient.patientId),
     ...(patient.patientName === undefined ? {} : { patientName: field_standIn('PatientName', patient.patientName) }),
     ...(patient.error === undefined ? {} : { error: QUERY_ANON_FAILED }),
@@ -295,20 +318,23 @@ function patient_standIn(patient: PacsPatient): PacsPatient {
  *
  * @param model - The answer, as the PACS gave it.
  * @param expression - The question, as shown.
+ * @param servers - The servers CUBE lists: a server the answer names that is
+ *   not one of them is whatever the operator typed, and is not shown.
  * @returns A copy saying no patient.
  *
  * @example
  * ```ts
- * const shown: PacsQueryModel = pacsModel_standIn(model, 'PatientID:<token>');
+ * const shown: PacsQueryModel = pacsModel_standIn(model, 'PatientID:<token>', new Set(['PACSDCM']));
  * ```
  */
-export function pacsModel_standIn(model: PacsQueryModel, expression: string): PacsQueryModel {
+export function pacsModel_standIn(model: PacsQueryModel, expression: string, servers: ReadonlySet<string>): PacsQueryModel {
   return {
     ...model,
     expression,
+    pacsName: server_show(model.pacsName, servers),
     ...(model.provenance === undefined ? {} : { provenance: provenance_show(model.provenance) }),
-    studies: model.studies.map(study_standIn),
-    ...(model.patients === undefined ? {} : { patients: model.patients.map(patient_standIn) }),
+    studies: model.studies.map((study: PacsStudy): PacsStudy => study_standIn(study, servers)),
+    ...(model.patients === undefined ? {} : { patients: model.patients.map((patient: PacsPatient): PacsPatient => patient_standIn(patient, servers)) }),
   };
 }
 

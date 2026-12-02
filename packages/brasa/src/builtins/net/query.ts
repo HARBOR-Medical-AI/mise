@@ -282,6 +282,37 @@ export async function pacsIdentifier_resolve(pacsserver: string): Promise<string
   return resolved;
 }
 
+/** What a screen-safe answer shows of its question, and the servers it may name. */
+interface AnswerShown {
+  /** The question, as shown. */
+  readonly expression: string;
+  /** The servers CUBE lists. */
+  readonly servers: ReadonlySet<string>;
+}
+
+/**
+ * The servers CUBE lists, by identifier: the only server names a
+ * screen-safe answer shows. None when CUBE will not say.
+ *
+ * @returns The identifiers.
+ */
+async function serverIdentifiers_list(): Promise<ReadonlySet<string>> {
+  const servers = await pacsServers_list();
+  if (!servers.ok) return new Set<string>();
+  return new Set(servers.value.flatMap((server): string[] => (server.identifier ? [server.identifier] : [])));
+}
+
+/**
+ * What a screen-safe answer shows of its question, and the servers it may name.
+ *
+ * @param terms - The question's parsed terms.
+ * @param patientsArg - The `--patients` value, or null.
+ * @returns The question as shown, and the servers CUBE lists.
+ */
+async function answerShown_build(terms: Record<string, string[]>, patientsArg: string | null): Promise<AnswerShown> {
+  return { expression: expressionShown_build(terms, patientsArg), servers: await serverIdentifiers_list() };
+}
+
 /**
  * Says how long ago something was answered, in the coarsest true unit.
  *
@@ -532,22 +563,23 @@ async function cohort_answer(
     csvToAsk: boolean;
     /** True when the operator said to overwrite an existing table. */
     force: boolean;
-    /** True to make the answer screen-safe (`--anon`). */
-    anon: boolean;
+    /** Under `--anon`, the question as shown and the servers CUBE lists; null otherwise. */
+    shown: AnswerShown | null;
     /** One row per study, or per series. */
     level: PacsAnswerLevel;
     /** True to show the answer's rows as an aligned table. */
     table: boolean;
   },
 ): Promise<CommandEnvelope> {
-  spinner.start(facts.anon ? QUERY_ANON_PROGRESS : `Querying PACS for ${asks.length} questions...`, true);
+  const anon: boolean = facts.shown !== null;
+  spinner.start(anon ? QUERY_ANON_PROGRESS : `Querying PACS for ${asks.length} questions...`, true);
   const answers: QueryAnswer[] = await fanout_run(asks, facts.title, facts.owner, facts.fresh);
   spinner.stop();
 
   const built: PacsQueryModel = fanoutModel_build(answers, { pacsName: facts.pacsserver, expression: facts.expression });
   await modelPulledState_fill(built);
   // Built and reconciled on the real answers; shown, under --anon, saying no patient.
-  const model: PacsQueryModel = facts.anon ? pacsModel_standIn(built, facts.expression) : built;
+  const model: PacsQueryModel = facts.shown === null ? built : pacsModel_standIn(built, facts.shown.expression, facts.shown.servers);
 
   const patients: ReadonlyArray<PacsPatient> = model.patients ?? [];
   const unasked: number = patients.filter(
@@ -555,7 +587,7 @@ async function cohort_answer(
   ).length;
 
   if (facts.csv || facts.csvTo !== null || facts.csvToAsk) {
-    return csvAnswer_envelope(await csv_deliver(model, facts.csvTo, facts.csvToAsk, facts.force, facts.level, facts.table, facts.anon), model);
+    return csvAnswer_envelope(await csv_deliver(model, facts.csvTo, facts.csvToAsk, facts.force, facts.level, facts.table, anon), model);
   }
   // A fan-out over something other than patients has no audit table to
   // show; its studies are the answer, and they are already in the model.
@@ -915,10 +947,10 @@ async function question_fetch(request: QueryRequest, criteria: Record<string, st
  * @param request - What the line asked for.
  * @param criteria - The one question.
  * @param target - Where it goes, and who asks.
- * @param shownExpr - The question as shown under --anon; null otherwise.
+ * @param shown - Under --anon, the question as shown and the servers CUBE lists; null otherwise.
  * @returns The answer, its model beside it.
  */
-async function singleQuestion_answer(request: QueryRequest, criteria: Record<string, string>, target: QueryTarget, shownExpr: string | null): Promise<CommandEnvelope> {
+async function singleQuestion_answer(request: QueryRequest, criteria: Record<string, string>, target: QueryTarget, shown: AnswerShown | null): Promise<CommandEnvelope> {
   const { tableMode, anon, level } = request;
   // One question, spelled as the create path wants it — which is not
   // necessarily what was typed: `--patients 1234` names a patient without
@@ -939,7 +971,7 @@ async function singleQuestion_answer(request: QueryRequest, criteria: Record<str
   await modelPulledState_fill(built);
   // Built and reconciled on the real answer; everything below (the table,
   // the view, the CSV, the model a surface renders) reads its display form.
-  const model: PacsQueryModel = shownExpr === null ? built : pacsModel_standIn(built, shownExpr);
+  const model: PacsQueryModel = shown === null ? built : pacsModel_standIn(built, shown.expression, shown.servers);
   // The table and the default view read the model, pulled state and all, so
   // the handles the view prints are the ones an index expands to (#1099).
   let renderedResult: string | null = null;
@@ -1013,16 +1045,16 @@ async function queryLine_answer(args: QueryLine): Promise<CommandEnvelope> {
   if (!Array.isArray(asks)) return anon ? queryLine_refuse(QUERY_ANON_REFUSED) : asks;
 
   // The question as shown under --anon: built from what was parsed, never searched for in what was typed.
-  const shownExpr: string | null = anon ? expressionShown_build(terms, patientsArg) : null;
+  const shown: AnswerShown | null = anon ? await answerShown_build(terms, patientsArg) : null;
   if (asks.length > 1) {
     const asked: string = patientsArg === null ? queryExpr : `${queryExpr} --patients ${patientsArg}`.trim();
     return await cohort_answer(asks, {
       // The model names the server the way CUBE does. `--pacsserver 1` and
       // `--pacsserver PACSDCM` are the same server, and a table that says
       // "1" tells an operator nothing about which PACS answered.
-      title: request.title, pacsserver: target.identifier, owner: target.owner, fresh: request.fresh, csv: request.csv, csvTo: request.csvTo, csvToAsk: request.csvToAsk, force: request.force, anon, level: request.level, table: request.tableMode,
-      expression: shownExpr ?? asked,
+      title: request.title, pacsserver: target.identifier, owner: target.owner, fresh: request.fresh, csv: request.csv, csvTo: request.csvTo, csvToAsk: request.csvToAsk, force: request.force, shown, level: request.level, table: request.tableMode,
+      expression: asked,
     });
   }
-  return singleQuestion_answer(request, asks[0]?.criteria ?? {}, target, shownExpr);
+  return singleQuestion_answer(request, asks[0]?.criteria ?? {}, target, shown);
 }

@@ -97,12 +97,16 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
  * The keys whose JSON value must be a string, by keyword and by DICOM tag:
  * an identifier (a record number, a name, an accession) or a UID. Written
  * as a JSON number either has lost its leading zeros, or its precision,
- * before anything could ask about it.
+ * before anything could ask about it. Any keyword ending in `UID` is one
+ * too, whatever this list holds.
  */
 const STRING_KEYS: ReadonlySet<string> = new Set([
   'patientid', '00100020', 'patientname', '00100010', 'otherpatientids', '00101000',
   'otherpatientnames', '00101001', 'patientmotherbirthname', '00101060', 'accessionnumber', '00080050',
-  'studyinstanceuid', '0020000d', 'seriesinstanceuid', '0020000e', 'sopinstanceuid', '00080018',
+  // The UID tags: transfer syntax, media storage, SOP class and instance,
+  // referenced SOP, study, series, frame of reference, and their kin.
+  '00020002', '00020003', '00020010', '00020012', '00080014', '00080016', '00080018', '00081150',
+  '00081155', '0020000d', '0020000e', '00200052', '00200200', '00083010', '0040a124', '00880140',
 ]);
 
 /**
@@ -114,6 +118,17 @@ const STRING_KEYS: ReadonlySet<string> = new Set([
  */
 function key_plain(key: string): string {
   return key.replace(/[_(),\s]/g, '').toLowerCase();
+}
+
+/**
+ * Whether a key's JSON value must be a string.
+ *
+ * @param key - The key, as typed.
+ * @returns True for an identifier or a UID, by keyword or by tag.
+ */
+function key_takesString(key: string): boolean {
+  const plain: string = key_plain(key);
+  return STRING_KEYS.has(plain) || plain.endsWith('uid');
 }
 
 /**
@@ -129,7 +144,7 @@ function key_plain(key: string): string {
  */
 function jsonValue_read(key: string, value: unknown): string | null {
   if (typeof value === 'string') return value;
-  return typeof value === 'number' && Number.isFinite(value) && !STRING_KEYS.has(key_plain(key)) ? String(value) : null;
+  return typeof value === 'number' && Number.isFinite(value) && !key_takesString(key) ? String(value) : null;
 }
 
 /**

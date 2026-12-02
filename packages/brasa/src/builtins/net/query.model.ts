@@ -59,7 +59,9 @@ export function pacsQueryModel_build(
     for (const seriesRaw of seriesArr) {
       if (!seriesRaw || typeof seriesRaw !== 'object') continue;
       const one: Record<string, unknown> = seriesRaw as Record<string, unknown>;
-      const files: number = parseInt(tagVal(one.NumberOfSeriesRelatedInstances ?? ''), 10);
+      // The whole value must be digits: a count is never read out of the front of other text.
+      const counted: string = tagVal(one.NumberOfSeriesRelatedInstances ?? '').trim();
+      const files: number = /^\d+$/.test(counted) ? Number(counted) : Number.NaN;
       const seriesUID: string = tagVal(one.SeriesInstanceUID ?? '');
       const seriesDesc: string = tagVal(one.SeriesDescription ?? '');
       const seriesFolder: string = `Series_${seriesUID}_${seriesDesc.replace(/[\s/]/g, '_')}`;

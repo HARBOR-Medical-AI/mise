@@ -8,8 +8,9 @@
  * operator typed into the pane's command field is read once into that state,
  * with the options the kernel's own grammar has (menu's PACS_QUERY_OPTIONS),
  * or refused when it cannot be read whole: an open quote, a list operator,
- * an expansion, a control character, an option the query does not take, or
- * a value option whose value would be another option.
+ * redirect or expansion outside quotes, an expansion inside double quotes,
+ * a control character, an option the query does not take, or a value
+ * option whose value would begin with a dash.
  *
  * Key components:
  * - paneQuery_parse: a typed line read into state, or null.
@@ -47,14 +48,47 @@ export interface PaneQuery {
   readonly options: ReadonlyMap<string, PaneOptionValue>;
 }
 
-/** What a single-quoted run holds, which the shell reads as it stands. */
-const SINGLE_QUOTED: RegExp = /'[^']*'/g;
+/** What ends, joins, redirects or expands outside any quotes. */
+const SHELL_GRAMMAR: ReadonlySet<string> = new Set([';', '&', '|', '<', '>', '`', '$']);
 
-/** What ends, joins, redirects or expands outside single quotes. */
-const SHELL_GRAMMAR: RegExp = /[;&|<>`$]/;
+/** What expands even inside double quotes. */
+const EXPANSION: ReadonlySet<string> = new Set(['`', '$']);
+
+/** Where a scan of a line stands: outside quotes, or inside one kind. */
+type QuoteState = 'none' | 'single' | 'double';
 
 /** A control character anywhere: a newline in a value is a second line. */
 const CONTROL: RegExp = /[\x00-\x1f\x7f]/;
+
+/**
+ * Whether a line is plain words to the shell: read left to right, tracking
+ * which quote it stands in, it holds no list operator, redirect or
+ * expansion outside quotes, no expansion inside double quotes, and no quote
+ * left open. Inside single quotes anything goes; an apostrophe inside double
+ * quotes is only a character, and hides nothing after it.
+ *
+ * @param line - The line.
+ * @returns True when it is plain words.
+ */
+function line_isPlain(line: string): boolean {
+  let state: QuoteState = 'none';
+  for (let at: number = 0; at < line.length; at++) {
+    const char: string = line[at] as string;
+    if (state === 'single') {
+      if (char === "'") state = 'none';
+    } else if (char === '\\') {
+      at++;
+    } else if (state === 'double') {
+      if (EXPANSION.has(char)) return false;
+      if (char === '"') state = 'none';
+    } else if (SHELL_GRAMMAR.has(char)) {
+      return false;
+    } else if (char === "'" || char === '"') {
+      state = char === "'" ? 'single' : 'double';
+    }
+  }
+  return state === 'none';
+}
 
 /**
  * One option word read into state, and where the read stands after it.
@@ -79,13 +113,15 @@ function option_read(words: readonly string[], at: number, options: Map<string, 
     options.set(name, text.slice(equals + 1));
     return at;
   }
-  // A value option never takes an option as its value: given none, it asks or is refused.
+  // A value option never takes an option as its value: given none, it asks
+  // or is refused; and a value that begins with a dash is refused outright.
   const next: string | undefined = words[at + 1];
   if (next === undefined || next.startsWith('--')) {
     if (!option.asks) return null;
     options.set(name, null);
     return at;
   }
+  if (next.startsWith('-')) return null;
   options.set(name, next);
   return at + 1;
 }
@@ -132,9 +168,9 @@ function words_read(words: readonly string[]): PaneQuery | null {
  * ```
  */
 export function paneQuery_parse(line: string): PaneQuery | null {
-  if (CONTROL.test(line)) return null;
+  if (CONTROL.test(line) || !line_isPlain(line)) return null;
   const raws: string[] | null = line_tokens(line);
-  if (raws === null || raws.some((raw: string): boolean => SHELL_GRAMMAR.test(raw.replace(SINGLE_QUOTED, '')))) return null;
+  if (raws === null) return null;
   const words: string[] = raws.map((raw: string): string => line_split(raw)?.[0] ?? '');
   const lead: number = words[0] === 'pacs' && words[1] === 'query' ? 2 : (words[0] === 'query' ? 1 : 0);
   return lead === 0 ? null : words_read(words.slice(lead));
