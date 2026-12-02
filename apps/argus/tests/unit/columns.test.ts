@@ -3,8 +3,9 @@
  * is never sized, the device's memory, and the template that follows.
  */
 import { describe, it, expect } from '@jest/globals';
+
 import { floor_parse, track_isExpanse, columns_read, column_write, boundary_drag, type ColumnStore } from '../../src/features/roster/columns.js';
-import { listingTemplate_build } from '../../src/features/roster/listing.js';
+import { listingTemplate_build } from '../../src/features/roster/level.js';
 import type { ListingTrait } from '../../src/features/roster/row.js';
 
 function store_fake(): ColumnStore & { map: Map<string, string> } {

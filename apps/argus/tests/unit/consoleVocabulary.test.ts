@@ -9,12 +9,14 @@
  * icon and the same colour name, and this holds the two tables equal so a
  * change to one is a change to both or a failing test.
  */
-import { describe, it, expect } from '@jest/globals';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { TYPE_COLOURS, TYPE_GLYPHS } from '../../src/features/files/panel.js';
+import { fileURLToPath } from 'node:url';
+
+import { describe, it, expect } from '@jest/globals';
+
 import { CONSOLE_PALETTE, consolePalette_publish } from '../../src/console/ansi.js';
+import { TYPE_COLOURS, TYPE_GLYPHS } from '../../src/features/files/entries.js';
 
 const CONFIG: string = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../packages/chili/config/colors.yml');
 

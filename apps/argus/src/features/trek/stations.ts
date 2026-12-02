@@ -13,14 +13,15 @@
  *
  * @module
  */
-import type { OpenQuestion } from './harness.js';
+import { CourseWheel, pill_make, PillRow, ValueSlider, type WheelMark } from './controls.js';
 import { pillLabel_format, type BridgeVoice } from './cues.js';
-import { CourseWheel, el, pill_make, PillRow, ValueSlider, type WheelMark } from './controls.js';
+import type { OpenQuestion } from './harness.js';
 import { markIcon_make } from './marks.js';
 import {
   BRIDGE_COMMANDS, arrival_compute, course_calc, impulseCost_compute, phaserEffect_compute, question_control, readout_diff, repairTimes_compute, score_compute, warpCost_compute,
   type BridgeCommand, type BridgeReadout, type ChartCell, type DeviceState, type KlingonSeen, type Place, type QuestionControl, type ScoreItem, type Station, type TrekQuestion,
 } from './model.js';
+import { el } from '../takeover/el.js';
 
 /** What a station asks of the bridge. */
 export interface StationHost {

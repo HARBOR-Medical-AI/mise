@@ -4,8 +4,10 @@
  * list read out of a silent getfacl.
  */
 import { describe, it, expect } from '@jest/globals';
+
+import { feedOf_path, imagery_is, nodeOf_path, path_isProjection, shares_read, TABLE_FILE_PATTERN } from '../../src/app/browser.js';
+import { ansi_strip } from '../../src/calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../src/calypso/client.js';
-import { ansi_strip, feedOf_path, imagery_is, nodeOf_path, path_isProjection, shares_read, TABLE_FILE_PATTERN } from '../../src/app/browser.js';
 
 describe('path readings', () => {
   it('names imagery by a volume or a DICOM slice', () => {

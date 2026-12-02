@@ -37,29 +37,26 @@ export type VerbListing =
 
 /**
  * One verb a row may be offered.
- *
- * @property name - Stable identity, what a pane binds its `run` to. Never shown.
- * @property label - What the operator reads; a count or a feed number makes it vary.
- * @property offered - Whether this row is offered the verb at all.
  */
 export interface VerbRule<F> {
+  /** Stable identity, what a pane binds its `run` to. Never shown. */
   name: string;
+  /** What the operator reads; a count or a feed number makes it vary. */
   label: (facts: F) => string;
+  /** Whether this row is offered the verb at all. */
   offered: (facts: F) => boolean;
 }
 
 /**
  * One listing's verbs, in the order a row shows them, and the row states
  * worth holding it to.
- *
- * @property listing - Which listing this is.
- * @property rules - The verbs, in track order.
- * @property states - Representative rows, named. The test walks these; they
- *   live here so the roster is one statement rather than two that can drift.
  */
 export interface VerbRoster<F> {
+  /** Which listing this is. */
   listing: VerbListing;
+  /** The verbs, in track order. */
   rules: ReadonlyArray<VerbRule<F>>;
+  /** Representative rows, named. The test walks these; they live here so the roster is one statement rather than two that can drift. */
   states: ReadonlyArray<{ name: string; facts: F }>;
 }
 

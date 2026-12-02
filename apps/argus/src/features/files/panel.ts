@@ -23,347 +23,127 @@
  *
  * @module
  */
-import { DICOM_FILE_PATTERN, SERIES_FOLDER_PATTERN } from '../image/engine.js';
-import { editExtension_extract, type WireEnvelope } from '@fnndsc/menu';
-import { rankedLayout_compute, type RankedLayout } from '@fnndsc/orrery/layout';
-import { Listing, type ListingBlock, type ListingStateParts } from '../roster/listing.js';
-import { csvTable_read, type CsvTable } from './csv.js';
-import { JSON_FILE_PATTERN, jsonPretty_build } from './json.js';
-import { document_is, document_render } from '../view/document.js';
+import type { WireEnvelope } from '@fnndsc/menu';
+
 import { listing_isAnswered, refusalWords_extract } from './answer.js';
-import { more_wire } from '../roster/more.js';
-import type { ListingAction, ListingTrait } from '../roster/row.js';
-import { barState_set, barState_toggle } from '../roster/bar.js';
+import { FileCards } from './cards.js';
+import { FileContent } from './content.js';
+import { type FsListingEntry, type FsListing, type FileRow, BIN_PATH, RECENT_PATH, type FilesView, VIEW_CYCLE, type PreviewProvider, type FileAction, actionKind_derive, listings_validate, path_join, parentPath_derive } from './entries.js';
+import type { FilesFace } from './face.js';
+import { FileTraits } from './traits.js';
 import { linkLine_build, linkLine_copy, linkLine_set } from '../../app/link.js';
-
-/**
- * One entry of a directory listing, as the `fs.listing` payload carries it.
- *
- * @property name - The display name of the entry.
- * @property type - The entry kind within the ChRIS VFS/CFS namespace.
- * @property size - Size in bytes.
- * @property owner - Username of the owner.
- * @property date - Creation date (ISO string).
- */
-/**
- * The version an executable's name carries (`pl-dcm2niix-v2.1.1` → `2.1.1`),
- * or empty when it carries none.
- *
- * @param name - The executable's name as `/bin` lists it.
- * @returns The version.
- */
-export function executableVersion_parse(name: string): string {
-  return /-v(\d+(?:\.\d+)*)$/.exec(name)?.[1] ?? '';
-}
-
-export interface FsListingEntry {
-  name: string;
-  type: 'dir' | 'file' | 'link' | 'plugin' | 'pipeline' | 'vfs' | 'job';
-  size: number;
-  owner: string;
-  date: string;
-  /** Where a link points, when the listing knows. */
-  target?: string;
-}
-
-/**
- * One listed directory: its path and its entries.
- *
- * @property path - The listed directory's path.
- * @property items - The directory's entries.
- */
-export interface FsListing {
-  path: string;
-  items: FsListingEntry[];
-  /** False when the session served this listing stale; a refresh follows on its own. */
-  fresh?: boolean;
-  /** What the read could not reach, when the rows are not the whole folder; absent for a whole listing. */
-  unread?: string;
-}
-
-/**
- * One row of the listing: an entry, the full path it sits at, and whether
- * it is a lead row — the way home (`~`) or the way up (`..`).
- *
- * The façade keys rows by a string and renders a row from its traits, so
- * the path a browser entry sits at — which the entry itself does not carry,
- * since a name is listed under a directory — travels on the row. A lead row
- * stands outside the order and keeps its single click; `updir` marks both
- * lead rows, `home` tells the way home from the way up.
- */
-interface FileRow {
-  entry: FsListingEntry;
-  path: string;
-  updir: boolean;
-  home?: boolean;
-}
-
-/** The home glyph: the Nerd Font house, the `~` row's capsule. */
-const HOME_GLYPH: string = '\uF015';
-
-/**
- * The console's icons for the entry kinds — the Nerd Font glyphs
- * `packages/chili/config/colors.yml` gives `ls` — so a folder in the
- * browser is the folder the console just printed. A job has no entry of
- * its own there and takes the file's, as the console does. Held equal to
- * the console's table by a unit test.
- */
-/** Where the catalogue's entries live. */
-const BIN_PATH: string = '/bin';
-/** The RECENT block's key: not a place, a lead over `/bin`'s own rows. */
-const RECENT_PATH: string = '/bin/recent';
-
-export const TYPE_GLYPHS: Readonly<Record<FsListingEntry['type'], string>> = {
-  dir: '\uF07C',
-  file: '\uF15B',
-  link: '\uF0C1',
-  plugin: '\uF013',
-  pipeline: '\uF013',
-  vfs: '\uF0C8',
-  job: '\uF15B',
-};
-
-/**
- * The console's colour for each entry kind, by chalk name, from the same
- * table (`fileTypes` in colors.yml); the stylesheet reads them as
- * `--console-<name>`. A job is the console's cyan, set in its code rather
- * than its table.
- */
-export const TYPE_COLOURS: Readonly<Record<FsListingEntry['type'], 'yellow' | 'white' | 'cyan' | 'green' | 'magenta'>> = {
-  dir: 'yellow',
-  file: 'white',
-  link: 'cyan',
-  plugin: 'green',
-  pipeline: 'magenta',
-  vfs: 'magenta',
-  job: 'cyan',
-};
-
-/** How a listing is projected: rows on the grid, cards, or cards with previews. */
-export type FilesView = 'list' | 'cards' | 'preview';
-
-/** The projection cycle the mode-frame pill walks. */
-const VIEW_CYCLE: ReadonlyArray<FilesView> = ['list', 'cards', 'preview'];
-
-/** A record of a delimited file, as a listing row. */
-interface CsvRow {
-  index: number;
-  cells: string[];
-}
-
-/**
- * The most records a table view paints.
- *
- * Bounded, and the bar says so when it bites: a table cut without a word
- * is a table the operator reads as complete.
- */
-const CSV_ROW_CAP: number = 5000;
-
-/** Extensions the surface renders as images through the daemon's `/vfs` route. */
-export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp']);
-
-/** Extensions whose head reads as a text glimpse. */
-const TEXT_EXTENSIONS: ReadonlySet<string> = new Set([
-  'txt', 'md', 'adoc', 'rst', 'json', 'csv', 'tsv', 'log', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'xml', 'html',
-  'py', 'sh', 'ts', 'js', 'mjs', 'r', 'c', 'h', 'cpp', 'java', 'go', 'rs', 'sql', 'tex', 'bib',
-]);
-
-/** The card's drawing area, in viewBox units. */
-const GLIMPSE_VIEW_W: number = 160;
-const GLIMPSE_VIEW_H: number = 100;
-
-/** Margin inside the viewBox, so a node's disc is never clipped at an edge. */
-const GLIMPSE_PAD: number = 10;
-
-/** Above this many nodes the discs shrink, or the drawing becomes a smudge. */
-const GLIMPSE_DENSE_NODES: number = 30;
-
-/** The largest text file a preview will read the head of. */
-const PREVIEW_TEXT_MAX_BYTES: number = 256 * 1024;
-/**
- * How much of a file a preview card holds.
- *
- * The card shows roughly the first eight lines; the rest is what the wheel
- * reaches. Enough to make scrolling worth the gesture, small enough that a
- * screen of cards is still one cheap read each.
- */
-const PREVIEW_HEAD_BYTES: number = 4000;
-/** The largest image a preview will ask the browser to decode. */
-const PREVIEW_IMAGE_MAX_BYTES: number = 12 * 1024 * 1024;
-/** Text heads remembered per panel before the cache is emptied. */
-const PREVIEW_CACHE_MAX: number = 400;
-
-/**
- * Reports whether a path's extension names a browser-renderable image.
- *
- * @param filePath - The file path.
- * @returns True for image extensions.
- */
-export function extension_isImage(filePath: string): boolean {
-  return IMAGE_EXTENSIONS.has(extension_parse(filePath));
-}
-
-/** The lower-cased extension of a path, or '' when it has none. */
-function extension_parse(filePath: string): string {
-  const name: string = filePath.split('/').pop() ?? '';
-  const dot: number = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-}
-
-/**
- * Reports whether a text head reads as binary: a NUL, or a run of
- * replacement characters from decoding bytes that were never text.
- *
- * @param head - The decoded head of a file.
- * @returns True when the bytes were not text.
- */
-function text_isBinary(head: string): boolean {
-  if (head.includes(' ')) return true;
-  const bad: number = (head.match(/\uFFFD/g) ?? []).length;
-  return bad > 0 && bad / head.length > 0.02;
-}
-
-/**
- * What a preview needs from the surface: a URL that serves a file's bytes
- * natively, and a bounded read of a file's head. Both go through the
- * daemon's token-gated `/vfs` route, never the terminal stream.
- *
- * @property imageUrl - Builds the URL serving a path's bytes.
- * @property textHead - Reads at most `maxBytes` of a path, as text.
- */
-export interface PreviewProvider {
-  imageUrl: (path: string) => string;
-  /** Brings a path's bytes down to the operator's disk, or says why not. */
-  download: (path: string) => void;
-  textHead: (path: string, maxBytes: number) => Promise<string>;
-  /** A pipeline's authored graph, for a glimpse; null when it has none. */
-  pipelineGlimpse: (path: string) => Promise<GlimpseNode[] | null>;
-}
-
-/**
- * One node of a graph as a glimpse needs it: identity and parents.
- *
- * @property id - The node id.
- * @property parentIds - Its parents in the graph.
- */
-export interface GlimpseNode {
-  id: string;
-  parentIds: string[];
-}
-
-/** The most nodes a glimpse draws before it says the count instead. */
-const GLIMPSE_NODE_MAX: number = 80;
-
-/**
- * A DOWNLOAD pill for a file view's header: the file on stage, brought
- * down to the operator's disk. Absent when the pane has no provider to
- * build the URL, as a pane under test may not.
- *
- * @param provider - The pane's provider, or null.
- * @param path - The file's path.
- * @returns The pill alone, or nothing when there is nothing to build it from.
- */
-function downloadPill_build(provider: PreviewProvider | null, path: string): HTMLButtonElement[] {
-  if (provider === null) return [];
-  const pill: HTMLButtonElement = document.createElement('button');
-  pill.className = 'files-close-pill files-download-pill';
-  pill.textContent = 'DOWNLOAD';
-  pill.title = 'save this file to your disk';
-  pill.addEventListener('click', (): void => provider.download(path));
-  return [pill];
-}
-
-/**
- * Draws a graph small: tiers by depth, parents above children, as an SVG
- * that scales to its card. Pure layout, no physics.
- *
- * Every /bin entry is a graph at this size, a plugin included — it is the
- * one-node case, and drawing it here is what stopped a plugin card being a
- * paragraph while a pipeline card was a picture.
- *
- * @param nodes - The graph's nodes.
- * @returns The SVG element.
- */
-function graphSvg_build(nodes: GlimpseNode[]): SVGSVGElement {
-  const svgNs: string = 'http://www.w3.org/2000/svg';
-  const svg: SVGSVGElement = document.createElementNS(svgNs, 'svg') as SVGSVGElement;
-  svg.setAttribute('viewBox', `0 0 ${GLIMPSE_VIEW_W} ${GLIMPSE_VIEW_H}`);
-  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-
-  // The same placement the stage uses, drawn small. This card cannot hold a
-  // WebGL context — a grid wants ninety of them and a browser grants about
-  // a dozen — so it paints SVG, but it must not paint a DIFFERENT graph.
-  const layout: RankedLayout = rankedLayout_compute(nodes);
-  const spanX: number = Math.max(layout.width, 1);
-  const spanY: number = Math.max(layout.tierCount - 1, 1);
-  const position: Map<string, { x: number; y: number }> = new Map();
-  for (const placement of layout.placements) {
-    position.set(placement.id, {
-      x: GLIMPSE_PAD + ((placement.x / spanX) * (GLIMPSE_VIEW_W - 2 * GLIMPSE_PAD)),
-      y: GLIMPSE_PAD + ((placement.tier / spanY) * (GLIMPSE_VIEW_H - 2 * GLIMPSE_PAD)),
-    });
-  }
-
-  for (const node of nodes) {
-    const to = position.get(node.id);
-    if (!to) continue;
-    for (const parent of node.parentIds) {
-      const from = position.get(parent);
-      if (!from) continue;
-      const line: SVGLineElement = document.createElementNS(svgNs, 'line') as SVGLineElement;
-      line.setAttribute('x1', String(from.x)); line.setAttribute('y1', String(from.y));
-      line.setAttribute('x2', String(to.x)); line.setAttribute('y2', String(to.y));
-      line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '1'); line.setAttribute('opacity', '0.6');
-      svg.appendChild(line);
-    }
-  }
-  for (const [, at] of position) {
-    const dot: SVGCircleElement = document.createElementNS(svgNs, 'circle') as SVGCircleElement;
-    dot.setAttribute('cx', String(at.x)); dot.setAttribute('cy', String(at.y));
-    dot.setAttribute('r', nodes.length > GLIMPSE_DENSE_NODES ? '2.2' : '4');
-    dot.setAttribute('fill', 'currentColor');
-    svg.appendChild(dot);
-  }
-  return svg;
-}
-
-/**
- * An operator gesture on a panel row, for the composer to lower into
- * session commands.
- *
- * @property kind - Whether a directory was entered or a file opened.
- * @property path - The full path of the activated entry.
- */
-export interface FileAction {
-  kind: 'dir' | 'file' | 'plugin' | 'pipeline';
-  path: string;
-}
-
-/**
- * The kind of activation an entry answers to, or null when it answers to
- * none (a /bin catalogue entry that is not itself navigable).
- *
- * Links navigate: in this VFS a link names a place (a node's `data`
- * pointing into the feed tree), so following it is a directory move — the
- * engine resolves the target. Only plain files are viewable content.
- * 'job' is /proc's directory kind for a plugin instance — navigable, and
- * inside a node's overlay it is the hop target.
- *
- * @param entry - The entry.
- * @returns The action kind, or null.
- */
-function actionKind_derive(entry: FsListingEntry): FileAction['kind'] | null {
-  if (entry.type === 'dir' || entry.type === 'vfs' || entry.type === 'link' || entry.type === 'job') return 'dir';
-  if (entry.type === 'file') return 'file';
-  if (entry.type === 'plugin' || entry.type === 'pipeline') return entry.type;
-  return null;
-}
+import { barState_set, barState_toggle } from '../roster/bar.js';
+import type { ListingBlock, ListingStateParts } from '../roster/declaration.js';
+import { Listing } from '../roster/listing.js';
+import type { ListingAction, ListingTrait } from '../roster/row.js';
 
 /**
  * The Files panel: renders the latest `fs.listing` the session produced,
  * and can present one file's content with a way back to the listing.
  */
 export class FilesPanel {
+  /** What the panel's owners read of it and do on it: see face.ts. Built before them. */
+  private readonly face: FilesFace = FilesPanel.face_make(this);
+  /** A file opened in place of the listing. */
+  private readonly content: FileContent = new FileContent(this.face);
+  /** The cards and their previews. */
+  private readonly cards: FileCards = new FileCards(this.face);
+  /** The columns. */
+  private readonly traits: FileTraits = new FileTraits(this.face);
+
+  /**
+   * A CSV or TSV file opened, as a table in place of the listing. See the content's own (content.ts).
+   *
+   * @param args - What the content's own takes.
+   *
+   * @example
+   * ```ts
+   * panel.contentTable_show(path, text, separator);
+   * ```
+   */
+  public contentTable_show(...args: Parameters<FileContent['contentTable_show']>): void {
+    this.content.contentTable_show(...args);
+  }
+
+  /**
+   * A file opened, its text in place of the listing. See the content's own (content.ts).
+   *
+   * @param args - What the content's own takes.
+   *
+   * @example
+   * ```ts
+   * panel.content_show(path, text);
+   * ```
+   */
+  public content_show(...args: Parameters<FileContent['content_show']>): void {
+    this.content.content_show(...args);
+  }
+
+  /**
+   * A file whose bytes were refused, and why, in place of the listing. See the content's own (content.ts).
+   *
+   * @param args - What the content's own takes.
+   *
+   * @example
+   * ```ts
+   * panel.contentRefused_show(path, reason);
+   * ```
+   */
+  public contentRefused_show(...args: Parameters<FileContent['contentRefused_show']>): void {
+    this.content.contentRefused_show(...args);
+  }
+
+  /**
+   * An image opened, in place of the listing. See the content's own (content.ts).
+   *
+   * @param args - What the content's own takes.
+   *
+   * @example
+   * ```ts
+   * panel.contentImage_show(path, url);
+   * ```
+   */
+  public contentImage_show(...args: Parameters<FileContent['contentImage_show']>): void {
+    this.content.contentImage_show(...args);
+  }
+
+  /**
+   * The text of the file shown, replaced in place. See the content's own (content.ts).
+   *
+   * @param args - What the content's own takes.
+   *
+   * @example
+   * ```ts
+   * panel.contentText_set(text);
+   * ```
+   */
+  public contentText_set(...args: Parameters<FileContent['contentText_set']>): void {
+    this.content.contentText_set(...args);
+  }
+
+  /**
+   * The face the panel's owners reach it through: each read a getter over
+   * the panel's field as it stands, each act its own method on it.
+   *
+   * @param screen - The panel.
+   * @returns Its face.
+   */
+  private static face_make(screen: FilesPanel): FilesFace {
+    return {
+      get action_send(): FilesFace['action_send'] { return screen.activate; },
+      get container(): FilesFace['container'] { return screen.container; },
+      get contentRelease(): FilesFace['contentRelease'] { return screen.contentRelease; },
+      set contentRelease(value: FilesFace['contentRelease']) { screen.contentRelease = value; },
+      get contentShown(): FilesFace['contentShown'] { return screen.contentShown; },
+      set contentShown(value: FilesFace['contentShown']) { screen.contentShown = value; },
+      get denied(): FilesFace['denied'] { return screen.denied; },
+      diagram_declare: (on: boolean): void => { screen.diagram_declare(on); },
+      listing_restore: (): void => { screen.listing_restore(); },
+      get preview(): FilesFace['preview'] { return screen.preview; },
+      get viewMode(): FilesFace['viewMode'] { return screen.viewMode; },
+    };
+  }
+
   private readonly container: HTMLElement;
   /**
    * The executables run lately, newest first, when this pane is a
@@ -400,10 +180,6 @@ export class FilesPanel {
   private runStrip: HTMLElement | null = null;
   /** Told when the operator presses the FEED capsule a run left behind. */
   private feedOpen: ((feedId: number) => void) | null = null;
-  /** Text heads already read, by path. */
-  private readonly headCache: Map<string, string> = new Map();
-  /** Watches preview cards scroll into view; only then do they fetch. */
-  private thumbObserver: IntersectionObserver | null = null;
   /** Tracks the roster frame's height so the mode frame starts beneath it. */
   private frameTopObserver: ResizeObserver | null = null;
   /** Whether the listing on stage was served stale. */
@@ -502,104 +278,7 @@ export class FilesPanel {
    * @returns The traits, closing over this panel's refusal set for the glyph.
    */
   private traits_declare(): ReadonlyArray<ListingTrait<FileRow>> {
-    return this.catalogue ? this.catalogueTraits_declare() : this.browserTraits_declare();
-  }
-
-  /** The browser's own columns: the control (the kind's glyph), then what a file is. */
-  private browserTraits_declare(): ReadonlyArray<ListingTrait<FileRow>> {
-    return [
-      {
-        // The row's CONTROL, as PACS's fold column, is the kind's own glyph
-        // — the console's folder, file, cog — in a capsule when the row
-        // opens (a directory enters, a file shows, a catalogue entry
-        // graphs), bare when it opens nothing. No word: the glyph already
-        // says what the row is, and what a press does follows from that.
-        // `..` is a directory like any other, so it wears the folder.
-        // Navigating is not selecting: this cell activates, the rest of the
-        // row indicates.
-        key: 'control',
-        label: '',
-        className: 'files-control',
-        capped: false,
-        width: '2.4em',
-        cell: (row: FileRow): HTMLElement => {
-          const cell: HTMLSpanElement = document.createElement('span');
-          const kind: FsListingEntry['type'] = row.updir ? 'dir' : row.entry.type;
-          const opens: boolean = row.updir || actionKind_derive(row.entry) !== null;
-          cell.className = `files-control files-glyph files-glyph-${kind}${opens ? ' files-capsule' : ''}`;
-          cell.textContent = row.home === true ? HOME_GLYPH : !row.updir && this.denied.has(row.path) ? '⃠' : TYPE_GLYPHS[kind];
-          return cell;
-        },
-      },
-      {
-        key: 'name',
-        label: 'NAME',
-        className: 'files-name',
-        // A floor so the name never collapses to a glyph in a narrow pane (a
-        // DIR tile split to a third of the stage): it holds a readable width
-        // and the pane scrolls to the rest rather than clipping the filename.
-        width: 'minmax(12em, 1fr)',
-        cell: (row: FileRow): string | HTMLElement => {
-          const name: HTMLSpanElement = document.createElement('span');
-          name.className = 'files-name';
-          // A lead row is a control and carries its label on its capsule
-          // (UP); a caption beside it would say the same thing twice.
-          name.textContent = row.home === true ? '~' : row.entry.name;
-          if (row.home === true) {
-            // The way home says where home is, dimmed the way a link says
-            // where it points.
-            const where: HTMLSpanElement = document.createElement('span');
-            where.className = 'files-target';
-            where.textContent = row.path;
-            name.appendChild(where);
-            name.title = `home: ${row.path}`;
-          }
-          if (!row.updir && row.entry.type === 'link' && row.entry.target !== undefined) {
-            // A link says where it points, the way `ls -l` does.
-            const target: HTMLSpanElement = document.createElement('span');
-            target.className = 'files-target';
-            target.textContent = `→ ${row.entry.target}`;
-            name.appendChild(target);
-            name.title = row.entry.target;
-          }
-          return name;
-        },
-        compare: (row: FileRow): string => row.entry.name,
-      },
-      {
-        key: 'type',
-        shed: 2,
-        label: 'TYPE',
-        className: 'files-type',
-        width: '6em',
-        cell: (row: FileRow): string => (row.updir ? '' : row.entry.type),
-      },
-      {
-        key: 'size',
-        label: 'SIZE',
-        className: 'files-size',
-        width: '6em',
-        cell: (row: FileRow): string => (row.updir || row.entry.type === 'dir' ? '' : size_format(row.entry.size)),
-        compare: (row: FileRow): number => row.entry.size,
-      },
-      {
-        key: 'date',
-        shed: 3,
-        label: 'DATE',
-        className: 'files-date',
-        width: '7em',
-        cell: (row: FileRow): string => (row.updir ? '' : row.entry.date.slice(0, 10)),
-        compare: (row: FileRow): string => row.entry.date,
-      },
-      {
-        key: 'owner',
-        shed: 1,
-        label: 'OWNER',
-        className: 'files-owner',
-        width: '10em',
-        cell: (row: FileRow): string => (row.updir ? '' : row.entry.owner),
-      },
-    ];
+    return this.catalogue ? this.traits.catalogueTraits_declare() : this.traits.browserTraits_declare();
   }
 
   /**
@@ -699,295 +378,6 @@ export class FilesPanel {
   }
 
   /**
-   * Presents one file's content in place of the grid, with a CLOSE pill
-   * returning to the last listing.
-   *
-   * @param path - The file's path, shown as the view's header.
-   * @param content - The file content, already stripped of ANSI codes.
-   */
-  /**
-   * Opens a delimited file as the table it is.
-   *
-   * A CSV is a table, and this surface renders every table through one
-   * façade — so it is declared into the façade like every other listing,
-   * caps from its header record, and gets the frame, the sort and the
-   * filter for free. RAW shows the bytes, because sometimes the quoting is
-   * the thing being read.
-   *
-   * @param path - The file's path, shown as the view's header.
-   * @param content - The file's text.
-   */
-  public contentTable_show(path: string, content: string): void {
-    const table: CsvTable = csvTable_read(content, path);
-    if (table.caps.length === 0) {
-      this.content_show(path, content);
-      return;
-    }
-    // A very large table is BOUNDED and says so, never silently cut.
-    const shown: string[][] = table.rows.slice(0, CSV_ROW_CAP);
-    const capped: boolean = table.rows.length > shown.length;
-
-    this.contentRelease?.();
-    this.contentShown = true;
-    this.container.parentElement?.classList.add('content-view');
-    this.container.replaceChildren();
-    this.diagram_declare(false);
-
-    const view: HTMLElement = document.createElement('section');
-    view.className = 'files-content-view files-table-view';
-    const header: HTMLElement = document.createElement('header');
-    header.className = 'files-path files-content-header';
-    const title: HTMLSpanElement = document.createElement('span');
-    title.textContent = path;
-    const state: HTMLSpanElement = document.createElement('span');
-    state.className = 'pane-state';
-    header.append(title, state);
-
-    // The field a listing needs: a rule turning through an elbow into the
-    // spine, the frame the façade mints its zone into, and the mount.
-    const field: HTMLElement = document.createElement('div');
-    field.className = 'files-table-field';
-    const rule: HTMLElement = document.createElement('span');
-    rule.className = 'field-rule';
-    const strip: HTMLButtonElement = document.createElement('button');
-    strip.className = 'mode-strip';
-    strip.title = 'display modes';
-    const elbow: HTMLElement = document.createElement('span');
-    elbow.className = 'mode-elbow';
-    const frame: HTMLElement = document.createElement('aside');
-    frame.className = 'mode-frame';
-    // A table's verbs live on its frame, as every field's do (aegis.adoc:
-    // a-control-lives-where-it-acts): FILTER for the rows, RAW for the
-    // bytes as written, DOWNLOAD for the file itself, CLOSE to leave the
-    // table. A frame that carried FILTER alone, off and dim above a bright
-    // fill, read as no verbs.
-    const filter: HTMLButtonElement = document.createElement('button');
-    filter.className = 'strategy-pill csv-filter rail-off';
-    filter.textContent = 'FILTER OFF';
-    filter.title = 'filter the table';
-    const raw: HTMLButtonElement = document.createElement('button');
-    raw.className = 'strategy-pill csv-raw';
-    raw.textContent = 'RAW';
-    raw.title = 'the bytes as written';
-    raw.addEventListener('click', (): void => this.content_show(path, content));
-    const closeBlock: HTMLButtonElement = document.createElement('button');
-    closeBlock.className = 'strategy-pill csv-close';
-    closeBlock.textContent = 'CLOSE';
-    closeBlock.title = 'leave the table; the listing beneath returns';
-    closeBlock.addEventListener('click', (): void => this.listing_restore());
-    const fill: HTMLElement = document.createElement('span');
-    fill.className = 'mode-fill';
-    frame.append(filter, raw, fill);
-    const provider: PreviewProvider | null = this.preview;
-    if (provider !== null) {
-      const download: HTMLButtonElement = document.createElement('button');
-      download.className = 'strategy-pill csv-download';
-      download.textContent = 'DOWNLOAD';
-      download.title = 'save this file to your disk';
-      download.addEventListener('click', (): void => provider.download(path));
-      frame.append(download);
-    }
-    frame.append(closeBlock);
-    const mount: HTMLElement = document.createElement('div');
-    mount.className = 'files-table-rows';
-    field.append(rule, strip, elbow, frame, mount);
-    view.append(header, field);
-    this.container.appendChild(view);
-
-    const traits: Array<ListingTrait<CsvRow>> = table.caps.map((cap: string, column: number): ListingTrait<CsvRow> => ({
-      key: `c${column}`,
-      label: cap.toUpperCase(),
-      className: 'files-table-cell',
-      cell: (row: CsvRow): string => row.cells[column] ?? '',
-      width: 'minmax(6em, 1fr)',
-    }));
-    const listing: Listing<CsvRow> = new Listing<CsvRow>({
-      mount,
-      traits,
-      key: (row: CsvRow): string => String(row.index),
-      chrome: { root: view, prefix: 'csv' },
-      state: (parts: ListingStateParts): string => {
-        const words: string[] = [];
-        // The filter's own summary already counts what it kept out of what
-        // it was given, so the plain total would say the same number twice.
-        if (parts.filter !== '') words.push(`${parts.filter} ROWS`);
-        else words.push(capped
-          ? `SHOWING ${shown.length} OF ${table.rows.length} ROWS`
-          : `${table.rows.length} ROWS`);
-        if (!table.headed) words.push('NO HEADER: COLUMNS NUMBERED');
-        return words.join(' · ');
-      },
-      empty: (): HTMLElement => {
-        const note: HTMLElement = document.createElement('div');
-        note.className = 'files-note';
-        note.textContent = 'NO ROWS';
-        return note;
-      },
-    });
-    listing.rows_set(
-      [{ key: path, rows: shown.map((cells: string[], index: number): CsvRow => ({ index, cells })) }],
-      { field: path },
-    );
-    this.contentRelease = (): void => { mount.replaceChildren(); };
-  }
-
-  /**
-   * Shows a file's text. A JSON file is shown as the structure it is —
-   * pretty-printed, its keys, strings, numbers and literals in their own
-   * hues — with RAW for the bytes as written; one minified line of a
-   * cohort manifest was unreadable as anything. A file that does not
-   * parse, or is too large to lay out, is shown as it is. Source in a
-   * language the editor knows is shown in its colours. A Markdown or
-   * AsciiDoc document opens as its source, and RENDERED shows it as the
-   * page it describes (SOURCE goes back).
-   *
-   * @param path - The file's path, shown as the view's header.
-   * @param content - The file's text.
-   * @param raw - Show the bytes as written even where a structure is known.
-   * @param rendered - Show a document as its rendered page.
-   */
-  public content_show(path: string, content: string, raw: boolean = false, rendered: boolean = false): void {
-    this.diagram_declare(false);
-    this.contentShown = true;
-    this.container.parentElement?.classList.add('content-view');
-    this.container.replaceChildren();
-
-    const header: HTMLElement = document.createElement('header');
-    header.className = 'files-path files-content-header';
-    const title: HTMLSpanElement = document.createElement('span');
-    title.textContent = path;
-    const closePill: HTMLButtonElement = document.createElement('button');
-    closePill.className = 'files-close-pill';
-    closePill.textContent = 'CLOSE';
-    closePill.addEventListener('click', (): void => this.listing_restore());
-    const body: HTMLPreElement = document.createElement('pre');
-    body.className = 'files-content';
-    const structured: DocumentFragment | null = raw || !JSON_FILE_PATTERN.test(path) ? null : jsonPretty_build(content);
-    const pills: HTMLElement[] = [];
-    if (structured !== null || (raw && JSON_FILE_PATTERN.test(path) && jsonPretty_build(content) !== null)) {
-      const toggle: HTMLButtonElement = document.createElement('button');
-      toggle.className = 'files-close-pill';
-      toggle.textContent = structured !== null ? 'RAW' : 'PRETTY';
-      toggle.addEventListener('click', (): void => this.content_show(path, content, structured !== null));
-      pills.push(toggle);
-    }
-    const documentShown: boolean = document_is(path);
-    if (documentShown) {
-      const toggle: HTMLButtonElement = document.createElement('button');
-      toggle.className = 'files-close-pill files-render-pill';
-      toggle.textContent = rendered ? 'SOURCE' : 'RENDERED';
-      toggle.title = rendered ? 'the document as written' : 'the document as its page';
-      toggle.addEventListener('click', (): void => this.content_show(path, content, false, !rendered));
-      pills.push(toggle);
-    }
-    header.append(title, ...downloadPill_build(this.preview, path), ...pills, closePill);
-    if (structured !== null) {
-      body.classList.add('files-json');
-      body.append(structured);
-    } else {
-      body.textContent = content;
-    }
-
-    this.container.append(header, body);
-    // The view scrolls without a scrollbar and says how many lines lie below.
-    more_wire(body);
-    if (structured !== null) return;
-    // Colour and render land when their engines have loaded; the plain text
-    // holds the view until then, and stays if this view has moved on.
-    if (documentShown && rendered) {
-      void document_render(path, content).then((article: HTMLElement | null): void => {
-        if (article === null || !body.isConnected) return;
-        article.classList.add('files-content');
-        body.replaceWith(article);
-        more_wire(article);
-      }).catch((): void => undefined);
-      return;
-    }
-    void import('../edit/syntax.js')
-      .then(({ sourceSpans_build }) => sourceSpans_build(content, editExtension_extract(path)))
-      .then((coloured: DocumentFragment | null): void => {
-        if (coloured === null || !body.isConnected) return;
-        const chip: Element | null = body.querySelector(':scope > .more-chip');
-        body.replaceChildren(coloured);
-        if (chip !== null) body.append(chip);
-        body.classList.add('files-source');
-      })
-      .catch((): void => undefined);
-  }
-
-  /**
-   * Presents a refused read in place of the file's contents.
-   *
-   * A file the operator may list but not read is ordinary: a feed shared
-   * with them grants the listing, not the bytes. Rendering nothing made
-   * that indistinguishable from an empty file, so the refusal is shown in
-   * the session's own words, and the row is remembered as unreadable so
-   * the listing carries the same news when it returns.
-   *
-   * @param path - The file's path, shown as the view's header.
-   * @param reason - What the session said when it refused.
-   */
-  public contentRefused_show(path: string, reason: string): void {
-    this.diagram_declare(false);
-    this.denied.add(path);
-    this.contentShown = true;
-    this.container.parentElement?.classList.add('content-view');
-    this.container.replaceChildren();
-
-    const header: HTMLElement = document.createElement('header');
-    header.className = 'files-path files-content-header files-content-refused';
-    const title: HTMLSpanElement = document.createElement('span');
-    title.textContent = path;
-    const closePill: HTMLButtonElement = document.createElement('button');
-    closePill.className = 'files-close-pill';
-    closePill.textContent = 'CLOSE';
-    closePill.addEventListener('click', (): void => this.listing_restore());
-    header.append(title, closePill);
-
-    const body: HTMLElement = document.createElement('div');
-    body.className = 'files-refused';
-    const lede: HTMLElement = document.createElement('p');
-    lede.className = 'files-refused-lede';
-    lede.textContent = 'READ REFUSED';
-    const said: HTMLElement = document.createElement('pre');
-    said.className = 'files-refused-said';
-    said.textContent = reason;
-    body.append(lede, said);
-
-    this.container.append(header, body);
-  }
-
-  /**
-   * Presents one image in place of the grid, streamed from the daemon's
-   * `/vfs` route, with a CLOSE pill returning to the last listing.
-   *
-   * @param path - The file's path, shown as the view's header.
-   * @param url - The token-gated `/vfs` URL serving the image bytes.
-   */
-  public contentImage_show(path: string, url: string): void {
-    this.contentShown = true;
-    this.container.parentElement?.classList.add('content-view');
-    this.container.replaceChildren();
-
-    const header: HTMLElement = document.createElement('header');
-    header.className = 'files-path files-content-header';
-    const title: HTMLSpanElement = document.createElement('span');
-    title.textContent = path;
-    const closePill: HTMLButtonElement = document.createElement('button');
-    closePill.className = 'files-close-pill';
-    closePill.textContent = 'CLOSE';
-    closePill.addEventListener('click', (): void => this.listing_restore());
-    header.append(title, ...downloadPill_build(this.preview, path), closePill);
-
-    const image: HTMLImageElement = document.createElement('img');
-    image.className = 'files-image';
-    image.src = url;
-    image.alt = path;
-
-    this.container.append(header, image);
-  }
-
-  /**
    * Declares what a row may be told to do, and who to tell when one is
    * indicated.
    *
@@ -1026,36 +416,6 @@ export class FilesPanel {
           ...(verb.disabled !== undefined ? { disabled: (): boolean => verb.disabled!(row.entry) } : {}),
         })),
     });
-  }
-
-  /**
-   * A catalogue's columns: what an executable is, not what a file is —
-   * its name, its kind, and the version its name carries. Same control
-   * column as a browser (the cog shows the graph; the body selects).
-   */
-  private catalogueTraits_declare(): ReadonlyArray<ListingTrait<FileRow>> {
-    const browser: ReadonlyArray<ListingTrait<FileRow>> = this.browserTraits_declare();
-    const leading: ReadonlyArray<ListingTrait<FileRow>> = browser.filter(
-      (trait: ListingTrait<FileRow>): boolean => trait.key === 'control' || trait.key === 'name',
-    );
-    return [
-      ...leading,
-      {
-        key: 'type',
-        label: 'TYPE',
-        className: 'files-type',
-        width: '6em',
-        cell: (row: FileRow): string => (row.updir ? '' : row.entry.type),
-      },
-      {
-        key: 'version',
-        label: 'VERSION',
-        className: 'files-version',
-        width: '7em',
-        cell: (row: FileRow): string => (row.updir ? '' : executableVersion_parse(row.entry.name)),
-        compare: (row: FileRow): string => executableVersion_parse(row.entry.name),
-      },
-    ];
   }
 
   /** Whether this browser is a catalogue. */
@@ -1260,28 +620,6 @@ export class FilesPanel {
   }
 
   /**
-   * Fills in a content view's summary text after the view is already up.
-   *
-   * A /bin entry's graph is fetched with the view on screen, and some
-   * entries carry a summary above it. Rendering that when it arrives keeps
-   * the view immediate rather than holding it back for the slower half.
-   *
-   * @param html - The summary, already escaped and marked up.
-   */
-  public contentText_set(html: string): void {
-    const view: HTMLElement | null = this.container.querySelector<HTMLElement>('.files-content-view');
-    if (view === null) return;
-    const existing: HTMLElement | null = view.querySelector<HTMLElement>('.files-content');
-    const body: HTMLElement = existing ?? document.createElement('pre');
-    body.className = 'files-content';
-    body.innerHTML = html;
-    if (existing === null) {
-      const header: HTMLElement | null = view.querySelector<HTMLElement>('.files-content-header');
-      header?.after(body);
-    }
-  }
-
-  /**
    * Declares the executables run lately, newest first; the /bin listing on
    * stage (or the next to arrive) leads with them as a RECENT block.
    *
@@ -1326,8 +664,7 @@ export class FilesPanel {
     this.contentShown = false;
     this.container.parentElement?.classList.remove('content-view');
     this.lastListings = listings;
-    this.thumbObserver?.disconnect();
-    this.thumbObserver = null;
+    this.cards.observer_drop();
     // Honest-wait: a listing served stale says so on the bar until the
     // session's refresh replaces it.
     this.stale = listings.some((listing: FsListing): boolean => listing.fresh === false);
@@ -1336,7 +673,7 @@ export class FilesPanel {
     this.unread = listings.flatMap((listing: FsListing): string[] => (listing.unread === undefined ? [] : [`${listing.path}: ${listing.unread}`]));
     barState_toggle(this.stateSpan, 'stale', this.stale || this.unread.length > 0);
     if (this.stateSpan !== null) this.stateSpan.title = this.unread.join('\n');
-    this.listing.painter_set(this.viewMode === 'list' ? null : (block: ListingBlock<FileRow>, into: HTMLElement): void => this.cards_paint(block, into));
+    this.listing.painter_set(this.viewMode === 'list' ? null : (block: ListingBlock<FileRow>, into: HTMLElement): void => this.cards.cards_paint(block, into));
     const blocks: ListingBlock<FileRow>[] = listings.map((listing: FsListing): ListingBlock<FileRow> => this.block_build(listing));
     // A catalogue leads with what ran lately: the same rows /bin holds,
     // in the order they were last run, under their own header.
@@ -1502,30 +839,6 @@ export class FilesPanel {
   }
 
   /**
-   * Paints one block as cards (or cards with previews): the projection is
-   * a mode, so the same rows, the same order and the same activation are
-   * drawn another way. The rows arrive from the façade already ordered.
-   *
-   * @param block - The block, its rows already sorted and filtered.
-   * @param into - The block's section element.
-   */
-  private cards_paint(block: ListingBlock<FileRow>, into: HTMLElement): void {
-    const withPreview: boolean = this.viewMode === 'preview';
-    const cards: HTMLElement = document.createElement('div');
-    cards.className = withPreview ? 'files-cards files-previews' : 'files-cards';
-    for (const lead of block.lead ?? []) {
-      const up: HTMLElement = document.createElement('article');
-      up.className = lead.home === true ? 'files-card files-card-up files-card-home files-activatable' : 'files-card files-card-up files-activatable';
-      up.textContent = lead.home === true ? `${HOME_GLYPH} ~` : '▴ ..';
-      up.addEventListener('click', (): void => this.activate({ kind: 'dir', path: lead.path }));
-      cards.appendChild(up);
-    }
-    const parentPath: string = block.key;
-    for (const row of block.rows) cards.appendChild(this.card_build(parentPath, row.entry, withPreview));
-    into.appendChild(cards);
-  }
-
-  /**
    * The caps and filter strip are the table's own frame, sticky at the top
    * of the field, and the path header rides sticky beneath them; the field
    * rule (and the mode frame under it) sit at the path header's bottom.
@@ -1653,246 +966,8 @@ export class FilesPanel {
     return words.filter((word: string): boolean => word !== '').join(' · ');
   }
 
-  /**
-   * One entry as a card: the kind as its badge, the name as its title, the
-   * owner and date beneath, the size at the right. Activates like a row.
-   * With previews, the card leads with a glimpse of its content.
-   *
-   * @param parentPath - The listed directory.
-   * @param item - The entry.
-   * @param withPreview - Whether to lead with a content glimpse.
-   * @returns The card element.
-   */
-  private card_build(parentPath: string, item: FsListingEntry, withPreview: boolean = false): HTMLElement {
-    const card: HTMLElement = document.createElement('article');
-    card.className = `files-card files-type-${item.type}`;
-    if (withPreview) card.appendChild(this.thumb_build(path_join(parentPath, item.name), item));
-    const head: HTMLElement = document.createElement('div');
-    head.className = 'files-card-head';
-    const badge: HTMLSpanElement = document.createElement('span');
-    badge.className = 'files-card-badge';
-    badge.textContent = item.type.toUpperCase();
-    const size: HTMLSpanElement = document.createElement('span');
-    size.className = 'files-card-size';
-    size.textContent = item.type === 'dir' || item.size === 0 ? '' : size_format(item.size);
-    head.append(badge, size);
-    const title: HTMLElement = document.createElement('div');
-    title.className = 'files-card-title';
-    title.textContent = item.name;
-    const meta: HTMLElement = document.createElement('div');
-    meta.className = 'files-card-meta';
-    const owner: HTMLSpanElement = document.createElement('span');
-    owner.textContent = item.owner;
-    const date: HTMLSpanElement = document.createElement('span');
-    date.textContent = item.date.slice(0, 10);
-    meta.append(owner, date);
-    card.append(head, title, meta);
-    if (item.type === 'link' && item.target !== undefined) {
-      const target: HTMLElement = document.createElement('div');
-      target.className = 'files-card-target';
-      target.textContent = `→ ${item.target}`;
-      target.title = item.target;
-      card.appendChild(target);
-    }
-    const path: string = path_join(parentPath, item.name);
-    const kind: FileAction['kind'] | null = actionKind_derive(item);
-    if (kind !== null) {
-      card.classList.add('files-activatable');
-      card.addEventListener('click', (): void => this.activate({ kind, path }));
-    }
-    return card;
-  }
-
-  /**
-   * The glimpse a preview card leads with: an image served natively, the
-   * head of a text file, or the kind's glyph when nothing renders (a
-   * directory, a plugin, a DICOM file, a text file too large to read for
-   * a thumbnail). Images and heads are fetched only once the card is on
-   * screen; heads are remembered per path.
-   *
-   * @param path - The entry's path.
-   * @param item - The entry.
-   * @returns The thumbnail element, armed to fetch when seen.
-   */
-  private thumb_build(path: string, item: FsListingEntry): HTMLElement {
-    const thumb: HTMLElement = document.createElement('div');
-    thumb.className = 'files-card-thumb';
-    const glyph = (): void => { thumb.textContent = TYPE_GLYPHS[item.type]; };
-    // A DICOM series (a folder named as oxidicom names one) or one of its
-    // files shows a modality glyph, never a thumbnail: a thumbnail would
-    // cost a fetch and a decode per card, and the glyph says what a card
-    // needs to say — this opens as an image.
-    if (SERIES_FOLDER_PATTERN.test(item.name) || DICOM_FILE_PATTERN.test(item.name)) {
-      thumb.classList.add('thumb-series');
-      const mark: HTMLSpanElement = document.createElement('span');
-      mark.className = 'thumb-series-mark';
-      mark.textContent = 'DCM';
-      const description: string | undefined = /^\d+-(.*)-[0-9a-f]{7}$/.exec(item.name)?.[1];
-      thumb.replaceChildren(mark);
-      if (description !== undefined) {
-        const text: HTMLSpanElement = document.createElement('span');
-        text.className = 'thumb-series-text';
-        text.textContent = description.replace(/_/g, ' ');
-        thumb.appendChild(text);
-      }
-      return thumb;
-    }
-    if (this.preview === null || !(item.type === 'file' || item.type === 'plugin' || item.type === 'pipeline')) {
-      glyph();
-      return thumb;
-    }
-    if (item.type === 'plugin') {
-      // A plugin IS a graph — the one-node case — so its card carries that
-      // node, drawn by the same layout a pipeline's card uses. It costs no
-      // fetch: a plugin has one node whatever it turns out to declare, and
-      // the card used to spend a `cat` per entry to print a paragraph.
-      thumb.replaceChildren(graphSvg_build([{ id: path, parentIds: [] }]));
-      return thumb;
-    }
-    if (item.type === 'pipeline') {
-      const binProvider: PreviewProvider = this.preview;
-      thumb.classList.add('thumb-wait');
-      thumb.textContent = TYPE_GLYPHS[item.type];
-      const loadBin = (): void => {
-        void binProvider.pipelineGlimpse(path).then((nodes: GlimpseNode[] | null): void => {
-          thumb.classList.remove('thumb-wait');
-          if (nodes === null || nodes.length === 0) { glyph(); return; }
-          if (nodes.length > GLIMPSE_NODE_MAX) { thumb.textContent = `${nodes.length} NODES`; thumb.classList.add('thumb-count'); return; }
-          thumb.replaceChildren(graphSvg_build(nodes));
-        }).catch((): void => { thumb.classList.remove('thumb-wait'); glyph(); });
-      };
-      this.thumbObserver_get().observe(thumb);
-      thumb.addEventListener('files:thumb-seen', loadBin, { once: true });
-      return thumb;
-    }
-    const cached: string | undefined = this.headCache.get(path);
-    if (cached !== undefined) {
-      const pre: HTMLPreElement = document.createElement('pre');
-      pre.textContent = cached;
-      thumb.appendChild(pre);
-      return thumb;
-    }
-    const isImage: boolean = extension_isImage(path) && item.size <= PREVIEW_IMAGE_MAX_BYTES;
-    // A file with no extension (a node's log, params, status) is read as
-    // text until its head proves otherwise.
-    const extension: string = extension_parse(path);
-    const isText: boolean = (extension === '' || TEXT_EXTENSIONS.has(extension)) && item.size <= PREVIEW_TEXT_MAX_BYTES;
-    if (!isImage && !isText) {
-      glyph();
-      return thumb;
-    }
-    thumb.classList.add('thumb-wait');
-    thumb.textContent = TYPE_GLYPHS.file;
-    const provider: PreviewProvider = this.preview;
-    const load = (): void => {
-      if (isImage) {
-        const image: HTMLImageElement = document.createElement('img');
-        image.alt = item.name;
-        image.addEventListener('load', (): void => { thumb.classList.remove('thumb-wait'); });
-        image.addEventListener('error', (): void => { thumb.classList.remove('thumb-wait'); glyph(); });
-        image.src = provider.imageUrl(path);
-        thumb.replaceChildren(image);
-        return;
-      }
-      void provider.textHead(path, PREVIEW_HEAD_BYTES).then((head: string): void => {
-        if (this.headCache.size >= PREVIEW_CACHE_MAX) this.headCache.clear();
-        this.headCache.set(path, head);
-        thumb.classList.remove('thumb-wait');
-        if (head.trim() === '' || text_isBinary(head)) { glyph(); return; }
-        const pre: HTMLPreElement = document.createElement('pre');
-        pre.textContent = head;
-        thumb.replaceChildren(pre);
-      }).catch((): void => { thumb.classList.remove('thumb-wait'); glyph(); });
-    };
-    this.thumbObserver_get().observe(thumb);
-    thumb.addEventListener('files:thumb-seen', load, { once: true });
-    return thumb;
-  }
-
-  /** The observer that wakes a preview card when it scrolls into view. */
-  private thumbObserver_get(): IntersectionObserver {
-    if (this.thumbObserver === null) {
-      this.thumbObserver = new IntersectionObserver((entries: IntersectionObserverEntry[]): void => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          this.thumbObserver?.unobserve(entry.target);
-          entry.target.dispatchEvent(new CustomEvent('files:thumb-seen'));
-        }
-      }, { root: this.container, rootMargin: '25%' });
-    }
-    return this.thumbObserver;
-  }
-
   /** Shows or hides the filter strip (the mode frame's FILTER, or `file filter`). */
   public filter_toggle(open?: boolean): void {
     this.listing.filter_toggle(open);
   }
-}
-
-/**
- * Structurally validates an `fs.listing` payload before rendering.
- *
- * The wire model slot is `{ kind, data: unknown }`; this check is the local
- * boundary between that unknown and the panel's typed rendering.
- *
- * @param data - The model payload.
- * @returns The typed listings, or null when the shape does not match.
- */
-function listings_validate(data: unknown): FsListing[] | null {
-  if (!Array.isArray(data)) {
-    return null;
-  }
-  for (const listing of data) {
-    if (typeof listing !== 'object' || listing === null) {
-      return null;
-    }
-    const candidate: { path?: unknown; items?: unknown } = listing as { path?: unknown; items?: unknown };
-    if (typeof candidate.path !== 'string' || !Array.isArray(candidate.items)) {
-      return null;
-    }
-  }
-  return data as FsListing[];
-}
-
-/**
- * Joins a parent path and an entry name with exactly one separator.
- *
- * @param parentPath - The containing directory.
- * @param name - The entry name.
- * @returns The joined path.
- */
-function path_join(parentPath: string, name: string): string {
-  return parentPath.endsWith('/') ? `${parentPath}${name}` : `${parentPath}/${name}`;
-}
-
-/**
- * Resolves a path's parent directory.
- *
- * @param path - The path whose parent is wanted.
- * @returns The parent path; `/` is its own parent.
- */
-function parentPath_derive(path: string): string {
-  const trimmed: string = path.endsWith('/') ? path.slice(0, -1) : path;
-  const cut: number = trimmed.lastIndexOf('/');
-  return cut <= 0 ? '/' : trimmed.slice(0, cut);
-}
-
-/**
- * Formats a byte count for the grid, compactly.
- *
- * @param bytes - The size in bytes.
- * @returns The human form (e.g. `2.4K`, `13M`).
- */
-function size_format(bytes: number): string {
-  if (bytes < 1024) {
-    return String(bytes);
-  }
-  const units: string[] = ['K', 'M', 'G', 'T'];
-  let value: number = bytes;
-  let unitIndex: number = -1;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value = value / 1024;
-    unitIndex = unitIndex + 1;
-  }
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)}${units[unitIndex]}`;
 }

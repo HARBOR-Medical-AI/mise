@@ -136,16 +136,26 @@ export interface TransferRow {
   stop(): void;
 }
 
+/** A download's row: its parts, as the watch draws into them. */
+interface TransferParts {
+  /** The row. */
+  element: HTMLElement;
+  /** The bar's fill. */
+  fill: HTMLElement;
+  /** What the row says. */
+  words: HTMLElement;
+  /** CANCEL, then CLOSE. */
+  action: HTMLButtonElement;
+}
+
 /**
- * Stands a row for a download and keeps it current until it ends.
+ * A download's row, made and stood on the stack: its name, its bar, its words and CANCEL.
  *
  * @param name - The file's name.
- * @param downloadUrl - The byte route's download URL (for progress and cancel).
  * @param id - The download's id.
- * @param fetcher - The fetch to use.
- * @returns The row.
+ * @returns The row's parts.
  */
-export function transfer_watch(name: string, downloadUrl: string, id: string, fetcher: typeof fetch = fetch): TransferRow {
+function transferRow_make(name: string, id: string): TransferParts {
   const element: HTMLElement = document.createElement('div');
   element.className = 'transfer-row';
   element.dataset['download'] = id;
@@ -168,48 +178,91 @@ export function transfer_watch(name: string, downloadUrl: string, id: string, fe
   action.textContent = 'CANCEL';
   element.append(label, bar, words, action);
   stack_get().appendChild(element);
+  return { element, fill, words, action };
+}
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let linger: ReturnType<typeof setTimeout> | null = null;
-  let ended: boolean = false;
-  let unknownSince: number | null = null;
-  const samples: Array<{ at: number; bytes: number }> = [];
+/** A download watched until it ends: its row's parts, its clocks, what it has heard. */
+class TransferWatch {
+  /** The next question's clock. */
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The ended row's clock, until it goes. */
+  private linger: ReturnType<typeof setTimeout> | null = null;
+  /** Whether the download ended (or the row was stopped). */
+  private ended: boolean = false;
+  /** Since when the session has not known the download, or null. */
+  private unknownSince: number | null = null;
+  /** The bytes heard, with when, for the rate. */
+  private readonly samples: Array<{ at: number; bytes: number }> = [];
+  /** Whether CANCEL was pressed and the download is not yet over. */
+  private cancelling: boolean = false;
+  /** How many questions in a row went unanswered. */
+  private silent: number = 0;
 
-  const remove = (): void => element.remove();
-  const end = (): void => {
-    ended = true;
-    if (timer !== null) clearTimeout(timer);
-    action.textContent = 'CLOSE';
-    action.title = 'dismiss this row';
-    linger = setTimeout(remove, TRANSFER_LINGER_MS);
-  };
-  const rate_measure = (bytes: number): number | null => {
+  /**
+   * Watches a download's row.
+   *
+   * @param parts - The row's parts.
+   * @param downloadUrl - The byte route's download URL (for progress and cancel).
+   * @param id - The download's id.
+   * @param fetcher - The fetch to use.
+   */
+  constructor(private readonly parts: TransferParts, private readonly downloadUrl: string, private readonly id: string, private readonly fetcher: typeof fetch) {}
+
+  /** Takes the row off the stack. */
+  public row_remove(): void {
+    this.parts.element.remove();
+  }
+
+  /** The download ended: no more questions; CLOSE dismisses the row, which goes by itself after a while. */
+  private watch_end(): void {
+    this.ended = true;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.parts.action.textContent = 'CLOSE';
+    this.parts.action.title = 'dismiss this row';
+    this.linger = setTimeout((): void => { this.row_remove(); }, TRANSFER_LINGER_MS);
+  }
+
+  /**
+   * The rate, over the last few seconds of bytes heard.
+   *
+   * @param bytes - The bytes so far.
+   * @returns Bytes a second, or null before there is a span to measure.
+   */
+  private rate_measure(bytes: number): number | null {
     const now: number = Date.now();
-    samples.push({ at: now, bytes });
-    while (samples.length > 1 && now - (samples[0]?.at ?? now) > 6000) samples.shift();
-    const first = samples[0];
+    this.samples.push({ at: now, bytes });
+    while (this.samples.length > 1 && now - (this.samples[0]?.at ?? now) > 6000) this.samples.shift();
+    const first = this.samples[0];
     if (first === undefined || now - first.at < 900) return null;
     return ((bytes - first.bytes) * 1000) / (now - first.at);
-  };
-  let cancelling: boolean = false;
-  let silent: number = 0;
-  const show = (report: TransferReport): void => {
-    element.dataset['phase'] = report.phase;
-    const said: string = transfer_words(report, report.phase === 'streaming' ? rate_measure(report.bytes) : null);
-    words.textContent = cancelling && !phase_ended(report.phase) ? `CANCELLING · ${said}` : said;
+  }
+
+  /**
+   * Shows a report on the row.
+   *
+   * @param report - The report.
+   */
+  public report_show(report: TransferReport): void {
+    this.parts.element.dataset['phase'] = report.phase;
+    const said: string = transfer_words(report, report.phase === 'streaming' ? this.rate_measure(report.bytes) : null);
+    this.parts.words.textContent = this.cancelling && !phase_ended(report.phase) ? `CANCELLING · ${said}` : said;
     const share: number = report.phase === 'done' ? 1 : report.size !== undefined && report.size > 0 ? report.bytes / report.size : 0;
-    fill.style.width = `${(100 * share).toFixed(1)}%`;
-    if (phase_ended(report.phase)) end();
-  };
-  // One question to the daemon, never waited on past TRANSFER_ASK_MS: a
-  // report, 'unknown' when the session knows no download by this id, or
-  // null when it did not answer in time.
-  const ask = async (verb: 'progress' | 'cancel'): Promise<TransferReport | 'unknown' | null> => {
+    this.parts.fill.style.width = `${(100 * share).toFixed(1)}%`;
+    if (phase_ended(report.phase)) this.watch_end();
+  }
+
+  /**
+   * One question to the daemon, never waited on past TRANSFER_ASK_MS.
+   *
+   * @param verb - Progress, or cancel.
+   * @returns A report, 'unknown' when the session knows no download by this id, or null when it did not answer in time.
+   */
+  private async daemon_ask(verb: 'progress' | 'cancel'): Promise<TransferReport | 'unknown' | null> {
     const controller: AbortController = new AbortController();
     const deadline: ReturnType<typeof setTimeout> = setTimeout((): void => controller.abort(), TRANSFER_ASK_MS);
     try {
       // A stop changes something, and is asked by POST; progress changes nothing, and is a GET.
-      const answer: Response = await fetcher(transferUrl_build(downloadUrl, verb, id), { ...(verb === 'cancel' ? { method: 'POST' } : {}), credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+      const answer: Response = await this.fetcher(transferUrl_build(this.downloadUrl, verb, this.id), { ...(verb === 'cancel' ? { method: 'POST' } : {}), credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
       if (!answer.ok) return 'unknown';
       return (await answer.json()) as TransferReport;
     } catch {
@@ -217,76 +270,107 @@ export function transfer_watch(name: string, downloadUrl: string, id: string, fe
     } finally {
       clearTimeout(deadline);
     }
-  };
-  const poll = async (): Promise<void> => {
-    if (ended) return;
-    const answer: TransferReport | 'unknown' | null = await ask('progress');
-    if (ended) return;
+  }
+
+  /** Asks how the download stands, shows it, and asks again a moment later until it ends. */
+  public async progress_poll(): Promise<void> {
+    if (this.ended) return;
+    const answer: TransferReport | 'unknown' | null = await this.daemon_ask('progress');
+    if (this.ended) return;
     if (answer === null) {
       // A row that stops hearing says so, rather than standing still.
-      silent += 1;
-      if (silent >= TRANSFER_SILENT_LIMIT) words.textContent = 'LOST TOUCH WITH THE SESSION · STILL ASKING';
+      this.silent += 1;
+      if (this.silent >= TRANSFER_SILENT_LIMIT) this.parts.words.textContent = 'LOST TOUCH WITH THE SESSION · STILL ASKING';
     } else if (answer === 'unknown') {
-      silent = 0;
+      this.silent = 0;
       // A session that does not count downloads (an older daemon), or one
       // the save has not reached yet: say the browser has it.
-      unknownSince ??= Date.now();
-      if (Date.now() - unknownSince > 5000) {
-        element.dataset['phase'] = 'handed';
-        words.textContent = 'HANDED TO THE BROWSER · SEE ITS DOWNLOADS';
-        end();
+      this.unknownSince ??= Date.now();
+      if (Date.now() - this.unknownSince > 5000) {
+        this.parts.element.dataset['phase'] = 'handed';
+        this.parts.words.textContent = 'HANDED TO THE BROWSER · SEE ITS DOWNLOADS';
+        this.watch_end();
         return;
       }
     } else {
-      silent = 0;
-      unknownSince = null;
-      show(answer);
+      this.silent = 0;
+      this.unknownSince = null;
+      this.report_show(answer);
     }
-    if (!ended) timer = setTimeout((): void => { void poll(); }, TRANSFER_POLL_MS);
-  };
-  action.addEventListener('click', (): void => {
-    if (ended) {
-      remove();
+    if (!this.ended) this.timer = setTimeout((): void => { void this.progress_poll(); }, TRANSFER_POLL_MS);
+  }
+
+  /** CANCEL pressed (or CLOSE, once the download ended). */
+  public action_press(): void {
+    if (this.ended) {
+      this.row_remove();
       return;
     }
+    const { element, words, action } = this.parts;
     action.disabled = true;
-    cancelling = true;
+    this.cancelling = true;
     words.textContent = 'CANCELLING';
-    void ask('cancel').then((answer: TransferReport | 'unknown' | null): void => {
+    void this.daemon_ask('cancel').then((answer: TransferReport | 'unknown' | null): void => {
       action.disabled = false;
-      if (ended) return;
+      if (this.ended) return;
       if (answer === null) {
-        cancelling = false;
+        this.cancelling = false;
         words.textContent = 'THE CANCEL GOT NO ANSWER FROM THE SESSION · PRESS CANCEL AGAIN';
       } else if (answer === 'unknown') {
-        cancelling = false;
+        this.cancelling = false;
         element.dataset['phase'] = 'handed';
         words.textContent = "THE SESSION DOES NOT KNOW THIS DOWNLOAD · CANCEL IT IN THE BROWSER'S DOWNLOADS";
-        end();
+        this.watch_end();
       } else {
-        show(answer);
+        this.report_show(answer);
       }
     });
-  });
-  void poll();
+  }
+
+  /**
+   * Ends the row as failed: the daemon's reason when it has one, else the page's.
+   *
+   * @param reason - The page's reason.
+   */
+  public failure_show(reason: string): void {
+    if (this.ended) return;
+    // The daemon's reason is CUBE's own; the page's stands when it has none.
+    void this.fetcher(transferUrl_build(this.downloadUrl, 'progress', this.id), { credentials: 'same-origin', cache: 'no-store' })
+      .then(async (answer: Response): Promise<TransferReport | null> => (answer.ok ? ((await answer.json()) as TransferReport) : null))
+      .catch((): null => null)
+      .then((report: TransferReport | null): void => {
+        if (this.ended) return;
+        this.report_show(report !== null && report.phase === 'failed' ? report : { phase: 'failed', bytes: 0, reason, elapsedMs: 0 });
+      });
+  }
+
+  /** Stops asking, and lets the row stand until dismissed. */
+  public watch_stop(): void {
+    this.ended = true;
+    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.linger !== null) clearTimeout(this.linger);
+  }
+}
+
+/**
+ * Stands a row for a download and keeps it current until it ends.
+ *
+ * @param name - The file's name.
+ * @param downloadUrl - The byte route's download URL (for progress and cancel).
+ * @param id - The download's id.
+ * @param fetcher - The fetch to use.
+ * @returns The row.
+ */
+export function transfer_watch(name: string, downloadUrl: string, id: string, fetcher: typeof fetch = fetch): TransferRow {
+  const parts: TransferParts = transferRow_make(name, id);
+  const watch: TransferWatch = new TransferWatch(parts, downloadUrl, id, fetcher);
+  parts.action.addEventListener('click', (): void => { watch.action_press(); });
+  void watch.progress_poll();
+  const report_show = (report: TransferReport): void => { watch.report_show(report); };
   return {
-    element,
-    show,
-    fail: (reason: string): void => {
-      if (ended) return;
-      // The daemon's reason is CUBE's own; the page's stands when it has none.
-      void fetcher(transferUrl_build(downloadUrl, 'progress', id), { credentials: 'same-origin', cache: 'no-store' })
-        .then(async (answer: Response): Promise<TransferReport | null> => (answer.ok ? ((await answer.json()) as TransferReport) : null))
-        .catch((): null => null)
-        .then((report: TransferReport | null): void => {
-          if (ended) return;
-          show(report !== null && report.phase === 'failed' ? report : { phase: 'failed', bytes: 0, reason, elapsedMs: 0 });
-        });
-    },
-    stop: (): void => {
-      ended = true;
-      if (timer !== null) clearTimeout(timer);
-      if (linger !== null) clearTimeout(linger);
-    },
+    element: parts.element,
+    show: report_show,
+    fail: (reason: string): void => { watch.failure_show(reason); },
+    stop: (): void => { watch.watch_stop(); },
   };
 }

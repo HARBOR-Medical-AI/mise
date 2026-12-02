@@ -59,3 +59,36 @@ describe('a listing read only in part', () => {
     expect(state.title).toBe('');
   });
 });
+
+describe('a files pane\'s preview cards', () => {
+  it('each paint of the cards wakes them with an observer of its own: the one before is let go, and only the new cards are watched', () => {
+    const made: Array<{ observed: Element[]; disconnected: boolean }> = [];
+    const Real = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      private readonly note: { observed: Element[]; disconnected: boolean } = { observed: [], disconnected: false };
+      constructor() { made.push(this.note); }
+      observe(target: Element): void { this.note.observed.push(target); }
+      unobserve(): void { /* nothing scrolls here */ }
+      disconnect(): void { this.note.disconnected = true; }
+      takeRecords(): IntersectionObserverEntry[] { return []; }
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const { field } = pane_make();
+      const preview = { imageUrl: (path: string): string => `/vfs${path}`, download: (): void => undefined, textHead: async (): Promise<string> => '', pipelineGlimpse: async (): Promise<null> => null };
+      const panel = new FilesPanel(field, (): void => undefined, preview);
+      const listing = (name: string): unknown => ({ status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: '/a', items: [row_make(name)], fresh: true }] } });
+      panel.view_set('preview');
+      panel.envelope_observe(listing('x.png') as never);
+      expect(made.length).toBe(1);
+      expect(made[0]?.observed.length).toBe(1);
+      panel.envelope_observe(listing('y.png') as never);
+      expect(made.length).toBe(2);
+      expect(made[0]?.disconnected).toBe(true);
+      expect(made[1]?.disconnected).toBe(false);
+      expect(made[1]?.observed.length).toBe(1);
+      expect(made[1]?.observed[0]).not.toBe(made[0]?.observed[0]);
+    } finally {
+      globalThis.IntersectionObserver = Real;
+    }
+  });
+});

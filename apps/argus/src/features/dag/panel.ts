@@ -15,72 +15,25 @@
  *
  * @module
  */
-import { feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, PROC_JUMP_MODEL_KIND, procJumpModelSchema, type ProcJumpModel, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope, type WatchState, arg_quote } from '@fnndsc/menu';
-import { barState_clear, barState_set } from '../roster/bar.js';
-import { ChrisSpace, type LayoutStrategy, type PhysicsTerms, type SceneNode } from '../../scene/chrisSpace.js';
-import { Listing, type ListingStateParts } from '../roster/listing.js';
-import { type ListingAction } from '../roster/row.js';
-import { FEED_TRAITS } from './roster.js';
-import { feedFacts_render } from '../feed/facts.js';
-import { FeedFrame, type FeedFrameFacts } from './feedFrame.js';
-import { FeedViewFrame, feedHueLegend_build, feedShape_same, feedStatuses_patch, type FeedModes, type FeedVerb } from '../feed/view.js';
-import { FollowGuard } from './follow.js';
-import type { ProgressMessage } from '../../calypso/client.js';
-import { refusalReason_strip } from './refusal.js';
-import { paneAsk_open, type PaneAskChoice } from '../ask/paneAsk.js';
-import { linkLine_build, linkLine_set } from '../../app/link.js';
-import { feedGraph_build, feedMetric_extract, type HueMode, type MetricMode } from '../../scene/feedGraph.js';
+import { feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
 
-/** What the pane asks of its host. */
-export interface DagPanelHandlers {
-  /** Runs a session command silently (instrument traffic, not transcript). */
-  command_run: (line: string) => void;
-  /** Lowers a node activation to a visible cd. */
-  node_enter: (vfsPath: string) => void;
-  /**
-   * A dblclick dive arrived inside a node: the host overlays the rooted
-   * browser. When absent, activation falls back to `node_enter`.
-   */
-  node_dive?: (vfsPath: string) => void;
-  /** A node was selected: the pane indicates its data address (a regard write). */
-  node_regard?: (vfsPath: string) => void;
-  /**
-   * PROCESS on a node: open the bound catalogue on the node's own data, so
-   * the run appends to it. The surface decides where the pane lands; the
-   * graph only says which node was asked about.
-   */
-  node_process?: (node: { vfsPath: string; instanceId: number; label: string }) => void;
-  /** A feed was picked in the roster: the pane indicates the feed's address (a regard write). */
-  feed_regard?: (procPath: string) => void;
-  /**
-   * What a roster row may be told to do. The panel knows what a feed IS;
-   * only the surface knows what can be done about it, since every verb
-   * lowers to a session command.
-   */
-  feed_verbs?: (feed: FeedListEntry) => ReadonlyArray<ListingAction<FeedListEntry>>;
-  /**
-   * A roster row was indicated, so the surface may read something out
-   * beside its verbs (who a feed is shared with).
-   */
-  feed_indicated?: (feed: FeedListEntry) => void;
-  /** A feed came into view: the layout should summon this pane. */
-  feed_shown?: () => void;
-  /** The × on a feed's tag: take it off. */
-  feed_untag?: (feedId: number, tag: string) => void;
-  /** A feed was entered: read its note and tags for the frame (feedMarks_show). */
-  feed_entered?: (feedId: number) => void;
-  /** NOTE on the frame: the feed's note, in the editor. */
-  feed_note?: (feedId: number) => void;
-  /** TAG on the frame: ask which tags to hang on the feed. */
-  feed_tag?: (feedId: number, worn: ReadonlyArray<string>) => void;
-  /** RENAME on the frame: ask for the feed's name. */
-  feed_rename?: (feedId: number, title: string) => void;
-  /**
-   * The pane is the subscription: it holds a watch on the feed it shows
-   * and releases it when it stops showing one.
-   */
-  watch_set?: (subject: string, on: boolean) => void;
-}
+import type { DagFace, DagPanelHandlers } from './face.js';
+import { FeedFrame, type FeedFrameFacts } from './feedFrame.js';
+import { feedListing_make } from './feedListing.js';
+import { FollowGuard } from './follow.js';
+import { DagJump } from './jump.js';
+import { DagModes } from './modes.js';
+import { refusalReason_strip } from './refusal.js';
+import { DagRoster } from './rosterLine.js';
+import { DagWatch } from './watch.js';
+import { linkLine_build, linkLine_set } from '../../app/link.js';
+import type { ProgressMessage } from '../../calypso/client.js';
+import { ChrisSpace, type PhysicsTerms, type SceneNode } from '../../scene/chrisSpace.js';
+import { feedGraph_build, feedMetric_extract } from '../../scene/feedGraph.js';
+import { feedFacts_render } from '../feed/facts.js';
+import { FeedViewFrame, feedShape_same, feedStatuses_patch, type FeedModes, type FeedVerb } from '../feed/view.js';
+import { barState_clear, barState_set } from '../roster/bar.js';
+import { Listing } from '../roster/listing.js';
 
 /** How often the roster re-asks the session while it stays on screen. */
 const ROSTER_TICK_MS: number = 60_000;
@@ -95,8 +48,6 @@ const ROSTER_TICK_MS: number = 60_000;
  * terminal.
  */
 const ROSTER_LIVE_TICK_MS: number = 10_000;
-/** How long the bar keeps the landed roster line (`FEED LIST CURRENT · n NEW`). */
-const ROSTER_CHECK_DWELL_MS: number = 5_000;
 
 /** Statuses a feed wears while it still has work to do. */
 const FEED_LIVE_STATUSES: ReadonlySet<string> = new Set(['running', 'scheduled', 'created', 'started']);
@@ -160,19 +111,79 @@ const PROGRESS_STATUS_MAP: Readonly<Record<string, string>> = {
 
 
 
-/**
- * The feed id a roster filter names, when it is one: a bare id, or a
- * `feed_N` name.
- *
- * @param text - The filter's text.
- * @returns The id, or null when the text names no feed.
- */
-export function filterFeedID_parse(text: string): number | null {
-  const match: RegExpExecArray | null = /^(?:feed_)?(\d+)$/.exec(text.trim());
-  return match === null ? null : Number(match[1]);
-}
 
 export class DagPanel {
+  /** What the panel's owners read of it and do on it: see face.ts. Built before them. */
+  private readonly face: DagFace = DagPanel.face_make(this);
+  /** The roster's status line, its one timer, and the feeds asked for by number. */
+  private readonly rosterLine: DagRoster = new DagRoster(this.face);
+  /** JUMP TO. */
+  private readonly jump: DagJump = new DagJump(this.face);
+  /** The live watch of the feed in view. */
+  private readonly watch: DagWatch = new DagWatch(this.face);
+  /** The graph's view modes. */
+  private readonly modes: DagModes = new DagModes(this.face);
+
+  /**
+   * Jumps to a feed or a node by its number or name (JUMP TO, or `dag jump` at the console).
+   *
+   * @param args - The target, and whether ENTER NODE follows once the node is selected.
+   *
+   * @example
+   * ```ts
+   * panel.target_jumpTo('feed_21', false);
+   * ```
+   */
+  public target_jumpTo(...args: Parameters<DagJump['target_jumpTo']>): void {
+    this.jump.target_jumpTo(...args);
+  }
+
+  /**
+   * A watch's state, heard from the session: the feed in view's bar says it.
+   *
+   * @param args - The watched subject, and its state.
+   *
+   * @example
+   * ```ts
+   * dag.watched_observe(subject, state);
+   * ```
+   */
+  public watched_observe(...args: Parameters<DagWatch['watched_observe']>): void {
+    this.watch.watched_observe(...args);
+  }
+
+  /**
+   * The face the panel's owners reach it through: each read a getter over
+   * the panel's field as it stands, each act its own method on it.
+   *
+   * @param screen - The panel.
+   * @returns Its face.
+   */
+  private static face_make(screen: DagPanel): DagFace {
+    return {
+      get arrivals(): DagFace['arrivals'] { return screen.arrivals; },
+      get canvas(): DagFace['canvas'] { return screen.canvas; },
+      chooser_show: (feeds: FeedListEntry[]): void => { screen.chooser_show(feeds); },
+      get computeKnown(): DagFace['computeKnown'] { return screen.computeKnown; },
+      get feedView(): DagFace['feedView'] { return screen.feedView; },
+      feed_activate: (entry: FeedListEntry): void => { screen.feed_activate(entry); },
+      feed_enter: (feedId: number): void => { screen.feed_enter(feedId); },
+      feed_refresh: (): void => { screen.refresh(); },
+      graph_show: (model: FeedDagModel, wave?: boolean): void => { screen.graph_show(model, wave); },
+      get handlers(): DagFace['handlers'] { return screen.handlers; },
+      get hueLegend(): DagFace['hueLegend'] { return screen.hueLegend; },
+      get lastModel(): DagFace['lastModel'] { return screen.lastModel; },
+      get lastRoster(): DagFace['lastRoster'] { return screen.lastRoster; },
+      get listing(): DagFace['listing'] { return screen.listing; },
+      get modeSpan(): DagFace['modeSpan'] { return screen.modeSpan; },
+      get paneRoot(): DagFace['paneRoot'] { return screen.paneRoot; },
+      get rosterLine(): DagFace['rosterLine'] { return screen.rosterLine; },
+      get scene(): DagFace['scene'] { return screen.scene; },
+      get shownFeedId(): DagFace['shownFeedId'] { return screen.shownFeedId; },
+      get stateSpan(): DagFace['stateSpan'] { return screen.stateSpan; },
+    };
+  }
+
   private readonly scene: ChrisSpace;
   private readonly canvas: HTMLElement;
   private readonly title: HTMLElement;
@@ -194,57 +205,24 @@ export class DagPanel {
   /** A hand pick holds against a follow it superseded (its late answer is dropped). */
   private readonly follow: FollowGuard = new FollowGuard();
   private readonly defaultTitle: string;
-  /** What scales a molecule node: execution wall time, or output bytes. */
-  private metricMode: MetricMode = 'time';
   /** The feed view's frame: its modes, the device's memory of them, the pills (features/feed/view.ts). */
   private readonly feedView: FeedViewFrame;
-  /** The feed modes as this pane last put them on its scene. */
-  private modesApplied: FeedModes | null = null;
   /** The last shown model, re-projected locally when the scale flips. */
   private lastModel: FeedDagModel | null = null;
   /** The roster last shown, re-rendered on any order change. */
   private lastRoster: FeedListEntry[] = [];
   /** Feeds the daemon currently annunciates as roster arrivals. */
   private arrivals: Set<number> = new Set();
-  /**
-   * Feeds a filter named by id that the roster lacked, each with the
-   * session's answer: null while the ask is out, `listed` when CUBE listed
-   * the feed and the roster took it, else CUBE's reason. Forgotten when the
-   * filter's text changes.
-   */
-  private readonly feedAsks: Map<number, string | null> = new Map();
-  /** The filter text the miss note last stood for. */
-  private filterMissText: string = '';
-  /** The miss note on stage, rewritten in place when the answer lands. */
-  private filterMissNote: HTMLElement | null = null;
-  /**
-   * The roster walk as the pane last saw it: `checking` while the session
-   * walks the feed index (asked by REFRESH, or on its own at login and when
-   * a total moved), then the landed line for a few seconds, then nothing.
-   */
-  private rosterCheck: 'checking' | { landed: string } | null = null;
-  /** Clears the landed line after its dwell. */
-  private rosterCheckTimer: ReturnType<typeof setTimeout> | null = null;
   /** The pane's root, where its questions stand. */
   private paneRoot: HTMLElement | null = null;
   /** CLEAR NEW on the roster frame, shown only while something is NEW. */
   private clearNewPill: HTMLElement | null = null;
-  /** A JUMP TO asked of the session and not yet answered. */
-  private jumpPending: boolean = false;
-  /** The node a jump landed on, selected once its feed's graph is drawn. */
-  private jumpNode: number | null = null;
-  /** Whether the node a jump lands on is then entered (`dag enter`). */
-  private jumpEnter: boolean = false;
   /** The last arrival set seen, so one set asks for the roster once. */
   private arrivalsKey: string = '';
   /** The roster, declared into the listing façade. */
   private readonly listing: Listing<FeedListEntry>;
   /** The title bar's state span (LIVE / SETTLED / STALE on a graph; the listing writes FILTERED n/m). */
   private readonly stateSpan: HTMLElement | null;
-  /** The feed this pane currently holds a watch on. */
-  private watchedFeedId: number | null = null;
-  /** The watched feed's last reported liveness. */
-  private liveState: WatchState | null = null;
   /** A feed the operator selected whose graph has not arrived yet. */
   private pendingFeedId: number | null = null;
   /** The cwd as last observed, so a follow answers a MOVE, not a promptline. */
@@ -281,7 +259,7 @@ export class DagPanel {
     const paneRootEl: HTMLElement | null = strategyPill.closest<HTMLElement>('.pane-dag');
     this.paneRoot = paneRootEl;
     // JUMP TO: a feed or a node by its number or name (a-share-is-seen-on-the-next-look).
-    paneRootEl?.querySelector<HTMLElement>('.runs-jump')?.addEventListener('click', (): void => { void this.jump_ask(); });
+    paneRootEl?.querySelector<HTMLElement>('.runs-jump')?.addEventListener('click', (): void => { void this.jump.jump_ask(); });
     // CLEAR NEW: every NEW mark off at once.
     this.clearNewPill = paneRootEl?.querySelector<HTMLElement>('.runs-clearnew') ?? null;
     this.clearNewPill?.addEventListener('click', (): void => this.unseen_clear('all'));
@@ -295,49 +273,7 @@ export class DagPanel {
     this.stateSpan = paneRootEl?.querySelector<HTMLElement>('.pane-state') ?? null;
     this.modeSpan = paneRootEl?.querySelector<HTMLElement>('.pane-mode') ?? null;
     const verbs: DagPanelHandlers['feed_verbs'] = handlers.feed_verbs;
-    this.listing = new Listing<FeedListEntry>({
-      mount: this.feedList,
-      traits: FEED_TRAITS,
-      key: (feed: FeedListEntry): string => String(feed.id),
-      chrome: paneRootEl === null ? undefined : { root: paneRootEl, prefix: 'runs' },
-      // Declared verbs ride the frame's row zone on indication; a roster
-      // given none keeps its single click. OPEN is the control either way.
-      actions: verbs === undefined ? undefined : { of: (feed: FeedListEntry): ReadonlyArray<ListingAction<FeedListEntry>> => verbs(feed) },
-      control: 'control',
-      terms: [{ key: 'tag', value: (feed: FeedListEntry): string => (feed.tags ?? []).join(' ') }],
-      activate: (feed: FeedListEntry): void => this.feed_activate(feed),
-      indicated: (feed: FeedListEntry): void => this.handlers.feed_indicated?.(feed),
-      row: {
-        // Row state is not a column: a feed's status and its arrival mark
-        // the row, they do not sit under a cap.
-        className: (feed: FeedListEntry): string =>
-          `feedlist-row feedlist-${feed.status}${this.arrivals.has(feed.id) ? ' feedlist-arrived' : ''}${feed.new === true ? ' feedlist-new' : ''}`,
-        decorate: (element: HTMLElement, feed: FeedListEntry): void => {
-          element.dataset['feed'] = String(feed.id);
-          // NEW since the last visit: who shared it rides beside the title.
-          if (feed.new === true) {
-            const mark: HTMLSpanElement = document.createElement('span');
-            mark.className = 'feedlist-newmark';
-            mark.textContent = `NEW · FROM ${feed.owner.toUpperCase()}`;
-            element.querySelector('.feedlist-title')?.append(mark);
-          }
-          element.title = verbs === undefined
-            ? 'enter the feed (Esc returns to this list)'
-            : 'click to indicate, double-click to enter (Esc returns to this list)';
-        },
-      },
-      // The bar is the graph's while a graph is on stage (LIVE / SETTLED /
-      // STALE); the listing's summary is written only while the roster is.
-      state: (parts: ListingStateParts): string | null =>
-        this.canvas.style.display === 'block' ? null : [parts.filter, (parts.shed ?? 0) > 0 ? `${parts.shed} COLUMN${parts.shed === 1 ? '' : 'S'} HIDDEN` : '', this.rosterCheck_line() || this.newCount_line()].filter(Boolean).join(' · '),
-      // REFRESH: ask CUBE for the feed list again, now. The walk runs off
-      // the lane and the bar says so (a-share-is-seen-on-the-next-look).
-      refresh: (): void => this.handlers.command_run('proc feeds --fresh'),
-      // A filter that matches nothing says so; one that names a feed by id
-      // asks the session for it (a-share-is-seen-on-the-next-look).
-      filteredEmpty: (text: string): HTMLElement => this.filterMiss_note(text),
-      defaultSort: { key: 'createdAt', dir: 'desc' },
-    });
+    this.listing = feedListing_make(this.face, this.feedList, paneRootEl, verbs);
     // A tag mark answers its own press before the row hears it.
     this.feedList.addEventListener('click', (event: MouseEvent): void => this.tagMark_press(event), { capture: true });
     this.feedList.addEventListener('dblclick', (event: MouseEvent): void => { if (event.target instanceof Element && event.target.closest('.feedlist-tag') !== null) event.stopPropagation(); }, { capture: true });
@@ -398,17 +334,26 @@ export class DagPanel {
     // view's own modes, remembered per device, wired once (features/feed/view.ts)
     // and mounted by this pane and by the universe's descent alike.
     this.feedView = new FeedViewFrame(strategyPill.parentElement, {
-      changed: (verb: FeedVerb, modes: FeedModes): void => this.feedMode_apply(verb, modes),
+      changed: (verb: FeedVerb, modes: FeedModes): void => this.modes.feedMode_apply(verb, modes),
     });
-    this.metricMode = this.feedView.modes_get().metric;
-    this.hueMode = this.feedView.modes_get().hue;
+    this.modes.modes_set(this.feedView.modes_get().metric, this.feedView.modes_get().hue);
     this.scalePill = this.feedView.pill_find('metric');
     this.huePill = this.feedView.pill_find('hue');
     // What this device last chose stands from the first graph: a feed opens
     // as its tree, root on top, unless the device chose otherwise.
-    this.feedModes_recall();
+    this.modes.feedModes_recall();
     // The language reaches the expert knobs through DOM events on the pane
     // (verbs run over the DOM, never a private API).
+    this.scene_wire(strategyPill);
+  }
+
+  /**
+   * The scene answers the pane: the physics the drawer's terms set, the theme it is drawn in, and the window's and the
+   * page zoom's size, each heard until the pane closes.
+   *
+   * @param strategyPill - The pane's strategy pill, under the pane's root.
+   */
+  private scene_wire(strategyPill: HTMLElement): void {
     const paneRoot: HTMLElement | null = strategyPill.closest<HTMLElement>('.pane-dag');
     paneRoot?.addEventListener('argus:dag-physics', (event: Event): void => {
       const detail = (event as CustomEvent<{ term: string; on: boolean } | 'reset'>).detail;
@@ -480,8 +425,8 @@ export class DagPanel {
   public envelope_observe(envelope: WireEnvelope): void {
     // A reply that comes back to a pane that has closed draws nothing and opens no watch.
     if (this.closed) return;
-    if (this.jump_take(envelope)) return;
-    if (this.feedAsk_take(envelope)) return;
+    if (this.jump.jump_take(envelope)) return;
+    if (this.rosterLine.feedAsk_take(envelope)) return;
     if (envelope.model?.kind === FEED_LIST_MODEL_KIND) {
       // Taken when asked for, or onto a roster: another command's listing never pulls a graph off stage.
       const asked: boolean = this.rosterPending || this.rosterShown;
@@ -575,7 +520,7 @@ export class DagPanel {
     this.lastModel = model;
     // A feed entered stands in the device's remembered modes, whichever door
     // last turned them (a-feed-has-one-view): the universe may have, since.
-    this.feedModes_recall();
+    this.modes.feedModes_recall();
     // The feed on stage asked again (a second open, a watch's answer):
     // the same shape patches in place — a rebuild would resettle the graph
     // and drop its tubes and pulses mid-run.
@@ -584,18 +529,14 @@ export class DagPanel {
     } else {
       this.graph_show(model);
     }
-    this.watch_open(model.feedId);
+    this.watch.watch_open(model.feedId);
     // A feed opened is a feed seen: its NEW mark comes off.
     if (this.lastRoster.some((feed: FeedListEntry): boolean => feed.id === model.feedId && feed.new === true)) this.unseen_clear([model.feedId]);
     // A jump to a node lands on its feed, then on the node.
-    if (this.jumpNode !== null) {
-      if (this.scene.selection_set(String(this.jumpNode))) {
-        this.jumpNode = null;
+    if (this.jump.jumpNode !== null) {
+      if (this.scene.selection_set(String(this.jump.jumpNode))) {
         // `dag enter`: once the node is selected, ENTER NODE is pressed as by hand.
-        if (this.jumpEnter) {
-          this.jumpEnter = false;
-          this.enter_queue();
-        }
+        if (this.jump.node_land()) this.enter_queue();
       }
     }
     // A feed entered (not a repaint of the one on stage) reads its note and tags.
@@ -604,75 +545,12 @@ export class DagPanel {
   }
 
   /**
-   * Takes the device's remembered feed modes and puts on the scene what
-   * moved since this pane last applied them (the other door may have turned
-   * one): nothing that held is re-applied, so an unchanged view never relays out.
-   *
-   * @returns Whether anything that redraws the feed moved (metric, hue, draw).
-   */
-  private feedModes_recall(): boolean {
-    const kept: FeedModes = this.feedView.recall();
-    const was: FeedModes | null = this.modesApplied;
-    this.modesApplied = kept;
-    if (was === null || was.strategy !== kept.strategy) this.scene.strategy_set(kept.strategy);
-    if (was === null || was.projection !== kept.projection) this.scene.projection_set(kept.projection);
-    if (was === null || was.draw !== kept.draw) this.scene.draw_set(kept.draw);
-    if (was === null || was.pulse !== kept.pulse) this.scene.waveLoop_set(kept.pulse);
-    if (was === null || was.census !== kept.census) this.scene.census_set(kept.census);
-    if (was === null || was.gravity !== kept.gravity) this.scene.physics_set({ gravity: kept.gravity });
-    this.metricMode = kept.metric;
-    this.hueMode = kept.hue;
-    this.modes_render();
-    return was !== null && (was.metric !== kept.metric || was.hue !== kept.hue || was.draw !== kept.draw);
-  }
-
-  /**
    * The pane is back on stage: the device's feed memory may have moved while
    * it was away (a mode turned in the universe on the same feed), so it is
    * taken again, and the feed on stage redrawn when what moved redraws it.
    */
   public stage_returned(): void {
-    if (this.feedModes_recall() && this.lastModel !== null && this.canvas.style.display !== 'none') this.graph_show(this.lastModel, false);
-  }
-
-  /**
-   * Applies one feed-view mode the frame turned: a scene call, or a redraw
-   * of the feed for the metric and the hue.
-   *
-   * @param verb - The mode.
-   * @param modes - The modes as they now stand.
-   */
-  private feedMode_apply(verb: FeedVerb, modes: FeedModes): void {
-    this.modesApplied = modes;
-    switch (verb) {
-      case 'strategy': this.scene.strategy_set(modes.strategy); break;
-      case 'projection': this.scene.projection_set(modes.projection); break;
-      case 'draw':
-        this.scene.draw_set(modes.draw);
-        // Solid follows the draw style; the tubes stay.
-        if (this.lastModel !== null) this.graph_show(this.lastModel, false);
-        break;
-      case 'pulse': this.scene.waveLoop_set(modes.pulse); break;
-      case 'census': this.scene.census_set(modes.census); break;
-      case 'gravity': this.scene.physics_set({ gravity: modes.gravity }); break;
-      case 'metric':
-        this.metricMode = modes.metric;
-        if (this.lastModel !== null) this.graph_show(this.lastModel, false);
-        break;
-      case 'hue':
-        this.hueMode = modes.hue;
-        if (this.lastModel !== null) this.graph_show(this.lastModel, false);
-        // A feed restored from an older checkpoint may predate the cache's
-        // knowledge of compute: asking for the hue is the operator's consent
-        // to re-read the feed's nodes once, and the legend says so meanwhile.
-        if (this.hueMode === 'compute' && !this.computeKnown && this.shownFeedId !== null && this.canvas.style.display !== 'none') {
-          this.computeRereading = true;
-          this.handlers.command_run(`proc refresh ${this.shownFeedId}`);
-          this.refresh();
-        }
-        break;
-    }
-    this.modes_render();
+    if (this.modes.feedModes_recall() && this.lastModel !== null && this.canvas.style.display !== 'none') this.graph_show(this.lastModel, false);
   }
 
   /** Reads the entered feed's note, tags and name again (one of them changed). */
@@ -691,27 +569,6 @@ export class DagPanel {
   }
 
   /**
-   * Holds the pane's watch on the feed it shows, releasing any other.
-   *
-   * @param feedId - The feed now on stage.
-   */
-  private watch_open(feedId: number): void {
-    if (this.watchedFeedId === feedId) return;
-    this.watch_release();
-    this.watchedFeedId = feedId;
-    this.liveState_show(null);
-    this.handlers.watch_set?.(`/proc/jobs/feed_${feedId}`, true);
-  }
-
-  /** Releases the pane's watch, if any. */
-  private watch_release(): void {
-    if (this.watchedFeedId === null) return;
-    this.handlers.watch_set?.(`/proc/jobs/feed_${this.watchedFeedId}`, false);
-    this.watchedFeedId = null;
-    this.liveState_show(null);
-  }
-
-  /**
    * Shows the watched feed's liveness in the bar: LIVE while sampled,
    * SETTLED once it can no longer change, STALE when the last sample
    * failed. Honest-wait: an observer must know whether what they see is
@@ -720,75 +577,11 @@ export class DagPanel {
    * @param state - The reported state, or null.
    */
   private modeSpan: HTMLElement | null = null;
-  /** What colors a node: its status, or the compute resource it ran on. */
-  private hueMode: HueMode = 'status';
   private huePill: HTMLElement | null = null;
   /** The compute legend of the graph on stage: resource → hue. */
   private hueLegend: Map<string, string> = new Map();
   /** Whether any node on stage reports where it ran. */
   private computeKnown: boolean = false;
-  /** True while a re-read for compute is in flight. */
-  private computeRereading: boolean = false;
-
-  /**
-   * Assigns a hue per distinct compute resource in the model, from the
-   * frame's own cycle, in order of first appearance; `mixed` groups wear
-   * the unknown grey.
-   *
-   * @param model - The model on stage.
-   * @returns Resource → CSS color.
-   */
-  private hueLegend_build(model: FeedDagModel): Map<string, string> {
-    return feedHueLegend_build(model);
-  }
-
-  /**
-   * The bar's mode readout: every display mode that is not the default,
-   * so state stays legible with the mode frame retracted — and nothing
-   * at rest (the dark cockpit annunciates nothing at rest).
-   */
-  private modes_render(): void {
-    if (this.modeSpan === null) return;
-    const parts: string[] = [];
-    if (this.scene.strategy_get() !== 'ranked') parts.push('MOLECULE');
-    if (this.scene.projection_get() !== '3d') parts.push('2D');
-    if (this.metricMode !== 'time') parts.push('SIZE');
-    if (this.scene.census_get()) parts.push('CENSUS');
-    if (this.scene.waveLoop_get()) parts.push('PULSE');
-    if (this.scene.physics_get().gravity) parts.push('GRAVITY');
-    this.modeSpan.replaceChildren(document.createTextNode(parts.join(' · ')));
-    if (this.hueMode === 'compute') {
-      // The legend travels with the mode: a swatch per resource on the bar.
-      const legend: HTMLSpanElement = document.createElement('span');
-      legend.className = 'pane-legend';
-      legend.append(document.createTextNode(parts.length > 0 ? ' · COMPUTE' : 'COMPUTE'));
-      for (const [resource, hue] of this.hueLegend) {
-        const swatch: HTMLSpanElement = document.createElement('span');
-        swatch.className = 'legend-swatch';
-        swatch.style.backgroundColor = hue;
-        const name: HTMLSpanElement = document.createElement('span');
-        name.textContent = resource;
-        legend.append(document.createTextNode(' '), swatch, name);
-      }
-      if (this.hueLegend.size === 0) legend.append(document.createTextNode(this.computeRereading ? ' (re-reading the feed\u2026)' : ' (none reported)'));
-      this.modeSpan.appendChild(legend);
-    }
-  }
-
-  private liveState_show(state: WatchState | null): void {
-    this.liveState = state;
-    if (this.stateSpan === null) return;
-    if (state === null) {
-      barState_set(this.stateSpan, null, this.canvas.style.display !== 'none' ? '' : undefined);
-      return;
-    }
-    barState_set(this.stateSpan, state, state.toUpperCase());
-  }
-
-  /** The watched feed's last reported liveness (null before any report). */
-  public liveState_get(): WatchState | null {
-    return this.liveState;
-  }
 
   /** The feed on stage or being retrieved, or null at the roster. */
   public feed_get(): number | null {
@@ -832,22 +625,6 @@ export class DagPanel {
       gravity: read('.dag-gravity'),
       place: this.place_name(),
     });
-  }
-
-  /**
-   * A watched subject's liveness changed. Only the feed on stage is this
-   * pane's business.
-   *
-   * @param subject - The watched subject address.
-   * @param state - Its reported state.
-   */
-  public watched_observe(subject: string, state: WatchState): void {
-    const match: RegExpMatchArray | null = /feed_(\d+)$/.exec(subject);
-    // Only a watch this pane still holds is its business: the daemon also
-    // answers an unwatch with the subject's state, and a pane that just
-    // left the feed must not paint that answer.
-    if (!match || Number(match[1]) !== this.watchedFeedId) return;
-    this.liveState_show(state);
   }
 
   /**
@@ -909,18 +686,18 @@ export class DagPanel {
   private graph_show(model: FeedDagModel, wave: boolean = true): void {
     // Honesty on the pill itself: a mode with no data behind it dims and
     // says so, instead of silently rendering an unchanged graph.
-    const hasData: boolean = model.nodes.some((node: FeedDagNode): boolean => feedMetric_extract(node, this.metricMode) !== undefined);
+    const hasData: boolean = model.nodes.some((node: FeedDagNode): boolean => feedMetric_extract(node, this.modes.metricMode) !== undefined);
     this.scalePill?.classList.toggle('rail-na', !hasData);
     if (this.scalePill !== null) {
       this.scalePill.title = hasData
         ? 'molecule node size: wall time or output bytes'
-        : `no ${this.metricMode === 'time' ? 'wall-time' : 'output-size'} data in this feed's cache yet`;
+        : `no ${this.modes.metricMode === 'time' ? 'wall-time' : 'output-size'} data in this feed's cache yet`;
     }
     // Honesty on the HUE block: a feed whose nodes report no compute dims it.
-    this.hueLegend = this.hueLegend_build(model);
+    this.hueLegend = this.modes.hueLegend_build(model);
     const anyCompute: boolean = model.nodes.some((node: FeedDagNode): boolean => node.computeResource !== undefined);
     this.computeKnown = anyCompute;
-    if (anyCompute) this.computeRereading = false;
+    if (anyCompute) this.modes.rereading_end();
     this.huePill?.classList.toggle('rail-na', !anyCompute);
     if (this.huePill !== null) {
       this.huePill.title = anyCompute
@@ -928,9 +705,9 @@ export class DagPanel {
         : "no compute resource reported for this feed's nodes yet";
     }
     // The feed view's own reading (law a-feed-has-one-view), the descent's too.
-    this.scene.graph_set({ nodes: feedGraph_build(model, { metric: this.metricMode, hue: this.hueMode, legend: this.hueLegend, draw: this.feedView.modes_get().draw }).nodes }, { wave });
+    this.scene.graph_set({ nodes: feedGraph_build(model, { metric: this.modes.metricMode, hue: this.modes.hueMode, legend: this.hueLegend, draw: this.feedView.modes_get().draw }).nodes }, { wave });
     this.scene.size_fit();
-    if (this.hueMode === 'compute') this.modes_render();
+    if (this.modes.hueMode === 'compute') this.modes.modes_render();
     this.factsPayloads.clear();
     for (const node of model.nodes) {
       this.factsPayloads.set(node.id, node);
@@ -971,7 +748,7 @@ export class DagPanel {
       }
     }
     this.arrivals_observe(context.procWarmup?.arrived ?? []);
-    this.rosterCheck_observe(context.procWarmup?.roster, context.procWarmup?.arrived ?? []);
+    this.rosterLine.rosterCheck_observe(context.procWarmup?.roster, context.procWarmup?.arrived ?? []);
     // A feed being indexed for this pane: the count moves with the prompt.
     const walks = context.procWarmup?.feeds ?? (context.procWarmup?.feed !== undefined ? [context.procWarmup.feed] : []);
     const walk = walks.find((w): boolean => w.id === this.pendingFeedId);
@@ -1048,13 +825,12 @@ export class DagPanel {
    */
   public dispose(): void {
     this.closed = true;
-    this.watch_release();
+    this.watch.watch_release();
     if (this.enterTimer !== null) window.clearTimeout(this.enterTimer);
     this.enterTimer = null;
     if (this.rosterTimer !== null) clearInterval(this.rosterTimer);
     this.rosterTimer = null;
-    if (this.rosterCheckTimer !== null) clearTimeout(this.rosterCheckTimer);
-    this.rosterCheckTimer = null;
+    this.rosterLine.timer_stop();
     if (this.zoomTimer !== null) window.clearTimeout(this.zoomTimer);
     this.zoomTimer = null;
     for (const observer of this.observers) observer.disconnect();
@@ -1115,7 +891,7 @@ export class DagPanel {
       : `INDEXING FEED ${indexing.feedId} — ${count}`;
     this.empty.style.display = 'block';
     barState_set(this.stateSpan, 'wait', indexing.failed !== undefined ? 'FAILED' : 'LOADING');
-    if (indexing.failed === undefined) this.watch_open(indexing.feedId);
+    if (indexing.failed === undefined) this.watch.watch_open(indexing.feedId);
   }
 
   /**
@@ -1156,18 +932,6 @@ export class DagPanel {
   private rosterPending: boolean = false;
 
   /**
-   * Lands the pane on a feed or node a link or a word names, as JUMP TO
-   * does once it has the answer.
-   *
-   * @param target - A feed or node id, or its `/proc` name.
-   * @param enter - Enter the node once it is selected (ENTER NODE).
-   */
-  public target_jumpTo(target: string, enter: boolean = false): void {
-    this.jumpEnter = enter;
-    void this.jump_ask(target);
-  }
-
-  /**
    * Points the link line at what the pane shows: the selected node, else
    * the feed; hidden while no graph is on stage.
    */
@@ -1179,133 +943,6 @@ export class DagPanel {
     const selected: FeedDagNode | undefined = this.factsShown === null || this.facts.childElementCount === 0 ? undefined : this.factsPayloads.get(this.factsShown.id);
     linkLine_set(this.linkLine, selected?.vfsPath.replace(/\/data$/, '') ?? `/proc/jobs/feed_${this.shownFeedId}`);
     this.linkLine.hidden = false;
-  }
-
-  /**
-   * JUMP TO: asks for a feed or node, by number or name, on the pane, then
-   * asks the session where that is (`proc jump --where`, which moves
-   * nothing). The answer lands the pane; a number that is both a feed and
-   * a node is asked again as a choice.
-   *
-   * @param target - What to jump to, when already known (a choice made).
-   */
-  private async jump_ask(target?: string): Promise<void> {
-    if (this.paneRoot === null) return;
-    const asked: string = (target ?? (await paneAsk_open(this.paneRoot, {
-      kind: 'text',
-      message: 'Jump to a feed or node (4389, feed_4389, pl-dircopy_639204): ',
-      commit: 'JUMP',
-    })) ?? '').trim();
-    if (asked === '' || /\s/.test(asked)) return;
-    this.jumpPending = true;
-    this.handlers.command_run(`proc jump --where ${arg_quote(asked)}`);
-  }
-
-  /**
-   * Takes the session's answer to a jump: one place lands the pane on it
-   * (the feed entered, the node selected when the graph is drawn); several
-   * are offered as a choice; none says why on the bar.
-   *
-   * @param envelope - An envelope the pane observes.
-   * @returns Whether it was a jump's answer.
-   */
-  private jump_take(envelope: WireEnvelope): boolean {
-    if (!this.jumpPending) return false;
-    if (envelope.model?.kind === PROC_JUMP_MODEL_KIND) {
-      this.jumpPending = false;
-      const parsed = procJumpModelSchema.safeParse(envelope.model.data);
-      if (!parsed.success) return true;
-      const model: ProcJumpModel = parsed.data;
-      if (model.choices.length === 1) {
-        const place: ProcJumpModel['choices'][number] = model.choices[0] as ProcJumpModel['choices'][number];
-        this.jumpNode = place.nodeId ?? null;
-        this.feed_enter(place.feedId);
-        return true;
-      }
-      void this.jump_choose(model);
-      return true;
-    }
-    if (envelope.status === 'error' && envelope.model === undefined) {
-      this.jumpPending = false;
-      this.jumpNote_show(refusalReason_strip(envelope.renderedErr || envelope.rendered || '').replace(/^proc jump:\s*/, ''));
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Asks which place a bare number meant, when it is both a feed and a node.
-   *
-   * @param model - The places the session found.
-   */
-  private async jump_choose(model: ProcJumpModel): Promise<void> {
-    if (this.paneRoot === null) return;
-    const choices: PaneAskChoice[] = model.choices.map((place: ProcJumpModel['choices'][number]): PaneAskChoice => ({
-      value: place.name,
-      label: place.kind === 'feed'
-        ? `FEED ${place.feedId} · ${place.title}`
-        : `NODE ${place.nodeId ?? ''} · ${place.name.replace(/_\d+$/, '')} IN FEED ${place.feedId}`,
-    }));
-    const picked: string | null = await paneAsk_open(this.paneRoot, {
-      kind: 'choose',
-      message: `${model.target} is both a feed and a node: `,
-      choices,
-      commit: 'JUMP',
-    });
-    if (picked !== null && picked.trim() !== '') await this.jump_ask(picked.trim());
-  }
-
-  /**
-   * Says on the bar why a jump went nowhere, for as long as the landed
-   * roster line stays.
-   *
-   * @param reason - The session's reason.
-   */
-  private jumpNote_show(reason: string): void {
-    if (this.rosterCheckTimer !== null) clearTimeout(this.rosterCheckTimer);
-    this.rosterCheck = { landed: reason.toUpperCase() };
-    if (this.canvas.style.display === 'block') { if (this.stateSpan !== null) this.stateSpan.textContent = reason.toUpperCase(); }
-    else this.listing.state_refresh();
-    this.rosterCheckTimer = setTimeout((): void => {
-      this.rosterCheck = null;
-      this.rosterCheckTimer = null;
-      this.listing.state_refresh();
-    }, ROSTER_CHECK_DWELL_MS * 2);
-  }
-
-  /**
-   * Follows the session's roster walk on the bar: `CHECKING CUBE FOR THE
-   * FEED LIST…` while one runs, `FEED LIST CURRENT · n NEW` (or `NOTHING
-   * NEW`) for {@link ROSTER_CHECK_DWELL_MS} when it lands. userB who logs
-   * in after a share, or presses REFRESH, is told what the session is
-   * doing rather than left to wonder whether the feed will appear.
-   *
-   * @param roster - The walk the prompt context names, or none.
-   * @param arrived - The feed ids the prompt context annunciates as arrivals.
-   */
-  private rosterCheck_observe(roster: 'delta' | 'full' | undefined, arrived: number[]): void {
-    if (roster === 'full') {
-      if (this.rosterCheck === 'checking') return;
-      if (this.rosterCheckTimer !== null) { clearTimeout(this.rosterCheckTimer); this.rosterCheckTimer = null; }
-      this.rosterCheck = 'checking';
-      this.listing.state_refresh();
-      return;
-    }
-    if (this.rosterCheck !== 'checking') return;
-    const fresh: number = arrived.filter((id: number): boolean => !this.lastRoster.some((feed: FeedListEntry): boolean => feed.id === id)).length;
-    this.rosterCheck = { landed: fresh > 0 ? `FEED LIST CURRENT · ${fresh} NEW` : 'FEED LIST CURRENT · NOTHING NEW' };
-    this.listing.state_refresh();
-    this.rosterCheckTimer = setTimeout((): void => {
-      this.rosterCheck = null;
-      this.rosterCheckTimer = null;
-      this.listing.state_refresh();
-    }, ROSTER_CHECK_DWELL_MS);
-  }
-
-  /** The bar's count of what is NEW since the last visit, or empty. */
-  private newCount_line(): string {
-    const count: number = this.lastRoster.filter((feed: FeedListEntry): boolean => feed.new === true).length;
-    return count === 0 ? '' : `${count} NEW SINCE YOUR LAST VISIT`;
   }
 
   /**
@@ -1324,73 +961,6 @@ export class DagPanel {
     if (this.rosterShown) this.chooser_show(cleared);
     else this.lastRoster = cleared;
     this.listing.state_refresh();
-  }
-
-  /** The bar's word on the roster walk, or empty. */
-  private rosterCheck_line(): string {
-    if (this.rosterCheck === null) return '';
-    return this.rosterCheck === 'checking' ? 'CHECKING CUBE FOR THE FEED LIST…' : this.rosterCheck.landed;
-  }
-
-  /**
-   * The field's word when the filter keeps every row off stage. A filter
-   * that is a feed's id or `feed_N` name, for a feed the roster lacks, is
-   * asked of the session (`proc feeds N`): a feed shared to this identity
-   * since the roster was walked arrives through that ask, and one CUBE
-   * does not list is answered with why — so a colleague's share is seen,
-   * or its absence explained, on the look that went for it.
-   *
-   * @param text - The filter's text.
-   * @returns The note the field shows.
-   */
-  private filterMiss_note(text: string): HTMLElement {
-    if (text !== this.filterMissText) {
-      this.filterMissText = text;
-      this.feedAsks.clear();
-    }
-    const note: HTMLDivElement = document.createElement('div');
-    note.className = 'feedlist-refusal feedlist-miss';
-    const feedID: number | null = filterFeedID_parse(text);
-    if (feedID === null) {
-      note.textContent = `no feed matches "${text}"`;
-    } else if (!this.feedAsks.has(feedID)) {
-      this.feedAsks.set(feedID, null);
-      note.textContent = `feed_${feedID} is not in the roster; asking CUBE…`;
-      this.handlers.command_run(`proc feeds ${feedID}`);
-    } else {
-      note.textContent = this.feedAsks.get(feedID) ?? `feed_${feedID} is not in the roster; asking CUBE…`;
-    }
-    this.filterMissNote = note;
-    return note;
-  }
-
-  /**
-   * Takes the answer to a filter's ask, if the envelope is one: a listing
-   * of exactly the asked feed joins the roster (the filter then shows it,
-   * marked as an arrival); a refusal naming the feed is written into the
-   * miss note where the ask was made.
-   *
-   * @param envelope - An envelope the pane observes.
-   * @returns Whether the envelope was an ask's answer.
-   */
-  private feedAsk_take(envelope: WireEnvelope): boolean {
-    if (this.feedAsks.size === 0) return false;
-    if (envelope.model?.kind === FEED_LIST_MODEL_KIND) {
-      const roster = feedListModelSchema.safeParse(envelope.model.data);
-      const only: FeedListEntry | undefined = roster.success && roster.data.feeds.length === 1 ? roster.data.feeds[0] : undefined;
-      if (only === undefined || this.feedAsks.get(only.id) !== null) return false;
-      this.feedAsks.set(only.id, 'listed');
-      this.arrivals.add(only.id);
-      this.chooser_show([...this.lastRoster.filter((feed: FeedListEntry): boolean => feed.id !== only.id), only]);
-      return true;
-    }
-    if (envelope.status !== 'error' || envelope.model !== undefined) return false;
-    const reason: string = refusalReason_strip(envelope.renderedErr || envelope.rendered || '');
-    const named: number | null = filterFeedID_parse(/feed_(\d+)/.exec(reason)?.[0] ?? '');
-    if (named === null || this.feedAsks.get(named) !== null) return false;
-    this.feedAsks.set(named, reason);
-    if (this.filterMissNote !== null && this.filterMissNote.isConnected) this.filterMissNote.textContent = reason;
-    return true;
   }
 
   /**
@@ -1443,7 +1013,7 @@ export class DagPanel {
   public list_reset(): void {
     this.pendingFeedId = null;
     barState_clear(this.stateSpan, 'wait');
-    this.watch_release();
+    this.watch.watch_release();
     this.facts.replaceChildren();
     this.scene.selection_clear();
     this.canvas.style.display = 'none';
@@ -1496,7 +1066,7 @@ export class DagPanel {
 
   /** Leaves the graph whole (watch, canvas, pin, title, facts): RUNS over a graph once left all of it standing. */
   private graph_leave(): void {
-    this.watch_release();
+    this.watch.watch_release();
     this.canvas.style.display = 'none';
     this.pinnedFeedId = null;
     this.requestedFeedId = null;

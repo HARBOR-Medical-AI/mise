@@ -113,3 +113,35 @@ describe('a DAG pane closed', () => {
     }
   });
 });
+
+describe('a DAG pane\'s roster line', () => {
+  it('a jump that misses says why; a full roster check after it reads CHECKING, and the jump\'s note never clears it when its time would have come', () => {
+    const { root, parts } = pane_make();
+    const [canvas, title, facts, empty, pill, feeds] = parts as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    const panel = new DagPanel(canvas, title, facts, empty, pill, feeds, {} as never);
+    // The status line, as the bar reads it: the roster line's own (features/dag/rosterLine.ts).
+    const line = (): string => (panel as unknown as { rosterLine: { rosterCheck_line: () => string } }).rosterLine.rosterCheck_line();
+    jest.useFakeTimers();
+    try {
+      // A jump asked for (JUMP TO), and the session refused it.
+      (panel as unknown as { jump: { jumpPending: boolean } }).jump.jumpPending = true;
+      panel.envelope_observe({ status: 'error', rendered: '', renderedErr: 'proc jump: no feed or node answers to 9999' } as never);
+      expect(line()).toBe('NO FEED OR NODE ANSWERS TO 9999');
+      // The session begins its full walk of the roster: the line says so, at once.
+      panel.promptContext_observe({ procWarmup: { roster: 'full', arrived: [] } } as never);
+      expect(line()).toBe('CHECKING CUBE FOR THE FEED LIST…');
+      // When the jump's note would have gone, the check stands: one timer, the check's.
+      jest.advanceTimersByTime(10_001);
+      expect(line()).toBe('CHECKING CUBE FOR THE FEED LIST…');
+      // The walk ends: what it found stands for its dwell, then goes.
+      panel.promptContext_observe({ procWarmup: { roster: 'delta', arrived: [] } } as never);
+      expect(line()).toBe('FEED LIST CURRENT · NOTHING NEW');
+      jest.advanceTimersByTime(5_001);
+      expect(line()).toBe('');
+    } finally {
+      jest.useRealTimers();
+      panel.dispose();
+      root.remove();
+    }
+  });
+});

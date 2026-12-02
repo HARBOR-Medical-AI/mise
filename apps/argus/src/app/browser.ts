@@ -13,36 +13,29 @@
  * browser's binding and history, the preview provider and the readers.
  */
 import { DAG_MODEL_KINDS, EDIT_CONFIRM_BYTES, path_isEditable, pipelineDiagramModelSchema, type PipelineDiagramNode, path_quote, arg_quote } from '@fnndsc/menu';
+
+import type { CatalogueBinding } from './desktop.js';
+import type { HostContext } from './hostContext.js';
 import { outcome_succeeded } from './lineRun.js';
-import { editAsk_render, editLine_compose } from '../features/edit/line.js';
+import { link_compose } from './link.js';
+import type { FileText } from './nodeOverlay.js';
+import type { PaneInstance } from './panes.js';
+import { ansi_strip } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskRequest } from '../features/ask/paneAsk.js';
-import { browserDownload_save, downloadId_make, type DownloadOutcome } from '../features/files/download.js';
+import { editAsk_render, editLine_compose } from '../features/edit/line.js';
 import { refusalWords_extract } from '../features/files/answer.js';
+import { browserDownload_save, downloadId_make, type DownloadOutcome } from '../features/files/download.js';
+import { extension_isImage, type FileAction, type FsListingEntry, type GlimpseNode, type PreviewProvider } from '../features/files/entries.js';
+import { FilesPanel } from '../features/files/panel.js';
 import { transfer_watch, type TransferRow } from '../features/files/transfer.js';
-import { FilesPanel, extension_isImage, type FileAction, type FsListingEntry, type GlimpseNode, type PreviewProvider } from '../features/files/panel.js';
 import type { GatherSeries } from '../features/gather/panel.js';
 import { DICOM_FILE_PATTERN, VOLUME_FILE_PATTERN, seriesFolder_is } from '../features/image/engine.js';
 import type { ListingAction } from '../features/roster/row.js';
 import { FILE_ROW_ROSTER, FILES_SELECTION_ROSTER, type FileRowFacts, type FilesSelectionFacts } from '../features/roster/verbs.js';
-import type { CatalogueBinding } from './desktop.js';
-import type { HostContext } from './hostContext.js';
-import type { FileText } from './nodeOverlay.js';
-import type { PaneInstance } from './panes.js';
-import { link_compose } from './link.js';
 
 /** Files the surface shows as a table: every table on this surface is a listing. */
 export const TABLE_FILE_PATTERN: RegExp = /\.(csv|tsv)$/i;
-
-/**
- * Strips ANSI escape sequences from rendered text.
- *
- * @param text - The ANSI-decorated text.
- * @returns The plain text.
- */
-export function ansi_strip(text: string): string {
-  return text.replace(/\x1b\[[0-9;:]*[A-Za-z]/g, '');
-}
 
 /**
  * Whether a path names something an image pane draws rather than a text

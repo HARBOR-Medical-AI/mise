@@ -10,9 +10,10 @@
  * @module
  */
 import { pipelineDiagramModelSchema, DAG_MODEL_KINDS, type PipelineDiagramModel, type PipelineDiagramNode, type WireEnvelope, arg_quote } from '@fnndsc/menu';
-import { ChrisSpace, type SceneNode } from '../scene/chrisSpace.js';
+
 import type { ArgusClient, ExecuteOutcome } from '../calypso/client.js';
-import type { FsListing } from '../features/files/panel.js';
+import type { FsListing } from '../features/files/entries.js';
+import { ChrisSpace, type SceneNode } from '../scene/chrisSpace.js';
 
 /** How long each pipeline holds the stage. */
 const CYCLE_MS: number = 20000;

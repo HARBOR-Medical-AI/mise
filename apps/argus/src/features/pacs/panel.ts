@@ -44,7 +44,8 @@
 import { pacsQueryModelSchema, pacsServersModelSchema, PACS_QUERY_MODEL_KIND, PACS_SERVERS_MODEL_KIND, type PacsPatient, type PacsProvenance, type PacsQueryModel, type PacsSeries, type PacsServer, type PacsStudy, type WireEnvelope, patientAddress_format, arg_quote, word_write } from '@fnndsc/menu';
 import { QUERY_LINE_HIDDEN, paneQuery_line, paneQuery_parse, paneQuery_set, type PaneQuery } from './paneQuery.js';
 import type { ProgressMessage } from '../../calypso/client.js';
-import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
+import { Listing } from '../roster/listing.js';
+import { listingChild_declare, type ListingStateParts } from '../roster/declaration.js';
 import { PACS_PATIENT_ROSTER, PACS_SERIES_ROSTER, PACS_STUDY_ROSTER, verbRule_get, type PacsSeriesFacts } from '../roster/verbs.js';
 import type { GatherSeries } from '../gather/panel.js';
 import {

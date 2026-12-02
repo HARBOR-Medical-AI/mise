@@ -8,23 +8,9 @@
  */
 import { mark_use, svg } from './marks.js';
 import type { QuestionControl } from './model.js';
+import { el } from '../takeover/el.js';
 
 export { svg };
-
-/**
- * Makes an element with a class and optional text.
- *
- * @param tag - The tag.
- * @param className - Its classes.
- * @param text - Its text, when it has some.
- * @returns The element.
- */
-export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const node: HTMLElementTagNameMap[K] = document.createElement(tag);
-  node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 /**
  * Makes a pill button.

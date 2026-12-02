@@ -13,16 +13,11 @@
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
-import {
-  Listing,
-  listingNumbering_set,
-  listingChild_declare,
-  listingState_compose,
-  listingTemplate_build,
-  type ListingBlock,
-  type ListingDeclaration,
-  type ListingStateParts,
-} from '../../src/features/roster/listing.js';
+
+import { listingChild_declare, type ListingBlock, type ListingDeclaration, type ListingStateParts } from '../../src/features/roster/declaration.js';
+import { listingTemplate_build } from '../../src/features/roster/level.js';
+import { Listing, listingState_compose } from '../../src/features/roster/listing.js';
+import { listingNumbering_set } from '../../src/features/roster/numbering.js';
 import type { ListingTrait } from '../../src/features/roster/row.js';
 
 /** One fake entry: enough shape for a glyph, a name and a sortable size. */

@@ -19,9 +19,11 @@
  */
 import type { PacsSeries } from '@fnndsc/menu';
 import { path_quote, arg_quote, home_path } from '@fnndsc/menu';
+
 import { Cohort } from './cohort.js';
 import { seriesBadge_build, seriesTraits_build } from '../pacs/panel.js';
-import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
+import { listingChild_declare, type ListingStateParts } from '../roster/declaration.js';
+import { Listing } from '../roster/listing.js';
 import type { ListingAction, ListingTrait } from '../roster/row.js';
 import {
   GATHER_COHORT_ROSTER, GATHER_SERIES_ROSTER, verbRule_get,
