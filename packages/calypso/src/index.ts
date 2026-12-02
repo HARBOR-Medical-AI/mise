@@ -59,7 +59,8 @@ export {
 } from '@fnndsc/menu';
 export { type HostedEngine, type CompletionResult } from './daemon/engine.js';
 export { token_generate, token_writeFile, token_matches, ATTACH_TOKEN_ENV } from './daemon/token.js';
-export { CalypsoDaemon, type DaemonOptions, type EditOutcome } from './daemon/server.js';
+export { CalypsoDaemon, type DaemonOptions } from './daemon/server.js';
+export { type EditOutcome } from './daemon/surfaceReplies.js';
 export {
   HOST_CONTROL_OFF,
   HOST_CONTROL_TIERS,

@@ -6,8 +6,8 @@
  * engine. A surface attaches with the contract version and the attach token
  * (compared in constant time); once attached it drives the engine with
  * `execute` and `complete` messages and receives `result` and completion
- * replies. Command execution is serialized per connection — shell semantics,
- * and what keeps each command's error boundary correct.
+ * replies. Command execution takes turns on the session (commandLane.ts) —
+ * shell semantics, and what keeps each command's error boundary correct.
  *
  * All attached surfaces share one session. A **session bus** broadcasts every
  * result envelope to the *other* attached surfaces (tagged with the surface
@@ -22,43 +22,46 @@
  * own CUBE session, established by the launcher exactly as the CLI does;
  * surfaces authenticate to the daemon, not to CUBE.
  *
+ * Key components:
+ * - CalypsoDaemon: the daemon: attach, the message routes, the session bus, and the engine's surface seams.
+ * - DaemonOptions: what a daemon is made with.
+ * - PromptRelay: a question on its way to a surface.
+ * - DAEMON_SURFACE: the bus tag of what the daemon itself originates.
+ *
+ * Typical usage:
+ * ```ts
+ * const daemon: CalypsoDaemon = new CalypsoDaemon({ engine, token });
+ * const port: number = await daemon.start();
+ * ```
+ *
+ * Dependencies: ws; the wire contract of `@fnndsc/menu`; commandLane.ts (the running lines), httpRoutes.ts (plain
+ * HTTP), surfaceReplies.ts (requests open on surfaces), hostPtyRelay.ts, terminals.ts.
+ *
  * @module
  */
-import type { ElevationDoor } from './elevation.js';
-import { instanceRequest_serve, type InstanceFacts } from './instance.js';
-import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer, WebSocket, type RawData } from 'ws';
-import type { HostedEngine, CompletionResult } from './engine.js';
-import { staticRequest_handle } from './static.js';
-import { vfsHeaders_build } from './vfsHeaders.js';
-import { attachRequest_refusal, attachOrigins_read } from './attachOrigin.js';
-import { UploadHold, upload_take, uploadCeiling_read, type UploadRefusal, type UploadTaken } from './uploadHold.js';
-import { token_matches } from './token.js';
-import { RequestBroker } from './broker.js';
-import { CONTRACT_VERSION } from '@fnndsc/menu';
-import { clientMessage_parse, attach_parse } from '@fnndsc/menu';
-import type { ServerMessage, executeMessageSchema, completeRequestSchema, cancelMessageSchema, stopMessageSchema, ProgressEvent, PromptContext, PromptKind, PromptPath, FileDeliverRequest, Regard, WatchState, AmbientEvent, ClosingCause } from '@fnndsc/menu';
-import type { z } from 'zod';
-import type { PtySpawn, Terminals, TerminalViewer } from './terminals.js';
-import { hostPty_start, type HostPtyRun, type HostPtyTerminal } from './hostPty.js';
-import { Lane, LOCKS_ALL, type Hold, type LockSet } from './lane.js';
-import { claim_match, claimCandidates_list, type SurfaceClaim } from './claims.js';
-import { DownloadLedger, downloadId_valid, type DownloadReport, type OpenedFile } from './downloads.js';
-import { byteStream_normalise, errorFacts_read, vfsBreak_format } from './vfsBreak.js';
 
-/**
- * The largest file `POST /vfs` will take, in bytes.
- *
- * A cap rather than a stream to the store: the route exists so an operator
- * can put a document, a manifest or an image into the folder they are
- * looking at, and a surface able to post unbounded bytes to a loopback port
- * is a surface able to fill the machine.
- */
-export const VFS_POST_LIMIT: number = 256 * 1024 * 1024;
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { CONTRACT_VERSION, clientMessage_parse, attach_parse } from '@fnndsc/menu';
+import type { ServerMessage, ClientMessage, completeRequestSchema, cancelMessageSchema, ProgressEvent, PromptContext, PromptKind, PromptPath, FileDeliverRequest, Regard, WatchState, AmbientEvent, ClosingCause } from '@fnndsc/menu';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
+import type { z } from 'zod';
+
+import { attachRequest_refusal, attachOrigins_read } from './attachOrigin.js';
+import { claim_match, claimCandidates_list, type SurfaceClaim } from './claims.js';
+import { CommandLane, type CommandSlot, type ExecuteMessage, type LineOutcome } from './commandLane.js';
+import type { ElevationDoor } from './elevation.js';
+import type { HostedEngine, CompletionResult } from './engine.js';
+import { HostPtyRelay } from './hostPtyRelay.js';
+import { DaemonHttp } from './httpRoutes.js';
+import type { InstanceFacts } from './instance.js';
+import { surfaceFromAttach_build, surface_isBrowser, type Surface } from './surface.js';
+import { SurfaceReplies, type DeliverOutcome, type EditOutcome } from './surfaceReplies.js';
+import type { PtySpawn, Terminals, TerminalViewer } from './terminals.js';
+import { token_matches } from './token.js';
 
 /**
  * The hosting process's stack identity, sent to surfaces in the attach ack.
@@ -82,61 +85,13 @@ export interface DaemonStackInfo {
   cumin?: string;
 }
 
-type ExecuteMessage = z.infer<typeof executeMessageSchema>;
 type CompleteRequest = z.infer<typeof completeRequestSchema>;
 type CancelMessage = z.infer<typeof cancelMessageSchema>;
-type StopMessage = z.infer<typeof stopMessageSchema>;
-
-/** How long a stopped command has to end before the session abandons it. */
-export const STOP_GRACE_MS: number = 3000;
-
-/** How long a STOP pressed while its command waits still applies when the command starts. */
-export const STOP_PENDING_MS: number = 10000;
-
-/** An attached surface: its socket, bus id, and locally executable capabilities. */
-interface Surface {
-  socket: WebSocket;
-  id: string;
-  capabilities: {
-    shellCommands: boolean;
-    hiddenInput: boolean;
-    fileDelivery: boolean;
-    localFilesystem: boolean;
-    color: boolean;
-    /** The subjects its own language answers for (claims.ts). */
-    claims: SurfaceClaim[];
-    /** The terminal it draws, when it is a terminal's chell. */
-    terminal?: string;
-    /** Its own terminal's type and size, when the surface is one (a chell in a real terminal). */
-    tty?: HostPtyTerminal;
-    /** Raised to MANAGE with the person's password (`elevate`): its lines may start tasks, as the daemon's own `tasks` tier would let them. */
-    tasksGranted: boolean;
-  };
-}
 
 /** One scrollback entry: an envelope and the surface that produced it. */
 interface SessionEntry {
   surface: string;
   envelope: CommandEnvelope;
-}
-
-/**
- * Where a delivered file landed, returned by {@link CalypsoDaemon.deliver_current}.
- *
- * @property location - The surface's honest account of the destination.
- * @property bytes - How many bytes it delivered.
- */
-export interface DeliverOutcome {
-  location: string;
-  bytes: number;
-}
-
-/** The result of a surface's local edit, returned by {@link CalypsoDaemon.edit_current}. */
-export interface EditOutcome {
-  content: string;
-  changed: boolean;
-  /** The surface opened an editor that stays open; its saves are lines of their own. */
-  opened?: boolean;
 }
 
 /** The default number of envelopes retained for scrollback replay. */
@@ -176,69 +131,6 @@ export interface TelemetrySnapshot {
   cube?: { msPerPage: number; samples: number };
   state?: { running: number; runningFeeds: number; scheduled: number; errored: number; erroredFeeds: number };
 }
-
-/**
- * One running line: whose it is, what it holds of the session, and how it
- * is stopped. Output, progress and questions are routed by it.
- */
-interface CommandSlot {
-  /** The daemon's own name for the line, which the engine's STOP names. */
-  key: string;
-  origin: Surface;
-  id: string;
-  /**
-   * Whether the line is surface-internal. A pane's silent refresh must
-   * never interrupt the operator with a question it invented, so an ask
-   * raised under one is refused rather than shown.
-   */
-  instrument: boolean;
-  line: string;
-  startedAt: number;
-  /** What it holds of the session while it works. */
-  want: LockSet;
-  /** Its hold, or null while it waits on a person. */
-  hold: Hold | null;
-  /** Whether it waits aside on a task, where its surface's STOP still reaches it. */
-  asideStoppable: boolean;
-  /** Abandons it: the session stops waiting for it. */
-  abandon: (() => void) | null;
-}
-
-/**
- * A line's exit status, as `$?` holds it and a remote `chell -c` exits with.
- * The status the engine left when the line ended is the line's: `false ||
- * pwd` answered an error and ended 0. A line that threw fails with its own
- * status when it set one and 1 otherwise. Only a line the engine never
- * ended (stopped before it ran, abandoned) is judged by its answers.
- *
- * @param envelopes - What the line answered; undefined when it threw.
- * @param failureReason - Why it threw, when it did.
- * @param lineExit - The status the engine left when the line ended.
- * @returns The status.
- *
- * @example
- * ```ts
- * lineExit_derive([{ status: 'ok', rendered: 'nothing closed\n' }], undefined, 1); // 1
- * lineExit_derive([{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }], undefined, 0); // 0
- * ```
- */
-export function lineExit_derive(envelopes: CommandEnvelope[] | undefined, failureReason: string | undefined, lineExit: number | undefined): number {
-  if (failureReason !== undefined) return lineExit !== undefined && lineExit !== 0 ? lineExit : 1;
-  if (lineExit !== undefined) return lineExit;
-  return envelopes?.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') === true ? 1 : 0;
-}
-
-/**
- * Whether a surface is a browser: it speaks a language of its own (claims)
- * and runs no shell.
- *
- * @param surface - The surface.
- * @returns True for a browser.
- */
-function surface_isBrowser(surface: Surface): boolean {
-  return !surface.capabilities.shellCommands && surface.capabilities.claims.length > 0;
-}
-
 
 export interface DaemonOptions {
   engine: HostedEngine;
@@ -331,12 +223,8 @@ export class CalypsoDaemon {
   private stale: boolean = false;
   /** The terminals this daemon offers, or null when it offers none (no pty here). */
   private terminals: Terminals | null = null;
-  /** Starts host ptys for a terminal surface's `!` under host control; null when node-pty is not built here. */
-  private ptySpawn: PtySpawn | null = null;
-  /** The facts this daemon proves itself by at `/instance`; null until its record is written. */
-  private instance: InstanceFacts | null = null;
-  /** The `!` commands running on host ptys, by id, with the surface they draw on. */
-  private readonly hostPtys: Map<string, { surface: Surface; run: HostPtyRun }> = new Map();
+  /** The `!` commands running on host ptys of the daemon's own (hostPtyRelay.ts). */
+  private readonly hostPtyRelay: HostPtyRelay;
   private readonly codeCheck: (() => void) | undefined;
   /** Where the daemon's own operational lines go. */
   private readonly log: (line: string) => void;
@@ -356,72 +244,29 @@ export class CalypsoDaemon {
 
   /** Whether a foreground command is executing right now. */
   public busy_get(): boolean {
-    return [...this.running].some((slot: CommandSlot): boolean => slot.hold !== null);
+    return this.commandLane.busy_get();
   }
 
-  private readonly webRoot: string | undefined;
+  /** The plain HTTP side: the file route, the session's facts, the web root (httpRoutes.ts). */
+  private readonly http: DaemonHttp;
   private wss: WebSocketServer | null = null;
   private httpServer: Server | null = null;
-  /**
-   * Execution takes turns across the whole session (lane.ts): one command
-   * works at a time, so a prompt raised mid-command has one unambiguous
-   * surface to ask, the one holding the lane. A command waiting on a person
-   * gives the lane up until the answer comes (`person_await`).
-   */
-  private readonly lane: Lane = new Lane();
+  /** The running lines: their turns, their slots, the waits on a person, and STOP (commandLane.ts). */
+  private readonly commandLane: CommandLane;
   /** The questions open now, by the surface asked: what, and since when. */
   private readonly questionsOpen: Map<Surface, { message: string; at: number }> = new Map();
   /** The session's retained regard: the last indication from any surface. */
   private regard: Regard | null = null;
   /** Unsubscribes from the engine's ambient events; null until started. */
   private ambientStop: (() => void) | null = null;
-  /**
-   * The line the code runs inside: several may run at once, so each keeps
-   * its own slot, and whatever it raises (output, a question, a pipe
-   * segment) goes to its own surface.
-   */
-  private readonly slotScope: AsyncLocalStorage<CommandSlot> = new AsyncLocalStorage<CommandSlot>();
-  /** The lines running now, waiting aside or not, in the order they started. */
-  private readonly running: Set<CommandSlot> = new Set();
-  /** Names each line for the engine. */
-  private lineCount: number = 0;
-  /** Surfaces whose STOP found their command still waiting its turn, and when. */
-  private readonly stopPending: Map<Surface, number> = new Map();
-
-  /** The surface of the line the code runs inside, or null outside any. */
-  private get currentOrigin(): Surface | null {
-    return this.slotScope.getStore()?.origin ?? null;
-  }
-
-  /** The surface's id for the line the code runs inside, or null outside any. */
-  private get currentId(): string | null {
-    return this.slotScope.getStore()?.id ?? null;
-  }
-
-  /** Whether the line the code runs inside is surface-internal. */
-  private get currentInstrument(): boolean {
-    return this.slotScope.getStore()?.instrument === true;
-  }
-  // One RequestBroker per surface-delegated request kind. The broker owns the
-  // whole correlation lifecycle uniformly: id generation, close-guard,
-  // origin-validated settles, listener cleanup. See broker.ts.
-  private readonly prompts: RequestBroker<string> = new RequestBroker<string>('p', 'surface disconnected before answering');
-  private readonly pipes: RequestBroker<Buffer> = new RequestBroker<Buffer>('x', 'surface disconnected before returning pipe output');
-  private readonly shells: RequestBroker<number> = new RequestBroker<number>('h', 'surface disconnected before returning the shell result');
-  /** The downloads this daemon is serving, for their progress (downloads.ts). */
-  private readonly downloads: DownloadLedger = new DownloadLedger();
-  /** The bytes this daemon holds for uploads in flight, under its ceiling (uploadHold.ts). */
-  private readonly uploads: UploadHold;
-  private readonly edits: RequestBroker<EditOutcome> = new RequestBroker<EditOutcome>('e', 'surface disconnected before returning the edit');
-  /** Lines run by a surface's own language, by the surface that claims them. */
-  private readonly surfaceLines: RequestBroker<{ rendered: string; status: 'ok' | 'error' }> = new RequestBroker<{ rendered: string; status: 'ok' | 'error' }>('l', 'the surface that answers for this line went away before answering');
+  /** The requests open on surfaces, and the replies that settle them (surfaceReplies.ts). */
+  private readonly replies: SurfaceReplies = new SurfaceReplies();
   /** Each surface's terminal viewer: which terminals it draws. */
   private readonly viewerOf: Map<Surface, TerminalViewer> = new Map();
   /** The browser that last did something: the one a claimed line goes to when no terminal of its own typed it. */
   private browserActive: Surface | null = null;
   /** Subjects a surface claimed whole this session, so a line in one is refused by name when none is attached. */
   private readonly claimedSeen: Set<string> = new Set();
-  private readonly deliveries: RequestBroker<DeliverOutcome> = new RequestBroker<DeliverOutcome>('d', 'surface disconnected before the file was delivered');
 
   /**
    * @param options - The engine to host, the attach token, the bind address,
@@ -437,13 +282,22 @@ export class CalypsoDaemon {
     this.telemetryProvider = options.telemetryProvider;
     this.stack = options.stack;
     this.backend = options.backend;
-    this.webRoot = options.webRoot;
-    this.uploads = new UploadHold(options.uploadHeld ?? uploadCeiling_read(process.env));
     this.hostControl = options.hostControl ?? [];
     this.engineCommands = options.engineCommands_list;
     this.elevation = options.elevation;
     this.codeCheck = options.codeCheck;
     this.log = options.log ?? ((line: string): void => { console.error(line); });
+    this.http = new DaemonHttp(this.engine, this.token, {
+      ...(options.webRoot !== undefined ? { webRoot: options.webRoot } : {}),
+      ...(options.backend !== undefined ? { backend: options.backend } : {}),
+      ...(options.uploadHeld !== undefined ? { uploadHeld: options.uploadHeld } : {}),
+    }, this.log);
+    this.hostPtyRelay = new HostPtyRelay((socket: WebSocket, message: ServerMessage): void => { this.send(socket, message); }, this.log);
+    this.commandLane = new CommandLane(this.engine, {
+      stopper_resolve: (surface: Surface): Surface => this.stopper_resolve(surface),
+      surface_isAttached: (surface: Surface): boolean => this.surfaces.has(surface),
+      line_finish: (slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): Promise<void> => this.line_finish(slot, message, outcome),
+    });
   }
 
   /**
@@ -465,7 +319,7 @@ export class CalypsoDaemon {
    * daemon.ptySpawn_set(await ptySpawn_load());
    */
   public ptySpawn_set(spawn: PtySpawn | null): void {
-    this.ptySpawn = spawn;
+    this.hostPtyRelay.spawn_set(spawn);
   }
 
   /**
@@ -476,7 +330,7 @@ export class CalypsoDaemon {
    * daemon.instance_set({ probeKey, identity, pid: process.pid, booted });
    */
   public instance_set(facts: InstanceFacts): void {
-    this.instance = facts;
+    this.http.instance_set(facts);
   }
 
   /**
@@ -508,12 +362,12 @@ export class CalypsoDaemon {
       const index: { jobs: number; feeds: number } = { jobs: snapshot.jobs, feeds: snapshot.feeds };
       // The lane rides the heartbeat: which command holds it, for how long,
       // and how many wait behind it. A surface reads it as a gauge.
-      const working: CommandSlot | undefined = [...this.running].find((slot: CommandSlot): boolean => slot.hold !== null && !slot.instrument);
+      const working: CommandSlot | undefined = this.commandLane.foreground_find();
       const lane = {
         running: working !== undefined
           ? { line: working.line, sinceMs: Math.round(performance.now() - working.startedAt), surface: working.origin.id }
           : null,
-        waiting: this.lane.waiting,
+        waiting: this.commandLane.waiting,
         // Questions open: each one's command has stepped out of the lane.
         questions: [...this.questionsOpen].map(([surface, open]) => ({ surface: surface.id, message: open.message, sinceMs: Math.round(performance.now() - open.at) })),
         // The joblets running: a restart asked from any surface says it ends them.
@@ -569,40 +423,7 @@ export class CalypsoDaemon {
   public start(): Promise<number> {
     return new Promise((resolve: (port: number) => void, reject: (err: Error) => void) => {
       const httpServer: Server = createServer(
-        (request: IncomingMessage, response: ServerResponse) => {
-          const requestPath: string = (request.url ?? '/').split('?')[0] ?? '/';
-          if (requestPath === '/vfs') {
-            // A file route that throws is answered and said, never left to end the session.
-            this.vfs_serve(request, response).catch((error: unknown): void => {
-              this.log(`[!] vfs: ${request.url?.split('?')[0] ?? '/vfs'}: ${errorFacts_read(error).message}`);
-              if (!response.headersSent) {
-                response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-                response.end(`the session could not serve that file: ${errorFacts_read(error).message}`);
-              } else {
-                response.destroy();
-              }
-            });
-            return;
-          }
-          if (requestPath === '/instance') {
-            instanceRequest_serve(request, response, this.instance);
-            return;
-          }
-          if (requestPath === '/backend') {
-            this.backend_serve(request, response);
-            return;
-          }
-          if (requestPath === '/joblets') {
-            this.joblets_serve(request, response);
-            return;
-          }
-          if (this.webRoot !== undefined) {
-            staticRequest_handle(this.webRoot, request, response);
-            return;
-          }
-          response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-          response.end('not found');
-        },
+        (request: IncomingMessage, response: ServerResponse): void => { this.http.request_route(request, response); },
       );
       // An attach from a browser says which page asked; only this daemon's own page, or one named by its
       // operator, is taken (attachOrigin.ts). A program sends no origin and is asked for its token as ever.
@@ -638,7 +459,7 @@ export class CalypsoDaemon {
     // A terminal's chell is a child of this process: it goes with it, and so
     // does a program running on a host pty.
     this.terminals?.stop();
-    for (const held of this.hostPtys.values()) held.run.stop();
+    this.hostPtyRelay.ptys_stop();
     if (this.telemetryTimer !== null) {
       clearInterval(this.telemetryTimer);
       this.telemetryTimer = null;
@@ -665,317 +486,11 @@ export class CalypsoDaemon {
   }
 
   /**
-   * Says which backend the session runs over, before a surface builds:
-   * `{"backend": "chris"}`. A surface chooses its composition from it, and
-   * the attach answer says the same once it attaches. The attach token gates
-   * it as it gates `/vfs` (a wrong one is not found).
-   *
-   * @param request - The incoming HTTP request.
-   * @param response - The response to write.
-   */
-  private backend_serve(request: IncomingMessage, response: ServerResponse): void {
-    const query: URLSearchParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
-    if (!token_matches(this.token, query.get('token') ?? '')) {
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end('not found');
-      return;
-    }
-    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    response.end(JSON.stringify({ backend: this.backend ?? null }));
-  }
-
-  /**
-   * Says which joblets run now (`line &`): `{"joblets": [{number, line,
-   * waiting}]}`. A host about to restart the session (porter, for a new
-   * release) asks first, since a restart ends them (#1273). Gated by the
-   * attach token, as `/backend` is.
-   *
-   * @param request - The incoming HTTP request.
-   * @param response - The response to write.
-   */
-  private joblets_serve(request: IncomingMessage, response: ServerResponse): void {
-    const query: URLSearchParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
-    if (!token_matches(this.token, query.get('token') ?? '')) {
-      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end('not found');
-      return;
-    }
-    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    response.end(JSON.stringify({ joblets: this.engine.joblets_running?.() ?? [] }));
-  }
-
-  /**
-   * Serves one ChRIS file's bytes over HTTP: `GET /vfs?path=...&token=...`.
-   *
-   * The route exists so browser surfaces can render file content natively
-   * (an image in a panel) instead of through the terminal stream. It is
-   * gated by the same attach token as the wire (compared in constant time)
-   * and requires the hosted engine to provide `file_read`; refusals and
-   * failures answer 404 so the response does not confirm what exists.
-   *
-   * With `download=1` the same bytes come down as an attachment named for
-   * the file, which is how a browser is told to save rather than show: a
-   * surface's DOWNLOAD is this URL behind an anchor, so a file reaches the
-   * operator's disk the way every other download does.
-   *
-   * @param request - The incoming HTTP request.
-   * @param response - The response to write.
-   */
-  private async vfs_serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const refuse = (status: number, message: string): void => {
-      response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
-      response.end(message);
-    };
-    const query: URLSearchParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
-    if (!token_matches(this.token, query.get('token') ?? '')) {
-      refuse(404, 'not found');
-      return;
-    }
-    // A download's stop changes something, and so is a POST: a GET changes nothing here, which is what
-    // lets a door in front ask only a request that is not a GET where it came from.
-    const stopping: boolean = query.has('cancel');
-    // One ask names one download for one purpose: a stop and a progress ask together, or either twice, would
-    // leave it to the order of reading which download is meant.
-    if (query.getAll('cancel').length + query.getAll('progress').length > 1) {
-      refuse(400, 'one of progress or cancel, once');
-      return;
-    }
-    if (request.method === 'POST' && !stopping) {
-      await this.vfs_receive(request, response, query, refuse);
-      return;
-    }
-    if (stopping && request.method !== 'POST') {
-      response.setHeader('allow', 'POST');
-      refuse(405, 'a download is stopped by POST');
-      return;
-    }
-    if (request.method !== 'GET' && request.method !== 'HEAD' && request.method !== 'POST') {
-      refuse(405, 'method not allowed');
-      return;
-    }
-    // A download's progress, and its stop: the surface asks by its own id.
-    const asked: string | null = query.get('progress') ?? query.get('cancel');
-    if (asked !== null) {
-      const id: string | null = downloadId_valid(asked) ? asked : null;
-      if (id !== null && stopping) this.downloads.cancel(id);
-      const report: DownloadReport | null = id === null ? null : this.downloads.report(id);
-      response.writeHead(report === null ? 404 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify(report ?? { reason: 'no such download' }));
-      return;
-    }
-    const filePath: string | null = query.get('path');
-    const read = this.engine.file_read?.bind(this.engine);
-    if (filePath === null || filePath.length === 0 || read === undefined) {
-      refuse(404, 'not found');
-      return;
-    }
-    const open = this.engine.file_stream?.bind(this.engine);
-    // A download's probe asks by HEAD: the file's headers, its bytes held.
-    if (open !== undefined && (request.method === 'GET' || (request.method === 'HEAD' && query.get('probe') === '1'))) {
-      await this.vfs_stream(open, filePath, query, response, refuse);
-      return;
-    }
-    try {
-      const bytes: Buffer = await read(filePath);
-      response.writeHead(200, vfsHeaders_build(filePath, query.get('download') === '1', bytes.length));
-      response.end(request.method === 'HEAD' ? undefined : bytes);
-    } catch (error: unknown) {
-      // The kernel says why it refused (status and a line); the route
-      // passes both on. It used to answer 404 for everything, and a
-      // surface could only say REFUSED.
-      const named: { status?: unknown; reason?: unknown } = error as { status?: unknown; reason?: unknown };
-      if (typeof named.status === 'number' && typeof named.reason === 'string') {
-        refuse(named.status, named.reason);
-        return;
-      }
-      refuse(404, 'not found');
-    }
-  }
-
-  /**
-   * Serves one file's bytes as they arrive: the length in the header when
-   * the store gave one (so a browser draws its own progress), the body
-   * piped, nothing held whole. A 3.7 GB DICOM used to be read into one
-   * buffer behind a 30 s deadline and answered 404. A failure to open the
-   * file answers with the kernel's status and reason. The status waits for
-   * CUBE's first byte, so a file whose bytes never start is a 502 that says
-   * why. A break after bytes have gone cuts the socket, which the porter and
-   * the browser see as a body that stopped rather than a short file. Either
-   * break is one line in the daemon's log (vfsBreak.ts): the path, the bytes
-   * sent of the size CUBE stated, the time taken and the cause.
-   *
-   * @param open - The engine's stream seam.
-   * @param filePath - The file asked for.
-   * @param query - The request's query (`download=1` names an attachment).
-   * @param response - The response to write.
-   * @param refuse - Answers a refusal before any byte is sent.
-   *
-   * A download with an id (`dl`) is counted for its progress; its probe
-   * (HEAD, `probe=1`) opens the file and answers the headers alone, holding the
-   * stream for the save that follows (downloads.ts).
-   */
-  private async vfs_stream(
-    open: (filePath: string) => Promise<OpenedFile>,
-    filePath: string,
-    query: URLSearchParams,
-    response: ServerResponse,
-    refuse: (status: number, message: string) => void,
-  ): Promise<void> {
-    const startedAt: number = Date.now();
-    const dl: string | null = downloadId_valid(query.get('dl')) ? query.get('dl') : null;
-    const probe: boolean = dl !== null && query.get('probe') === '1';
-    // The browser's save takes the file its probe opened, when one is held.
-    // A cancelled download stays cancelled: its save is refused, not begun again.
-    if (dl !== null && this.downloads.cancelled(dl)) {
-      refuse(410, 'cancelled');
-      return;
-    }
-    let opened: OpenedFile | null = dl !== null && !probe ? this.downloads.claim(dl) : null;
-    if (opened === null) {
-      if (dl !== null) this.downloads.begin(dl, filePath);
-      try {
-        opened = await open(filePath);
-      } catch (error: unknown) {
-        const named: { status?: unknown; reason?: unknown } = error as { status?: unknown; reason?: unknown };
-        const known: boolean = typeof named.status === 'number' && typeof named.reason === 'string';
-        if (dl !== null) this.downloads.fail(dl, known ? String(named.reason) : 'not found');
-        if (known) refuse(named.status as number, named.reason as string);
-        else refuse(404, 'not found');
-        return;
-      }
-    }
-    const headers: Record<string, string | number> = vfsHeaders_build(filePath, query.get('download') === '1', opened.size);
-    if (probe && dl !== null) {
-      // The probe's answer is the file's headers; the bytes wait for the save.
-      if (!this.downloads.park(dl, opened)) {
-        refuse(410, 'cancelled');
-        return;
-      }
-      response.writeHead(200, headers);
-      response.end();
-      return;
-    }
-    let stream: AsyncIterable<unknown> & NodeJS.ReadableStream;
-    try {
-      stream = await byteStream_normalise(opened.stream);
-    } catch (error: unknown) {
-      const { message } = errorFacts_read(error);
-      this.log(`[!] vfs: ${filePath}: ${message}`);
-      if (dl !== null) this.downloads.fail(dl, message);
-      refuse(500, message);
-      return;
-    }
-    const statedBytes: number | undefined = opened.size;
-    let browserLeft: boolean = false;
-    // The browser left (a cancelled download): stop pulling from CUBE.
-    response.on('close', (): void => {
-      if (response.writableFinished) return;
-      browserLeft = true;
-      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-    });
-    const chunks: AsyncIterator<unknown> = stream[Symbol.asyncIterator]();
-    let sentBytes: number = 0;
-    const break_log = (error: unknown): void => {
-      if (browserLeft) return;
-      this.log(vfsBreak_format({ path: filePath, sentBytes, statedBytes, elapsedMs: Date.now() - startedAt, ...errorFacts_read(error) }));
-    };
-    // The status waits for CUBE's first byte: a file that never starts is
-    // still a refusal with its reason, not a 200 cut off before its body.
-    let first: IteratorResult<unknown>;
-    try {
-      first = await chunks.next();
-    } catch (error: unknown) {
-      break_log(error);
-      const { message } = errorFacts_read(error);
-      if (dl !== null) this.downloads.fail(dl, `the file did not arrive from CUBE: ${message}`);
-      if (!browserLeft) refuse(502, `the file did not arrive from CUBE: ${message}`);
-      return;
-    }
-    response.writeHead(200, headers);
-    const rest = async function* (): AsyncGenerator<Buffer> {
-      let step: IteratorResult<unknown> = first;
-      while (step.done !== true) {
-        const chunk: Buffer = Buffer.isBuffer(step.value) ? step.value : Buffer.from(step.value as Uint8Array);
-        sentBytes += chunk.length;
-        yield chunk;
-        step = await chunks.next();
-      }
-    };
-    try {
-      const { pipeline } = await import('node:stream/promises');
-      if (dl !== null) await pipeline(rest, this.downloads.counter(dl, response), response);
-      else await pipeline(rest, response);
-    } catch (error: unknown) {
-      break_log(error);
-      // The status is sent and cannot change: the socket is cut, so the
-      // porter and the browser see a body that stopped, never a whole short file.
-      if (dl !== null) this.downloads.fail(dl, `the file stopped arriving from CUBE: ${errorFacts_read(error).message}`);
-      response.destroy();
-    }
-  }
-
-  /**
-   * Takes one file's bytes from a surface: `POST /vfs?path=...&token=...`.
-   *
-   * A browser cannot reach the machine the daemon runs on, so `upload` is
-   * not a verb it can speak: the bytes travel here and the ENGINE puts them
-   * in the store, which keeps the write on the kernel's own path rather
-   * than letting a surface talk to CUBE.
-   *
-   * Gated by the same attach token as the read, and capped: a surface that
-   * can post unbounded bytes to a loopback port is a surface that can fill
-   * the machine.
-   *
-   * One request is capped, and so is what all requests in flight hold
-   * together (`uploadHold.ts`): the body's bytes are reserved before they
-   * are read and stay reserved until the store has them or has refused.
-   *
-   * @param request - The incoming request, whose body is the file.
-   * @param response - The response to write.
-   * @param query - The parsed query string (path and token).
-   * @param refuse - How this route says no.
-   */
-  private async vfs_receive(
-    request: IncomingMessage,
-    response: ServerResponse,
-    query: URLSearchParams,
-    refuse: (status: number, message: string) => void,
-  ): Promise<void> {
-    const filePath: string | null = query.get('path');
-    const write = this.engine.file_write?.bind(this.engine);
-    if (filePath === null || filePath.length === 0 || write === undefined) {
-      refuse(404, 'not found');
-      return;
-    }
-    const taken: UploadTaken | { refusal: UploadRefusal } = await upload_take(request, this.uploads, VFS_POST_LIMIT);
-    if ('refusal' in taken) {
-      // The body may not have been read to its end: the answer is sent, the
-      // connection is closed with it, and nothing more is taken from it.
-      response.setHeader('connection', 'close');
-      if (taken.refusal.retryAfter !== undefined) response.setHeader('retry-after', String(taken.refusal.retryAfter));
-      response.once('finish', (): void => { request.destroy(); });
-      refuse(taken.refusal.status, taken.refusal.message);
-      return;
-    }
-    const received: number = taken.bytes.length;
-    try {
-      await write(filePath, taken.bytes);
-    } catch (error: unknown) {
-      refuse(502, error instanceof Error ? error.message : 'the store refused the write');
-      return;
-    } finally {
-      // Held through the write, and given back however it ended.
-      taken.release();
-    }
-    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ path: filePath, bytes: received }));
-  }
-
-  /**
-   * Handles one surface connection: an attach handshake, then serialized
-   * command dispatch, with the surface removed from the bus on close.
+   * Handles one surface connection: an attach handshake, then its messages
+   * routed, with the surface removed from the bus on close.
    *
    * @param socket - The connected surface.
+   * @param request - The upgrade request, whose URL may carry the token.
    */
   private connection_handle(socket: WebSocket, request?: IncomingMessage): void {
     let surface: Surface | null = null;
@@ -1011,123 +526,131 @@ export class CalypsoDaemon {
         this.send(socket, { type: 'error', reason: message.error ?? 'invalid message' });
         return;
       }
-      const value = message.value;
-      const attached: Surface = surface;
-      if (value.type === 'execute') {
-        if (surface_isBrowser(attached)) this.browserActive = attached;
-        // A line in a surface's own language is that surface's to run: it never
-        // reaches the engine, and needs no turn on the lane (the session is not
-        // touched by it).
-        const claimant: Surface | 'absent' | null = value.instrument === true ? null : this.claimant_find(attached, value.line);
-        if (claimant !== null) {
-          void this.surfaceLine_run(attached, value, claimant);
-          return;
-        }
-        // One lane for every surface: commands take turns, and a command
-        // waiting on a person stands aside (person_await), so a pane's own
-        // reads, or another surface's command, run while a question is open.
-        void this.line_run(attached, value);
-      } else if (value.type === 'cancel') {
-        this.cancel_run(attached, value);
-      } else if (value.type === 'stop') {
-        this.stop_run(attached, value);
-      } else if (value.type === 'elevate') {
-        void this.elevate_run(attached, value);
-      } else if (value.type === 'complete') {
-        void this.complete_run(socket, value);
-      } else if (value.type === 'promptAnswer') {
-        this.prompts.settle(socket, value.promptId, value.answer);
-      } else if (value.type === 'promptError') {
-        this.prompts.fail(socket, value.promptId, value.reason);
-      } else if (value.type === 'pipeResult') {
-        this.pipes.settle(socket, value.pipeId, Buffer.from(value.output, 'base64'));
-      } else if (value.type === 'pipeError') {
-        this.pipes.fail(socket, value.pipeId, value.reason);
-      } else if (value.type === 'shellResult') {
-        this.shells.settle(socket, value.shellId, value.exitCode);
-      } else if (value.type === 'shellError') {
-        this.shells.fail(socket, value.shellId, value.reason);
-      } else if (value.type === 'editResult') {
-        this.edits.settle(socket, value.editId, {
-          content: value.content,
-          changed: value.changed,
-          ...(value.opened === undefined ? {} : { opened: value.opened }),
-        });
-      } else if (value.type === 'editError') {
-        this.edits.fail(socket, value.editId, value.reason);
-      } else if (value.type === 'deliverResult') {
-        this.deliveries.settle(socket, value.deliverId, { location: value.location, bytes: value.bytes });
-      } else if (value.type === 'deliverError') {
-        this.deliveries.fail(socket, value.deliverId, value.reason);
-      } else if (value.type === 'regard') {
-        this.regard_receive(value.regard);
-      } else if (value.type === 'watch' || value.type === 'unwatch') {
-        this.watch_receive(attached, value.subject, value.type === 'watch');
-      } else if (value.type === 'terminalOpen') {
-        if (this.terminals === null) {
-          this.send(socket, { type: 'terminalOpened', terminalId: '', replay: '', refused: 'this daemon offers no terminals (node-pty is not built here)' });
-        } else {
-          const opened = this.terminals.open(viewer, value.cols, value.rows, value.terminalId);
-          this.send(socket, { type: 'terminalOpened', terminalId: opened.terminalId, replay: opened.replay });
-        }
-      } else if (value.type === 'terminalInput') {
-        this.terminals?.input(viewer, value.terminalId, value.data);
-      } else if (value.type === 'terminalResize') {
-        this.terminals?.resize(viewer, value.terminalId, value.cols, value.rows);
-      } else if (value.type === 'terminalClose') {
-        this.terminals?.close(viewer, value.terminalId);
-      } else if (value.type === 'hostPtyInput') {
-        const held = this.hostPtys.get(value.ptyId);
-        if (held !== undefined && held.surface === attached) held.run.write(value.data);
-      } else if (value.type === 'hostPtyRefuse') {
-        // The surface would not hand its terminal over: its line did not ask for this program. It is stopped, and
-        // the line settles on its exit.
-        const held = this.hostPtys.get(value.ptyId);
-        if (held !== undefined && held.surface === attached) {
-          this.log(`[!] host pty refused by its surface: ${value.reason}`);
-          held.run.stop();
-        }
-      } else if (value.type === 'hostPtyResize') {
-        // The size a later `!` starts at, and the running one's, when it is this surface's.
-        if (attached.capabilities.tty !== undefined) attached.capabilities.tty = { ...attached.capabilities.tty, cols: value.cols, rows: value.rows };
-        const held = value.ptyId === undefined ? undefined : this.hostPtys.get(value.ptyId);
-        if (held !== undefined && held.surface === attached) held.run.resize(value.cols, value.rows);
-      } else if (value.type === 'surfaceLineResult') {
-        this.surfaceLines.settle(socket, value.lineId, { rendered: value.rendered, status: value.status });
-      } else if (value.type === 'surfaceLineError') {
-        this.surfaceLines.fail(socket, value.lineId, value.reason);
-      } else if (value.type === 'note') {
-        this.note_relay(viewer, value.text);
-      } else if (value.type === 'surfaceClaims') {
-        attached.capabilities.claims = value.claims;
-        for (const claim of value.claims) if (claim.verbs === undefined) this.claimedSeen.add(claim.subject.toLowerCase());
-      } else {
-        this.send(socket, { type: 'error', reason: 'already attached' });
-      }
+      this.message_route(surface, viewer, message.value);
     });
 
     socket.on('close', () => {
-      // Its terminals keep running, unwatched, for a reattach.
-      this.terminals?.detach(viewer);
-      // A program drawing on a terminal that went away hears the hang-up.
-      for (const held of this.hostPtys.values()) if (held.surface === surface) held.run.stop();
-      // A shell that goes away hangs up on its command, as a terminal's
-      // SIGHUP does: one still running is stopped, or nothing could stop it.
-      // A browser is not a shell (it reloads and reattaches), and its
-      // command runs on (a chell declares a filesystem; a browser does not).
-      if (surface && (surface.capabilities.localFilesystem || surface.capabilities.terminal !== undefined)) {
-        for (const slot of this.running) if (slot.origin === surface && slot.hold !== null) this.command_stop(slot);
-      }
-      if (surface) {
-        this.surfaces.delete(surface);
-        this.viewerOf.delete(surface);
-        if (this.browserActive === surface) this.browserActive = null;
-        // A detached surface holds no watches: whatever it kept live is
-        // released, and a subject nobody else watches stops being sampled.
-        this.engine.watch_release?.(surface.id);
-        this.engine.origin_forget?.(surface.id);
-      }
+      this.surface_detach(surface, viewer);
     });
+  }
+
+  /**
+   * Routes one message of an attached surface: a reply settles its request, a line runs, and the rest go to what
+   * owns them.
+   *
+   * @param attached - The surface that sent it.
+   * @param viewer - Its socket as a terminal's viewer.
+   * @param value - The message.
+   */
+  private message_route(attached: Surface, viewer: TerminalViewer, value: ClientMessage): void {
+    const socket: WebSocket = attached.socket;
+    if (this.replies.reply_settle(socket, value)) return;
+    if (value.type === 'execute') {
+      this.execute_route(attached, value);
+    } else if (value.type === 'cancel') {
+      this.cancel_run(attached, value);
+    } else if (value.type === 'stop') {
+      this.stop_run(attached);
+    } else if (value.type === 'elevate') {
+      void this.elevate_run(attached, value);
+    } else if (value.type === 'complete') {
+      void this.complete_run(socket, value);
+    } else if (value.type === 'regard') {
+      this.regard_receive(value.regard);
+    } else if (value.type === 'watch' || value.type === 'unwatch') {
+      this.watch_receive(attached, value.subject, value.type === 'watch');
+    } else if (this.terminalMessage_route(socket, viewer, value)) {
+      return;
+    } else if (this.hostPtyRelay.message_take(attached, value)) {
+      return;
+    } else if (value.type === 'note') {
+      this.note_relay(viewer, value.text);
+    } else if (value.type === 'surfaceClaims') {
+      attached.capabilities.claims = value.claims;
+      this.claimedWhole_note(value.claims);
+    } else {
+      this.send(socket, { type: 'error', reason: 'already attached' });
+    }
+  }
+
+  /**
+   * Routes a line a surface sent: to the surface whose own language it is, or onto the lane.
+   *
+   * @param attached - The surface that sent it.
+   * @param value - The execute request.
+   */
+  private execute_route(attached: Surface, value: ExecuteMessage): void {
+    if (surface_isBrowser(attached)) this.browserActive = attached;
+    // A line in a surface's own language is that surface's to run: it never
+    // reaches the engine, and needs no turn on the lane (the session is not
+    // touched by it).
+    const claimant: Surface | 'absent' | null = value.instrument === true ? null : this.claimant_find(attached, value.line);
+    if (claimant !== null) {
+      void this.surfaceLine_run(attached, value, claimant);
+      return;
+    }
+    // One lane for every surface: commands take turns, and a command
+    // waiting on a person stands aside (person_await), so a pane's own
+    // reads, or another surface's command, run while a question is open.
+    void this.commandLane.line_run(attached, value);
+  }
+
+  /**
+   * Takes a surface's `terminal*` message: it opens, types into, sizes or closes a terminal it draws.
+   *
+   * @param socket - The surface's socket.
+   * @param viewer - Its socket as a terminal's viewer.
+   * @param value - The message.
+   * @returns False when the message is not a `terminal*` one.
+   */
+  private terminalMessage_route(socket: WebSocket, viewer: TerminalViewer, value: ClientMessage): boolean {
+    if (value.type === 'terminalOpen') {
+      if (this.terminals === null) {
+        this.send(socket, { type: 'terminalOpened', terminalId: '', replay: '', refused: 'this daemon offers no terminals (node-pty is not built here)' });
+      } else {
+        const opened = this.terminals.open(viewer, value.cols, value.rows, value.terminalId);
+        this.send(socket, { type: 'terminalOpened', terminalId: opened.terminalId, replay: opened.replay });
+      }
+    } else if (value.type === 'terminalInput') {
+      this.terminals?.input(viewer, value.terminalId, value.data);
+    } else if (value.type === 'terminalResize') {
+      this.terminals?.resize(viewer, value.terminalId, value.cols, value.rows);
+    } else if (value.type === 'terminalClose') {
+      this.terminals?.close(viewer, value.terminalId);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Lets a surface go when its socket closes: its terminals keep running, its host programs and (for a shell) its
+   * commands hear the hang-up, and it leaves the bus.
+   *
+   * @param surface - The surface, or null when it never attached.
+   * @param viewer - Its socket as a terminal's viewer.
+   */
+  private surface_detach(surface: Surface | null, viewer: TerminalViewer): void {
+    // Its terminals keep running, unwatched, for a reattach.
+    this.terminals?.detach(viewer);
+    // A program drawing on a terminal that went away hears the hang-up.
+    this.hostPtyRelay.surface_hangup(surface);
+    // A shell that goes away hangs up on its command, as a terminal's
+    // SIGHUP does: one still running is stopped, or nothing could stop it.
+    // A browser is not a shell (it reloads and reattaches), and its
+    // command runs on (a chell declares a filesystem; a browser does not).
+    if (surface && (surface.capabilities.localFilesystem || surface.capabilities.terminal !== undefined)) {
+      this.commandLane.surface_hangup(surface);
+    }
+    if (surface) {
+      this.surfaces.delete(surface);
+      this.viewerOf.delete(surface);
+      if (this.browserActive === surface) this.browserActive = null;
+      // A detached surface holds no watches: whatever it kept live is
+      // released, and a subject nobody else watches stops being sampled.
+      this.engine.watch_release?.(surface.id);
+      this.engine.origin_forget?.(surface.id);
+    }
   }
 
   /**
@@ -1136,7 +659,7 @@ export class CalypsoDaemon {
    * @returns True for a terminal's chell.
    */
   public current_isTerminal(): boolean {
-    return this.currentOrigin?.capabilities.terminal !== undefined;
+    return this.commandLane.currentOrigin?.capabilities.terminal !== undefined;
   }
 
   /**
@@ -1152,7 +675,7 @@ export class CalypsoDaemon {
    *   terminal's browser has gone.
    */
   private surfaceActing(): Surface | null {
-    const origin: Surface | null = this.currentOrigin;
+    const origin: Surface | null = this.commandLane.currentOrigin;
     if (origin === null || origin.capabilities.terminal === undefined) return origin;
     const owner: unknown = this.terminals?.viewer_get(origin.capabilities.terminal)?.owner?.();
     return owner !== null && owner !== undefined && this.surfaces.has(owner as Surface) ? owner as Surface : null;
@@ -1201,7 +724,7 @@ export class CalypsoDaemon {
       return;
     }
     try {
-      const answer = await this.surfaceLines.open(claimant.socket, (lineId: string): void => {
+      const answer = await this.replies.surfaceLines.open(claimant.socket, (lineId: string): void => {
         this.send(claimant.socket, { type: 'surfaceLine', lineId, line: message.line, ...(origin.capabilities.terminal !== undefined ? { terminal: origin.capabilities.terminal } : {}) });
       });
       const rendered: string = answer.rendered === '' || answer.rendered.endsWith('\n') ? answer.rendered : `${answer.rendered}\n`;
@@ -1245,16 +768,11 @@ export class CalypsoDaemon {
    *
    * @param origin - Surface asking to cancel a command.
    * @param message - Correlated command identifier to cancel.
-   * @returns Nothing. The running command reports its normal final envelope.
    */
   private cancel_run(origin: Surface, message: CancelMessage): void {
-    const slot: CommandSlot | undefined = [...this.running].find((each: CommandSlot): boolean => each.origin === origin && each.id === message.id && each.hold !== null);
-    if (slot === undefined) {
+    if (!this.commandLane.foreground_cancel(origin, message.id)) {
       this.send(origin.socket, { type: 'error', reason: 'cancel: no matching foreground command' });
-      return;
     }
-    // Ctrl-C is a stop: the command is asked to end, and abandoned if it does not.
-    this.command_stop(slot);
   }
 
   /**
@@ -1262,33 +780,11 @@ export class CalypsoDaemon {
    * or one typed in a terminal it owns, whatever the command is.
    *
    * @param origin - The surface pressing STOP.
-   * @param _message - The request.
    */
-  private stop_run(origin: Surface, _message: StopMessage): void {
-    // A surface's silent housekeeping is not what the operator stops. A line
-    // whose surface has gone is anyone's to stop: nobody else can.
-    const stoppable = (slot: CommandSlot): boolean =>
-      !slot.instrument && (this.stopper_resolve(slot.origin) === origin || !this.surfaces.has(slot.origin));
-    const working: CommandSlot[] = [...this.running].filter((slot: CommandSlot): boolean => slot.hold !== null && stoppable(slot));
-    if (working.length > 0) {
-      for (const slot of working) this.command_stop(slot);
-      return;
+  private stop_run(origin: Surface): void {
+    if (!this.commandLane.stop_press(origin)) {
+      this.send(origin.socket, { type: 'error', reason: 'stop: nothing of yours is running' });
     }
-    // Its command may be waiting aside on a task: stopped where it waits,
-    // its own surface's first, else one whose surface has gone.
-    const asides: CommandSlot[] = [...this.running].filter((slot: CommandSlot): boolean => slot.hold === null && slot.asideStoppable && stoppable(slot));
-    const aside: CommandSlot | undefined = asides.find((slot: CommandSlot): boolean => this.stopper_resolve(slot.origin) === origin) ?? asides[0];
-    if (aside !== undefined) {
-      this.engine.line_abort?.(aside.key);
-      return;
-    }
-    // Its command may be waiting its turn behind someone else's: it is
-    // stopped the moment it starts, without running.
-    if (this.lane.waiting > 0) {
-      this.stopPending.set(origin, Date.now());
-      return;
-    }
-    this.send(origin.socket, { type: 'error', reason: 'stop: nothing of yours is running' });
   }
 
   /**
@@ -1332,20 +828,6 @@ export class CalypsoDaemon {
   }
 
   /**
-   * Stops the running command: its signal is aborted (a command that checks
-   * it ends, a host process it started is killed), and one still running
-   * after {@link STOP_GRACE_MS} is abandoned, so the session is free again
-   * whatever the command was waiting on.
-   */
-  private command_stop(slot: CommandSlot): void {
-    this.engine.line_abort?.(slot.key) ?? this.engine.line_cancel?.(slot.key);
-    const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-      if (this.running.has(slot)) slot.abandon?.();
-    }, STOP_GRACE_MS);
-    timer.unref?.();
-  }
-
-  /**
    * Validates an attach handshake: contract version, then constant-time
    * token check. On success the surface is acknowledged, registered on the
    * bus, and replayed the scrollback so it does not join blind; on failure it
@@ -1371,23 +853,9 @@ export class CalypsoDaemon {
     }
     // Each connection is a distinct surface (its own bus tag); all attach to
     // the one shared session returned in the ack.
-    const surface: Surface = {
-      socket,
-      id: randomBytes(8).toString('hex'),
-      capabilities: {
-        shellCommands: attach.value.capabilities?.shellCommands ?? false,
-        hiddenInput: attach.value.capabilities?.hiddenInput ?? false,
-        fileDelivery: attach.value.capabilities?.fileDelivery ?? false,
-        localFilesystem: attach.value.capabilities?.localFilesystem ?? false,
-        color: attach.value.capabilities?.color ?? false,
-        claims: attach.value.capabilities?.claims ?? [],
-        ...(attach.value.capabilities?.terminal !== undefined ? { terminal: attach.value.capabilities.terminal } : {}),
-        ...(attach.value.capabilities?.tty !== undefined ? { tty: { ...attach.value.capabilities.tty } } : {}),
-        tasksGranted: false,
-      },
-    };
+    const surface: Surface = surfaceFromAttach_build(socket, attach.value);
     this.surfaces.add(surface);
-    for (const claim of surface.capabilities.claims) if (claim.verbs === undefined) this.claimedSeen.add(claim.subject.toLowerCase());
+    this.claimedWhole_note(surface.capabilities.claims);
     this.send(socket, {
       type: 'attached',
       session: this.sessionId,
@@ -1420,6 +888,16 @@ export class CalypsoDaemon {
       this.send(socket, { type: 'regard', regard: retained });
     }
     return surface;
+  }
+
+  /**
+   * Remembers the subjects a surface claims whole, so a line in one is refused by name once no surface claiming it
+   * is attached.
+   *
+   * @param claims - What the surface claims.
+   */
+  private claimedWhole_note(claims: SurfaceClaim[]): void {
+    for (const claim of claims) if (claim.verbs === undefined) this.claimedSeen.add(claim.subject.toLowerCase());
   }
 
   /**
@@ -1552,121 +1030,42 @@ export class CalypsoDaemon {
   }
 
   /**
-   * What a line holds while it runs, as the engine reads it off the line: a
-   * read runs beside anything, and lines changing the same piece of the
-   * session take turns (#1273).
-   *
-   * @param line - The line.
-   * @returns What it holds.
-   */
-  private lineWant_get(line: string): LockSet {
-    let held: string[] | 'all' = 'all';
-    try {
-      held = this.engine.line_holds?.(line) ?? 'all';
-    } catch {
-      // A line the engine cannot read runs alone, as every line once did.
-    }
-    return held === 'all' ? LOCKS_ALL : new Set(held);
-  }
-
-  /**
-   * Runs one line in its turn: it waits until nothing running holds what it
-   * changes, then runs in a slot of its own.
-   *
-   * @param origin - The surface that submitted the request.
-   * @param message - The execute request.
-   */
-  private async line_run(origin: Surface, message: ExecuteMessage): Promise<void> {
-    this.lineCount += 1;
-    const slot: CommandSlot = {
-      key: `line-${this.lineCount}`,
-      origin,
-      id: message.id,
-      instrument: message.instrument === true,
-      line: message.line,
-      startedAt: performance.now(),
-      want: this.lineWant_get(message.line),
-      hold: null,
-      asideStoppable: false,
-      abandon: null,
-    };
-    slot.hold = await this.lane.acquire(slot.want);
-    slot.startedAt = performance.now();
-    this.running.add(slot);
-    try {
-      // The command runs inside its own slot, so whatever the engine raises
-      // (a prompt, output, a pipe segment) reaches the surface that
-      // submitted it, whatever else runs meanwhile.
-      await this.slotScope.run(slot, (): Promise<void> => this.execute_run(slot, message));
-    } finally {
-      this.running.delete(slot);
-      if (slot.hold !== null) this.lane.release(slot.hold);
-      slot.hold = null;
-    }
-  }
-
-  /**
-   * Runs one execute request: replies to the requester with the result, and
-   * publishes each envelope to the session bus.
+   * Answers a line that ended: replies to the requester with the result, and
+   * publishes each envelope to the session bus. Runs inside the line's slot,
+   * while it still holds its turn.
    *
    * @param slot - The line's slot, holding its turn.
    * @param message - The execute request.
+   * @param outcome - What the line came to.
    */
-  private async execute_run(slot: CommandSlot, message: ExecuteMessage): Promise<void> {
+  private async line_finish(slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): Promise<void> {
     const origin: Surface = slot.origin;
-    let envelopes: CommandEnvelope[] | undefined;
-    let failureReason: string | undefined;
-    // The line's own exit status, as the engine leaves it when the line ends.
-    let lineExit: number | undefined;
-    const startedAt: number = slot.startedAt;
-    {
-      // A STOP pressed while this command waited its turn ends it unrun.
-      const stopper: Surface = this.stopper_resolve(origin);
-      const pendingAt: number | undefined = message.instrument === true ? undefined : this.stopPending.get(stopper);
-      if (pendingAt !== undefined) this.stopPending.delete(stopper);
-      if (pendingAt !== undefined && Date.now() - pendingAt < STOP_PENDING_MS) {
-        envelopes = [{ status: 'error', rendered: '', renderedErr: `stopped: \`${message.line}\` was stopped before it ran\n` }];
-      } else try {
-        // A stopped command that does not end is abandoned: the session
-        // stops waiting, and whatever it does later is no one's.
-        const abandoned: Promise<CommandEnvelope[]> = new Promise((resolve: (value: CommandEnvelope[]) => void): void => {
-          slot.abandon = (): void => resolve([{ status: 'error', rendered: '', renderedErr: `stopped: \`${message.line}\` did not end when asked and was abandoned\n` }]);
-        });
-        // The line counts against its surface's own last answer: a terminal
-        // a surface shows is that surface (#1273).
-        envelopes = await Promise.race([this.engine.line_execute(message.line, { origin: stopper.id, id: slot.key, ended: (code: number): void => { lineExit = code; } }), abandoned]);
-      } catch (err: unknown) {
-        failureReason = err instanceof Error ? err.message : String(err);
-      } finally {
-        slot.abandon = null;
-      }
-      const exitCode: number = lineExit_derive(envelopes, failureReason, lineExit);
-      this.lastCommand = {
-        durationMs: Math.round(performance.now() - startedAt),
-        exitCode,
-      };
-      // A remote REPL draws its next prompt as soon as `result` resolves the
-      // command. Push the refreshed context first so that prompt cannot lag
-      // one command behind state changes such as `cd`.
-      await this.promptline_push();
-      if (envelopes !== undefined) {
-        this.send(origin.socket, { type: 'result', id: message.id, envelopes, exitCode });
-        // Instrument traffic (a panel's silent refresh, an ambient cycler)
-        // is surface-internal: it never enters the session bus or the
-        // scrollback, so siblings and reattach replays carry only what the
-        // operator actually did.
-        if (message.instrument !== true) {
-          for (const envelope of envelopes) {
-            this.bus_publish(origin, envelope, message.mirrored === true);
-          }
+    const { envelopes, failureReason, exitCode } = outcome;
+    this.lastCommand = {
+      durationMs: Math.round(performance.now() - slot.startedAt),
+      exitCode,
+    };
+    // A remote REPL draws its next prompt as soon as `result` resolves the
+    // command. Push the refreshed context first so that prompt cannot lag
+    // one command behind state changes such as `cd`.
+    await this.promptline_push();
+    if (envelopes !== undefined) {
+      this.send(origin.socket, { type: 'result', id: message.id, envelopes, exitCode });
+      // Instrument traffic (a panel's silent refresh, an ambient cycler)
+      // is surface-internal: it never enters the session bus or the
+      // scrollback, so siblings and reattach replays carry only what the
+      // operator actually did.
+      if (message.instrument !== true) {
+        for (const envelope of envelopes) {
+          this.bus_publish(origin, envelope, message.mirrored === true);
         }
-      } else {
-        this.send(origin.socket, {
-          type: 'error',
-          id: message.id,
-          reason: failureReason ?? 'engine execution failed',
-        });
       }
+    } else {
+      this.send(origin.socket, {
+        type: 'error',
+        id: message.id,
+        reason: failureReason ?? 'engine execution failed',
+      });
     }
   }
 
@@ -1678,46 +1077,9 @@ export class CalypsoDaemon {
    * @param holds - What the work changes, or 'all'.
    * @returns Gives the hold back; a second call does nothing.
    */
-  public async hold_take(holds: string[] | 'all'): Promise<() => void> {
-    const hold: Hold = await this.lane.acquire(holds === 'all' ? LOCKS_ALL : new Set(holds));
-    let given: boolean = false;
-    return (): void => {
-      if (given) return;
-      given = true;
-      this.lane.release(hold);
-    };
+  public hold_take(holds: string[] | 'all'): Promise<() => void> {
+    return this.commandLane.hold_take(holds);
   }
-
-  /**
-   * Waits on a person without holding the session: the request is sent and
-   * what the line holds given up, so other lines run; when the person
-   * answers, the line queues for its turn again.
-   *
-   * @param ask - Sends the request (under the asking command's slot) and
-   *   resolves with the person's answer.
-   * @returns The answer.
-   */
-  private async person_await<T>(ask: () => Promise<T>, stoppable: boolean = false): Promise<T> {
-    const answered: Promise<T> = ask();
-    const mine: CommandSlot | undefined = this.slotScope.getStore();
-    if (mine === undefined || mine.hold === null) return await answered;
-    // What the line holds is given up while it waits, and its slot stays
-    // its own: the engine keeps its per-line state (its exit code, a pipe's
-    // untaken input, its cancellation) per line, so nothing is handed over.
-    // A line waiting aside on a task stays the operator's to stop, and
-    // stays so while it waits for its turn again behind another's line: a
-    // STOP in that moment would otherwise find nothing of theirs running.
-    mine.asideStoppable = stoppable && !mine.instrument;
-    this.lane.release(mine.hold);
-    mine.hold = null;
-    try {
-      return await answered;
-    } finally {
-      mine.hold = await this.lane.acquire(mine.want);
-      mine.asideStoppable = false;
-    }
-  }
-
 
   /**
    * Waits aside: the running command steps out of the lane while it waits
@@ -1729,8 +1091,7 @@ export class CalypsoDaemon {
    * @returns What that resolved with.
    */
   public aside_current<T>(waiting: Promise<T>): Promise<T> {
-    if (this.currentOrigin === null) return waiting;
-    return this.person_await((): Promise<T> => waiting, true);
+    return this.commandLane.aside_await(waiting);
   }
 
   /**
@@ -1748,11 +1109,11 @@ export class CalypsoDaemon {
   public prompt_current(request: PromptRelay): Promise<string> {
     // A stopped command may not ask anyone anything.
     if (this.engine.command_stopped?.() === true) return Promise.reject(new Error('the command was stopped'));
-    const origin: Surface | null = this.currentOrigin;
+    const origin: Surface | null = this.commandLane.currentOrigin;
     if (!origin) {
       return Promise.reject(new Error('no active command to prompt for'));
     }
-    if (this.currentInstrument) {
+    if (this.commandLane.currentInstrument) {
       // A surface's own housekeeping asked the operator a question. It is
       // refused here rather than shown, because the operator did not issue
       // the command that raised it and cannot be expected to answer for it.
@@ -1761,7 +1122,7 @@ export class CalypsoDaemon {
     if (request.hidden && !origin.capabilities.hiddenInput) {
       return Promise.reject(new Error('this surface cannot securely collect hidden input'));
     }
-    if (this.prompts.pending_has(origin.socket)) {
+    if (this.replies.prompts.pending_has(origin.socket)) {
       // One question at a time. Queuing them invisibly hands an operator a
       // question whose command they have forgotten issuing.
       return Promise.reject(new Error('another question is already open on this surface'));
@@ -1775,8 +1136,8 @@ export class CalypsoDaemon {
       void this.promptline_push();
     };
     // The command that asks, by the id its surface gave it: read now, while it is the one running.
-    const executeId: string | null = this.currentId;
-    return this.person_await((): Promise<string> => this.prompts.open(origin.socket, (promptId: string): void => {
+    const executeId: string | null = this.commandLane.currentId;
+    return this.commandLane.person_await((): Promise<string> => this.replies.prompts.open(origin.socket, (promptId: string): void => {
       this.send(origin.socket, {
         type: 'prompt',
         promptId,
@@ -1801,8 +1162,8 @@ export class CalypsoDaemon {
    * @returns True when the event was sent to a surface.
    */
   public progress_current(event: ProgressEvent): boolean {
-    const origin: Surface | null = this.currentOrigin;
-    const id: string | null = this.currentId;
+    const origin: Surface | null = this.commandLane.currentOrigin;
+    const id: string | null = this.commandLane.currentId;
     if (!origin || !id || origin.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
@@ -1821,8 +1182,8 @@ export class CalypsoDaemon {
    */
   public event_current(kind: string, data: unknown): boolean {
     if (this.engine.command_stopped?.() === true) return false;
-    const origin: Surface | null = this.currentOrigin;
-    const id: string | null = this.currentId;
+    const origin: Surface | null = this.commandLane.currentOrigin;
+    const id: string | null = this.commandLane.currentId;
     if (!origin || !id || origin.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
@@ -1842,8 +1203,8 @@ export class CalypsoDaemon {
   public output_current(channel: 'data' | 'err' | 'status', chunk: string): boolean {
     // An abandoned command's late output belongs to no one.
     if (this.engine.command_stopped?.() === true) return false;
-    const origin: Surface | null = this.currentOrigin;
-    const id: string | null = this.currentId;
+    const origin: Surface | null = this.commandLane.currentOrigin;
+    const id: string | null = this.commandLane.currentId;
     if (!origin || !id || origin.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
@@ -1869,8 +1230,8 @@ export class CalypsoDaemon {
     }
     const elsewhere: string | null = this.elsewhere_refusal(origin, 'a pipeline segment');
     if (elsewhere !== null) return Promise.reject(new Error(elsewhere));
-    const lineId: string | null = this.currentId;
-    return this.pipes.open(origin.socket, (pipeId: string): void => {
+    const lineId: string | null = this.commandLane.currentId;
+    return this.replies.pipes.open(origin.socket, (pipeId: string): void => {
       this.send(origin.socket, { type: 'pipe', pipeId, command, input: input.toString('base64'), ...(lineId === null ? {} : { lineId }) });
     });
   }
@@ -1885,7 +1246,7 @@ export class CalypsoDaemon {
    * @returns The refusal, or null when it goes to the line's own surface.
    */
   private elsewhere_refusal(acting: Surface, what: string): string | null {
-    const origin: Surface | null = this.currentOrigin;
+    const origin: Surface | null = this.commandLane.currentOrigin;
     if (origin === null || origin === acting) return null;
     return `${what} for this line would run on another surface than the one that sent it; nothing ran`;
   }
@@ -1901,7 +1262,7 @@ export class CalypsoDaemon {
   public shell_current(command: string, toIssuer: boolean = false): Promise<number> {
     // Under host control a terminal's own chell runs it, in its pty: it is
     // on this host already, and a full-screen program gets a terminal.
-    const origin: Surface | null = toIssuer ? this.currentOrigin : this.surfaceActing();
+    const origin: Surface | null = toIssuer ? this.commandLane.currentOrigin : this.surfaceActing();
     if (!origin) {
       return Promise.reject(new Error('no active command to run a shell command for'));
     }
@@ -1910,8 +1271,8 @@ export class CalypsoDaemon {
     }
     const elsewhere: string | null = this.elsewhere_refusal(origin, 'a host command');
     if (elsewhere !== null) return Promise.reject(new Error(elsewhere));
-    const lineId: string | null = this.currentId;
-    return this.shells.open(origin.socket, (shellId: string): void => {
+    const lineId: string | null = this.commandLane.currentId;
+    return this.replies.shells.open(origin.socket, (shellId: string): void => {
       this.send(origin.socket, { type: 'shell', shellId, command, ...(lineId === null ? {} : { lineId }) });
     });
   }
@@ -1932,32 +1293,7 @@ export class CalypsoDaemon {
    * const code: number | null = await daemon.hostPty_current('nvim notes.txt', signal);
    */
   public hostPty_current(command: string, signal?: AbortSignal): Promise<number> | null {
-    const origin: Surface | null = this.currentOrigin;
-    if (origin === null || origin.capabilities.tty === undefined || this.ptySpawn === null) return null;
-    if (origin.socket.readyState !== WebSocket.OPEN) return null;
-    const ptyId: string = randomBytes(8).toString('hex');
-    // The surface takes its terminal over to the program before any byte arrives, for its own line's `!` only.
-    const lineId: string | null = this.currentId;
-    this.send(origin.socket, { type: 'hostPtyStart', ptyId, command, ...(lineId === null ? {} : { lineId }) });
-    let run: HostPtyRun;
-    try {
-      run = hostPty_start(this.ptySpawn, command, {
-        terminal: origin.capabilities.tty,
-        cwd: process.cwd(),
-        env: process.env,
-        data: (data: string): void => this.send(origin.socket, { type: 'hostPtyData', ptyId, data }),
-        ...(signal !== undefined ? { signal } : {}),
-      });
-    } catch (error: unknown) {
-      this.send(origin.socket, { type: 'hostPtyExit', ptyId, code: 1 });
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
-    this.hostPtys.set(ptyId, { surface: origin, run });
-    return run.done.then((code: number): number => {
-      this.hostPtys.delete(ptyId);
-      this.send(origin.socket, { type: 'hostPtyExit', ptyId, code });
-      return code;
-    });
+    return this.hostPtyRelay.pty_run(this.commandLane.currentOrigin, this.commandLane.currentId, command, signal);
   }
 
   /**
@@ -1983,9 +1319,9 @@ export class CalypsoDaemon {
     }
     // The asking line's id goes only to the surface that sent the line; a browser holding a terminal's line edits
     // by its own route and needs none.
-    const lineId: string | null = origin === this.currentOrigin ? this.currentId : null;
+    const lineId: string | null = origin === this.commandLane.currentOrigin ? this.commandLane.currentId : null;
     // Someone is editing: the session is free meanwhile.
-    return this.person_await((): Promise<EditOutcome> => this.edits.open(origin.socket, (editId: string): void => {
+    return this.commandLane.person_await((): Promise<EditOutcome> => this.replies.edits.open(origin.socket, (editId: string): void => {
       this.send(origin.socket, { type: 'edit', editId, content, extension, ...(path === undefined ? {} : { path }), ...(named === undefined ? {} : { named }), ...(lineId === null ? {} : { lineId }) });
     }));
   }
@@ -2008,7 +1344,7 @@ export class CalypsoDaemon {
     return [...this.surfaces].map((each: Surface) => ({
       id: each.id,
       kind: each.capabilities.shellCommands ? 'chell' as const : 'browser' as const,
-      you: each === this.currentOrigin,
+      you: each === this.commandLane.currentOrigin,
       ...(this.questionsOpen.has(each) ? { asking: (this.questionsOpen.get(each) as { message: string }).message } : {}),
     }));
   }
@@ -2022,7 +1358,7 @@ export class CalypsoDaemon {
       tasks: origin.capabilities.tasksGranted,
       // A surface that runs shell commands (a chell) runs pipe segments too.
       pipeSegments: origin.capabilities.shellCommands,
-      color: this.currentOrigin?.capabilities.color ?? origin.capabilities.color,
+      color: this.commandLane.currentOrigin?.capabilities.color ?? origin.capabilities.color,
     } : null;
   }
 
@@ -2050,8 +1386,8 @@ export class CalypsoDaemon {
     }
     // The surface's own id for the line that is asking: it binds the delivery to that line. Only the surface that
     // sent the line is told it; a browser holding a terminal's line delivers by its own route, with no line of its own.
-    const line: string | null = origin === this.currentOrigin ? this.currentId : null;
-    return this.deliveries.open(origin.socket, (deliverId: string): void => {
+    const line: string | null = origin === this.commandLane.currentOrigin ? this.commandLane.currentId : null;
+    return this.replies.deliveries.open(origin.socket, (deliverId: string): void => {
       this.send(origin.socket, {
         type: 'deliver',
         deliverId,

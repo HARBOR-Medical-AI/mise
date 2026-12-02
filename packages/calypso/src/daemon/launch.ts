@@ -24,14 +24,15 @@ import type { ProgressEvent, PromptContext } from '@fnndsc/menu';
 import type { OutputSink, Surface, SurfaceCapabilities, SurfacePeer, PromptRequest, LocalEditRequest, LocalEditResult } from '@fnndsc/menu/surface';
 import type { FileDeliverRequest, FileDeliverResult } from '@fnndsc/menu';
 import { backend_get, builtinCommand_names, type Backend, type SessionIdentity } from '@fnndsc/brasa/core';
-import { stackBanner_rows, stackBannerRow_paint, versions_get, versions_selectForBackend, buildHash_get } from '@fnndsc/brasa/core';
+import { stackBanner_rows, versions_get, versions_selectForBackend, buildHash_get, type StackBannerRow } from '@fnndsc/brasa/core';
 import { identity_normalise, berth_write, berth_path, probeKey_generate, closing_take, type Berth } from './berth.js';
 import type { ClosingCause } from '@fnndsc/menu';
 import { attachFile_write, attachNote_lines } from './attachFile.js';
 import { CHELL_ON_PATH, chellLaunch_find, type SurfaceLaunch } from './consoleSession.js';
 import { Terminals, ptySpawn_load, type PtySpawn } from './terminals.js';
-import { HOST_CONTROL_OFF, daemonCapabilities_compose, pipeSegment_run, hostControl_describe, hostControl_guard, hostControl_tiers, hostShell_run, hostShellTerminal_refusal, type HostControlPolicy } from './hostControl.js';
+import { HOST_CONTROL_OFF, daemonCapabilities_compose, pipeSegment_run, hostControl_guard, hostControl_tiers, hostShell_run, hostShellTerminal_refusal, type HostControlPolicy } from './hostControl.js';
 import { rival_read, rivalRefusal_lines, type RivalStanding } from './rival.js';
+import { launchBanner_lines } from './launchBanner.js';
 
 /** What a launched daemon hands back to its host (the console face's feed). */
 export interface DaemonLaunchInfo {
@@ -137,17 +138,6 @@ export function daemonSurface_create(daemon: CalypsoDaemon, policy: HostControlP
 }
 
 /**
- * Starts the daemon over an engine and advertises it for same-user discovery.
- *
- * @param engine - The engine to host (already created and connected by boot).
- * @param beforeListen - Optional host preparation run after the duplicate guard
- *   and before the socket binds or the berth is published. It holds the berth
- *   file, which a door waits on, so it is the boot gate alone: a warm-up a
- *   surface can work beside runs after this resolves, with the daemon answering.
- * @returns The launched daemon's addresses and handle, once it is listening;
- *   the process then stays alive on the WebSocket server.
- */
-/**
  * The daemon's prompt provider: the backend's prompt context for the last
  * command, with the host-control tiers this daemon declares.
  *
@@ -189,6 +179,154 @@ export interface DaemonLaunchOptions {
   surfaceLaunch?: SurfaceLaunch;
 }
 
+/**
+ * Where the web surface is served from, when a built bundle is found: an explicit CALYPSO_WEB_ROOT wins, then the
+ * working directory, then the checkout enclosing this module — so a dev-tree `chell --daemon` serves the surface
+ * from any directory, with no configuration at all — and last the bundle the launcher found (an installed ARGUS,
+ * for somebody who installed rather than cloned).
+ *
+ * @param found - The bundle the launcher found, if any.
+ * @returns The web root, or null when none is found.
+ */
+function launchWebRoot_resolve(found: string | null | undefined): string | null {
+  return webRoot_resolve([
+    process.env['CALYPSO_WEB_ROOT'],
+    path.join(process.cwd(), 'apps', 'argus', 'dist'),
+    bundledWebRoot_find() ?? undefined,
+    found ?? undefined,
+  ]);
+}
+
+/**
+ * What a launched daemon is made with, beyond the engine.
+ *
+ * @example
+ * ```ts
+ * const facts: LaunchDaemonFacts = { token, bindHost: '127.0.0.1', webRoot: null, backend, hostControl, surfaceBuild: null, elevation: null };
+ * ```
+ */
+interface LaunchDaemonFacts {
+  /** The attach token. */
+  token: string;
+  /** The address to bind. */
+  bindHost: string;
+  /** The web surface to serve, or null. */
+  webRoot: string | null;
+  /** The session's backend. */
+  backend: Backend;
+  /** The declared host-control policy. */
+  hostControl: HostControlPolicy;
+  /** The page this kernel starts beside, as it stood at launch, or null. */
+  surfaceBuild: WebRootBuild | null;
+  /** The door a surface can be raised at with the person's password, or null. */
+  elevation: ElevationDoor | null;
+}
+
+/**
+ * Makes the daemon over an engine, with what the launcher decided.
+ *
+ * @param engine - The engine to host.
+ * @param facts - What the daemon is made with.
+ * @param codeCheck - Reads the daemon's own code on disk again, on each attach.
+ * @returns The daemon, not yet listening.
+ */
+function launchDaemon_make(engine: BrasaEngine, facts: LaunchDaemonFacts, codeCheck: () => void): CalypsoDaemon {
+  const { token, bindHost, webRoot, backend, hostControl, surfaceBuild, elevation } = facts;
+  return new CalypsoDaemon({
+    engine,
+    token,
+    host: bindHost,
+    port: 0,
+    ...(webRoot !== null ? { webRoot } : {}),
+    // Which backend the session runs over: a surface draws that composition.
+    backend: backend.id,
+    // Only the daemon holds the session context, so it renders the themed
+    // prompt and pushes it to surfaces. The backend says what both carry.
+    ...(backend.telemetry !== undefined ? { telemetryProvider: backend.telemetry } : {}),
+    ...(backend.prompt !== undefined ? { promptProvider: promptProvider_wrap(backend.prompt, hostControl) } : {}),
+    // Report this process's own versions and build hash so attaching surfaces
+    // greet with the daemon's truth rather than their local install's.
+    // The stack the session is made of: ChRIS's packages only for a ChRIS session.
+    stack: { ...versions_selectForBackend(versions_get(), backend.id), build: buildHash_get(), ...(surfaceBuild !== null ? { surface: surfaceBuild } : {}) },
+    hostControl: hostControl_tiers(hostControl),
+    // The words the engine runs itself, so an attached chell grants a pipeline's host segments as the engine routes them.
+    engineCommands_list: (): readonly string[] => builtinCommand_names(),
+    // The door this session can be raised at with the person's password, when its host named one (D14).
+    ...(elevation !== null ? { elevation } : {}),
+    codeCheck,
+  });
+}
+
+/**
+ * Writes the berth: where this daemon can be reached, what code it runs (a door that ships newer code restarts the
+ * session at the next login rather than mount an older kernel), and how it proves it is this instance
+ * (`/instance`): a key of this launch's, over its identity, pid and boot.
+ *
+ * @param daemon - The daemon, listening.
+ * @param identity - The identity it hosts.
+ * @param url - Its wire address.
+ * @param token - Its attach token.
+ * @returns When it booted, as the berth says.
+ */
+function launchBerth_publish(daemon: CalypsoDaemon, identity: string, url: string, token: string): string {
+  const booted: string = new Date().toISOString();
+  const probeKey: string = probeKey_generate();
+  daemon.instance_set({ probeKey, identity, pid: process.pid, booted });
+  const berth: Berth = { identity, url, token, pid: process.pid, versions: { ...versions_get() } as Record<string, string>, booted, probeKey };
+  berth_write(berth);
+  return booted;
+}
+
+/**
+ * Offers terminals: a browser's console as a chell under a pty, attached back over loopback (or the one address
+ * bound, when that is not a wildcard). A machine where node-pty did not build offers none; its surfaces fall back
+ * to the transcript console (deprecated). CALYPSO_NO_PTY=1 makes a daemon that machine, so the fallback can be
+ * exercised where a pty builds. The same ptys run a terminal surface's `!` under host control.
+ *
+ * @param daemon - The daemon, listening.
+ * @param identity - The identity a terminal's chell attaches as.
+ * @param port - The port bound.
+ * @param token - The attach token.
+ * @param bindHost - The address bound.
+ * @param surfaceLaunch - How to run the chell a terminal holds, when the launcher says.
+ */
+async function launchTerminals_offer(
+  daemon: CalypsoDaemon,
+  identity: string,
+  port: number,
+  token: string,
+  bindHost: string,
+  surfaceLaunch: SurfaceLaunch | undefined,
+): Promise<void> {
+  const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
+  daemon.ptySpawn_set(ptySpawn);
+  if (ptySpawn !== null) {
+    const terminalHost: string = bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost;
+    daemon.terminals_set(new Terminals({
+      spawn: ptySpawn,
+      launch: surfaceLaunch ?? chellLaunch_find() ?? CHELL_ON_PATH,
+      target: { identity, url: `ws://${terminalHost}:${String(port)}`, token },
+    }));
+  }
+}
+
+/**
+ * Starts the daemon over an engine and advertises it for same-user discovery.
+ *
+ * @param engine - The engine to host (already created and connected by boot).
+ * @param beforeListen - Optional host preparation run after the duplicate guard
+ *   and before the socket binds or the berth is published. It holds the berth
+ *   file, which a door waits on, so it is the boot gate alone: a warm-up a
+ *   surface can work beside runs after this resolves, with the daemon answering.
+ * @param options - What the launcher decided beyond the engine.
+ * @returns The launched daemon's addresses and handle, once it is listening;
+ *   the process then stays alive on the WebSocket server.
+ *
+ * @example
+ * ```ts
+ * const info: DaemonLaunchInfo = await daemon_launch(engine, warmup_gate, { hostControl });
+ * ```
+ */
 export async function daemon_launch(
   engine: BrasaEngine,
   beforeListen?: () => Promise<void>,
@@ -224,18 +362,7 @@ export async function daemon_launch(
   }
 
   const token: string = token_generate();
-  // The web surface is served from the same port as the wire when a built
-  // bundle is found: an explicit CALYPSO_WEB_ROOT wins, then the working
-  // directory, then the checkout enclosing this module — so a dev-tree
-  // `chell --daemon` serves the surface from any directory, with no
-  // configuration at all — and last the bundle the launcher found (an
-  // installed ARGUS, for somebody who installed rather than cloned).
-  const webRoot: string | null = webRoot_resolve([
-    process.env['CALYPSO_WEB_ROOT'],
-    path.join(process.cwd(), 'apps', 'argus', 'dist'),
-    bundledWebRoot_find() ?? undefined,
-    options.webRoot ?? undefined,
-  ]);
+  const webRoot: string | null = launchWebRoot_resolve(options.webRoot);
   // Loopback is the posture; CALYPSO_BIND is a deliberate, per-launch
   // opt-out for demos on a trusted network. The attach token still gates
   // every session, but the web bundle and the wire become reachable from
@@ -255,31 +382,9 @@ export async function daemon_launch(
   // on every attach, and the answer pushed when it flips.
   let codeWatch: CodeWatch | null = null;
   const elevation: ElevationDoor | null = elevation_read(process.env);
-  const daemon: CalypsoDaemon = new CalypsoDaemon({
-    engine,
-    token,
-    host: bindHost,
-    port: 0,
-    ...(webRoot !== null ? { webRoot } : {}),
-    // Which backend the session runs over: a surface draws that composition.
-    backend: backend.id,
-    // Only the daemon holds the session context, so it renders the themed
-    // prompt and pushes it to surfaces. The backend says what both carry.
-    ...(backend.telemetry !== undefined ? { telemetryProvider: backend.telemetry } : {}),
-    ...(backend.prompt !== undefined ? { promptProvider: promptProvider_wrap(backend.prompt, hostControl) } : {}),
-    // Report this process's own versions and build hash so attaching surfaces
-    // greet with the daemon's truth rather than their local install's.
-    // The stack the session is made of: ChRIS's packages only for a ChRIS session.
-    stack: { ...versions_selectForBackend(versions_get(), backend.id), build: buildHash_get(), ...(surfaceBuild !== null ? { surface: surfaceBuild } : {}) },
-    hostControl: hostControl_tiers(hostControl),
-    // The words the engine runs itself, so an attached chell grants a pipeline's host segments as the engine routes them.
-    engineCommands_list: (): readonly string[] => builtinCommand_names(),
-    // The door this session can be raised at with the person's password, when its host named one (D14).
-    ...(elevation !== null ? { elevation } : {}),
-    codeCheck: (): void => { void codeWatch?.check().catch((): void => undefined); },
-  });
+  const daemon: CalypsoDaemon = launchDaemon_make(engine, { token, bindHost, webRoot, backend, hostControl, surfaceBuild, elevation }, (): void => { void codeWatch?.check().catch((): void => undefined); });
   if (elevation !== null) console.log(chalk.gray(`    MANAGE by password: ${elevation.user} may raise a surface of this session with their ChRIS password`));
-  codeWatch = await codeWatch_start((stale: boolean): void => daemon.stale_set(stale)).catch((): null => null);
+  codeWatch = await codeWatch_start((stale: boolean): void => { daemon.stale_set(stale); }).catch((): null => null);
   // The engine takes its sink and its surface through its own seam: output
   // relays to the attached surfaces, and prompts, pipes, the shell and edits
   // reach them (or this host, where a host-control tier allows).
@@ -299,34 +404,10 @@ export async function daemon_launch(
   // bare hostname resolves only inside its own search domain. Pasted on
   // another machine, the qualified name still works.
   const displayHost: string = bindHost === '0.0.0.0' ? await hostFqdn_get() : bindHost;
-  const url: string = `ws://${displayHost}:${port}`;
-  // The berth says what code this daemon runs: a door that ships newer code
-  // restarts the session at the next login rather than mount an older kernel.
-  // And how it proves it is this instance (`/instance`): a key of this launch's, over its identity, pid and boot.
-  const booted: string = new Date().toISOString();
-  const probeKey: string = probeKey_generate();
-  daemon.instance_set({ probeKey, identity, pid: process.pid, booted });
-  const berth: Berth = { identity, url, token, pid: process.pid, versions: { ...versions_get() } as Record<string, string>, booted, probeKey };
-  berth_write(berth);
+  const url: string = `ws://${displayHost}:${String(port)}`;
+  const booted: string = launchBerth_publish(daemon, identity, url, token);
+  await launchTerminals_offer(daemon, identity, port, token, bindHost, options.surfaceLaunch);
 
-  // Terminals: a browser's console as a chell under a pty, attached back
-  // over loopback (or the one address bound, when that is not a wildcard).
-  // A machine where node-pty did not build offers none; its surfaces fall
-  // back to the transcript console (deprecated). CALYPSO_NO_PTY=1 makes a
-  // daemon that machine, so the fallback can be exercised where a pty builds.
-  const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
-  // The same ptys run a terminal surface's `!` under host control.
-  daemon.ptySpawn_set(ptySpawn);
-  if (ptySpawn !== null) {
-    const terminalHost: string = bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost;
-    daemon.terminals_set(new Terminals({
-      spawn: ptySpawn,
-      launch: options.surfaceLaunch ?? chellLaunch_find() ?? CHELL_ON_PATH,
-      target: { identity, url: `ws://${terminalHost}:${port}`, token },
-    }));
-  }
-
-  const attachHint: string = sessionIdentity.connected ? ` ${identity}` : '';
   // The boot animation keeps repainting this terminal, and scrollback dies with
   // the next clear. The same addresses go to a file so they can be read back
   // without fighting either.
@@ -342,41 +423,12 @@ export async function daemon_launch(
     void daemon.closing_announce(cause).finally((): void => { process.exit(0); });
   });
 
-  // The stack, every package written out once, versions in a clean column:
-  // the build hash rides the listening line below rather than one row's
-  // version, which pushed that row past the column the rest share.
-  const build: string = buildHash_get();
-  for (const row of stackBanner_rows(versions_selectForBackend(versions_get(), backend.id), webRoot !== null ? webRootVersion_read(webRoot) : null)) {
-    console.log(`    ${stackBannerRow_paint(row, { name: chalk.bold.cyan, phrase: chalk.white, version: chalk.gray })}`);
-  }
-  console.log(chalk.green(`[+] CALYPSO listening on ${url} ${chalk.gray(`(build ${build})`)}`));
-  if (hostControl.tiers.size > 0) {
-    // Annunciated every launch: this daemon acts on its own host.
-    console.log(chalk.yellow(`[!] HOST CONTROL: ${hostControl_describe(hostControl)} — ${hostControl.tiers.has('tasks') && hostControl.tiers.size === 1 ? 'this session may start jobs that change the cloud and bill' : `\`!\`, pipes, and the disk are this host's${hostControl.tiers.has('tasks') ? '; jobs may change the cloud and bill' : ''}`}`));
-    if (hostControl.exposed && bindHost !== '127.0.0.1') {
-      console.log(chalk.red(`[!] HOST CONTROL EXPOSED ON ${bindHost}: the attach URL is a shell on this host`));
-    }
-  }
-  if (resumed > 0) console.log(chalk.yellow(`[!] ${resumed} task${resumed === 1 ? '' : 's'} picked up again after the restart (ls /proc)`));
-  console.log(chalk.gray(`    identity:  ${identity}`));
   // The token is printed where somebody reads it off a terminal, and nowhere else: sent to a log, these lines name where it is kept.
   const words: TokenWords = tokenWords_say(token, process.stdout.isTTY === true, berth_path(identity));
-  console.log(chalk.gray(`    token:     ${words.token}`));
-  console.log(chalk.gray(`    berth:     ${berth_path(identity)}`));
-  console.log(chalk.gray(`    attach a surface with:  chell --remote${attachHint}`));
-  if (bindHost !== '127.0.0.1') {
-    // Berth discovery is a file in this host's runtime directory, so it cannot
-    // reach another machine. An explicit address is how a surface elsewhere
-    // attaches, and it is worth printing ready to paste.
-    console.log(chalk.gray(`    from another machine:   chell --remote --attach ${url} ${words.flag}`));
-  }
-  if (webRoot !== null) {
-    console.log(chalk.green(`[+] ARGUS web surface at http://${displayHost}:${port}/${words.query}${words.aside}`));
-    console.log(chalk.gray(`    serving:   ${webRoot}`));
-  }
-  if (notePath !== null) {
-    console.log(chalk.gray(`    these lines also in:  ${notePath}`));
-    console.log(chalk.gray('    or run:               calypso --berths'));
+  const stackRows: StackBannerRow[] = stackBanner_rows(versions_selectForBackend(versions_get(), backend.id), webRoot !== null ? webRootVersion_read(webRoot) : null);
+  const attachHint: string = sessionIdentity.connected ? ` ${identity}` : '';
+  for (const line of launchBanner_lines({ stackRows, url, build: buildHash_get(), hostControl, bindHost, resumed, identity, words, berthPath: berth_path(identity), attachHint, displayHost, port, webRoot, notePath })) {
+    console.log(line);
   }
 
   return {
@@ -384,7 +436,7 @@ export async function daemon_launch(
     url,
     token,
     berthPath: berth_path(identity),
-    argusUrl: webRoot !== null ? `http://${displayHost}:${port}/?token=${token}` : null,
+    argusUrl: webRoot !== null ? `http://${displayHost}:${String(port)}/?token=${token}` : null,
     daemon,
     hostControl,
     bindHost,

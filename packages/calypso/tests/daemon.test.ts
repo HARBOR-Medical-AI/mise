@@ -1,5 +1,6 @@
 import { WebSocket } from 'ws';
-import { CalypsoDaemon, lineExit_derive } from '../src/daemon/server';
+import { CalypsoDaemon } from '../src/daemon/server';
+import { lineExit_derive } from '../src/daemon/commandLane';
 import type { HostedEngine } from '../src/daemon/engine';
 import { CONTRACT_VERSION } from '@fnndsc/menu';
 import type { CommandEnvelope } from '@fnndsc/cumin';

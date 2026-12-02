@@ -142,7 +142,7 @@ describe('a download\'s stop', () => {
   it('is a POST: a read of the same address stops nothing and is told so', async () => {
     const daemon = new CalypsoDaemon({ engine: stubEngine_create(), token: TOKEN });
     const port: number = await daemon.start();
-    const ledger = (daemon as unknown as { downloads: { begin: (id: string, path: string) => void; report: (id: string) => { phase: string } | null } }).downloads;
+    const ledger = (daemon as unknown as { http: { downloads: { begin: (id: string, path: string) => void; report: (id: string) => { phase: string } | null } } }).http.downloads;
     try {
       ledger.begin('dl-abc123', '/f');
       const base: string = `http://127.0.0.1:${port}/vfs?token=${TOKEN}`;
