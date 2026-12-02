@@ -597,38 +597,6 @@ describe('CalypsoDaemon /vfs route', () => {
     }
   });
 
-  it('stops pulling from CUBE for a browser that left while the file was opening', async () => {
-    const { Readable } = await import('node:stream');
-    const source = new Readable({ read(): void { /* its bytes never start */ } });
-    let asked: () => void = (): void => undefined;
-    const opening = new Promise<void>((resolve) => { asked = resolve; });
-    let release: () => void = (): void => undefined;
-    const slow = new CalypsoDaemon({
-      engine: {
-        ...vfsEngine_create(),
-        file_stream: async () => {
-          asked();
-          await new Promise<void>((resolve) => { release = resolve; });
-          return { stream: source, size: 11 };
-        },
-      },
-      token: TOKEN,
-    });
-    const slowPort: number = await slow.start();
-    try {
-      const request = get(`http://127.0.0.1:${slowPort}/vfs?path=${encodeURIComponent('/home/demo/scan.dcm')}&token=${TOKEN}`);
-      request.on('error', () => undefined);
-      await opening;
-      request.destroy();
-      await new Promise((r) => setTimeout(r, 50));
-      release();
-      await new Promise((r) => setTimeout(r, 100));
-      expect(source.destroyed).toBe(true);
-    } finally {
-      await slow.stop();
-    }
-  });
-
   it('404s a read failure', async () => {
     const reply = await http_get(
       `http://127.0.0.1:${port}/vfs?path=${encodeURIComponent('/nope')}&token=${TOKEN}`,

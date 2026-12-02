@@ -185,15 +185,15 @@ export interface DaemonLaunchOptions {
  * from any directory, with no configuration at all — and last the bundle the launcher found (an installed ARGUS,
  * for somebody who installed rather than cloned).
  *
- * @param found - The bundle the launcher found, if any.
+ * @param options - What the launcher decided; its `webRoot` is the bundle it found, read after the rest.
  * @returns The web root, or null when none is found.
  */
-function launchWebRoot_resolve(found: string | null | undefined): string | null {
+function launchWebRoot_resolve(options: DaemonLaunchOptions): string | null {
   return webRoot_resolve([
     process.env['CALYPSO_WEB_ROOT'],
     path.join(process.cwd(), 'apps', 'argus', 'dist'),
     bundledWebRoot_find() ?? undefined,
-    found ?? undefined,
+    options.webRoot ?? undefined,
   ]);
 }
 
@@ -280,25 +280,25 @@ function launchBerth_publish(daemon: CalypsoDaemon, identity: string, url: strin
 /**
  * Offers terminals: a browser's console as a chell under a pty, attached back over loopback (or the one address
  * bound, when that is not a wildcard). A machine where node-pty did not build offers none; its surfaces fall back
- * to the transcript console (deprecated). CALYPSO_NO_PTY=1 makes a daemon that machine, so the fallback can be
- * exercised where a pty builds. The same ptys run a terminal surface's `!` under host control.
+ * to the transcript console (deprecated). The same ptys run a terminal surface's `!` under host control.
  *
  * @param daemon - The daemon, listening.
+ * @param ptySpawn - node-pty's spawn, or null when this machine offers no ptys.
  * @param identity - The identity a terminal's chell attaches as.
  * @param port - The port bound.
  * @param token - The attach token.
  * @param bindHost - The address bound.
  * @param options - What the launcher decided; its `surfaceLaunch` is read only when a pty is offered.
  */
-async function launchTerminals_offer(
+function launchTerminals_offer(
   daemon: CalypsoDaemon,
+  ptySpawn: PtySpawn | null,
   identity: string,
   port: number,
   token: string,
   bindHost: string,
   options: DaemonLaunchOptions,
-): Promise<void> {
-  const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
+): void {
   daemon.ptySpawn_set(ptySpawn);
   if (ptySpawn !== null) {
     const terminalHost: string = bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost;
@@ -362,7 +362,7 @@ export async function daemon_launch(
   }
 
   const token: string = token_generate();
-  const webRoot: string | null = launchWebRoot_resolve(options.webRoot);
+  const webRoot: string | null = launchWebRoot_resolve(options);
   // Loopback is the posture; CALYPSO_BIND is a deliberate, per-launch
   // opt-out for demos on a trusted network. The attach token still gates
   // every session, but the web bundle and the wire become reachable from
@@ -406,7 +406,9 @@ export async function daemon_launch(
   const displayHost: string = bindHost === '0.0.0.0' ? await hostFqdn_get() : bindHost;
   const url: string = `ws://${displayHost}:${String(port)}`;
   const booted: string = launchBerth_publish(daemon, identity, url, token);
-  await launchTerminals_offer(daemon, identity, port, token, bindHost, options);
+  // CALYPSO_NO_PTY=1 makes a daemon a machine with no ptys, so the fallback can be exercised where a pty builds.
+  const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
+  launchTerminals_offer(daemon, ptySpawn, identity, port, token, bindHost, options);
 
   // The boot animation keeps repainting this terminal, and scrollback dies with
   // the next clear. The same addresses go to a file so they can be read back

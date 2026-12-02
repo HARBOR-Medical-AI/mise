@@ -352,8 +352,14 @@ describe('the daemon runs a terminal surface\'s ! on a pty of its own', () => {
     sockets.push(shell.ws);
     shell.ws.send(JSON.stringify({ type: 'execute', id: '1', line: 'nvim' }));
     const started = await shell.next('hostPtyStart');
+    // The program's stop is the event awaited: by then the refusal has been logged.
+    const pty = ptys[0] as FakePty;
+    const killed = new Promise<void>((resolve) => {
+      const kill = pty.kill.bind(pty);
+      pty.kill = (signal?: string): void => { kill(signal); resolve(); };
+    });
     shell.ws.send(JSON.stringify({ type: 'hostPtyRefuse', ptyId: started['ptyId'], reason: 'not asked for' }));
-    await new Promise((r) => setTimeout(r, 50));
+    await killed;
     expect(heard).toEqual([{ asDaemon: true, line: '[!] host pty refused by its surface: not asked for', stopped: 0 }]);
     expect((ptys[0] as FakePty).signals).toEqual(['SIGHUP']);
     (ptys[0] as FakePty).end(0, 1);

@@ -419,16 +419,11 @@ export class DaemonHttp {
     const statedBytes: number | undefined = opened.size;
     let browserLeft: boolean = false;
     // The browser left (a cancelled download): stop pulling from CUBE.
-    const browser_leave = (): void => {
-      browserLeft = true;
-      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-    };
     response.on('close', (): void => {
       if (response.writableFinished) return;
-      browser_leave();
+      browserLeft = true;
+      (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
     });
-    // One that left while the file was opening has closed already, and its close is not heard again.
-    if (response.destroyed && !response.writableFinished) browser_leave();
     const chunks: AsyncIterator<unknown> = stream[Symbol.asyncIterator]();
     let sentBytes: number = 0;
     const break_log = (error: unknown): void => {
