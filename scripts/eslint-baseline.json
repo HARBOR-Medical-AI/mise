@@ -221,7 +221,7 @@
     "@typescript-eslint/no-invalid-void-type": 1,
     "@typescript-eslint/no-non-null-assertion": 12,
     "@typescript-eslint/no-redundant-type-constituents": 13,
-    "@typescript-eslint/no-unnecessary-condition": 45,
+    "@typescript-eslint/no-unnecessary-condition": 43,
     "@typescript-eslint/no-unnecessary-type-arguments": 9,
     "@typescript-eslint/no-unnecessary-type-assertion": 30,
     "@typescript-eslint/no-unnecessary-type-conversion": 3,
