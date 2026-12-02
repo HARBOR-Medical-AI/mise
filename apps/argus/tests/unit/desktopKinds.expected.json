@@ -1,0 +1,221 @@
+{
+  "capture": {
+    "cards": [
+      {
+        "id": "/home/ada/s1",
+        "label": "T1 · MR",
+        "regard": {
+          "address": "/home/ada/s1",
+          "modelKind": "dicom.series"
+        },
+        "members": [
+          "viewer",
+          "catalogue",
+          "gather",
+          "dag",
+          "tags",
+          "editor",
+          "files"
+        ],
+        "actions": [
+          {
+            "op": "domain",
+            "domain": "pacs",
+            "query": "pacs query --mrn 0000"
+          },
+          {
+            "op": "image",
+            "path": "/home/ada/s1",
+            "target": 0,
+            "dir": "col",
+            "side": "after",
+            "view": [
+              "image layout mpr",
+              "image colormap hot",
+              "image wl 10 90",
+              "image slice 7"
+            ]
+          },
+          {
+            "op": "catalogue",
+            "input": "/home/ada/in",
+            "target": 1,
+            "dir": "row",
+            "side": "before",
+            "feed": 4,
+            "node": 9,
+            "line": "pl-dircopy --x 1"
+          },
+          {
+            "op": "gather",
+            "series": [
+              {
+                "seriesUID": "u1",
+                "vfsPath": "/a"
+              }
+            ],
+            "target": 0,
+            "dir": "col",
+            "side": "after",
+            "name": "cohort A",
+            "feed": 12,
+            "root": {
+              "instance": 34,
+              "path": "/feed"
+            }
+          },
+          {
+            "op": "graph",
+            "feed": 21,
+            "target": 0,
+            "dir": "col",
+            "side": "after"
+          },
+          {
+            "op": "tags",
+            "target": 0,
+            "dir": "col",
+            "side": "after"
+          },
+          {
+            "op": "edit",
+            "path": "/home/ada/notes.txt",
+            "target": 0,
+            "dir": "col",
+            "side": "after"
+          },
+          {
+            "op": "view",
+            "target": 2,
+            "dir": "col",
+            "side": "before"
+          },
+          {
+            "op": "fs",
+            "target": 7,
+            "dir": "row",
+            "side": "after"
+          }
+        ],
+        "shape": {
+          "dir": "row",
+          "ratio": 0.5,
+          "first": {
+            "dir": "col",
+            "ratio": 0.5,
+            "first": {
+              "dir": "row",
+              "ratio": 0.5,
+              "first": {
+                "dir": "col",
+                "ratio": 0.5,
+                "first": {
+                  "dir": "row",
+                  "ratio": 0.5,
+                  "first": {
+                    "dir": "col",
+                    "ratio": 0.5,
+                    "first": {
+                      "dir": "row",
+                      "ratio": 0.5,
+                      "first": {
+                        "dir": "col",
+                        "ratio": 0.5,
+                        "first": {
+                          "leaf": 0
+                        },
+                        "second": {
+                          "leaf": 1
+                        }
+                      },
+                      "second": {
+                        "leaf": 2
+                      }
+                    },
+                    "second": {
+                      "leaf": 3
+                    }
+                  },
+                  "second": {
+                    "leaf": 4
+                  }
+                },
+                "second": {
+                  "leaf": 5
+                }
+              },
+              "second": {
+                "leaf": 6
+              }
+            },
+            "second": {
+              "leaf": 7
+            }
+          },
+          "second": {
+            "leaf": 8
+          }
+        },
+        "lastTouched": 0
+      },
+      {
+        "id": "dag:feed:77",
+        "label": "the feed",
+        "regard": {
+          "address": "dag:feed:77",
+          "modelKind": "argus.desktop"
+        },
+        "members": [
+          "dag"
+        ],
+        "actions": [
+          {
+            "op": "domain",
+            "domain": "runs",
+            "feed": 77,
+            "view": [
+              "dag hue status"
+            ]
+          }
+        ],
+        "shape": {
+          "leaf": 0
+        },
+        "lastTouched": 0
+      }
+    ],
+    "did": []
+  },
+  "replay": {
+    "did": [
+      "preset #0",
+      "relight",
+      "#0 #0 query --mrn 0000",
+      "focus #0",
+      "image null /s1 {\"dir\":\"row\",\"before\":true}",
+      "focus #1",
+      "process #1 {\"input\":\"/in\",\"feed\":4,\"node\":9} {\"dir\":\"col\",\"before\":false}",
+      "commandLine pl-x",
+      "focus #2",
+      "gather 1 #2 {\"dir\":\"col\",\"before\":false}",
+      "name C",
+      "focus #3",
+      "feed #3 21 {\"dir\":\"row\",\"before\":false}",
+      "focus #4",
+      "edit /n.txt {\"dir\":\"col\",\"before\":false}",
+      "focus #5",
+      "pill #5 view col true",
+      "focus #6",
+      "dir /d {\"dir\":\"col\",\"before\":false}",
+      "focus #7",
+      "line image tags",
+      "tree {\"dir\":\"col\",\"ratio\":0.5,\"first\":{\"pane\":\"#0\"},\"second\":{\"pane\":\"#1\"}}",
+      "relight",
+      "focus #1",
+      "line image layout mpr"
+    ],
+    "replaying": false,
+    "place": null,
+    "kept": false
+  }
+}

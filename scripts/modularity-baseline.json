@@ -1,8 +1,4 @@
 {
-  "apps/argus": {
-    "max-lines": 2,
-    "max-lines-per-function": 6
-  },
   "packages/chili": {
     "max-lines-per-function": 3
   }
