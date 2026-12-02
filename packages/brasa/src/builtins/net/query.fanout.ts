@@ -1,5 +1,4 @@
 import { Err, Ok, errorStack, type Result } from '@fnndsc/fond';
-import { identifyingField_find } from '@fnndsc/salsa';
 /**
  * @file A PACS question that names several patients is several questions.
  *
@@ -95,9 +94,34 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
 }
 
 /**
+ * The keys whose JSON value must be a string, by keyword and by DICOM tag:
+ * an identifier (a record number, a name, an accession) or a UID. Written
+ * as a JSON number either has lost its leading zeros, or its precision,
+ * before anything could ask about it.
+ */
+const STRING_KEYS: ReadonlySet<string> = new Set([
+  'patientid', '00100020', 'patientname', '00100010', 'otherpatientids', '00101000',
+  'otherpatientnames', '00101001', 'patientmotherbirthname', '00101060', 'accessionnumber', '00080050',
+  'studyinstanceuid', '0020000d', 'seriesinstanceuid', '0020000e', 'sopinstanceuid', '00080018',
+]);
+
+/**
+ * A key as the string-only check reads it: no case, no underscores, and a
+ * tag without its brackets and comma (`(0010,0020)` is `00100020`).
+ *
+ * @param key - The key, as typed.
+ * @returns The key, plain.
+ */
+function key_plain(key: string): string {
+  return key.replace(/[_(),\s]/g, '').toLowerCase();
+}
+
+/**
  * One JSON value as a term's value: a string as it is; a finite number,
- * for a key that names no patient, as its decimal (`{"SeriesNumber": 7}`
- * asks `7`); anything else, or a number for an identifier, refused.
+ * for any key but an identifier or a UID, as its decimal
+ * (`{"SeriesNumber": 7}` and `{"StudyDate": 20260101}` ask as before);
+ * anything else refused. This is the check on what is asked, and stands
+ * apart from what a screen-safe answer shows.
  *
  * @param key - The key.
  * @param value - The value the JSON held.
@@ -105,7 +129,7 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
  */
 function jsonValue_read(key: string, value: unknown): string | null {
   if (typeof value === 'string') return value;
-  return typeof value === 'number' && Number.isFinite(value) && identifyingField_find(key) === null ? String(value) : null;
+  return typeof value === 'number' && Number.isFinite(value) && !STRING_KEYS.has(key_plain(key)) ? String(value) : null;
 }
 
 /**

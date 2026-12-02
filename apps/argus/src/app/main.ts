@@ -1519,7 +1519,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
   // and says what it holds in rows (#pacs-workspace).
   more_wire(element_require('pacs-workspace'), { rows: '.listing-row' });
   const pacsPanel: PacsPanel = new PacsPanel(element_require('pacs-workspace'), {
-    command_run: (line: string, shown: string = line): void => {
+    command_run: (line: string): void => {
       // The claim rule: a pane's own request resolves to it alone. The
       // DAG pane's own commands already come back this way, and the PACS
       // pane needs the same — asking the session for the registered
@@ -1534,16 +1534,21 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       // A retrieve comes as a joblet (`pull … &`): the answer is its start
       // notice, and its badges follow its progress on the bus (#1273).
       const operatorAct: boolean = /^(pacs query|pull )/.test(line);
-      // Echoed as the pane shows it: masked while ANON is on.
-      if (operatorAct) terminal.line_echo(shown);
-      // What came back is the pane's to take: a query it awaits is over
-      // whatever came back, a failure included.
-      void client.line_execute(line, { silent: true, operator: operatorAct })
-        .then((outcome: ExecuteOutcome): void => { pacsPanel.answer_take(line, outcome.envelopes); })
-        .catch((): void => { pacsPanel.answer_take(line, []); });
+      if (operatorAct) terminal.line_echo(line);
+      void client.line_execute(line, { silent: true, operator: operatorAct }).then((outcome: ExecuteOutcome): void => {
+        for (const envelope of outcome.envelopes) pacsPanel.envelope_observe(envelope);
+      });
     },
-    command_show: (line: string, shown?: string): void => {
-      terminal.line_run(line, shown);
+    command_show: (line: string): void => {
+      terminal.line_run(line);
+    },
+    // A query or an export the pane asks for itself: echoed as the pane says
+    // (the fixed line while ANON is on), run as the operator's act, and
+    // answered to the pane, which owns the answer by its submission.
+    query_submit: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => {
+      terminal.line_echo(shown);
+      const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true });
+      return outcome.envelopes;
     },
     // A pull pressed for is the operator's act, echoed into the transcript
     // and the console's history (the up arrow brings it back, as it did when
@@ -1708,6 +1713,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
     edit_open: (path: string): string | null => editorModule.edit_open(path),
     pillPane_spawn,
     pacsQuery_get: (): string | null => pacsPanel.query_get(),
+    pacsQuery_replay: (line: string): void => { pacsPanel.query_replay(line); },
     catalogue_find: (paneId: string): CatalogueBinding | undefined => catalogueBindings.get(paneId),
     catalogueIds: (): string[] => [...catalogueBindings.keys()],
     stage_relight: (): void => pacsStage_relight(),

@@ -21,7 +21,7 @@ cuminMock_install(() => ({
   listCache_get: jest.fn(() => ({ cache_set: jest.fn() })),
   queryIndex_get: jest.fn(() => ({ entry_note: jest.fn(), entry_find: jest.fn(() => null) })),
 }));
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ queryId_extractFromFolder: jest.fn(), queryLabel_extractFromFolder: jest.fn(), folderUID_get: jest.fn(), queryFolderName_build: jest.fn(), field_standIn: (_f: string, v: string) => v, identifyingField_find: () => null, token_derive: (v: string) => v }));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ queryId_extractFromFolder: jest.fn(), queryLabel_extractFromFolder: jest.fn(), folderUID_get: jest.fn(), queryFolderName_build: jest.fn(), field_standIn: (_f: string, v: string) => v, identifyingField_find: () => null, token_derive: (v: string) => v, date_isReal: () => true }));
 jest.unstable_mockModule('@fnndsc/chili/screen/screen.js', () => ({ screen: { table_output: jest.fn(() => '') } }));
 jest.unstable_mockModule('../src/lib/spinner.js', () => ({
   spinner: { start: jest.fn(), stop: jest.fn(), updateMessage: jest.fn() },

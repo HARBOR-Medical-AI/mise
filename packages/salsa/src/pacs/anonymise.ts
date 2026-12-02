@@ -81,16 +81,39 @@ export function nameStandIn_derive(value: string): string {
 }
 
 /**
+ * Whether a value is a real calendar date written as DICOM writes one:
+ * eight digits whose month and day exist (`20240230` does not).
+ *
+ * @param value - The value.
+ * @returns True for a real date.
+ *
+ * @example
+ * ```ts
+ * date_isReal('20240229'); // true
+ * date_isReal('98769901'); // false
+ * ```
+ */
+export function date_isReal(value: string): boolean {
+  if (!/^\d{8}$/.test(value)) return false;
+  const year: number = Number(value.slice(0, 4));
+  const month: number = Number(value.slice(4, 6));
+  const day: number = Number(value.slice(6, 8));
+  const calendar: Date = new Date(Date.UTC(year, month - 1, day));
+  return calendar.getUTCFullYear() === year && calendar.getUTCMonth() === month - 1 && calendar.getUTCDate() === day;
+}
+
+/**
  * A study date, coarsened to the month it fell in.
  *
- * Something that is not a date is withheld rather than passed on: a field a
- * PACS filled with free text may hold anything at all.
+ * Something that is not a real date is withheld rather than passed on: a
+ * field a PACS filled with free text, or with digits that only look like a
+ * date, may hold anything at all.
  *
  * @param value - A DICOM date, `YYYYMMDD`.
- * @returns The first of that month, or nothing when it is not a date.
+ * @returns The first of that month, or nothing when it is not a real date.
  */
 export function date_convertToMonth(value: string): string {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 6)}01` : '';
+  return date_isReal(value) ? `${value.slice(0, 6)}01` : '';
 }
 
 /** How each identifying field is stood in for. */

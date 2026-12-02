@@ -42,8 +42,7 @@
  * @module
  */
 import { pacsQueryModelSchema, pacsServersModelSchema, PACS_QUERY_MODEL_KIND, PACS_SERVERS_MODEL_KIND, type PacsPatient, type PacsProvenance, type PacsQueryModel, type PacsSeries, type PacsServer, type PacsStudy, type WireEnvelope, patientAddress_format, arg_quote, word_write } from '@fnndsc/menu';
-import { lineAnon_place, lineMasked_derive } from './anonLine.js';
-import { switch_drop, switch_place } from './queryLine.js';
+import { QUERY_LINE_HIDDEN, paneQuery_line, paneQuery_parse, paneQuery_set, type PaneQuery } from './paneQuery.js';
 import type { ProgressMessage } from '../../calypso/client.js';
 import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
 import { PACS_PATIENT_ROSTER, PACS_SERIES_ROSTER, PACS_STUDY_ROSTER, verbRule_get, type PacsSeriesFacts } from '../roster/verbs.js';
@@ -56,10 +55,16 @@ import { PACS_LEAD_TRACKS } from './tracks.js';
 
 /** What the workspace asks of its host. */
 export interface PacsPanelHandlers {
-  /** Runs an instrument command silently; `shown` is the line as the console may echo it (masked under ANON). */
-  command_run: (line: string, shown?: string) => void;
-  /** Runs a command visibly in the console (the big, auditable actions), echoed as `shown` when given. */
-  command_show: (line: string, shown?: string) => void;
+  /** Runs an instrument command silently. */
+  command_run: (line: string) => void;
+  /** Runs a command visibly in the console (the big, auditable actions). */
+  command_show: (line: string) => void;
+  /**
+   * Sends a query or an export the pane asks for itself: echoed in the
+   * console as `shown`, run silently, and answered to the pane alone, which
+   * owns what comes back by the submission that sent it.
+   */
+  query_submit: (line: string, shown: string) => Promise<ReadonlyArray<WireEnvelope>>;
   /**
    * Runs a pull the operator pressed for, in the background (`pull … &`),
    * echoed in the console. Resolves with what the line answered: the
@@ -497,11 +502,28 @@ function ansi_strip(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, '');
 }
 
-/** What re-asking lowers to. */
-const FRESH_FLAG: string = '--fresh';
+/**
+ * The first PACS answer among what a line came back with.
+ *
+ * @param envelopes - What it came back with.
+ * @returns The answer, or null when there is none.
+ */
+function queryModel_find(envelopes: ReadonlyArray<WireEnvelope>): PacsQueryModel | null {
+  for (const envelope of envelopes) {
+    if (envelope.model?.kind !== PACS_QUERY_MODEL_KIND) continue;
+    const parsed = pacsQueryModelSchema.safeParse(envelope.model.data);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
 
-/** What standing in for an answer's people lowers to. */
-const ANON_FLAG: string = '--anon';
+/** A question or an export this pane sent and owns the answer of. */
+interface Submission {
+  /** What it was sent for. */
+  readonly kind: 'query' | 'export';
+  /** The question, as the pane held it. */
+  readonly query: PaneQuery;
+}
 
 
 /** The form fields that name a person, masked while ANON is on. */
@@ -822,10 +844,12 @@ export class PacsPanel {
   /** QUERY, or RE-QUERY while a replayed answer is on stage. */
   private readonly run: HTMLElement;
   private model: PacsQueryModel | null = null;
-  /** The line this pane ran and awaits the answer of; null when none is in flight. */
-  private pendingLine: string | null = null;
-  /** The line that answered what is on stage, as it ran (`--anon` and all); null when it came from elsewhere. */
-  private answerLine: string | null = null;
+  /** What this pane has sent and awaits, by the id of each submission. */
+  private readonly submissions: Map<number, Submission> = new Map();
+  /** The id the next submission takes. */
+  private submissionNext: number = 1;
+  /** The question that answered what is on stage, as this pane sent it; null when it came from elsewhere. */
+  private answered: PaneQuery | null = null;
   /** Whether the answer on stage came from a stored query. */
   /**
    * True while the pane stands in for what an answer says about a person.
@@ -1485,12 +1509,11 @@ export class PacsPanel {
     // One server is the session's context and needs no flag; several is a
     // fan-out, which the line must say so the operator can read what will
     // run before it runs.
-    const fanout: string = this.chosen.size > 1
-      ? ` --pacsserver ${word_write([...this.chosen].join(','))}`
-      : '';
-    const stoodIn: string = this.anon ? ` ${ANON_FLAG}` : '';
-    this.command.value = terms.length > 0 || fanout !== ''
-      ? `pacs query ${word_write(terms.join(','))}${fanout}${stoodIn}`
+    const options: Map<string, true | string> = new Map();
+    if (this.anon) options.set('anon', true);
+    if (this.chosen.size > 1) options.set('pacsserver', [...this.chosen].join(','));
+    this.command.value = terms.length > 0 || this.chosen.size > 1
+      ? paneQuery_line({ operands: terms.length > 0 ? [terms.join(',')] : [], options })
       : '';
   }
 
@@ -1515,14 +1538,12 @@ export class PacsPanel {
     this.anonPill.classList.toggle('pacs-capsule-off', !on);
     this.revealPill.hidden = !on;
     this.model = null;
-    this.pendingLine = null;
-    this.answerLine = null;
+    // What was sent under the other setting is no longer this pane's to draw.
+    this.submissions.clear();
+    this.answered = null;
     this.listing.rows_set([], { field: 'pending' });
     this.provenance_show(undefined);
-    const typed: string = this.command.value.trim();
-    this.command.value = on
-      ? (typed === '' ? '' : (lineAnon_place(typed) ?? typed))
-      : switch_drop(typed, ANON_FLAG);
+    this.commandOption_set('anon', on ? true : undefined);
     this.masking_apply();
   }
 
@@ -1589,7 +1610,7 @@ export class PacsPanel {
    * ```
    */
   public query_get(): string | null {
-    return this.model === null ? null : this.answerLine;
+    return this.model === null || this.answered === null ? null : paneQuery_line(this.answered);
   }
 
   /**
@@ -1606,7 +1627,8 @@ export class PacsPanel {
    */
   public queryShown_get(): string | null {
     if (this.model === null) return null;
-    return this.answerLine === null ? `pacs query ${this.model.expression}` : lineMasked_derive(this.answerLine);
+    if (this.anon) return QUERY_LINE_HIDDEN;
+    return this.answered === null ? `pacs query ${this.model.expression}` : paneQuery_line(this.answered);
   }
 
   public serverStrip_isOpen(): boolean {
@@ -1752,19 +1774,20 @@ export class PacsPanel {
    */
   private answer_export(): void {
     if (this.model === null) return;
-    // The export is of the answer on stage, so it is that answer's own line
-    // (its --anon and all), never whatever the command line holds now. An
-    // answer the pane did not ask for has no line it can stand behind.
-    if (this.answerLine === null) {
+    // The export is of the answer on stage, so it is that answer's own
+    // question (its --anon and all), never whatever the command line holds
+    // now. An answer the pane did not ask for has none it can stand behind.
+    if (this.answered === null) {
       this.handlers.note('export: this answer was not asked from this pane; ask it here to export it');
       return;
     }
     // The destination is ASKED for, not invented: `--csv-to` with no value
     // raises a location question, which opens an errand beside this pane.
-    // The surface used to name a file the operator never chose and make a
-    // folder behind their back to put it in.
-    const line: string = switch_place(this.answerLine, '--csv-to') ?? `${this.answerLine} --csv-to`;
-    this.handlers.command_show(line, lineMasked_derive(line));
+    // A destination, and leave to overwrite it, the question was asked with
+    // are dropped: this is a new table, written where the operator says.
+    let query: PaneQuery = this.answered;
+    for (const name of ['csv', 'csv-to', 'force', 'fresh']) query = paneQuery_set(query, name, undefined);
+    this.query_submit('export', paneQuery_set(this.anon ? paneQuery_set(query, 'anon', true) : query, 'csv-to', null));
   }
 
   /**
@@ -1779,22 +1802,109 @@ export class PacsPanel {
    * @param fresh - True when the operator asked to bypass the stored answer.
    */
   private query_run(fresh: boolean = false): void {
-    if (fresh) this.command.value = switch_place(this.command.value.trim(), FRESH_FLAG) ?? this.command.value;
     const typed: string = this.command.value.trim();
     if (typed.length === 0) return;
-    // With ANON on, --anon is in force as an option of the line that runs, or
-    // nothing runs: a line it cannot be placed in with certainty is refused.
-    const line: string | null = this.anon ? lineAnon_place(typed) : typed;
-    if (line === null) {
-      this.handlers.note('query: this line cannot be asked anonymised as written; ANON needs a plain pacs query line');
+    // The line is read once into the pane's state, with the query's own
+    // grammar, or nothing runs; the line that runs is written from that
+    // state, ANON in force as an option straight after the verb.
+    const read: PaneQuery | null = paneQuery_parse(typed);
+    if (read === null) {
+      this.handlers.note('query: the line does not read as one pacs query; write it as Key:Value terms and the query\'s own options');
       return;
     }
-    this.command.value = line;
+    let query: PaneQuery = this.anon ? paneQuery_set(read, 'anon', true) : read;
+    if (fresh) query = paneQuery_set(query, 'fresh', true);
+    this.command.value = paneQuery_line(query);
     this.model = null;
-    this.pendingLine = line;
     this.listing.rows_set([], { field: 'pending' });
     this.listing.field_get()?.appendChild(this.waiting_build());
-    this.handlers.command_run(line, lineMasked_derive(line));
+    this.query_submit('query', query);
+  }
+
+  /**
+   * Asks a question this pane holds again, as a desktop replays it: read
+   * into the pane's state, ANON taken on when the question was asked under
+   * it, and sent as the pane's own, so its answer is drawn here.
+   *
+   * @param line - The question, as a desktop kept it.
+   *
+   * @example
+   * ```ts
+   * pacsPanel.query_replay('pacs query --anon PatientID:1234');
+   * ```
+   */
+  public query_replay(line: string): void {
+    const read: PaneQuery | null = paneQuery_parse(line);
+    if (read === null) {
+      this.handlers.note('query: the kept question does not read as one pacs query; it was not asked again');
+      return;
+    }
+    if (read.options.has('anon')) this.anon_set(true);
+    this.command.value = paneQuery_line(read);
+    this.query_run();
+  }
+
+  /**
+   * Sends a question, or an export, as this pane's own: echoed as the fixed
+   * line while ANON is on, and owned by its submission's id, so only what
+   * this submission answers is drawn as this pane's answer. A newer question
+   * supersedes an older one.
+   *
+   * @param kind - What it is sent for.
+   * @param query - The question.
+   */
+  private query_submit(kind: Submission['kind'], query: PaneQuery): void {
+    const id: number = this.submissionNext++;
+    if (kind === 'query') {
+      for (const [held, one] of this.submissions) if (one.kind === 'query') this.submissions.delete(held);
+    }
+    this.submissions.set(id, { kind, query });
+    const line: string = paneQuery_line(query);
+    const shown: string = this.anon || query.options.has('anon') ? QUERY_LINE_HIDDEN : line;
+    void this.handlers.query_submit(line, shown).then(
+      (envelopes: ReadonlyArray<WireEnvelope>): void => { this.submission_end(id, envelopes); },
+      (): void => { this.submission_end(id, []); },
+    );
+  }
+
+  /**
+   * Takes what a submission came back with. It is over whatever came back:
+   * a question with no answer (a failure, a refusal, a stop) says so where
+   * the waiting stood; an answer is drawn as this pane's own, bound to the
+   * question that asked it; an export says where its table went.
+   *
+   * @param id - The submission.
+   * @param envelopes - What it answered; none when it failed outright.
+   */
+  private submission_end(id: number, envelopes: ReadonlyArray<WireEnvelope>): void {
+    const submission: Submission | undefined = this.submissions.get(id);
+    if (submission === undefined) return;
+    this.submissions.delete(id);
+    const model: PacsQueryModel | null = queryModel_find(envelopes);
+    if (submission.kind === 'export') {
+      if (model?.written !== undefined) this.wrote_show(model.written);
+      return;
+    }
+    if (model === null) {
+      this.stageNote_show('NO ANSWER');
+      return;
+    }
+    if (model.written !== undefined) this.wrote_show(model.written);
+    // Replayed, the question asks again, not afresh.
+    this.results_render(model, paneQuery_set(submission.query, 'fresh', undefined));
+  }
+
+  /**
+   * Sets, or takes away, one option of the line in the command field, read
+   * as the query reads it. A line that does not read is left as it is: it
+   * is refused when it is asked.
+   *
+   * @param name - The option's long name.
+   * @param value - Its value; undefined to take it away.
+   */
+  private commandOption_set(name: string, value: true | undefined): void {
+    const read: PaneQuery | null = paneQuery_parse(this.command.value.trim());
+    if (read !== null) this.command.value = paneQuery_line(paneQuery_set(read, name, value));
   }
 
   /**
@@ -1816,7 +1926,7 @@ export class PacsPanel {
       this.provenance.textContent = '';
       // The line and the control must agree: once the answer is fresh,
       // a further press means what QUERY means.
-      this.command.value = switch_drop(this.command.value, FRESH_FLAG);
+      this.commandOption_set('fresh', undefined);
       return;
     }
     const at: string = provenance?.answeredAt ?? '';
@@ -1853,37 +1963,20 @@ export class PacsPanel {
   }
 
   /**
-   * Takes what a line this pane sent came back with. The query it awaits is
-   * over whatever came back (an answer, a failure, nothing), and an answer
-   * to it is this pane's own: the one answer drawn while ANON is on, and
-   * the one a replay or an export may stand behind.
+   * Says, in place of an answer, why there is none: a question that came back
+   * with nothing, or an answer hidden because this pane did not ask for it
+   * while ANON is on, and may name anyone.
    *
-   * @param line - The line the pane sent.
-   * @param envelopes - What it answered; none when it failed outright.
-   *
-   * @example
-   * ```ts
-   * pacsPanel.answer_take(line, outcome.envelopes);
-   * ```
+   * @param text - What stands where the answer would.
    */
-  public answer_take(line: string, envelopes: ReadonlyArray<WireEnvelope>): void {
-    const own: boolean = this.pendingLine !== null && line === this.pendingLine;
-    if (own) this.pendingLine = null;
-    for (const envelope of envelopes) this.envelope_observe(envelope, own ? line : null);
-  }
-
-  /**
-   * Says, in place of an answer, that one is hidden: an answer this pane did
-   * not ask for itself while ANON is on may name anyone.
-   */
-  private answerHidden_show(): void {
+  private stageNote_show(text: string): void {
     this.model = null;
-    this.answerLine = null;
+    this.answered = null;
     this.provenance_show(undefined);
     this.listing.rows_set([], { field: 'pending' });
     const said: HTMLElement = document.createElement('div');
     said.className = 'pacs-waiting-note';
-    said.textContent = 'ANSWER HIDDEN WHILE ANONYMISED';
+    said.textContent = text;
     this.listing.field_get()?.appendChild(said);
   }
 
@@ -1903,7 +1996,8 @@ export class PacsPanel {
       return true;
     }
     if (!this.anon) return false;
-    if (this.pendingLine === null) this.answerHidden_show();
+    const awaiting: boolean = [...this.submissions.values()].some((one: Submission): boolean => one.kind === 'query');
+    if (!awaiting) this.stageNote_show('ANSWER HIDDEN WHILE ANONYMISED');
     return true;
   }
 
@@ -1911,14 +2005,13 @@ export class PacsPanel {
    * Observes envelopes; a `pacs.query` model repaints the results.
    *
    * @param envelope - Any envelope crossing the session.
-   * @param own - The line this pane sent that answered it; null for an answer from elsewhere.
    *
    * @example
    * ```ts
    * pacsPanel.envelope_observe(envelope);
    * ```
    */
-  public envelope_observe(envelope: WireEnvelope, own: string | null = null): void {
+  public envelope_observe(envelope: WireEnvelope): void {
     if (envelope.model?.kind === PACS_SERVERS_MODEL_KIND) {
       // What `pacs list` says, whoever asked it: the operator typing it in
       // the console fills the strip exactly as the strip's own ask does.
@@ -1930,11 +2023,11 @@ export class PacsPanel {
     const parsed = pacsQueryModelSchema.safeParse(envelope.model.data);
     if (!parsed.success) return;
     const model: PacsQueryModel = parsed.data;
-    if (own === null && this.foreign_settle(model)) return;
+    if (this.foreign_settle(model)) return;
     // Where a table went is a fact about this pane's answer, so this pane says it; and it is read from the
     // answer's model, never out of the words the kernel printed, which any other line could print too.
     if (model.written !== undefined) this.wrote_show(model.written);
-    this.results_render(model, own);
+    this.results_render(model, null);
   }
 
   /**
@@ -2214,13 +2307,13 @@ export class PacsPanel {
    * (a different id, or a query just sent) resets the pane.
    *
    * @param model - The decoded answer.
-   * @param own - The line this pane sent that answered it; null for an answer from elsewhere.
+   * @param owned - The question this pane sent that answered it; null for an answer from elsewhere.
    */
-  private results_render(model: PacsQueryModel, own: string | null): void {
+  private results_render(model: PacsQueryModel, owned: PaneQuery | null): void {
     const sameQuery: boolean = this.model !== null && this.model.queryId === model.queryId;
-    // Bound to the line that produced THIS answer, never inherited through a
-    // query id another line reused; replayed, it asks again, not afresh.
-    this.answerLine = own === null ? null : switch_drop(own, FRESH_FLAG);
+    // Bound to the question that produced THIS answer, never inherited
+    // through a query id another line reused.
+    this.answered = owned;
     this.model = model;
     this.provenance_show(model.provenance);
     if (!sameQuery) {

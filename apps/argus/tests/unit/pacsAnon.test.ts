@@ -3,12 +3,14 @@
  */
 /**
  * @file The PACS pane with ANON ON shows no patient wherever it shows its
- * line: the console's echo and its mirror, the launcher's tile, an export's
- * echo, a desktop replay's echo. What runs is the real line, `--anon` and
- * all, and a replay or an export is the answer on stage's own line, never a
- * line it cannot stand behind.
+ * line, and asks only what it can stand behind.
  *
- * Every identifier here is fake (`MRN-TEST-…`, `DOE^TEST`).
+ * The pane holds its question as structured state and writes every line it
+ * sends from that state; a line typed into its field is read once with the
+ * query's own options, or refused. Under ANON the echo, its mirror, the
+ * launcher's tile and a replay's echo are one fixed line. It owns an answer
+ * by the submission that asked for it, and an export asks for a new
+ * destination. Every identifier here is fake (`MRN-TEST-…`, `DOE^TEST`).
  *
  * @module
  */
@@ -21,61 +23,60 @@ import type { DormantRegistry, GroupSnapshot } from '../../src/app/dormant.js';
 import type { LayoutManager } from '../../src/app/layout.js';
 import { PanelRoster, type PaneInstance } from '../../src/app/panes.js';
 import { ArgusTerminal, type ConsoleDelegate } from '../../src/console/terminal.js';
-import { lineMasked_derive } from '../../src/features/pacs/anonLine.js';
 import { PacsPanel } from '../../src/features/pacs/panel.js';
-import { switch_drop, switch_has, switch_place } from '../../src/features/pacs/queryLine.js';
+import { QUERY_LINE_HIDDEN, paneQuery_line, paneQuery_parse, type PaneQuery } from '../../src/features/pacs/paneQuery.js';
 
 /** Everything fake a line here could leak. */
 const REAL_ANY: RegExp = /MRN-TEST-|DOE/;
 
 /** A made-up answer, already stood in for by the kernel. */
-function model_make(queryId: number): PacsQueryModel {
+function model_make(queryId: number, written?: string): PacsQueryModel {
   return {
     queryId, vfsPath: `/net/pacs/queries/q_qid:${queryId}`, pacsName: 'TESTPACS', expression: 'PatientID:a1b2c3d4',
     studies: [{ studyUID: '9.9', description: '‹withheld›', patientName: 'ASHDOWN^ALDEN', patientId: 'a1b2c3d4', date: '', modalities: 'MR', accession: '', series: [] }],
+    ...(written === undefined ? {} : { written }),
   };
 }
 
-describe('lineMasked_derive', () => {
-  it('hides every value that could name a patient, and keeps the rest as typed', () => {
-    expect(lineMasked_derive('pacs query PatientID:MRN-TEST-0001,MRN-TEST-0002,Modality:MR --anon'))
-      .toBe('pacs query PatientID:‹hidden›,‹hidden›,Modality:MR --anon');
-    expect(lineMasked_derive('pacs query PatientName:DOE^TEST --pacsserver PACSDCM,ORTHANC --anon --csv-to /home/chris/audit.csv'))
-      .toBe('pacs query PatientName:‹hidden› --pacsserver PACSDCM,ORTHANC --anon --csv-to /home/chris/audit.csv');
-    expect(lineMasked_derive('query --patients @/home/chris/MRN-TEST-0001.txt --title "audit MRN-TEST-0001" --anon'))
-      .toBe('query --patients ‹hidden› --title ‹hidden› --anon');
-    expect(lineMasked_derive('pacs query \'{"PatientID": "MRN-TEST-0001"}\' --anon')).toBe('pacs query ‹hidden› --anon');
-    expect(lineMasked_derive('pacs query \'PatientID:MRN-TEST-0001 --anon')).not.toMatch(REAL_ANY);
+/** An answer, as an envelope. */
+function answer_make(queryId: number, written?: string): WireEnvelope {
+  return { status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(queryId, written) } } as WireEnvelope;
+}
+
+describe('the pane\'s question, read and written', () => {
+  it('writes --anon straight after the verb and every value through the quoting writers', () => {
+    const query: PaneQuery = { operands: ['PatientName:DOE TEST', '-odd'], options: new Map<string, true | string | null>([['title', 'hip audit'], ['anon', true], ['csv-to', null]]) };
+    expect(paneQuery_line(query)).toBe("pacs query --anon --title='hip audit' --csv-to -- 'PatientName:DOE TEST' '-odd'");
   });
 
-  it('shows a private line it cannot read completely as one fixed line', () => {
+  it('reads a typed line with the query\'s own options, and gives back what it read', () => {
+    const read: PaneQuery | null = paneQuery_parse("pacs query MRN-TEST-0001:x --title 'audit MRN-TEST-0002' --csv-to --anon");
+    expect(read?.operands).toEqual(['MRN-TEST-0001:x']);
+    expect(read?.options.get('title')).toBe('audit MRN-TEST-0002');
+    expect(read?.options.get('csv-to')).toBeNull();
+    expect(read?.options.get('anon')).toBe(true);
+  });
+
+  it('refuses a line it cannot read whole, and never lets a value option take an option', () => {
     for (const line of [
-      'pacs query PatientID:MRN-TEST-0001 --anon; echo MRN-TEST-0002',
-      'pacs query PatientID:MRN-TEST-0001 --anon && cat MRN-TEST-0002',
-      'pacs query PatientID:MRN-TEST-0001 --anon | grep DOE',
-      'pacs query PatientID:MRN-TEST-0001 --anon --note=MRN-TEST-0002',
-      'pacs query --anon --bogus MRN-TEST-0001',
-      'query --MRN-TEST-0001 --anon',
-      'query PatientID:MRN-TEST-0001 --anon=true',
-    ]) expect(lineMasked_derive(line)).toBe('pacs query ‹anonymised›');
-  });
-
-  it('shows a modality only when it is a DICOM code', () => {
-    expect(lineMasked_derive('pacs query Modality:MRN-TEST-0001,StudyDate:20240115 --anon')).toBe('pacs query Modality:‹hidden›,StudyDate:‹hidden› --anon');
-    expect(lineMasked_derive('pacs query Modality:MR,ModalitiesInStudy:CT --anon')).toBe('pacs query Modality:MR,ModalitiesInStudy:CT --anon');
-    // A segment without a key is never shown, whatever it continues.
-    expect(lineMasked_derive('query Modality:MR,MRN-TEST-0001 --anon')).toBe('query Modality:MR,‹hidden› --anon');
-  });
-
-  it('leaves a line without --anon as it is', () => {
-    expect(lineMasked_derive('pacs query PatientID:MRN-TEST-0001')).toBe('pacs query PatientID:MRN-TEST-0001');
+      'pacs query PatientID:MRN-TEST-0001; echo hi',
+      'pacs query PatientID:MRN-TEST-0001 && ls',
+      'pacs query PatientID:MRN-TEST-0001 | grep x',
+      'pacs query "PatientID:$(cat MRN-TEST-0001)"',
+      "pacs query 'PatientID:MRN-TEST-0001\nls'",
+      "pacs query 'PatientID:MRN-TEST-0001",
+      'pacs query PatientID:MRN-TEST-0001 --title --anon',
+      'pacs query PatientID:MRN-TEST-0001 --anon=true',
+      'pacs query PatientID:MRN-TEST-0001 --note MRN-TEST-0002',
+      'pacs query PatientID:MRN-TEST-0001 -x',
+      'ls PatientID:MRN-TEST-0001',
+    ]) expect(paneQuery_parse(line)).toBeNull();
   });
 });
 
 describe('the PACS pane with ANON ON', () => {
   let panel: PacsPanel;
-  let runs: Array<{ line: string; shown?: string }>;
-  let shows: Array<{ line: string; shown?: string }>;
+  let sent: Array<{ line: string; shown: string; settle: (envelopes: ReadonlyArray<WireEnvelope>) => void }>;
   let notes: string[];
 
   /** Types a record number into the form, as the operator would. */
@@ -84,18 +85,26 @@ describe('the PACS pane with ANON ON', () => {
     field.value = value;
     field.dispatchEvent(new Event('input'));
   };
+  /** The command line, as edited by hand. */
+  const command_type = (line: string): void => { (document.getElementById('pacs-command') as HTMLInputElement).value = line; };
+  /** Presses QUERY. */
+  const query_press = (): void => { (document.getElementById('pacs-run') as HTMLElement).click(); };
+  /** Lets settled answers run. */
+  const settle = async (): Promise<void> => { await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 0); }); };
+  /** What stands in the pane's results. */
+  const stage_read = (): string => document.getElementById('pacs-workspace')?.textContent ?? '';
 
   beforeEach((): void => {
     const page: string = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf-8');
     document.documentElement.innerHTML = page.replace(/<script[\s\S]*?<\/script>/g, '');
-    runs = [];
-    shows = [];
+    sent = [];
     notes = [];
     const root: HTMLElement | null = document.getElementById('pacs-workspace');
     if (root === null) throw new Error('the page has no PACS workspace');
     panel = new PacsPanel(root, {
-      command_run: (line: string, shown?: string): void => { runs.push({ line, shown }); },
-      command_show: (line: string, shown?: string): void => { shows.push({ line, shown }); },
+      command_run: (): void => undefined,
+      command_show: (): void => undefined,
+      query_submit: (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => new Promise((resolve) => { sent.push({ line, shown, settle: resolve }); }),
       pull_run: async () => [],
       note: (text: string): void => { notes.push(text); },
       workspace_close: (): void => undefined,
@@ -109,96 +118,85 @@ describe('the PACS pane with ANON ON', () => {
     mrn_type('MRN-TEST-0001');
   });
 
-  it('runs the real line and hands the console the masked one to echo', () => {
-    (document.getElementById('pacs-run') as HTMLElement).click();
-    const sent = runs.find((run) => run.line.startsWith('pacs query'));
-    expect(sent?.line).toContain('MRN-TEST-0001');
-    expect(sent?.line).toContain('--anon');
-    expect(sent?.shown).toBe('pacs query PatientID:‹hidden› --anon');
+  it('sends the line built from its state, --anon after the verb, and echoes only the fixed line', () => {
+    query_press();
+    expect(sent[0]?.line).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+    expect(sent[0]?.shown).toBe(QUERY_LINE_HIDDEN);
   });
 
-  /** Presses QUERY and returns the line the pane sent. */
-  const query_press = (): string => {
-    (document.getElementById('pacs-run') as HTMLElement).click();
-    return runs.find((run) => run.line.startsWith('pacs query'))?.line ?? '';
-  };
-  /** An answer, as an envelope. */
-  const answer_make = (queryId: number): WireEnvelope => ({ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(queryId) } } as WireEnvelope);
-  /** The pane's own words in place of an answer. */
-  const hidden_read = (): boolean => (document.getElementById('pacs-workspace')?.textContent ?? '').includes('ANSWER HIDDEN WHILE ANONYMISED');
-  /** The command line, as edited by hand. */
-  const command_type = (line: string): void => { (document.getElementById('pacs-command') as HTMLInputElement).value = line; };
-
-  it('puts --anon in force as an option even when the line lost it, before any --', () => {
-    command_type('pacs query PatientID:MRN-TEST-0001');
-    expect(query_press()).toBe('pacs query PatientID:MRN-TEST-0001 --anon');
-    runs = [];
-    command_type('pacs query -- PatientID:MRN-TEST-0001 --anon');
-    expect(query_press()).toBe('pacs query --anon -- PatientID:MRN-TEST-0001 --anon');
+  it('puts --anon in force on a typed line that lost it, and echoes the fixed line whatever the line holds', () => {
+    command_type("pacs query MRN-TEST-0001:x --csv-to /home/chris/MRN-TEST-0002.csv --title 'DOE^TEST'");
+    query_press();
+    expect(sent[0]?.line.startsWith('pacs query --anon ')).toBe(true);
+    expect(sent[0]?.shown).toBe(QUERY_LINE_HIDDEN);
   });
 
-  it('refuses a line it cannot put --anon into with certainty', () => {
-    command_type('pacs query PatientID:MRN-TEST-0001; echo hi');
-    expect(query_press()).toBe('');
-    expect(notes.join('\n')).toContain('cannot be asked anonymised');
+  it('refuses a typed line it cannot read whole, sending nothing', () => {
+    // A field holds one line (it drops a newline itself); the parse refuses one besides.
+    for (const line of ['pacs query PatientID:MRN-TEST-0001 --title --anon', 'pacs query "PatientID:$(cat x)"', 'pacs query PatientID:`cat x`']) {
+      command_type(line);
+      query_press();
+    }
+    expect(sent).toEqual([]);
+    expect(notes.filter((note: string): boolean => note.includes('does not read'))).toHaveLength(3);
   });
 
-  it('draws only its own answer; one from elsewhere is hidden, and stands behind no replay', () => {
+  it('draws only the answer its own submission came back with; one from elsewhere is hidden', async () => {
     panel.envelope_observe(answer_make(5));
-    expect(hidden_read()).toBe(true);
-    expect(panel.query_get()).toBeNull();
-    expect(panel.queryShown_get()).toBeNull();
-    const line: string = query_press();
-    panel.answer_take(line, [answer_make(6)]);
-    expect(hidden_read()).toBe(false);
-    expect(panel.query_get()).toBe(line);
+    expect(stage_read()).toContain('ANSWER HIDDEN WHILE ANONYMISED');
+    query_press();
+    sent[0]?.settle([answer_make(6)]);
+    await settle();
+    expect(stage_read()).not.toContain('ANSWER HIDDEN');
+    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+    expect(panel.queryShown_get()).toBe(QUERY_LINE_HIDDEN);
   });
 
-  it('is done awaiting its query whatever came back, so a failure leaves nothing to stand behind', () => {
-    const line: string = query_press();
-    panel.answer_take(line, [{ status: 'error', rendered: '', renderedErr: 'query: refused\n' } as WireEnvelope]);
-    panel.envelope_observe(answer_make(5));
-    expect(hidden_read()).toBe(true);
+  it('owns an answer by its submission: a superseded one is not drawn, and nothing back says so', async () => {
+    query_press();
+    query_press();
+    sent[0]?.settle([answer_make(6)]);
+    await settle();
     expect(panel.query_get()).toBeNull();
+    sent[1]?.settle([{ status: 'error', rendered: '', renderedErr: 'query: refused\n' } as WireEnvelope]);
+    await settle();
+    expect(stage_read()).toContain('NO ANSWER');
+    expect(stage_read()).not.toContain('QUERYING THE PACS');
   });
 
-  it('binds replay and export to the answer it asked for, --anon kept, and the tile shows it masked', () => {
-    const line: string = query_press();
-    panel.answer_take(line, [answer_make(7)]);
-    expect(panel.query_get()).toBe('pacs query PatientID:MRN-TEST-0001 --anon');
-    expect(panel.queryShown_get()).toBe('pacs query PatientID:‹hidden› --anon');
+  it('exports the answer on stage to a destination asked anew, never the one it was asked with', async () => {
+    command_type('pacs query PatientID:MRN-TEST-0001 --csv-to /home/chris/MRN-TEST-0002.csv --force');
+    query_press();
+    sent[0]?.settle([answer_make(7)]);
+    await settle();
     (document.getElementById('pacs-export') as HTMLElement).click();
-    expect(shows).toEqual([{ line: 'pacs query PatientID:MRN-TEST-0001 --anon --csv-to', shown: 'pacs query PatientID:‹hidden› --anon --csv-to' }]);
+    expect(sent[1]?.line).toBe('pacs query --anon PatientID:MRN-TEST-0001 --csv-to');
+    expect(sent[1]?.shown).toBe(QUERY_LINE_HIDDEN);
+    sent[1]?.settle([answer_make(7, '/home/chris/audit.csv')]);
+    await settle();
+    expect(document.getElementById('pacs-wrote')?.textContent).toBe('WROTE /home/chris/audit.csv');
   });
 
-  it('with ANON off, refuses to replay or export an answer it did not ask for, even under a query id it once asked', () => {
+  it('asks a kept question again as its own, ANON taken on, so the answer is drawn', async () => {
     (document.getElementById('pacs-anon') as HTMLButtonElement).click();
-    const line: string = query_press();
-    panel.answer_take(line, [answer_make(8)]);
-    expect(panel.query_get()).toBe(line);
+    panel.query_replay('pacs query --anon PatientID:MRN-TEST-0001');
+    expect(document.getElementById('pacs-anon')?.textContent).toBe('ANON ON');
+    expect(sent[0]?.shown).toBe(QUERY_LINE_HIDDEN);
+    sent[0]?.settle([answer_make(8)]);
+    await settle();
+    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+  });
+
+  it('with ANON off, does not let an answer from elsewhere inherit a question under a query id it once asked', async () => {
+    (document.getElementById('pacs-anon') as HTMLButtonElement).click();
+    query_press();
+    sent[0]?.settle([answer_make(8)]);
+    await settle();
+    expect(panel.query_get()).toBe('pacs query PatientID:MRN-TEST-0001');
     panel.envelope_observe(answer_make(8));
     expect(panel.query_get()).toBeNull();
     (document.getElementById('pacs-export') as HTMLElement).click();
-    expect(shows).toEqual([]);
     expect(notes.join('\n')).toContain('export:');
-  });
-
-  it('drops --fresh from a replay only where it is the switch, never from inside a value', () => {
-    command_type("pacs query 'StudyDescription:x --fresh' --fresh");
-    const line: string = query_press();
-    panel.answer_take(line, [answer_make(9)]);
-    expect(panel.query_get()).toBe("pacs query 'StudyDescription:x --fresh' --anon");
-  });
-});
-
-describe('the pane\'s line, read as words', () => {
-  it('finds, drops and places a switch only where it is one', () => {
-    expect(switch_has("pacs query 'StudyDescription:--fresh'", '--fresh')).toBe(false);
-    expect(switch_has('pacs query -- --fresh', '--fresh')).toBe(false);
-    expect(switch_has('pacs query Modality:MR --fresh', '--fresh')).toBe(true);
-    expect(switch_drop("pacs query 'a --fresh b' --fresh -- --fresh", '--fresh')).toBe("pacs query 'a --fresh b' -- --fresh");
-    expect(switch_place('pacs query -- Modality:MR', '--fresh')).toBe('pacs query --fresh -- Modality:MR');
-    expect(switch_place("pacs query 'open", '--fresh')).toBeNull();
   });
 });
 
@@ -214,30 +212,31 @@ describe('the console, handed a line to show masked', () => {
     );
   }
 
-  it('echoes and mirrors the masked line, queued or not, and runs the real one', () => {
+  it('echoes and mirrors the shown line, queued or not, and runs the real one', () => {
     document.body.innerHTML = '';
     const submitted: string[] = [];
     const terminal: ArgusTerminal = console_make(submitted);
     const notes: string[] = [];
     const delegate: ConsoleDelegate = { note: (text: string): void => { notes.push(text); }, offer: (): void => undefined, focus: (): void => undefined, fit: (): void => undefined };
     terminal.delegate_set(delegate);
-    const real: string = 'pacs query PatientID:MRN-TEST-0001 --anon --csv-to';
+    const real: string = 'pacs query --anon PatientID:MRN-TEST-0001 --csv-to';
     terminal.prompt_draw();
-    terminal.line_run(real, lineMasked_derive(real));
+    terminal.line_run(real, QUERY_LINE_HIDDEN);
     // A second line while the first runs waits in the queue, echoed as shown, and mirrored as shown when it starts.
-    terminal.line_run(real, lineMasked_derive(real));
+    terminal.line_run(real, QUERY_LINE_HIDDEN);
     terminal.prompt_draw();
     expect(document.body.textContent).not.toMatch(REAL_ANY);
     expect(notes.join('')).not.toMatch(REAL_ANY);
-    expect(notes.filter((note: string): boolean => note.includes('PatientID:‹hidden›'))).toHaveLength(2);
+    expect(notes.filter((note: string): boolean => note.includes(QUERY_LINE_HIDDEN))).toHaveLength(2);
     expect(submitted).toEqual([real, real]);
   });
 });
 
 describe('a desktop replay of a PACS answer', () => {
-  it('runs the answer\'s own line and echoes it masked', async () => {
-    const runs: Array<{ line: string; shown?: string }> = [];
-    const terminal = { line_run: (line: string, shown?: string): void => { runs.push({ line, shown }); } } as unknown as ArgusTerminal;
+  it('asks the kept question again through the PACS pane, never the console', async () => {
+    const lines: string[] = [];
+    const replayed: string[] = [];
+    const terminal = { line_run: (line: string): void => { lines.push(line); } } as unknown as ArgusTerminal;
     const kept: Map<string, GroupSnapshot> = new Map();
     const dormant = { add: (): void => undefined, get: (id: string): GroupSnapshot | undefined => kept.get(id), dismiss: (id: string): boolean => kept.delete(id) } as unknown as DormantRegistry;
     const layout = {
@@ -247,12 +246,14 @@ describe('a desktop replay of a PACS answer', () => {
     const hooks: DesktopHooks = {
       image_open: async (): Promise<string> => 'image', dir_open: (): void => undefined, process_open: (): void => undefined,
       gather_open: (): string | null => null, feed_open: (): void => undefined, pillPane_spawn: (): string | null => null,
-      pacsQuery_get: (): string | null => null, catalogue_find: (): undefined => undefined, catalogueIds: (): string[] => [], stage_relight: (): void => undefined,
+      pacsQuery_get: (): string | null => null, pacsQuery_replay: (line: string): void => { replayed.push(line); },
+      catalogue_find: (): undefined => undefined, catalogueIds: (): string[] => [], stage_relight: (): void => undefined,
     };
     const desktop = desktop_wire({ layout, panels: new PanelRoster(), paneInstance_get: (): PaneInstance | undefined => undefined, dormant, terminal }, hooks);
-    const query: string = 'pacs query PatientID:MRN-TEST-0001 --anon';
+    const query: string = 'pacs query --anon PatientID:MRN-TEST-0001';
     kept.set('card', { id: 'card', label: 'x', regard: { address: 'card', modelKind: 'argus.desktop' }, members: ['pacs'], actions: [{ op: 'domain', domain: 'pacs', query }], lastTouched: 0 } as unknown as GroupSnapshot);
     await desktop.restore('card');
-    expect(runs).toEqual([{ line: query, shown: 'pacs query PatientID:‹hidden› --anon' }]);
+    expect(replayed).toEqual([query]);
+    expect(lines).toEqual([]);
   });
 });

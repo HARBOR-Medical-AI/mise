@@ -75,6 +75,10 @@ describe('dates', () => {
     expect(date_convertToMonth('')).toBe('');
     expect(date_convertToMonth('MRN-TEST-0001')).toBe('');
     expect(date_convertToMonth('2026-09-10')).toBe('');
+    // Eight digits that are no date: month 99 does not exist, nor does 30 February.
+    expect(date_convertToMonth('98769901')).toBe('');
+    expect(date_convertToMonth('20240230')).toBe('');
+    expect(date_convertToMonth('20240229')).toBe('20240201');
   });
 });
 

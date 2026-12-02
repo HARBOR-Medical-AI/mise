@@ -237,6 +237,7 @@ export {
   PACS_QUERY_MODEL_KIND,
   PACS_SERVERS_MODEL_KIND,
   PACS_MODALITIES,
+  PACS_QUERY_OPTIONS,
   modality_isKnown,
   patientAddress_format,
   type PacsSeries,
@@ -245,6 +246,7 @@ export {
   type PacsPatient,
   type PacsPatientStatus,
   type PacsQueryModel,
+  type PacsQueryOption,
   type PacsServer,
   type PacsServersModel,
 } from './pacs.js';

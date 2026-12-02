@@ -33,6 +33,7 @@ const mockHeld = jest.fn<() => Promise<unknown>>(async () => ({ ok: true, value:
 const mockSpinnerStart = jest.fn<(message: string, quiet?: boolean) => void>();
 const mockSpinnerUpdate = jest.fn<(message: string) => void>();
 const mockFileContent = jest.fn<(target: string) => Promise<unknown>>();
+const mockIndexFind = jest.fn<() => unknown>(() => null);
 const idToMrn: Map<number, string> = new Map();
 
 cuminMock_install(() => ({
@@ -51,7 +52,7 @@ cuminMock_install(() => ({
   pacsQuery_resultDecode: mockDecode,
   pacsQueries_create: mockCreate,
   listCache_get: () => ({ cache_invalidate: jest.fn() }),
-  queryIndex_get: () => ({ entry_note: jest.fn(), entry_find: jest.fn(() => null), entry_drop: jest.fn() }),
+  queryIndex_get: () => ({ entry_note: jest.fn(), entry_find: mockIndexFind, entry_drop: jest.fn() }),
   pacsServers_list: jest.fn(async () => ({ ok: true, value: [{ id: 1, identifier: 'PACSDCM' }] })),
 }));
 const actualSalsa: Record<string, unknown> = await import('@fnndsc/salsa');
@@ -163,6 +164,7 @@ beforeEach(() => {
   errorStack.checkpoint_drain(0);
   process.exitCode = 0;
   mockHeld.mockResolvedValue({ ok: true, value: new Map() });
+  mockIndexFind.mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -415,6 +417,76 @@ describe('dates and modalities an answer carries, under --anon', () => {
     const study = answered.model?.data?.studies?.[0];
     expect(study?.date).toBe('20240101');
     expect(study?.modalities).toBe('MR\\CT');
+  });
+});
+
+describe('values an answer shows under --anon, each validated', () => {
+  beforeEach(() => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 9, owner_username: 'chris' } });
+  });
+
+  it('withholds a date or a range end that is no calendar date', async () => {
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, StudyDate: '98769901', series: [] }] } });
+    const answered = await builtin_query(['StudyDate:98769901-20240101', '--pacsserver', 'PACSDCM,ORTHANC', '--anon']) as unknown as Answered;
+    expect(answered.model?.data?.expression).toBe(`StudyDate:${TEXT_WITHHELD}`);
+    expect(answered.model?.data?.studies?.[0]?.date).toBe('');
+    expect(said_read(answered)).not.toContain('98769901');
+  });
+
+  it('withholds a UID that is not one, a count that is not a whole number, and keeps the path that acts', async () => {
+    const study: string = `${REAL_ONE}.9`;
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{
+      StudyInstanceUID: study, PatientID: REAL_ONE,
+      series: [{ SeriesInstanceUID: 'DOE^TEST', NumberOfSeriesRelatedInstances: '-3', Modality: 'MR' }, { SeriesInstanceUID: '1.2.3.4', NumberOfSeriesRelatedInstances: '12', Modality: 'MR' }],
+    }] } });
+    mockHeld.mockResolvedValue({ ok: true, value: new Map([['1.2.3.4', { folderPath: 'SERVICES/PACS/x', fileCount: 2.5 }]]) });
+    for (const format of [[], ['--series'], ['--csv', '--series']]) {
+      const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', ...format]) as unknown as Answered;
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+      expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+      const shown = answered.model?.data?.studies?.[0];
+      expect(shown?.studyUID).toBe(TEXT_WITHHELD);
+      expect(shown?.series[0]?.seriesUID).toBe(TEXT_WITHHELD);
+      expect(shown?.series[0]?.fileCount).toBeUndefined();
+      expect(shown?.series[1]?.fileCount).toBe(12);
+      expect(shown?.series[1]?.pulledFiles).toBeUndefined();
+      expect(String(shown?.vfsPath)).toContain(study);
+    }
+  });
+
+  it('withholds a replay\'s answered time that does not read as a timestamp', async () => {
+    mockIndexFind.mockReturnValueOnce({ queryId: 9, server: 'PACSDCM', criteria: { PatientID: REAL_ONE }, owner: 'chris', answeredAt: `${REAL_TWO} DOE^TEST`, hasResult: true });
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [studyAnswer_make(REAL_ONE)] } });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', '--csv']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+  });
+});
+
+describe('what a JSON question may ask, apart from what an answer shows', () => {
+  it('refuses a number for an identifier written as its DICOM tag, and for a UID', async () => {
+    for (const json of ['{"00100020": 987650001}', '{"(0010,0020)": 987650001}', '{"StudyInstanceUID": 1.2}']) {
+      const answered = await builtin_query([json, '--anon']) as unknown as Answered;
+      expect(answered.status).toBe('error');
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('asks a date written as a number as its decimal, as it always did', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query(['{"StudyDate": 20260101}']) as unknown as Answered;
+    expect(answered.status).toBe('ok');
+    expect(JSON.parse(mockCreate.mock.calls[0]?.[1].query ?? '{}')).toEqual({ StudyDate: '20260101' });
+  });
+});
+
+describe('the grammar a surface reads and writes a query line with', () => {
+  it('is the kernel\'s own: every option, whether it takes a value, and whether a missing value is asked', async () => {
+    const { PACS_QUERY_OPTIONS } = await import('@fnndsc/menu');
+    const { QUERY_GRAMMAR } = await import('../src/builtins/net/query.args.js');
+    const kernel = Object.values(QUERY_GRAMMAR.options).map((option: { long: string; value?: unknown; asks?: boolean }) => ({ long: option.long, value: option.value !== undefined, asks: option.asks === true }));
+    const byName = (a: { long: string }, b: { long: string }): number => a.long.localeCompare(b.long);
+    expect([...PACS_QUERY_OPTIONS].sort(byName)).toEqual(kernel.sort(byName));
   });
 });
 

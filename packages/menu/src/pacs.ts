@@ -260,3 +260,41 @@ export function modality_isKnown(value: string): boolean {
   const parts: string[] = value.split(/[\\,/]/);
   return parts.length > 0 && parts.every((part: string): boolean => PACS_MODALITIES.has(part));
 }
+
+/**
+ * One option a PACS query line takes, as a surface that builds or reads the
+ * line must know it: its long name, whether it takes a value, and whether a
+ * value left out is a question rather than a refusal.
+ *
+ * @example
+ * ```typescript
+ * const csvTo: PacsQueryOption = { long: 'csv-to', value: true, asks: true };
+ * ```
+ */
+export interface PacsQueryOption {
+  /** Its long name, without the dashes. */
+  readonly long: string;
+  /** True when it takes a value. */
+  readonly value: boolean;
+  /** True when, given no value, the value is asked for. */
+  readonly asks: boolean;
+}
+
+/**
+ * The options of `query` and `pacs query`, in the order a line is written
+ * with them. The kernel's grammar for the line holds the same options, and a
+ * test holds the two together, so a surface reads and writes a query line
+ * with the grammar the kernel parses it with.
+ */
+export const PACS_QUERY_OPTIONS: ReadonlyArray<PacsQueryOption> = [
+  { long: 'anon', value: false, asks: false },
+  { long: 'title', value: true, asks: false },
+  { long: 'pacsserver', value: true, asks: false },
+  { long: 'patients', value: true, asks: false },
+  { long: 'csv', value: false, asks: false },
+  { long: 'force', value: false, asks: false },
+  { long: 'table', value: false, asks: false },
+  { long: 'series', value: false, asks: false },
+  { long: 'fresh', value: false, asks: false },
+  { long: 'csv-to', value: true, asks: true },
+];

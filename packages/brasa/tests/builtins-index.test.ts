@@ -267,6 +267,7 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   field_standIn: (_field: string, value: string): string => value,
   identifyingField_find: (): string | null => null,
   token_derive: (value: string): string => value,
+  date_isReal: (): boolean => true,
   localAccount_adminAccessEnsure: jest.fn(),
   localAccount_create: jest.fn(),
   localAccount_find: jest.fn(),

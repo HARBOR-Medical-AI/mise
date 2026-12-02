@@ -27,8 +27,8 @@
  * Dependencies: salsa's stand-ins.
  */
 import { errorStack, type StackMessage } from '@fnndsc/fond';
-import { modality_isKnown, type CommandEnvelope, type PacsPatient, type PacsQueryModel, type PacsSeries, type PacsStudy } from '@fnndsc/menu';
-import { field_standIn, token_derive } from '@fnndsc/salsa';
+import { modality_isKnown, type CommandEnvelope, type PacsPatient, type PacsProvenance, type PacsQueryModel, type PacsSeries, type PacsStudy } from '@fnndsc/menu';
+import { date_isReal, field_standIn, token_derive } from '@fnndsc/salsa';
 
 /** The progress line under `--anon`: it names no question. */
 export const QUERY_ANON_PROGRESS: string = 'Querying PACS (anonymised)...';
@@ -57,7 +57,10 @@ const DATE_RANGE: RegExp = /^(?:\d{8}|\d{8}-|-\d{8}|\d{8}-\d{8})$/;
  */
 function dateRange_show(value: string): string | null {
   if (!DATE_RANGE.test(value)) return null;
-  return value.split('-').map((date: string): string => (date === '' ? '' : field_standIn('StudyDate', date))).join('-');
+  const ends: string[] = value.split('-');
+  // Every end a real calendar date, or the range says nothing at all.
+  if (!ends.every((date: string): boolean => date === '' || date_isReal(date))) return null;
+  return ends.map((date: string): string => (date === '' ? '' : field_standIn('StudyDate', date))).join('-');
 }
 
 /**
@@ -174,6 +177,65 @@ function text_withhold(text: string): string {
   return text === '' ? '' : TEXT_WITHHELD;
 }
 
+/** A DICOM UID: digits and dots, no empty component, at most 64 characters. */
+const DICOM_UID: RegExp = /^(?=.{1,64}$)\d+(?:\.\d+)*$/;
+
+/** A timestamp as mise writes one: ISO 8601, to the second, with its zone. */
+const TIMESTAMP: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * A UID as a row shows it: only when it is one.
+ *
+ * @param uid - The UID the PACS sent.
+ * @returns It, or the placeholder.
+ */
+function uid_show(uid: string): string {
+  return DICOM_UID.test(uid) ? uid : TEXT_WITHHELD;
+}
+
+/**
+ * A count of files as a row shows it: only a whole, nonnegative number.
+ *
+ * @param count - The count, when there is one.
+ * @returns It, or undefined to withhold it.
+ */
+function count_show(count: number | undefined): number | undefined {
+  return count !== undefined && Number.isInteger(count) && count >= 0 ? count : undefined;
+}
+
+/**
+ * When an answer was answered, as shown: only a timestamp that reads as one.
+ *
+ * @param provenance - The provenance, when there is one.
+ * @returns It, its time withheld when it is not a timestamp.
+ */
+function provenance_show(provenance: PacsProvenance | undefined): PacsProvenance | undefined {
+  if (provenance === undefined) return undefined;
+  const readable: boolean = TIMESTAMP.test(provenance.answeredAt) && !Number.isNaN(Date.parse(provenance.answeredAt));
+  return readable ? provenance : { ...provenance, answeredAt: '' };
+}
+
+/**
+ * One series as shown: its UID and counts validated, its description and
+ * a modality that is no DICOM code withheld. Its paths stay as they are.
+ *
+ * @param series - The series, as the PACS answered.
+ * @returns The series, saying nothing it does not recognise.
+ */
+function series_standIn(series: PacsSeries): PacsSeries {
+  const { fileCount, pulledFiles, ...rest } = series;
+  const files: number | undefined = count_show(fileCount);
+  const held: number | undefined = count_show(pulledFiles);
+  return {
+    ...rest,
+    seriesUID: uid_show(series.seriesUID),
+    modality: modalityRow_show(series.modality),
+    description: text_withhold(series.description),
+    ...(files === undefined ? {} : { fileCount: files }),
+    ...(held === undefined ? {} : { pulledFiles: held }),
+  };
+}
+
 /**
  * A modality as a row shows it: withheld unless every code is a DICOM one.
  *
@@ -185,8 +247,8 @@ function modalityRow_show(value: string): string {
 }
 
 /**
- * One study as shown. Its paths, UIDs and held state stay as they are; a
- * date that is not a date is withheld.
+ * One study as shown. Its paths and held state stay as they are; a date
+ * that is not a real date, and a UID that is not one, are withheld.
  *
  * @param study - The study, as the PACS answered.
  * @returns The study, saying no patient.
@@ -194,13 +256,14 @@ function modalityRow_show(value: string): string {
 function study_standIn(study: PacsStudy): PacsStudy {
   return {
     ...study,
+    ...(study.studyUID === undefined ? {} : { studyUID: uid_show(study.studyUID) }),
     patientId: field_standIn('PatientID', study.patientId),
     patientName: field_standIn('PatientName', study.patientName),
     accession: field_standIn('AccessionNumber', study.accession),
     date: field_standIn('StudyDate', study.date),
     modalities: modalityRow_show(study.modalities),
     description: text_withhold(study.description),
-    series: study.series.map((series: PacsSeries): PacsSeries => ({ ...series, modality: modalityRow_show(series.modality), description: text_withhold(series.description) })),
+    series: study.series.map(series_standIn),
   };
 }
 
@@ -217,6 +280,7 @@ function patient_standIn(patient: PacsPatient): PacsPatient {
     patientId: field_standIn('PatientID', patient.patientId),
     ...(patient.patientName === undefined ? {} : { patientName: field_standIn('PatientName', patient.patientName) }),
     ...(patient.error === undefined ? {} : { error: QUERY_ANON_FAILED }),
+    ...(patient.provenance === undefined ? {} : { provenance: provenance_show(patient.provenance) }),
   };
 }
 
@@ -242,6 +306,7 @@ export function pacsModel_standIn(model: PacsQueryModel, expression: string): Pa
   return {
     ...model,
     expression,
+    ...(model.provenance === undefined ? {} : { provenance: provenance_show(model.provenance) }),
     studies: model.studies.map(study_standIn),
     ...(model.patients === undefined ? {} : { patients: model.patients.map(patient_standIn) }),
   };
