@@ -872,19 +872,40 @@ for (const lint of lints) {
   expect_that('a threshold lowered fails against the base', thresholdsLowered.status === 1 && thresholdsLowered.said.includes('lowered from 80 to 70'), thresholdsLowered.said);
   const thresholdsDropped = held_run('coverage-thresholds.mjs', { ceilings: { 'expression-grammars': 1 }, coverageThreshold: { 'packages/alpha': { global: {} } } });
   expect_that('a threshold dropped fails against the base', thresholdsDropped.status === 1 && thresholdsDropped.said.includes('was removed'), thresholdsDropped.said);
+  const pathKey = held_run('coverage-thresholds.mjs', { ...held(1, 80), coverageThreshold: { 'packages/alpha': { global: { lines: 80 }, './src/hard.ts': { lines: 0 } } } });
+  expect_that('a path key the base did not have fails: it takes its files out of the global measure', pathKey.status === 1 && pathKey.said.includes('a threshold for ./src/hard.ts is new'), pathKey.said);
+  /** Runs the threshold check with the given test scripts, the workspace's and the root's. */
+  const scripted_run = (alpha, rootScript) => {
+    file_put(join(tree, 'packages/alpha/package.json'), JSON.stringify({ name: 'alpha', private: true, scripts: { test: alpha } }));
+    file_put(join(tree, 'package.json'), JSON.stringify({ name: 'held', private: true, scripts: { test: rootScript } }));
+    return held_run('coverage-thresholds.mjs', held(1, 80));
+  };
+  const ownRun = scripted_run('jest --forceExit --coverage --config jest.config.cjs', 'npm test --workspaces --if-present');
+  expect_that('test scripts that run their own jest as configured pass', ownRun.status === 0, ownRun.said);
+  for (const [alpha, rootScript, words] of [
+    ['jest --coverage --passWithNoTests', 'npm test --workspaces', 'packages/alpha: its test script gives jest --passWithNoTests'],
+    ['jest --coverage=false', 'npm test --workspaces', 'packages/alpha: its test script gives jest --coverage=false'],
+    ["jest --coverage --coverageThreshold='{}'", 'npm test --workspaces', 'packages/alpha: its test script gives jest --coverageThreshold'],
+    ['jest --coverage --config ../../loose.config.cjs', 'npm test --workspaces', 'packages/alpha: its test script gives jest --config ../../loose.config.cjs'],
+    ['jest --coverage', 'npm test --workspaces -- --passWithNoTests', 'the root: its test script gives jest --passWithNoTests'],
+  ]) {
+    const undone = scripted_run(alpha, rootScript);
+    expect_that(`a test script that undoes the thresholds fails (${words})`, undone.status === 1 && undone.said.includes(words), undone.said);
+  }
   file_put(join(tree, 'packages/alpha/jest.config.cjs'), "module.exports = { coverageThreshold: { global: { lines: 10 } } };\n");
   const byHand = held_run('coverage-thresholds.mjs', held(1, 80));
   expect_that('a jest configuration that writes its own thresholds fails', byHand.status === 1 && byHand.said.includes('packages/alpha: its jest configuration enforces {"global":{"lines":10}}'), byHand.said);
 }
 
-// Every test file is one its workspace's jest runs: a file under no jest root, and one in a workspace with no jest, fail.
+// Every test file is one its workspace's jest runs: a file under no jest root, one in a workspace with no jest, and a
+// workspace whose test script runs no jest, fail.
 {
   /** Makes a tree, a git repository with the repository's installed tools, holding a workspace whose jest's root is tests/ and the given files; runs the check over it. */
   const roots_run = (files) => {
     const tree = folder_make('test-roots');
     execFileSync('git', ['init', '-q'], { cwd: tree });
     symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'), 'dir');
-    file_put(join(tree, 'packages/alpha/package.json'), '{ "name": "alpha", "private": true }');
+    file_put(join(tree, 'packages/alpha/package.json'), '{ "name": "alpha", "private": true, "scripts": { "test": "jest --coverage" } }');
     file_put(join(tree, 'packages/alpha/jest.config.cjs'), "module.exports = { roots: ['<rootDir>/tests'], testEnvironment: 'node' };\n");
     file_put(join(tree, 'packages/alpha/tests/reached.test.js'), CLEAN_TEST);
     for (const [path, text] of files) file_put(join(tree, path), text);
@@ -895,8 +916,16 @@ for (const lint of lints) {
   expect_that('test files every one of which a jest root reaches pass', reached.status === 0 && reached.said.includes('all 1 test files'), reached.said);
   const orphan = roots_run([['packages/alpha/test/orphan.test.ts', CLEAN_TEST]]);
   expect_that('a test file no jest root reaches fails', orphan.status === 1 && orphan.said.includes('packages/alpha/test/orphan.test.ts: no root of packages/alpha'), orphan.said);
-  const nojest = roots_run([['apps/beta/package.json', '{ "name": "beta", "private": true }'], ['apps/beta/tests/lonely.spec.ts', CLEAN_TEST]]);
+  const bare = roots_run([['packages/alpha/test/test.ts', CLEAN_TEST], ['packages/alpha/src/vm/spec.ts', 'export const spec = 1;\n']]);
+  expect_that('a bare test.ts no jest root reaches fails; a source named spec.ts under src/ is no test file', bare.status === 1 && bare.said.includes('packages/alpha/test/test.ts: no root') && !bare.said.includes('spec.ts'), bare.said);
+  const nojest = roots_run([['apps/beta/package.json', '{ "name": "beta", "private": true, "scripts": { "test": "jest" } }'], ['apps/beta/tests/lonely.spec.ts', CLEAN_TEST]]);
   expect_that('a test file in a workspace with no jest fails', nojest.status === 1 && nojest.said.includes('apps/beta/tests/lonely.spec.ts: apps/beta has no jest configuration'), nojest.said);
+  const unscripted = roots_run([['packages/alpha/package.json', '{ "name": "alpha", "private": true }']]);
+  expect_that('a workspace with tests and no test script fails (npm test --if-present would run nothing)', unscripted.status === 1 && unscripted.said.includes('packages/alpha: its "test" script is missing'), unscripted.said);
+  const elsewhere = roots_run([['packages/alpha/package.json', '{ "name": "alpha", "private": true, "scripts": { "test": "echo fine" } }']]);
+  expect_that('a workspace whose test script runs no jest fails', elsewhere.status === 1 && elsewhere.said.includes('packages/alpha: its "test" script (echo fine) runs no jest'), elsewhere.said);
+  const configOnly = roots_run([['apps/gamma/package.json', '{ "name": "gamma", "private": true }'], ['apps/gamma/jest.config.cjs', 'module.exports = {};\n']]);
+  expect_that('a workspace with a jest configuration and no test script fails', configOnly.status === 1 && configOnly.said.includes('apps/gamma: its "test" script is missing'), configOnly.said);
   const real = spawnSync(process.execPath, [join(here, 'test-roots.mjs')], { encoding: 'utf8' });
   expect_that('every test file in the repository as it stands is run by its jest', real.status === 0, `${real.stdout}${real.stderr}`.slice(-600));
 }

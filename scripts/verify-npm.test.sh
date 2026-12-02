@@ -35,6 +35,7 @@ chmod +x "$BIN/npm"
 
 listed=$(node "$ROOT/scripts/published-workspaces.mjs") || { echo "verify-npm.test: the published workspaces could not be listed"; exit 1; }
 first=$(printf '%s\n' "$listed" | head -n 1 | awk '{ print $2 }')
+first_version=$(printf '%s\n' "$listed" | head -n 1 | awk '{ print $3 }')
 
 # Writes a registry file in which every package is as published, then changes
 # the first package's line as asked: "same", "other", "absent" or "empty".
@@ -49,13 +50,16 @@ registry_write() {
   echo "$file"
 }
 
-# Runs the target against a registry and holds its exit status to the one expected.
+# Runs the target against a registry and holds its exit status to the one expected, and the first package's
+# line to what it must say: its name, the local version, the version npm served (or "?") and the verdict.
 case_run() {
-  local label=$1 kind=$2 want=$3 said status
+  local label=$1 kind=$2 want=$3 served=$4 verdict=$5 said status line
   cases=$((cases + 1))
   said=$(REGISTRY=$(registry_write "$kind") PATH="$BIN:$PATH" make -s -C "$ROOT" verify-npm 2>&1)
   status=$?
-  if { [ "$want" = pass ] && [ "$status" -eq 0 ]; } || { [ "$want" = fail ] && [ "$status" -ne 0 ]; }; then
+  line=$(printf '%s\n' "$said" | grep -F -- "$first " | head -n 1 | tr -s ' ')
+  if { { [ "$want" = pass ] && [ "$status" -eq 0 ]; } || { [ "$want" = fail ] && [ "$status" -ne 0 ]; }; } \
+    && [ "$line" = "$first local $first_version npm $served $verdict" ]; then
     echo "  ok    $label"
   else
     echo "  FAIL  $label (exit $status)"
@@ -64,10 +68,10 @@ case_run() {
   fi
 }
 
-case_run 'every package as published passes' same pass
-case_run "a version that differs ($first) fails" other fail
-case_run "a failed lookup ($first) fails" absent fail
-case_run "a lookup answered with nothing ($first) fails" empty fail
+case_run 'every package as published passes' same pass "$first_version" ok
+case_run "a version that differs ($first) fails" other fail 0.0.0-not-it MISMATCH
+case_run "a failed lookup ($first) fails" absent fail '?' 'LOOKUP FAILED'
+case_run "a lookup answered with nothing ($first) fails" empty fail '?' 'LOOKUP FAILED'
 
 echo "verify-npm.test: $((cases - failed_cases))/$cases cases passed"
 [ "$failed_cases" -eq 0 ]

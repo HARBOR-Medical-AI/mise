@@ -25,12 +25,12 @@
 # The daemon logs in as the e2e identity with a token CUBE issues for the
 # run: no saved login is kept or copied between runs.
 #
-# It runs only from a checkout of its own: detached at origin/main, with
-# nothing changed in it. The unit (scripts/systemd/mise-smoke.service) makes
-# that checkout fresh in a folder of the nightly's own before each run, and
-# builds it there; an operator's working checkout, on whatever branch it is,
-# is never what a nightly runs. A run started anywhere else is refused, and
-# the refusal is a ledger line.
+# It runs only from a clone of its own: each run makes a fresh clone of
+# origin, detached at origin/main, in a new folder of its own, installs and
+# builds it there, marks it, runs this script in it, and removes it at the end
+# (scripts/systemd/mise-smoke-run.sh). An operator's working checkout, on
+# whatever branch it is, is never what a nightly runs: started anywhere but a
+# clone so marked, this script refuses, and the refusal is a ledger line.
 #
 # A step or scenario the run skips is a ledger line too, under its lane. A
 # lane that ran no scenario at all (a SMOKE_ONLY that matched nothing) is a
@@ -78,13 +78,17 @@ daemon_start() { # extra env…: boots the private daemon, sets url and pid
 # One stage's verdict: its ledger line, its reds and skips beneath, and whether
 # it failed. A stage failed when its runner did (a failed scenario, a crash,
 # 124 from `timeout`), when its log holds no summary line, whatever the
-# runner said, or when the summary says no scenario ran (a lane that matched
-# nothing).
+# runner said, or when the runner's count of the scenarios it ran is 0 (a
+# lane that matched nothing) or missing.
 run_record() { # name, runner's exit status, the stage's log
   local name=$1 status=$2 file=$3
   local line; line=$(grep -E '^[0-9]+ ok' "$file" 2>/dev/null | head -1 | cut -c1-400)
+  # How many scenarios ran is the runner's own count ("Ns in N scenario(s)"), never its checks: a lane that
+  # matched no scenario still passes the checks the suite makes around them.
+  local ran; ran=$(sed -nE 's/^[0-9]+s in ([0-9]+) scenario\(s\).*/\1/p' "$file" 2>/dev/null | head -1)
   local empty=0
-  case "$line" in "0 ok, 0 failed"*) empty=1; line="$line: no scenario ran (the lane matched nothing)" ;; esac
+  if [ -n "$line" ] && [ -z "$ran" ]; then empty=1; line="$line: no count of the scenarios that ran"
+  elif [ -n "$line" ] && [ "$ran" -eq 0 ]; then empty=1; line="$line: no scenario ran (the lane matched nothing)"; fi
   echo "$day  $name  ${line:-no summary (crashed?)}" | tee -a "$ledger"
   grep -E '^\s+FAIL' "$file" 2>/dev/null | cut -c1-300 >> "$ledger" || true
   skips_record "$name" "$file"
@@ -225,16 +229,13 @@ upgrade_step() {
   UPGRADE_IN_FLIGHT=0
 }
 
-# Whether a folder is a checkout the nightly may run: detached at origin/main,
-# nothing changed or added that git would track. Says why not, and fails,
-# when it is not.
-checkout_check() { # the folder
-  local head main
-  head=$(git -C "$1" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || { echo "$1 is not a git checkout"; return 1; }
-  main=$(git -C "$1" rev-parse --verify -q 'origin/main^{commit}' 2>/dev/null) || { echo "$1 has no origin/main"; return 1; }
-  if git -C "$1" symbolic-ref -q HEAD > /dev/null; then echo "$1 is on a branch ($(git -C "$1" symbolic-ref --short HEAD)), not detached at origin/main: an operator's checkout"; return 1; fi
-  [ "$head" = "$main" ] || { echo "$1 is at ${head:0:8}, not origin/main (${main:0:8})"; return 1; }
-  [ -z "$(git -C "$1" status --porcelain 2>/dev/null)" ] || { echo "$1 has changes that are not origin/main's"; return 1; }
+# Whether a folder is a clone a nightly run made for itself: the run marks its
+# clone (.git/mise-nightly-run, naming the clone) when it makes it. Says why
+# not, and fails, when it is not.
+clone_check() { # the folder
+  local marked
+  marked=$(cat "$1/.git/mise-nightly-run" 2>/dev/null) || { echo "$1 is not a clone a nightly run made (no .git/mise-nightly-run)"; return 1; }
+  [ "$marked" = "$1" ] || { echo "$1 is marked as the clone at $marked, not as itself"; return 1; }
 }
 
 # The run's last line in the ledger, and its verdict as a status.
@@ -288,8 +289,8 @@ nightly_main() {
   # the CUBE are taken into the environment; the password is not, and is given only to the one command that
   # writes a login payload.
   credentials_load "${E2E_ENV:-$HOME/.config/mise/e2e.env}" || { echo "$day  not started: $CREDENTIALS_SAID" | tee -a "$ledger"; exit 1; }
-  # What runs is origin/main as it stands, in the nightly's own checkout: never a branch someone is working on.
-  local refused; refused=$(checkout_check "$ROOT") || { echo "$day  not started: $refused (scripts/systemd/mise-smoke.service makes the nightly's own)" | tee -a "$ledger"; exit 1; }
+  # What runs is origin/main as it stands, in a clone the run made: never a checkout someone is working in.
+  local refused; refused=$(clone_check "$ROOT") || { echo "$day  not started: $refused (scripts/systemd/mise-smoke-run.sh makes a run's own)" | tee -a "$ledger"; exit 1; }
   run_root_settle "" "" "${SMOKE_PRIVATE:-}" mise-smoke-nightly || { echo "$day  not started: $RUN_ROOT_SAID" | tee -a "$ledger"; exit 1; }
   P=$RUN_ROOT
   trap nightly_ending EXIT

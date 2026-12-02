@@ -1,5 +1,5 @@
 # What a failed nightly sets off (mise-smoke.service's OnFailure=): one line in
-# the smoke ledger, so a run that never reached its own accounting (a fetch,
+# the smoke ledger, so a run that never reached its own accounting (a clone,
 # an install or a build that failed, a run that was killed) is read the next
 # day beside the ones that did. The failed unit's status and journal say the
 # rest. Installed beside mise-smoke.service (see there).

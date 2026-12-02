@@ -401,8 +401,8 @@ deploy:
 	@bash scripts/deploy.sh
 
 # The nightly smoke's ledger: one line per run, its reds beneath (scripts/smoke-nightly.sh,
-# fired on pangea by the user units in scripts/systemd/, from a checkout of origin/main of
-# its own). A red is never "pre-existing".
+# fired on pangea by the user units in scripts/systemd/, each run from a fresh clone of
+# origin/main of its own). A red is never "pre-existing".
 # The upgrade path, live: a daemon on the previous published chell, a porter
 # from this checkout, two logins (one restart, then attach). One ledger line.
 smoke-upgrade:
@@ -425,7 +425,7 @@ verify-npm:
 			if [ -z "$$served" ]; then verdict='LOOKUP FAILED'; bad=$$((bad + 1)); \
 			elif [ "$$served" != "$$version" ]; then verdict='MISMATCH'; bad=$$((bad + 1)); \
 			else verdict='ok'; fi; \
-			printf "%-16s local %-9s npm %-9s %s\n" "$$name" "$$version" "$$${served:-?}" "$$verdict"; \
+			printf "%-16s local %-9s npm %-9s %s\n" "$$name" "$$version" "$${served:-?}" "$$verdict"; \
 		done; \
 		[ "$$bad" -eq 0 ] || { echo "verify-npm: $$bad package(s) not as published."; exit 1; }; \
 	}

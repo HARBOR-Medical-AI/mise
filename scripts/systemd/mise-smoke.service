@@ -1,31 +1,24 @@
-# The nightly smoke (scripts/smoke-nightly.sh), run from a checkout of its own:
-# ~/.local/share/mise/nightly, made fresh at origin/main and built before each
-# run. An operator's working checkout is never what the nightly runs, and its
-# branch is never switched by it.
+# The nightly smoke (scripts/smoke-nightly.sh), each run from a clone of its
+# own: mise-smoke-run.sh makes a new folder for the run, clones origin into it
+# at origin/main, installs and builds it, runs the nightly there and removes
+# the folder at the end. No folder that was there before is checked out,
+# cleaned or removed, so an operator's working checkout is never touched.
 #
-# A run that fails (the fetch, the install, the build, or the nightly itself)
+# A run that fails (the clone, the install, the build, or the nightly itself)
 # leaves this unit failed and starts mise-smoke-failed.service, which writes
 # the failure into the smoke ledger (`make smoke-report`).
 #
 # Installed on the host that runs the nightly, once:
-#   git clone git@github.com:HARBOR-Medical-AI/mise.git ~/.local/share/mise/nightly
 #   cp scripts/systemd/mise-smoke.service scripts/systemd/mise-smoke-failed.service \
-#      scripts/systemd/mise-smoke.timer ~/.config/systemd/user/
+#      scripts/systemd/mise-smoke.timer scripts/systemd/mise-smoke-run.sh ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now mise-smoke.timer
 # PATH names the node the host runs; change it there to the host's own.
 [Unit]
-Description=mise nightly smoke: the whole ARGUS suite against a private e2e daemon, from origin/main (epic #915)
+Description=mise nightly smoke: the whole ARGUS suite against a private e2e daemon, from a fresh clone of origin/main (epic #915)
 OnFailure=mise-smoke-failed.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/.local/share/mise/nightly
 Environment=PATH=%h/.nvm/versions/node/v24.11.1/bin:/usr/local/bin:/usr/bin:/bin
-# origin/main as it stands, detached, with nothing left from the night before.
-ExecStartPre=/usr/bin/git fetch --prune origin
-ExecStartPre=/usr/bin/git checkout --force --detach origin/main
-ExecStartPre=/usr/bin/git clean -ffdx
-ExecStartPre=/usr/bin/env npm ci
-ExecStartPre=/usr/bin/env npm run build
-ExecStart=/usr/bin/env bash scripts/smoke-nightly.sh
+ExecStart=/usr/bin/env bash %h/.config/systemd/user/mise-smoke-run.sh
 TimeoutStartSec=3h

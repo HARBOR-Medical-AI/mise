@@ -10,7 +10,11 @@
  * configuration and holds what jest will enforce to the section: a
  * configuration whose thresholds are not the section's (written into it by
  * hand, or left out) fails, so a threshold cannot be lowered beside the
- * file either.
+ * file either. Nor may a `test` script undo them: one that gives jest
+ * thresholds of its own, turns coverage off, passes with no tests or names
+ * another configuration fails. And a new path key beside `global` fails:
+ * jest measures the files it names apart, which takes them out of the
+ * global threshold.
  *
  * A base whose baseline file has no `coverageThreshold` section is from
  * before this check, and holds nothing to compare with.
@@ -69,10 +73,16 @@ export function thresholds_read(text, where) {
  *
  * @param {Record<string, Record<string, Record<string, number>>>} here - The thresholds committed in this change.
  * @param {Record<string, Record<string, Record<string, number>>>} atBase - The same section at the base.
- * @returns {string[]} One line per threshold lower here than at the base, or that the base had and this change dropped.
+ * @returns {string[]} One line per threshold lower here than at the base, that the base had and this change dropped, or
+ * that names a path the base's did not (jest takes the files such a key names out of the global measure).
  */
 export function thresholds_compare(here, atBase) {
   const faults = [];
+  for (const [workspace, globs] of Object.entries(here)) {
+    for (const glob of Object.keys(globs)) {
+      if (glob !== 'global' && atBase[workspace]?.[glob] === undefined) faults.push(`${workspace}: a threshold for ${glob} is new; jest measures the files it names apart from the global threshold, so a path key may not be added.`);
+    }
+  }
   for (const [workspace, globs] of Object.entries(atBase)) {
     for (const [glob, measures] of Object.entries(globs)) {
       for (const [measure, was] of Object.entries(measures)) {
@@ -125,6 +135,41 @@ export function configs_judge(configs, section) {
   return faults;
 }
 
+/** A `test` script's words that would let coverage, or the tests themselves, go unheld. */
+const UNHOLDING = [/--coverageThreshold\b/, /--coverage=false\b/, /--no-coverage\b/, /--passWithNoTests\b/];
+
+/** A `--config` (or `-c`) a `test` script gives jest, and its value. */
+const CONFIG_GIVEN = /(?:^|\s)(?:--config|-c)(?:=|\s+)['"]?([^\s'"]+)/g;
+
+/**
+ * Holds every `test` script, the root's and each workspace's, to running its own jest as configured: none may
+ * give jest thresholds of its own, turn coverage off, pass with no tests, or name a configuration other than
+ * the workspace's own.
+ *
+ * @param {string} root - The repository.
+ * @returns {string[]} One line per script that does.
+ */
+export function testScripts_judge(root) {
+  const faults = [];
+  const places = [''];
+  for (const group of ['packages', 'apps']) {
+    if (!existsSync(join(root, group))) continue;
+    for (const name of readdirSync(join(root, group)).sort()) if (existsSync(join(root, group, name, 'package.json'))) places.push(`${group}/${name}`);
+  }
+  for (const place of places) {
+    if (!existsSync(join(root, place, 'package.json'))) continue;
+    const script = JSON.parse(readFileSync(join(root, place, 'package.json'), 'utf8')).scripts?.test;
+    if (typeof script !== 'string') continue;
+    const who = place === '' ? 'the root' : place;
+    for (const word of UNHOLDING) if (word.test(script)) faults.push(`${who}: its test script gives jest ${script.match(word)[0]}, which lets what it tests go unheld.`);
+    for (const [, given] of script.matchAll(CONFIG_GIVEN)) {
+      const own = place !== '' && JEST_CONFIGS.some((name) => resolve(root, place, given) === resolve(root, place, name));
+      if (!own) faults.push(`${who}: its test script gives jest --config ${given}, which is not its own jest configuration.`);
+    }
+  }
+  return faults;
+}
+
 /** Runs the check; the exit status is whether it passed. */
 async function main() {
   const root = resolve(process.argv[2] ?? fileURLToPath(new URL('..', import.meta.url)));
@@ -149,6 +194,7 @@ async function main() {
     faults.push(`the thresholds could not be compared with the base's: ${error.message}`);
   }
   faults.push(...configs_judge(await configThresholds_read(root), section));
+  faults.push(...testScripts_judge(root));
   if (faults.length > 0) {
     console.error(`coverage-thresholds: ${faults.length} fault(s):`);
     for (const line of faults) console.error(`  ${line}`);
