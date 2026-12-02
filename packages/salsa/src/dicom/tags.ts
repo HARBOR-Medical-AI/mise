@@ -285,3 +285,50 @@ function tag_comparable(tag: DicomTag): string {
   if (tag.items === undefined) return tag.value;
   return JSON.stringify(tag.items.map((item: DicomTag[]): string[] => item.map((inner: DicomTag): string => `${inner.tag}=${tag_comparable(inner)}`)));
 }
+
+/**
+ * What the DICOM dictionary says of a key.
+ *
+ * @example
+ * ```ts
+ * const entry: DicomKeyEntry = { name: 'FrameOfReferenceUID', vr: 'UI' };
+ * ```
+ */
+export interface DicomKeyEntry {
+  /** The keyword. */
+  readonly name: string;
+  /** The value representation. */
+  readonly vr: string;
+}
+
+/** A tag written as eight hex digits, with or without its comma. */
+const TAG_HEX: RegExp = /^([0-9a-fA-F]{4}),?([0-9a-fA-F]{4})$/;
+
+/**
+ * What the DICOM dictionary says of a key: its keyword and its VR. A key is
+ * a keyword (`FrameOfReferenceUID`) or a tag in any of the spellings a
+ * question uses (`00200052`, `0020,0052`, `(0020,0052)`).
+ *
+ * @param key - The key, as typed.
+ * @returns The keyword and VR, or null when the dictionary does not know it.
+ *
+ * @example
+ * ```ts
+ * dicomKey_describe('(0020,0052)'); // { name: 'FrameOfReferenceUID', vr: 'UI' }
+ * ```
+ */
+export function dicomKey_describe(key: string): DicomKeyEntry | null {
+  const hex: RegExpExecArray | null = TAG_HEX.exec(key.replace(/[\s()]/g, ''));
+  const dictionary = dcmjs.data.DicomMetaDictionary;
+  return dictionaryEntry_read(hex === null ? dictionary.nameMap[key] : dictionary.dictionary[`(${hex[1].toUpperCase()},${hex[2].toUpperCase()})`]);
+}
+
+/**
+ * A dictionary entry as a key's description, or null for none.
+ *
+ * @param entry - What the dictionary held under the key, if anything.
+ * @returns The keyword and VR, or null.
+ */
+function dictionaryEntry_read(entry: DcmjsDictionaryEntry | undefined): DicomKeyEntry | null {
+  return entry === undefined ? null : { name: entry.name, vr: entry.vr };
+}

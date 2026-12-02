@@ -23,7 +23,7 @@ jest.unstable_mockModule('../src/builtins/net/query.csv.js', () => ({
   csvFile_write: mockWrite,
 }));
 
-const { csv_deliver } = await import('../src/builtins/net/query.deliver.js');
+const { csvAnswer_envelope, csv_deliver } = await import('../src/builtins/net/query.deliver.js');
 
 /** An answer already stood in for. */
 const MODEL: PacsQueryModel = { queryId: 1, vfsPath: '/net/pacs/queries/q', pacsName: 'PACSDCM', expression: 'PatientID:a1b2c3d4', studies: [] };
@@ -59,6 +59,15 @@ describe('a table written under --anon', () => {
     expect(said_read(delivered)).toContain(`wrote ${DESTINATION}`);
     expect(said_read(delivered)).toContain('withheld under --anon');
     expect(said_read(delivered)).not.toMatch(REAL_ANY);
+  });
+
+  it('carries a write that landed and was not seen to reach its name onto the answer, apart from a failure', async () => {
+    mockWrite.mockResolvedValue({ ok: false, message: `could not write ${DESTINATION}: the content landed at /home/chris/audits/MRN-TEST-0001.csv`, warnings: [], unconfirmed: true });
+    const delivered = await csv_deliver(MODEL, DESTINATION, false, false, 'study', false, true);
+    expect(said_read(delivered)).not.toMatch(REAL_ANY);
+    const envelope = csvAnswer_envelope(delivered, MODEL) as { model?: { data?: { writeUnconfirmed?: string; written?: string } } };
+    expect(envelope.model?.data?.writeUnconfirmed).toBe(DESTINATION);
+    expect(envelope.model?.data?.written).toBeUndefined();
   });
 
   it('still says the write\'s own words without --anon', async () => {

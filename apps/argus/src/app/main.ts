@@ -1552,7 +1552,6 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true, observe: false });
       return outcome.envelopes;
     },
-    cwd_get: (): string | null => terminal.cwd_get(),
     // A pull pressed for is the operator's act, echoed into the transcript
     // and the console's history (the up arrow brings it back, as it did when
     // PULL N ran through the console), then run silently as a joblet; its

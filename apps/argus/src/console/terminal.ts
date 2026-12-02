@@ -262,20 +262,6 @@ export class ArgusTerminal {
   }
 
   /**
-   * Where the session stands, as its prompt last said.
-   *
-   * @returns The working directory, or null before the session has said.
-   *
-   * @example
-   * ```ts
-   * const cwd: string | null = terminal.cwd_get();
-   * ```
-   */
-  public cwd_get(): string | null {
-    return this.promptContext?.cwd ?? null;
-  }
-
-  /**
    * Stores the freshest prompt context pushed by the daemon.
    *
    * @param context - The engine-known prompt facts.

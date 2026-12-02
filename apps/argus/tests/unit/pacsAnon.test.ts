@@ -76,6 +76,12 @@ describe('the pane\'s question, read and written', () => {
     ]) expect(paneQuery_parse(line)).toBeNull();
   });
 
+  it('decodes a double-quoted word as the kernel does, and writes it so the kernel reads the same', () => {
+    const read: PaneQuery | null = paneQuery_parse('pacs query "PatientID:TEST\\$12"');
+    expect(read?.operands).toEqual(['PatientID:TEST$12']);
+    expect(read === null ? '' : paneQuery_line(read)).toBe("pacs query 'PatientID:TEST$12'");
+  });
+
   it('reads what double quotes hold as the kernel does: an operator in them is a character', () => {
     expect(paneQuery_parse('pacs query PatientID:x --title "CT & MR; | <ok>"')?.options.get('title')).toBe('CT & MR; | <ok>');
   });
@@ -85,6 +91,11 @@ describe('the PACS pane with ANON ON', () => {
   let panel: PacsPanel;
   let sent: Array<{ line: string; shown: string; settle: (envelopes: ReadonlyArray<WireEnvelope>) => void }>;
   let notes: string[];
+  let runs: string[];
+  /** CUBE's list of servers, as the strip takes it. */
+  const servers_load = (...identifiers: string[]): void => {
+    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.servers', data: { servers: identifiers.map((identifier: string, index: number) => ({ id: index + 1, identifier, active: true })) } } } as WireEnvelope);
+  };
 
   /** Types a record number into the form, as the operator would. */
   const mrn_type = (value: string): void => {
@@ -106,13 +117,13 @@ describe('the PACS pane with ANON ON', () => {
     document.documentElement.innerHTML = page.replace(/<script[\s\S]*?<\/script>/g, '');
     sent = [];
     notes = [];
+    runs = [];
     const root: HTMLElement | null = document.getElementById('pacs-workspace');
     if (root === null) throw new Error('the page has no PACS workspace');
     panel = new PacsPanel(root, {
-      command_run: (): void => undefined,
+      command_run: (line: string): void => { runs.push(line); },
       command_show: (): void => undefined,
       query_submit: (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => new Promise((resolve) => { sent.push({ line, shown, settle: resolve }); }),
-      cwd_get: (): string | null => '/home/chris/audits',
       pull_run: async () => [],
       note: (text: string): void => { notes.push(text); },
       workspace_close: (): void => undefined,
@@ -124,6 +135,7 @@ describe('the PACS pane with ANON ON', () => {
     } as unknown as ConstructorParameters<typeof PacsPanel>[1]);
     (document.getElementById('pacs-anon') as HTMLButtonElement).click();
     mrn_type('MRN-TEST-0001');
+    servers_load('TESTPACS');
   });
 
   it('sends the line built from its state, --anon after the verb, and echoes only the fixed line', () => {
@@ -156,7 +168,7 @@ describe('the PACS pane with ANON ON', () => {
     sent[0]?.settle([answer_make(6)]);
     await settle();
     expect(stage_read()).not.toContain('ANSWER HIDDEN');
-    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001 --pacsserver=TESTPACS');
     expect(panel.queryShown_get()).toBe(QUERY_LINE_HIDDEN);
   });
 
@@ -178,7 +190,7 @@ describe('the PACS pane with ANON ON', () => {
     sent[0]?.settle([answer_make(7)]);
     await settle();
     (document.getElementById('pacs-export') as HTMLElement).click();
-    expect(sent[1]?.line).toBe('pacs query --anon PatientID:MRN-TEST-0001 --csv-to');
+    expect(sent[1]?.line).toBe('pacs query --anon PatientID:MRN-TEST-0001 --pacsserver=TESTPACS --csv-to');
     expect(sent[1]?.shown).toBe(QUERY_LINE_HIDDEN);
     sent[1]?.settle([answer_make(7, '/home/chris/audit.csv')]);
     await settle();
@@ -192,7 +204,7 @@ describe('the PACS pane with ANON ON', () => {
     expect(sent[0]?.shown).toBe(QUERY_LINE_HIDDEN);
     sent[0]?.settle([answer_make(8)]);
     await settle();
-    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001');
+    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001 --pacsserver=TESTPACS');
   });
 
   it('with the pill off, shows the fixed line for an answer whose own question was anonymised', async () => {
@@ -224,15 +236,50 @@ describe('the PACS pane with ANON ON', () => {
     expect(wrote.textContent).not.toContain('/home/chris/audit.csv');
   });
 
-  it('keeps the inputs it asked with: the server that answered and the patient list where it stood', async () => {
-    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.servers', data: { servers: [{ id: 1, identifier: 'PACSDCM', active: true }] } } } as WireEnvelope);
-    command_type('pacs query --patients @lists/ddh.txt');
+  it('names a patient list only by an absolute path, which it keeps for an export', async () => {
+    for (const list of ['@lists/ddh.txt', '@~/lists/ddh.txt', '@/home/chris/../MRN-TEST-0001.txt']) {
+      command_type(`pacs query --patients ${list}`);
+      query_press();
+    }
+    expect(sent).toEqual([]);
+    expect(notes.filter((note: string): boolean => note.includes('absolute path'))).toHaveLength(3);
+    command_type('pacs query --patients @/home/chris/lists/ddh.txt');
     query_press();
-    expect(sent[0]?.line).toBe("pacs query --anon --patients='@/home/chris/audits/lists/ddh.txt'");
-    sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(5), pacsName: 'PACSDCM' } } } as WireEnvelope]);
+    sent[0]?.settle([answer_make(5)]);
     await settle();
     (document.getElementById('pacs-export') as HTMLElement).click();
-    expect(sent[1]?.line).toBe("pacs query --anon --pacsserver=PACSDCM --patients='@/home/chris/audits/lists/ddh.txt' --csv-to");
+    expect(sent[1]?.line).toBe("pacs query --anon --pacsserver=TESTPACS --patients='@/home/chris/lists/ddh.txt' --csv-to");
+  });
+
+  it('pins the server that answered only once CUBE\'s list names it; until then it neither exports nor keeps a replay', async () => {
+    query_press();
+    sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(5), pacsName: 'OTHERPACS' } } } as WireEnvelope]);
+    await settle();
+    expect(panel.query_get()).toBeNull();
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    expect(sent).toHaveLength(1);
+    expect(notes.join('\n')).toContain('export: the server that answered');
+    servers_load('TESTPACS', 'OTHERPACS');
+    expect(panel.query_get()).toBe('pacs query --anon PatientID:MRN-TEST-0001 --pacsserver=OTHERPACS');
+  });
+
+  it('takes a receipt down when the answer changes, says only its last export\'s end, and an unconfirmed write as one', async () => {
+    query_press();
+    sent[0]?.settle([answer_make(7)]);
+    await settle();
+    const wrote: HTMLElement = document.getElementById('pacs-wrote') as HTMLElement;
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    (document.getElementById('pacs-export') as HTMLElement).click();
+    sent[1]?.settle([answer_make(7, '/home/chris/old.csv')]);
+    await settle();
+    expect(wrote.hidden).toBe(true);
+    sent[2]?.settle([{ status: 'error', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(7), writeUnconfirmed: '/home/chris/audit.csv' } } } as WireEnvelope]);
+    await settle();
+    expect(wrote.textContent).toBe('EXPORT UNCONFIRMED: LOOK AT /home/chris/audit.csv');
+    query_press();
+    sent[3]?.settle([answer_make(8)]);
+    await settle();
+    expect(wrote.hidden).toBe(true);
   });
 
   it('says ANON is in force when it asks a kept ordinary question under it', () => {
@@ -246,7 +293,7 @@ describe('the PACS pane with ANON ON', () => {
     query_press();
     sent[0]?.settle([answer_make(8)]);
     await settle();
-    expect(panel.query_get()).toBe('pacs query PatientID:MRN-TEST-0001');
+    expect(panel.query_get()).toBe('pacs query PatientID:MRN-TEST-0001 --pacsserver=TESTPACS');
     panel.envelope_observe(answer_make(8));
     expect(panel.query_get()).toBeNull();
     (document.getElementById('pacs-export') as HTMLElement).click();

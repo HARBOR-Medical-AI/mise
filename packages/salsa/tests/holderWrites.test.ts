@@ -157,6 +157,13 @@ describe('a placed write (an export) proves its parent, and replaces only when f
     nothingWritten();
   });
 
+  it('content that landed under another name, its move onto the name not seen to finish, is unconfirmed, not failed', async () => {
+    cube_serve({}, []);
+    mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => Ok({ id: 77, path: `${dir}/landed-${name}` }));
+    mockIO.file_locate.mockImplementation(async () => Err());
+    expect(await file_place('/home/ada/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toMatchObject({ ok: false, errno: 'EINPROGRESS' });
+  });
+
   it('a missing parent is made and said; a file is then created', async () => {
     cube_serve({}, ['/home/ada/out']);
     expect(await file_place('/home/ada/out/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toEqual({ ok: true, value: { done: 'created', created: '/home/ada/out' } });

@@ -445,8 +445,8 @@ describe('values an answer shows under --anon, each validated', () => {
       expect(said_read(answered)).not.toMatch(REAL_ANY);
       expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
       const shown = answered.model?.data?.studies?.[0];
-      expect(shown?.studyUID).toMatch(/^‹withheld [0-9a-f]+›$/);
-      expect(shown?.series[0]?.seriesUID).toMatch(/^‹withheld [0-9a-f]+›$/);
+      expect(shown?.studyUID).toMatch(/^‹uid [0-9a-f]+›$/);
+      expect(shown?.series[0]?.seriesUID).toMatch(/^‹uid [0-9a-f]+›$/);
       expect(shown?.series[0]?.fileCount).toBeUndefined();
       expect(shown?.series[1]?.fileCount).toBe(12);
       expect(shown?.series[1]?.pulledFiles).toBeUndefined();
@@ -477,18 +477,30 @@ describe('values an answer shows under --anon, read whole and strictly', () => {
     }
   });
 
-  it('shows a UID only in canonical form, with at least one dot, and keeps two withheld ones apart', async () => {
+  it('shows every UID as its stand-in, whatever its shape, two UIDs two stand-ins, the real one only in the path', async () => {
     mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '987654321', PatientID: REAL_ONE, series: [
-      { SeriesInstanceUID: '1.02.3', Modality: 'MR' }, { SeriesInstanceUID: '1.2.03', Modality: 'MR' }, { SeriesInstanceUID: '1.0.3', Modality: 'MR' },
+      { SeriesInstanceUID: '1.02.3', Modality: 'MR' }, { SeriesInstanceUID: '1.2.840.10008.1', Modality: 'MR' }, { SeriesInstanceUID: '1.0.3', Modality: 'MR' },
     ] }] } });
     const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
     const study = answered.model?.data?.studies?.[0];
-    expect(study?.studyUID).toMatch(/^‹withheld /);
+    expect(study?.studyUID).toMatch(/^‹uid [0-9a-f]+›$/);
     const uids: unknown[] = (study?.series ?? []).map((series) => series.seriesUID);
-    expect(uids[0]).toMatch(/^‹withheld /);
-    expect(uids[1]).toMatch(/^‹withheld /);
-    expect(uids[0]).not.toBe(uids[1]);
-    expect(uids[2]).toBe('1.0.3');
+    for (const uid of uids) expect(uid).toMatch(/^‹uid [0-9a-f]+›$/);
+    expect(new Set(uids).size).toBe(3);
+    expect(modelJson_read(answered)).not.toContain('1.2.840.10008.1');
+    expect(String(study?.series[1]?.vfsPath)).toContain('1.2.840.10008.1');
+  });
+
+  it('reads a count as a DICOM IS: a sign allowed, no more than an IS holds', async () => {
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, series: [
+      { SeriesInstanceUID: '1.2.3.4', NumberOfSeriesRelatedInstances: '+12', Modality: 'MR' },
+      { SeriesInstanceUID: '1.2.3.5', NumberOfSeriesRelatedInstances: '987654321001', Modality: 'MR' },
+    ] }] } });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', '--series']) as unknown as Answered;
+    const series = answered.model?.data?.studies?.[0]?.series ?? [];
+    expect(series[0]?.fileCount).toBe(12);
+    expect(series[1]?.fileCount).toBeUndefined();
+    expect(said_read(answered)).not.toContain('987654321001');
   });
 
   it('names no server CUBE does not list, on the model, its rows or the CSV', async () => {
@@ -514,6 +526,29 @@ describe('values an answer shows under --anon, read whole and strictly', () => {
 });
 
 describe('what a JSON question may ask, apart from what an answer shows', () => {
+  it('reads a key as the DICOM dictionary does: any UI tag is a string, any other number its decimal', async () => {
+    for (const json of ['{"0040A171": 1}', '{"(0008,0058)": 2}']) {
+      const answered = await builtin_query([json, '--anon']) as unknown as Answered;
+      expect(answered.status).toBe('error');
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+    pacs_stub(null);
+    const answered = await builtin_query(['{"00200011": 7}']) as unknown as Answered;
+    expect(answered.status).toBe('ok');
+    expect(JSON.parse(mockCreate.mock.calls[0]?.[1].query ?? '{}')).toEqual({ '00200011': '7' });
+  });
+
+  it('decodes a double-quoted word exactly as the kernel reads it, so the pane builds what the kernel asks', async () => {
+    const { shellWords_tokenize } = await import('../src/lib/parser.js');
+    const { line_split, word_write } = await import('@fnndsc/menu');
+    const typed: string = 'pacs query "PatientID:TEST\\$12" "a\\qb\\`c"';
+    const kernel: string[] = shellWords_tokenize(typed).map((word: { value: string }): string => word.value);
+    expect(line_split(typed)).toEqual(kernel);
+    const operand: string = kernel[2] as string;
+    expect(operand).toBe('PatientID:TEST$12');
+    expect(shellWords_tokenize(`pacs query ${word_write(operand)}`).map((word: { value: string }): string => word.value)[2]).toBe(operand);
+  });
+
   it('refuses a number for any UID, by a keyword ending in UID or by its tag', async () => {
     for (const json of ['{"FrameOfReferenceUID": 1.2}', '{"referencedsopinstanceuid": 5}', '{"00200052": 1}', '{"(0020,0052)": 1}']) {
       const answered = await builtin_query([json, '--anon']) as unknown as Answered;
@@ -563,6 +598,14 @@ describe('the hint for a key a PACS ignores, under --anon', () => {
     if (env === undefined) delete process.env['XDG_CONFIG_HOME'];
     else process.env['XDG_CONFIG_HOME'] = env;
     fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('names no server it was asked of, whatever the selector said', async () => {
+    fs.writeFileSync(path.join(home, 'mise', 'pacs.json'), JSON.stringify({ ignoredKeys: { [REAL_TWO]: ['StudyDescription'] } }));
+    pacs_stub(null);
+    const { err } = await query_capture([`PatientID:${REAL_ONE},StudyDescription:x`, '--pacsserver', REAL_TWO, '--anon']);
+    expect(err).toContain('the PACS ignores StudyDescription');
+    expect(err).not.toMatch(REAL_ANY);
   });
 
   it('names the key and not what was asked of it', async () => {

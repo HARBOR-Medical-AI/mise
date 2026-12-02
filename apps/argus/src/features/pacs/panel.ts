@@ -65,8 +65,6 @@ export interface PacsPanelHandlers {
    * owns what comes back by the submission that sent it.
    */
   query_submit: (line: string, shown: string) => Promise<ReadonlyArray<WireEnvelope>>;
-  /** Where the session stands, as its prompt last said; null before it has said. */
-  cwd_get: () => string | null;
   /**
    * Runs a pull the operator pressed for, in the background (`pull … &`),
    * echoed in the console. Resolves with what the line answered: the
@@ -519,12 +517,28 @@ function queryModel_find(envelopes: ReadonlyArray<WireEnvelope>): PacsQueryModel
   return null;
 }
 
-/** An answer this pane asked for: the submission that asked, and its question. */
+/** An answer this pane asked for: the submission that asked, its question, and the server that answered. */
 interface OwnedAnswer {
   /** The submission. */
   readonly id: number;
   /** Its question, as kept for a replay or an export. */
   readonly query: PaneQuery;
+  /** The server the answer says answered it. */
+  readonly server: string;
+}
+
+/**
+ * Whether a question's patient list, when it names a file, names it by an
+ * absolute path: one the session's place, its home or `..` cannot move.
+ *
+ * @param query - The question.
+ * @returns True when there is no file, or its path is absolute and plain.
+ */
+function patients_areAbsolute(query: PaneQuery): boolean {
+  const given: true | string | null | undefined = query.options.get('patients');
+  if (typeof given !== 'string' || !given.startsWith('@')) return true;
+  const named: string = given.slice(1);
+  return named.startsWith('/') && !named.includes('~') && !named.split('/').includes('..');
 }
 
 /** A question or an export this pane sent and owns the answer of. */
@@ -864,6 +878,10 @@ export class PacsPanel {
   private answered: PaneQuery | null = null;
   /** The submission whose answer is on stage; null when it came from elsewhere. */
   private answeredId: number | null = null;
+  /** The server the answer on stage says answered it. */
+  private answeredServer: string = '';
+  /** The export whose end the pane will say; null when none is out. */
+  private exportId: number | null = null;
   /** Whether the answer on stage came from a stored query. */
   /**
    * True while the pane stands in for what an answer says about a person.
@@ -1554,8 +1572,7 @@ export class PacsPanel {
     this.model = null;
     // What was sent under the other setting is no longer this pane's to draw.
     this.submissions.clear();
-    this.answered = null;
-    this.answeredId = null;
+    this.answerOwner_set(null);
     this.listing.rows_set([], { field: 'pending' });
     this.provenance_show(undefined);
     this.commandOption_set('anon', on ? true : undefined);
@@ -1625,7 +1642,8 @@ export class PacsPanel {
    * ```
    */
   public query_get(): string | null {
-    return this.model === null || this.answered === null ? null : paneQuery_line(this.answered);
+    const pinned: PaneQuery | null = this.model === null ? null : this.answerQuery_pin();
+    return pinned === null ? null : paneQuery_line(pinned);
   }
 
   /**
@@ -1797,11 +1815,16 @@ export class PacsPanel {
       this.handlers.note('export: this answer was not asked from this pane; ask it here to export it');
       return;
     }
+    const pinned: PaneQuery | null = this.answerQuery_pin();
+    if (pinned === null) {
+      this.handlers.note('export: the server that answered is not one CUBE lists here; ask again with --pacsserver to export it');
+      return;
+    }
     // The destination is ASKED for, not invented: `--csv-to` with no value
     // raises a location question, which opens an errand beside this pane.
     // A destination, and leave to overwrite it, the question was asked with
     // are dropped: this is a new table, written where the operator says.
-    let query: PaneQuery = this.answered;
+    let query: PaneQuery = pinned;
     for (const name of ['csv', 'csv-to', 'force', 'fresh']) query = paneQuery_set(query, name, undefined);
     this.query_submit('export', paneQuery_set(this.anon ? paneQuery_set(query, 'anon', true) : query, 'csv-to', null), this.answeredId);
   }
@@ -1828,14 +1851,14 @@ export class PacsPanel {
       this.handlers.note('query: the line does not read as one pacs query; write it as Key:Value terms and the query\'s own options');
       return;
     }
-    // A patient list is named where it stands now, so the question kept for
+    // A patient list is named by an absolute path, so the question kept for
     // a replay or an export asks the same list wherever the session moves.
-    const pinned: PaneQuery | null = this.patients_pin(this.anon ? paneQuery_set(read, 'anon', true) : read);
-    if (pinned === null) {
-      this.handlers.note('query: the patient list is named from where the session stands, which it has not said yet; name it from / or ~');
+    if (!patients_areAbsolute(read)) {
+      this.handlers.note('query: name the patient list by an absolute path (--patients @/home/…/list.txt), with no ~ or ..');
       return;
     }
-    const query: PaneQuery = fresh ? paneQuery_set(pinned, 'fresh', true) : pinned;
+    const anonymised: PaneQuery = this.anon ? paneQuery_set(read, 'anon', true) : read;
+    const query: PaneQuery = fresh ? paneQuery_set(anonymised, 'fresh', true) : anonymised;
     this.command.value = paneQuery_line(query);
     this.model = null;
     this.listing.rows_set([], { field: 'pending' });
@@ -1844,37 +1867,19 @@ export class PacsPanel {
   }
 
   /**
-   * A question whose `--patients @file` names its file from the session's
-   * root: a relative name made absolute against where the session stands.
+   * The question kept for the answer on stage, the server it asked written
+   * in: a question that named none asked the session's, and a replay or an
+   * export must ask that one, whichever the session holds by then. The
+   * server is the one the answer says answered, verified against the list
+   * CUBE gave the strip; one that cannot be verified pins nothing.
    *
-   * @param query - The question.
-   * @returns It, its patient list pinned; null when the list is relative and
-   *   where the session stands is not known.
+   * @returns The question, or null when the server cannot be verified.
    */
-  private patients_pin(query: PaneQuery): PaneQuery | null {
-    const given: true | string | null | undefined = query.options.get('patients');
-    if (typeof given !== 'string' || !given.startsWith('@')) return query;
-    const named: string = given.slice(1);
-    if (named.startsWith('/') || named.startsWith('~')) return query;
-    const cwd: string | null = this.handlers.cwd_get();
-    if (cwd === null) return null;
-    return paneQuery_set(query, 'patients', `@${cwd === '/' ? '' : cwd}/${named}`);
-  }
-
-  /**
-   * The question kept for an answer, the server it asked written in: a
-   * question that named none asked the session's, and a replay or an export
-   * must ask that one, whichever the session holds by then. Pinned only to a
-   * server the strip lists.
-   *
-   * @param query - The question as sent.
-   * @param model - Its answer.
-   * @returns The question to keep.
-   */
-  private server_pin(query: PaneQuery, model: PacsQueryModel): PaneQuery {
-    if (query.options.has('pacsserver')) return query;
-    const listed: boolean = this.servers.some((server: PacsServer): boolean => server.identifier === model.pacsName);
-    return listed ? paneQuery_set(query, 'pacsserver', model.pacsName) : query;
+  private answerQuery_pin(): PaneQuery | null {
+    if (this.answered === null) return null;
+    if (this.answered.options.has('pacsserver')) return this.answered;
+    const listed: boolean = this.servers.some((server: PacsServer): boolean => server.identifier === this.answeredServer);
+    return listed ? paneQuery_set(this.answered, 'pacsserver', this.answeredServer) : null;
   }
 
   /**
@@ -1918,6 +1923,7 @@ export class PacsPanel {
       for (const [held, one] of this.submissions) if (one.kind === 'query') this.submissions.delete(held);
     }
     this.submissions.set(id, { kind, query, source });
+    if (kind === 'export') this.exportId = id;
     const line: string = paneQuery_line(query);
     const shown: string = this.anon || query.options.has('anon') ? QUERY_LINE_HIDDEN : line;
     void this.handlers.query_submit(line, shown).then(
@@ -1941,16 +1947,19 @@ export class PacsPanel {
     this.submissions.delete(id);
     const model: PacsQueryModel | null = queryModel_find(envelopes);
     if (submission.kind === 'export') {
-      this.exportEnd_show(submission, model);
+      this.exportEnd_show(id, submission, model);
       return;
     }
     if (model === null) {
       this.stageNote_show('NO ANSWER');
       return;
     }
+    // Replayed, the question asks again, not afresh, of the server it asked;
+    // the list that server is verified against is asked for when the strip
+    // has none yet.
+    this.results_render(model, { id, query: paneQuery_set(submission.query, 'fresh', undefined), server: model.pacsName });
+    if (this.servers.length === 0) this.handlers.command_run('pacs list');
     if (model.written !== undefined) this.wrote_show(model.written);
-    // Replayed, the question asks again, not afresh, of the server it asked.
-    this.results_render(model, { id, query: this.server_pin(paneQuery_set(submission.query, 'fresh', undefined), model) });
   }
 
   /**
@@ -1960,26 +1969,50 @@ export class PacsPanel {
    * @param owned - The submission and its question; null for an answer from elsewhere.
    */
   private answerOwner_set(owned: OwnedAnswer | null): void {
+    const id: number | null = owned === null ? null : owned.id;
+    // What an export wrote belongs to the answer it wrote: a new answer on
+    // stage takes the receipt down, and no export out for the old one says
+    // its end here.
+    if (id !== this.answeredId || id === null) {
+      this.wrote_clear();
+      this.exportId = null;
+    }
     this.answered = owned === null ? null : owned.query;
-    this.answeredId = owned === null ? null : owned.id;
+    this.answeredId = id;
+    this.answeredServer = owned === null ? '' : owned.server;
+  }
+
+  /** Takes the export's receipt down. */
+  private wrote_clear(): void {
+    const said: HTMLElement | null = this.root.querySelector<HTMLElement>('#pacs-wrote');
+    if (said === null) return;
+    said.hidden = true;
+    said.textContent = '';
+    said.onclick = null;
   }
 
   /**
-   * Says what an export came to, when it wrote from the answer still on
-   * stage: where the table went, or that it was not written.
+   * Says what an export came to: only the export the pane last sent for
+   * the answer still on stage, and only by that export's id. Where the table
+   * went; that it landed and was not seen to reach its name; or that it was
+   * not written.
    *
+   * @param id - The export's submission.
    * @param submission - The export.
    * @param model - What it answered, if anything.
    */
-  private exportEnd_show(submission: Submission, model: PacsQueryModel | null): void {
-    if (submission.source === null || submission.source !== this.answeredId) return;
+  private exportEnd_show(id: number, submission: Submission, model: PacsQueryModel | null): void {
+    if (id !== this.exportId || submission.source !== this.answeredId) return;
+    this.exportId = null;
     if (model?.written !== undefined) {
       this.wrote_show(model.written);
       return;
     }
     const said: HTMLElement | null = this.root.querySelector<HTMLElement>('#pacs-wrote');
     if (said === null) return;
-    said.textContent = 'EXPORT FAILED: NOTHING WAS WRITTEN';
+    said.textContent = model?.writeUnconfirmed === undefined
+      ? 'EXPORT FAILED: NOTHING WAS WRITTEN'
+      : `EXPORT UNCONFIRMED: LOOK AT ${model.writeUnconfirmed}`;
     said.title = '';
     said.classList.remove('pacs-wrote-opens');
     said.onclick = null;
@@ -2063,8 +2096,7 @@ export class PacsPanel {
    */
   private stageNote_show(text: string): void {
     this.model = null;
-    this.answered = null;
-    this.answeredId = null;
+    this.answerOwner_set(null);
     this.provenance_show(undefined);
     this.listing.rows_set([], { field: 'pending' });
     const said: HTMLElement = document.createElement('div');
@@ -2084,12 +2116,9 @@ export class PacsPanel {
    * @returns True when it was settled without drawing it.
    */
   private foreign_settle(model: PacsQueryModel): boolean {
-    // A receipt from elsewhere is said only with ANON off: under ANON a
-    // receipt is this pane's own export's, tied to the answer it wrote.
-    if (model.written !== undefined && this.model?.queryId === model.queryId) {
-      if (!this.anon) this.wrote_show(model.written);
-      return true;
-    }
+    // A receipt from elsewhere is never said: a receipt is this pane's own
+    // export's, by its id, and a query id says nothing of who wrote.
+    if (model.written !== undefined && this.model?.queryId === model.queryId) return true;
     if (!this.anon) return false;
     const awaiting: boolean = [...this.submissions.values()].some((one: Submission): boolean => one.kind === 'query');
     if (!awaiting) this.stageNote_show('ANSWER HIDDEN WHILE ANONYMISED');
@@ -2119,9 +2148,6 @@ export class PacsPanel {
     if (!parsed.success) return;
     const model: PacsQueryModel = parsed.data;
     if (this.foreign_settle(model)) return;
-    // Where a table went is a fact about this pane's answer, so this pane says it; and it is read from the
-    // answer's model, never out of the words the kernel printed, which any other line could print too.
-    if (model.written !== undefined) this.wrote_show(model.written);
     this.results_render(model, null);
   }
 

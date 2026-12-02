@@ -828,13 +828,16 @@ async function queryServerDefault_resolve(): Promise<string[] | CommandEnvelope>
  *
  * @param terms - The terms asked.
  * @param identifiers - The servers asked.
- * @param anon - True to name each key without what was asked of it.
+ * @param anon - True for the screen-safe hint: no server, nothing asked.
  */
 function ignoredKeys_say(terms: Record<string, string[]>, identifiers: readonly string[], anon: boolean): void {
-  const asked: Record<string, string[]> = anon ? Object.fromEntries(Object.keys(terms).map((key: string): [string, string[]] => [key, []])) : terms;
+  // Under --anon the hint names no server and nothing asked, so one hint
+  // said for two servers is the same words: it is said once.
+  const said: Set<string> = new Set();
   for (const server of [...new Set(identifiers)]) {
-    const hint: string | null = ignoredKeys_hint(asked, server);
-    if (hint !== null) sink_get().err_write(`${chalk.yellow(hint)}\n`);
+    const hint: string | null = ignoredKeys_hint(terms, server, undefined, anon);
+    if (hint !== null && !said.has(hint)) sink_get().err_write(`${chalk.yellow(hint)}\n`);
+    if (hint !== null) said.add(hint);
   }
 }
 

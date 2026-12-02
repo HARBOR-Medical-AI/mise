@@ -163,6 +163,12 @@ export const pacsQueryModelSchema = z.object({
    */
   written: z.string().optional(),
   /**
+   * Where the answer's table was sent when the write was not seen to finish:
+   * the content landed, and whether it reached the name is not known. A
+   * surface says so rather than that nothing was written.
+   */
+  writeUnconfirmed: z.string().optional(),
+  /**
    * Every patient the query asked about, hits and misses alike.
    *
    * Optional, like `provenance`: an envelope from a daemon that predates

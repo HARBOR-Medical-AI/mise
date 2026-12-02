@@ -19,7 +19,7 @@ cuminMock_install(() => ({
   errorStack: { stack_push: stackPush, stack_pop: stackPop },
 }));
 const fileContent = jest.fn();
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ fileContent_get: fileContent, identifyingField_find: (key: string): string | null => (key === 'PatientID' ? 'PatientID' : null) }));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ fileContent_get: fileContent, dicomKey_describe: (): null => null }));
 const pathResolve = jest.fn(async (p: string) => `/home/chris/${p.replace(/^~\//, '')}`);
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ path_resolve: pathResolve, storePath_resolve: pathResolve }));
 

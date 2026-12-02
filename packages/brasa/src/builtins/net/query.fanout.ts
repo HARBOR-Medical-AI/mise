@@ -1,4 +1,5 @@
 import { Err, Ok, errorStack, type Result } from '@fnndsc/fond';
+import { dicomKey_describe, type DicomKeyEntry } from '@fnndsc/salsa';
 /**
  * @file A PACS question that names several patients is several questions.
  *
@@ -94,41 +95,28 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
 }
 
 /**
- * The keys whose JSON value must be a string, by keyword and by DICOM tag:
- * an identifier (a record number, a name, an accession) or a UID. Written
- * as a JSON number either has lost its leading zeros, or its precision,
- * before anything could ask about it. Any keyword ending in `UID` is one
- * too, whatever this list holds.
+ * The identifiers whose JSON value must be a string, by keyword: a record
+ * number, a name, an accession. Written as a JSON number one has lost its
+ * leading zeros, or its precision, before anything could ask about it. A
+ * tag is read as the keyword the DICOM dictionary names it.
  */
-const STRING_KEYS: ReadonlySet<string> = new Set([
-  'patientid', '00100020', 'patientname', '00100010', 'otherpatientids', '00101000',
-  'otherpatientnames', '00101001', 'patientmotherbirthname', '00101060', 'accessionnumber', '00080050',
-  // The UID tags: transfer syntax, media storage, SOP class and instance,
-  // referenced SOP, study, series, frame of reference, and their kin.
-  '00020002', '00020003', '00020010', '00020012', '00080014', '00080016', '00080018', '00081150',
-  '00081155', '0020000d', '0020000e', '00200052', '00200200', '00083010', '0040a124', '00880140',
+const IDENTIFIER_KEYS: ReadonlySet<string> = new Set([
+  'patientid', 'patientname', 'otherpatientids', 'otherpatientnames', 'patientmotherbirthname', 'accessionnumber',
 ]);
 
 /**
- * A key as the string-only check reads it: no case, no underscores, and a
- * tag without its brackets and comma (`(0010,0020)` is `00100020`).
+ * Whether a key's JSON value must be a string: an identifier, or any key
+ * the DICOM dictionary gives the VR `UI` (a UID), by keyword or by tag. A
+ * keyword ending in `UID` counts too, in whatever case it is written.
  *
  * @param key - The key, as typed.
- * @returns The key, plain.
- */
-function key_plain(key: string): string {
-  return key.replace(/[_(),\s]/g, '').toLowerCase();
-}
-
-/**
- * Whether a key's JSON value must be a string.
- *
- * @param key - The key, as typed.
- * @returns True for an identifier or a UID, by keyword or by tag.
+ * @returns True when only a string may stand for it.
  */
 function key_takesString(key: string): boolean {
-  const plain: string = key_plain(key);
-  return STRING_KEYS.has(plain) || plain.endsWith('uid');
+  const entry: DicomKeyEntry | null = dicomKey_describe(key);
+  if (entry?.vr === 'UI') return true;
+  const name: string = (entry?.name ?? key).replace(/_/g, '').toLowerCase();
+  return IDENTIFIER_KEYS.has(name) || name.endsWith('uid');
 }
 
 /**

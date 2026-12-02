@@ -177,9 +177,6 @@ function text_withhold(text: string): string {
   return text === '' ? '' : TEXT_WITHHELD;
 }
 
-/** A DICOM UID: two or more components of digits without a leading zero (a lone 0 is one), dot-joined, at most 64 characters. */
-const DICOM_UID: RegExp = /^(?=.{1,64}$)(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))+$/;
-
 /** A server named in an answer that is no server CUBE lists, as shown. */
 export const SERVER_WITHHELD: string = '‹server›';
 
@@ -187,15 +184,15 @@ export const SERVER_WITHHELD: string = '‹server›';
 const TIMESTAMP: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**
- * A UID as a row shows it: only when it is one. One that is not reads as a
- * withheld mark with its own stand-in, so two rows whose UIDs are both
- * withheld are still two rows to a surface that keys on them.
+ * A UID as a row shows it: always its stand-in, whatever its shape. A UID
+ * can be anything a PACS wrote; the real one lives on only inside the paths
+ * a surface acts on. Two UIDs are two stand-ins, so rows stay apart.
  *
  * @param uid - The UID the PACS sent.
- * @returns It, or its withheld mark.
+ * @returns Its stand-in, or nothing for nothing.
  */
 function uid_show(uid: string): string {
-  return DICOM_UID.test(uid) ? uid : `‹withheld ${token_derive(uid)}›`;
+  return uid === '' ? '' : `‹uid ${token_derive(uid)}›`;
 }
 
 /**

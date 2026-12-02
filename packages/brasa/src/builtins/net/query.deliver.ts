@@ -79,6 +79,8 @@ export type CsvDelivery =
     ok: false;
     /** Why. */
     message: string;
+    /** Where the table was sent, when it landed and was not seen to reach the name. */
+    unconfirmed?: string;
   };
 
 /**
@@ -134,7 +136,7 @@ export async function csv_deliver(
   const written: CsvWrite = await csvFile_write(csv, target, force);
   // What the write left behind (a table kept at a recovery name) is said, done or not.
   const warned: string = writeWarnings_say(written.warnings, anon);
-  if (!written.ok) return { ok: false, message: `${writeFailure_say(written.message, target, anon)}\n${warned}`.trimEnd() };
+  if (!written.ok) return { ok: false, message: `${writeFailure_say(written.message, target, anon)}\n${warned}`.trimEnd(), ...(written.unconfirmed === true ? { unconfirmed: target } : {}) };
   // A folder that had to be made is said, not discovered later.
   const made: string = written.created === undefined
     ? ''
@@ -218,7 +220,7 @@ export function csvAnswer_envelope(delivered: CsvDelivery, model: PacsQueryModel
     exitCode_set(1);
     return {
       ...envelope_error('', undefined, `${chalk.red(delivered.message)}\n`),
-      model: { kind: PACS_QUERY_MODEL_KIND, data: model },
+      model: { kind: PACS_QUERY_MODEL_KIND, data: delivered.unconfirmed === undefined ? model : { ...model, writeUnconfirmed: delivered.unconfirmed } },
     };
   }
   return envelope_ok(delivered.rendered, { kind: PACS_QUERY_MODEL_KIND, data: delivered.written === undefined ? model : { ...model, written: delivered.written } });
