@@ -40,22 +40,19 @@ export interface PaneAskChoice {
 
 /**
  * A question put on a pane.
- *
- * @property message - The question's own words.
- * @property kind - What kind of value answers it.
- * @property suggest - A value to offer, for a kind that takes one.
- * @property commit - The committing verb's words, reading what it will do.
- * @property choices - For `choose`: the answers offered as pills, beside a
- *   field that takes a new one.
- * @property close - The closing capsule's words (ABANDON unless a question
- *   that is answered several times names its own end, DONE).
  */
 export interface PaneAskRequest {
+  /** The question's own words. */
   message: string;
+  /** What kind of value answers it. */
   kind: PaneAskKind;
+  /** A value to offer, for a kind that takes one. */
   suggest?: string;
+  /** The committing verb's words, reading what it will do. */
   commit?: string;
+  /** For `choose`: the answers offered as pills, beside a field that takes a new one. */
   choices?: ReadonlyArray<PaneAskChoice>;
+  /** The closing capsule's words (ABANDON unless a question that is answered several times names its own end, DONE). */
   close?: string;
 }
 

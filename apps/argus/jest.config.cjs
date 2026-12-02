@@ -9,7 +9,10 @@
  * it may rise, and a fall fails.
  *
  * Left out of the measure, each for a reason that no unit test can answer:
- * - `src/app/main.ts` boots the page when it is imported;
+ * - `src/app/main.ts` boots the page when it is imported, and the parts it
+ *   wires the page with (`src/app/surface*.ts`) and its frame's own chrome
+ *   (sounds, header, console drawer, theme pill, landing, marks) run only
+ *   in that boot;
  * - `src/scene/chrisSpace.ts` and `src/features/image/slabScene.ts` draw with WebGL;
  * - `src/scene/layoutWorker.ts` is a worker's entry.
  */
@@ -21,6 +24,13 @@ module.exports = {
   collectCoverageFrom: [
     'src/**/*.ts',
     '!src/app/main.ts',
+    '!src/app/surface*.ts',
+    '!src/app/sounds.ts',
+    '!src/app/headerChrome.ts',
+    '!src/app/consoleDrawer.ts',
+    '!src/app/themePill.ts',
+    '!src/app/landingStore.ts',
+    '!src/app/frameMarks.ts',
     '!src/scene/chrisSpace.ts',
     '!src/scene/layoutWorker.ts',
     '!src/features/image/slabScene.ts',

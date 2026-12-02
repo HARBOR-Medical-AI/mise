@@ -7,7 +7,7 @@
   "apps/argus/src/app/greeting.ts": [
     "surface"
   ],
-  "apps/argus/src/app/main.ts": [
+  "apps/argus/src/app/surfaceHost.ts": [
     "RECENT_LOOKBACK",
     "fields"
   ],
