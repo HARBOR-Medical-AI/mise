@@ -288,7 +288,7 @@ function launchBerth_publish(daemon: CalypsoDaemon, identity: string, url: strin
  * @param port - The port bound.
  * @param token - The attach token.
  * @param bindHost - The address bound.
- * @param surfaceLaunch - How to run the chell a terminal holds, when the launcher says.
+ * @param options - What the launcher decided; its `surfaceLaunch` is read only when a pty is offered.
  */
 async function launchTerminals_offer(
   daemon: CalypsoDaemon,
@@ -296,7 +296,7 @@ async function launchTerminals_offer(
   port: number,
   token: string,
   bindHost: string,
-  surfaceLaunch: SurfaceLaunch | undefined,
+  options: DaemonLaunchOptions,
 ): Promise<void> {
   const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
   daemon.ptySpawn_set(ptySpawn);
@@ -304,7 +304,7 @@ async function launchTerminals_offer(
     const terminalHost: string = bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost;
     daemon.terminals_set(new Terminals({
       spawn: ptySpawn,
-      launch: surfaceLaunch ?? chellLaunch_find() ?? CHELL_ON_PATH,
+      launch: options.surfaceLaunch ?? chellLaunch_find() ?? CHELL_ON_PATH,
       target: { identity, url: `ws://${terminalHost}:${String(port)}`, token },
     }));
   }
@@ -406,7 +406,7 @@ export async function daemon_launch(
   const displayHost: string = bindHost === '0.0.0.0' ? await hostFqdn_get() : bindHost;
   const url: string = `ws://${displayHost}:${String(port)}`;
   const booted: string = launchBerth_publish(daemon, identity, url, token);
-  await launchTerminals_offer(daemon, identity, port, token, bindHost, options.surfaceLaunch);
+  await launchTerminals_offer(daemon, identity, port, token, bindHost, options);
 
   // The boot animation keeps repainting this terminal, and scrollback dies with
   // the next clear. The same addresses go to a file so they can be read back

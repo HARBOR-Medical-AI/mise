@@ -5,7 +5,8 @@
  * changes, then runs in a slot of its own, and whatever the engine raises under it (output, a question, a pipe
  * segment) goes to its own surface. A line waiting on a person gives up what it holds until the answer comes
  * (`person_await`), so other lines run meanwhile. STOP and Ctrl-C end a line: its signal is aborted, and one still
- * running after a grace is abandoned. What a finished line answers is the daemon's to send, through `line_finish`.
+ * running after a grace is abandoned. What a finished line answers is the daemon's to send: `line_end` notes it and
+ * refreshes the prompt, which the line awaits in its own turn, and `line_answer` sends the answer.
  *
  * Key components:
  * - CommandLane: the running lines, their lane and the slot the code runs inside.
@@ -15,7 +16,7 @@
  *
  * Typical usage:
  * ```ts
- * const commands: CommandLane = new CommandLane(engine, { stopper_resolve, surface_isAttached, line_finish });
+ * const commands: CommandLane = new CommandLane(engine, { stopper_resolve, surface_isAttached, line_end, line_answer });
  * void commands.line_run(surface, message);
  * const answer: string = await commands.person_await((): Promise<string> => ask());
  * ```
@@ -104,7 +105,7 @@ export interface LineOutcome {
  *
  * @example
  * ```ts
- * const hooks: CommandLaneHooks = { stopper_resolve: (surface) => surface, surface_isAttached: () => true, line_finish: async () => undefined };
+ * const hooks: CommandLaneHooks = { stopper_resolve: (surface) => surface, surface_isAttached: () => true, line_end: () => Promise.resolve(), line_answer: () => undefined };
  * ```
  */
 export interface CommandLaneHooks {
@@ -112,8 +113,13 @@ export interface CommandLaneHooks {
   stopper_resolve: (surface: Surface) => Surface;
   /** Whether a surface is still attached. */
   surface_isAttached: (surface: Surface) => boolean;
-  /** Answers a line that ended, inside its slot and while it still holds its turn. */
-  line_finish: (slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome) => Promise<void>;
+  /**
+   * Notes a line that ended (its time and status) and refreshes the prompt; the line awaits what it returns, inside
+   * its slot and while it still holds its turn, before it is answered.
+   */
+  line_end: (slot: CommandSlot, exitCode: number) => Promise<void>;
+  /** Answers a line that ended, at once after `line_end` settles, still inside its slot. */
+  line_answer: (slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome) => void;
 }
 
 /**
@@ -316,7 +322,8 @@ export class CommandLane {
       slot.abandon = null;
     }
     const exitCode: number = lineExit_derive(envelopes, failureReason, lineExit);
-    await this.hooks.line_finish(slot, message, { envelopes, failureReason, exitCode });
+    await this.hooks.line_end(slot, exitCode);
+    this.hooks.line_answer(slot, message, { envelopes, failureReason, exitCode });
   }
 
   /**

@@ -340,6 +340,26 @@ describe('the daemon runs a terminal surface\'s ! on a pty of its own', () => {
     await shell.next('result');
   });
 
+  it('a refusal is said through the host\'s logger, called as the daemon\'s own, before the program is stopped', async () => {
+    const { spawn, ptys } = fakeSpawn_create();
+    const heard: Array<{ asDaemon: boolean; line: string; stopped: number }> = [];
+    // A logger that reads `this`, as one taken off an object can: the daemon has always called it as its own.
+    const log = function (this: unknown, line: string): void { heard.push({ asDaemon: this === daemon, line, stopped: (ptys[0] as FakePty).signals.length }); };
+    daemon = new CalypsoDaemon({ engine, token: TOKEN, log });
+    daemon.ptySpawn_set(spawn);
+    const port = await daemon.start();
+    const shell = await client_attach(port, { shellCommands: true, tty: { term: 'xterm', cols: 80, rows: 24 } });
+    sockets.push(shell.ws);
+    shell.ws.send(JSON.stringify({ type: 'execute', id: '1', line: 'nvim' }));
+    const started = await shell.next('hostPtyStart');
+    shell.ws.send(JSON.stringify({ type: 'hostPtyRefuse', ptyId: started['ptyId'], reason: 'not asked for' }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(heard).toEqual([{ asDaemon: true, line: '[!] host pty refused by its surface: not asked for', stopped: 0 }]);
+    expect((ptys[0] as FakePty).signals).toEqual(['SIGHUP']);
+    (ptys[0] as FakePty).end(0, 1);
+    await shell.next('result');
+  });
+
   it('a pty that will not start ends the program on the surface and fails the line', async () => {
     daemon = new CalypsoDaemon({ engine, token: TOKEN });
     daemon.ptySpawn_set((): PtyProcess => { throw new Error('posix_spawnp failed'); });

@@ -31,7 +31,7 @@ import type { HostedEngine } from './engine.js';
 import { instanceRequest_serve, type InstanceFacts } from './instance.js';
 import { staticRequest_handle } from './static.js';
 import { token_matches } from './token.js';
-import { UploadHold, upload_take, uploadCeiling_read, type UploadRefusal, type UploadTaken } from './uploadHold.js';
+import { UploadHold, upload_take, type UploadRefusal, type UploadTaken } from './uploadHold.js';
 import { byteStream_normalise, errorFacts_read, vfsBreak_format } from './vfsBreak.js';
 import { vfsHeaders_build } from './vfsHeaders.js';
 
@@ -50,16 +50,16 @@ export const VFS_POST_LIMIT: number = 256 * 1024 * 1024;
  *
  * @example
  * ```ts
- * const options: DaemonHttpOptions = { webRoot: '/opt/argus/dist', backend: 'chris' };
+ * const options: DaemonHttpOptions = { webRoot: '/opt/argus/dist', backend: 'chris', uploadHeld: 512 * 1024 * 1024 };
  * ```
  */
 export interface DaemonHttpOptions {
-  /** The built web surface, served for any other path; absent, other paths are not found. */
-  webRoot?: string;
+  /** The built web surface, served for any other path; undefined, other paths are not found. */
+  webRoot: string | undefined;
   /** The session's backend id, for `/backend`. */
-  backend?: string;
-  /** The most bytes of uploads held at once; `CALYPSO_UPLOAD_HELD`, else 512 MiB, when not given. */
-  uploadHeld?: number;
+  backend: string | undefined;
+  /** The most bytes of uploads held at once. */
+  uploadHeld: number;
 }
 
 /**
@@ -67,7 +67,7 @@ export interface DaemonHttpOptions {
  *
  * @example
  * ```ts
- * const http: DaemonHttp = new DaemonHttp(engine, token, { webRoot }, console.error);
+ * const http: DaemonHttp = new DaemonHttp(engine, token, { webRoot, backend: undefined, uploadHeld }, console.error);
  * http.instance_set({ probeKey, identity, pid: process.pid, booted });
  * ```
  */
@@ -97,7 +97,7 @@ export class DaemonHttp {
   ) {
     this.webRoot = options.webRoot;
     this.backend = options.backend;
-    this.uploads = new UploadHold(options.uploadHeld ?? uploadCeiling_read(process.env));
+    this.uploads = new UploadHold(options.uploadHeld);
   }
 
   /**
@@ -319,37 +319,12 @@ export class DaemonHttp {
   ): Promise<void> {
     const startedAt: number = Date.now();
     const dl: string | null = downloadId_valid(query.get('dl')) ? query.get('dl') : null;
-    const opened: OpenedFile | null = await this.vfsFile_open(open, filePath, query, dl, response, refuse);
-    if (opened === null) return;
-    await this.vfsBody_pipe(opened, filePath, query, dl, startedAt, response, refuse);
-  }
-
-  /**
-   * Opens the file a `/vfs` stream serves: the one a download's probe opened and parked, when the save takes it,
-   * else the store's. A probe is answered here, with the file's headers alone, its stream parked for the save.
-   *
-   * @param open - The engine's stream seam.
-   * @param filePath - The file asked for.
-   * @param query - The request's query.
-   * @param dl - The download's id, or null.
-   * @param response - The response to write.
-   * @param refuse - Answers a refusal before any byte is sent.
-   * @returns The opened file, or null when the request is answered (a refusal, or a probe's headers).
-   */
-  private async vfsFile_open(
-    open: (filePath: string) => Promise<OpenedFile>,
-    filePath: string,
-    query: URLSearchParams,
-    dl: string | null,
-    response: ServerResponse,
-    refuse: (status: number, message: string) => void,
-  ): Promise<OpenedFile | null> {
     const probe: boolean = dl !== null && query.get('probe') === '1';
     // The browser's save takes the file its probe opened, when one is held.
     // A cancelled download stays cancelled: its save is refused, not begun again.
     if (dl !== null && this.downloads.cancelled(dl)) {
       refuse(410, 'cancelled');
-      return null;
+      return;
     }
     let opened: OpenedFile | null = dl !== null && !probe ? this.downloads.claim(dl) : null;
     if (opened === null) {
@@ -358,21 +333,40 @@ export class DaemonHttp {
         opened = await open(filePath);
       } catch (error: unknown) {
         this.openFailure_answer(error, dl, refuse);
-        return null;
+        return;
       }
     }
+    const headers: Record<string, string | number> = vfsHeaders_build(filePath, query.get('download') === '1', opened.size);
     if (probe && dl !== null) {
-      const headers: Record<string, string | number> = vfsHeaders_build(filePath, query.get('download') === '1', opened.size);
-      // The probe's answer is the file's headers; the bytes wait for the save.
-      if (!this.downloads.park(dl, opened)) {
-        refuse(410, 'cancelled');
-        return null;
-      }
-      response.writeHead(200, headers);
-      response.end();
-      return null;
+      this.vfsProbe_answer(dl, opened, headers, response, refuse);
+      return;
     }
-    return opened;
+    await this.vfsBody_pipe(opened, headers, filePath, dl, startedAt, response, refuse);
+  }
+
+  /**
+   * Answers a download's probe with the file's headers alone, its stream parked for the save that follows.
+   *
+   * @param dl - The download's id.
+   * @param opened - The opened file.
+   * @param headers - The file's headers.
+   * @param response - The response to write.
+   * @param refuse - Answers a refusal before any byte is sent.
+   */
+  private vfsProbe_answer(
+    dl: string,
+    opened: OpenedFile,
+    headers: Record<string, string | number>,
+    response: ServerResponse,
+    refuse: (status: number, message: string) => void,
+  ): void {
+    // The probe's answer is the file's headers; the bytes wait for the save.
+    if (!this.downloads.park(dl, opened)) {
+      refuse(410, 'cancelled');
+      return;
+    }
+    response.writeHead(200, headers);
+    response.end();
   }
 
   /**
@@ -396,8 +390,8 @@ export class DaemonHttp {
    * cuts the socket.
    *
    * @param opened - The opened file.
+   * @param headers - The file's headers, sent with its first byte.
    * @param filePath - The file asked for.
-   * @param query - The request's query (`download=1` names an attachment).
    * @param dl - The download's id, or null.
    * @param startedAt - When the request was taken, from `Date.now()`.
    * @param response - The response to write.
@@ -405,14 +399,13 @@ export class DaemonHttp {
    */
   private async vfsBody_pipe(
     opened: OpenedFile,
+    headers: Record<string, string | number>,
     filePath: string,
-    query: URLSearchParams,
     dl: string | null,
     startedAt: number,
     response: ServerResponse,
     refuse: (status: number, message: string) => void,
   ): Promise<void> {
-    const headers: Record<string, string | number> = vfsHeaders_build(filePath, query.get('download') === '1', opened.size);
     let stream: AsyncIterable<unknown> & NodeJS.ReadableStream;
     try {
       stream = await byteStream_normalise(opened.stream);
@@ -426,11 +419,16 @@ export class DaemonHttp {
     const statedBytes: number | undefined = opened.size;
     let browserLeft: boolean = false;
     // The browser left (a cancelled download): stop pulling from CUBE.
-    response.on('close', (): void => {
-      if (response.writableFinished) return;
+    const browser_leave = (): void => {
       browserLeft = true;
       (stream as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+    };
+    response.on('close', (): void => {
+      if (response.writableFinished) return;
+      browser_leave();
     });
+    // One that left while the file was opening has closed already, and its close is not heard again.
+    if (response.destroyed && !response.writableFinished) browser_leave();
     const chunks: AsyncIterator<unknown> = stream[Symbol.asyncIterator]();
     let sentBytes: number = 0;
     const break_log = (error: unknown): void => {

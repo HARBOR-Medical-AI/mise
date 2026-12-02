@@ -546,6 +546,89 @@ describe('CalypsoDaemon /vfs route', () => {
     });
   });
 
+  it('answers an engine that opens nothing with a 500 and a line in the host\'s logger, called as the daemon\'s own', async () => {
+    const heard: Array<{ asDaemon: boolean; line: string }> = [];
+    let opening: CalypsoDaemon | null = null;
+    // A logger that reads `this`, as one taken off an object can: the daemon has always called it as its own.
+    const log = function (this: unknown, line: string): void { heard.push({ asDaemon: this === opening, line }); };
+    opening = new CalypsoDaemon({
+      engine: { ...vfsEngine_create(), file_stream: async () => null as unknown as { stream: NodeJS.ReadableStream; size: number } },
+      token: TOKEN,
+      log,
+    });
+    const openingPort: number = await opening.start();
+    try {
+      // Within a deadline: a request nobody answers is cut, so it cannot hold the server open.
+      const reply = await new Promise<{ status: number; body: string }>((resolve) => {
+        const request = get(`http://127.0.0.1:${openingPort}/vfs?path=${encodeURIComponent('/home/demo/scan.dcm')}&token=${TOKEN}`, (response: IncomingMessage) => {
+          let body: string = '';
+          response.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+          response.on('end', () => { clearTimeout(deadline); resolve({ status: response.statusCode ?? 0, body }); });
+        });
+        request.on('error', () => undefined);
+        const deadline = setTimeout(() => { request.destroy(); resolve({ status: 0, body: '' }); }, 2000);
+      });
+      expect(reply.status).toBe(500);
+      expect(reply.body).toMatch(/^the session could not serve that file: /);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]?.asDaemon).toBe(true);
+      expect(heard[0]?.line).toMatch(/^\[!\] vfs: \/vfs: /);
+    } finally {
+      await opening.stop();
+    }
+  });
+
+  it('says a file route\'s failure through the host\'s logger, called as the daemon\'s own', async () => {
+    const heard: boolean[] = [];
+    let serving: CalypsoDaemon | null = null;
+    const log = function (this: unknown): void { heard.push(this === serving); };
+    serving = new CalypsoDaemon({
+      engine: { ...vfsEngine_create(), file_stream: async () => ({ stream: 42 as unknown as NodeJS.ReadableStream, size: 11 }) },
+      token: TOKEN,
+      log,
+    });
+    const servingPort: number = await serving.start();
+    try {
+      const reply = await http_get(`http://127.0.0.1:${servingPort}/vfs?path=${encodeURIComponent('/home/demo/scan.dcm')}&token=${TOKEN}`);
+      expect(reply.status).toBe(500);
+      expect(heard).toEqual([true]);
+    } finally {
+      await serving.stop();
+    }
+  });
+
+  it('stops pulling from CUBE for a browser that left while the file was opening', async () => {
+    const { Readable } = await import('node:stream');
+    const source = new Readable({ read(): void { /* its bytes never start */ } });
+    let asked: () => void = (): void => undefined;
+    const opening = new Promise<void>((resolve) => { asked = resolve; });
+    let release: () => void = (): void => undefined;
+    const slow = new CalypsoDaemon({
+      engine: {
+        ...vfsEngine_create(),
+        file_stream: async () => {
+          asked();
+          await new Promise<void>((resolve) => { release = resolve; });
+          return { stream: source, size: 11 };
+        },
+      },
+      token: TOKEN,
+    });
+    const slowPort: number = await slow.start();
+    try {
+      const request = get(`http://127.0.0.1:${slowPort}/vfs?path=${encodeURIComponent('/home/demo/scan.dcm')}&token=${TOKEN}`);
+      request.on('error', () => undefined);
+      await opening;
+      request.destroy();
+      await new Promise((r) => setTimeout(r, 50));
+      release();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(source.destroyed).toBe(true);
+    } finally {
+      await slow.stop();
+    }
+  });
+
   it('404s a read failure', async () => {
     const reply = await http_get(
       `http://127.0.0.1:${port}/vfs?path=${encodeURIComponent('/nope')}&token=${TOKEN}`,

@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import { CalypsoDaemon } from '../src/daemon/server';
+import { CalypsoDaemon, type DaemonOptions } from '../src/daemon/server';
 import { lineExit_derive } from '../src/daemon/commandLane';
 import type { HostedEngine } from '../src/daemon/engine';
 import { CONTRACT_VERSION } from '@fnndsc/menu';
@@ -297,6 +297,39 @@ describe('CalypsoDaemon', () => {
     expect(msg.id).toBe('42');
     expect(msg.envelopes).toEqual([{ status: 'ok', rendered: 'ran: pwd' }]);
     expect(engine.executed).toEqual(['pwd']);
+  });
+
+  it('reads each of its options once, in the order it always has', () => {
+    const read: string[] = [];
+    const given: DaemonOptions = { engine: stubEngine_create(), token: TOKEN, backend: 'chris', webRoot: '/nowhere', uploadHeld: 1024 };
+    const options: DaemonOptions = new Proxy(given, {
+      get: (target: DaemonOptions, key: string | symbol, receiver: unknown): unknown => {
+        if (typeof key === 'string') read.push(key);
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const made: CalypsoDaemon = new CalypsoDaemon(options);
+    expect(made.surfaces_count()).toBe(0);
+    expect(read).toEqual(['engine', 'token', 'port', 'host', 'scrollbackSize', 'promptProvider', 'telemetryProvider', 'stack', 'backend', 'webRoot', 'uploadHeld', 'hostControl', 'engineCommands_list', 'elevation', 'codeCheck', 'log']);
+  });
+
+  it('gives a line\'s turn back in the very next turn after its answer is sent', async () => {
+    const ws = await client_attach(port);
+    clients.push(ws);
+    // The daemon's side of the socket: the moment the result is sent, look at the lane two microtasks later.
+    const inner = daemon as unknown as { wss: { clients: Set<{ send: (data: string) => void }> } };
+    const busyAfter: boolean[] = [];
+    for (const client of inner.wss.clients) {
+      const sent = client.send.bind(client);
+      client.send = (data: string): void => {
+        if (data.includes('"type":"result"')) queueMicrotask(() => { queueMicrotask(() => { busyAfter.push(daemon.busy_get()); }); });
+        sent(data);
+      };
+    }
+    const reply = message_next(ws);
+    send(ws, { type: 'execute', id: 'c1', line: 'pwd' });
+    expect((await reply)['type']).toBe('result');
+    expect(busyAfter).toEqual([false]);
   });
 
   it('sends the line\'s exit status with its result, though every envelope was ok', async () => {

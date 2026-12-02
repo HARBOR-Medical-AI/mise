@@ -62,6 +62,7 @@ import { surfaceFromAttach_build, surface_isBrowser, type Surface } from './surf
 import { SurfaceReplies, type DeliverOutcome, type EditOutcome } from './surfaceReplies.js';
 import type { PtySpawn, Terminals, TerminalViewer } from './terminals.js';
 import { token_matches } from './token.js';
+import { uploadCeiling_read } from './uploadHold.js';
 
 /**
  * The hosting process's stack identity, sent to surfaces in the attach ack.
@@ -282,21 +283,22 @@ export class CalypsoDaemon {
     this.telemetryProvider = options.telemetryProvider;
     this.stack = options.stack;
     this.backend = options.backend;
+    const webRoot: string | undefined = options.webRoot;
+    const uploadHeld: number = options.uploadHeld ?? uploadCeiling_read(process.env);
     this.hostControl = options.hostControl ?? [];
     this.engineCommands = options.engineCommands_list;
     this.elevation = options.elevation;
     this.codeCheck = options.codeCheck;
     this.log = options.log ?? ((line: string): void => { console.error(line); });
-    this.http = new DaemonHttp(this.engine, this.token, {
-      ...(options.webRoot !== undefined ? { webRoot: options.webRoot } : {}),
-      ...(options.backend !== undefined ? { backend: options.backend } : {}),
-      ...(options.uploadHeld !== undefined ? { uploadHeld: options.uploadHeld } : {}),
-    }, this.log);
-    this.hostPtyRelay = new HostPtyRelay((socket: WebSocket, message: ServerMessage): void => { this.send(socket, message); }, this.log);
+    // The supplied logger is called as the daemon's own, as it always was.
+    const line_log = (line: string): void => { this.log(line); };
+    this.http = new DaemonHttp(this.engine, this.token, { webRoot, backend: this.backend, uploadHeld }, line_log);
+    this.hostPtyRelay = new HostPtyRelay((socket: WebSocket, message: ServerMessage): void => { this.send(socket, message); }, line_log);
     this.commandLane = new CommandLane(this.engine, {
       stopper_resolve: (surface: Surface): Surface => this.stopper_resolve(surface),
       surface_isAttached: (surface: Surface): boolean => this.surfaces.has(surface),
-      line_finish: (slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): Promise<void> => this.line_finish(slot, message, outcome),
+      line_end: (slot: CommandSlot, exitCode: number): Promise<void> => this.line_end(slot, exitCode),
+      line_answer: (slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): void => { this.line_answer(slot, message, outcome); },
     });
   }
 
@@ -1030,6 +1032,23 @@ export class CalypsoDaemon {
   }
 
   /**
+   * Notes a line that ended, for the prompt context, and refreshes the prompt. A remote REPL draws its next prompt
+   * as soon as `result` resolves the command, so the line awaits this before it is answered: the prompt cannot lag
+   * one command behind state changes such as `cd`. Returns the push itself, so the line waits on nothing more.
+   *
+   * @param slot - The line's slot, holding its turn.
+   * @param exitCode - Its exit status.
+   * @returns The prompt push.
+   */
+  private line_end(slot: CommandSlot, exitCode: number): Promise<void> {
+    this.lastCommand = {
+      durationMs: Math.round(performance.now() - slot.startedAt),
+      exitCode,
+    };
+    return this.promptline_push();
+  }
+
+  /**
    * Answers a line that ended: replies to the requester with the result, and
    * publishes each envelope to the session bus. Runs inside the line's slot,
    * while it still holds its turn.
@@ -1038,17 +1057,9 @@ export class CalypsoDaemon {
    * @param message - The execute request.
    * @param outcome - What the line came to.
    */
-  private async line_finish(slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): Promise<void> {
+  private line_answer(slot: CommandSlot, message: ExecuteMessage, outcome: LineOutcome): void {
     const origin: Surface = slot.origin;
     const { envelopes, failureReason, exitCode } = outcome;
-    this.lastCommand = {
-      durationMs: Math.round(performance.now() - slot.startedAt),
-      exitCode,
-    };
-    // A remote REPL draws its next prompt as soon as `result` resolves the
-    // command. Push the refreshed context first so that prompt cannot lag
-    // one command behind state changes such as `cd`.
-    await this.promptline_push();
     if (envelopes !== undefined) {
       this.send(origin.socket, { type: 'result', id: message.id, envelopes, exitCode });
       // Instrument traffic (a panel's silent refresh, an ambient cycler)
