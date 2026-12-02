@@ -504,6 +504,134 @@ export const pullCommand = command_declare({
   handler: pullLine_run,
 });
 
+/** The series a line's paths hold, and whether every path held some. */
+interface PullTasks {
+  /** One retrieve task per series, in tree-walk order. */
+  readonly tasks: RetrieveTask[];
+  /** False when a path held no series, or the selection was incomplete already. */
+  readonly complete: boolean;
+}
+
+/**
+ * Collects the series under every path, saying each path that holds none.
+ *
+ * @param paths - The VFS paths, resolved.
+ * @param pacsIdentifier - The PACS asked.
+ * @param complete - Whether the selection was complete before collecting.
+ * @returns The tasks, and whether the selection is still complete.
+ */
+async function pullTasks_collect(paths: readonly string[], pacsIdentifier: string, complete: boolean): Promise<PullTasks> {
+  let selectionComplete: boolean = complete;
+  const allTasks: RetrieveTask[] = [];
+  for (const p of paths) {
+    const tasks: RetrieveTask[] = await path_seriesCollect(p, pacsIdentifier);
+    if (tasks.length === 0) {
+      sink_errLine(chalk.yellow(`pull: No series found under: ${p}`));
+      selectionComplete = false;
+    }
+    allTasks.push(...tasks);
+  }
+  return { tasks: allTasks, complete: selectionComplete };
+}
+
+/**
+ * `pull --detach`: fires the retrieves and prints `<seriesUID> <retrieveId>`
+ * per series without watching; a series that could not be fired says ERROR.
+ *
+ * @param toFetch - The series to fetch.
+ * @param pacsserver - The PACS asked.
+ * @returns An ok envelope; the status is non-zero when any series failed to fire.
+ */
+async function pullDetached_fire(toFetch: RetrieveTask[], pacsserver: string): Promise<CommandEnvelope> {
+  await retrieveTasks_fire(toFetch, pacsserver);
+  for (const t of toFetch) {
+    if (t.retrieveId !== null) {
+      sink_dataLine(`${t.seriesUID} ${t.retrieveId}`);
+    } else {
+      sink_dataLine(`${t.seriesUID} ERROR`);
+      exitCode_set(1);
+    }
+  }
+  return envelope_ok('');
+}
+
+/**
+ * A pull's answer with no new feed: a pull that moved the cohort says so in
+ * data, so a surface showing the cohort redraws from the kernel's copy
+ * rather than waiting for the next gather verb to learn its members are home.
+ *
+ * @param cohortChanged - How many cohort members the pull brought home.
+ * @returns The envelope, carrying the cohort when it changed.
+ */
+async function pullCohort_answer(cohortChanged: number): Promise<CommandEnvelope> {
+  sink_dataLine(chalk.gray('Detached — use `pacsretrieve report <queryId>` to verify.'));
+  if (cohortChanged > 0) return envelope_ok('', cohortModel_wrap(await cohort_read()));
+  return envelope_ok('');
+}
+
+/** What a pull with `--new-feed` brought home, for the feed made of it. */
+interface PulledSelection {
+  /** The feed's title. */
+  readonly title: string;
+  /** Whether every path named held series. */
+  readonly selectionComplete: boolean;
+  /** Retrieves that could not be fired. */
+  readonly firingErrors: number;
+  /** Every series of the selection. */
+  readonly tasks: RetrieveTask[];
+  /** How many cohort members the pull brought home. */
+  readonly cohortChanged: number;
+}
+
+/**
+ * Makes one feed of a selection retrieved whole, and answers with it: a
+ * selection that was incomplete, or a retrieval that was, makes none.
+ *
+ * @param selection - What the pull brought home.
+ * @param client - The ChRIS client.
+ * @returns The `feed.created` envelope, or the refusal.
+ */
+async function pullFeed_answer(selection: PulledSelection, client: Client): Promise<CommandEnvelope> {
+  if (!selection.selectionComplete) {
+    sink_errLine(chalk.red(
+      'pull: New feed not created because the requested selection was incomplete.',
+    ));
+    exitCode_set(1);
+    return envelope_error('');
+  }
+  const incomplete: boolean = selection.firingErrors > 0 || selection.tasks.some(
+    (task: RetrieveTask) => task.status !== 'pulled',
+  );
+  if (incomplete) {
+    sink_errLine(chalk.red('pull: New feed not created because retrieval was incomplete.'));
+    exitCode_set(1);
+    return envelope_error('');
+  }
+  const created: PulledFeedResult | null = await pulledFeed_create(selection.title, selection.tasks, client);
+  if (created === null) {
+    exitCode_set(1);
+    return envelope_error('');
+  }
+  // The cohort's members are home, but this line answers with the feed it
+  // made (what `F=$(pull --new-feed …)` holds): the cohort goes out on the
+  // session bus instead, so a surface showing it redraws (#1252).
+  if (selection.cohortChanged > 0) {
+    ambient_publish({ kind: 'envelope', envelope: { status: 'ok', rendered: '', model: cohortModel_wrap(await cohort_read()) } });
+  }
+  // The feed a pull created is a model, so a surface binds to its root
+  // (the place a run appended to it takes as input) rather than reading
+  // the id and the path out of the text above.
+  return envelope_ok('', {
+    kind: 'feed.created',
+    data: {
+      feedId: created.feedID,
+      rootInstanceId: created.rootInstanceID,
+      owner: created.owner,
+      path: `/home/${created.owner}/feeds/feed_${created.feedID}/pl-dircopy_${created.rootInstanceID}/data`,
+    },
+  });
+}
+
 /**
  * Pulls the series a line names: the handler of `pull` and of `pacs pull`.
  *
@@ -537,17 +665,8 @@ export async function pullLine_run(args: PullLine): Promise<CommandEnvelope> {
 
   const pathResolution: PullPathResolution = await paths_resolveToVfs(paths, pacsserver);
   const resolvedPaths: string[] = pathResolution.paths;
-  let selectionComplete: boolean = pathResolution.complete;
-
-  const allTasks: RetrieveTask[] = [];
-  for (const p of resolvedPaths) {
-    const tasks: RetrieveTask[] = await path_seriesCollect(p, pacsIdentifier);
-    if (tasks.length === 0) {
-      sink_errLine(chalk.yellow(`pull: No series found under: ${p}`));
-      selectionComplete = false;
-    }
-    allTasks.push(...tasks);
-  }
+  const collected: PullTasks = await pullTasks_collect(resolvedPaths, pacsIdentifier, pathResolution.complete);
+  const allTasks: RetrieveTask[] = collected.tasks;
 
   if (allTasks.length === 0) {
     sink_errLine(chalk.red('pull: No series to retrieve.'));
@@ -572,18 +691,7 @@ export async function pullLine_run(args: PullLine): Promise<CommandEnvelope> {
   const toFetch: RetrieveTask[] = allTasks.filter((t: RetrieveTask) => t.status !== 'pulled');
 
   // --nowait: fire retrieves and exit without watching
-  if (nowait) {
-    await retrieveTasks_fire(toFetch, pacsserver);
-    for (const t of toFetch) {
-      if (t.retrieveId !== null) {
-        sink_dataLine(`${t.seriesUID} ${t.retrieveId}`);
-      } else {
-        sink_dataLine(`${t.seriesUID} ERROR`);
-        exitCode_set(1);
-      }
-    }
-    return envelope_ok('');
-  }
+  if (nowait) return pullDetached_fire(toFetch, pacsserver);
 
   const events: RetrieveWatchEvents = pullEvents_make(jobletCurrent_get() !== null);
   let totalFiringErrors: number = toFetch.length > 0
@@ -602,56 +710,6 @@ export async function pullLine_run(args: PullLine): Promise<CommandEnvelope> {
   if (cubeEnvelope.rendered.length > 0) sink_get().data_write(cubeEnvelope.rendered);
   if (cubeEnvelope.renderedErr !== undefined && cubeEnvelope.renderedErr.length > 0) sink_get().err_write(cubeEnvelope.renderedErr);
 
-  let created: PulledFeedResult | null = null;
-  if (newFeedTitle !== null) {
-    if (!selectionComplete) {
-      sink_errLine(chalk.red(
-        'pull: New feed not created because the requested selection was incomplete.',
-      ));
-      exitCode_set(1);
-      return envelope_error('');
-    }
-    const incomplete: boolean = totalFiringErrors > 0 || allTasks.some(
-      (task: RetrieveTask) => task.status !== 'pulled',
-    );
-    if (incomplete) {
-      sink_errLine(chalk.red('pull: New feed not created because retrieval was incomplete.'));
-      exitCode_set(1);
-      return envelope_error('');
-    }
-    const feedResult: PulledFeedResult | null = await pulledFeed_create(newFeedTitle, allTasks, client);
-    if (feedResult === null) {
-      exitCode_set(1);
-      return envelope_error('');
-    }
-    created = feedResult;
-  }
-
-  if (newFeedTitle === null) {
-    sink_dataLine(chalk.gray('Detached — use `pacsretrieve report <queryId>` to verify.'));
-    // A pull that moved the cohort says so in data: a surface showing the
-    // cohort redraws from the kernel's copy rather than waiting for the
-    // next gather verb to learn its members are home.
-    if (cohortChanged > 0) return envelope_ok('', cohortModel_wrap(await cohort_read()));
-    return envelope_ok('');
-  }
-  if (created === null) return envelope_ok('');
-  // The cohort's members are home, but this line answers with the feed it
-  // made (what `F=$(pull --new-feed …)` holds): the cohort goes out on the
-  // session bus instead, so a surface showing it redraws (#1252).
-  if (cohortChanged > 0) {
-    ambient_publish({ kind: 'envelope', envelope: { status: 'ok', rendered: '', model: cohortModel_wrap(await cohort_read()) } });
-  }
-  // The feed a pull created is a model, so a surface binds to its root
-  // (the place a run appended to it takes as input) rather than reading
-  // the id and the path out of the text above.
-  return envelope_ok('', {
-    kind: 'feed.created',
-    data: {
-      feedId: created.feedID,
-      rootInstanceId: created.rootInstanceID,
-      owner: created.owner,
-      path: `/home/${created.owner}/feeds/feed_${created.feedID}/pl-dircopy_${created.rootInstanceID}/data`,
-    },
-  });
+  if (newFeedTitle === null) return pullCohort_answer(cohortChanged);
+  return pullFeed_answer({ title: newFeedTitle, selectionComplete: collected.complete, firingErrors: totalFiringErrors, tasks: allTasks, cohortChanged }, client);
 }

@@ -438,51 +438,67 @@ export async function builtin_play(args: string[]): Promise<CommandEnvelope> {
   return declaredCommand_run(playCommand, args);
 }
 
+/** Where a play has got: lines run, and where and why it stopped. */
+interface PlayProgress {
+  /** Lines run (or, in a dry run, shown). */
+  ran: number;
+  /** The line a refusal or a STOP stopped on. */
+  stoppedAt: number | null;
+  /** The line the operator answered no at: a choice, answered ok, never an error. */
+  declinedAt: number | null;
+  /** What the manifest answers with, read before its scope ends with it. */
+  answered: Variable | undefined;
+}
+
+/** Runs one line as the session runs it: the engine's line path. */
+type LineExecute = (line: string) => Promise<CommandEnvelope[]>;
+
 /**
- * Plays a manifest as asked: reads it, settles its parameters before any
- * line runs, then runs (or, with `--status`, reads) its lines in order.
+ * Refuses a play: non-zero, the reason in red.
+ *
+ * @param message - Why.
+ * @returns The error envelope.
+ */
+function playLine_refuse(message: string): CommandEnvelope {
+  exitCode_set(1);
+  return envelope_error('', undefined, `${chalk.red(message)}\n`);
+}
+
+/**
+ * The manifest a play names, or why the play is refused before any reading:
+ * a line that did not parse, no manifest named, or nesting too deep.
  *
  * @param parsed - What was asked for.
- * @returns An envelope carrying what the play did, or the refusal that stopped it.
+ * @returns The manifest's name, or the refusal.
  */
-async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
-  if (parsed.parseError !== null) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.parseError}`)}\n`);
-  }
-  if (parsed.manifest === null) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red('Usage: play <manifest> [--param NAME=value]... [--pace <duration>] [--dry-run] [--status [--text <script>]]')}\n`);
-  }
-  if (depth_get() >= NESTING_MAX) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} is nested too deep — a manifest may play a manifest, not a chain of them.`)}\n`);
-  }
+function playManifest_name(parsed: PlayArgs): string | CommandEnvelope {
+  if (parsed.parseError !== null) return playLine_refuse(`play: ${parsed.parseError}`);
+  if (parsed.manifest === null) return playLine_refuse('Usage: play <manifest> [--param NAME=value]... [--pace <duration>] [--dry-run] [--status [--text <script>]]');
+  if (depth_get() >= NESTING_MAX) return playLine_refuse(`play: ${parsed.manifest} is nested too deep — a manifest may play a manifest, not a chain of them.`);
+  return parsed.manifest;
+}
 
-  const source: ManifestRead = parsed.text !== null ? { ok: true, value: { text: parsed.text, from: parsed.manifest } } : await manifestText_read(parsed.manifest);
-  if (!source.ok) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${source.reason}`)}\n`);
-  }
-
-  const manifest: Manifest = manifest_parse(source.value.text);
-
-  // A manifest may not take a name the session answers for: shadowing a
-  // built-in would make ${gather} mean two things in one language, and a
-  // reader of a shared file could not tell which one they were looking at.
+/**
+ * Settles everything the manifest needs BEFORE the first line runs: a
+ * manifest that gets half way and then asks has already changed the
+ * session, and the operator cannot un-ask it. A manifest may not take a name
+ * the session answers for: shadowing a built-in would make ${gather} mean
+ * two things in one language, and a reader of a shared file could not tell
+ * which one they were looking at.
+ *
+ * @param name - The manifest as asked.
+ * @param parsed - What was asked for.
+ * @param manifest - The manifest, read.
+ * @returns Its parameters' values, or the refusal.
+ */
+function playValues_settle(name: string, parsed: PlayArgs, manifest: Manifest): Map<string, string> | CommandEnvelope {
   const shadowed: ManifestParam[] = manifest.params.filter(
     (param: ManifestParam): boolean => reference_isReserved(param.name),
   );
   if (shadowed.length > 0) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(
-      `play: ${parsed.manifest} declares ${shadowed.map((param: ManifestParam): string => `@param ${param.name}`).join(', ')}, which the session already answers for.`,
-    )}\n`);
+    return playLine_refuse(`play: ${name} declares ${shadowed.map((param: ManifestParam): string => `@param ${param.name}`).join(', ')}, which the session already answers for.`);
   }
 
-  // Everything the file needs is settled BEFORE the first line runs: a
-  // manifest that gets half way and then asks has already changed the
-  // session, and the operator cannot un-ask it.
   const values: Map<string, string> = new Map();
   const missing: string[] = [];
   for (const param of manifest.params) {
@@ -494,39 +510,219 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   for (const [key, value] of parsed.params) values.set(key, value);
 
   if (manifest.answers !== null && !VARIABLE_NAME.test(manifest.answers)) {
+    return playLine_refuse(`play: ${name} answers '${manifest.answers}', which is not a variable's name.`);
+  }
+  if (missing.length > 0) {
+    return playLine_refuse(`play: ${manifest.name ?? name} needs ${missing.map((one: string): string => `--param ${one}=…`).join(' ')}`);
+  }
+  return values;
+}
+
+/**
+ * Judges a line that has just run: a STOP during it stops the play there, a
+ * failure, though a question in it was answered no first; the operator's no
+ * to its question stops the play as their choice, never as a refusal; a
+ * failed exit status stops it, since a workflow whose first half failed has
+ * a second half that is noise.
+ *
+ * @param name - The manifest as asked.
+ * @param line - The line.
+ * @param envelopes - What it answered.
+ * @returns 'stopped', 'declined', or null to go on.
+ */
+function lineOutcome_judge(name: string, line: ManifestLine, envelopes: readonly CommandEnvelope[]): 'stopped' | 'declined' | null {
+  if (commandCancellation_stopped()) {
+    sink_errLine(chalk.yellow(`play: stopped during ${name}:${String(line.number)}; the lines after it did not run`));
+    return 'stopped';
+  }
+  if (envelopes.some((envelope: CommandEnvelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND)) {
+    sink_dataLine(chalk.gray(`play: stopped at your answer to ${name}:${line.number}; the lines after it did not run`));
+    return 'declined';
+  }
+  if (exitCode_read() !== 0) {
+    sink_errLine(chalk.red(`✗ ${name}:${line.number} refused — stopping.`));
+    return 'stopped';
+  }
+  return null;
+}
+
+/**
+ * Plays a manifest's lines in order, inside the play's scopes, and reads
+ * what it answers with before the scope ends.
+ *
+ * @param name - The manifest as asked.
+ * @param parsed - What was asked for.
+ * @param manifest - The manifest.
+ * @param progress - Where the play has got; written as it goes.
+ * @param lineExecute - The engine's line path.
+ * @param signal - The STOP a pause listens to, when the play is paced.
+ * @returns Once the lines are played or the play stopped.
+ */
+async function playLines_walk(
+  name: string,
+  parsed: PlayArgs,
+  manifest: Manifest,
+  progress: PlayProgress,
+  lineExecute: LineExecute,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  // What the lines a dry run passed over could have changed.
+  const passedVerbs: Set<string> = new Set();
+  const passedAssigned: Set<string> = new Set();
+  for (const line of manifest.lines) {
+    // A STOP taken before the line (while the manifest was read, or between lines) starts no line,
+    // nor previews one.
+    if (commandCancellation_stopped()) {
+      sink_errLine(chalk.yellow(`play: stopped before ${name}:${String(line.number)}; it and the lines after it did not run`));
+      progress.stoppedAt = line.number;
+      break;
+    }
+
+    // A dry run shows what WOULD run, expanded by the kernel's own
+    // expander rather than a second one living here: a reference nothing
+    // can answer yet stands as written, since nothing has run to give it
+    // a value, and so does one an earlier line may have changed (#1241).
+    if (parsed.dryRun) {
+      sink_dataLine(chalk.cyan(`▸ ${await line_preview(line.text, { count: progress.ran, verbs: passedVerbs, assigned: passedAssigned })}`));
+      linePassed_note(line.text, passedVerbs, passedAssigned);
+      progress.ran += 1;
+      continue;
+    }
+
+    // The line is SHOWN as written, then handed to the session, which
+    // resolves its references the way it resolves every other line's.
+    sink_dataLine(chalk.cyan(`▸ ${line.text}`));
+
+    // A line failed when its exit status says so: a refusal sets it, and
+    // `a || b` ends with `b`'s. The status is cleared before each line, so
+    // one an earlier command left set (before the play, or by a line that
+    // passed) is never this line's.
+    exitCode_set(0);
+    const envelopes: CommandEnvelope[] = await lineExecute(line.text);
+    progress.ran += 1;
+    const verdict: 'stopped' | 'declined' | null = lineOutcome_judge(name, line, envelopes);
+    if (verdict === 'declined') {
+      progress.declinedAt = line.number;
+      break;
+    }
+    if (verdict === 'stopped') {
+      progress.stoppedAt = line.number;
+      break;
+    }
+
+    if (parsed.paceMs > 0 && !await pause_take(parsed.paceMs, signal)) {
+      sink_dataLine(chalk.yellow(`play: stopped at ${name}:${line.number}`));
+      progress.stoppedAt = line.number;
+      break;
+    }
+  }
+  if (manifest.answers !== null) progress.answered = variable_get(manifest.answers);
+}
+
+/**
+ * What a play says once its lines are done: a STOP no line saw still stops
+ * it; a play that ran through leaves the session's status as it found it;
+ * a declined line is an ok, a stopped one a failure; a manifest that
+ * declares its answer hands back that variable's model.
+ *
+ * @param name - The manifest as asked.
+ * @param parsed - What was asked for.
+ * @param manifest - The manifest.
+ * @param progress - Where the play got.
+ * @param started - When it began.
+ * @param exitBeforePlay - The session's status before it.
+ * @returns The play's envelope.
+ */
+function playOutcome_answer(
+  name: string,
+  parsed: PlayArgs,
+  manifest: Manifest,
+  progress: PlayProgress,
+  started: number,
+  exitBeforePlay: number,
+): CommandEnvelope {
+  // A STOP no line saw (a manifest with no lines, a dry run's last preview, the place being given back)
+  // still stops the play, before it is said to have run.
+  if (progress.stoppedAt === null && progress.declinedAt === null && commandCancellation_stopped()) {
+    sink_errLine(chalk.yellow(`play: stopped during ${name}`));
+    progress.stoppedAt = manifest.lines.at(-1)?.number ?? 0;
+  }
+  const { ran, stoppedAt, declinedAt, answered } = progress;
+
+  // A play that ran through leaves the session's status as it found it.
+  if (stoppedAt === null) exitCode_set(exitBeforePlay);
+
+  const outcome: PlayOutcome = {
+    manifest: name,
+    ran,
+    total: manifest.lines.length,
+    stoppedAt,
+    elapsedMs: Date.now() - started,
+  };
+  const model = { kind: PLAY_MODEL_KIND, data: outcome };
+  const took: string = `${Math.round(outcome.elapsedMs / 1000)}s`;
+
+  if (declinedAt !== null) {
+    exitCode_set(exitBeforePlay);
+    return envelope_ok(`${chalk.gray(`play: ${name} stopped at your answer to line ${declinedAt}, after ${ran} of ${manifest.lines.length} lines (${took})`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { manifest: name, line: declinedAt } });
+  }
+  if (stoppedAt !== null) {
     exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} answers '${manifest.answers}', which is not a variable's name.`)}\n`);
+    // With no line to name (a manifest of none), the play says it stopped before any command ran.
+    const where: string = manifest.lines.length === 0
+      ? 'stopped before any command ran'
+      : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
+    return envelope_error('', undefined, `${chalk.red(`play: ${name} ${where} (${took})`)}\n`);
   }
 
-  if (missing.length > 0) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(
-      `play: ${manifest.name ?? parsed.manifest} needs ${missing.map((name: string): string => `--param ${name}=…`).join(' ')}`,
-    )}\n`);
+  const what: string = parsed.dryRun ? 'would play' : 'played';
+  if (parsed.dryRun && manifest.answers !== null) sink_dataLine(chalk.cyan(`▸ @answers ${manifest.answers}`));
+  // A manifest that declares its answer hands back that variable's model,
+  // so `X=$(play f)` holds what the flow made, as a verb's capture would.
+  if (!parsed.dryRun && manifest.answers !== null) {
+    if (answered === undefined) {
+      exitCode_set(1);
+      return envelope_error('', undefined, `${chalk.red(`play: ${name} answers ${manifest.answers}, and ${manifest.answers} was never set`)}\n`);
+    }
+    return envelope_ok(
+      `${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${name} (${took}), answering ${manifest.answers}`)}\n`,
+      { kind: answered.answer.kind, data: answered.answer.data },
+    );
   }
+  return envelope_ok(`${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${name} (${took})`)}\n`, model);
+}
+
+/**
+ * Plays a manifest as asked: reads it, settles its parameters before any
+ * line runs, then runs (or, with `--status`, reads) its lines in order.
+ *
+ * @param parsed - What was asked for.
+ * @returns An envelope carrying what the play did, or the refusal that stopped it.
+ */
+async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
+  const name: string | CommandEnvelope = playManifest_name(parsed);
+  if (typeof name !== 'string') return name;
+
+  const source: ManifestRead = parsed.text !== null ? { ok: true, value: { text: parsed.text, from: name } } : await manifestText_read(name);
+  if (!source.ok) return playLine_refuse(`play: ${source.reason}`);
+
+  const manifest: Manifest = manifest_parse(source.value.text);
+  const values: Map<string, string> | CommandEnvelope = playValues_settle(name, parsed, manifest);
+  if (!(values instanceof Map)) return values;
 
   if (manifest.name !== null) sink_dataLine(chalk.bold(manifest.name));
   if (manifest.description !== null) sink_dataLine(chalk.gray(manifest.description));
 
   // A status reads every line against what is kept and runs none: the
   // script screen colours its rail from this, and chell reads it as text.
-  if (parsed.status) return await manifestStatus_read(manifest, parsed.manifest, values);
+  if (parsed.status) return await manifestStatus_read(manifest, name, values);
 
   const started: number = Date.now();
   if (parsed.paceMs > 0) commandCancellation_enable();
   const signal: AbortSignal | undefined = parsed.paceMs > 0 ? commandCancellation_signalGet() : undefined;
 
   const { line_execute } = await import('../../core/engine.js');
-  let ran: number = 0;
-  let stoppedAt: number | null = null;
-  /** Whether the play stopped at the operator's no to a line's question: a choice, answered ok, never an error. */
-  let declinedAt: number | null = null;
-  // What the manifest answers with, read before its scope ends with it.
-  let answered: Variable | undefined;
-  // What the lines a dry run passed over could have changed.
-  const passedVerbs: Set<string> = new Set();
-  const passedAssigned: Set<string> = new Set();
-
+  const progress: PlayProgress = { ran: 0, stoppedAt: null, declinedAt: null, answered: undefined };
   const exitBeforePlay: number = exitCode_read();
   // Where the play began. A manifest that `cd`s into a feed must not leave a
   // shared session there: every surface on it stands where the play put
@@ -537,67 +733,8 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   // The depth and the mute are this play's and its lines': a line another
   // surface runs meanwhile is neither nested nor muted.
   try {
-    await depthScope.run(depth_get() + 1, (): Promise<void> => recorderMuted_run((): Promise<void> => variableScope_run(values, async (): Promise<void> => {
-    for (const line of manifest.lines) {
-      // A STOP taken before the line (while the manifest was read, or between lines) starts no line,
-      // nor previews one.
-      if (commandCancellation_stopped()) {
-        sink_errLine(chalk.yellow(`play: stopped before ${String(parsed.manifest)}:${String(line.number)}; it and the lines after it did not run`));
-        stoppedAt = line.number;
-        break;
-      }
-
-      // A dry run shows what WOULD run, expanded by the kernel's own
-      // expander rather than a second one living here: a reference nothing
-      // can answer yet stands as written, since nothing has run to give it
-      // a value, and so does one an earlier line may have changed (#1241).
-      if (parsed.dryRun) {
-        sink_dataLine(chalk.cyan(`▸ ${await line_preview(line.text, { count: ran, verbs: passedVerbs, assigned: passedAssigned })}`));
-        linePassed_note(line.text, passedVerbs, passedAssigned);
-        ran += 1;
-        continue;
-      }
-
-      // The line is SHOWN as written, then handed to the session, which
-      // resolves its references the way it resolves every other line's.
-      sink_dataLine(chalk.cyan(`▸ ${line.text}`));
-
-      // A line failed when its exit status says so: a refusal sets it, and
-      // `a || b` ends with `b`'s. The status is cleared before each line, so
-      // one an earlier command left set (before the play, or by a line that
-      // passed) is never this line's.
-      exitCode_set(0);
-      const envelopes: CommandEnvelope[] = await line_execute(line.text);
-      ran += 1;
-      // A STOP during the line stops the play there, a failure, though a question in it was answered no first:
-      // the next line is never started.
-      if (commandCancellation_stopped()) {
-        sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}:${String(line.number)}; the lines after it did not run`));
-        stoppedAt = line.number;
-        break;
-      }
-      // The operator answered no to the line's question: the play stops there, as their choice, never as a refusal.
-      if (envelopes.some((envelope: CommandEnvelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND)) {
-        sink_dataLine(chalk.gray(`play: stopped at your answer to ${parsed.manifest}:${line.number}; the lines after it did not run`));
-        declinedAt = line.number;
-        break;
-      }
-      if (exitCode_read() !== 0) {
-        // A workflow whose first half failed has a second half that is
-        // noise: the play stops where the trouble is.
-        sink_errLine(chalk.red(`✗ ${parsed.manifest}:${line.number} refused — stopping.`));
-        stoppedAt = line.number;
-        break;
-      }
-
-      if (parsed.paceMs > 0 && !await pause_take(parsed.paceMs, signal)) {
-        sink_dataLine(chalk.yellow(`play: stopped at ${parsed.manifest}:${line.number}`));
-        stoppedAt = line.number;
-        break;
-      }
-    }
-    if (manifest.answers !== null) answered = variable_get(manifest.answers);
-    })));
+    await depthScope.run(depth_get() + 1, (): Promise<void> => recorderMuted_run((): Promise<void> => variableScope_run(values, (): Promise<void> =>
+      playLines_walk(name, parsed, manifest, progress, line_execute, signal))));
   } finally {
     // A place that cannot be given back (removed during the play) is said,
     // never thrown: the play's own result is what the operator asked for.
@@ -609,53 +746,5 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
       }
     }
   }
-
-  // A STOP no line saw (a manifest with no lines, a dry run's last preview, the place being given back)
-  // still stops the play, before it is said to have run.
-  if (stoppedAt === null && declinedAt === null && commandCancellation_stopped()) {
-    sink_errLine(chalk.yellow(`play: stopped during ${parsed.manifest}`));
-    stoppedAt = manifest.lines.at(-1)?.number ?? 0;
-  }
-
-  // A play that ran through leaves the session's status as it found it.
-  if (stoppedAt === null) exitCode_set(exitBeforePlay);
-
-  const outcome: PlayOutcome = {
-    manifest: parsed.manifest,
-    ran,
-    total: manifest.lines.length,
-    stoppedAt,
-    elapsedMs: Date.now() - started,
-  };
-  const model = { kind: PLAY_MODEL_KIND, data: outcome };
-  const took: string = `${Math.round(outcome.elapsedMs / 1000)}s`;
-
-  if (declinedAt !== null) {
-    exitCode_set(exitBeforePlay);
-    return envelope_ok(`${chalk.gray(`play: ${parsed.manifest} stopped at your answer to line ${declinedAt}, after ${ran} of ${manifest.lines.length} lines (${took})`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { manifest: parsed.manifest, line: declinedAt } });
-  }
-  if (stoppedAt !== null) {
-    exitCode_set(1);
-    // With no line to name (a manifest of none), the play says it stopped before any command ran.
-    const where: string = manifest.lines.length === 0
-      ? 'stopped before any command ran'
-      : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} ${where} (${took})`)}\n`);
-  }
-
-  const what: string = parsed.dryRun ? 'would play' : 'played';
-  if (parsed.dryRun && manifest.answers !== null) sink_dataLine(chalk.cyan(`▸ @answers ${manifest.answers}`));
-  // A manifest that declares its answer hands back that variable's model,
-  // so `X=$(play f)` holds what the flow made, as a verb's capture would.
-  if (!parsed.dryRun && manifest.answers !== null) {
-    if (answered === undefined) {
-      exitCode_set(1);
-      return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} answers ${manifest.answers}, and ${manifest.answers} was never set`)}\n`);
-    }
-    return envelope_ok(
-      `${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${parsed.manifest} (${took}), answering ${manifest.answers}`)}\n`,
-      { kind: answered.answer.kind, data: answered.answer.data },
-    );
-  }
-  return envelope_ok(`${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${parsed.manifest} (${took})`)}\n`, model);
+  return playOutcome_answer(name, parsed, manifest, progress, started, exitBeforePlay);
 }

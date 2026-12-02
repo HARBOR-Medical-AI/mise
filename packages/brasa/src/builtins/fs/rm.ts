@@ -277,6 +277,174 @@ async function target_fix(pathArg: string): Promise<FixedOperand | UnfixedTarget
 }
 
 /**
+ * What an `rm` line has said and done: each line streamed live when a
+ * question is asked (so each prompt appears in sequence with its result),
+ * buffered into the envelope otherwise; one outcome per operand.
+ */
+class RmReport {
+  /** Buffered stdout. */
+  private rendered: string = '';
+  /** Buffered stderr. */
+  private renderedErr: string = '';
+  /** One outcome per operand, in order. */
+  readonly outcomes: RmOutcome[] = [];
+  /** How many were removed. */
+  successCount: number = 0;
+  /** How many failed. */
+  failCount: number = 0;
+  /** Whether lines stream through the sink (`-i`, `-I`) rather than buffer. */
+  private readonly live: boolean;
+
+  /**
+   * Starts an empty report.
+   *
+   * @param live - True to stream through the sink (`-i`, `-I`).
+   */
+  constructor(live: boolean) {
+    this.live = live;
+  }
+
+  /**
+   * Emits one line of stdout output.
+   *
+   * @param line - The line to emit (without trailing newline).
+   */
+  out_emit(line: string): void {
+    if (this.live) {
+      sink_get().data_write(`${line}\n`);
+    } else {
+      this.rendered += `${line}\n`;
+    }
+  }
+
+  /**
+   * Emits one line of error output.
+   *
+   * @param line - The line to emit (without trailing newline).
+   */
+  err_emit(line: string): void {
+    if (this.live) {
+      sink_get().err_write(`${line}\n`);
+    } else {
+      this.renderedErr += `${line}\n`;
+    }
+  }
+
+  /**
+   * Notes an operand the operator did not have removed: a no, or a question
+   * left unanswered (with why).
+   *
+   * @param pathArg - The operand as typed.
+   * @param unanswered - Why the question had no answer, or null for a no.
+   */
+  skip_note(pathArg: string, unanswered: string | null): void {
+    this.out_emit(chalk.gray(unanswered === null ? `skipped '${pathArg}'` : `skipped '${pathArg}': ${unanswered}`));
+    this.outcomes.push({ path: pathArg, removed: false, skipped: true });
+  }
+
+  /**
+   * Notes an operand that could not be removed.
+   *
+   * @param pathArg - The operand as typed.
+   * @param reason - Why.
+   * @param unconfirmed - True when the removal was accepted and not seen done.
+   */
+  failure_note(pathArg: string, reason: string, unconfirmed: boolean = false): void {
+    this.err_emit(chalk.red(`rm: cannot remove '${pathArg}': ${reason}`));
+    this.outcomes.push(unconfirmed ? { path: pathArg, removed: false, skipped: false, unconfirmed: true } : { path: pathArg, removed: false, skipped: false });
+    this.failCount++;
+  }
+
+  /**
+   * Notes the operands never asked about once the operator walked away:
+   * a set of files silently left alone is worse than a set left alone out loud.
+   *
+   * @param notAsked - The operands after the abandoned one.
+   */
+  notAsked_note(notAsked: readonly string[]): void {
+    if (notAsked.length === 0) return;
+    this.out_emit(chalk.gray(`${notAsked.length} more not asked about, and kept`));
+    for (const kept of notAsked) {
+      this.outcomes.push({ path: kept, removed: false, skipped: true });
+    }
+  }
+
+  /**
+   * The line's envelope, the outcomes as its model.
+   *
+   * @param several - True when the line named more than one operand, which earns a summary.
+   * @returns An error envelope when any removal failed, ok otherwise.
+   */
+  envelope_build(several: boolean): CommandEnvelope {
+    if (several) {
+      const summary: string | null = rmSummary_format(this.successCount, this.failCount);
+      if (summary) {
+        this.out_emit('');
+        this.out_emit(summary);
+      }
+    }
+    const model: { kind: string; data: RmOutcome[] } = { kind: 'fs.rm', data: this.outcomes };
+    if (this.failCount > 0) {
+      const envelope: CommandEnvelope = envelope_error(this.rendered, undefined, this.renderedErr || undefined);
+      envelope.model = model;
+      return envelope;
+    }
+    const envelope: CommandEnvelope = envelope_ok(this.rendered, model);
+    return envelope;
+  }
+}
+
+/**
+ * The answer when the one question for the whole list (`-I`) was not a yes:
+ * nothing removed, everything kept, and why when it went unanswered.
+ *
+ * @param paths - The operands.
+ * @param unanswered - Why the question had no answer, or null for a no.
+ * @returns The envelope keeping them all.
+ */
+function rmKept_answer(paths: readonly string[], unanswered: string | null): CommandEnvelope {
+  const why: string = unanswered === null ? '' : `: ${unanswered}`;
+  return envelope_ok(`${chalk.gray(`nothing removed (${paths.length} kept)${why}`)}\n`, {
+    kind: 'fs.rm',
+    data: paths.map((path: string): RmOutcome => ({ path, removed: false, skipped: true })),
+  });
+}
+
+/**
+ * Records what removing one operand came to: removed, absent under `-f`, or
+ * a failure; what is cached of the place is forgotten when it changed.
+ *
+ * @param report - Where it is said.
+ * @param pathArg - The operand as typed.
+ * @param resolution - The operand, as shown and in the store.
+ * @param removed - What the removal came to.
+ * @param several - True when the line named more than one operand.
+ */
+function rmRemoval_record(report: RmReport, pathArg: string, resolution: FixedTarget, removed: EntryRemoval, several: boolean): void {
+  // Accepted and not seen done is not removed (it fails below), and what
+  // is cached of the place is stale all the same.
+  if (vfsOutcome_isUnconfirmed(removed.outcome)) listings_forget(resolution);
+
+  if (removed.outcome.ok && removed.absent === true) {
+    // `-f` on something not there: nothing removed, nothing to say.
+    report.outcomes.push({ path: pathArg, removed: false, skipped: false });
+    return;
+  }
+  if (removed.outcome.ok) {
+    if (several) {
+      report.out_emit(chalk.gray(`removed '${pathArg}'`));
+    } else {
+      report.out_emit(rm_render({ success: true, path: resolution.shown, type: removed.type }));
+    }
+    report.outcomes.push({ path: pathArg, removed: true, skipped: false });
+    report.successCount++;
+    listings_forget(resolution);
+  } else {
+    report.failure_note(pathArg, removed.outcome.reason ?? errno_words(removed.outcome.errno), vfsOutcome_isUnconfirmed(removed.outcome));
+  }
+}
+
+/**
  * Removes files or directories: the shared typed core behind the parsed
  * builtin and the typed API.
  *
@@ -306,66 +474,23 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
   // naming what will go. A refusal removes nothing at all — there is no
   // half of a set.
   if (once) {
-    const many: string = paths.length === 1
-      ? `'${paths[0]}'`
-      : `${paths.length} items`;
     let agreed: boolean = false;
     let unanswered: string | null = null;
     try {
-      agreed = await prompt_confirm(`rm: remove ${many}? (y/n): `);
+      agreed = await prompt_confirm(`rm: remove ${paths.length === 1 ? `'${paths[0]}'` : `${paths.length} items`}? (y/n): `);
     } catch (e: unknown) {
       // A question with no answer keeps everything, the same as a no. It
       // says why, so a surface that has quietly lost its voice is not read
       // as an operator who declined.
       unanswered = unanswered_reason(e);
     }
-    if (!agreed) {
-      const why: string = unanswered === null ? '' : `: ${unanswered}`;
-      return envelope_ok(`${chalk.gray(`nothing removed (${paths.length} kept)${why}`)}\n`, {
-        kind: 'fs.rm',
-        data: paths.map((path: string): RmOutcome => ({ path, removed: false, skipped: true })),
-      });
-    }
+    if (!agreed) return rmKept_answer(paths, unanswered);
   }
 
   const dispatcher: VFSDispatcher = vfsDispatcher_get();
-  let successCount: number = 0;
-  let failCount: number = 0;
-  let rendered: string = '';
-  let renderedErr: string = '';
-  const outcomes: RmOutcome[] = [];
-
-  /**
-   * Emits one line of stdout output: streamed live in interactive mode,
-   * buffered into the envelope otherwise.
-   *
-   * @param line - The line to emit (without trailing newline).
-   */
-  const out_emit = (line: string): void => {
-    if (interactive || once) {
-      sink_get().data_write(`${line}\n`);
-    } else {
-      rendered += `${line}\n`;
-    }
-  };
-
-  /**
-   * Emits one line of error output: streamed live in interactive mode,
-   * buffered into the envelope otherwise.
-   *
-   * @param line - The line to emit (without trailing newline).
-   */
-  const err_emit = (line: string): void => {
-    if (interactive || once) {
-      sink_get().err_write(`${line}\n`);
-    } else {
-      renderedErr += `${line}\n`;
-    }
-  };
-
+  const report: RmReport = new RmReport(interactive || once);
   // Where the operator walked away, when they did: everything after it was
-  // never put to them, and a set of files silently left alone is worse than
-  // a set left alone out loud.
+  // never put to them.
   let abandonedAt: number | null = null;
 
   for (let index: number = 0; index < paths.length; index++) {
@@ -382,76 +507,24 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
           // Abandoning is an answer, and it answers for the rest of the
           // walk: an operator who backed out of this question is not
           // waiting to be asked the next nineteen.
-          out_emit(chalk.gray(`skipped '${pathArg}': ${unanswered_reason(e)}`));
-          outcomes.push({ path: pathArg, removed: false, skipped: true });
+          report.skip_note(pathArg, unanswered_reason(e));
           abandonedAt = index;
           break;
         }
         if (!confirmed) {
-          out_emit(chalk.gray(`skipped '${pathArg}'`));
-          outcomes.push({ path: pathArg, removed: false, skipped: true });
+          report.skip_note(pathArg, null);
           continue;
         }
       }
 
       const resolution: FixedTarget = { shown: operand.shown, target: await storePath_resolve(operand.shown, { entry: true }) };
       const removed: EntryRemoval = await entry_remove(dispatcher, resolution.target, recursive, force);
-      // Accepted and not seen done is not removed (it fails below), and what
-      // is cached of the place is stale all the same.
-      if (vfsOutcome_isUnconfirmed(removed.outcome)) listings_forget(resolution);
-
-      if (removed.outcome.ok && removed.absent === true) {
-        // `-f` on something not there: nothing removed, nothing to say.
-        outcomes.push({ path: pathArg, removed: false, skipped: false });
-        continue;
-      }
-      if (removed.outcome.ok) {
-        if (paths.length > 1) {
-          out_emit(chalk.gray(`removed '${pathArg}'`));
-        } else {
-          out_emit(rm_render({ success: true, path: resolution.shown, type: removed.type }));
-        }
-        outcomes.push({ path: pathArg, removed: true, skipped: false });
-        successCount++;
-        listings_forget(resolution);
-      } else {
-        const reason: string = removed.outcome.reason ?? errno_words(removed.outcome.errno);
-        err_emit(chalk.red(`rm: cannot remove '${pathArg}': ${reason}`));
-        outcomes.push(vfsOutcome_isUnconfirmed(removed.outcome) ? { path: pathArg, removed: false, skipped: false, unconfirmed: true } : { path: pathArg, removed: false, skipped: false });
-        failCount++;
-      }
+      rmRemoval_record(report, pathArg, resolution, removed, paths.length > 1);
     } catch (e: unknown) {
-      const msg: string = e instanceof Error ? e.message : String(e);
-      err_emit(chalk.red(`rm: cannot remove '${pathArg}': ${msg}`));
-      outcomes.push({ path: pathArg, removed: false, skipped: false });
-      failCount++;
+      report.failure_note(pathArg, e instanceof Error ? e.message : String(e));
     }
   }
 
-  if (abandonedAt !== null) {
-    const notAsked: string[] = paths.slice(abandonedAt + 1);
-    if (notAsked.length > 0) {
-      out_emit(chalk.gray(`${notAsked.length} more not asked about, and kept`));
-      for (const kept of notAsked) {
-        outcomes.push({ path: kept, removed: false, skipped: true });
-      }
-    }
-  }
-
-  if (paths.length > 1) {
-    const summary: string | null = rmSummary_format(successCount, failCount);
-    if (summary) {
-      out_emit('');
-      out_emit(summary);
-    }
-  }
-
-  const model: { kind: string; data: RmOutcome[] } = { kind: 'fs.rm', data: outcomes };
-  if (failCount > 0) {
-    const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);
-    envelope.model = model;
-    return envelope;
-  }
-  const envelope: CommandEnvelope = envelope_ok(rendered, model);
-  return envelope;
+  if (abandonedAt !== null) report.notAsked_note(paths.slice(abandonedAt + 1));
+  return report.envelope_build(paths.length > 1);
 }

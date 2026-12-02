@@ -13,13 +13,18 @@ const mockExecuteInPlace = jest.fn();
 const mockPluginsList = jest.fn();
 const mockDescriptorRead = jest.fn();
 jest.unstable_mockModule('@fnndsc/salsa', () => ({ plugin_executeInPlace: mockExecuteInPlace, plugins_list: mockPluginsList, syncSeams_cube: { cubeDescriptor_read: mockDescriptorRead } }));
+/** The instance the process cache holds, by id, and what a run added to it. */
+const instances: Record<number, { feedID: number }> = {};
+const added: unknown[] = [];
+/** The error stack, as a run that failed leaves it. */
+const stack: Array<{ message: string }> = [];
 cuminMock_install(() => ({
   path_isInFeed: (path: string): boolean => path.includes('/feeds/feed_'),
   path_extractPluginInstanceID: (path: string): number | null => { const found = path.match(/\/pl-[^/]+_(\d+)(\/|$)/); return found ? Number(found[1]) : null; },
-  procCache_get: () => ({ instance_get: () => null, instance_add: () => undefined, feed_add: () => undefined }),
+  procCache_get: () => ({ instance_get: (id: number) => instances[id] ?? null, instance_add: (row: unknown) => { added.push(row); }, feed_add: () => undefined }),
   envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, ...(model !== undefined ? { model } : {}) }),
   envelope_error: (rendered: string) => ({ status: 'error', rendered }),
-  errorStack: { stack_pop: () => undefined, stack_push: () => undefined, checkpoint_mark: () => 0, checkpoint_drain: () => undefined },
+  errorStack: { stack_pop: () => stack.shift(), stack_push: () => undefined, checkpoint_mark: () => 0, checkpoint_drain: () => undefined },
   // The plugin as CUBE declares it: the line is parsed against the declaration made of its parameters.
   plugin_find: async (_client: unknown, name: string, version: string) => ({ data: { name, version, type: 'ds' }, handle: {} }),
   pluginParameters_drain: async () => [
@@ -30,7 +35,9 @@ cuminMock_install(() => ({
 }));
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: async () => '/home/u/uploads', connection: { client_get: async () => ({}) } } }));
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: async () => ({ ok: true, value: [{ name: 'pl-dircopy-v2.1.2', type: 'plugin' }] }) } }));
-jest.unstable_mockModule('../src/builtins/feedCreation.js', () => ({ newFeed_cacheAdd: jest.fn(), run_follow: jest.fn() }));
+const mockNewFeed = jest.fn();
+const mockFollow = jest.fn();
+jest.unstable_mockModule('../src/builtins/feedCreation.js', () => ({ newFeed_cacheAdd: mockNewFeed, run_follow: mockFollow }));
 jest.unstable_mockModule('../src/builtins/res/runWait.js', () => ({
   runs_awaitSettled: async () => ({ outcome: 'settled', failed: 0 }), settlement_render: () => 'settled', settlementStatus_derive: () => 'finishedSuccessfully',
 }));
@@ -64,6 +71,9 @@ beforeEach(() => {
   made.length = 0;
   copied.length = 0;
   for (const key of Object.keys(world)) delete world[key];
+  for (const key of Object.keys(instances)) delete instances[Number(key)];
+  added.length = 0;
+  stack.length = 0;
   Object.assign(world, { '/home/u/uploads/subjects': 'dir', '/home/u/uploads/t1.nii': 'file', '/home/u/uploads/t2.nii': 'file' });
   mockPluginsList.mockResolvedValue({ tableData: [{ id: 1, name: 'pl-freesurfer', version: '1.0.4', type: 'ds' }] });
   mockDescriptorRead.mockResolvedValue({ name: 'pl-freesurfer', parameters: [{ name: 'threads', default: 1 }, { name: 'dirFilter', default: '' }] });
@@ -212,5 +222,42 @@ describe('builtin_executePlugin with an operand', () => {
     await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2']);
     expect(mockPluginsList).not.toHaveBeenCalled();
     expect(mockExecuteInPlace).toHaveBeenCalledWith('name_exact:pl-freesurfer,version:1.0.4', { threads: 2 }, { feed_title: 'uploads' }, '/home/u/uploads', ['pl-dircopy-v2.1.2']);
+  });
+
+  it('notes a new feed in the cache, follows it, and answers the run as a model', async () => {
+    const answered = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2']);
+    expect(mockNewFeed).toHaveBeenCalledWith({ feedID: 9, title: 'uploads', ownerUsername: 'u', rootInstanceID: 40, child: { id: 77, pluginName: 'pl-freesurfer' } });
+    expect(mockFollow).toHaveBeenCalledWith(9);
+    expect(lines.map(strip)).toEqual(expect.arrayContaining(['Feed created: 9', 'Job scheduled: pl-freesurfer-v1.0.4 (ID: 77)', 'Output will be in: /home/u/feeds/feed_9/pl-dircopy_40/pl-freesurfer_77/data/', 'settled']));
+    expect(answered.model).toEqual({ kind: 'run.scheduled', data: { pluginName: 'pl-freesurfer-v1.0.4', instanceId: 77, feedId: 9, newFeed: true, outputPath: '/home/u/feeds/feed_9/pl-dircopy_40/pl-freesurfer_77/data/', status: 'finishedSuccessfully' } });
+  });
+
+  it('adds a run that continues a feed to the cache under that feed, follows it, and answers it detached', async () => {
+    instances[12] = { feedID: 3 };
+    mockExecuteInPlace.mockResolvedValue({ pluginInstanceID: 88, pluginName: 'pl-freesurfer', outputPath: '/home/u/feeds/feed_3/pl-dircopy_12/pl-freesurfer_88/data/', parentID: 12 });
+    const answered = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--detach'], '/home/u/feeds/feed_3/pl-dircopy_12/data');
+    expect(mockNewFeed).not.toHaveBeenCalled();
+    expect(added).toEqual([{ id: 88, feedID: 3, parentID: 12, pluginName: 'pl-freesurfer', params: null, status: 'scheduled' }]);
+    expect(mockFollow).toHaveBeenCalledWith(3);
+    expect(lines.map(strip)).not.toContain('settled');
+    expect(answered.model).toEqual({ kind: 'run.scheduled', data: { pluginName: 'pl-freesurfer-v1.0.4', instanceId: 88, feedId: 3, newFeed: false, outputPath: '/home/u/feeds/feed_3/pl-dircopy_12/pl-freesurfer_88/data/', status: 'detached' } });
+  });
+
+  it('says every reason on the stack, in order, when the run could not be made', async () => {
+    mockExecuteInPlace.mockImplementation(async () => {
+      stack.push({ message: 'first' }, { message: 'second' });
+      return null;
+    });
+    const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2']);
+    expect(refused.status).toBe('error');
+    expect(errors.map(strip)).toEqual(['Plugin execution failed:', '  - first', '  - second']);
+    expect(mockNewFeed).not.toHaveBeenCalled();
+  });
+
+  it('refuses a context word that is not an assignment, before anything runs', async () => {
+    const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2', '--', 'oops']);
+    expect(refused.status).toBe('error');
+    expect(errors.map(strip).join('\n')).toContain('Error parsing context parameters: Unexpected value without an option: oops');
+    expect(mockExecuteInPlace).not.toHaveBeenCalled();
   });
 });

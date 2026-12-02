@@ -213,11 +213,19 @@ async function path_read(ask: ExpectAsk): Promise<ExpectReading> {
 /** The core's own subject: a path in the session's filesystem. */
 const PATH_SUBJECT: ExpectSubject = { name: 'path', named: true, properties: { exists: 0, count: 0 }, read: path_read };
 
+/** The registration that answers one property, and the words it takes before the comparison. */
+interface PropertyAnswer {
+  /** How many words the property takes before the comparison. */
+  words: number;
+  /** Reads the property. */
+  read: (ask: ExpectAsk) => Promise<ExpectReading>;
+}
+
 /** One subject as `expect` sees it: every registration of the name, merged. */
 interface SubjectEntry {
   named: boolean;
   /** Each property, with the registration that answers it and the words it takes. */
-  properties: Map<string, { words: number; read: (ask: ExpectAsk) => Promise<ExpectReading> }>;
+  properties: Map<string, PropertyAnswer>;
 }
 
 /**
@@ -344,31 +352,93 @@ interface ExpectClaim {
   readonly deep: boolean;
 }
 
+/** A comparison's outcome: whether the claim held, or why it could not be compared. */
+type ClaimOutcome = ReturnType<typeof claim_holds>;
+
+/** A claim read and accepted: what to ask, and how it reads back. */
+interface ExpectPlan {
+  /** The target a named subject is asked about. */
+  readonly target: string | undefined;
+  /** The property asked. */
+  readonly property: string;
+  /** The words the property takes before the comparison. */
+  readonly words: string[];
+  /** The comparison. */
+  readonly predicate: string;
+  /** The value compared with. */
+  readonly wanted: string;
+  /** How long to keep asking, in ms; 0 asks once. */
+  readonly deadlineMs: number;
+  /** The registration that answers the property. */
+  readonly answering: PropertyAnswer;
+  /** The claim as it was made, narrowing included. */
+  readonly claim: string;
+}
+
 /**
- * Checks a claim, asking again until it holds or `--within` runs out.
+ * Refuses an `expect` line: non-zero, the reason in red.
+ *
+ * @param message - Why.
+ * @returns The error envelope.
+ */
+function expectLine_refuse(message: string): CommandEnvelope {
+  exitCode_set(1);
+  return envelope_error('', undefined, `${chalk.red(message)}\n`);
+}
+
+/**
+ * How long `--within` keeps asking.
+ *
+ * @param within - The duration as typed, when given.
+ * @returns The duration in ms (0 when not given), or the refusal of one that does not read.
+ */
+function expectDeadline_read(within: string | undefined): number | CommandEnvelope {
+  if (within === undefined) return 0;
+  const parsedWait: number | null = duration_parse(within);
+  if (parsedWait === null) return expectLine_refuse(`expect: --within takes a duration such as 30s, 20m or 2h, not "${within}".`);
+  return parsedWait;
+}
+
+/**
+ * The claim as it was MADE, narrowing included: a ✓ reading `count gt 0`
+ * for a claim that was about `*.nii*` says the wrong thing held, and a
+ * battery is read by people who were not there.
+ *
+ * @param subject - What the claim is about.
+ * @param plan - The claim, read.
+ * @param asked - The claim as the line made it.
+ * @returns The claim, as one line.
+ */
+function expectClaim_render(subject: string, plan: Omit<ExpectPlan, 'claim'>, asked: ExpectClaim): string {
+  const narrowing: string = asked.matching === undefined ? '' : `--matching '${asked.matching}'`;
+  return claim_render([
+    subject, plan.target ?? '', plan.property, ...plan.words, narrowing,
+    asked.deep ? '--deep' : '', plan.predicate, plan.wanted,
+  ]);
+}
+
+/**
+ * Reads a claim against the session's subjects: its subject first, then its
+ * property, comparison and wait, refusing the first that does not read.
  *
  * @param asked - The claim as the line made it.
- * @returns An ok envelope when the claim holds, an error envelope when it does not.
+ * @param subjects - Every subject the session has.
+ * @returns The claim to check, or the refusal.
  */
-async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
+function expectClaim_read(asked: ExpectClaim, subjects: Map<string, SubjectEntry>): ExpectPlan | CommandEnvelope {
   const operands: string[] = [...asked.words];
   const subject: string | undefined = asked.subject;
-  const subjects: Map<string, SubjectEntry> = expectSubjects_get();
   const names: string = [...subjects.keys()].join(', ');
 
   if (subject === undefined) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`Usage: expect <${[...subjects.keys()].join('|')}> [<target>] <property> [<predicate> <value>] [--within <duration>]`)}\n`);
+    return expectLine_refuse(`Usage: expect <${[...subjects.keys()].join('|')}> [<target>] <property> [<predicate> <value>] [--within <duration>]`);
   }
 
   // The subject is checked FIRST: read as a shape instead, an unknown
   // subject refuses by complaining about whatever word happened to land
   // where a comparison goes, which names the wrong fault.
   const entry: SubjectEntry | undefined = subjects.get(subject);
-  if (entry === undefined) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`expect knows nothing about "${subject}" in this session — try ${names}.`)}\n`);
-  }
+  if (entry === undefined) return expectLine_refuse(`expect knows nothing about "${subject}" in this session — try ${names}.`);
 
   // A subject that is one thing (`gather`: there is one cohort) names nothing.
   const target: string | undefined = entry.named ? operands[0] : undefined;
@@ -376,15 +446,9 @@ async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
   const rest: string[] = entry.named ? operands.slice(2) : operands.slice(1);
   const properties: string = [...entry.properties.keys()].join(', ');
 
-  if (property === undefined) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`expect ${subject}: say what about it — ${properties}.`)}\n`);
-  }
+  if (property === undefined) return expectLine_refuse(`expect ${subject}: say what about it — ${properties}.`);
   const answering = entry.properties.get(property);
-  if (answering === undefined) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`expect: ${subject} has no property "${property}" — try ${properties}.`)}\n`);
-  }
+  if (answering === undefined) return expectLine_refuse(`expect: ${subject} has no property "${property}" — try ${properties}.`);
   // A property may take words before the comparison (`tags PatientID`).
   const words: string[] = rest.splice(0, answering.words);
 
@@ -392,56 +456,32 @@ async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
   const predicate: string = rest[0] ?? (property === 'exists' ? 'eq' : '');
   const wanted: string = rest[1] ?? (property === 'exists' ? 'true' : '');
   if (predicate === '' || !PREDICATES.includes(predicate)) {
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`expect: "${predicate}" is not a comparison — use ${PREDICATES.join(', ')}.`)}\n`);
+    return expectLine_refuse(`expect: "${predicate}" is not a comparison — use ${PREDICATES.join(', ')}.`);
   }
 
-  let deadlineMs: number = 0;
-  if (asked.within !== undefined) {
-    const parsedWait: number | null = duration_parse(asked.within);
-    if (parsedWait === null) {
-      exitCode_set(1);
-      return envelope_error('', undefined, `${chalk.red(`expect: --within takes a duration such as 30s, 20m or 2h, not "${asked.within}".`)}\n`);
-    }
-    deadlineMs = parsedWait;
-  }
+  const deadlineMs: number | CommandEnvelope = expectDeadline_read(asked.within);
+  if (typeof deadlineMs !== 'number') return deadlineMs;
+  const plan: Omit<ExpectPlan, 'claim'> = { target, property, words, predicate, wanted, deadlineMs, answering };
+  return { ...plan, claim: expectClaim_render(subject, plan, asked) };
+}
 
-  // The claim is printed as it was MADE, narrowing included: a ✓ reading
-  // `count gt 0` for a claim that was about `*.nii*` says the wrong thing
-  // held, and a battery is read by people who were not there.
-  const matching: string | undefined = asked.matching;
-  const narrowing: string = matching === undefined ? '' : `--matching '${matching}'`;
-  const claim: string = claim_render([
-    subject, target ?? '', property, ...words, narrowing,
-    asked.deep ? '--deep' : '', predicate, wanted,
-  ]);
-  const started: number = Date.now();
-  if (deadlineMs > 0) commandCancellation_enable();
-  const signal: AbortSignal | undefined = deadlineMs > 0 ? commandCancellation_signalGet() : undefined;
-
-  let reading: ExpectReading = { got: null };
-  let outcome: { held: boolean } | { refusal: string } = { held: false };
-
-  for (;;) {
-    reading = await answering.read({
-      ...(target !== undefined ? { target } : {}),
-      property,
-      words,
-      ...(matching !== undefined ? { matching } : {}),
-      deep: asked.deep,
-    });
-    if (reading.got !== null) {
-      outcome = claim_holds(reading.got, predicate, wanted);
-      if ('refusal' in outcome) break;
-      if (outcome.held) break;
-    }
-    const elapsed: number = Date.now() - started;
-    if (elapsed >= deadlineMs) break;
-    const slept: boolean = await pause_take(Math.min(RECHECK_MS, deadlineMs - elapsed), signal);
-    if (!slept) break;
-  }
-
-  const waitedMs: number = Date.now() - started;
+/**
+ * The verdict on a claim, said: a ✓ when it held, else what was wanted, what
+ * was got, why, and how long was waited.
+ *
+ * @param plan - The claim checked.
+ * @param outcome - The last comparison.
+ * @param reading - The last reading.
+ * @param waitedMs - How long the check took.
+ * @returns An ok envelope when the claim held, an error envelope when it did not.
+ */
+function expectVerdict_answer(
+  plan: ExpectPlan,
+  outcome: ClaimOutcome,
+  reading: ExpectReading,
+  waitedMs: number,
+): CommandEnvelope {
+  const { claim, wanted, deadlineMs } = plan;
   const held: boolean = 'held' in outcome && outcome.held && reading.got !== null;
   const refusal: string | undefined = 'refusal' in outcome ? outcome.refusal : reading.refusal;
   const verdict: ExpectVerdict = {
@@ -468,4 +508,44 @@ async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
   if (refusal !== undefined) lines.push(`    because ${refusal}`);
   if (deadlineMs > 0) lines.push(chalk.gray(`    waited  ${Math.round(waitedMs / 1000)}s of ${Math.round(deadlineMs / 1000)}s`));
   return envelope_error('', undefined, `${lines.join('\n')}\n`, );
+}
+
+/**
+ * Checks a claim, asking again until it holds or `--within` runs out.
+ *
+ * @param asked - The claim as the line made it.
+ * @returns An ok envelope when the claim holds, an error envelope when it does not.
+ */
+async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
+  const plan: ExpectPlan | CommandEnvelope = expectClaim_read(asked, expectSubjects_get());
+  if ('status' in plan) return plan;
+  const { target, property, words, predicate, wanted, deadlineMs, answering } = plan;
+  const matching: string | undefined = asked.matching;
+  const started: number = Date.now();
+  if (deadlineMs > 0) commandCancellation_enable();
+  const signal: AbortSignal | undefined = deadlineMs > 0 ? commandCancellation_signalGet() : undefined;
+
+  let reading: ExpectReading = { got: null };
+  let outcome: ClaimOutcome = { held: false };
+
+  for (;;) {
+    reading = await answering.read({
+      ...(target !== undefined ? { target } : {}),
+      property,
+      words,
+      ...(matching !== undefined ? { matching } : {}),
+      deep: asked.deep,
+    });
+    if (reading.got !== null) {
+      outcome = claim_holds(reading.got, predicate, wanted);
+      if ('refusal' in outcome) break;
+      if (outcome.held) break;
+    }
+    const elapsed: number = Date.now() - started;
+    if (elapsed >= deadlineMs) break;
+    const slept: boolean = await pause_take(Math.min(RECHECK_MS, deadlineMs - elapsed), signal);
+    if (!slept) break;
+  }
+
+  return expectVerdict_answer(plan, outcome, reading, Date.now() - started);
 }

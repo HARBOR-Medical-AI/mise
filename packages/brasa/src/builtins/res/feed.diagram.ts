@@ -84,6 +84,108 @@ export function feedIndexing_envelope(feedId: number, options: { model?: boolean
     : envelope_ok(`${chalk.yellow(line)}\n`, { kind: DAG_MODEL_KINDS.feedIndexing, data: model });
 }
 
+/** A group's summed metrics: each present only when a member reported it. */
+interface GroupMetrics {
+  /** Total compute spent by the members, in seconds. */
+  computeSeconds?: number;
+  /** Total bytes the members produced. */
+  dataBytes?: number;
+}
+
+/**
+ * Sums a group's metrics. Group metrics are sums: total compute spent and
+ * total bytes produced are the honest figures for an ×N, and the molecule
+ * scales by them.
+ *
+ * @param members - The group's instances.
+ * @returns The sums, each present only when some member reported it.
+ */
+function groupMetrics_sum(members: readonly FeedNode[]): GroupMetrics {
+  let computeSeconds: number = 0;
+  let seenSeconds: boolean = false;
+  let dataBytes: number = 0;
+  let seenBytes: boolean = false;
+  for (const member of members) {
+    if (member.startedAt !== undefined && member.finishedAt !== undefined) {
+      const seconds: number = (Date.parse(member.finishedAt) - Date.parse(member.startedAt)) / 1000;
+      if (!Number.isNaN(seconds)) {
+        computeSeconds += Math.max(0, seconds);
+        seenSeconds = true;
+      }
+    }
+    if (member.outputBytes !== undefined) {
+      dataBytes += member.outputBytes;
+      seenBytes = true;
+    }
+  }
+  return {
+    ...(seenSeconds ? { computeSeconds } : {}),
+    ...(seenBytes ? { dataBytes } : {}),
+  };
+}
+
+/**
+ * Where a group's work ran: one resource when the members agree, `mixed`
+ * when they do not, nothing when none reported.
+ *
+ * @param members - The group's instances.
+ * @returns The resource's name, `mixed`, or undefined.
+ */
+function groupCompute_name(members: readonly FeedNode[]): string | undefined {
+  const computes: Set<string> = new Set(
+    members.map((member: FeedNode): string | undefined => member.computeResource).filter((name): name is string => name !== undefined),
+  );
+  return computes.size === 0 ? undefined : computes.size === 1 ? [...computes][0] : 'mixed';
+}
+
+/**
+ * A group's status: its worst member's class, since an error anywhere in the
+ * set must be visible on the one node that stands for it.
+ *
+ * @param node - The collapsed node.
+ * @param members - Its instances.
+ * @returns The status the node wears.
+ */
+function groupStatus_derive(node: CollapsedNode, members: readonly FeedNode[]): DagNodeStatus {
+  return node.count === 1
+    ? dagNodeStatusSchema.parse(members[0].status ?? 'unknown')
+    : node.tally.error > 0
+      ? 'finishedWithError'
+      : node.tally.running > 0
+        ? 'started'
+        : node.tally.other > 0
+          ? 'unknown'
+          : 'finishedSuccessfully';
+}
+
+/** A group's tally, as the model carries it. */
+type GroupTally = NonNullable<FeedDagModel['nodes'][number]['tally']>;
+
+/**
+ * A group's tally: its counts by class, and the first twelve anomalies to
+ * jump to.
+ *
+ * @param node - The collapsed node, standing for more than one instance.
+ * @returns The tally.
+ */
+function groupTally_build(node: CollapsedNode): GroupTally {
+  return {
+    count: node.count,
+    done: node.tally.done,
+    error: node.tally.error,
+    running: node.tally.running,
+    other: node.tally.other,
+    ...(node.anomalies.length > 0
+      ? {
+          anomalies: node.anomalies.slice(0, 12).map((a): { id: string; status: DagNodeStatus } => ({
+            id: String(a.id),
+            status: dagNodeStatusSchema.parse(a.status ?? 'unknown'),
+          })),
+        }
+      : {}),
+  };
+}
+
 /**
  * Projects a built feed graph onto the wire's `feed.dag` model — COLLAPSED:
  * isomorphic sibling subtrees merge into one ×N node (the terminal tree's
@@ -112,49 +214,9 @@ export function feedDagModel_build(graph: FeedGraph): FeedDagModel {
   const emit = (node: CollapsedNode, parentRep: number | null): void => {
     const rep: number = node.memberIds[0];
     const members: FeedNode[] = node.memberIds.map((id: number): FeedNode => byId.get(id)!);
-
-    // Group metrics are sums: total compute spent and total bytes produced
-    // are the honest figures for an ×N — and the molecule scales by them.
-    let computeSeconds: number = 0;
-    let seenSeconds: boolean = false;
-    let dataBytes: number = 0;
-    let seenBytes: boolean = false;
-    for (const member of members) {
-      if (member.startedAt !== undefined && member.finishedAt !== undefined) {
-        const seconds: number = (Date.parse(member.finishedAt) - Date.parse(member.startedAt)) / 1000;
-        if (!Number.isNaN(seconds)) {
-          computeSeconds += Math.max(0, seconds);
-          seenSeconds = true;
-        }
-      }
-      if (member.outputBytes !== undefined) {
-        dataBytes += member.outputBytes;
-        seenBytes = true;
-      }
-    }
-    const metrics: { computeSeconds?: number; dataBytes?: number } = {
-      ...(seenSeconds ? { computeSeconds } : {}),
-      ...(seenBytes ? { dataBytes } : {}),
-    };
-    // Where the work ran: one resource when the members agree, `mixed`
-    // when they do not, nothing when none reported.
-    const computes: Set<string> = new Set(
-      members.map((member: FeedNode): string | undefined => member.computeResource).filter((name): name is string => name !== undefined),
-    );
-    const computeResource: string | undefined = computes.size === 0 ? undefined : computes.size === 1 ? [...computes][0] : 'mixed';
-
-    // A group's status is its worst member's class — an error anywhere in
-    // the set must be visible on the one node that stands for it.
-    const status: DagNodeStatus =
-      node.count === 1
-        ? dagNodeStatusSchema.parse(members[0].status ?? 'unknown')
-        : node.tally.error > 0
-          ? 'finishedWithError'
-          : node.tally.running > 0
-            ? 'started'
-            : node.tally.other > 0
-              ? 'unknown'
-              : 'finishedSuccessfully';
+    const metrics: GroupMetrics = groupMetrics_sum(members);
+    const computeResource: string | undefined = groupCompute_name(members);
+    const status: DagNodeStatus = groupStatus_derive(node, members);
 
     nodes.push({
       id: String(rep),
@@ -167,25 +229,7 @@ export function feedDagModel_build(graph: FeedGraph): FeedDagModel {
       vfsPath: `/proc/jobs/feed_${graph.feedID}/${node.pluginName}_${rep}/data`,
       ...(Object.keys(metrics).length > 0 ? { metrics } : {}),
       ...(computeResource !== undefined ? { computeResource } : {}),
-      ...(node.count > 1
-        ? {
-            tally: {
-              count: node.count,
-              done: node.tally.done,
-              error: node.tally.error,
-              running: node.tally.running,
-              other: node.tally.other,
-              ...(node.anomalies.length > 0
-                ? {
-                    anomalies: node.anomalies.slice(0, 12).map((a): { id: string; status: DagNodeStatus } => ({
-                      id: String(a.id),
-                      status: dagNodeStatusSchema.parse(a.status ?? 'unknown'),
-                    })),
-                  }
-                : {}),
-            },
-          }
-        : {}),
+      ...(node.count > 1 ? { tally: groupTally_build(node) } : {}),
     });
     for (const child of node.children) emit(child, rep);
   };

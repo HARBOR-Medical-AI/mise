@@ -358,6 +358,19 @@ describe('replay', () => {
     mockServersList.mockResolvedValue(ok([{ id: 1, identifier: 'PACSDCM' }]));
   });
 
+  it('stands in for the question in the --fresh hint, and holds the path back (--anon)', async () => {
+    const { criteria_standIn } = await import('@fnndsc/salsa');
+    mockIndexFind.mockReturnValue(held());
+    mockDecode.mockResolvedValue(ok({ json: studyPayload }));
+    const { rendered: output, model } = await builtin_query(['PatientID:X', '--anon']);
+    const token: string = criteria_standIn({ PatientID: 'X' }).PatientID as string;
+    expect(output).toContain(`query PatientID:${token} --anon --fresh`);
+    expect(output).toContain('the path is held back while standing in for this answer');
+    expect(output).not.toContain('/net/pacs/queries');
+    expect(output).not.toContain('DOE^JANE');
+    expect((model as { data: { expression: string } }).data.expression).toBe(`PatientID:${token}`);
+  });
+
   it('serves a stored answer without troubling the PACS, and says how old it is', async () => {
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 's1' }] }));
@@ -504,6 +517,17 @@ describe('a cohort', () => {
     const patients = patients_derive(envelope);
     expect(patients.map((patient) => patient.patientId)).toEqual(['1234', '4532', '6654']);
     expect(patients.every((patient) => patient.status === 'found')).toBe(true);
+  });
+
+  it('stands in for the people a cohort answer names, in its studies and its expression (--anon)', async () => {
+    pacs_stub();
+    const { criteria_standIn } = await import('@fnndsc/salsa');
+    const envelope = await builtin_query(['PatientID:1234,4532', '--anon']);
+    const data = (envelope.model as { data: { expression: string; studies: Array<{ patientName: string; patientId: string }> } }).data;
+    const tokens: string[] = ['1234', '4532'].map((mrn: string): string => criteria_standIn({ PatientID: mrn }).PatientID as string);
+    expect(data.expression).toBe(`PatientID:${tokens.join(',')}`);
+    expect(data.studies.map((study) => study.patientId)).toEqual(tokens);
+    expect(JSON.stringify(data.studies)).not.toContain('DOE^JANE');
   });
 
   it('reads the operator\'s inline comma list as the same cohort', async () => {

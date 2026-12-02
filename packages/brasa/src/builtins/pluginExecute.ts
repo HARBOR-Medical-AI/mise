@@ -168,6 +168,223 @@ export async function pluginParsed_run(
   return failed ? { ...last, status: 'error' } : last;
 }
 
+/** Where an operand puts a run: a place to stand, a stage, or an fs plugin's `dir`. */
+interface OperandPlacement {
+  /** The directory the run stands in instead of cwd. */
+  readonly operandPlace: string | null;
+  /** The stage file operands were shaped into. */
+  readonly stage: Stage | null;
+  /** An fs plugin's `dir`, its operands untranslated. */
+  readonly operandDir: string | null;
+  /** The plugin's own `key=value` words among the operands. */
+  readonly assigned: string[];
+}
+
+/** A line with no operand: nothing placed. */
+const PLACEMENT_NONE: OperandPlacement = { operandPlace: null, stage: null, operandDir: null, assigned: [] };
+
+/**
+ * Places a run by its input operand (operands.ts): a directory replaces cwd;
+ * files are shaped into a stage the run roots the feed with; to an fs plugin
+ * an operand is its `dir`, untranslated. A bare `key=value` among the
+ * operands is the plugin's, as it always was.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param line - The line, read.
+ * @param dry - True to plan the stage without writing it.
+ * @returns Where the run stands, or the refusal already said.
+ */
+async function runOperand_place(pluginName: string, line: PluginLine, dry: boolean): Promise<OperandPlacement | CommandEnvelope> {
+  let operands: BinOperands;
+  try {
+    operands = await operands_read(line.operands);
+  } catch (error: unknown) {
+    if (!(error instanceof OperandRefusal)) throw error;
+    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
+    return envelope_error('');
+  }
+  const placed: OperandPlacement = { ...PLACEMENT_NONE, assigned: operands.rest };
+  if (operands.directory === null && operands.subjects.length === 0) return placed;
+  const kind: string | null = await pluginKind_read(pluginName);
+  if (kind === null) {
+    sink_errLine(chalk.red(`${pluginName}: could not read the plugin's kind from CUBE, so the operand cannot be placed`));
+    return envelope_error('');
+  }
+  if (kind === 'fs') {
+    const named = operands.subjects.find((subject): boolean => subject.named);
+    if (named !== undefined) {
+      sink_errLine(chalk.red(`${pluginName}: as ${named.name}: an fs plugin takes paths as its dir, not subjects`));
+      return envelope_error('');
+    }
+    return { ...placed, operandDir: [...operands.directories, ...operands.subjects.flatMap((subject): string[] => subject.files)].join(',') };
+  }
+  if (operands.directory !== null) return { ...placed, operandPlace: operands.directory };
+  let stage: Stage;
+  try {
+    stage = await stage_make(operands.subjects, await path_resolve('~'), dry ? stageWriter_none() : stageWriter_default());
+  } catch (error: unknown) {
+    if (!(error instanceof OperandRefusal)) throw error;
+    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
+    return envelope_error('');
+  }
+  if (dry) sink_dataLine(chalk.cyan(`would stage under ${stage.path}`));
+  for (const stageLine of stage_lines(stage)) sink_dataLine(chalk.cyan(stageLine));
+  return { ...placed, stage, operandPlace: stage.path };
+}
+
+/** A run's parameters: the plugin's, and the context after the line's `--`. */
+interface RunParameters {
+  /** What the plugin instance is posted with. */
+  readonly pluginParams: Dictionary;
+  /** The context (`feed_title`, ...) after `--`. */
+  readonly contextParams: Dictionary;
+}
+
+/**
+ * The parameters the line gave, and the context after its `--`. The run's
+ * own fields (`title`, `compute_resource_name`, the limits) go to CUBE in
+ * the same request, by the names its plugin instance takes.
+ *
+ * @param line - The line, read.
+ * @param assigned - The plugin's `key=value` words among the operands.
+ * @param operandDir - An fs plugin's `dir`, when its operands gave one.
+ * @returns The parameters, or the refusal already said.
+ */
+function runParameters_read(line: PluginLine, assigned: readonly string[], operandDir: string | null): RunParameters | CommandEnvelope {
+  let pluginParams: Dictionary = { ...line.run, ...line.parameters };
+  let contextParams: Dictionary = {};
+  if (assigned.length > 0) {
+    try {
+      pluginParams = { ...pluginParams, ...executableArguments_parse(assigned) };
+    } catch (e: unknown) {
+      const msg: string = e instanceof Error ? e.message : String(e);
+      sink_errLine(chalk.red(`Error parsing plugin parameters: ${msg}`));
+      return envelope_error('');
+    }
+  }
+
+  if (operandDir !== null) pluginParams['dir'] = operandDir;
+
+  if (line.context.length > 0) {
+    try {
+      contextParams = executableArguments_parse(line.context);
+    } catch (e: unknown) {
+      const msg: string = e instanceof Error ? e.message : String(e);
+      sink_errLine(chalk.red(`Error parsing context parameters: ${msg}`));
+      return envelope_error('');
+    }
+  }
+  return { pluginParams, contextParams };
+}
+
+/**
+ * Says every reason a run could not be made, taken off the error stack in order.
+ *
+ * @returns The error envelope.
+ */
+function executionFailure_report(): CommandEnvelope {
+  sink_errLine(chalk.red('Plugin execution failed:'));
+  let error: StackMessage | undefined = errorStack.stack_pop();
+  while (error) {
+    sink_errLine(chalk.red(`  - ${error.message}`));
+    error = errorStack.stack_pop();
+  }
+  return envelope_error('');
+}
+
+/**
+ * Puts a new run into the process cache, so /proc reflects it at once, and
+ * follows it until it settles, so the header's pulse is right whether or not
+ * anyone has a pane open on its feed.
+ *
+ * @param result - What CUBE made.
+ * @param contextParams - The run's context, its feed title among it.
+ * @param cwd - Where the run stood.
+ */
+function runCache_note(result: PluginExecutionResult, contextParams: Dictionary, cwd: string): void {
+  if (result.feedID !== undefined && result.dircopyInstanceID !== undefined) {
+    // New feed: push dircopy root node + plugin node
+    const feedTitle: string = typeof contextParams.feed_title === 'string'
+      ? contextParams.feed_title
+      : cwd.split('/').pop() || `feed_${result.feedID}`;
+    newFeed_cacheAdd({
+      feedID: result.feedID,
+      title: feedTitle,
+      ownerUsername: cwd.split('/')[2] ?? '',
+      rootInstanceID: result.dircopyInstanceID,
+      child: { id: result.pluginInstanceID, pluginName: result.pluginName },
+    });
+    run_follow(result.feedID);
+  } else if (result.parentID !== null) {
+    // Continue feed: push just the new instance
+    const feedID: number | null = (() => {
+      const inst = procCache_get().instance_get(result.parentID!);
+      return inst ? inst.feedID : null;
+    })();
+    if (feedID !== null) {
+      procCache_get().instance_add({
+        id: result.pluginInstanceID, feedID,
+        parentID: result.parentID, pluginName: result.pluginName, params: null, status: 'scheduled',
+      });
+      // Work added to an existing feed is a run starting too: follow it,
+      // or the header counts it as scheduled for the cache's whole life.
+      run_follow(feedID);
+    }
+  }
+}
+
+/**
+ * Says what a run made and holds the line until it settles, unless detached:
+ * a run that returns when CUBE accepts it reads as finished and is not, and
+ * the next line of a script would work on output that does not exist. The
+ * wait holds this LINE, never the session; Esc detaches.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param result - What CUBE made.
+ * @param stage - The stage the run rooted its feed with, when it did.
+ * @param cwd - Where the run stood.
+ * @param detach - True to return at once.
+ * @returns The run as a `run.scheduled` model, so a surface can point at what it started.
+ */
+async function runScheduled_answer(pluginName: string, result: PluginExecutionResult, stage: Stage | null, cwd: string, detach: boolean): Promise<CommandEnvelope> {
+  if (result.feedID) {
+    sink_dataLine(chalk.green(`Feed created: ${result.feedID}`));
+  }
+  // What CUBE made of the stage: the real paths, since the data moved.
+  if (stage !== null && result.feedID !== undefined && result.dircopyInstanceID !== undefined) {
+    const rootOutput: string = `/home/${cwd.split('/')[2] ?? ''}/feeds/feed_${result.feedID}/pl-dircopy_${result.dircopyInstanceID}/data`;
+    for (const line of stageMade_lines(stage, rootOutput)) sink_dataLine(chalk.cyan(line));
+  }
+  const feedIDOfRun: number | null = result.feedID !== undefined
+    ? result.feedID
+    : result.parentID !== null ? (procCache_get().instance_get(result.parentID)?.feedID ?? null) : null;
+  sink_dataLine(chalk.green(`Job scheduled: ${pluginName} (ID: ${result.pluginInstanceID})`));
+  sink_dataLine(chalk.cyan(`Output will be in: ${result.outputPath}`));
+
+  let status: string = 'detached';
+  if (!detach) {
+    const settlement: RunSettlement = await runs_awaitSettled([result.pluginInstanceID], pluginName);
+    sink_dataLine(settlement_render(settlement, pluginName));
+    if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
+    status = settlementStatus_derive(settlement, result.pluginInstanceID);
+  }
+  // The run as a model, so a surface can point at what it started — the
+  // feed it landed in and the instance it is — rather than parse the lines.
+  const feedID: number | null = feedIDOfRun;
+  if (feedID === null) return envelope_ok('');
+  return envelope_ok('', {
+    kind: 'run.scheduled',
+    data: {
+      pluginName,
+      instanceId: result.pluginInstanceID,
+      feedId: feedID,
+      newFeed: result.feedID !== undefined,
+      outputPath: result.outputPath,
+      status,
+    },
+  });
+}
+
 /**
  * Executes one plugin run: at most one directory operand, or file operands.
  *
@@ -188,85 +405,17 @@ async function pluginRun_execute(
     // it apart from the plugin's parameters, so it is never posted to CUBE.
     const detach: boolean = line.detach;
 
-    // The input operand (operands.ts): a directory replaces cwd; files are
-    // shaped into a stage the run roots the feed with; to an fs plugin an
-    // operand is its `dir`, untranslated. A bare `key=value` among the
-    // operands is the plugin's, as it always was.
-    let operandPlace: string | null = null;
-    let stage: Stage | null = null;
-    let operandDir: string | null = null;
-    let assigned: string[] = [];
     if (place !== undefined && line.operands.length > 0) {
       sink_errLine(chalk.red(`${pluginName}: an operand is not taken here; the run stands at ${place}`));
       return envelope_error('');
     }
-    if (place === undefined) {
-      let operands: BinOperands;
-      try {
-        operands = await operands_read(line.operands);
-      } catch (error: unknown) {
-        if (!(error instanceof OperandRefusal)) throw error;
-        sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-        return envelope_error('');
-      }
-      assigned = operands.rest;
-      if (operands.directory !== null || operands.subjects.length > 0) {
-        const kind: string | null = await pluginKind_read(pluginName);
-        if (kind === null) {
-          sink_errLine(chalk.red(`${pluginName}: could not read the plugin's kind from CUBE, so the operand cannot be placed`));
-          return envelope_error('');
-        }
-        if (kind === 'fs') {
-          const named = operands.subjects.find((subject): boolean => subject.named);
-          if (named !== undefined) {
-            sink_errLine(chalk.red(`${pluginName}: as ${named.name}: an fs plugin takes paths as its dir, not subjects`));
-            return envelope_error('');
-          }
-          operandDir = [...operands.directories, ...operands.subjects.flatMap((subject): string[] => subject.files)].join(',');
-        } else if (operands.directory !== null) {
-          operandPlace = operands.directory;
-        } else {
-          try {
-            stage = await stage_make(operands.subjects, await path_resolve('~'), dry ? stageWriter_none() : stageWriter_default());
-          } catch (error: unknown) {
-            if (!(error instanceof OperandRefusal)) throw error;
-            sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-            return envelope_error('');
-          }
-          if (dry) sink_dataLine(chalk.cyan(`would stage under ${stage.path}`));
-          for (const stageLine of stage_lines(stage)) sink_dataLine(chalk.cyan(stageLine));
-          operandPlace = stage.path;
-        }
-      }
-    }
+    const placement: OperandPlacement | CommandEnvelope = place === undefined ? await runOperand_place(pluginName, line, dry) : PLACEMENT_NONE;
+    if ('status' in placement) return placement;
+    const { operandPlace, stage, operandDir, assigned } = placement;
 
-    // The parameters the line gave, and the context after its `--`. The run's
-    // own fields (`title`, `compute_resource_name`, the limits) go to CUBE in
-    // the same request, by the names its plugin instance takes.
-    let pluginParams: Dictionary = { ...line.run, ...line.parameters };
-    let contextParams: Dictionary = {};
-    if (assigned.length > 0) {
-      try {
-        pluginParams = { ...pluginParams, ...executableArguments_parse(assigned) };
-      } catch (e: unknown) {
-        const msg: string = e instanceof Error ? e.message : String(e);
-        sink_errLine(chalk.red(`Error parsing plugin parameters: ${msg}`));
-        return envelope_error('');
-      }
-    }
-
-    if (operandDir !== null) pluginParams['dir'] = operandDir;
-
-    const contextArgTokens: readonly string[] = line.context;
-    if (contextArgTokens.length > 0) {
-      try {
-        contextParams = executableArguments_parse(contextArgTokens);
-      } catch (e: unknown) {
-        const msg: string = e instanceof Error ? e.message : String(e);
-        sink_errLine(chalk.red(`Error parsing context parameters: ${msg}`));
-        return envelope_error('');
-      }
-    }
+    const parameters: RunParameters | CommandEnvelope = runParameters_read(line, assigned, operandDir);
+    if ('status' in parameters) return parameters;
+    const { pluginParams, contextParams } = parameters;
 
     // 3. Set default context params if not provided
     const cwd: string = place ?? operandPlace ?? await session.getCWD();
@@ -274,7 +423,7 @@ async function pluginRun_execute(
 
     // If no context params provided and not in a feed, use directory name as
     // feed title; a stage is named by its subjects, not its id.
-    if (contextArgTokens.length === 0 && !isInFeed) {
+    if (line.context.length === 0 && !isInFeed) {
       const defaultTitle: string = stage !== null ? stage.subjects.map((subject): string => subject.name).join(', ') : cwd.split('/').pop() || 'Untitled';
       contextParams.feed_title = defaultTitle;
       sink_dataLine(chalk.cyan(`Using feed title: "${defaultTitle}" (customize with -- feed_title="Custom Title")`));
@@ -310,92 +459,13 @@ async function pluginRun_execute(
       cwd,
       binListing
     );
-
-    if (!result) {
-      // Display all errors from the stack for better debugging
-      sink_errLine(chalk.red('Plugin execution failed:'));
-      let error: StackMessage | undefined = errorStack.stack_pop();
-      while (error) {
-        sink_errLine(chalk.red(`  - ${error.message}`));
-        error = errorStack.stack_pop();
-      }
-      return envelope_error('');
-    }
+    // Display all errors from the stack for better debugging
+    if (!result) return executionFailure_report();
 
     // 7. Push to procCache so /proc reflects new jobs immediately
-    if (result.feedID !== undefined && result.dircopyInstanceID !== undefined) {
-      // New feed: push dircopy root node + plugin node
-      const feedTitle: string = typeof contextParams.feed_title === 'string'
-        ? contextParams.feed_title
-        : cwd.split('/').pop() || `feed_${result.feedID}`;
-      newFeed_cacheAdd({
-        feedID: result.feedID,
-        title: feedTitle,
-        ownerUsername: cwd.split('/')[2] ?? '',
-        rootInstanceID: result.dircopyInstanceID,
-        child: { id: result.pluginInstanceID, pluginName: result.pluginName },
-      });
-      // The run follows itself until it settles, so the header's pulse is
-      // right whether or not anyone has a pane open on this feed.
-      run_follow(result.feedID);
-    } else if (result.parentID !== null) {
-      // Continue feed: push just the new instance
-      const feedID: number | null = (() => {
-        const inst = procCache_get().instance_get(result.parentID!);
-        return inst ? inst.feedID : null;
-      })();
-      if (feedID !== null) {
-        procCache_get().instance_add({
-          id: result.pluginInstanceID, feedID,
-          parentID: result.parentID, pluginName: result.pluginName, params: null, status: 'scheduled',
-        });
-        // Work added to an existing feed is a run starting too: follow it,
-        // or the header counts it as scheduled for the cache's whole life.
-        run_follow(feedID);
-      }
-    }
-
+    runCache_note(result, contextParams, cwd);
     // 8. Render output
-    if (result.feedID) {
-      sink_dataLine(chalk.green(`Feed created: ${result.feedID}`));
-    }
-    // What CUBE made of the stage: the real paths, since the data moved.
-    if (stage !== null && result.feedID !== undefined && result.dircopyInstanceID !== undefined) {
-      const rootOutput: string = `/home/${cwd.split('/')[2] ?? ''}/feeds/feed_${result.feedID}/pl-dircopy_${result.dircopyInstanceID}/data`;
-      for (const line of stageMade_lines(stage, rootOutput)) sink_dataLine(chalk.cyan(line));
-    }
-    const feedIDOfRun: number | null = result.feedID !== undefined
-      ? result.feedID
-      : result.parentID !== null ? (procCache_get().instance_get(result.parentID)?.feedID ?? null) : null;
-    sink_dataLine(chalk.green(`Job scheduled: ${pluginName} (ID: ${result.pluginInstanceID})`));
-    sink_dataLine(chalk.cyan(`Output will be in: ${result.outputPath}`));
-
-    // A run that returns when CUBE accepts it reads as finished and is not:
-    // the next line of a script would work on output that does not exist.
-    // The wait holds this LINE, never the session — progress goes out while
-    // it waits, and Esc detaches, which is what `--detach` asks for up front.
-    let status: string = 'detached';
-    if (!detach) {
-      const settlement: RunSettlement = await runs_awaitSettled([result.pluginInstanceID], pluginName);
-      sink_dataLine(settlement_render(settlement, pluginName));
-      if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
-      status = settlementStatus_derive(settlement, result.pluginInstanceID);
-    }
-    // The run as a model, so a surface can point at what it started — the
-    // feed it landed in and the instance it is — rather than parse the lines.
-    const feedID: number | null = feedIDOfRun;
-    if (feedID === null) return envelope_ok('');
-    return envelope_ok('', {
-      kind: 'run.scheduled',
-      data: {
-        pluginName,
-        instanceId: result.pluginInstanceID,
-        feedId: feedID,
-        newFeed: result.feedID !== undefined,
-        outputPath: result.outputPath,
-        status,
-      },
-    });
+    return await runScheduled_answer(pluginName, result, stage, cwd, detach);
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);
     sink_errLine(chalk.red(`Error executing plugin: ${msg}`));

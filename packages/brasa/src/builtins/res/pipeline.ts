@@ -209,6 +209,97 @@ export interface PipelineRunRequest {
 }
 
 /**
+ * Refuses a pipeline run on the error channel: non-zero, nothing run.
+ *
+ * @param message - Why, as the sentence after `pipeline run:`.
+ * @returns The error envelope.
+ */
+function pipelineRun_refuse(message: string): CommandEnvelope {
+  sink_errLine(chalk.red(`pipeline run: ${message}`));
+  exitCode_set(1);
+  return envelope_error('');
+}
+
+/** A `--paramFile` read: the YAML it holds, parsed. */
+interface ParameterFileRead {
+  /** The parsed document. */
+  readonly value: unknown;
+}
+
+/**
+ * Reads a `--paramFile`: a CFS file of sparse YAML overrides, read where the
+ * store keeps it (a link inside a feed is followed, as every reader follows
+ * it). A place no file can be (`/bin`, `/proc`, ...) is refused by name.
+ *
+ * @param paramFile - The file as given.
+ * @returns The document, or the refusal.
+ */
+async function parameterFile_read(paramFile: string): Promise<ParameterFileRead | CommandEnvelope> {
+  const resolvedPath: string = await pathLogical_resolve(paramFile);
+  const virtualPrefix: string | undefined = ['/bin', '/usr', '/etc', '/proc', '/net']
+    .find((prefix: string): boolean => resolvedPath === prefix || resolvedPath.startsWith(`${prefix}/`));
+  if (virtualPrefix !== undefined) return pipelineRun_refuse(`--paramFile must name a readable CFS file, not '${resolvedPath}'`);
+  const contentResult: Result<string> = await fileContent_get(await storePath_resolve(resolvedPath));
+  if (!contentResult.ok) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? `cannot read ${resolvedPath}`);
+  try {
+    return { value: yamlLoad(contentResult.value) };
+  } catch (error: unknown) {
+    const message: string = error instanceof Error ? error.message : String(error);
+    return pipelineRun_refuse(`invalid parameter YAML: ${message}`);
+  }
+}
+
+/**
+ * Follows a workflow CUBE accepted: the cache refreshed, the run said, the
+ * line held until it settles unless detached, and the run as a model.
+ *
+ * A workflow that returns when CUBE accepts it reads as finished and is
+ * not: the wait holds this line, never the session, and Esc detaches it.
+ * `--detach` asks for the handle up front instead.
+ *
+ * @param name - The pipeline's name.
+ * @param previousInstId - The instance it attached to.
+ * @param created - What CUBE made.
+ * @param detach - True to return the handle at once.
+ * @returns The `pipeline.scheduled` envelope, or a bare ok when no feed is known.
+ */
+async function pipelineRun_follow(name: string, previousInstId: number, created: WorkflowResult, detach: boolean): Promise<CommandEnvelope> {
+  const { workflowId, pluginInstanceIds } = created;
+  const feedID: number | undefined = procCache_get().instance_get(previousInstId)?.feedID;
+  if (feedID !== undefined) {
+    try {
+      await procCache_refresh(feedID);
+    } catch {
+      // Workflow creation succeeded; the background/full reconciliation remains authoritative.
+    }
+  }
+  sink_dataLine(chalk.green(`✓ Workflow ${workflowId} created — ${pluginInstanceIds.length} node(s) queued`));
+  sink_dataLine(chalk.gray(`  Instance IDs: ${pluginInstanceIds.join(', ')}`));
+
+  let settlement: RunSettlement | null = null;
+  if (!detach) {
+    settlement = await runs_awaitSettled(pluginInstanceIds, name);
+    sink_dataLine(settlement_render(settlement, name));
+    if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
+    if (feedID !== undefined) {
+      try {
+        await procCache_refresh(feedID);
+      } catch {
+        // The nodes settled; a stale projection is the reconciler's problem.
+      }
+    }
+  }
+
+  // A scheduled pipeline is a model, as a plugin's run is: a surface lights
+  // the feed it landed in, and a capture holds every node it made.
+  if (feedID === undefined || pluginInstanceIds.length === 0) return envelope_ok('');
+  return envelope_ok('', {
+    kind: PIPELINE_SCHEDULED_KIND,
+    data: pipelineScheduled_make(name, workflowId, feedID, pluginInstanceIds, settlement),
+  });
+}
+
+/**
  * Runs one pipeline: from the instance the request names or the feed node
  * the session stands in, with the overlays it gives; the resolved call is
  * echoed first, and a dry run stops there.
@@ -232,12 +323,7 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
   if (previousInstId === null && !parsed.dryNewFeed) return envelope_error('');
 
   const pipelineResult: Result<PipelineRecord> = await pipeline_resolve(nameOrId);
-  if (!pipelineResult.ok) {
-    const err: StackMessage | undefined = errorStack.stack_pop();
-    sink_errLine(chalk.red(`pipeline run: ${err?.message ?? 'pipeline not found'}`));
-    exitCode_set(1);
-    return envelope_error('');
-  }
+  if (!pipelineResult.ok) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'pipeline not found');
 
   if (previousInstId !== null) {
     sink_dataLine(chalk.gray(parsed.dry
@@ -247,30 +333,9 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
 
   let parameterFile: unknown;
   if (parsed.paramFile !== undefined) {
-    const resolvedPath: string = await pathLogical_resolve(parsed.paramFile);
-    const virtualPrefix: string | undefined = ['/bin', '/usr', '/etc', '/proc', '/net']
-      .find((prefix: string): boolean => resolvedPath === prefix || resolvedPath.startsWith(`${prefix}/`));
-    if (virtualPrefix !== undefined) {
-      sink_errLine(chalk.red(`pipeline run: --paramFile must name a readable CFS file, not '${resolvedPath}'`));
-      exitCode_set(1);
-      return envelope_error('');
-    }
-    // The file is read where the store keeps it: a link inside a feed is followed, as every reader follows it.
-    const contentResult: Result<string> = await fileContent_get(await storePath_resolve(resolvedPath));
-    if (!contentResult.ok) {
-      const err: StackMessage | undefined = errorStack.stack_pop();
-      sink_errLine(chalk.red(`pipeline run: ${err?.message ?? `cannot read ${resolvedPath}`}`));
-      exitCode_set(1);
-      return envelope_error('');
-    }
-    try {
-      parameterFile = yamlLoad(contentResult.value);
-    } catch (error: unknown) {
-      const message: string = error instanceof Error ? error.message : String(error);
-      sink_errLine(chalk.red(`pipeline run: invalid parameter YAML: ${message}`));
-      exitCode_set(1);
-      return envelope_error('');
-    }
+    const read: ParameterFileRead | CommandEnvelope = await parameterFile_read(parsed.paramFile);
+    if (!('value' in read)) return read;
+    parameterFile = read.value;
   }
   const hasInvocationOptions: boolean = computeOverride !== undefined || parameterFile !== undefined || parsed.bindings.length > 0;
   const invocationOptions: PipelineRunOptions | undefined = hasInvocationOptions ? {
@@ -280,61 +345,15 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
   } : undefined;
   // The resolved call, said before it is dispatched; `whatif` stops here.
   const echo: string[] | null = await pipelineEcho_build(nameOrId, invocationOptions ?? {}, parsed.verbose || parsed.dry);
-  if (echo === null) {
-    const err: StackMessage | undefined = errorStack.stack_pop();
-    sink_errLine(chalk.red(`pipeline run: ${err?.message ?? 'the run cannot be prepared'}`));
-    exitCode_set(1);
-    return envelope_error('');
-  }
+  if (echo === null) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'the run cannot be prepared');
   for (const line of echo) sink_dataLine(chalk.gray(line));
   if (parsed.dry || previousInstId === null) {
     sink_dataLine(chalk.gray(`whatif: ${pipelineResult.value.name} was not run; nothing was created`));
     return envelope_ok('');
   }
   const runResult: Result<WorkflowResult> = await pipeline_run(nameOrId, previousInstId, invocationOptions);
-  if (!runResult.ok) {
-    const err: StackMessage | undefined = errorStack.stack_pop();
-    sink_errLine(chalk.red(`pipeline run: ${err?.message ?? 'workflow creation failed'}`));
-    exitCode_set(1);
-    return envelope_error('');
-  }
-
-  const { workflowId, pluginInstanceIds } = runResult.value;
-  const feedID: number | undefined = procCache_get().instance_get(previousInstId)?.feedID;
-  if (feedID !== undefined) {
-    try {
-      await procCache_refresh(feedID);
-    } catch {
-      // Workflow creation succeeded; the background/full reconciliation remains authoritative.
-    }
-  }
-  sink_dataLine(chalk.green(`✓ Workflow ${workflowId} created — ${pluginInstanceIds.length} node(s) queued`));
-  sink_dataLine(chalk.gray(`  Instance IDs: ${pluginInstanceIds.join(', ')}`));
-
-  // A workflow that returns when CUBE accepts it reads as finished and is
-  // not: the wait holds this line, never the session, and Esc detaches it.
-  // `--detach` asks for the handle up front instead.
-  let settlement: RunSettlement | null = null;
-  if (!parsed.detach) {
-    settlement = await runs_awaitSettled(pluginInstanceIds, pipelineResult.value.name);
-    sink_dataLine(settlement_render(settlement, pipelineResult.value.name));
-    if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
-    if (feedID !== undefined) {
-      try {
-        await procCache_refresh(feedID);
-      } catch {
-        // The nodes settled; a stale projection is the reconciler's problem.
-      }
-    }
-  }
-
-  // A scheduled pipeline is a model, as a plugin's run is: a surface lights
-  // the feed it landed in, and a capture holds every node it made.
-  if (feedID === undefined || pluginInstanceIds.length === 0) return envelope_ok('');
-  return envelope_ok('', {
-    kind: PIPELINE_SCHEDULED_KIND,
-    data: pipelineScheduled_make(pipelineResult.value.name, workflowId, feedID, pluginInstanceIds, settlement),
-  });
+  if (!runResult.ok) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'workflow creation failed');
+  return pipelineRun_follow(pipelineResult.value.name, previousInstId, runResult.value, parsed.detach);
 }
 
 /** The model kind a scheduled pipeline travels under. */
