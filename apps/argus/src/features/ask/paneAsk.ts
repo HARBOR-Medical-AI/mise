@@ -93,19 +93,30 @@ function seat_find(pane: HTMLElement): Element | null {
   return bar === null ? pane.firstElementChild : bar.nextElementSibling;
 }
 
-/**
- * Opens a question on a pane and waits for its answer.
- *
- * One at a time per pane: a second question on a pane already carrying one
- * is refused rather than stacked, as the console refuses a second.
- *
- * @param pane - The pane root the question belongs to.
- * @param request - The question.
- * @returns The answer, `'y'` or `'n'` for a confirm, null when abandoned.
- */
-export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest): Promise<string | null> {
-  if (pane.querySelector(':scope > .ask-bar') !== null) return Promise.resolve(null);
+/** A question's bar, made: its caption, and YES and NO for a confirm, or its choices, a field and ANSWER; ABANDON. */
+interface AskBar {
+  /** The bar. */
+  bar: HTMLElement;
+  /** The answer typed (unused by a confirm). */
+  field: HTMLInputElement;
+  /** YES (a confirm's). */
+  yes: HTMLButtonElement;
+  /** NO (a confirm's). */
+  no: HTMLButtonElement;
+  /** ANSWER (the field's). */
+  commit: HTMLButtonElement;
+  /** ABANDON. */
+  abandon: HTMLButtonElement;
+}
 
+/**
+ * Makes a question's bar: the glyph and the caption, then YES and NO for a confirm, or the choices as pills with a
+ * field and ANSWER for any other kind; ABANDON last.
+ *
+ * @param request - The question.
+ * @returns The bar and its controls.
+ */
+function askBar_make(request: PaneAskRequest): AskBar {
   const bar: HTMLElement = document.createElement('div');
   bar.className = request.kind === 'choose' ? 'ask-bar ask-bar-choose' : 'ask-bar';
   const glyph: HTMLElement = document.createElement('span');
@@ -150,6 +161,23 @@ export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest): Promis
     commit.textContent = request.commit ?? 'ANSWER';
     bar.append(field, commit, abandon);
   }
+  return { bar, field, yes, no, commit, abandon };
+}
+
+/**
+ * Opens a question on a pane and waits for its answer.
+ *
+ * One at a time per pane: a second question on a pane already carrying one
+ * is refused rather than stacked, as the console refuses a second.
+ *
+ * @param pane - The pane root the question belongs to.
+ * @param request - The question.
+ * @returns The answer, `'y'` or `'n'` for a confirm, null when abandoned.
+ */
+export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest): Promise<string | null> {
+  if (pane.querySelector(':scope > .ask-bar') !== null) return Promise.resolve(null);
+
+  const { bar, field, yes, no, commit, abandon } = askBar_make(request);
 
   const seat: Element | null = seat_find(pane);
   if (seat === null) pane.appendChild(bar);

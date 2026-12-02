@@ -40,9 +40,10 @@ import { ArgusClient,
 import { ArgusTerminal } from '../console/terminal.js';
 import { consolePalette_publish } from '../console/ansi.js';
 import { ArgusProgress } from '../console/progress.js';
-import { listingNumbering_set } from '../features/roster/listing.js';
+import { listingNumbering_set } from '../features/roster/numbering.js';
 import { type DownloadOutcome } from '../features/files/download.js';
-import { FilesPanel, type FsListing, type FsListingEntry, extension_isImage } from '../features/files/panel.js';
+import { FilesPanel } from '../features/files/panel.js';
+import { type FsListing, type FsListingEntry, extension_isImage } from '../features/files/entries.js';
 import { GatherPanel, type GatherSeries, type GatherFeed } from '../features/gather/panel.js';
 import { LauncherPanel, type LauncherTile, type LauncherRow } from '../features/launcher/panel.js';
 import { dashboardTiles_build } from './dashboardTiles.js';

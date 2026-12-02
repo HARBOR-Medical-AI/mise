@@ -17,7 +17,9 @@
  * @module
  */
 import type { DicomTag, DicomTagGroup, DicomTagsModel, DicomVaryingTag } from '@fnndsc/menu';
-import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
+
+import { listingChild_declare, type ListingStateParts } from '../roster/declaration.js';
+import { Listing } from '../roster/listing.js';
 import type { ListingTrait } from '../roster/row.js';
 
 /** The groups in the order the listing shows them, VARYING last. */

@@ -12,9 +12,10 @@
  * @module
  */
 import type { SessionNotes, NotesRelease, NotesChange } from '@fnndsc/menu';
+
+import type { ListingBlock } from '../roster/declaration.js';
 import { Listing } from '../roster/listing.js';
 import type { ListingTrait } from '../roster/row.js';
-import type { ListingBlock } from '../roster/listing.js';
 
 /** One row: a change's headline, or the unfolded rest beneath it. */
 export interface NotesRow {

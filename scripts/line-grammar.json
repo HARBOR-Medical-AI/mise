@@ -15,10 +15,14 @@
     "encoded",
     "name.startsWith('~/') ? home_path(name.slice(2)) : path_write(name)"
   ],
+  "apps/argus/src/features/dag/modes.ts": [
+    "this.face.shownFeedId"
+  ],
   "apps/argus/src/features/dag/panel.ts": [
-    "this.shownFeedId",
-    "feedID",
     "feedIds.map((id: number): string => `feed_${id}`).join(' ')"
+  ],
+  "apps/argus/src/features/dag/rosterLine.ts": [
+    "feedID"
   ],
   "apps/argus/src/features/gather/panel.ts": [
     "paths"
@@ -30,10 +34,12 @@
   "apps/argus/src/features/script/chrisSeat.ts": [
     "text"
   ],
-  "apps/argus/src/features/universe/panel.ts": [
-    "this.sessionLayoutName_derive(this.arrangement)",
-    "this.sessionLayoutName_derive(arrangement)",
+  "apps/argus/src/features/universe/layoutMemory.ts": [
     "name"
+  ],
+  "apps/argus/src/features/universe/panel.ts": [
+    "this.memory.sessionLayoutName_derive(this.arrangement)",
+    "this.memory.sessionLayoutName_derive(arrangement)"
   ],
   "apps/argus/src/features/vm/screen.ts": [
     "this.vm"

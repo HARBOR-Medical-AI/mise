@@ -249,7 +249,7 @@ LINT_CHECKS['a-preview-is-the-same-drawing'] = () => {
   // inside the package; a card reads it through the package's entry.
   const drawers = [
     ['packages/orrery/src/scene/settle.ts', /from '\.\.\/layout\/index\.js'/],
-    ['apps/argus/src/features/files/panel.ts', /from '@fnndsc\/orrery(\/layout)?'/],
+    ['apps/argus/src/features/files/entries.ts', /from '@fnndsc\/orrery(\/layout)?'/],
   ];
   for (const [path, reads] of drawers) {
     const text = readFileSync(path, 'utf8');

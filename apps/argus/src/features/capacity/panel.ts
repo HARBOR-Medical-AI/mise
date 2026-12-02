@@ -16,9 +16,10 @@
  */
 import { word_write } from '@fnndsc/menu';
 import type { CapacityModel, CapacityRow } from '@fnndsc/menu';
+
+import type { ListingBlock } from '../roster/declaration.js';
 import { Listing } from '../roster/listing.js';
 import type { ListingTrait } from '../roster/row.js';
-import type { ListingBlock } from '../roster/listing.js';
 
 /** One row: a limit at a zone, for a family. */
 export interface CapacityPaneRow {

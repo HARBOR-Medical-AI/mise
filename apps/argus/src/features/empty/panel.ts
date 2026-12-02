@@ -12,9 +12,11 @@
  * @module
  */
 import type { WireEnvelope } from '@fnndsc/menu';
-import { more_wire } from '../roster/more.js';
-import type { ExecuteOutcome } from '../../calypso/client.js';
+
 import type { PaneKind } from '../../app/panes.js';
+import { ansi_strip } from '../../calypso/answerModel.js';
+import type { ExecuteOutcome } from '../../calypso/client.js';
+import { more_wire } from '../roster/more.js';
 
 /** The pane kinds an envelope model can claim. */
 
@@ -113,12 +115,3 @@ function element_find(mount: HTMLElement, selector: string): HTMLElement {
   return found;
 }
 
-/**
- * Strips ANSI escape sequences from rendered text.
- *
- * @param text - The ANSI-decorated text.
- * @returns The plain text.
- */
-function ansi_strip(text: string): string {
-  return text.replace(/\x1b\[[0-9;:]*[A-Za-z]/g, '');
-}

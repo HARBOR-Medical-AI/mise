@@ -113,3 +113,42 @@ describe('a DAG pane closed', () => {
     }
   });
 });
+
+describe('a DAG pane\'s roster line', () => {
+  it('a jump that misses says why; a full roster check after it reads CHECKING, and the jump\'s note never clears it when its time would have come', () => {
+    const { root, parts } = pane_make();
+    const state: HTMLElement = document.createElement('span');
+    state.className = 'pane-state';
+    root.prepend(state);
+    const [canvas, title, facts, empty, pill, feeds] = parts as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    const asked: string[] = [];
+    const panel = new DagPanel(canvas, title, facts, empty, pill, feeds, { command_run: (line: string): void => { asked.push(line); } } as never);
+    // The status line as the bar shows it.
+    const line = (): string => state.textContent ?? '';
+    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'feed.list', data: { feeds: [] } } } as never);
+    jest.useFakeTimers();
+    try {
+      // A jump asked for (JUMP TO), and the session refused it.
+      panel.target_jumpTo('9999');
+      expect(asked).toEqual(["proc jump --where '9999'"]);
+      panel.envelope_observe({ status: 'error', rendered: '', renderedErr: 'proc jump: no feed or node answers to 9999' } as never);
+      expect(line()).toContain('NO FEED OR NODE ANSWERS TO 9999');
+      // The session begins its full walk of the roster: the line says so, at once.
+      panel.promptContext_observe({ procWarmup: { roster: 'full', arrived: [] } } as never);
+      expect(line()).toContain('CHECKING CUBE FOR THE FEED LIST…');
+      // When the jump's note would have gone, the check stands: one timer, the check's.
+      jest.advanceTimersByTime(10_001);
+      expect(line()).toContain('CHECKING CUBE FOR THE FEED LIST…');
+      // The walk ends: what it found stands for its dwell, then goes.
+      panel.promptContext_observe({ procWarmup: { roster: 'delta', arrived: [] } } as never);
+      expect(line()).toContain('FEED LIST CURRENT · NOTHING NEW');
+      jest.advanceTimersByTime(5_001);
+      expect(line()).not.toContain('FEED LIST CURRENT');
+      expect(line()).not.toContain('CHECKING');
+    } finally {
+      jest.useRealTimers();
+      panel.dispose();
+      root.remove();
+    }
+  });
+});

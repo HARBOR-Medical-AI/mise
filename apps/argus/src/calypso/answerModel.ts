@@ -10,6 +10,7 @@
  * - `answerListings_extract`: the listings an `ls` answered.
  * - `answerText_extract`: the text an answer rendered, plain.
  * - `plain_extract`: a terminal's colour codes and carriage returns stripped.
+ * - `ansi_strip`: a terminal's escape sequences stripped (carriage returns kept).
  * - `ParsedModel`: a schema's safe parse, as a reading takes it.
  *
  * Typical usage:
@@ -63,6 +64,21 @@ export interface ParsedModel<T> {
   success: boolean;
   /** What it parsed to. */
   data?: T;
+}
+
+/**
+ * Strips ANSI escape sequences from rendered text; carriage returns are kept.
+ *
+ * @param text - The ANSI-decorated text.
+ * @returns The plain text.
+ *
+ * @example
+ * ```ts
+ * ansi_strip('\x1b[1mfeed_21\x1b[0m'); // 'feed_21'
+ * ```
+ */
+export function ansi_strip(text: string): string {
+  return text.replace(/\x1b\[[0-9;:]*[A-Za-z]/g, '');
 }
 
 /**

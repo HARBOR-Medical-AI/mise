@@ -38,18 +38,17 @@ import { type LaneTelemetry, type CubeTelemetry, type JobsStateTelemetry,
  * The client does not choose the instrument — it carries what the session
  * asked for and lets the surface decide whether that is a line in the
  * console or a browser to walk.
- *
- * @property message - The question's own words.
- * @property kind - What kind of value answers it.
- * @property suggest - A value to offer, when the question suggested one.
- * @property path - Where browsing starts and what to compose, for a location.
- * @property commit - The word the committing control should read.
  */
 export interface SurfaceAsk {
+  /** The question's own words. */
   message: string;
+  /** What kind of value answers it. */
   kind: PromptKind;
+  /** A value to offer, when the question suggested one. */
   suggest?: string;
+  /** Where browsing starts and what to compose, for a location. */
   path?: PromptPath;
+  /** The word the committing control should read. */
   commit?: string;
   /** The id this surface gave the line that raised the question, when the daemon says. */
   executeId?: string;
@@ -113,16 +112,15 @@ export type { ProgressMessage };
 
 /**
  * The stack identity a daemon reports in its attach ack.
- *
- * @property chell - The daemon's installed chell version.
- * @property calypso - The daemon's installed calypso version.
- * @property build - The daemon's short build hash.
- * @property surface - The page the daemon started beside, when it says.
  */
 export interface StackInfo {
+  /** The daemon's installed chell version. */
   chell: string;
+  /** The daemon's installed calypso version. */
   calypso: string;
+  /** The daemon's short build hash. */
   build: string;
+  /** The page the daemon started beside, when it says. */
   surface?: { git: string; built: string };
   brasa?: string;
   chili?: string;
@@ -132,18 +130,17 @@ export interface StackInfo {
 
 /**
  * The facts of a successful attach.
- *
- * @property session - The shared session id all surfaces attach to.
- * @property protocolVersion - The daemon's contract version.
- * @property stack - The daemon's installed versions, when reported.
  */
 export interface AttachInfo {
+  /** The shared session id all surfaces attach to. */
   session: string;
   /** The daemon's declared host-control tiers (empty or absent when off). */
   hostControl?: string[];
   /** Whether this session can be raised to MANAGE with the person's password (`elevate`). */
   elevation?: boolean;
+  /** The daemon's contract version. */
   protocolVersion: number;
+  /** The daemon's installed versions, when reported. */
   stack?: StackInfo;
   /** Whether the daemon's own code on disk has moved on; absent from older daemons. */
   stale?: boolean;
@@ -168,14 +165,11 @@ export function attachBackend_get(attach: AttachInfo): string {
 
 /**
  * One executed line's complete outcome.
- *
- * @property envelopes - The final envelope per command in the line.
- * @property liveChannels - Channels that already streamed this command's
- *   output live; a renderer suppresses the envelope's rendered text for those
- *   channels to avoid printing the output twice.
  */
 export interface ExecuteOutcome {
+  /** The final envelope per command in the line. */
   envelopes: WireEnvelope[];
+  /** Channels that already streamed this command's output live; a renderer suppresses the envelope's rendered text for those channels to avoid printing the output twice. */
   liveChannels: Set<'data' | 'err'>;
   /** The line's exit status, as the daemon says it; absent from a daemon that predates it. */
   exitCode?: number;
@@ -183,32 +177,21 @@ export interface ExecuteOutcome {
 
 /**
  * A file the session asked this surface to edit.
- *
- * @property path - The file, where the editor's saves go; absent only when the
- *   command editing it could not name one.
- * @property content - The file's text as the command read it.
- * @property extension - The filename extension, for the field's syntax mode.
  */
 export interface SurfaceEdit {
+  /** The file, where the editor's saves go; absent only when the command editing it could not name one. */
   path?: string;
+  /** The file's text as the command read it. */
   content: string;
+  /** The filename extension, for the field's syntax mode. */
   extension?: string;
 }
 
 /**
  * Callbacks through which the client delivers session activity.
- *
- * @property output_receive - A live output chunk from this surface's own
- *   executing command.
- * @property promptline_receive - The refreshed prompt context, pushed on
- *   attach and after every command.
- * @property session_receive - A session-bus envelope produced by another
- *   surface attached to the same session.
- * @property envelope_observe - Every envelope this surface sees, own results
- *   and bus broadcasts alike; instruments (panels) subscribe here.
- * @property close_handle - The socket closed.
  */
 export interface ClientHandlers {
+  /** A live output chunk from this surface's own executing command. */
   output_receive?: (channel: OutputChannel, chunk: string) => void;
   progress_receive?: (message: ProgressMessage) => void;
   /**
@@ -216,6 +199,7 @@ export interface ClientHandlers {
    * what the data is (`games.trek.state`); the host shows the kinds it knows.
    */
   event_receive?: (id: string, kind: string, data: unknown) => void;
+  /** The refreshed prompt context, pushed on attach and after every command. */
   promptline_receive?: (context: PromptContext) => void;
   /**
    * A question the session is waiting on. The handler answers it, or
@@ -232,7 +216,9 @@ export interface ClientHandlers {
   telemetry_receive?: (index: { jobs: number; feeds: number }, extra?: { lane?: LaneTelemetry; cube?: CubeTelemetry; state?: JobsStateTelemetry; surfaces?: SurfaceSeen[] }) => void;
   /** The daemon is going away, and says why. */
   closing_receive?: (cause: ClosingCause) => void;
+  /** A session-bus envelope produced by another surface attached to the same session. */
   session_receive?: (surface: string, envelope: WireEnvelope, terminal?: string) => void;
+  /** Every envelope this surface sees, own results and bus broadcasts alike; instruments (panels) subscribe here. */
   envelope_observe?: (envelope: WireEnvelope) => void;
   /** The session's retained regard, pushed on any surface's write and on attach. */
   regard_receive?: (regard: Regard) => void;
@@ -266,6 +252,7 @@ export interface ClientHandlers {
    * pills on any other listing would be numbers nothing would answer to.
    */
   numbered_receive?: (numbering: { id: number; source: string; rows: number; handles: Array<{ kind: string; ordinal: number; address: string }> }) => void;
+  /** The socket closed. */
   close_handle?: () => void;
 }
 

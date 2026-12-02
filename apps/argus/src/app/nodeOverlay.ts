@@ -9,9 +9,10 @@
  * listing, its row verbs and its file readers as hooks; the overlay keeps
  * the records, by pane.
  */
-import { extension_isImage, FilesPanel, type FileAction, type FsListingEntry, type PreviewProvider } from '../features/files/panel.js';
-import type { ListingAction } from '../features/roster/row.js';
 import type { HostContext } from './hostContext.js';
+import { extension_isImage, type FileAction, type FsListingEntry, type PreviewProvider } from '../features/files/entries.js';
+import { FilesPanel } from '../features/files/panel.js';
+import type { ListingAction } from '../features/roster/row.js';
 
 /** A file read through the session: whether it could be, and its text (or the refusal). */
 export interface FileText {

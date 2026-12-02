@@ -6,12 +6,13 @@
  * home, ask the session) and the dashboard builds its blocks from them.
  */
 import type { SessionNotes } from '@fnndsc/menu';
+
+import type { GroupSnapshot } from './dormant.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { DRAWER_CHORDS, VERB_LINES, type DrawerChord } from '../console/argusLang.js';
-import type { FsListingEntry } from '../features/files/panel.js';
+import type { FsListingEntry } from '../features/files/entries.js';
 import { TILE_ABOUT, type TileAbout } from '../features/launcher/about.js';
 import type { LauncherRow, LauncherTile } from '../features/launcher/panel.js';
-import type { GroupSnapshot } from './dormant.js';
 
 /** What the dashboard asks of the host. */
 export interface DashboardHooks {

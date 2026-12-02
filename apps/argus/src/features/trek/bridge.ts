@@ -18,8 +18,8 @@
  * @module
  */
 import type { TrekState, XY } from 'bsd-trek/host';
-import { el, pill_make } from './controls.js';
-import { takeoverFrame_build, type TakeoverFrame } from '../takeover/frame.js';
+
+import { pill_make } from './controls.js';
 import { answerCue_derive, commandCue_find, lineCues_derive, pillLabel_format, stateCues_derive, type BridgeVoice } from './cues.js';
 import { TrekHarness, type OpenQuestion } from './harness.js';
 import { KLINGON_MARKS, KlingonTracker, LEGEND, MARK_GLYPHS, mark_use, markDefs_make, markIcon_make, shieldRing_build, svg, type MarkKind } from './marks.js';
@@ -29,6 +29,8 @@ import {
 } from './model.js';
 import { beam_play, burst_play, course_between, crossing_compute, FrameQueue, lineEvent_parse, lrsBloom_play, rescan_set, ringFlare_play, slide_play, Torpedo, PACE, type Frame, type LineEvent } from './motion.js';
 import { chartCode_make, chartTitle_format, commandPill_make, commandPills_show, ComputerView, EngineeringView, HelmStation, TacticalStation, type StationHost } from './stations.js';
+import { el } from '../takeover/el.js';
+import { takeoverFrame_build, type TakeoverFrame } from '../takeover/frame.js';
 
 /** The views the gutter offers. */
 export type BridgeView = 'bridge' | 'helm' | 'tactical' | 'engineering' | 'computer';
