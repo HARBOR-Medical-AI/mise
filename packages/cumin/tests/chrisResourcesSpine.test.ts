@@ -1,6 +1,6 @@
 /**
  * @file Tests for the ChRISResource spine driven directly: list fetching
- * with retry and client-side filtering, pagination in resources_getAll,
+ * (CUBE's search, refused when CUBE refuses it), pagination in resources_getAll,
  * item deletion, field selection and dictionary conversion.
  */
 
@@ -65,48 +65,125 @@ describe('resources_getList', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Ghosts resource list returned 'undefined' or 'null'"));
   });
 
-  it('retries with simplified params and filters client-side', async () => {
+  it('a search CUBE refuses is refused: asked once, thrown, and no rows kept, never the last query\'s', async () => {
     const fetch = jest.fn()
-      .mockRejectedValueOnce(new Error('400 unknown query param'))
-      .mockResolvedValue(listResource_make(rows_make(3)));
+      .mockResolvedValueOnce(listResource_make(rows_make(3)))
+      .mockRejectedValueOnce(new Error('400 unknown query param'));
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never, 'Filtered');
     await resource.resources_getList({ name: 'item-2' });
-    const fields = await resource.resourceFields_get();
-    expect(fields?.items).toHaveLength(1);
+    expect((await resource.resourceFields_get())?.items).toHaveLength(3);
+    await expect(resource.resources_getList({ name: 'item' })).rejects.toThrow('400 unknown query param');
     expect(fetch).toHaveBeenCalledTimes(2);
-    // A page is a page of a hundred now, not of twenty: an unbounded caller
-    // gets the collection, and a page size is what the walk asks for (#401).
-    expect(fetch).toHaveBeenLastCalledWith({ limit: 100, offset: 0 });
+    expect(fetch).toHaveBeenLastCalledWith({ limit: 100, offset: 0, name: 'item' });
+    // What is read now is the refused query's answer: nothing. No request is made without the search.
+    expect(await resource.resourceFields_get()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('filters by exact id match client-side', async () => {
-    const fetch = jest.fn()
-      .mockRejectedValueOnce(new Error('400'))
-      .mockResolvedValue(listResource_make(rows_make(12)));
+  it('an exact field matches as CUBE matches it: its rows come as given, never filtered here by substring', async () => {
+    const fetch = jest.fn().mockResolvedValue(listResource_make(rows_make(12)));
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never);
     await resource.resources_getList({ id: '1' });
-    const fields = await resource.resourceFields_get();
-    // exact match: only id 1, not 10/11/12
-    expect(fields?.items).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith({ limit: 100, offset: 0, id: '1' });
+    expect((await resource.resourceFields_get())?.items).toHaveLength(12);
   });
 
-  it('warns when the client-side filter matches nothing', async () => {
-    const fetch = jest.fn()
-      .mockRejectedValueOnce(new Error('400'))
-      .mockResolvedValue(listResource_make(rows_make(2)));
+  it('a bounded search whose page did not come answers no rows: it is never asked again without its search', async () => {
+    const fetch = jest.fn(async (params: Record<string, unknown>) => ('name' in params ? null : listResource_make(rows_make(3))));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never, 'Filtered');
+    const answer: FilteredResourceData | null = await resource.resources_listAndFilterByOptions({ name: 'item-9', limit: 5 });
+    expect(answer?.tableData ?? []).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Filtered resource list returned 'undefined' or 'null'"));
+  });
+
+  it('a fresh resource nothing was asked of still loads its collection when its rows are read', async () => {
+    const fetch = jest.fn(async () => listResource_make(rows_make(3)));
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never);
-    await resource.resources_getList({ name: 'zzz' });
-    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('No items match'));
+    expect((await resource.resourceFields_get())?.items).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('rethrows when the simplified retry also fails', async () => {
+  it('an implicit read of the whole collection that failed is read again when its rows are asked for', async () => {
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('a moment\'s outage'))
+      .mockResolvedValue(listResource_make(rows_make(3)));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    await expect(resource.resourceFields_get()).rejects.toThrow("a moment's outage");
+    expect((await resource.resourceFields_get())?.items).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('an older read answering after a newer query was asked keeps nothing: the newer query\'s answer stands', async () => {
+    const answers: Array<(value: ListResource | null) => void> = [];
+    const fetch = jest.fn(() => new Promise<ListResource | null>((resolve) => { answers.push(resolve); }));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    const first: Promise<unknown> = resource.resources_getList();
+    const second: Promise<unknown> = resource.resources_getList();
+    const filtered: Promise<unknown> = resource.resources_getList({ name: 'item-9' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(answers).toHaveLength(3);
+    answers[2]?.(null);
+    answers[0]?.(listResource_make(rows_make(3)));
+    answers[1]?.(listResource_make(rows_make(5)));
+    await Promise.all([first, second, filtered]);
+    expect(await resource.resourceFields_get()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  describe('a read a newer one replaced gives its own caller nothing', () => {
+    /** A fetch whose answers are given by hand, in any order; each call's params are kept. */
+    const deferred_make = (): { fetch: jest.Mock; answer: (at: number, value: ListResource | null) => void; asked: () => Array<Record<string, unknown>> } => {
+      const answers: Array<(value: ListResource | null) => void> = [];
+      const fetch = jest.fn((_params: Record<string, unknown>) => new Promise<ListResource | null>((resolve) => { answers.push(resolve); }));
+      return { fetch, answer: (at: number, value: ListResource | null): void => answers[at]?.(value), asked: () => fetch.mock.calls.map(([params]) => params) };
+    };
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+    it('a bounded query answered after a newer one has none of the newer one\'s rows', async () => {
+      const { fetch, answer } = deferred_make();
+      const resource: ChRISResource = new ChRISResource();
+      resource.binding_applyGet({}, fetch as never);
+      const alpha: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'alpha', limit: 5 });
+      const beta: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'beta', limit: 5 });
+      await settle();
+      answer(1, listResource_make([{ id: 2, name: 'beta' }]));
+      expect((await beta)?.tableData).toEqual([{ id: 2, name: 'beta' }]);
+      answer(0, listResource_make([{ id: 1, name: 'alpha' }]));
+      expect(await alpha).toBeNull();
+    });
+
+    it('a walk whose page a newer read replaced ends: it never reads that read\'s rows, nor asks for its own next page', async () => {
+      for (const walk of ['resources_getAll', 'resources_getWhole'] as const) {
+        const { fetch, answer, asked } = deferred_make();
+        const resource: ChRISResource = new ChRISResource();
+        resource.binding_applyGet({}, fetch as never);
+        const alpha: Promise<unknown> = resource[walk]({ name: 'alpha' });
+        alpha.catch((): void => undefined);
+        const beta: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'beta', limit: 5 });
+        await settle();
+        answer(1, listResource_make([{ id: 2, name: 'beta' }]));
+        await beta;
+        answer(0, listResource_make([{ id: 1, name: 'alpha' }], 'resources', true));
+        await expect(alpha).rejects.toThrow('a newer read of this resource replaced the page at offset 0');
+        expect(asked().filter((params) => params.name === 'alpha').map((params) => params.offset)).toEqual([0]);
+      }
+    });
+  });
+
+  it('rethrows when CUBE does not answer', async () => {
     const fetch = jest.fn().mockRejectedValue(new Error('hard down'));
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never);
     await expect(resource.resources_getList({ name: 'x' })).rejects.toThrow('hard down');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('resolves a lazy binding before fetching', async () => {
@@ -364,27 +441,29 @@ describe('resources_getAll', () => {
     expect(counted.firstPage_isWhole()).toBe(false);
   });
 
-  it('counts what the server sent, not what was kept: a filtered walk of every counted row is whole', async () => {
+  it('asks CUBE with the search on every page, and keeps its rows as CUBE sent them', async () => {
+    const fetch = jest.fn(async (params: Record<string, unknown>) => (Number(params.offset ?? 0) === 0
+      ? listResource_make(rows_make(100), 'resources', true, 105)
+      : listResource_make(rows_make(5, 100), 'resources', false, 105)));
     const filtered: ChRISResource = new ChRISResource();
-    const fetch = jest.fn()
-      .mockRejectedValueOnce(new Error('400 unknown query param'))
-      .mockResolvedValueOnce(listResource_make(rows_make(3), 'resources', false, 3));
     filtered.binding_applyGet({}, fetch as never);
-    const data = await filtered.resources_getAll({ name: 'item-2' });
-    expect(data?.tableData).toHaveLength(1);
+    const data = await filtered.resources_getAll({ name: 'item' });
+    expect(data?.tableData).toHaveLength(105);
     expect(data?.incomplete).toBeUndefined();
+    expect(fetch.mock.calls.map(([params]: [Record<string, unknown>]) => params)).toEqual([
+      { name: 'item', limit: 100, offset: 0 }, { name: 'item', limit: 100, offset: 100 },
+    ]);
   });
 
-  it('takes a walk that kept no rows of every row the server counted as whole', async () => {
+  it('fails a walk whose search CUBE refuses: never walked without the search, never filtered here', async () => {
+    const fetch = jest.fn(async (params: Record<string, unknown>) => {
+      if ('name' in params) throw new Error('400 unknown query param');
+      return listResource_make(rows_make(3));
+    });
     const filtered: ChRISResource = new ChRISResource();
-    const fetch = jest.fn()
-      .mockRejectedValueOnce(new Error('400 unknown query param'))
-      .mockResolvedValueOnce(listResource_make(rows_make(100), 'resources', true, 150))
-      .mockRejectedValueOnce(new Error('400 unknown query param'))
-      .mockResolvedValueOnce(listResource_make(rows_make(50, 100), 'resources', false, 150));
     filtered.binding_applyGet({}, fetch as never);
-    expect(await filtered.resources_getAll({ name: 'nobody' })).toBeNull();
-    expect(filtered.firstPage_isWhole()).toBe(true);
+    await expect(filtered.resources_getAll({ name: 'item-2' })).rejects.toThrow('400 unknown query param');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('says a walk stopped short rather than passing it off as the end', async () => {
@@ -404,47 +483,19 @@ describe('resources_getAll', () => {
   });
 });
 
-describe('resources_getAll is steered by what the server sent, not by what was kept', () => {
-  /** A server that refuses any query naming a field, so the filter is applied on this side. */
-  const refusing = (pages: (offset: number) => ListResource) => jest.fn(async (params: Record<string, unknown>) => {
-    if ('name' in params) throw new Error('400 unknown query param');
-    return pages(Number(params.offset ?? 0));
-  });
-  /** The offsets of the fetches the server answered. */
+describe('resources_getAll is steered by what the server sent', () => {
+  /** The offsets the walk asked at. */
   const offsets_answered = (fetch: jest.Mock): number[] => fetch.mock.calls
-    .map(([params]: [Record<string, unknown>]) => params)
-    .filter((params: Record<string, unknown>): boolean => !('name' in params))
-    .map((params: Record<string, unknown>): number => Number(params.offset));
-
-  it('reads past a full page that kept no row, to the only match on the next', async () => {
-    const fetch = refusing((offset: number): ListResource => (offset === 0 ? listResource_make(rows_make(100), 'resources', true) : listResource_make(rows_make(5, 100))));
-    const resource: ChRISResource = new ChRISResource();
-    resource.binding_applyGet({}, fetch as never, 'Filtered');
-    const all: FilteredResourceData | null = await resource.resources_getAll({ name: 'item-103' });
-    expect(all?.tableData).toEqual([{ id: 103, name: 'item-103' }]);
-    expect(all?.incomplete).toBeUndefined();
-    expect(offsets_answered(fetch)).toEqual([0, 100]);
-  });
-
-  it('reads past a full page that kept three rows of a hundred, which is not a short page', async () => {
-    const fetch = refusing((offset: number): ListResource => (offset === 0 ? listResource_make(rows_make(100)) : listResource_make(rows_make(20, 100))));
-    const resource: ChRISResource = new ChRISResource();
-    // No links on these pages: the walk has only the count to go by, and it is the raw count.
-    const bare = (list: ListResource): ListResource => { delete (list.collection as { links?: unknown }).links; return list; };
-    const served = jest.fn(async (params: Record<string, unknown>) => bare(await fetch(params)));
-    resource.binding_applyGet({}, served as never, 'Filtered');
-    const all: FilteredResourceData | null = await resource.resources_getAll({ name: 'item-11' });
-    // item-11, item-110 to item-119 on the two pages.
-    expect(all?.tableData.map((row: Record<string, unknown>) => row.name)).toEqual(['item-11', 'item-110', 'item-111', 'item-112', 'item-113', 'item-114', 'item-115', 'item-116', 'item-117', 'item-118', 'item-119']);
-    expect(offsets_answered(fetch)).toEqual([0, 100]);
-  });
+    .map(([params]: [Record<string, unknown>]) => Number(params.offset));
 
   it('moves on by the rows received when the server sends fewer than asked and says more follow', async () => {
-    const fetch = refusing((offset: number): ListResource => (offset === 0 ? listResource_make(rows_make(40), 'resources', true) : listResource_make(rows_make(5, 40))));
+    const fetch = jest.fn(async (params: Record<string, unknown>) => (Number(params.offset ?? 0) === 0
+      ? listResource_make(rows_make(40), 'resources', true)
+      : listResource_make(rows_make(5, 40))));
     const resource: ChRISResource = new ChRISResource();
     resource.binding_applyGet({}, fetch as never, 'Filtered');
-    const all: FilteredResourceData | null = await resource.resources_getAll({ name: 'item-41' });
-    expect(all?.tableData).toEqual([{ id: 41, name: 'item-41' }]);
+    const all: FilteredResourceData | null = await resource.resources_getAll();
+    expect(all?.tableData).toHaveLength(45);
     // The second page is asked for at 40, where the first ended, not at 100.
     expect(offsets_answered(fetch)).toEqual([0, 40]);
   });
@@ -462,16 +513,6 @@ describe('resources_getAll is steered by what the server sent, not by what was k
     expect(all?.incomplete?.reason).toContain('no rows at offset 100');
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(errorStack.stack_search('no rows at offset 100').length).toBe(1);
-  });
-
-  it('keeps the one match it has when the walk stalls under a filter applied here', async () => {
-    const fetch = refusing((offset: number): ListResource => (offset === 0 ? listResource_make(rows_make(100), 'resources', true) : listResource_make([], 'resources', true)));
-    const resource: ChRISResource = new ChRISResource();
-    resource.binding_applyGet({}, fetch as never, 'Stalled');
-    const all: FilteredResourceData | null = await resource.resources_getAll({ name: 'item-100' });
-    expect(all?.tableData).toEqual([{ id: 100, name: 'item-100' }]);
-    expect(all?.incomplete?.gathered).toBe(1);
-    expect(all?.incomplete?.reason).toContain('no rows at offset 100');
   });
 
   it('fails, and does not answer as an empty collection, when the first page has no rows and says more follow', async () => {
@@ -533,15 +574,6 @@ describe('resources_getAll is steered by what the server sent, not by what was k
     expect(all?.incomplete).toBeUndefined();
   });
 
-  it('fails when a later page does not come and nothing had matched: the match may be on it', async () => {
-    const fetch = jest.fn(async (params: Record<string, unknown>) => {
-      if ('name' in params) throw new Error('400 unknown query param');
-      return Number(params.offset ?? 0) === 0 ? listResource_make(rows_make(100), 'resources', true) : null;
-    });
-    const resource: ChRISResource = new ChRISResource();
-    resource.binding_applyGet({}, fetch as never, 'Missing');
-    await expect(resource.resources_getAll({ name: 'item-150' })).rejects.toThrow('the page at offset 100 did not come as a list');
-  });
 });
 
 describe('a listing shows what is there', () => {

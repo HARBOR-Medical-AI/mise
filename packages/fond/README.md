@@ -20,7 +20,7 @@ fond's one rule: **it depends on nothing in `@fnndsc`**. CI holds it to that (`n
 | --- | --- |
 | `Result<T>`, `Ok`, `Err`, `result_isOk`, `result_isErr` | An explicit success-or-failure value. A function returns `Result<T>` rather than `T \| null`, and TypeScript will not let a caller read `.value` until it has checked `.ok`. |
 | `errorStack` | The process-wide message stack that failures are reported on, with context-isolated scopes and checkpoints. |
-| `errorStack_configure`, `errorStack_getAllOfType`, `StackMessage` | Configuration, a convenience reader, and the message type. |
+| `errorStack_getAllOfType`, `StackMessage` | A convenience reader, and the message type. |
 | `VFSProvider`, `VFSItem`, `CpOptions` | The virtual filesystem's contracts: a mount that claims a path prefix and lists, copies and (optionally) reads, writes, makes, removes and renames under it; the items it lists. |
 | `VFSDispatcher` | Routes each filesystem request to the mount that owns the path, or to a fallback. It knows no backend: a backend registers its mounts and names its fallback. |
 | `vfsItems_sort` | Sorts a listing's items by name, size, date or owner without changing the array given. |
@@ -82,8 +82,6 @@ const mark: number = errorStack.checkpoint_mark();
 const answer: Result<Listing> = await listing_fetch(path);
 const reasons: StackMessage[] = errorStack.checkpoint_drain(mark);
 ```
-
-`errorStack_configure({ functionNamePadWidth })` sets how wide the function-name stamp is padded.
 
 ## The virtual filesystem
 

@@ -22,6 +22,7 @@
  */
 import { spawn, type ChildProcess } from 'child_process';
 import { accessSync, constants as fsConstants, realpathSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import * as path from 'node:path';
 
 /**
@@ -297,15 +298,37 @@ export function hostControl_tiers(policy: HostControlPolicy): string[] {
 }
 
 /**
+ * The exit status a shell gives a command a signal ended: 128 plus the
+ * signal's number (SIGTERM is 143).
+ *
+ * @param signal - The signal that ended it, as a process's `close` says it; null when none did.
+ * @returns The status, or null when no signal ended it or the signal has no number here.
+ *
+ * @example
+ * ```ts
+ * signalExit_code('SIGTERM'); // 143
+ * ```
+ */
+function signalExit_code(signal: NodeJS.Signals | null): number | null {
+  if (signal === null) return null;
+  return 128 + osConstants.signals[signal];
+}
+
+/**
  * Runs a shell command on the daemon host: `sh -c`, stdin closed (a daemon
  * has no terminal to offer), stdout and stderr streamed to the caller as
  * they arrive, working directory the daemon's own.
  *
  * @param command - The command without its leading `!`.
  * @param write - Receives output chunks by channel.
- * @returns The exit code (1 when the process died without one).
+ * @returns The exit code: 130 when stopped, 128 plus the signal's number when a signal ended it, 1 when it died without either.
  */
 export function hostShell_run(command: string, write: (channel: 'data' | 'err', chunk: string) => void, signal?: AbortSignal): Promise<number> {
+  // A stop taken before the command starts: its shell is never started.
+  if (signal?.aborted === true) {
+    write('err', `${command}: stopped\n`);
+    return Promise.resolve(130);
+  }
   return new Promise((resolve: (code: number) => void, reject: (error: Error) => void): void => {
     // Its own process group, so a cancel reaches everything the shell started.
     const child: ChildProcess = spawn(command, { shell: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: process.cwd(), detached: true });
@@ -314,10 +337,13 @@ export function hostShell_run(command: string, write: (channel: 'data' | 'err', 
     child.stdout?.on('data', (chunk: Buffer): void => write('data', chunk.toString('utf8')));
     child.stderr?.on('data', (chunk: Buffer): void => write('err', chunk.toString('utf8')));
     child.once('error', (error: Error): void => { signal?.removeEventListener('abort', stop); reject(error); });
-    child.once('close', (code: number | null): void => {
+    child.once('close', (code: number | null, ended: NodeJS.Signals | null): void => {
       signal?.removeEventListener('abort', stop);
       if (signal?.aborted === true) write('err', `${command}: stopped\n`);
-      resolve(code ?? (signal?.aborted === true ? 130 : 1));
+      // A stop taken here is 130, though the command then exited 0 (one that failed keeps its own status);
+      // ended by a signal otherwise is 128 plus its number, as a shell says it.
+      const stopped: boolean = signal?.aborted === true;
+      resolve(stopped && (code === null || code === 0) ? 130 : code ?? signalExit_code(ended) ?? 1);
     });
   });
 }

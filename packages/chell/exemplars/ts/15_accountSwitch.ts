@@ -162,7 +162,7 @@ async function folder_unmake(url: string, token: string, folder: MadeFolder): Pr
 
 /** Connects the session's one connection as a user, as `connect` does. */
 async function user_connect(env: CubeEnv, user: string, password: string): Promise<boolean> {
-  const token: string | null = await connection_active().connection_connect({ user, password, url: env.url, debug: true });
+  const token: string | null = await connection_active().connection_connect({ user, password, url: env.url });
   return token !== null && token.length > 0;
 }
 

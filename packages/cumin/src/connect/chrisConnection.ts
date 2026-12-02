@@ -37,7 +37,6 @@ export { Client };
 interface ConnectOptions {
   user: string;
   password: string;
-  debug: boolean;
   url: string;
 }
 
@@ -198,11 +197,15 @@ export class ChRISConnection {
 
   /**
    * Establishes a connection to the ChRIS CUBE and authenticates the user.
-   * @param options - Connection options including user, password, debug flag, and URL.
-   * @returns A Promise resolving to the authentication token on success, or null on failure.
+   * @param options - Connection options: user, password and URL.
+   * @returns A Promise resolving to the authentication token on success, or
+   *   null when no token was issued or a later login or logout replaced this one.
+   * @throws {Error} When the login failed, with what failed in words (a refusal
+   *   of the credentials, an untrusted certificate, an unreachable host): the
+   *   caller says it, and the process goes on.
    */
   async connection_connect(options: ConnectOptions): Promise<string | null> {
-    const { user, password, debug, url }: ConnectOptions = options;
+    const { user, password, url }: ConnectOptions = options;
     // Its place in the order is taken now, as it is asked for and before anything is awaited. Whoever is
     // connected stays readable while CUBE is asked; if a later login or logout is asked before this one's
     // turn comes, this one's answer (a token or a refusal) is dropped.
@@ -252,13 +255,7 @@ export class ChRISConnection {
       const failure: LoginFailure = await loginFailure_diagnose(error, authUrl, this.loginProbe);
       // A refusal of a login that a later one has since replaced is nobody's news: it ends nothing.
       if (mine !== this.asked) return null;
-      console.error('');
-      for (const line of loginFailure_lines(failure, url)) console.error(line);
-      console.error("\nExiting to system with code 1...");
-      if (debug) {
-        throw error;
-      }
-      process.exit(1);
+      throw new Error(loginFailure_lines(failure, url).join('\n'));
     }
   }
 

@@ -11,7 +11,7 @@ jest.unstable_mockModule('../src/builtins/sys/prompt.js', () => ({
   builtin_prompt: jest.fn(async (): Promise<void> => undefined),
 }));
 
-const { surfaceLine_executeSafely } = await import('../src/core/surfaceDispatch.js');
+const { surfaceLine_execute, surfaceLine_executeSafely } = await import('../src/core/surfaceDispatch.js');
 
 describe('surfaceLine_executeSafely', () => {
   it('turns a remote engine rejection into an interactive error envelope', async () => {
@@ -33,5 +33,22 @@ describe('surfaceLine_executeSafely', () => {
     expect(process.exitCode).toBe(1);
     errorSpy.mockRestore();
     process.exitCode = previousExitCode;
+  });
+});
+
+describe('surfaceLine_execute', () => {
+  it('hands the engine the line\'s options, so a one-shot hears the status its line ended with', async () => {
+    const engine: BrasaEngine = {
+      line_execute: async (_line: string, options?: { ended?: (code: number) => void }): Promise<CommandEnvelope[]> => {
+        options?.ended?.(0);
+        return [{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }];
+      },
+      line_complete: async (prefix: string): Promise<CompletionResult> => ({ candidates: [], prefix }),
+      sink_install: (): void => undefined,
+      surface_install: (): void => undefined,
+    };
+    let heard: number | null = null;
+    await surfaceLine_execute(engine, 'cd /nope || pwd', { ended: (code: number): void => { heard = code; } });
+    expect(heard).toBe(0);
   });
 });

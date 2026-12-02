@@ -73,22 +73,49 @@ export async function sudoCommand_run(
     return envelope_error('', undefined, `${chalk.red('sudo: this surface cannot securely collect administrator credentials.')}\n`);
   }
 
+  // A failure is said as what failed: the asking, the signing in, or the command run as the administrator.
+  let stage: SudoStage = 'asking';
+  let username: string = '';
   try {
-    const username: string = await surface.prompt({ message: 'Administrator username: ' });
+    username = await surface.prompt({ message: 'Administrator username: ' });
     const password: string = await surface.prompt({ message: 'Administrator password: ', hidden: true });
     if (!username || !password) {
       exitCode_set(1);
       return envelope_error('', undefined, `${chalk.red('sudo: administrator credentials cannot be empty.')}\n`);
     }
+    stage = 'signing in';
     return await elevate({ username, password }, async (): Promise<CommandEnvelope> => {
+      stage = 'running';
       return await run(command, commandArgs);
     });
   } catch (error: unknown) {
     exitCode_set(1);
     const message: string = error instanceof Error ? error.message : String(error);
-    if (message.includes('cannot securely collect hidden input')) {
-      return envelope_error('', undefined, `${chalk.red(`sudo: ${message}`)}\n`);
-    }
-    return envelope_error('', undefined, `${chalk.red(`sudo: authentication failed: ${message}`)}\n`);
+    return envelope_error('', undefined, `${chalk.red(sudoFailure_say(stage, username, command, message))}\n`);
   }
+}
+
+/** Where a `sudo` was when it failed: asking for the credentials, signing in with them, or running the command. */
+type SudoStage = 'asking' | 'signing in' | 'running';
+
+/**
+ * Says a `sudo` failure as what failed: only a sign-in that failed is the
+ * credentials' to answer for, and even then the reason says which (a
+ * refusal, an untrusted certificate, an unreachable CUBE).
+ *
+ * @param stage - Where the `sudo` was.
+ * @param username - Who it was signing in as.
+ * @param command - The command it was to run.
+ * @param message - What failed, in its own words.
+ * @returns The line to say.
+ *
+ * @example
+ * ```ts
+ * sudoFailure_say('running', 'admin', 'group', 'boom'); // 'sudo group: boom'
+ * ```
+ */
+function sudoFailure_say(stage: SudoStage, username: string, command: string, message: string): string {
+  if (stage === 'signing in') return `sudo: could not sign in as ${username}: ${message}`;
+  if (stage === 'running') return `sudo ${command}: ${message}`;
+  return `sudo: ${message}`;
 }

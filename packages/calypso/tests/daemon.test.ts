@@ -323,9 +323,11 @@ describe('CalypsoDaemon', () => {
   it('derives a line\'s exit status from what it set, what it answered, and whether it threw', () => {
     expect(lineExit_derive([{ status: 'ok', rendered: '' }], undefined, 1)).toBe(1);
     expect(lineExit_derive([{ status: 'error', rendered: '' }], undefined, 2)).toBe(2);
-    expect(lineExit_derive([{ status: 'error', rendered: '' }], undefined, 0)).toBe(1);
+    // `false || pwd`: an error answered, and the line ended 0: the status is the line's.
+    expect(lineExit_derive([{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }], undefined, 0)).toBe(0);
     expect(lineExit_derive([{ status: 'error', rendered: '' }], undefined, undefined)).toBe(1);
     expect(lineExit_derive(undefined, 'the engine threw', undefined)).toBe(1);
+    expect(lineExit_derive(undefined, 'the engine threw', 0)).toBe(1);
     expect(lineExit_derive([{ status: 'ok', rendered: '' }], undefined, undefined)).toBe(0);
     expect(lineExit_derive([], undefined, 0)).toBe(0);
   });

@@ -40,7 +40,7 @@ import { duration_parse } from '../../lib/duration.js';
 import { recorderMuted_run } from '../../session/recorder.js';
 import { session } from '../../session/index.js';
 import { sink_dataLine, sink_errLine } from '../../core/sink.js';
-import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
+import { commandCancellation_enable, commandCancellation_signalGet, commandCancellation_stopped } from '../../core/cancellation.js';
 import { backendInstalled_get, type LineState, type LineStatusProvider } from '../../core/backend.js';
 import { exitCode_read, exitCode_set } from '../../core/handlerRun.js';
 import { reference_changedBy, reference_isReserved, reference_resolve, unresolvedStands_run, type LinesPassed } from '../../core/expansion.js';
@@ -539,6 +539,14 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   try {
     await depthScope.run(depth_get() + 1, (): Promise<void> => recorderMuted_run((): Promise<void> => variableScope_run(values, async (): Promise<void> => {
     for (const line of manifest.lines) {
+      // A STOP taken before the line (while the manifest was read, or between lines) starts no line,
+      // nor previews one.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped before ${String(parsed.manifest)}:${String(line.number)}; it and the lines after it did not run`));
+        stoppedAt = line.number;
+        break;
+      }
+
       // A dry run shows what WOULD run, expanded by the kernel's own
       // expander rather than a second one living here: a reference nothing
       // can answer yet stands as written, since nothing has run to give it
@@ -554,21 +562,27 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
       // resolves its references the way it resolves every other line's.
       sink_dataLine(chalk.cyan(`▸ ${line.text}`));
 
-      // A line failed when it refused or set the exit status. The status is
-      // cleared before each line, so one an earlier command left set (before
-      // the play, or by a line that passed) is never this line's.
+      // A line failed when its exit status says so: a refusal sets it, and
+      // `a || b` ends with `b`'s. The status is cleared before each line, so
+      // one an earlier command left set (before the play, or by a line that
+      // passed) is never this line's.
       exitCode_set(0);
       const envelopes: CommandEnvelope[] = await line_execute(line.text);
       ran += 1;
+      // A STOP during the line stops the play there, a failure, though a question in it was answered no first:
+      // the next line is never started.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}:${String(line.number)}; the lines after it did not run`));
+        stoppedAt = line.number;
+        break;
+      }
       // The operator answered no to the line's question: the play stops there, as their choice, never as a refusal.
       if (envelopes.some((envelope: CommandEnvelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND)) {
         sink_dataLine(chalk.gray(`play: stopped at your answer to ${parsed.manifest}:${line.number}; the lines after it did not run`));
         declinedAt = line.number;
         break;
       }
-      const refused: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error')
-        || exitCode_read() !== 0;
-      if (refused) {
+      if (exitCode_read() !== 0) {
         // A workflow whose first half failed has a second half that is
         // noise: the play stops where the trouble is.
         sink_errLine(chalk.red(`✗ ${parsed.manifest}:${line.number} refused — stopping.`));
@@ -596,6 +610,13 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
     }
   }
 
+  // A STOP no line saw (a manifest with no lines, a dry run's last preview, the place being given back)
+  // still stops the play, before it is said to have run.
+  if (stoppedAt === null && declinedAt === null && commandCancellation_stopped()) {
+    sink_errLine(chalk.yellow(`play: stopped during ${parsed.manifest}`));
+    stoppedAt = manifest.lines.at(-1)?.number ?? 0;
+  }
+
   // A play that ran through leaves the session's status as it found it.
   if (stoppedAt === null) exitCode_set(exitBeforePlay);
 
@@ -615,7 +636,11 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   }
   if (stoppedAt !== null) {
     exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} stopped at line ${stoppedAt} after ${ran} of ${manifest.lines.length} lines (${took})`)}\n`);
+    // With no line to name (a manifest of none), the play says it stopped before any command ran.
+    const where: string = manifest.lines.length === 0
+      ? 'stopped before any command ran'
+      : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
+    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} ${where} (${took})`)}\n`);
   }
 
   const what: string = parsed.dryRun ? 'would play' : 'played';

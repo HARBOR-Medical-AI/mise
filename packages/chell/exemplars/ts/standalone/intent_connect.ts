@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   // Node provider keeps it under the XDG config directory, so a later
   // program, or chell itself, can resume this session without a password.
   const connection: ChRISConnection = await chrisConnection_init(new NodeStorageProvider());
-  const token: string | null = await connection.connection_connect({ url, user, password, debug: false });
+  const token: string | null = await connection.connection_connect({ url, user, password });
   if (!token) {
     console.error('Authentication failed.');
     process.exit(1);

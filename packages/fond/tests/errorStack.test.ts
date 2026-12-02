@@ -1,4 +1,4 @@
-import { errorStack, errorStack_configure } from '../src/errorStack';
+import { errorStack } from '../src/errorStack';
 
 // Remove the mock for getCurrentFunctionName and allow the actual function to run.
 // We will adjust expectations to match the dynamic output.
@@ -8,11 +8,8 @@ describe('ErrorStack', () => {
     errorStack.stack_clear(); // Clear stack before each test
   });
 
-  it('should be a singleton', () => {
-    const instance1 = errorStack;
-    errorStack_configure({}); // Call the configure function
-    const instance2 = errorStack; // Get the instance again after potential re-configuration
-    expect(instance1).toBe(instance2);
+  it('should be a singleton', async () => {
+    expect((await import('../src/errorStack')).errorStack).toBe(errorStack);
   });
 
   it('should push messages with dynamic function name', () => {
@@ -84,17 +81,9 @@ describe('ErrorStack', () => {
     expect(errorStack.messagesOfType_has('warning')).toBe(false);
   });
 
-  it('should configure function name padding width', () => {
-    // Simply check that calling it doesn't throw and allows pushing messages
-    errorStack_configure({ functionNamePadWidth: 10 });
-    errorStack.stack_push('error', 'Test config with short width');
-    const messages1 = errorStack.stack_getAll();
-    expect(messages1.length).toBeGreaterThan(0);
-
-    errorStack_configure({ functionNamePadWidth: 50 });
-    errorStack.stack_push('error', 'Test config with large width');
-    const messages2 = errorStack.stack_getAll();
-    expect(messages2.length).toBeGreaterThan(messages1.length);
+  it('offers no reconfiguration it could not apply: the stack is made once, as imported', async () => {
+    const fond: Record<string, unknown> = await import('../src/index');
+    expect('errorStack_configure' in fond).toBe(false);
   });
 
   describe('checkpoint and drain', () => {

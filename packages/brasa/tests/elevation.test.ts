@@ -125,6 +125,34 @@ describe('sudoCommand_run', () => {
   });
 });
 
+describe('a sudo that fails says what failed', () => {
+  beforeEach(() => surface_set(surface_create(['admin', 'secret'])));
+
+  it('an unreachable CUBE is said as that, never as authentication', async (): Promise<void> => {
+    mockElevationRun.mockRejectedValueOnce(new Error('Could not reach https://cube/api/v1/ (ECONNREFUSED).'));
+    const envelope: CommandEnvelope = await sudoCommand_run(['group', 'list'], jest.fn());
+    expect(envelope.renderedErr).toContain('sudo: could not sign in as admin: Could not reach https://cube/api/v1/ (ECONNREFUSED).');
+    expect(envelope.renderedErr).not.toContain('authentication');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a command that throws as the administrator is said as the command\'s failure', async (): Promise<void> => {
+    const run = jest.fn(async (): Promise<CommandEnvelope> => { throw new Error('boom'); });
+    const envelope: CommandEnvelope = await sudoCommand_run(['group', 'adduser', 'pacs_users', 'peter.hong'], run);
+    expect(envelope.renderedErr).toContain('sudo group: boom');
+    expect(envelope.renderedErr).not.toContain('authentication');
+  });
+
+  it('a question that cannot be asked is said as itself', async (): Promise<void> => {
+    const surface: Surface = surface_create([]);
+    surface.prompt = jest.fn(async (): Promise<string> => { throw new Error('the question was cancelled'); });
+    surface_set(surface);
+    const envelope: CommandEnvelope = await sudoCommand_run(['group', 'list'], jest.fn());
+    expect(envelope.renderedErr).toContain('sudo: the question was cancelled');
+    expect(mockElevationRun).not.toHaveBeenCalled();
+  });
+});
+
 describe('elevation hints', () => {
   it('recognizes authorization failures but not ordinary validation errors', (): void => {
     expect(authorizationFailure_is('Request failed with status code 403')).toBe(true);

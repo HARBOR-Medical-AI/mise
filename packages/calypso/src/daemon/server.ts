@@ -206,9 +206,10 @@ interface CommandSlot {
 
 /**
  * A line's exit status, as `$?` holds it and a remote `chell -c` exits with.
- * A line that threw, or answered an error, fails with its own status when it
- * set one and 1 otherwise; a line whose answers are all ok still ends with
- * the status it set (`berth close` that closed nothing ends 1).
+ * The status the engine left when the line ended is the line's: `false ||
+ * pwd` answered an error and ended 0. A line that threw fails with its own
+ * status when it set one and 1 otherwise. Only a line the engine never
+ * ended (stopped before it ran, abandoned) is judged by its answers.
  *
  * @param envelopes - What the line answered; undefined when it threw.
  * @param failureReason - Why it threw, when it did.
@@ -218,13 +219,13 @@ interface CommandSlot {
  * @example
  * ```ts
  * lineExit_derive([{ status: 'ok', rendered: 'nothing closed\n' }], undefined, 1); // 1
- * lineExit_derive([{ status: 'error', rendered: '' }], undefined, 0); // 1
+ * lineExit_derive([{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }], undefined, 0); // 0
  * ```
  */
 export function lineExit_derive(envelopes: CommandEnvelope[] | undefined, failureReason: string | undefined, lineExit: number | undefined): number {
-  const failed: boolean = failureReason !== undefined || (envelopes?.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') ?? false);
-  if (lineExit !== undefined && lineExit !== 0) return lineExit;
-  return failed ? 1 : 0;
+  if (failureReason !== undefined) return lineExit !== undefined && lineExit !== 0 ? lineExit : 1;
+  if (lineExit !== undefined) return lineExit;
+  return envelopes?.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') === true ? 1 : 0;
 }
 
 /**

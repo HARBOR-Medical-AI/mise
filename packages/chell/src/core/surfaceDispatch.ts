@@ -10,8 +10,8 @@
  * @module
  */
 
+import type { BrasaEngine, LineOptions } from '@fnndsc/brasa';
 import type { CommandEnvelope } from '@fnndsc/cumin';
-import type { BrasaEngine } from '@fnndsc/brasa';
 import chalk from 'chalk';
 import { builtin_prompt } from '../builtins/sys/prompt.js';
 
@@ -28,16 +28,17 @@ const SURFACE_COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
  *
  * @param engine - The engine that executes non-surface commands.
  * @param line - The raw command line.
+ * @param options - How the engine runs the line (`ended` hears its exit status); a surface command ignores them.
  * @returns The engine's envelopes, or an empty list for a surface command.
  */
-export async function surfaceLine_execute(engine: BrasaEngine, line: string): Promise<CommandEnvelope[]> {
+export async function surfaceLine_execute(engine: BrasaEngine, line: string, options?: LineOptions): Promise<CommandEnvelope[]> {
   const tokens: string[] = line.trim().split(/\s+/);
   const handler: ((args: string[]) => Promise<void>) | undefined = SURFACE_COMMANDS[tokens[0]];
   if (handler !== undefined) {
     await handler(tokens.slice(1));
     return [];
   }
-  return engine.line_execute(line);
+  return engine.line_execute(line, options);
 }
 
 /**

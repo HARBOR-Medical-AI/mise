@@ -17,7 +17,7 @@ import {
   hostPipe_run,
   hostShellTerminal_refusal,
 } from '../src/daemon/hostControl.js';
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -83,6 +83,29 @@ describe('the readout and the runners', () => {
     expect(code).toBe(3);
     expect(out).toEqual(expect.arrayContaining([['data', 'out'], ['err', 'err']]));
   });
+  it('a host command a signal ended returns 128 plus its number, as a shell says it', async () => {
+    expect(await hostShell_run('kill -TERM $$', (): void => undefined)).toBe(143);
+  });
+  it('a host command whose stop was taken before it started never starts its shell: 130 at once', async () => {
+    const folder: string = mkdtempSync(path.join(tmpdir(), 'calypso-stopped-'));
+    try {
+      const controller: AbortController = new AbortController();
+      controller.abort();
+      const out: string[] = [];
+      const marker: string = path.join(folder, 'ran');
+      expect(await hostShell_run(`touch '${marker}'`, (_channel, chunk): void => { out.push(chunk); }, controller.signal)).toBe(130);
+      expect(existsSync(marker)).toBe(false);
+      expect(out.join('')).toContain('stopped');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+  it('a stopped host command that exits 0 on the stop is still a stopped one: 130', async () => {
+    const controller: AbortController = new AbortController();
+    const running: Promise<number> = hostShell_run("trap 'exit 0' TERM; sleep 30 & wait", (): void => undefined, controller.signal);
+    setTimeout((): void => controller.abort(), 150);
+    expect(await running).toBe(130);
+  }, 10000);
   it('a cancelled host command is killed, its whole group, and says it was stopped', async () => {
     const controller: AbortController = new AbortController();
     const out: string[] = [];

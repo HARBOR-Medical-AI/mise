@@ -12,8 +12,6 @@
  * @module
  */
 import * as os from 'os';
-import { existsSync } from 'fs';
-import path from 'path';
 import chalk from 'chalk';
 import { REPL } from './repl.js';
 import { session, homePath_derive } from '@fnndsc/brasa';
@@ -42,7 +40,7 @@ import { surfaceLine_execute } from './surfaceDispatch.js';
 import { game_play, gameShow_find, gameTerminal_is, type GameShow } from './gamePlayer.js';
 import { greeting_print } from './greeting.js';
 import { versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, type PackageInfo } from '@fnndsc/brasa';
-import { path_quote } from '@fnndsc/menu';
+import { script_execute } from './scriptRun.js';
 import {
   daemonSession_run,
   queryCheckpoint_flush,
@@ -149,29 +147,6 @@ function localTime_format(): string {
   return `${dateStr} ${timeStr} ${offsetStr}`;
 }
 
-/**
- * Runs a chell script file: as a manifest, through `play`. A script and a
- * manifest are one format (kernel lines, `#` comments, an optional `@`
- * header) with one runner, so a script stops at its first refused line as a
- * manifest does, says which, and exits non-zero. `-e` asked for exactly
- * that and is still accepted. A shebang first line is a comment.
- *
- * The path is the host's: it is made absolute here, so `play` finds the file
- * beside the engine rather than a CFS file that happens to share its name.
- *
- * @param engine - The engine that runs the play.
- * @param scriptPath - Path to the script file, on this host.
- * @returns A Promise that resolves when the play ends.
- */
-async function script_execute(engine: BrasaEngine, scriptPath: string): Promise<void> {
-  if (!existsSync(scriptPath)) {
-    console.error(chalk.red(`Error: Script file not found: ${scriptPath}`));
-    process.exit(1);
-  }
-  const absolute: string = path.resolve(scriptPath);
-  await surfaceLine_execute(engine, `play ${path_quote(absolute)}`);
-}
-
 type BootLogger = ReturnType<typeof bootLogger_create>;
 
 /**
@@ -209,7 +184,7 @@ async function connectionFromArgs_open(
 
   spinner.start(`Establishing uplink to ${url}`);
   try {
-    await session.connection.connection_connect({ user: user!, password, url, debug: false });
+    await session.connection.connection_connect({ user: user!, password, url });
     session.offline = false;
     await chrisContext.current_set(Context.ChRISuser, user!);
     await chrisContext.current_set(Context.ChRISURL, url);
@@ -660,26 +635,28 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
     // which a previous run already paid to build and which decides whether
     // a scripted PACS question troubles the PACS at all.
     await queryCheckpoint_prime(currentContext.user ?? undefined);
-    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute);
+    // The run exits with its line's status, as `$?` holds it: the engine's
+    // word for the line (`false || pwd` ends 0), heard as the line ends.
+    let lineExit: number = 0;
+    const lineExit_hear: (code: number) => void = (code: number): void => { lineExit = code; };
+    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute, { ended: lineExit_hear });
     // `chell -c cmatrix` on a terminal plays it, as the shell would.
     const show: GameShow | null = gameShow_find(envelopes);
     if (show !== null && gameTerminal_is()) await game_play(show);
-    // An error envelope means the command failed, whether or not the builtin
-    // set an exit code itself; scripts must never see failure exit 0.
-    const anyError: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error');
     // What this run learned about prior PACS queries outlives it: the
     // checkpoint's debounced writer never fires in a process this short.
     await queryCheckpoint_flush();
-    process.exit(process.exitCode || (anyError ? 1 : 0));
+    process.exit(lineExit);
   }
 
   // --- Script Mode ---
 
   if (config.mode === 'script' && config.scriptFile) {
     await queryCheckpoint_prime(currentContext.user ?? undefined);
-    await script_execute(engine, config.scriptFile);
+    // The run exits with its script's status, heard as the play ends, as `-c` exits with its line's.
+    const scriptExit: number = await script_execute(engine, config.scriptFile);
     await queryCheckpoint_flush();
-    process.exit(process.exitCode || 0);
+    process.exit(scriptExit);
   }
 
   // --- Interactive Mode ---

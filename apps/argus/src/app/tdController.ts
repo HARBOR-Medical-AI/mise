@@ -15,6 +15,7 @@
  */
 import { clusterSizeModelSchema, clustersModelSchema, clusterSummarySchema, STRATUS_CLUSTER_SIZE_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, STRATUS_CLUSTERS_MODEL_KIND,
   type ClusterSizeModel, type ClusterSummary, word_write } from '@fnndsc/menu';
+import { outcome_succeeded } from './lineRun.js';
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
 import { TdController } from '../features/controller/screen.js';
 import { synthVoice } from '../lcars/synth.js';
@@ -147,8 +148,8 @@ export function tdController_wire(context: Pick<HostContext, 'client' | 'manage_
         try {
           // The operator's own line, never instrument traffic: the session may ask its questions.
           const outcome = await context.client.line_execute(line, { operator: true });
-          // A refused answer is said where its control stands.
-          return !outcome.envelopes.some((envelope): boolean => envelope.status === 'error');
+          // A refused line is said where its control stands: by its exit status (`a || b` that recovered took).
+          return outcome_succeeded(outcome);
         } catch (error: unknown) {
           opened.output_take(`${error instanceof Error ? error.message : String(error)}\n`);
           return false;

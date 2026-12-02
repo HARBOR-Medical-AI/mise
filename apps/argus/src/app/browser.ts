@@ -13,6 +13,7 @@
  * browser's binding and history, the preview provider and the readers.
  */
 import { DAG_MODEL_KINDS, EDIT_CONFIRM_BYTES, path_isEditable, pipelineDiagramModelSchema, type PipelineDiagramNode, path_quote, arg_quote } from '@fnndsc/menu';
+import { outcome_succeeded } from './lineRun.js';
 import { editAsk_render, editLine_compose } from '../features/edit/line.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskRequest } from '../features/ask/paneAsk.js';
@@ -237,8 +238,7 @@ export function browser_wire(context: Pick<HostContext, 'panels' | 'subjects' | 
         // A refusal is an answer: CUBE lists files a shared feed's guest may
         // not read, and joining the rendered text alone turned a 403 into an
         // empty pane, which reads as an empty file.
-        const refused: boolean = outcome.envelopes.some((envelope): boolean => envelope.status === 'error');
-        if (!refused) {
+        if (outcome_succeeded(outcome)) {
           return { ok: true, text: ansi_strip(outcome.envelopes.map((envelope): string => envelope.rendered).join('\n')) };
         }
         const said: string = outcome.envelopes

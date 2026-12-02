@@ -19,7 +19,6 @@ import {
   type Shape,
 } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
-import { connectionConfig } from "../config/config.js";
 import { errorStack } from "../error/errorStack.js";
 
 export type { Dictionary, FilteredResourceData, Item, ListOptions, ResourceFieldsPerItem, ResourcesByFields, SimpleRecord, WholeWalk } from "./resourceShapes.js";
@@ -59,6 +58,14 @@ interface WalkSeen {
   reported: number;
 }
 
+/** One page asked of a resource: what it was asked with, and whether a newer read replaced it. */
+interface PageAsked {
+  /** The parameters asked with; null as `resources_getList` says. */
+  readonly asked: ListOptions | null;
+  /** Whether a newer read of the resource was asked before this one answered. */
+  readonly superseded: boolean;
+}
+
 /**
  * Base class for managing ChRIS resources.
  */
@@ -67,6 +74,10 @@ export class ChRISResource {
   private _resourceCollection: ListResource | Resource | null = null;
   private _resourceArrayItems: Item[] | null = null;
   private _resourceArray: ItemResource[] | null | undefined = null;
+  /** Whether the last read was a query naming a search or a bound: then its answer (or none) is what is read. */
+  private _queryAsked: boolean = false;
+  /** How many reads have been asked of this resource: only the newest one's answer is kept. */
+  private _readSeq: number = 0;
   private _resourceItem: ItemResource | null = null;
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
   private _lazyMethodName: string | null = null;
@@ -232,8 +243,7 @@ export class ChRISResource {
   }
 
   /**
-   * How many rows the server sent on the page last fetched, before any
-   * filter applied on this side.
+   * How many rows the server sent on the page last fetched.
    *
    * @returns The count, or null when the page is not a list that says.
    */
@@ -247,12 +257,11 @@ export class ChRISResource {
   /**
    * Lists *all* resources by automatically handling pagination.
    *
-   * The walk is steered by what the server sent, never by what was kept of
-   * it. When the server refuses a query, the fetch is made again without
-   * the filters and they are applied here, so a full page of a hundred may
-   * keep three rows, or none: the page was still full, and the next one is
-   * read. Each step moves on by the number of rows received, since a
-   * server may send fewer than were asked for and still have more.
+   * The walk is steered by what the server sent. Its search is the
+   * server's on every page: a query the server refuses fails the walk
+   * (see {@link resources_getList}). Each step moves on by the number of
+   * rows received, since a server may send fewer than were asked for and
+   * still have more.
    *
    * @param options - Filtering options. Limit and offset will be managed internally.
    * @returns Every matching resource, or null when there is none. When the
@@ -277,7 +286,8 @@ export class ChRISResource {
       // place; cleared, what is read below is this page's or nobody's.
       this._resourceCollection = null;
       try {
-        const asked: ListOptions | null = await this.resources_getList(pageOptions);
+        const { asked, superseded } = await this.page_ask(pageOptions);
+        if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
         if (!resource_isList(this.collection_read())) {
           // Nothing came, or something that is not a list. For the first
           // page that is how a collection with nothing in it answers. For a
@@ -445,7 +455,8 @@ export class ChRISResource {
       // A fetch that yields nothing leaves the last page's collection in
       // place; cleared, such a fetch is seen for what it is.
       this._resourceCollection = null;
-      const asked: ListOptions | null = await this.resources_getList({ ...options, limit: PAGE_SIZE, offset });
+      const { asked, superseded } = await this.page_ask({ ...options, limit: PAGE_SIZE, offset });
+      if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
       const page: ListResource | Resource | null = this.collection_read();
       if (!resource_isList(page)) {
         throw new Error(`${this._resourceName}: the answer at offset ${offset} is not a list`);
@@ -521,9 +532,9 @@ export class ChRISResource {
     if (options?.limit === undefined) {
       return await this.resources_getAll(options);
     }
-    const results: FilteredResourceData | null = this.resources_filterByFields(
-      await this.resourceFields_get(await this.resources_getList(options))
-    );
+    const { asked, superseded } = await this.page_ask(options);
+    if (superseded) return null;
+    const results: FilteredResourceData | null = this.resources_filterByFields(await this.resourceFields_get(asked));
     if (results && resource_isList(this._resourceCollection)) {
       const total: number = this._resourceCollection.totalCount;
       if (total >= 0) results.totalCount = total;
@@ -602,7 +613,10 @@ export class ChRISResource {
     options?: ListOptions | null,
     fields?: string
   ): Promise<ResourcesByFields | null> {
-    if (!this._resourceCollection) {
+    // Only a resource nothing has been asked of yet loads its collection here. One whose query came
+    // back with nothing, or was refused, has no rows: asking again without that query would answer
+    // a broader question than the one asked.
+    if (!this._resourceCollection && !this._queryAsked) {
       await this.resources_getList();
     }
     if (!this._resourceArrayItems) {
@@ -657,46 +671,45 @@ export class ChRISResource {
     return null;
   }
 
-  options_simplify(options: ListOptions): ListOptions {
-    const params: ListOptions = {
-      limit: options?.limit ?? 20,
-      offset: options?.offset ?? 0,
-    };
-    return params;
+  /**
+   * Asks for one page as {@link resources_getList} does, and says whether it
+   * is still the newest read of this resource once it has answered: what the
+   * resource holds is then the newer read's, never this one's.
+   *
+   * @param options - The page and search.
+   * @returns The parameters asked with (null as `resources_getList` says),
+   *   and whether a newer read replaced this one.
+   */
+  private async page_ask(options: Partial<ListOptions>): Promise<PageAsked> {
+    const answer: Promise<ListOptions | null> = this.resources_getList(options);
+    // resources_getList numbers its read before it first waits, so this is its number.
+    const mine: number = this._readSeq;
+    const asked: ListOptions | null = await answer;
+    return { asked, superseded: mine !== this._readSeq };
   }
 
-  private filtering_applyAdditional(originalParams: ListOptions): Item[] | null {
-    if (!this._resourceArrayItems || this._resourceArrayItems.length === 0) {
-      return null;
-    }
-
-    const filteredItems: Item[] = this._resourceArrayItems.filter((item) => {
-      return Object.entries(originalParams).every(([paramKey, paramValue]) => {
-        // Skip non-search related parameters
-        if (["limit", "offset"].includes(paramKey)) {
-          return true;
-        }
-
-        const dataItem: { name: string; value: unknown } | undefined = item.data.find((d) => d.name === paramKey);
-        if (!dataItem) {
-          return false; // If the field is not found, it doesn't match the filter
-        }
-
-        const itemValue: string = String(dataItem.value).toLowerCase();
-        const searchValue: string = String(paramValue).toLowerCase();
-
-        // Perform exact match for 'id', partial match for other fields
-        if (paramKey === "id") {
-          return itemValue === searchValue;
-        } else {
-          return itemValue.includes(searchValue);
-        }
-      });
-    });
-
-    return filteredItems.length > 0 ? filteredItems : null;
-  }
-
+  /**
+   * Asks CUBE for one page of the collection, as the caller's parameters
+   * name it, and keeps what came as the resource's collection and rows.
+   *
+   * The search is CUBE's to answer: a query it refuses is refused here
+   * (thrown), never asked again without its search and redone on one page
+   * by a guess at what the fields mean. Nothing of an earlier question
+   * stays readable meanwhile: the collection and rows are cleared before
+   * anything is asked, so a refusal leaves none, never the last query's.
+   *
+   * @param options - The page and search, as CUBE's query parameters; no
+   *   bound named asks for a page of {@link PAGE_SIZE}.
+   * @param resourceMethod - The fetch to bind, when one is given.
+   * @returns The parameters asked with; null when the answer was not a list,
+   *   or when a newer read of this resource was asked before it answered.
+   * @throws {Error} What CUBE's answer was, when it refused or did not answer.
+   *
+   * @example
+   * ```ts
+   * await resource.resources_getList({ name: 'pl-dircopy', limit: 10 });
+   * ```
+   */
   async resources_getList(
     options?: Partial<ListOptions>,
     resourceMethod?: (params: ListOptions) => Promise<ListResource | Resource>
@@ -713,32 +726,24 @@ export class ChRISResource {
     };
     // Remove the "fields" otherwise some list resource ops break
     const { fields, ...pureparams }: ListOptions = params;
-    let simplifiedParams: ListOptions = pureparams;
     if (resourceMethod) {
       this.resourceMethod = resourceMethod;
     }
-    
+    this._resourceCollection = null;
+    this._resourceArray = null;
+    this._resourceArrayItems = null;
+    // Each read is numbered as it is asked; an older read answering after a newer one was asked keeps nothing.
+    const mine: number = ++this._readSeq;
+    // Only a query that names a search or a bound guards the rows: an implicit read of the whole
+    // collection that failed may simply be read again.
+    this._queryAsked = Object.keys(options ?? {}).some((key: string): boolean => key !== 'fields');
+
     await this.lazyBinding_resolve();
 
     if (!this.resourceMethod) return params;
-    let resources: ListResource | Resource | null = null;
-    try {
-      resources = await this.resourceMethod(pureparams);
-    } catch (error: unknown) {
-      if (connectionConfig && connectionConfig.debug) {
-        console.error(`Error fetching ${this._resourceName}:`, error);
-      }
-      // Attempt simplified params as fallback
-      try {
-        simplifiedParams = this.options_simplify(pureparams);
-        resources = await this.resourceMethod(simplifiedParams);
-      } catch (retryError: unknown) {
-        if (connectionConfig && connectionConfig.debug) {
-          console.error(`Retry failed for ${this._resourceName}:`, retryError);
-        }
-        throw retryError; // Re-throw the error if retry fails
-      }
-    }
+    const resources: ListResource | Resource | null = await this.resourceMethod(pureparams);
+    // A newer read was asked meanwhile: this one's caller gets nothing, never the newer one's rows.
+    if (mine !== this._readSeq) return null;
     if (resources == undefined || resources == null) {
       console.log(
         this._resourceName + " resource list returned 'undefined' or 'null'"
@@ -753,14 +758,6 @@ export class ChRISResource {
     this._resourceArray = this._resourceCollection?.getItems() as ItemResource[] | null;
     this._resourceArrayItems =
       this.resourceItems_buildFromCollection(resources);
-    if (Object.keys(pureparams).length > Object.keys(simplifiedParams).length) {
-      const filteredItems: Item[] | null = this.filtering_applyAdditional(pureparams);
-      if (filteredItems === null) {
-        console.log("Warning: No items match the search criteria.");
-      }
-      this._resourceArrayItems = filteredItems;
-    }
-
     return params;
   }
 }

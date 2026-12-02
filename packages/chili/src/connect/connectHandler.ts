@@ -42,6 +42,7 @@ export function connectCommand_setup(program: Command): void {
         chiliLog(login_render(false, url, user));
         const msg: string = error instanceof Error ? error.message : String(error);
         chiliErrLog(chalk.red(`Error: ${msg}`));
+        process.exitCode = 1;
       }
     });
 

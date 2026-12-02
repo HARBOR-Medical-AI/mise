@@ -63,7 +63,7 @@ import { vfsDispatcher_get } from './filesystem.js';
 import { itemType_isContainer } from './itemKinds.js';
 import type { VFSDispatcher } from '@fnndsc/fond';
 import { quoteOpen_find, type OpenQuote } from '../lib/quoting.js';
-import { exitCode_set, exitScope_run } from './handlerRun.js';
+import { exitCode_read, exitCode_set, exitCode_thrownSettle, exitScope_run } from './handlerRun.js';
 
 /**
  * Result of a completion request: the candidates and the prefix they
@@ -296,10 +296,35 @@ async function shellEscape_execute(
     commandCancellation_enable();
     const exitCode: number = await surface_get().shellCommand(shellCommand, commandCancellation_signalGet());
     command_timingMaybePrint(startTime, timingEnabled);
+    exitCode_set(exitCode);
     return [{ status: exitCode === 0 ? 'ok' : 'error', rendered: '' }];
   } catch (error: unknown) {
     const message: string = error instanceof Error ? error.message : String(error);
+    exitCode_set(1);
     return [{ status: 'error', rendered: '', renderedErr: `${chalk.red(`Shell command failed: ${message}`)}\n` }];
+  }
+}
+
+/** The status of a list a STOP cut short whose last command run had not failed: a shell's for SIGINT. */
+const EXIT_INTERRUPTED: number = 130;
+
+/**
+ * Runs one segment of a command list from a cleared exit status, so the
+ * status it leaves is its own. A segment that throws says why and ends
+ * with the failing status it set, else 1, as a line that throws does.
+ *
+ * @param command - The segment's command.
+ * @returns Its envelopes, or one error envelope when it threw.
+ */
+async function listSegment_run(command: string): Promise<CommandEnvelope[]> {
+  exitCode_set(0);
+  try {
+    return await line_execute(command);
+  } catch (error: unknown) {
+    const msg: string = error instanceof Error ? error.message : String(error);
+    sink_get().err_write(`${chalk.red(`Command error: ${msg}`)}\n`);
+    exitCode_thrownSettle();
+    return [{ status: 'error', rendered: '' }];
   }
 }
 
@@ -307,12 +332,15 @@ async function shellEscape_execute(
  * Executes a command list, one segment at a time, collecting each
  * segment's envelopes. A segment after `&&` runs only when the one run
  * before it succeeded, after `||` only when it failed; a segment that is
- * skipped leaves that outcome as it was, as POSIX `sh` does.
+ * skipped leaves that outcome as it was, as POSIX `sh` does. The list's
+ * exit status is the last run segment's: `a || b` with `a` failing and
+ * `b` succeeding ends 0.
  *
- * A segment that throws yields an error envelope; the batch continues unless
- * stop-on-error is set, in which case the envelopes collected so far are
- * returned immediately (and no total time is printed, matching the shell's
- * historical behavior).
+ * A stopped line runs nothing after the segment that was stopped, and a
+ * list it cut short ends with its failure, or {@link EXIT_INTERRUPTED}. With
+ * stop-on-error set, a segment that fails ends the list unless a `&&` or
+ * `||` after it guards it, as `sh -e` does; the envelopes collected so far
+ * are returned and no total time is printed.
  *
  * @param commands - The list's segments in execution order, each with its condition.
  * @param startTime - Timing reference from `performance.now()`.
@@ -326,26 +354,35 @@ async function batch_execute(
 ): Promise<CommandEnvelope[]> {
   const envelopes: CommandEnvelope[] = [];
   let succeeded: boolean = true;
-  for (const { command, when } of commands) {
+  for (const [at, { command, when }] of commands.entries()) {
     if ((when === 'success' && !succeeded) || (when === 'failure' && succeeded)) continue;
-    try {
-      const ran: CommandEnvelope[] = await line_execute(command);
-      succeeded = !ran.some((envelope: CommandEnvelope): boolean => envelope.status === 'error');
-      envelopes.push(...ran);
-    } catch (error: unknown) {
-      const msg: string = error instanceof Error ? error.message : String(error);
-      sink_get().err_write(`${chalk.red(`Command error: ${msg}`)}\n`);
-      envelopes.push({ status: 'error', rendered: '' });
-      succeeded = false;
-      if (stopOnError) {
-        return envelopes;
-      }
+    envelopes.push(...await listSegment_run(command));
+    succeeded = exitCode_read() === 0;
+    if (commandCancellation_stopped()) {
+      // A list the operator stopped short did not run through: it ends with the failure it had, or as interrupted.
+      if (succeeded && at < commands.length - 1) exitCode_set(EXIT_INTERRUPTED);
+      return envelopes;
     }
+    const guarded: boolean = (commands[at + 1]?.when ?? 'always') !== 'always';
+    if (!succeeded && stopOnError && !guarded) return envelopes;
   }
   if (timingEnabled) {
     const elapsed: number = performance.now() - startTime;
     sink_get().data_write(`${chalk.gray(`[Total: ${elapsed.toFixed(2)}ms]`)}\n`);
   }
+  return envelopes;
+}
+
+/**
+ * Leaves a line's exit status saying what its envelopes say: an error
+ * answered with the status still 0 ends 1, so the status alone tells
+ * whether the line failed.
+ *
+ * @param envelopes - What the line answered.
+ * @returns The same envelopes.
+ */
+function lineStatus_settle(envelopes: CommandEnvelope[]): CommandEnvelope[] {
+  if (exitCode_read() === 0 && envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error')) exitCode_set(1);
   return envelopes;
 }
 
@@ -440,7 +477,19 @@ async function line_execute_run(line: string, captured: boolean = false): Promis
   if (batch.length > 1) {
     return batch_execute(batch, startTime, timingEnabled);
   }
+  return lineStatus_settle(await lineSimple_execute(trimmedLine, startTime, timingEnabled));
+}
 
+/**
+ * Executes a line that is one command: an assignment, a pipe, a redirect,
+ * or a plain command.
+ *
+ * @param trimmedLine - The trimmed line.
+ * @param startTime - Timing reference from `performance.now()`.
+ * @param timingEnabled - Whether to print elapsed time after execution.
+ * @returns The command's envelopes.
+ */
+async function lineSimple_execute(trimmedLine: string, startTime: number, timingEnabled: boolean): Promise<CommandEnvelope[]> {
   // `NAME=$(command)` or `NAME=word`: before pipes, since a capture's
   // command may be a pipe of its own.
   const assignment: Assignment | null = assignment_parse(trimmedLine);

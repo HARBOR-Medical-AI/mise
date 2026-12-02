@@ -76,7 +76,6 @@ See [Key Modules](#key-modules) for the full intent catalogue.
 | `plugins_list` / `plugins_listAll` | Fetch plugin list |
 | `plugin_checkExists` | Check if a plugin is already registered |
 | `plugin_registerWithAdmin` | Register a plugin via the admin endpoint |
-| `plugin_assignToComputeResources` | Assign plugin to compute environments |
 | `plugins_searchPeers` | Search peer ChRIS stores (e.g. cube.chrisproject.org) |
 | `plugin_importFromStore` | Import a plugin from peer store data |
 | `plugin_searchPeersByImage` | Resolve a Docker image to a peer-store plugin |

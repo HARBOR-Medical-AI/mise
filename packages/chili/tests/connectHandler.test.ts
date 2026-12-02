@@ -42,6 +42,18 @@ describe('connect command', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to connect'));
     expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('bad creds'));
   });
+
+  it('a rejected login leaves a failing exit status, as the exit it once made did', async () => {
+    const before: typeof process.exitCode = process.exitCode;
+    mockLogin.mockRejectedValue(new Error('refused the login (HTTP 400)'));
+    try {
+      process.exitCode = 0;
+      await buildProgram().parseAsync(['connect', 'http://c/', '-u', 'chris'], { from: 'user' });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = before;
+    }
+  });
 });
 
 describe('logout command', () => {

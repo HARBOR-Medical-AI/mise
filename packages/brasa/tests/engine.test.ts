@@ -8,6 +8,7 @@ import { coreBuiltins_mock } from './support/coreBuiltins.js';
 import { wordsStandIn_make } from './support/declarationStandIns.js';
 import { pipelineManifest_standIn, pipelineModule_standIn } from './support/pipelineStandIn.js';
 import { cuminMock_install } from './support/cuminMock.js';
+import type { CommandEnvelope } from '@fnndsc/menu';
 
 // Minimal cumin surface used by the dispatch layer (Result helpers + error stack).
 const Ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value });
@@ -205,6 +206,7 @@ const {
   file_read,
   file_stream,
   file_write,
+  line_abort,
 } = await import('../src/core/engine.js');
 // The ChRIS backend's commands, registered as brasa's entry registers them for
 // every consumer (the engine's core imports none of them).
@@ -578,6 +580,82 @@ describe('line_execute — control flow', () => {
     expect(mockWhoami).toHaveBeenCalledTimes(3);
   });
 
+  it('a list ends with the status of the last command it ran: a || b recovered is 0, a; b is b\'s, a && b stopped is 1', async () => {
+    const failed: CommandEnvelope = { status: 'error', rendered: '' };
+    mockWhoami.mockRejectedValueOnce(new Error('boom'));
+    await line_execute('whoami || whoami');
+    expect(process.exitCode).toBe(0);
+    mockWhoami.mockResolvedValueOnce(failed);
+    await line_execute('whoami; whoami');
+    expect(process.exitCode).toBe(0);
+    mockWhoami.mockResolvedValueOnce(failed);
+    await line_execute('whoami && whoami');
+    expect(process.exitCode).toBe(1);
+    // A failure answered with no status set is a failure all the same.
+    mockWhoami.mockResolvedValueOnce(failed);
+    await line_execute('whoami');
+    expect(process.exitCode).toBe(1);
+    await line_execute('whoami');
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  it('a stopped line runs nothing after the command that was stopped, || and ; alike', async () => {
+    for (const line of ['whoami || whoami', 'whoami; whoami']) {
+      mockWhoami.mockClear();
+      mockWhoami.mockImplementationOnce(async (): Promise<CommandEnvelope> => {
+        line_abort();
+        return { status: 'error', rendered: '' };
+      });
+      await line_execute(line);
+      expect(mockWhoami).toHaveBeenCalledTimes(1);
+      expect(process.exitCode).toBe(1);
+    }
+  });
+
+  it('a line that throws before it set a status ends 1, then the throw goes on', async () => {
+    mockPluginExecutable.mockRejectedValueOnce(new Error('the backend fell over'));
+    const ended = jest.fn();
+    await expect(line_execute('whoami', { ended })).rejects.toThrow('the backend fell over');
+    expect(ended).toHaveBeenCalledWith(1);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a list command that throws ends with the failing status it set, else 1, as a line does', async () => {
+    const { exitCode_set } = await import('../src/core/handlerRun.js');
+    mockPluginExecutable.mockImplementationOnce(async () => { exitCode_set(4); throw new Error('four'); });
+    await line_execute('whoami && whoami');
+    expect(process.exitCode).toBe(4);
+    mockPluginExecutable.mockRejectedValueOnce(new Error('none set'));
+    await line_execute('whoami && whoami');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a list a STOP cut short ends interrupted, though the command stopped answered ok', async () => {
+    mockWhoami.mockImplementationOnce(async (): Promise<CommandEnvelope> => {
+      line_abort();
+      return { status: 'ok', rendered: '' };
+    });
+    await line_execute('whoami; whoami');
+    expect(mockWhoami).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(130);
+  });
+
+  it('with stop-on-error set, a failure stops the list unless a || or && after it guards it', async () => {
+    stopOnError_set(true);
+    try {
+      mockWhoami.mockResolvedValueOnce({ status: 'error', rendered: '' });
+      await line_execute('whoami; whoami');
+      expect(mockWhoami).toHaveBeenCalledTimes(1);
+      mockWhoami.mockClear();
+      mockWhoami.mockRejectedValueOnce(new Error('boom'));
+      await line_execute('whoami || whoami');
+      expect(mockWhoami).toHaveBeenCalledTimes(2);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      stopOnError_set(false);
+    }
+  });
+
   it('aborts a semicolon batch on error when stop-on-error is set', async () => {
     mockWhoami.mockRejectedValueOnce(new Error('boom'));
     stopOnError_set(true);
@@ -826,6 +904,29 @@ describe('an assignment line', () => {
     const envelopes = await line_execute('A=$(whoami)');
     expect(envelopes.at(-1)?.status).toBe('error');
     expect(variable_get('A')?.answer.data).toEqual(RUN.data);
+  });
+
+  it('judges a capture by its own status: one left set before it is not its failure', async () => {
+    const { assignment_execute } = await import('../src/core/assignment.js');
+    process.exitCode = 1;
+    const envelopes = await assignment_execute({ name: 'A', capture: 'whoami' }, 'A=$(whoami)',
+      async (): Promise<CommandEnvelope[]> => [{ status: 'ok', rendered: 'rudolph\n' }]);
+    expect(envelopes).toEqual([{ status: 'ok', rendered: 'rudolph\n' }]);
+    expect(variable_get('A')?.answer).toMatchObject({ kind: 'text', source: 'whoami' });
+  });
+
+  it('ends with the captured command\'s own status when it failed, the name unchanged and the failure said', async () => {
+    mockWhoami.mockResolvedValueOnce({ status: 'ok', rendered: '', model: RUN });
+    await line_execute('A=$(whoami)');
+    mockShellCommand.mockResolvedValueOnce(7);
+    await line_execute('A=$(!exit 7)');
+    expect(mockShellCommand).toHaveBeenCalledWith('exit 7');
+    expect(process.exitCode).toBe(7);
+    expect(variable_get('A')?.answer.data).toEqual(RUN.data);
+    expect(output.errText_get()).toContain('A=$(…): the command failed; A is unchanged');
+    // A line the assignment itself refuses still ends 1.
+    await line_execute('A=sag cohort');
+    expect(process.exitCode).toBe(1);
   });
 
   it('holds one word, and refuses a value that is several', async () => {

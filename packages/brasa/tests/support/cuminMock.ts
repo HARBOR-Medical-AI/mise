@@ -11,7 +11,7 @@ import { jest } from '@jest/globals';
 
 /** Names brasa reads from fond. */
 const FOND_NAMES: ReadonlyArray<string> = [
-  'Result', 'Ok', 'Err', 'result_isOk', 'result_isErr', 'errorStack', 'errorStack_configure', 'errorStack_getAllOfType', 'StackMessage',
+  'Result', 'Ok', 'Err', 'result_isOk', 'result_isErr', 'errorStack', 'errorStack_getAllOfType', 'StackMessage',
 ];
 
 /** Names brasa reads from menu. */
