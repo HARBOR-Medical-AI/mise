@@ -35,6 +35,10 @@ export interface FilesFace {
   readonly container: HTMLElement;
   /** Releases whatever the current content view mounted (a diagram scene). */
   contentRelease: (() => void) | null;
+  /** Runs the shown view's release, with the screen as its receiver. */
+  contentRelease_run(): void;
+  /** The screen's own content_show, which a screen may override. */
+  content_show(path: string, content: string, raw?: boolean, rendered?: boolean): void;
   /** True while one file's content stands in place of the listing. */
   contentShown: boolean;
   /** The screen's denied. */

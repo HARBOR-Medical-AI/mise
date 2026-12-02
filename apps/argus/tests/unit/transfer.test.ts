@@ -66,3 +66,30 @@ describe('a transfer row never freezes', () => {
     jest.useRealTimers();
   });
 });
+
+describe('a transfer row asks with the page\'s own fetch', () => {
+  it('calls the default fetch with no receiver, as the browser requires, for progress, failure and cancel', async () => {
+    // The browser's fetch refuses a receiver other than the page ("Illegal invocation").
+    const asked: string[] = [];
+    const strict = function (this: unknown, url: string, init?: RequestInit): Promise<Response> {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      asked.push(`${init?.method ?? 'GET'} ${new URL(url).search.replace(/&token=.*/, '')}`);
+      return Promise.resolve({ ok: true, json: async () => ({ phase: 'streaming', bytes: 5, size: 10, elapsedMs: 1000 }) } as unknown as Response);
+    };
+    const original: typeof fetch = globalThis.fetch;
+    globalThis.fetch = strict as typeof fetch;
+    try {
+      const row = transfer_watch('small.dcm', 'vfs?path=%2Fsmall.dcm&token=t', 'dl-strict1');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(row.element.querySelector('.transfer-words')?.textContent).not.toContain('LOST TOUCH');
+      (row.element.querySelector('.transfer-action') as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      row.fail('the page gave up');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(asked).toEqual(['GET ?progress=dl-strict1', 'POST ?cancel=dl-strict1', 'GET ?progress=dl-strict1']);
+      row.stop();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

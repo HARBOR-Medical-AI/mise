@@ -261,8 +261,10 @@ class TransferWatch {
     const controller: AbortController = new AbortController();
     const deadline: ReturnType<typeof setTimeout> = setTimeout((): void => controller.abort(), TRANSFER_ASK_MS);
     try {
-      // A stop changes something, and is asked by POST; progress changes nothing, and is a GET.
-      const answer: Response = await this.fetcher(transferUrl_build(this.downloadUrl, verb, this.id), { ...(verb === 'cancel' ? { method: 'POST' } : {}), credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+      // A stop changes something, and is asked by POST; progress changes nothing, and is a GET. The browser's fetch
+      // refuses any receiver but the page, so it is called on its own.
+      const request_send: typeof fetch = this.fetcher;
+      const answer: Response = await request_send(transferUrl_build(this.downloadUrl, verb, this.id), { ...(verb === 'cancel' ? { method: 'POST' } : {}), credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
       if (!answer.ok) return 'unknown';
       return (await answer.json()) as TransferReport;
     } catch {
@@ -334,8 +336,10 @@ class TransferWatch {
    */
   public failure_show(reason: string): void {
     if (this.ended) return;
-    // The daemon's reason is CUBE's own; the page's stands when it has none.
-    void this.fetcher(transferUrl_build(this.downloadUrl, 'progress', this.id), { credentials: 'same-origin', cache: 'no-store' })
+    // The daemon's reason is CUBE's own; the page's stands when it has none. The fetch is called on its own, as the
+    // browser's requires.
+    const request_send: typeof fetch = this.fetcher;
+    void request_send(transferUrl_build(this.downloadUrl, 'progress', this.id), { credentials: 'same-origin', cache: 'no-store' })
       .then(async (answer: Response): Promise<TransferReport | null> => (answer.ok ? ((await answer.json()) as TransferReport) : null))
       .catch((): null => null)
       .then((report: TransferReport | null): void => {

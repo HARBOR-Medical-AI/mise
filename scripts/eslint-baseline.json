@@ -2,7 +2,7 @@
   "apps/argus": {
     "@typescript-eslint/await-thenable": 1,
     "@typescript-eslint/explicit-function-return-type": 4,
-    "@typescript-eslint/naming-convention": 1455,
+    "@typescript-eslint/naming-convention": 1454,
     "@typescript-eslint/no-base-to-string": 6,
     "@typescript-eslint/no-confusing-void-expression": 355,
     "@typescript-eslint/no-deprecated": 1,

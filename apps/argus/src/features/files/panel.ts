@@ -130,10 +130,12 @@ export class FilesPanel {
    */
   private static face_make(screen: FilesPanel): FilesFace {
     return {
-      get action_send(): FilesFace['action_send'] { return screen.activate; },
+      action_send: (...args: Parameters<FilesFace['action_send']>): void => { screen.activate(...args); },
       get container(): FilesFace['container'] { return screen.container; },
       get contentRelease(): FilesFace['contentRelease'] { return screen.contentRelease; },
       set contentRelease(value: FilesFace['contentRelease']) { screen.contentRelease = value; },
+      contentRelease_run: (): void => { screen.contentRelease?.(); },
+      content_show: (...args: Parameters<FilesFace['content_show']>): void => { screen.content_show(...args); },
       get contentShown(): FilesFace['contentShown'] { return screen.contentShown; },
       set contentShown(value: FilesFace['contentShown']) { screen.contentShown = value; },
       get denied(): FilesFace['denied'] { return screen.denied; },

@@ -70,7 +70,7 @@ export class FileContent {
     raw.className = 'strategy-pill csv-raw';
     raw.textContent = 'RAW';
     raw.title = 'the bytes as written';
-    raw.addEventListener('click', (): void => this.content_show(path, content));
+    raw.addEventListener('click', (): void => this.face.content_show(path, content));
     const closeBlock: HTMLButtonElement = document.createElement('button');
     closeBlock.className = 'strategy-pill csv-close';
     closeBlock.textContent = 'CLOSE';
@@ -119,14 +119,14 @@ export class FileContent {
   public contentTable_show(path: string, content: string): void {
     const table: CsvTable = csvTable_read(content, path);
     if (table.caps.length === 0) {
-      this.content_show(path, content);
+      this.face.content_show(path, content);
       return;
     }
     // A very large table is BOUNDED and says so, never silently cut.
     const shown: string[][] = table.rows.slice(0, CSV_ROW_CAP);
     const capped: boolean = table.rows.length > shown.length;
 
-    this.face.contentRelease?.();
+    this.face.contentRelease_run();
     this.face.contentShown = true;
     this.face.container.parentElement?.classList.add('content-view');
     this.face.container.replaceChildren();
@@ -239,7 +239,7 @@ export class FileContent {
       const toggle: HTMLButtonElement = document.createElement('button');
       toggle.className = 'files-close-pill';
       toggle.textContent = structured !== null ? 'RAW' : 'PRETTY';
-      toggle.addEventListener('click', (): void => this.content_show(path, content, structured !== null));
+      toggle.addEventListener('click', (): void => this.face.content_show(path, content, structured !== null));
       pills.push(toggle);
     }
     const documentShown: boolean = document_is(path);
@@ -248,7 +248,7 @@ export class FileContent {
       toggle.className = 'files-close-pill files-render-pill';
       toggle.textContent = rendered ? 'SOURCE' : 'RENDERED';
       toggle.title = rendered ? 'the document as written' : 'the document as its page';
-      toggle.addEventListener('click', (): void => this.content_show(path, content, false, !rendered));
+      toggle.addEventListener('click', (): void => this.face.content_show(path, content, false, !rendered));
       pills.push(toggle);
     }
     header.append(title, ...downloadPill_build(this.face.preview, path), ...pills, closePill);
