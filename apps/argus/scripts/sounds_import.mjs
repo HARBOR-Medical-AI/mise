@@ -58,7 +58,7 @@ function main() {
     writeFileSync(path.join(OUT, event), bytes, { mode: 0o644 });
     console.log(`sounds: ${beep} -> public/sounds/${event}`);
   }
-  console.log('sounds: the original beeps play; they are gitignored (EULA: no redistribution).');
+  console.log('sounds: the original beeps play; they are kept in the repository by the operator\'s decision, with the right to redistribute them recorded.');
 }
 
 main();

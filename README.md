@@ -111,18 +111,19 @@ The argument for the design is **[docs/mise.adoc](docs/mise.adoc)**; the tour is
 
 ## Install
 
-**From npm.** Node.js 20.12 or later, 22.x recommended. One package brings the stack beneath it.
+**From npm.** Node.js 22 or later (CI runs 22 and 24; `bsd-trek`, beneath chell and argus, requires 22). One package brings the stack beneath it.
 
 ```bash
 npm install -g @fnndsc/chell      # the terminal, with calypso and argus beneath it
 npm install -g @fnndsc/porter     # the login page, with all of the above beneath it
 ```
 
-**From a release binary**, no Node.js. Published for `linux-x64`, `linux-arm64`, `macos-x64` and `macos-arm64`, with a `SHA256SUMS` file, on every release.
+**From a built binary**, no Node.js. Every push to `main` builds `chell` for `linux-x64`, `linux-arm64`, `macos-x64` and `macos-arm64`, with a `SHA256SUMS` file, as the `chell-binaries` artifact of that run of the Binaries workflow. A GitHub Release carries them only when it is tagged `chell-v*`; the npm releases are tagged `@fnndsc/chell@X.Y.Z` and carry none.
 
 ```bash
-curl -L https://github.com/HARBOR-Medical-AI/mise/releases/latest/download/chell-linux-x64 -o chell
-chmod +x chell
+run=$(gh run list --repo HARBOR-Medical-AI/mise --workflow binaries.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run download "$run" --repo HARBOR-Medical-AI/mise --name chell-binaries
+chmod +x chell-linux-x64
 ```
 
 **From the repository.** The way to develop, and the only way to run an unreleased `argus`.
@@ -219,12 +220,12 @@ mise/
 │   └── porter/   @fnndsc/porter   the login page and session host
 ├── docs/                          architecture, design and the guides
 ├── .changeset/                    pending changes, one per PR
-└── .github/workflows/             ci.yml · release.yml · docs.yml · binaries.yml · e2e.yml
+└── .github/workflows/             ci.yml · release.yml · docs.yml · binaries.yml · e2e.yml · berth-image.yml
 ```
 
 **Develop.** `make prep`, edit, `npm run build -w @fnndsc/<package>`, `make run`; the layers above pick the change up through the workspace link. The dev loop, the branch-to-main flow through `make`, the style guide each package enforces and the test layers are in **[docs/gettingStarted.adoc](docs/gettingStarted.adoc)**.
 
-**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it, and the changed packages go to npm in topological order, each with its own version and `<name>-vX.Y.Z` tag.
+**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it, and the changed packages go to npm in topological order, each with its own version and `<name>@X.Y.Z` tag (`@fnndsc/chell@5.20.13`).
 
 ---
 

@@ -1,0 +1,8 @@
+# Every workflow action is pinned to a commit, its version in a trailing comment;
+# this moves the pins, weekly, as one pull request per action.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

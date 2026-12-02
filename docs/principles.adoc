@@ -230,7 +230,7 @@ Six breaches were known at the time of writing. Three are closed.
 
 *5. The Files panel bypasses the command vocabulary.* `apps/argus/src/app/main.ts:254` fetches `/vfs?path=&token=` directly on an image click. No command, no envelope, no bus, and no other surface learns it happened. Violates <<intent-equivalence>>. *Resolution: the click emits an intent; the byte fetch stays as mechanics. Folded into the panel work rather than filed separately.*
 
-*6. The stand-in theme does not announce itself.* [RESOLVED 2026-09-11 — by removal.] `theme_ensure.mjs` materialized the LCARS theme from an operator-supplied zip and wrote a generated stand-in when none was found, and the served page carried no marker to say which a viewer was looking at. There is no stand-in now: ARGUS's frame is its own, written from its own canon; the typeface is vendored under the OFL; the sounds are synthesised. A build has nothing to degrade to, so the violation is gone rather than mitigated.
+*6. The stand-in theme does not announce itself.* [RESOLVED 2026-09-11 — by removal.] `theme_ensure.mjs` materialized the LCARS theme from an operator-supplied zip and wrote a generated stand-in when none was found, and the served page carried no marker to say which a viewer was looking at. There is no stand-in now: ARGUS's frame is its own, written from its own canon; the typeface is vendored under the OFL; the sounds are the LCARS beeps, committed (`public/sounds/*.mp3`), with synthesised `.wav` stand-ins a page plays only if one is missing. A build has nothing to degrade to, so the violation is gone rather than mitigated.
 
 [[enforcement]]
 == Enforcement
@@ -245,11 +245,11 @@ Patterned on `scripts/cast-ratchet.mjs`: a count that may only fall, where CI re
 | <<one-declaration>> | Commands declaring an expression grammar of their own | Ratchet, baseline 6 | `lint:expressions`
 | <<one-store-route>> | Above the store, every call of a store IO function stands in a function that asks `storePath_resolve`, or in one reached only from such functions, or says it is handed a store path; no mount calls one; the link mapper is named only by the store and the resolver; the dispatcher's one path resolver is `storePath_resolve` | Ratchet, baseline 0 | `lint:store-paths`
 | Prompt parity (violation 4) | `argus` glyphs and palette match `theme_p10k.ts` | Hard check | `lint:prompt`
-| <<surfaces-are-views>> | Sink writes carrying `\r` or `\x1b` | Ratchet, baseline 4 | `lint:wire`
+| <<surfaces-are-views>> | Sink writes carrying `\r` or `\x1b` | Ratchet, baseline 0 | `lint:wire`
 | <<intent-equivalence>>, <<degradation>> | Human judgement, cited in review | Review only | —
 |===
 
-Every row with a script runs in CI on every pull request, beside the cast ratchet. A ratchet that finds fewer than its baseline also fails, with instructions to lower the baseline in the same change, so an improvement locks in rather than eroding quietly.
+Every row with a script runs in CI on every pull request, beside the cast ratchet. A ratchet that finds fewer than its baseline also fails, with instructions to lower the baseline in the same change, so an improvement locks in rather than eroding quietly. The baselines are the `ceilings` section of `scripts/ratchet-baseline.json`, and none may be higher than it was at the change's base, so a baseline cannot be raised in the change that needs it.
 
 The last row is not an admission of defeat. Neither mechanizes without inventing a great deal of machinery to catch very little, and a check that fires spuriously is a check that gets deleted.
 

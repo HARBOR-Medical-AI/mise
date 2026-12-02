@@ -78,7 +78,7 @@ Environment only, read once at start.
 | `PORTER_IDLE_HOURS` | How long a session stands with no wire on it and nothing through the door before the porter ends its process; default 24. The state directory stays.
 | `PORTER_TOKEN_DAYS` | How long a door token lives from its minting; default 30. A fixed horizon, never slid by use: a leaked key in steady use still ends, and every script is re-blessed by a human on the day.
 | `PORTER_TOKENS_FILE` | The token store; default `<PORTER_STATE_DIR>/tokens.json`, beside the session directories, owner porter, mode 0600. Hashes and names only.
-| `PORTER_SOUNDS_DIR` | Optional. A folder of sounds served in place of the page's own: a request for `/s/<key>/sounds/<name>.mp3` (or `.wav`, `.ogg`) is answered from here when the file is there, by bare file name only, and proxied to the session otherwise. For the original LCARS beeps, which TheLCARS.com's licence forbids redistributing and so never ship in a package; kept outside the install, an upgrade does not take them away.
+| `PORTER_SOUNDS_DIR` | Optional. A folder of sounds served in place of the page's own: a request for `/s/<key>/sounds/<name>.mp3` (or `.wav`, `.ogg`) is answered from here when the file is there, by bare file name only, and proxied to the session otherwise. For a deployment's own sounds (the page ships the LCARS beeps); kept outside the install, an upgrade does not take them away.
 |===
 
 == A terminal through the door

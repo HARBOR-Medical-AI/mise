@@ -21,16 +21,8 @@
     />
   </head>
   <body>
-    <!-- ARGUS's own four sounds, synthesised rather than borrowed
-         (scripts/sounds_make.mjs): a press acknowledged, a thing arriving,
-         a retreat, a refusal. -->
-    <!-- The four voices. The original TheLCARS.com beeps play when present
-         (materialized from the operator's LCARS-26.zip by
-         scripts/sounds_import.mjs into public/sounds/, gitignored because
-         the template's EULA forbids redistributing them); the synthesised
-         .wav is the committed fallback, so a clone without the zip still
-         answers a press. Served from public/ so the browser can fall from
-         one source to the next — a bundled import cannot. -->
+    <!-- ARGUS's four sounds: a press acknowledged, a thing arriving, a retreat, a refusal. -->
+    <!-- The four voices. The original TheLCARS.com beeps (public/sounds/*.mp3) are kept in this repository by the operator's decision, with the right to redistribute them recorded; scripts/sounds_import.mjs re-extracts them from an LCARS-26.zip. The synthesised .wav is the fallback a page plays only if an .mp3 is missing. Served from public/ so the browser can fall from one source to the next — a bundled import cannot. -->
     <audio id="audio1" preload="auto"><source src="sounds/press.mp3" type="audio/mpeg" /><source src="sounds/press.wav" type="audio/wav" /></audio>
     <audio id="audio2" preload="auto"><source src="sounds/arrive.mp3" type="audio/mpeg" /><source src="sounds/arrive.wav" type="audio/wav" /></audio>
     <audio id="audio3" preload="auto"><source src="sounds/retreat.mp3" type="audio/mpeg" /><source src="sounds/retreat.wav" type="audio/wav" /></audio>

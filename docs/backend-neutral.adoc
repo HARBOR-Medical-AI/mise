@@ -13,7 +13,7 @@ mise's upper layers — the wire (`menu`), the session host (`calypso`), the eng
 
 The design keeps one rule above every other: *the experience of chell, ARGUS and porter does not change*, during the work or after it. Each step is an extraction that is invisible to their users, proved by the tests that already gate every release plus two new guards.
 
-It is the outcome of issue #977 (findings verified against `main` on 2026-10-08, corrections in <<findings>>) and of a design discussion with the operator the same day. *Status: awaiting operator review. No code moves before that review.*
+It is the outcome of issue #977 (findings verified against `main` on 2026-10-08, corrections in <<findings>>) and of a design discussion with the operator the same day. *Status: reviewed by the operator and built; issue #977 closed on 2026-10-12. The second backend is stratus (docs/stratus.adoc).*
 
 [[promise]]
 == The promise: nothing changes for chell and ARGUS

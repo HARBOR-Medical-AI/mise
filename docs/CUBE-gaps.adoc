@@ -425,11 +425,11 @@ POST /api/v1/userfiles/  (fname = /home/<user>/audits/one.csv, already present)
 → 500 Internal server error
 ----
 
-The error arrives as a thrown axios rejection, not a failed Result, so a client that does not wrap the call loses the process — under a daemon, that is every attached surface. Ours now wraps it.
+The error arrives as a thrown axios rejection, not a failed Result, so a client that does not wrap the call loses the process — under a daemon, that is every attached surface. mise wraps it.
 
-Deleting first does not immediately help: deletion is asynchronous. A file deleted and then written in the same breath answers 500 again, because the path still resolves when the upload lands. `salsa`'s `folderByPath_delete` already documents the same behaviour for folders and polls for disappearance; files need the same treatment, which mise now does — remove, wait for the path to stop resolving, then write.
+Deleting first does not immediately help: deletion is asynchronous. A file deleted and then written in the same breath answers 500 again, because the path still resolves when the upload lands. `salsa`'s `folderByPath_delete` documents the same behaviour for folders and polls for disappearance.
 
-The two together turn "overwrite this file" from one call into: list the folder, find the id, delete it, poll until it is gone, upload. Five round trips for a replace, and a client that skips any of them either crashes or silently loses the file it was replacing.
+So mise never deletes first. A rewrite (`salsa`'s `file_replace`, `packages/salsa/src/files/replace.ts`) uploads the new content beside the old under a staging name, moves the old file aside, moves the new one onto the name, and only then deletes the old one, each step by id after CUBE has said where that id is; when any step's outcome is uncertain, both copies stay and the error names their paths. "Overwrite this file" is one call on a filesystem and here is a proof, an upload, two moves and a delete, and a client that deletes first and uploads second can lose the file it was replacing.
 
 === Required interface semantics
 
