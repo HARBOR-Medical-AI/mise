@@ -55,6 +55,46 @@ export interface EditorModule {
 }
 
 /**
+ * The EDIT pane on stage holding a file, if one does.
+ *
+ * @param layout - The layout.
+ * @param panels - The panels.
+ * @param path - The file.
+ * @returns The pane's id, or null.
+ */
+function editPane_find(layout: HostContext['layout'], panels: HostContext['panels'], path: string): string | null {
+  const shown: Set<string> = new Set(layout.panes_shown());
+  for (const [id, panel] of panels.entries('edit')) {
+    if (shown.has(id) && panel.path_get() === path) return id;
+  }
+  return null;
+}
+
+/**
+ * A new EDIT pane split beside the focused pane (or where a replay says), its birth recorded.
+ *
+ * @param layout - The layout.
+ * @param hooks - The host's spawn and placement verbs.
+ * @returns The new pane's id, or null when there is nowhere to put it.
+ */
+function editPane_spawn(layout: HostContext['layout'], hooks: EditorHooks): string | null {
+  hooks.launcher_yield();
+  const shown: Set<string> = new Set(layout.panes_shown());
+  const focused: string | null = layout.focused_get();
+  const host: string | null = focused !== null && shown.has(focused) ? focused : hooks.errandHost_find();
+  if (host === null) return null;
+  const spawned: PaneInstance = hooks.instance_spawn('edit');
+  const place: ReplayPlace | null = hooks.replayPlace_get();
+  if (!layout.leaf_split(host, place?.dir ?? 'col', spawned.id, place?.before ?? false)) {
+    paneInstance_dispose(spawned.id);
+    layout.mount_remove(spawned.id);
+    return null;
+  }
+  hooks.birth_record(spawned.id, host, place?.dir ?? 'col', place?.before ?? false);
+  return spawned.id;
+}
+
+/**
  * Wires the editor to a host.
  *
  * @param context - The layout, the panels, the console and the wire.
@@ -97,31 +137,10 @@ export function editor_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
   };
 
   /** The EDIT pane on stage holding a file, if one does. */
-  const paneOf_path = (path: string): string | null => {
-    const shown: Set<string> = new Set(layout.panes_shown());
-    for (const [id, panel] of panels.entries('edit')) {
-      if (shown.has(id) && panel.path_get() === path) return id;
-    }
-    return null;
-  };
+  const paneOf_path = (path: string): string | null => editPane_find(layout, panels, path);
 
   /** A new EDIT pane split beside the focused pane (or where a replay says). */
-  const pane_spawn = (): string | null => {
-    hooks.launcher_yield();
-    const shown: Set<string> = new Set(layout.panes_shown());
-    const focused: string | null = layout.focused_get();
-    const host: string | null = focused !== null && shown.has(focused) ? focused : hooks.errandHost_find();
-    if (host === null) return null;
-    const spawned: PaneInstance = hooks.instance_spawn('edit');
-    const place: ReplayPlace | null = hooks.replayPlace_get();
-    if (!layout.leaf_split(host, place?.dir ?? 'col', spawned.id, place?.before ?? false)) {
-      paneInstance_dispose(spawned.id);
-      layout.mount_remove(spawned.id);
-      return null;
-    }
-    hooks.birth_record(spawned.id, host, place?.dir ?? 'col', place?.before ?? false);
-    return spawned.id;
-  };
+  const pane_spawn = (): string | null => editPane_spawn(layout, hooks);
 
   const edit_receive = (request: SurfaceEdit): boolean => {
     const path: string = request.path ?? '';

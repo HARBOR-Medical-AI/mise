@@ -111,6 +111,244 @@ export interface CohortModule {
   envelope_observe: (envelope: WireEnvelope) => void;
 }
 
+/** What the cohort module reaches of the host. */
+type CohortContext = Pick<HostContext, 'layout' | 'panels' | 'subjects' | 'terminal' | 'client'>;
+
+/** Where a reflection's work lands, how it asks, and what its DISMISS means. */
+type HandlersArgs = [hostOf: () => string, asks: Pick<GatherPanelHandlers, 'name_ask' | 'confirm_ask'>, own: Pick<GatherPanelHandlers, 'dismiss'>];
+
+/**
+ * Sends a `gather` verb as the operator could have typed it: echoed, run silently, its cohort adopted before the
+ * promise settles. A refusal is written; the whole answer only when asked for.
+ *
+ * @param context - The console and the wire.
+ * @param outcomeAdopt - Adopts the cohorts an outcome carries.
+ * @param line - The verb.
+ * @param answered - Whether the whole answer is written.
+ * @returns Once the cohort is adopted.
+ */
+async function cohortVerb_send(context: CohortContext, outcomeAdopt: (outcome: ExecuteOutcome) => void, line: string, answered: boolean = false): Promise<void> {
+  const { terminal, client } = context;
+  terminal.line_echo(line);
+  let outcome: ExecuteOutcome;
+  try {
+    // The operator's own act, not a pane's housekeeping: it reaches the
+    // session bus (another surface redraws), may ask (a pull's "keep
+    // waiting?"), and STOP reaches it.
+    outcome = await client.line_execute(line, { silent: true, operator: true });
+  } catch (error: unknown) {
+    terminal.output_write('err', `\x1b[31m${error instanceof Error ? error.message : String(error)}\x1b[0m\n`);
+    return;
+  }
+  if (answered || outcome.envelopes.some((envelope: WireEnvelope): boolean => envelope.status === 'error')) {
+    terminal.outcome_write(outcome);
+  }
+  outcomeAdopt(outcome);
+}
+
+/**
+ * The handlers both reflections share, parameterised by where the work lands, how a question is asked, and what
+ * DISMISS means for that reflection.
+ *
+ * @param context - The console and the wire.
+ * @param hooks - The opens.
+ * @param verbSend - Sends a `gather` verb.
+ * @param hostOf - Where the work lands.
+ * @param asks - How a question is asked.
+ * @param own - What DISMISS means.
+ * @returns The handlers.
+ */
+function gatherHandlers_make(context: CohortContext, hooks: CohortHooks, verbSend: GatherPanelHandlers['verb_send'], hostOf: HandlersArgs[0], asks: HandlersArgs[1], own: HandlersArgs[2]): GatherPanelHandlers {
+  return {
+  command_run: (line: string): void => { void context.client.line_execute(line, { silent: true }); },
+  command_show: (line: string): void => context.terminal.line_run(line),
+  note: (text: string): void => context.terminal.line_note(text),
+  image_open: (folderPath: string): void => {
+    void hooks.image_open(hostOf(), folderPath).then((line: string): void => context.terminal.line_note(line));
+  },
+  process_open: (folderPath: string): void => hooks.process_open(hostOf(), { input: folderPath, feed: null, node: null }),
+  ...asks,
+  ...own,
+  verb_send: verbSend,
+  cohort_process: (binding: { input: string; feed: number; node: number }): void => hooks.process_open(hostOf(), binding),
+  feed_open: (feedId: number): void => hooks.feed_open(hostOf(), feedId),
+  };
+}
+
+/**
+ * The band's questions: they stand where the press was, in the band, and on the console's line as well; either
+ * answers (#826).
+ *
+ * @param context - The console.
+ * @param hooks - The band's element.
+ * @returns NAME's and CLEAR's questions.
+ */
+function bandAsks_make(context: CohortContext, hooks: CohortHooks): Pick<GatherPanelHandlers, 'name_ask' | 'confirm_ask'> {
+  // The question stands where the press was, and the press was in the
+  // BAND; the console still records the exchange.
+  // The question stands where the press was — the BAND — and on the
+  // console's line as well; either answers it (#826).
+  const askOnBand = (request: PaneAskRequest): Promise<string | null> =>
+    question_stand(context.terminal, hooks.element_require('header-gather'), request);
+  return {
+  name_ask: (suggest: string): Promise<string | null> => askOnBand({ message: 'Cohort name: ', kind: 'text', suggest, commit: 'NAME IT' }),
+  confirm_ask: async (message: string): Promise<'y' | 'n' | null> => {
+    const answered: string | null = await askOnBand({ message, kind: 'confirm' });
+    return answered === 'y' || answered === 'n' ? answered : null;
+  },
+  };
+}
+
+/**
+ * Builds a GATHER pane showing the session's cohort; its DISMISS closes the pane.
+ *
+ * @param context - The layout, the panels and the subjects.
+ * @param hooks - The pane's questions and the home.
+ * @param cohort - The cohort.
+ * @param handlersMake - Makes a reflection's handlers.
+ * @param id - The pane's id.
+ * @returns The pane.
+ */
+function gatherInstance_build(context: CohortContext, hooks: CohortHooks, cohort: Cohort<GatherSeries>, handlersMake: (...args: HandlersArgs) => GatherPanelHandlers, id: string): PaneInstance {
+  const { panels, subjects } = context;
+  const mount: HTMLElement = hooks.template_stamp('tpl-pane-gather');
+  const panel: GatherPanel = new GatherPanel(mount, hooks.pane_find(mount, '.gather-rows'), handlersMake((): string => id, {
+    name_ask: (suggest: string): Promise<string | null> => hooks.askOnPane_await(id, { message: 'Cohort name: ', kind: 'text', suggest, commit: 'NAME IT' }),
+    // On the pane, where the press was: CLEAR asks before throwing away
+    // a cohort that was never saved.
+    confirm_ask: async (message: string): Promise<'y' | 'n' | null> => {
+      const answered: string | null = await hooks.askOnPane_await(id, { message, kind: 'confirm' });
+      return answered === 'y' || answered === 'n' ? answered : null;
+    },
+  }, {
+    dismiss: (): void => {
+      if (!context.layout.leaf_close(id)) hooks.home_apply();
+      hooks.orphans_dispose();
+      hooks.stage_relight();
+    },
+  }), cohort);
+  panels.set('gather', id, panel);
+  return {
+    id,
+    kind: 'gather',
+    mount,
+    dispose: (): void => {
+      panels.delete(id);
+      subjects.pane_leave(id);
+    },
+  };
+}
+
+/**
+ * Puts the cohort on stage as a pane: the GATHER pane standing is focused, or one opens beside the errand host.
+ *
+ * @param context - The layout and the panels.
+ * @param hooks - The spawn.
+ * @returns False when no pane could open.
+ */
+function gatherPane_stand(context: CohortContext, hooks: CohortHooks): boolean {
+  const { panels } = context;
+  const { layout } = context;
+  const shown: Set<string> = new Set(layout.panes_shown());
+  const standing: string | null = panels.ids('gather').find((id: string): boolean => shown.has(id)) ?? null;
+  if (standing !== null) {
+    layout.focus_set(standing);
+  } else {
+    const host: string = hooks.errandHost_find() ?? 'pacs';
+    const spawned: PaneInstance = hooks.instance_spawn('gather', 'pacs');
+    if (!layout.leaf_split(host, 'col', spawned.id, false)) {
+      paneInstance_dispose(spawned.id);
+      layout.mount_remove(spawned.id);
+      return false;
+    }
+    hooks.birth_record(spawned.id, host, 'col', false);
+    panels.get('gather', spawned.id)?.render_now();
+  }
+  return true;
+}
+
+/**
+ * The GATHER pane on stage, or a new one split beside the host (where a replay says).
+ *
+ * @param context - The layout and the panels.
+ * @param hooks - The spawn and the replay's place.
+ * @param host - The pane it opens beside, when that is on stage.
+ * @returns The pane's id; null when none could open.
+ */
+function gatherPane_resolve(context: CohortContext, hooks: CohortHooks, host: string): string | null {
+  const { panels } = context;
+  const { layout } = context;
+  const shown: Set<string> = new Set(layout.panes_shown());
+  let id: string | null = panels.ids('gather').find((paneId: string): boolean => shown.has(paneId)) ?? null;
+  if (id === null) {
+    const from: string = shown.has(host) ? host : (hooks.errandHost_find() ?? host);
+    const spawned: PaneInstance = hooks.instance_spawn('gather', 'pacs');
+    const place: ReplayPlace | null = hooks.replayPlace_get();
+    if (!layout.leaf_split(from, place?.dir ?? 'row', spawned.id, place?.before ?? false)) {
+      paneInstance_dispose(spawned.id);
+      layout.mount_remove(spawned.id);
+      return null;
+    }
+    hooks.birth_record(spawned.id, from, place?.dir ?? 'row', place?.before ?? false);
+    id = spawned.id;
+  }
+  return id;
+}
+
+/** A `gather.cohort` model's data, read: its members, its name, its feed. */
+interface CohortRead {
+  /** The members, as the views show them. */
+  members: GatherSeries[];
+  /** The cohort's name, when it has one. */
+  name: string | null;
+  /** The feed it was made into, when it was. */
+  feed: GatherFeed | null;
+}
+
+/**
+ * Reads a `gather.cohort` model's data.
+ *
+ * @param data - The model's data.
+ * @returns What it holds; null when it is not an object.
+ */
+function cohortData_read(data: unknown): CohortRead | null {
+  if (data === null || typeof data !== 'object') return null;
+  const held = data as { name?: unknown; feed?: unknown; series?: unknown };
+  const members: GatherSeries[] = Array.isArray(held.series)
+    ? (held.series as KernelMember[]).filter((m: KernelMember): boolean => typeof m?.vfsPath === 'string').map(member_view)
+    : [];
+  const feed = held.feed as GatherFeed | null | undefined;
+  return { members, name: typeof held.name === 'string' ? held.name : null, feed: feed ?? null };
+}
+
+/**
+ * Gathers what was pressed: a study's twenty series are twenty presses in one tick and one verb, not twenty.
+ *
+ * @param pressed - Paths pressed since the last send; one `gather add` carries them all.
+ * @param verbSend - Sends a `gather` verb.
+ * @param entries - What was pressed.
+ */
+function pressed_gather(pressed: string[], verbSend: GatherPanelHandlers['verb_send'], entries: ReadonlyArray<GatherSeries>): void {
+  const first: boolean = pressed.length === 0;
+  for (const entry of entries) if (entry.vfsPath !== '' && !pressed.includes(entry.vfsPath)) pressed.push(entry.vfsPath);
+  if (!first || pressed.length === 0) return;
+  queueMicrotask((): void => {
+    const paths: string[] = pressed.splice(0);
+    if (paths.length > 0) void verbSend(`gather add ${paths.map(arg_quote).join(' ')}`);
+  });
+}
+
+/**
+ * The header's GATHER plate says whether the session is holding anything, and no more.
+ *
+ * @param header - The band's panel, when it is built.
+ */
+function bandPlate_annunciate(header: GatherPanel | null): void {
+  const pill: HTMLElement | null = document.querySelector<HTMLElement>('#header-gather-pill');
+  if (pill === null) return;
+  pill.classList.toggle('panel-gather-empty', (header?.entries_get().length ?? 0) === 0);
+}
+
 /**
  * Wires the cohort to a host.
  *
@@ -119,7 +357,7 @@ export interface CohortModule {
  * @returns The cohort verbs.
  */
 export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'subjects' | 'terminal' | 'client'>, hooks: CohortHooks): CohortModule {
-  const { panels, subjects } = context;
+  const { panels } = context;
   const cohort: Cohort<GatherSeries> = new Cohort<GatherSeries>();
   /** The band's panel, built the first time something is gathered. */
   let header: GatherPanel | null = null;
@@ -133,14 +371,10 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
    * @param data - A `gather.cohort` model's data.
    */
   const adopt = (data: unknown): void => {
-    if (data === null || typeof data !== 'object') return;
-    const held = data as { name?: unknown; feed?: unknown; series?: unknown };
-    const members: GatherSeries[] = Array.isArray(held.series)
-      ? (held.series as KernelMember[]).filter((m: KernelMember): boolean => typeof m?.vfsPath === 'string').map(member_view)
-      : [];
-    const feed = held.feed as GatherFeed | null | undefined;
-    if (header === null && members.length > 0) header = header_build();
-    cohort.state_adopt(members, typeof held.name === 'string' ? held.name : null, feed ?? null);
+    const read: CohortRead | null = cohortData_read(data);
+    if (read === null) return;
+    if (header === null && read.members.length > 0) header = header_build();
+    cohort.state_adopt(read.members, read.name, read.feed);
     annunciate();
     hooks.stage_relight();
   };
@@ -161,25 +395,10 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
    * silently, its cohort adopted before the promise settles — so a caller
    * that awaits it reads the kernel's answer (a name, a feed) straight
    * after. A refusal is written; the whole answer only when asked for.
+   *
+   * @returns Once the cohort is adopted.
    */
-  const verb_send = async (line: string, answered: boolean = false): Promise<void> => {
-    const { terminal, client } = context;
-    terminal.line_echo(line);
-    let outcome: ExecuteOutcome;
-    try {
-      // The operator's own act, not a pane's housekeeping: it reaches the
-      // session bus (another surface redraws), may ask (a pull's "keep
-      // waiting?"), and STOP reaches it.
-      outcome = await client.line_execute(line, { silent: true, operator: true });
-    } catch (error: unknown) {
-      terminal.output_write('err', `\x1b[31m${error instanceof Error ? error.message : String(error)}\x1b[0m\n`);
-      return;
-    }
-    if (answered || outcome.envelopes.some((envelope: WireEnvelope): boolean => envelope.status === 'error')) {
-      terminal.outcome_write(outcome);
-    }
-    outcome_adopt(outcome);
-  };
+  const verb_send = (...args: [line: string, answered?: boolean]): Promise<void> => cohortVerb_send(context, outcome_adopt, ...args);
 
   /** Paths pressed into the cohort since the last send: one `gather add` carries them all. */
   const pressed: string[] = [];
@@ -190,50 +409,23 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
    *
    * @param entries - What was pressed.
    */
-  const press_gather = (entries: ReadonlyArray<GatherSeries>): void => {
-    const first: boolean = pressed.length === 0;
-    for (const entry of entries) if (entry.vfsPath !== '' && !pressed.includes(entry.vfsPath)) pressed.push(entry.vfsPath);
-    if (!first || pressed.length === 0) return;
-    queueMicrotask((): void => {
-      const paths: string[] = pressed.splice(0);
-      if (paths.length > 0) void verb_send(`gather add ${paths.map(arg_quote).join(' ')}`);
-    });
-  };
+  const press_gather = (entries: ReadonlyArray<GatherSeries>): void => { pressed_gather(pressed, verb_send, entries); };
 
   /**
    * The handlers both reflections share, parameterised by where the work
    * lands (`hostOf`), how a question is asked, and what DISMISS means for
    * that reflection.
+   *
+   * @returns The handlers.
    */
-  const handlers_make = (
-    hostOf: () => string,
-    asks: Pick<GatherPanelHandlers, 'name_ask' | 'confirm_ask'>,
-    own: Pick<GatherPanelHandlers, 'dismiss'>,
-  ): GatherPanelHandlers => ({
-    command_run: (line: string): void => { void context.client.line_execute(line, { silent: true }); },
-    command_show: (line: string): void => context.terminal.line_run(line),
-    note: (text: string): void => context.terminal.line_note(text),
-    image_open: (folderPath: string): void => {
-      void hooks.image_open(hostOf(), folderPath).then((line: string): void => context.terminal.line_note(line));
-    },
-    process_open: (folderPath: string): void => hooks.process_open(hostOf(), { input: folderPath, feed: null, node: null }),
-    ...asks,
-    ...own,
-    verb_send,
-    cohort_process: (binding: { input: string; feed: number; node: number }): void => hooks.process_open(hostOf(), binding),
-    feed_open: (feedId: number): void => hooks.feed_open(hostOf(), feedId),
-  });
+  const handlers_make = (...args: HandlersArgs): GatherPanelHandlers => gatherHandlers_make(context, hooks, verb_send, ...args);
 
   /**
    * The block says whether the session is holding anything, and no more. A
    * plate is a NAME — `01-GATHER`, as `02-CALYPSO` is — so the count does
    * not get glued to it; how many, and which, the face itself says.
    */
-  const annunciate = (): void => {
-    const pill: HTMLElement | null = document.querySelector<HTMLElement>('#header-gather-pill');
-    if (pill === null) return;
-    pill.classList.toggle('panel-gather-empty', (header?.entries_get().length ?? 0) === 0);
-  };
+  const annunciate = (): void => { bandPlate_annunciate(header); };
 
   /**
    * Builds the cohort into the header's third face. Its handlers are the
@@ -245,19 +437,7 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
   const header_build = (): GatherPanel => {
     const face: HTMLElement = hooks.element_require('header-gather');
     const host = (): string => hooks.errandHost_find() ?? 'pacs';
-    // The question stands where the press was, and the press was in the
-    // BAND; the console still records the exchange.
-    // The question stands where the press was — the BAND — and on the
-    // console's line as well; either answers it (#826).
-    const askOnBand = (request: PaneAskRequest): Promise<string | null> =>
-      question_stand(context.terminal, hooks.element_require('header-gather'), request);
-    return new GatherPanel(face, hooks.pane_find(face, '.gather-rows'), handlers_make(host, {
-      name_ask: (suggest: string): Promise<string | null> => askOnBand({ message: 'Cohort name: ', kind: 'text', suggest, commit: 'NAME IT' }),
-      confirm_ask: async (message: string): Promise<'y' | 'n' | null> => {
-        const answered: string | null = await askOnBand({ message, kind: 'confirm' });
-        return answered === 'y' || answered === 'n' ? answered : null;
-      },
-    }, {
+    return new GatherPanel(face, hooks.pane_find(face, '.gather-rows'), handlers_make(host, bandAsks_make(context, hooks), {
       dismiss: (): void => {
         document.body.dataset['header'] = 'away';
         bandDismissed = true;
@@ -266,34 +446,7 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
     }), cohort);
   };
 
-  const instance_build = (id: string): PaneInstance => {
-    const mount: HTMLElement = hooks.template_stamp('tpl-pane-gather');
-    const panel: GatherPanel = new GatherPanel(mount, hooks.pane_find(mount, '.gather-rows'), handlers_make((): string => id, {
-      name_ask: (suggest: string): Promise<string | null> => hooks.askOnPane_await(id, { message: 'Cohort name: ', kind: 'text', suggest, commit: 'NAME IT' }),
-      // On the pane, where the press was: CLEAR asks before throwing away
-      // a cohort that was never saved.
-      confirm_ask: async (message: string): Promise<'y' | 'n' | null> => {
-        const answered: string | null = await hooks.askOnPane_await(id, { message, kind: 'confirm' });
-        return answered === 'y' || answered === 'n' ? answered : null;
-      },
-    }, {
-      dismiss: (): void => {
-        if (!context.layout.leaf_close(id)) hooks.home_apply();
-        hooks.orphans_dispose();
-        hooks.stage_relight();
-      },
-    }), cohort);
-    panels.set('gather', id, panel);
-    return {
-      id,
-      kind: 'gather',
-      mount,
-      dispose: (): void => {
-        panels.delete(id);
-        subjects.pane_leave(id);
-      },
-    };
-  };
+  const instance_build = (id: string): PaneInstance => gatherInstance_build(context, hooks, cohort, handlers_make, id);
 
   /** The cohort the session holds, asked of the kernel at boot. */
   const restore = async (): Promise<void> => {
@@ -310,22 +463,7 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
    * nothing is copied and nothing can drift. The band retracts as it goes.
    */
   const stage = (): void => {
-    const { layout } = context;
-    const shown: Set<string> = new Set(layout.panes_shown());
-    const standing: string | null = panels.ids('gather').find((id: string): boolean => shown.has(id)) ?? null;
-    if (standing !== null) {
-      layout.focus_set(standing);
-    } else {
-      const host: string = hooks.errandHost_find() ?? 'pacs';
-      const spawned: PaneInstance = hooks.instance_spawn('gather', 'pacs');
-      if (!layout.leaf_split(host, 'col', spawned.id, false)) {
-        paneInstance_dispose(spawned.id);
-        layout.mount_remove(spawned.id);
-        return;
-      }
-      hooks.birth_record(spawned.id, host, 'col', false);
-      panels.get('gather', spawned.id)?.render_now();
-    }
+    if (!gatherPane_stand(context, hooks)) return;
     document.body.dataset['header'] = 'away';
     bandDismissed = true;
   };
@@ -347,21 +485,8 @@ export function cohort_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
   };
 
   const open = (entries: ReadonlyArray<GatherSeries>, host: string = 'pacs'): string | null => {
-    const { layout } = context;
-    const shown: Set<string> = new Set(layout.panes_shown());
-    let id: string | null = panels.ids('gather').find((paneId: string): boolean => shown.has(paneId)) ?? null;
-    if (id === null) {
-      const from: string = shown.has(host) ? host : (hooks.errandHost_find() ?? host);
-      const spawned: PaneInstance = hooks.instance_spawn('gather', 'pacs');
-      const place: ReplayPlace | null = hooks.replayPlace_get();
-      if (!layout.leaf_split(from, place?.dir ?? 'row', spawned.id, place?.before ?? false)) {
-        paneInstance_dispose(spawned.id);
-        layout.mount_remove(spawned.id);
-        return null;
-      }
-      hooks.birth_record(spawned.id, from, place?.dir ?? 'row', place?.before ?? false);
-      id = spawned.id;
-    }
+    const id: string | null = gatherPane_resolve(context, hooks, host);
+    if (id === null) return null;
     if (panels.get('gather', id) === undefined) return null;
     press_gather(entries);
     return id;

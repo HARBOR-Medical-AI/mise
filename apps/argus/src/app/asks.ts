@@ -92,6 +92,92 @@ export interface Asks {
 }
 
 /**
+ * The pane an errand opens beside: the focused pane when it is on stage, else the first on stage.
+ *
+ * @param context - The layout.
+ * @returns The pane's id, or null when nothing is on stage.
+ */
+function errandHost_locate(context: Pick<HostContext, 'layout'>): string | null {
+  const { layout } = context;
+  const tree: LayoutNode | null = layout.tree_get();
+  if (tree === null) return null;
+  const leaves: string[] = [];
+  const walk = (node: LayoutNode): void => {
+    if ('pane' in node) { leaves.push(node.pane); return; }
+    walk(node.first);
+    walk(node.second);
+  };
+  walk(tree);
+  const focused: string | null = layout.focused_get();
+  if (focused !== null && leaves.includes(focused)) return focused;
+  return leaves[0] ?? null;
+}
+
+/** An errand bar's two working parts. */
+interface ErrandBar {
+  /** The composed path, editable. */
+  field: HTMLInputElement;
+  /** The one verb that commits. */
+  commit: HTMLButtonElement;
+}
+
+/**
+ * An errand's bar across the top of its browser: the question as a caption, the composed path as an editable field,
+ * and the one verb that commits.
+ *
+ * @param body - The browser's body, the bar put first in it.
+ * @param request - The question.
+ * @returns The field and the commit.
+ */
+function errandBar_make(body: HTMLElement, request: SurfaceAsk): ErrandBar {
+  const bar: HTMLElement = document.createElement('div');
+  bar.className = 'errand-bar';
+  body.insertBefore(bar, body.firstChild);
+  const caption: HTMLElement = document.createElement('span');
+  caption.className = 'errand-caption';
+  caption.textContent = request.message.trim();
+  const field: HTMLInputElement = document.createElement('input');
+  field.className = 'errand-path';
+  field.spellcheck = false;
+  const commit: HTMLButtonElement = document.createElement('button');
+  commit.className = 'pacs-capsule errand-commit';
+  commit.textContent = request.commit ?? 'USE THIS';
+  // The path typed IS the answer, whole: the command that asked makes the
+  // holding folder itself and says so, or refuses by name, as a terminal
+  // does; a browser's own frame still carries MKDIR.
+  bar.append(caption, field, commit);
+
+  return { field, commit };
+}
+
+/**
+ * A question on a pane: on the pane when it is on stage; on the question sheet, or the console exposed, when it is not.
+ *
+ * @param context - The pane registry and the console.
+ * @param hooks - The sheet and how the console is exposed.
+ * @param id - The pane.
+ * @param request - The question.
+ * @returns The answer; null when it was abandoned.
+ */
+async function paneQuestion_ask(context: Pick<HostContext, 'paneInstance_get' | 'terminal'>, hooks: AskHooks, id: string, request: PaneAskRequest): Promise<string | null> {
+  const { terminal } = context;
+  const mount: HTMLElement | undefined = context.paneInstance_get(id)?.mount;
+  // A pane that is not on stage cannot carry a question; the console can,
+  // and it exposes itself to do it.
+  if (mount === undefined) {
+    const sheeted: Promise<string | null> | null = hooks.questionSheet_ask?.(request) ?? null;
+    if (sheeted !== null) return sheeted;
+    hooks.console_expose();
+    return terminal.ask_open({
+      message: request.message,
+      kind: request.kind === 'choose' ? 'text' : request.kind,
+      ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
+    });
+  }
+  return question_stand(terminal, mount, request);
+}
+
+/**
  * Wires the asks to a host.
  *
  * @param context - The layout, the panels, the pane mounts and the console.
@@ -99,7 +185,7 @@ export interface Asks {
  * @returns The ask verbs.
  */
 export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'paneInstance_get' | 'terminal'>, hooks: AskHooks): Asks {
-  const { panels, paneInstance_get } = context;
+  const { panels } = context;
   let errandClose: (() => void) | null = null;
   /**
    * The pane whose pressed verb is running a line. A verb lowers to a
@@ -108,21 +194,7 @@ export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'pane
    */
   let askingPane: string | null = null;
 
-  const errandHost_find = (): string | null => {
-    const { layout } = context;
-    const tree: LayoutNode | null = layout.tree_get();
-    if (tree === null) return null;
-    const leaves: string[] = [];
-    const walk = (node: LayoutNode): void => {
-      if ('pane' in node) { leaves.push(node.pane); return; }
-      walk(node.first);
-      walk(node.second);
-    };
-    walk(tree);
-    const focused: string | null = layout.focused_get();
-    if (focused !== null && leaves.includes(focused)) return focused;
-    return leaves[0] ?? null;
-  };
+  const errandHost_find = (): string | null => errandHost_locate(context);
 
   /**
    * An ask is never a box: it borrows the instrument that already shows the
@@ -158,22 +230,7 @@ export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'pane
       layout.mount_remove(spawned.id);
       return null;
     }
-    const bar: HTMLElement = document.createElement('div');
-    bar.className = 'errand-bar';
-    body.insertBefore(bar, body.firstChild);
-    const caption: HTMLElement = document.createElement('span');
-    caption.className = 'errand-caption';
-    caption.textContent = request.message.trim();
-    const field: HTMLInputElement = document.createElement('input');
-    field.className = 'errand-path';
-    field.spellcheck = false;
-    const commit: HTMLButtonElement = document.createElement('button');
-    commit.className = 'pacs-capsule errand-commit';
-    commit.textContent = request.commit ?? 'USE THIS';
-    // The path typed IS the answer, whole: the command that asked makes the
-    // holding folder itself and says so, or refuses by name, as a terminal
-    // does; a browser's own frame still carries MKDIR.
-    bar.append(caption, field, commit);
+    const { field, commit } = errandBar_make(body, request);
 
     /** Composes the answer from where the browser stands. */
     const path_compose = (): void => {
@@ -227,23 +284,7 @@ export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'pane
     return provoker;
   };
 
-  const askOnPane_await = async (id: string, request: PaneAskRequest): Promise<string | null> => {
-    const { terminal } = context;
-    const mount: HTMLElement | undefined = paneInstance_get(id)?.mount;
-    // A pane that is not on stage cannot carry a question; the console can,
-    // and it exposes itself to do it.
-    if (mount === undefined) {
-      const sheeted: Promise<string | null> | null = hooks.questionSheet_ask?.(request) ?? null;
-      if (sheeted !== null) return sheeted;
-      hooks.console_expose();
-      return terminal.ask_open({
-        message: request.message,
-        kind: request.kind === 'choose' ? 'text' : request.kind,
-        ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
-      });
-    }
-    return question_stand(terminal, mount, request);
-  };
+  const askOnPane_await = (id: string, request: PaneAskRequest): Promise<string | null> => paneQuestion_ask(context, hooks, id, request);
 
   return { errandHost_find, errand_open, errand_abandon, verbLine_run, askingPane_take, askOnPane_await };
 }

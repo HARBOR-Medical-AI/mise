@@ -802,6 +802,128 @@ export class ArgusClient {
   }
 
   /**
+   * A line's result: its request resolved; its envelopes to the shared instruments unless a pane claimed it.
+   *
+   * @param message - The message.
+   */
+  private result_take(message: Extract<ServerMessage, Record<'type', 'result'>>): void {
+    this.silentIds.delete(message.id);
+    const request: PendingExecute | undefined = this.pending.get(message.id);
+    if (request) {
+      this.pending.delete(message.id);
+      request.resolve({ envelopes: message.envelopes, liveChannels: request.liveChannels, ...(message.exitCode === undefined ? {} : { exitCode: message.exitCode }) });
+    }
+    // A pane-claimed request (observe: false) resolves to its issuer
+    // alone; everything else feeds the shared instruments.
+    if (request === undefined || request.observed) {
+      for (const envelope of message.envelopes) {
+        this.handlers.envelope_observe?.(envelope);
+      }
+    }
+  }
+
+  /**
+   * A completion's answer, to the request that asked.
+   *
+   * @param message - The message.
+   */
+  private completion_take(message: Extract<ServerMessage, Record<'type', 'complete'>>): void {
+    const request: PendingComplete | undefined = this.pendingCompletions.get(message.id);
+    if (request) {
+      this.pendingCompletions.delete(message.id);
+      request.resolve({ candidates: message.candidates, prefix: message.prefix });
+    }
+  }
+
+  /**
+   * The session refused a request: the line or the completion that asked is rejected with why.
+   *
+   * @param message - The message.
+   */
+  private error_take(message: Extract<ServerMessage, Record<'type', 'error'>>): void {
+    if (message.id !== undefined) {
+      const request: PendingExecute | undefined = this.pending.get(message.id);
+      if (request) {
+        this.pending.delete(message.id);
+        request.reject(new Error(message.reason));
+      }
+      const completion: PendingComplete | undefined = this.pendingCompletions.get(message.id);
+      if (completion) {
+        this.pendingCompletions.delete(message.id);
+        completion.reject(new Error(message.reason));
+      }
+    }
+  }
+
+  /**
+   * A question the session put to this surface, asked here and answered, or refused when the surface cannot ask.
+   *
+   * @param message - The message.
+   */
+  private prompt_take(message: Extract<ServerMessage, Record<'type', 'prompt'>>): void {
+    const ask = this.handlers.ask_receive;
+    if (ask === undefined) {
+      this.reply_send({ type: 'promptError', promptId: message.promptId, reason: 'this surface has no way to ask' });
+      return;
+    }
+    const promptId: string = message.promptId;
+    void ask(surfaceAsk_read(message)).then((answer: string | null): void => {
+      if (answer === null) {
+        // Abandoning is an answer: the command is told, and says what
+        // it did not do.
+        this.reply_send({ type: 'promptError', promptId, reason: 'the operator abandoned the question' });
+        return;
+      }
+      this.reply_send({ type: 'promptAnswer', promptId, answer });
+    }).catch((error: unknown): void => {
+      const reason: string = error instanceof Error ? error.message : 'the question could not be answered';
+      this.reply_send({ type: 'promptError', promptId, reason });
+    });
+  }
+
+  /**
+   * Output of a line: its live channel noted for its request, and handed on unless the line is silent.
+   *
+   * @param message - The message.
+   */
+  private output_take(message: Extract<ServerMessage, Record<'type', 'output'>>): void {
+    if (message.channel === 'data' || message.channel === 'err') {
+      this.pending.get(message.id)?.liveChannels.add(message.channel);
+    }
+    if (!this.silentIds.has(message.id)) {
+      this.handlers.output_receive?.(message.channel, message.chunk);
+    }
+  }
+
+  /**
+   * A session envelope: the daemon's own to the ambient channel; another surface's handed on and observed.
+   *
+   * @param message - The message.
+   */
+  private session_take(message: Extract<ServerMessage, Record<'type', 'session'>>): void {
+    if (message.surface === DAEMON_SURFACE) {
+      this.handlers.ambient_receive?.(message.envelope);
+      return;
+    }
+    this.handlers.session_receive?.(message.surface, message.envelope, message.terminal);
+    this.handlers.envelope_observe?.(message.envelope);
+  }
+
+  /**
+   * Which listing the session's numbers count, handed on.
+   *
+   * @param message - The message.
+   */
+  private numbered_take(message: Extract<ServerMessage, Record<'type', 'numbered'>>): void {
+    this.handlers.numbered_receive?.({
+      id: message.id,
+      source: message.source,
+      rows: message.rows,
+      handles: message.handles,
+    });
+  }
+
+  /**
    * Routes one daemon message: correlated results and output to their pending
    * command, session traffic to the handlers, and capability requests to
    * their refusal replies.
@@ -817,36 +939,15 @@ export class ArgusClient {
     }
     switch (message.type) {
       case 'result': {
-        this.silentIds.delete(message.id);
-        const request: PendingExecute | undefined = this.pending.get(message.id);
-        if (request) {
-          this.pending.delete(message.id);
-          request.resolve({ envelopes: message.envelopes, liveChannels: request.liveChannels, ...(message.exitCode === undefined ? {} : { exitCode: message.exitCode }) });
-        }
-        // A pane-claimed request (observe: false) resolves to its issuer
-        // alone; everything else feeds the shared instruments.
-        if (request === undefined || request.observed) {
-          for (const envelope of message.envelopes) {
-            this.handlers.envelope_observe?.(envelope);
-          }
-        }
+        this.result_take(message);
         break;
       }
       case 'complete': {
-        const request: PendingComplete | undefined = this.pendingCompletions.get(message.id);
-        if (request) {
-          this.pendingCompletions.delete(message.id);
-          request.resolve({ candidates: message.candidates, prefix: message.prefix });
-        }
+        this.completion_take(message);
         break;
       }
       case 'output': {
-        if (message.channel === 'data' || message.channel === 'err') {
-          this.pending.get(message.id)?.liveChannels.add(message.channel);
-        }
-        if (!this.silentIds.has(message.id)) {
-          this.handlers.output_receive?.(message.channel, message.chunk);
-        }
+        this.output_take(message);
         break;
       }
       case 'progress': {
@@ -858,12 +959,7 @@ export class ArgusClient {
         break;
       }
       case 'session': {
-        if (message.surface === DAEMON_SURFACE) {
-          this.handlers.ambient_receive?.(message.envelope);
-          break;
-        }
-        this.handlers.session_receive?.(message.surface, message.envelope, message.terminal);
-        this.handlers.envelope_observe?.(message.envelope);
+        this.session_take(message);
         break;
       }
       case 'watched': {
@@ -876,54 +972,21 @@ export class ArgusClient {
       case 'terminalOpened': case 'terminalData': case 'terminalExit': this.terminalMessage_handle(message); break;
       case 'closing': this.handlers.closing_receive?.(message.cause); break;
       case 'numbered': {
-        this.handlers.numbered_receive?.({
-          id: message.id,
-          source: message.source,
-          rows: message.rows,
-          handles: message.handles,
-        });
+        this.numbered_take(message);
         break;
       }
       case 'promptline': this.handlers.promptline_receive?.(message.context); break;
       case 'telemetry': this.handlers.telemetry_receive?.(message.index, { lane: message.lane, cube: message.cube, state: message.state, surfaces: message.surfaces }); break;
       case 'regard': this.handlers.regard_receive?.(message.regard); break;
       case 'error': {
-        if (message.id !== undefined) {
-          const request: PendingExecute | undefined = this.pending.get(message.id);
-          if (request) {
-            this.pending.delete(message.id);
-            request.reject(new Error(message.reason));
-          }
-          const completion: PendingComplete | undefined = this.pendingCompletions.get(message.id);
-          if (completion) {
-            this.pendingCompletions.delete(message.id);
-            completion.reject(new Error(message.reason));
-          }
-        }
+        this.error_take(message);
         break;
       }
       // A question the session put to this surface. Everything else the
       // engine may delegate is still refused in its own vocabulary, so it
       // fails cleanly rather than hanging.
       case 'prompt': {
-        const ask = this.handlers.ask_receive;
-        if (ask === undefined) {
-          this.reply_send({ type: 'promptError', promptId: message.promptId, reason: 'this surface has no way to ask' });
-          break;
-        }
-        const promptId: string = message.promptId;
-        void ask(surfaceAsk_read(message)).then((answer: string | null): void => {
-          if (answer === null) {
-            // Abandoning is an answer: the command is told, and says what
-            // it did not do.
-            this.reply_send({ type: 'promptError', promptId, reason: 'the operator abandoned the question' });
-            return;
-          }
-          this.reply_send({ type: 'promptAnswer', promptId, answer });
-        }).catch((error: unknown): void => {
-          const reason: string = error instanceof Error ? error.message : 'the question could not be answered';
-          this.reply_send({ type: 'promptError', promptId, reason });
-        });
+        this.prompt_take(message);
         break;
       }
       case 'pipe': {

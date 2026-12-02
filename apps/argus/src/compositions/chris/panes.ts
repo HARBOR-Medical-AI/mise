@@ -12,6 +12,7 @@
 import { DAG_MODEL_KINDS, feedDagModelSchema, type FeedDagModel, path_quote } from '@fnndsc/menu';
 import type { ArgusClient, ExecuteOutcome } from '../../calypso/client.js';
 import { DagPanel } from '../../features/dag/panel.js';
+import type { UniversePanelHandlers } from '../../features/universe/face.js';
 import { UniversePanel } from '../../features/universe/panel.js';
 import type { FilesPanel } from '../../features/files/panel.js';
 import type { PaneInstance, PanelRoster } from '../../app/panes.js';
@@ -59,6 +60,94 @@ export interface ChrisPanes {
 }
 
 /**
+ * The UNIVERSE pane's handlers: its feeds' rows, what a node or a feed opens, its notes to the console.
+ *
+ * @param ctx - What the pane reaches.
+ * @param id - The pane's id.
+ * @param panelGet - The pane's panel, once it is made (read only when a handler runs).
+ * @returns The handlers.
+ */
+function universeHandlers_make(ctx: ChrisPaneContext, id: string, panelGet: () => UniversePanel): UniversePanelHandlers {
+  return {
+    // The entered feed is watched, as a RUNS pane watches the feed it shows.
+    watch_set: (subject: string, on: boolean): void => {
+      if (on) ctx.client().watch_send(subject);
+      else ctx.client().unwatch_send(subject);
+    },
+    // The entered feed's note, tags and name, as a RUNS pane's (a-feed-has-one-view).
+    ...(({ feed_entered, feed_note, feed_tag, feed_rename, feed_untag }) => ({ feed_entered, feed_note, feed_tag, feed_rename, feed_untag }))(feedRowHandlers_make(ctx.context(), id, ctx.feedVerbs())),
+    command_run: (line: string): void => {
+      void ctx.client()
+        .line_execute(line, { silent: true, observe: false })
+        .then((outcome: ExecuteOutcome): void => {
+          for (const envelope of outcome.envelopes) panelGet().envelope_observe(envelope);
+        });
+    },
+    // The descent asks the kernel for the feed's graph: the same
+    // `feed diagram` the RUNS pane draws, taken silently here.
+    feed_dag: async (feedId: number): Promise<FeedDagModel | null> => {
+      const outcome: ExecuteOutcome = await ctx.client().line_execute(`feed diagram feed_${feedId}`, { silent: true, observe: false });
+      for (const envelope of outcome.envelopes) {
+        if (envelope.model?.kind !== DAG_MODEL_KINDS.feedDag) continue;
+        const parsed = feedDagModelSchema.safeParse(envelope.model.data);
+        if (parsed.success) return parsed.data;
+      }
+      return null;
+    },
+    node_enter: (vfsPath: string): void => {
+      ctx.terminal().line_run(`cd ${path_quote(vfsPath)}`);
+    },
+    // ENTER NODE flies in: the camera into the sphere, a rooted browser
+    // of the node's data inside it, Esc back out — the DAG pane's dive.
+    node_dive: (vfsPath: string): void => {
+      ctx.nodeOverlay_open(id, vfsPath.replace(/\/data$/, ''));
+    },
+    node_process: (node: { vfsPath: string; instanceId: number; label: string }): void => {
+      const feed: number | null = feedOf_path(node.vfsPath)
+        ?? (/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) === null
+          ? null
+          : Number((/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) as RegExpExecArray)[1]));
+      const input: string = ctx.promptUser() === null
+        ? node.vfsPath
+        : node.vfsPath.replace(/^\/proc\/jobs\//, `/home/${ctx.promptUser()}/feeds/`);
+      ctx.process_open(id, { input, feed, node: node.instanceId });
+    },
+    feed_open: (feedId: number): void => {
+      ctx.runs_show();
+      ctx.dag_primary().feed_enter(feedId);
+    },
+    // OPEN IN /BIN: the plugin's newest entry, opened in the browser as
+    // every /bin entry opens — its one-node graph.
+    plugin_open: (plugin: string): void => {
+      void (async (): Promise<void> => {
+        const outcome: ExecuteOutcome = await ctx.client().line_execute('ls /bin', { silent: true, observe: false });
+        const names: string[] = [];
+        for (const envelope of outcome.envelopes) {
+          if (envelope.model?.kind !== 'fs.listing') continue;
+          // One listing per path asked for.
+          const data: unknown = envelope.model.data;
+          const listings = (Array.isArray(data) ? data : [data]) as Array<{ items?: Array<{ name: string }> }>;
+          for (const listing of listings) for (const item of listing.items ?? []) names.push(item.name);
+        }
+        const entry: string | undefined = names
+          .filter((name: string): boolean => name.startsWith(`${plugin}-v`))
+          .sort((a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true }))
+          .pop();
+        if (entry === undefined) {
+          ctx.terminal().line_note(`universe: ${plugin} is not in /bin`);
+          return;
+        }
+        element_require('gutter-files').click();
+        ctx.binEntry_show('files', ctx.panels().get('files', 'files') as FilesPanel, `/bin/${entry}`, 'plugin');
+      })().catch((error: unknown): void => {
+        ctx.terminal().line_note(`universe: could not open ${plugin} in /bin: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    },
+    note: (line: string): void => ctx.terminal().line_note(line),
+  };
+}
+
+/**
  * Builds a UNIVERSE pane: the space of everything run here.
  *
  * @param ctx - What it reaches.
@@ -88,83 +177,7 @@ function universe_build(ctx: ChrisPaneContext, id: string): PaneInstance {
         openPill: mount.querySelector<HTMLElement>('.universe-open'),
         frame: mount.querySelector<HTMLElement>('.mode-frame'),
       },
-      {
-        // The entered feed is watched, as a RUNS pane watches the feed it shows.
-        watch_set: (subject: string, on: boolean): void => {
-          if (on) ctx.client().watch_send(subject);
-          else ctx.client().unwatch_send(subject);
-        },
-        // The entered feed's note, tags and name, as a RUNS pane's (a-feed-has-one-view).
-        ...(({ feed_entered, feed_note, feed_tag, feed_rename, feed_untag }) => ({ feed_entered, feed_note, feed_tag, feed_rename, feed_untag }))(feedRowHandlers_make(ctx.context(), id, ctx.feedVerbs())),
-        command_run: (line: string): void => {
-          void ctx.client()
-            .line_execute(line, { silent: true, observe: false })
-            .then((outcome: ExecuteOutcome): void => {
-              for (const envelope of outcome.envelopes) panel.envelope_observe(envelope);
-            });
-        },
-        // The descent asks the kernel for the feed's graph: the same
-        // `feed diagram` the RUNS pane draws, taken silently here.
-        feed_dag: async (feedId: number): Promise<FeedDagModel | null> => {
-          const outcome: ExecuteOutcome = await ctx.client().line_execute(`feed diagram feed_${feedId}`, { silent: true, observe: false });
-          for (const envelope of outcome.envelopes) {
-            if (envelope.model?.kind !== DAG_MODEL_KINDS.feedDag) continue;
-            const parsed = feedDagModelSchema.safeParse(envelope.model.data);
-            if (parsed.success) return parsed.data;
-          }
-          return null;
-        },
-        node_enter: (vfsPath: string): void => {
-          ctx.terminal().line_run(`cd ${path_quote(vfsPath)}`);
-        },
-        // ENTER NODE flies in: the camera into the sphere, a rooted browser
-        // of the node's data inside it, Esc back out — the DAG pane's dive.
-        node_dive: (vfsPath: string): void => {
-          ctx.nodeOverlay_open(id, vfsPath.replace(/\/data$/, ''));
-        },
-        node_process: (node: { vfsPath: string; instanceId: number; label: string }): void => {
-          const feed: number | null = feedOf_path(node.vfsPath)
-            ?? (/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) === null
-              ? null
-              : Number((/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) as RegExpExecArray)[1]));
-          const input: string = ctx.promptUser() === null
-            ? node.vfsPath
-            : node.vfsPath.replace(/^\/proc\/jobs\//, `/home/${ctx.promptUser()}/feeds/`);
-          ctx.process_open(id, { input, feed, node: node.instanceId });
-        },
-        feed_open: (feedId: number): void => {
-          ctx.runs_show();
-          ctx.dag_primary().feed_enter(feedId);
-        },
-        // OPEN IN /BIN: the plugin's newest entry, opened in the browser as
-        // every /bin entry opens — its one-node graph.
-        plugin_open: (plugin: string): void => {
-          void (async (): Promise<void> => {
-            const outcome: ExecuteOutcome = await ctx.client().line_execute('ls /bin', { silent: true, observe: false });
-            const names: string[] = [];
-            for (const envelope of outcome.envelopes) {
-              if (envelope.model?.kind !== 'fs.listing') continue;
-              // One listing per path asked for.
-              const data: unknown = envelope.model.data;
-              const listings = (Array.isArray(data) ? data : [data]) as Array<{ items?: Array<{ name: string }> }>;
-              for (const listing of listings) for (const item of listing.items ?? []) names.push(item.name);
-            }
-            const entry: string | undefined = names
-              .filter((name: string): boolean => name.startsWith(`${plugin}-v`))
-              .sort((a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true }))
-              .pop();
-            if (entry === undefined) {
-              ctx.terminal().line_note(`universe: ${plugin} is not in /bin`);
-              return;
-            }
-            element_require('gutter-files').click();
-            ctx.binEntry_show('files', ctx.panels().get('files', 'files') as FilesPanel, `/bin/${entry}`, 'plugin');
-          })().catch((error: unknown): void => {
-            ctx.terminal().line_note(`universe: could not open ${plugin} in /bin: ${error instanceof Error ? error.message : String(error)}`);
-          });
-        },
-        note: (line: string): void => ctx.terminal().line_note(line),
-      },
+      universeHandlers_make(ctx, id, (): UniversePanel => panel),
       localKeyStore(),
     );
     ctx.panels().set('universe', id, panel);

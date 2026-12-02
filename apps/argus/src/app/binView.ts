@@ -293,6 +293,72 @@ export function diagramModes_wire(mount: HTMLElement, scene: ChrisSpace, panel: 
 }
 
 /**
+ * Reads a registered pipeline as its authored graph, or null when it has no diagram.
+ *
+ * @param context - The wire it is read over.
+ * @param path - The entry's path.
+ * @returns The graph.
+ */
+async function pipelineGraph_read(context: Pick<HostContext, 'client'>, path: string): Promise<BinGraph | null> {
+  const specifier: string = /_id(\d+)$/.exec(path)?.[1] ?? path.replace(/^.*\//, '');
+  // Asked together: the summary is a cache-only read and the diagram a
+  // slow one, and making the stage wait on the text buys nothing.
+  const [summary, diagram]: [ExecuteOutcome, ExecuteOutcome] = await Promise.all([
+    context.client.line_execute(`cat ${path_quote(path)}`, { silent: true, observe: false }),
+    context.client.line_execute(`pipeline diagram ${arg_quote(specifier)}`, { silent: true, observe: false }),
+  ]);
+  const text: string = summary.envelopes.map((envelope): string => envelope.rendered).join('\n');
+  for (const envelope of diagram.envelopes) {
+    if (envelope.model?.kind !== DAG_MODEL_KINDS.pipelineDiagram) continue;
+    const parsed = pipelineDiagramModelSchema.safeParse(envelope.model.data);
+    if (!parsed.success) continue;
+    const authored: Map<string, PipelineDiagramNode> = new Map(
+      parsed.data.nodes.map((node: PipelineDiagramNode): [string, PipelineDiagramNode] => [node.id, node]),
+    );
+    return {
+      text: binText_highlight(text),
+      nodes: parsed.data.nodes.map((node: PipelineDiagramNode): SceneNode => ({
+        id: node.id,
+        label: node.label,
+        parentIds: node.parentIds,
+        joinParentIds: node.joinParentIds,
+      })),
+      facts_show: (facts: HTMLElement, nodeId: string, immersed: boolean, shown: BinForm | null): void => {
+        const titles: string[] = parsed.data.nodes.map((node: PipelineDiagramNode): string => node.label);
+        facts_paint(facts, pipelineNodeRows_build(authored.get(nodeId), immersed, shown !== null, titles), immersed, shown);
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * Reads a registered plugin as the one-node graph it is, or null when the kernel could not read it.
+ *
+ * @param context - The wire it is read over.
+ * @param path - The entry's path.
+ * @returns The graph.
+ */
+async function pluginGraph_read(context: Pick<HostContext, 'client'>, path: string): Promise<BinGraph | null> {
+  const entry: string = path.replace(/^.*\//, '');
+  const outcome: ExecuteOutcome = await context.client.line_execute(`plugin info ${arg_quote(entry)}`, { silent: true, observe: false });
+  for (const envelope of outcome.envelopes) {
+    if (envelope.model?.kind !== PLUGIN_INFO_MODEL_KIND) continue;
+    const parsed = pluginInfoModelSchema.safeParse(envelope.model.data);
+    if (!parsed.success) continue;
+    const model: PluginInfoModel = parsed.data;
+    return {
+      text: '',
+      nodes: [{ id: entry, label: model.name, parentIds: [], joinParentIds: [] }],
+      facts_show: (facts: HTMLElement, _nodeId: string, immersed: boolean, shown: BinForm | null): void => {
+        facts_paint(facts, pluginRows_build(model, immersed, shown !== null), immersed, shown);
+      },
+    };
+  }
+  return null;
+}
+
+/**
  * Wires the /bin view to a host.
  *
  * @param context - The wire the entries are read over.
@@ -356,58 +422,10 @@ export function binView_wire(context: Pick<HostContext, 'client'>, hooks: BinVie
   };
 
   /** Reads a registered pipeline as its authored graph, or null when it has no diagram. */
-  const pipelineGraph_fetch = async (path: string): Promise<BinGraph | null> => {
-    const specifier: string = /_id(\d+)$/.exec(path)?.[1] ?? path.replace(/^.*\//, '');
-    // Asked together: the summary is a cache-only read and the diagram a
-    // slow one, and making the stage wait on the text buys nothing.
-    const [summary, diagram]: [ExecuteOutcome, ExecuteOutcome] = await Promise.all([
-      context.client.line_execute(`cat ${path_quote(path)}`, { silent: true, observe: false }),
-      context.client.line_execute(`pipeline diagram ${arg_quote(specifier)}`, { silent: true, observe: false }),
-    ]);
-    const text: string = summary.envelopes.map((envelope): string => envelope.rendered).join('\n');
-    for (const envelope of diagram.envelopes) {
-      if (envelope.model?.kind !== DAG_MODEL_KINDS.pipelineDiagram) continue;
-      const parsed = pipelineDiagramModelSchema.safeParse(envelope.model.data);
-      if (!parsed.success) continue;
-      const authored: Map<string, PipelineDiagramNode> = new Map(
-        parsed.data.nodes.map((node: PipelineDiagramNode): [string, PipelineDiagramNode] => [node.id, node]),
-      );
-      return {
-        text: binText_highlight(text),
-        nodes: parsed.data.nodes.map((node: PipelineDiagramNode): SceneNode => ({
-          id: node.id,
-          label: node.label,
-          parentIds: node.parentIds,
-          joinParentIds: node.joinParentIds,
-        })),
-        facts_show: (facts: HTMLElement, nodeId: string, immersed: boolean, shown: BinForm | null): void => {
-          const titles: string[] = parsed.data.nodes.map((node: PipelineDiagramNode): string => node.label);
-          facts_paint(facts, pipelineNodeRows_build(authored.get(nodeId), immersed, shown !== null, titles), immersed, shown);
-        },
-      };
-    }
-    return null;
-  };
+  const pipelineGraph_fetch = (path: string): Promise<BinGraph | null> => pipelineGraph_read(context, path);
 
   /** Reads a registered plugin as the one-node graph it is, or null when the kernel could not read it. */
-  const pluginGraph_fetch = async (path: string): Promise<BinGraph | null> => {
-    const entry: string = path.replace(/^.*\//, '');
-    const outcome: ExecuteOutcome = await context.client.line_execute(`plugin info ${arg_quote(entry)}`, { silent: true, observe: false });
-    for (const envelope of outcome.envelopes) {
-      if (envelope.model?.kind !== PLUGIN_INFO_MODEL_KIND) continue;
-      const parsed = pluginInfoModelSchema.safeParse(envelope.model.data);
-      if (!parsed.success) continue;
-      const model: PluginInfoModel = parsed.data;
-      return {
-        text: '',
-        nodes: [{ id: entry, label: model.name, parentIds: [], joinParentIds: [] }],
-        facts_show: (facts: HTMLElement, _nodeId: string, immersed: boolean, shown: BinForm | null): void => {
-          facts_paint(facts, pluginRows_build(model, immersed, shown !== null), immersed, shown);
-        },
-      };
-    }
-    return null;
-  };
+  const pluginGraph_fetch = (path: string): Promise<BinGraph | null> => pluginGraph_read(context, path);
 
   /**
    * The form a /bin entry's graph is, when the pane is a catalogue bound to
