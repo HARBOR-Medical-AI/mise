@@ -580,6 +580,25 @@ describe('builtin_pipeline', () => {
     });
   });
 
+  it('refuses a --paramFile in a virtual place, an unreadable one, and one that is not YAML, before anything runs', async () => {
+    mockCwd = '/home/me/feeds/feed_1/pl-dircopy_5/data';
+    mockResolve.mockResolvedValue(ok({ name: 'MyPipe', id: 7 }));
+    const virtual = await builtin_pipeline(['run', 'MyPipe', '--paramFile', '/proc/jobs/x.yaml']);
+    expect(virtual.status).toBe('error');
+    expect(mockErrLine).toHaveBeenLastCalledWith(expect.stringContaining("--paramFile must name a readable CFS file, not '/proc/jobs/x.yaml'"));
+    expect(mockFileContentGet).not.toHaveBeenCalled();
+    mockStackPop.mockReturnValue({ message: 'no such file' });
+    const unreadable = await builtin_pipeline(['run', 'MyPipe', '--paramFile', '~/params/none.yaml']);
+    expect(unreadable.status).toBe('error');
+    expect(mockErrLine).toHaveBeenLastCalledWith(expect.stringContaining('pipeline run: no such file'));
+    mockFileContentGet.mockResolvedValue(ok('a: [unclosed'));
+    const broken = await builtin_pipeline(['run', 'MyPipe', '--paramFile', '~/params/run.yaml']);
+    expect(broken.status).toBe('error');
+    expect(mockErrLine).toHaveBeenLastCalledWith(expect.stringContaining('pipeline run: invalid parameter YAML:'));
+    expect(mockRun).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+  });
+
   it('requires a name for source', async () => {
     const result = await builtin_pipeline(['source']);
     expect(result.renderedErr).toContain('pipeline: source: missing operand <pipeline>');

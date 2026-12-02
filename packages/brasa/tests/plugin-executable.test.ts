@@ -88,6 +88,37 @@ describe('pluginExecutable_handle', () => {
     });
   });
 
+  it('says why a README could not be fetched, and when there is none', async () => {
+    const { spinner } = await import('../src/lib/spinner.js');
+    mockReadmeFetch.mockRejectedValue(new Error('network down'));
+    const failed = await pluginExecutable_handle('pl-example-v1.2.2', ['--readme']);
+    expect(failed?.rendered).toContain('Failed to fetch README: network down');
+    expect(spinner.stop).toHaveBeenCalledTimes(1);
+    mockReadmeFetch.mockResolvedValue(null);
+    const none = await pluginExecutable_handle('pl-example-v1.2.2', ['--readme']);
+    expect(none?.rendered).toContain('No README found for pl-example v1.2.2.');
+  });
+
+  it('finds the exact version among every version when the first answer is another, and says when none is', async () => {
+    mockPluginsList.mockResolvedValue({ tableData: [{ id: 1, name: 'pl-example', version: '9.9.9' }] });
+    mockPluginsListAll.mockResolvedValue({ tableData: [{ id: 1, name: 'pl-example', version: '9.9.9' }, { id: 271, name: 'pl-example', version: '1.2.2' }] });
+    const found = await pluginExecutable_handle('pl-example-v1.2.2', ['--parameters']);
+    expect(found?.rendered).toContain('Resolved Plugin: pl-example v1.2.2 (ID: 271)');
+    mockPluginsListAll.mockResolvedValue({ tableData: [] });
+    const missing = await pluginExecutable_handle('pl-example-v1.2.2', ['--readme', '--raw']);
+    expect(missing?.rendered).toContain('Plugin pl-example v1.2.2 not found.');
+    expect(missing?.rendered).not.toContain('Resolving plugin');
+  });
+
+  it('pushes a resolve that threw onto the error stack, and says the plugin was not found', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    mockPluginsList.mockRejectedValue(new Error('CUBE down'));
+    const envelope = await pluginExecutable_handle('pl-example-v1.2.2', ['--parameters']);
+    expect(envelope?.rendered).toContain('Plugin pl-example v1.2.2 not found.');
+    expect(errorStack.stack_push).toHaveBeenCalledWith('error', 'Error resolving plugin: CUBE down');
+    expect(mockParameters).not.toHaveBeenCalled();
+  });
+
   it('resolves and delegates parameter listing', async () => {
     const envelope = await pluginExecutable_handle('pl-example-v1.2.2', ['--parameters']);
 

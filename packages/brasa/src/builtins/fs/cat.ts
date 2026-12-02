@@ -413,6 +413,85 @@ export async function builtin_cat(args: string[]): Promise<CommandEnvelope> {
 }
 
 /**
+ * What a `cat` line has said so far: the text, the failures, one outcome
+ * per file.
+ */
+class CatReport {
+  /** The files' text, in order. */
+  rendered: string = '';
+  /** Every failure, said in order. */
+  renderedErr: string = '';
+  /** One outcome per file. */
+  readonly outcomes: CatOutcome[] = [];
+  /** Whether any file failed. */
+  anyFailed: boolean = false;
+
+  /**
+   * Notes a file that could not be read: said, counted, and the status set.
+   *
+   * @param pathArg - The file as typed.
+   * @param reason - Why, already stripped of its debug prefix.
+   * @param binary - Whether it was read as binary.
+   */
+  failure_note(pathArg: string, reason: string, binary: boolean): void {
+    this.renderedErr += `${chalk.red(`cat: ${pathArg}: ${reason}`)}\n`;
+    this.outcomes.push({ path: pathArg, ok: false, binary });
+    this.anyFailed = true;
+    exitCode_set(1);
+  }
+
+  /**
+   * The line's envelope: the text, the failures, and the outcomes as its model.
+   *
+   * @returns An error envelope when any file failed, ok otherwise.
+   */
+  envelope_build(): CommandEnvelope {
+    const model: { kind: string; data: CatOutcome[] } = { kind: 'fs.cat', data: this.outcomes };
+    if (this.anyFailed) {
+      const envelope: CommandEnvelope = envelope_error(this.rendered, undefined, this.renderedErr || undefined);
+      envelope.model = model;
+      return envelope;
+    }
+    const envelope: CommandEnvelope = envelope_ok(this.rendered, model);
+    return envelope;
+  }
+}
+
+/**
+ * Why a read threw, as a failure says it.
+ *
+ * @param error - What was thrown.
+ * @returns The message, stripped of its debug prefix.
+ */
+function thrownReason_read(error: unknown): string {
+  const message: string = error instanceof Error ? error.message : String(error);
+  return error_stripDebugPrefix(message);
+}
+
+/**
+ * Why a read failed, taken off the error stack.
+ *
+ * @returns The stack's message, stripped of its debug prefix, or 'Unknown error'.
+ */
+function stackReason_take(): string {
+  const error: StackMessage | undefined = errorStack.stack_pop();
+  return error ? error_stripDebugPrefix(error.message) : 'Unknown error';
+}
+
+/**
+ * Says, on the err channel, that a file is read as binary, and how to ask
+ * for that explicitly.
+ *
+ * @param pathArg - The file as typed.
+ * @param target - Where it resolved.
+ */
+function binaryNotice_say(pathArg: string, target: string): void {
+  sink_get().err_write(`${chalk.cyan(`Info: ${pathArg} detected as binary file (${path.extname(target)}), using binary mode.`)}\n`);
+  sink_get().err_write(`${chalk.cyan('Tip: Use "cat --binary <file>" to explicitly request binary mode.')}\n`);
+  sink_get().err_write('\n');
+}
+
+/**
  * Prints files: the shared typed core behind the parsed builtin and the
  * typed API.
  *
@@ -430,20 +509,14 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
   // rejection that dumped an axios request object, auth header and all
   // (#465). A path that cannot be resolved is reported like any other
   // unreadable file, and the rest of the line still runs.
+  const report: CatReport = new CatReport();
   const targets: CatTarget[] = [];
-  let renderedErr: string = '';
-  const outcomes: CatOutcome[] = [];
-  let anyFailed: boolean = false;
   for (const pathArg of parsed.filePaths) {
     try {
       const target: string = await path_resolve(pathArg);
       targets.push({ pathArg, target, isBinaryFile: extension_isBinary(target) });
     } catch (error: unknown) {
-      const message: string = error instanceof Error ? error.message : String(error);
-      renderedErr += `${chalk.red(`cat: ${pathArg}: ${error_stripDebugPrefix(message)}`)}\n`;
-      outcomes.push({ path: pathArg, ok: false, binary: false });
-      anyFailed = true;
-      exitCode_set(1);
+      report.failure_note(pathArg, thrownReason_read(error), false);
     }
   }
   const hasTextTarget: boolean = !parsed.binaryMode
@@ -461,19 +534,13 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
     );
   }
 
-  let rendered: string = '';
-
   for (let i: number = 0; i < targets.length; i++) {
     const { pathArg, target, isBinaryFile }: CatTarget = targets[i];
 
     // Inform user about auto-detection only if in interactive mode (stdout is TTY).
     // Emitted live (not buffered) so the notice precedes the raw bytes it announces.
     // Only show on first file to avoid spam.
-    if (i === 0 && isBinaryFile && !parsed.binaryMode && process.stdout.isTTY) {
-      sink_get().err_write(`${chalk.cyan(`Info: ${pathArg} detected as binary file (${path.extname(target)}), using binary mode.`)}\n`);
-      sink_get().err_write(`${chalk.cyan('Tip: Use "cat --binary <file>" to explicitly request binary mode.')}\n`);
-      sink_get().err_write('\n');
-    }
+    if (i === 0 && isBinaryFile && !parsed.binaryMode && process.stdout.isTTY) binaryNotice_say(pathArg, target);
 
     // Use binary mode if requested OR if file is detected as binary
     if (parsed.binaryMode || isBinaryFile) {
@@ -481,49 +548,29 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
       try {
         result = await bytes_read(target);
       } catch (error: unknown) {
-        const message: string = error instanceof Error ? error.message : String(error);
-        renderedErr += `${chalk.red(`cat: ${pathArg}: ${error_stripDebugPrefix(message)}`)}\n`;
-        outcomes.push({ path: pathArg, ok: false, binary: true });
-        anyFailed = true;
-        exitCode_set(1);
+        report.failure_note(pathArg, thrownReason_read(error), true);
         continue;
       }
-
       if (!result.ok) {
-        const error: StackMessage | undefined = errorStack.stack_pop();
-        renderedErr += `${chalk.red(`cat: ${pathArg}: ${error ? error_stripDebugPrefix(error.message) : 'Unknown error'}`)}\n`;
-        outcomes.push({ path: pathArg, ok: false, binary: true });
-        anyFailed = true;
-        exitCode_set(1);
+        report.failure_note(pathArg, stackReason_take(), true);
         continue;
       }
-
       // Raw bytes go to the active sink: the terminal for a direct cat, or the
       // pipe/redirect capture buffer (kept byte-for-byte) when piped.
       sink_get().data_write(result.value);
-      outcomes.push({ path: pathArg, ok: true, binary: true, bytes: result.value.length });
+      report.outcomes.push({ path: pathArg, ok: true, binary: true, bytes: result.value.length });
     } else {
       let result: Result<string>;
       try {
         result = await textFile_read(target);
       } catch (error: unknown) {
-        const message: string = error instanceof Error ? error.message : String(error);
-        renderedErr += `${chalk.red(`cat: ${pathArg}: ${error_stripDebugPrefix(message)}`)}\n`;
-        outcomes.push({ path: pathArg, ok: false, binary: false });
-        anyFailed = true;
-        exitCode_set(1);
+        report.failure_note(pathArg, thrownReason_read(error), false);
         continue;
       }
-
       if (!result.ok) {
-        const error: StackMessage | undefined = errorStack.stack_pop();
-        renderedErr += `${chalk.red(`cat: ${pathArg}: ${error ? error_stripDebugPrefix(error.message) : 'Unknown error'}`)}\n`;
-        outcomes.push({ path: pathArg, ok: false, binary: false });
-        anyFailed = true;
-        exitCode_set(1);
+        report.failure_note(pathArg, stackReason_take(), false);
         continue;
       }
-
       const highlighted: string = content_highlight(
         result.value,
         target,
@@ -533,17 +580,10 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
       // The file's own last newline ends it; one is added only to a file
       // without (so the next output starts on a line of its own), never a
       // second: `cat f > out` reproduces a file that ends as files do.
-      rendered += highlighted.endsWith('\n') ? highlighted : `${highlighted}\n`;
-      outcomes.push({ path: pathArg, ok: true, binary: false });
+      report.rendered += highlighted.endsWith('\n') ? highlighted : `${highlighted}\n`;
+      report.outcomes.push({ path: pathArg, ok: true, binary: false });
     }
   }
 
-  const model: { kind: string; data: CatOutcome[] } = { kind: 'fs.cat', data: outcomes };
-  if (anyFailed) {
-    const envelope: CommandEnvelope = envelope_error(rendered, undefined, renderedErr || undefined);
-    envelope.model = model;
-    return envelope;
-  }
-  const envelope: CommandEnvelope = envelope_ok(rendered, model);
-  return envelope;
+  return report.envelope_build();
 }

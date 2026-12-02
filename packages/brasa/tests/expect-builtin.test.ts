@@ -229,6 +229,15 @@ describe('expect', () => {
     expect(envelope.renderedErr).toContain('approximately');
   });
 
+  it('refuses a claim that names no property, and a --within that is not a duration', async () => {
+    const bare = await builtin_expect(['gather']);
+    expect(bare.status).toBe('error');
+    expect(bare.renderedErr).toContain('expect gather: say what about it');
+    const wait = await builtin_expect(['gather', 'size', 'eq', '14', '--within', 'soon']);
+    expect(wait.status).toBe('error');
+    expect(wait.renderedErr).toContain('expect: --within takes a duration such as 30s, 20m or 2h, not "soon".');
+  });
+
   it('refuses a subject it knows nothing about', async () => {
     const envelope = await builtin_expect(['weather', 'today', 'eq', 'fine']);
     expect(envelope.status).toBe('error');

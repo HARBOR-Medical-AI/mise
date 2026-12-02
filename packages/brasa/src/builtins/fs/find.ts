@@ -115,6 +115,204 @@ export function pattern_convertToRegExp(pattern: string, ignoreCase: boolean = f
 }
 
 /**
+ * Reads `find`'s expression by recursive descent: `or` of `and` of `not` of
+ * a primary (a test, an action, an option, or a parenthesised expression).
+ * Holds the options the expression sets on the way.
+ */
+class FindParser {
+  /** The expression's words. */
+  private readonly words: string[];
+  /** The word being read. */
+  private at: number = 0;
+  /** `-maxdepth`. */
+  maxdepth: number = Number.POSITIVE_INFINITY;
+  /** `-mindepth`. */
+  mindepth: number = 0;
+  /** Whether an action was named. */
+  acts: boolean = false;
+  /** Whether a test asks which pipeline run made a job. */
+  asksRuns: boolean = false;
+  /** One pipeline run asked for by id. */
+  workflowId: number | null = null;
+
+  /**
+   * Starts at the first word of the expression.
+   *
+   * @param words - The expression's words.
+   */
+  constructor(words: string[]) {
+    this.words = words;
+  }
+
+  /**
+   * The word left over after the expression, when one is.
+   *
+   * @returns The first word not read, or undefined when every word was.
+   */
+  get leftover(): string | undefined {
+    return this.at < this.words.length ? this.words[this.at] : undefined;
+  }
+
+  /**
+   * Takes the word after a predicate as its argument.
+   *
+   * @param predicate - The predicate, for the refusal.
+   * @returns The argument.
+   * @throws {Error} When the expression ends first.
+   */
+  private argument_take(predicate: string): string {
+    const value: string | undefined = this.words[++this.at];
+    if (value === undefined) throw new Error(`find: ${predicate} needs an argument`);
+    return value;
+  }
+
+  /**
+   * Takes a depth bound's number.
+   *
+   * @param predicate - The option, for the refusal.
+   * @returns The depth.
+   * @throws {Error} When the argument is missing or not a number.
+   */
+  private depth_take(predicate: string): number {
+    const value: string = this.argument_take(predicate);
+    if (!/^\d+$/.test(value)) throw new Error(`find: ${predicate} takes a number, not '${value}'`);
+    return Number(value);
+  }
+
+  /**
+   * Reads a test that matches a pattern against one of an entry's fields.
+   *
+   * @param word - The predicate.
+   * @returns The test, or null when the predicate is not a pattern test.
+   * @throws {Error} When its argument is missing.
+   */
+  private patternTest_read(word: string): FindExpr | null {
+    switch (word) {
+      case '-name': case '-iname': {
+        const re: RegExp = pattern_convertToRegExp(this.argument_take(word), word === '-iname');
+        return { kind: 'test', test: (node: FindNode): boolean => re.test(node.name) };
+      }
+      case '-path': case '-ipath': case '-wholename': {
+        const re: RegExp = pattern_convertToRegExp(this.argument_take(word), word === '-ipath');
+        return { kind: 'test', test: (node: FindNode): boolean => re.test(node.shown) };
+      }
+      case '-pipeline': case '-workflow': {
+        const wanted: string = this.argument_take(word);
+        const re: RegExp = pattern_convertToRegExp(wanted, true);
+        const field: 'pipeline' | 'workflow' = word === '-pipeline' ? 'pipeline' : 'workflow';
+        this.asksRuns = true;
+        if (field === 'workflow' && /^\d+$/.test(wanted) && this.workflowId === null) this.workflowId = Number(wanted);
+        return { kind: 'test', test: (node: FindNode): boolean => node[field] !== undefined && re.test(node[field] as string) };
+      }
+      case '-status': case '-plugin': {
+        const re: RegExp = pattern_convertToRegExp(this.argument_take(word), true);
+        const field: 'status' | 'plugin' = word === '-status' ? 'status' : 'plugin';
+        return { kind: 'test', test: (node: FindNode): boolean => node[field] !== undefined && re.test(node[field] as string) };
+      }
+      default: return null;
+    }
+  }
+
+  /**
+   * Reads one test, option or action.
+   *
+   * @param word - The predicate.
+   * @returns The expression it stands for.
+   * @throws {Error} When the predicate is unknown or its argument does not read.
+   */
+  private test_read(word: string): FindExpr {
+    const matched: FindExpr | null = this.patternTest_read(word);
+    if (matched !== null) return matched;
+    switch (word) {
+      case '-type': {
+        const kind: string = this.argument_take(word);
+        if (!['f', 'd', 'l'].includes(kind)) throw new Error(`find: -type takes f, d or l, not '${kind}'`);
+        return { kind: 'test', test: (node: FindNode): boolean => node.type === kind };
+      }
+      case '-newermt': {
+        const when: string = this.argument_take(word);
+        const time: number = Date.parse(when);
+        if (Number.isNaN(time)) throw new Error(`find: -newermt takes a date, not '${when}'`);
+        return { kind: 'test', test: (node: FindNode): boolean => node.date !== undefined && Date.parse(node.date) > time };
+      }
+      case '-maxdepth': this.maxdepth = this.depth_take(word); return { kind: 'test', test: (): boolean => true };
+      case '-mindepth': this.mindepth = this.depth_take(word); return { kind: 'test', test: (): boolean => true };
+      case '-true': return { kind: 'test', test: (): boolean => true };
+      case '-false': return { kind: 'test', test: (): boolean => false };
+      case '-print': this.acts = true; return { kind: 'print', separator: '\n' };
+      case '-print0': this.acts = true; return { kind: 'print', separator: '\0' };
+      default: throw new Error(`find: unknown predicate '${word}'`);
+    }
+  }
+
+  /**
+   * Reads a primary: a parenthesised expression, or one test.
+   *
+   * @returns The expression.
+   * @throws {Error} When the expression ends, or a parenthesis is not closed.
+   */
+  private primary_read(): FindExpr {
+    const word: string | undefined = this.words[this.at];
+    if (word === undefined) throw new Error('find: an expression ends where a test was expected');
+    if (word === '(') {
+      this.at++;
+      const inner: FindExpr = this.or_read();
+      if (this.words[this.at] !== ')') throw new Error("find: a '(' is not closed");
+      this.at++;
+      return inner;
+    }
+    const expr: FindExpr = this.test_read(word);
+    this.at++;
+    return expr;
+  }
+
+  /**
+   * Reads a negation, or a primary.
+   *
+   * @returns The expression.
+   */
+  private not_read(): FindExpr {
+    if (this.words[this.at] === '!' || this.words[this.at] === '-not') { this.at++; return { kind: 'not', operand: this.not_read() }; }
+    return this.primary_read();
+  }
+
+  /**
+   * Reads a conjunction: implicit, or `-a`/`-and`.
+   *
+   * @returns The expression.
+   */
+  private and_read(): FindExpr {
+    let left: FindExpr = this.not_read();
+    while (this.at < this.words.length && this.words[this.at] !== '-o' && this.words[this.at] !== '-or' && this.words[this.at] !== ')') {
+      if (this.words[this.at] === '-a' || this.words[this.at] === '-and') this.at++;
+      left = { kind: 'and', left, right: this.not_read() };
+    }
+    return left;
+  }
+
+  /**
+   * Reads a disjunction: `-o`/`-or`.
+   *
+   * @returns The expression.
+   */
+  or_read(): FindExpr {
+    let left: FindExpr = this.and_read();
+    while (this.words[this.at] === '-o' || this.words[this.at] === '-or') { this.at++; left = { kind: 'or', left, right: this.and_read() }; }
+    return left;
+  }
+
+  /**
+   * Reads the whole expression; an empty one is true.
+   *
+   * @returns The expression.
+   * @throws {Error} When the expression does not read.
+   */
+  expression_read(): FindExpr {
+    return this.words.length === 0 ? { kind: 'test', test: (): boolean => true } : this.or_read();
+  }
+}
+
+/**
  * Parses `find`'s arguments.
  *
  * @param args - The words after `find`.
@@ -125,108 +323,12 @@ export function find_parse(args: string[]): FindQuery | string {
   let i: number = 0;
   while (i < args.length && !/^[-!(]/.test(args[i] as string)) starts.push(args[i++] as string);
   if (starts.length === 0) starts.push('.');
-  const words: string[] = args.slice(i);
-  let at: number = 0;
-  let maxdepth: number = Number.POSITIVE_INFINITY;
-  let mindepth: number = 0;
-  let acts: boolean = false;
-  let asksRuns: boolean = false;
-  let workflowId: number | null = null;
-
-  const argument = (predicate: string): string => {
-    const value: string | undefined = words[++at];
-    if (value === undefined) throw new Error(`find: ${predicate} needs an argument`);
-    return value;
-  };
-  const depth = (predicate: string): number => {
-    const value: string = argument(predicate);
-    if (!/^\d+$/.test(value)) throw new Error(`find: ${predicate} takes a number, not '${value}'`);
-    return Number(value);
-  };
-
-  const primary = (): FindExpr => {
-    const word: string | undefined = words[at];
-    if (word === undefined) throw new Error('find: an expression ends where a test was expected');
-    if (word === '(') {
-      at++;
-      const inner: FindExpr = or();
-      if (words[at] !== ')') throw new Error("find: a '(' is not closed");
-      at++;
-      return inner;
-    }
-    let expr: FindExpr;
-    switch (word) {
-      case '-name': case '-iname': {
-        const re: RegExp = pattern_convertToRegExp(argument(word), word === '-iname');
-        expr = { kind: 'test', test: (node: FindNode): boolean => re.test(node.name) };
-        break;
-      }
-      case '-path': case '-ipath': case '-wholename': {
-        const re: RegExp = pattern_convertToRegExp(argument(word), word === '-ipath');
-        expr = { kind: 'test', test: (node: FindNode): boolean => re.test(node.shown) };
-        break;
-      }
-      case '-type': {
-        const kind: string = argument(word);
-        if (!['f', 'd', 'l'].includes(kind)) throw new Error(`find: -type takes f, d or l, not '${kind}'`);
-        expr = { kind: 'test', test: (node: FindNode): boolean => node.type === kind };
-        break;
-      }
-      case '-pipeline': case '-workflow': {
-        const wanted: string = argument(word);
-        const re: RegExp = pattern_convertToRegExp(wanted, true);
-        const field: 'pipeline' | 'workflow' = word === '-pipeline' ? 'pipeline' : 'workflow';
-        asksRuns = true;
-        if (field === 'workflow' && /^\d+$/.test(wanted) && workflowId === null) workflowId = Number(wanted);
-        expr = { kind: 'test', test: (node: FindNode): boolean => node[field] !== undefined && re.test(node[field] as string) };
-        break;
-      }
-      case '-status': case '-plugin': {
-        const re: RegExp = pattern_convertToRegExp(argument(word), true);
-        const field: 'status' | 'plugin' = word === '-status' ? 'status' : 'plugin';
-        expr = { kind: 'test', test: (node: FindNode): boolean => node[field] !== undefined && re.test(node[field] as string) };
-        break;
-      }
-      case '-newermt': {
-        const when: string = argument(word);
-        const time: number = Date.parse(when);
-        if (Number.isNaN(time)) throw new Error(`find: -newermt takes a date, not '${when}'`);
-        expr = { kind: 'test', test: (node: FindNode): boolean => node.date !== undefined && Date.parse(node.date) > time };
-        break;
-      }
-      case '-maxdepth': maxdepth = depth(word); expr = { kind: 'test', test: (): boolean => true }; break;
-      case '-mindepth': mindepth = depth(word); expr = { kind: 'test', test: (): boolean => true }; break;
-      case '-true': expr = { kind: 'test', test: (): boolean => true }; break;
-      case '-false': expr = { kind: 'test', test: (): boolean => false }; break;
-      case '-print': acts = true; expr = { kind: 'print', separator: '\n' }; break;
-      case '-print0': acts = true; expr = { kind: 'print', separator: '\0' }; break;
-      default: throw new Error(`find: unknown predicate '${word}'`);
-    }
-    at++;
-    return expr;
-  };
-  const not = (): FindExpr => {
-    if (words[at] === '!' || words[at] === '-not') { at++; return { kind: 'not', operand: not() }; }
-    return primary();
-  };
-  const and = (): FindExpr => {
-    let left: FindExpr = not();
-    while (at < words.length && words[at] !== '-o' && words[at] !== '-or' && words[at] !== ')') {
-      if (words[at] === '-a' || words[at] === '-and') at++;
-      left = { kind: 'and', left, right: not() };
-    }
-    return left;
-  };
-  const or = (): FindExpr => {
-    let left: FindExpr = and();
-    while (words[at] === '-o' || words[at] === '-or') { at++; left = { kind: 'or', left, right: and() }; }
-    return left;
-  };
-
+  const parser: FindParser = new FindParser(args.slice(i));
   try {
-    const expr: FindExpr = words.length === 0 ? { kind: 'test', test: (): boolean => true } : or();
-    if (at < words.length) return `find: unexpected '${words[at]}'`;
-    return { starts, expr, maxdepth, mindepth, acts, asksRuns, workflowId };
+    const expr: FindExpr = parser.expression_read();
+    const leftover: string | undefined = parser.leftover;
+    if (leftover !== undefined) return `find: unexpected '${leftover}'`;
+    return { starts, expr, maxdepth: parser.maxdepth, mindepth: parser.mindepth, acts: parser.acts, asksRuns: parser.asksRuns, workflowId: parser.workflowId };
   } catch (error: unknown) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -250,17 +352,265 @@ export function find_evaluate(expr: FindExpr, node: FindNode, out: string[]): bo
   }
 }
 
-/** The plugin a `/proc/jobs` job ran, read from its name (`pl-x_10`). */
+/**
+ * The plugin a `/proc/jobs` job ran, read from its name (`pl-x_10`).
+ *
+ * @param item - The listed entry.
+ * @returns The plugin's name, or undefined when the entry is no job.
+ */
 function pluginName_parse(item: ListingItem): string | undefined {
   if (item.type !== 'job' || /^feed_\d+$/.test(item.name)) return undefined;
   const match: RegExpExecArray | null = /^(.+)_\d+$/.exec(item.name);
   return match === null ? undefined : match[1];
 }
 
-/** An entry's kind, as `-type` names it. */
+/**
+ * An entry's kind, as `-type` names it.
+ *
+ * @param item - The listed entry.
+ * @returns `l` a link, `d` a folder, `f` anything else.
+ */
 function itemType_derive(item: ListingItem): 'f' | 'd' | 'l' {
   if (item.type === 'link') return 'l';
   return FOLDER_TYPES.has(item.type) ? 'd' : 'f';
+}
+
+/**
+ * Leaves a node as the walk made it: the judge of a walk with no run to consult.
+ *
+ * @param node - The entry.
+ * @returns The same entry.
+ */
+function node_keep(node: FindNode): FindNode {
+  return node;
+}
+
+/**
+ * One `find` walk: what it printed, what failed, how far it has got, and
+ * the jobs a run test could not judge. Depth first, in listing order: an
+ * entry, then everything beneath it.
+ */
+class FindWalk {
+  /** The query walked. */
+  private readonly query: FindQuery;
+  /** Ctrl-C (or STOP), when the walk can be stopped. */
+  private readonly signal: AbortSignal | undefined;
+  /** The paths printed, each with its separator. */
+  readonly out: string[] = [];
+  /** Every failure, said in order. */
+  failures: string = '';
+  /** Folders listed so far. */
+  private folders: number = 0;
+  /** Entries printed so far. */
+  private found: number = 0;
+  /** When the walk began. */
+  private readonly startedAt: number = Date.now();
+  /** Whether the walk has said how far it has got. */
+  private announced: boolean = false;
+  /** Jobs a -pipeline or -workflow test could not judge: their run is not known yet. */
+  private unjudged: number = 0;
+
+  /**
+   * Starts a walk.
+   *
+   * @param query - The query.
+   * @param signal - Ctrl-C (or STOP).
+   */
+  constructor(query: FindQuery, signal: AbortSignal | undefined) {
+    this.query = query;
+    this.signal = signal;
+  }
+
+  /**
+   * Says how far the walk has got, once it has run long enough to need saying.
+   */
+  private progress_say(): void {
+    if (Date.now() - this.startedAt < PROGRESS_AFTER_MS) return;
+    const words: string = `find: ${this.folders} folder${this.folders === 1 ? '' : 's'} walked, ${this.found} found`;
+    if (this.announced) spinner.updateMessage(words); else { spinner.start(words); this.announced = true; }
+  }
+
+  /**
+   * Visits one entry: tested, and printed as the expression says.
+   *
+   * @param node - The entry.
+   */
+  private node_visit(node: FindNode): void {
+    if (this.query.asksRuns && node.plugin !== undefined && node.pipeline === undefined && node.workflow === undefined) this.unjudged++;
+    if (node.depth < this.query.mindepth) return;
+    const before: number = this.out.length;
+    const matched: boolean = find_evaluate(this.query.expr, node, this.out);
+    if (!this.query.acts && matched) this.out.push(`${node.shown}\n`);
+    if (this.out.length > before) this.found++;
+  }
+
+  /**
+   * Notes that the walk was stopped, and how far it had got.
+   */
+  private stopped_note(): void {
+    this.failures += `find: stopped (Ctrl-C) after ${this.folders} folders; ${this.found} found so far\n`;
+  }
+
+  /**
+   * Walks a folder: each entry, then everything beneath it.
+   *
+   * @param real - Where the folder is listed.
+   * @param shown - How its path is printed.
+   * @param depth - Its level below the starting point.
+   * @param judge - What a job's run is, when a run test asked.
+   * @returns False when the walk was stopped.
+   */
+  private async folder_walk(real: string, shown: string, depth: number, judge: (node: FindNode) => FindNode = node_keep): Promise<boolean> {
+    if (this.signal?.aborted) return false;
+    if (depth >= this.query.maxdepth) return true;
+    const listed: Result<VfsListing> = await vfs.listing_get(real);
+    this.folders++;
+    this.progress_say();
+    if (!listed.ok) {
+      const why: string = errorStack.stack_pop()?.message ?? 'cannot be read';
+      this.failures += `find: '${shown}': ${why}\n`;
+      return true;
+    }
+    for (const item of listed.value.items) {
+      const node: FindNode = judge({
+        shown: shown === '/' ? `/${item.name}` : `${shown}/${item.name}`,
+        name: item.name,
+        type: itemType_derive(item),
+        date: item.date || undefined,
+        depth: depth + 1,
+        status: typeof item.status === 'string' ? item.status : undefined,
+        plugin: pluginName_parse(item),
+      });
+      this.node_visit(node);
+      if (node.type === 'd' && !(await this.folder_walk(path.posix.join(real, item.name), node.shown, node.depth, judge))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Walks one pipeline run asked for by id under /proc/jobs: CUBE names the
+   * run's jobs and the feeds they are in, and only those feeds are read, each
+   * resolving alone, whether or not the index is built; every other feed is
+   * left alone (#1364: a cold session indexed them all first, minutes before
+   * the first line). Each job walked is judged by the run's own list, so the
+   * test needs no index either.
+   *
+   * @param resolved - Where /proc/jobs is listed.
+   * @param shownRoot - How it is printed.
+   * @param workflowId - The run.
+   * @returns False when the walk was stopped.
+   */
+  private async workflowRun_walk(resolved: string, shownRoot: string, workflowId: number): Promise<boolean> {
+    // Read when asked, not at load: find's other walks owe salsa nothing.
+    const { workflowJobs_get } = await import('@fnndsc/salsa');
+    const run: { feeds: number[]; jobs: number[] } = await workflowJobs_get(workflowId);
+    const jobs: Set<number> = new Set(run.jobs);
+    const judge = (node: FindNode): FindNode => {
+      if (node.plugin === undefined) return node;
+      const id: number = Number(/_(\d+)$/.exec(node.name)?.[1] ?? NaN);
+      return { ...node, workflow: jobs.has(id) ? String(workflowId) : '' };
+    };
+    for (const feedId of run.feeds) {
+      const rel: string = `feed_${feedId}`;
+      this.node_visit({ shown: shownRoot === '/' ? `/${rel}` : `${shownRoot}/${rel}`, name: rel, type: 'd', depth: 1 });
+      if (!(await this.folder_walk(path.posix.join(resolved, rel), shownRoot === '/' ? `/${rel}` : `${shownRoot}/${rel}`, 1, judge))) {
+        this.stopped_note();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Walks a subtree a mount holds whole (/proc/jobs, from its cache): its
+   * entries visited as answered, and only what it left unanswered walked.
+   *
+   * @param resolved - Where the subtree is listed.
+   * @param shownRoot - How it is printed.
+   * @param held - What the mount answered.
+   * @returns False when the walk was stopped.
+   */
+  private async heldSubtree_walk(resolved: string, shownRoot: string, held: VFSSubtree): Promise<boolean> {
+    const join = (base: string, rel: string): string => (base === '/' ? `/${rel}` : `${base}/${rel}`);
+    for (const entry of held.entries) {
+      if (entry.depth > this.query.maxdepth) continue;
+      this.node_visit({
+        shown: join(shownRoot, entry.rel),
+        name: entry.item.name,
+        type: itemType_derive(entry.item as ListingItem),
+        date: entry.item.date || undefined,
+        depth: entry.depth,
+        status: entry.attrs?.['status'] ?? entry.item.status,
+        plugin: entry.attrs?.['plugin'],
+        pipeline: entry.attrs?.['pipeline'],
+        workflow: entry.attrs?.['workflow'],
+      });
+    }
+    for (const rel of held.unanswered) {
+      const depth: number = rel.split('/').length;
+      if (!(await this.folder_walk(path.posix.join(resolved, rel), join(shownRoot, rel), depth))) {
+        this.stopped_note();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Walks from one starting point, where the store keeps it: a run's data
+   * path, a link on the line.
+   *
+   * @param start - The starting point as typed.
+   * @returns False when the walk was stopped, and no later start is walked.
+   */
+  async start_walk(start: string): Promise<boolean> {
+    const resolved: string = await storePath_resolve(start);
+    const logical: string = await path_resolve(start);
+    const shownRoot: string = start.startsWith('~') ? logical : start;
+    const self: Result<VfsListing> = await vfs.listing_get(resolved, { directory: true });
+    const entry: ListingItem | undefined = self.ok ? self.value.items[0] : undefined;
+    if (entry === undefined) {
+      errorStack.stack_pop();
+      this.failures += `find: '${start}': No such file or directory\n`;
+      return true;
+    }
+    const rootType: 'f' | 'd' | 'l' = itemType_derive(entry);
+    this.node_visit({ shown: shownRoot, name: path.posix.basename(logical) || logical, type: rootType, date: entry.date || undefined, depth: 0 });
+    if (rootType !== 'd') return true;
+    if (this.query.workflowId !== null && resolved === '/proc/jobs') return this.workflowRun_walk(resolved, shownRoot, this.query.workflowId);
+    const held: VFSSubtree | null = await vfsDispatcher_get().subtree(resolved).catch((): null => null);
+    if (held !== null) return this.heldSubtree_walk(resolved, shownRoot, held);
+    if (!(await this.folder_walk(resolved, shownRoot, 0))) {
+      this.stopped_note();
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Stops the progress line, when the walk said one.
+   */
+  progress_end(): void {
+    if (this.announced) spinner.stop();
+  }
+
+  /**
+   * The walk's envelope: the paths printed, and the failures (and the jobs
+   * left unjudged, which are not a failure: said, so an answer that leaves
+   * jobs out never looks whole).
+   *
+   * @returns An error envelope when any part of the walk failed, ok otherwise.
+   */
+  envelope_build(): CommandEnvelope {
+    const unjudged: number = this.unjudged;
+    const unjudgedNote: string = unjudged > 0
+      ? `find: ${unjudged} job${unjudged === 1 ? '' : 's'} not judged: which pipeline run made ${unjudged === 1 ? 'it' : 'them'} is not known yet (being read now, behind the prompt); asked again, find judges ${unjudged === 1 ? 'it' : 'them'} too\n`
+      : '';
+    if (this.failures !== '') exitCode_set(1);
+    const failures: string = this.failures + unjudgedNote;
+    const failed: boolean = failures !== unjudgedNote;
+    return { status: failed ? 'error' : 'ok', rendered: this.out.join(''), renderedErr: failures === '' ? undefined : (failed ? chalk.red(failures) : chalk.yellow(failures)) };
+  }
 }
 
 /**
@@ -276,139 +626,15 @@ export async function builtin_find(args: string[]): Promise<CommandEnvelope> {
     return envelope_error('', undefined, `${chalk.red(query)}\n`);
   }
   commandCancellation_enable();
-  const signal: AbortSignal | undefined = commandCancellation_signalGet();
-  const out: string[] = [];
-  let failures: string = '';
-  let folders: number = 0;
-  let found: number = 0;
-  const startedAt: number = Date.now();
-  let announced: boolean = false;
-  const progress = (): void => {
-    if (Date.now() - startedAt < PROGRESS_AFTER_MS) return;
-    const words: string = `find: ${folders} folder${folders === 1 ? '' : 's'} walked, ${found} found`;
-    if (announced) spinner.updateMessage(words); else { spinner.start(words); announced = true; }
-  };
-  // Jobs a -pipeline or -workflow test could not judge: their run is not known yet.
-  let unjudged: number = 0;
-  const visit = (node: FindNode): void => {
-    if (query.asksRuns && node.plugin !== undefined && node.pipeline === undefined && node.workflow === undefined) unjudged++;
-    if (node.depth < query.mindepth) return;
-    const before: number = out.length;
-    const matched: boolean = find_evaluate(query.expr, node, out);
-    if (!query.acts && matched) out.push(`${node.shown}\n`);
-    if (out.length > before) found++;
-  };
-
+  const walk: FindWalk = new FindWalk(query, commandCancellation_signalGet());
   try {
     for (const start of query.starts) {
-      // Walked where the store keeps it: a run's data path, a link on the line.
-      const resolved: string = await storePath_resolve(start);
-      const logical: string = await path_resolve(start);
-      const shownRoot: string = start.startsWith('~') ? logical : start;
-      const self: Result<VfsListing> = await vfs.listing_get(resolved, { directory: true });
-      const entry: ListingItem | undefined = self.ok ? self.value.items[0] : undefined;
-      if (entry === undefined) {
-        errorStack.stack_pop();
-        failures += `find: '${start}': No such file or directory\n`;
-        continue;
-      }
-      const rootType: 'f' | 'd' | 'l' = itemType_derive(entry);
-      visit({ shown: shownRoot, name: path.posix.basename(logical) || logical, type: rootType, date: entry.date || undefined, depth: 0 });
-      if (rootType !== 'd') continue;
-      // Depth first, in listing order: an entry, then everything beneath it.
-      const walk = async (real: string, shown: string, depth: number, judge: (node: FindNode) => FindNode = (node: FindNode): FindNode => node): Promise<boolean> => {
-        if (signal?.aborted) return false;
-        if (depth >= query.maxdepth) return true;
-        const listed: Result<VfsListing> = await vfs.listing_get(real);
-        folders++;
-        progress();
-        if (!listed.ok) {
-          const why: string = errorStack.stack_pop()?.message ?? 'cannot be read';
-          failures += `find: '${shown}': ${why}\n`;
-          return true;
-        }
-        for (const item of listed.value.items) {
-          const node: FindNode = judge({
-            shown: shown === '/' ? `/${item.name}` : `${shown}/${item.name}`,
-            name: item.name,
-            type: itemType_derive(item),
-            date: item.date || undefined,
-            depth: depth + 1,
-            status: typeof item.status === 'string' ? item.status : undefined,
-            plugin: pluginName_parse(item),
-          });
-          visit(node);
-          if (node.type === 'd' && !(await walk(path.posix.join(real, item.name), node.shown, node.depth, judge))) return false;
-        }
-        return true;
-      };
-      // A mount that holds the subtree answers it whole (/proc/jobs, from
-      // its cache); only what it leaves unanswered is walked.
-      // One pipeline run asked for by id under /proc/jobs: CUBE names the run's jobs and the feeds they are in, and
-      // only those feeds are read, each resolving alone, whether or not the index is built; every other feed is left
-      // alone (#1364: a cold session indexed them all first, minutes before the first line). Each job walked is
-      // judged by the run's own list, so the test needs no index either.
-      if (query.workflowId !== null && resolved === '/proc/jobs') {
-        // Read when asked, not at load: find's other walks owe salsa nothing.
-        const { workflowJobs_get } = await import('@fnndsc/salsa');
-        const run: { feeds: number[]; jobs: number[] } = await workflowJobs_get(query.workflowId);
-        const jobs: Set<number> = new Set(run.jobs);
-        const judge = (node: FindNode): FindNode => {
-          if (node.plugin === undefined) return node;
-          const id: number = Number(/_(\d+)$/.exec(node.name)?.[1] ?? NaN);
-          return { ...node, workflow: jobs.has(id) ? String(query.workflowId) : '' };
-        };
-        let stopped: boolean = false;
-        for (const feedId of run.feeds) {
-          const rel: string = `feed_${feedId}`;
-          visit({ shown: shownRoot === '/' ? `/${rel}` : `${shownRoot}/${rel}`, name: rel, type: 'd', depth: 1 });
-          if (!(await walk(path.posix.join(resolved, rel), shownRoot === '/' ? `/${rel}` : `${shownRoot}/${rel}`, 1, judge))) { stopped = true; break; }
-        }
-        if (stopped) { failures += `find: stopped (Ctrl-C) after ${folders} folders; ${found} found so far\n`; break; }
-        continue;
-      }
-      const held: VFSSubtree | null = await vfsDispatcher_get().subtree(resolved).catch((): null => null);
-      if (held !== null) {
-        const join = (base: string, rel: string): string => (base === '/' ? `/${rel}` : `${base}/${rel}`);
-        for (const entry of held.entries) {
-          if (entry.depth > query.maxdepth) continue;
-          visit({
-            shown: join(shownRoot, entry.rel),
-            name: entry.item.name,
-            type: itemType_derive(entry.item as ListingItem),
-            date: entry.item.date || undefined,
-            depth: entry.depth,
-            status: entry.attrs?.['status'] ?? entry.item.status,
-            plugin: entry.attrs?.['plugin'],
-            pipeline: entry.attrs?.['pipeline'],
-            workflow: entry.attrs?.['workflow'],
-          });
-        }
-        let stopped: boolean = false;
-        for (const rel of held.unanswered) {
-          const depth: number = rel.split('/').length;
-          if (!(await walk(path.posix.join(resolved, rel), join(shownRoot, rel), depth))) { stopped = true; break; }
-        }
-        if (stopped) { failures += `find: stopped (Ctrl-C) after ${folders} folders; ${found} found so far\n`; break; }
-        continue;
-      }
-      if (!(await walk(resolved, shownRoot, 0))) {
-        failures += `find: stopped (Ctrl-C) after ${folders} folders; ${found} found so far\n`;
-        break;
-      }
+      if (!(await walk.start_walk(start))) break;
     }
   } finally {
-    if (announced) spinner.stop();
+    walk.progress_end();
   }
-
-  // Not a failure: said, so an answer that leaves jobs out never looks whole.
-  const unjudgedNote: string = unjudged > 0
-    ? `find: ${unjudged} job${unjudged === 1 ? '' : 's'} not judged: which pipeline run made ${unjudged === 1 ? 'it' : 'them'} is not known yet (being read now, behind the prompt); asked again, find judges ${unjudged === 1 ? 'it' : 'them'} too\n`
-    : '';
-  if (failures !== '') exitCode_set(1);
-  failures += unjudgedNote;
-  const failed: boolean = failures !== unjudgedNote;
-  return { status: failed ? 'error' : 'ok', rendered: out.join(''), renderedErr: failures === '' ? undefined : (failed ? chalk.red(failures) : chalk.yellow(failures)) };
+  return walk.envelope_build();
 }
 
 /** find's tests, operators and actions, as completion offers them. */

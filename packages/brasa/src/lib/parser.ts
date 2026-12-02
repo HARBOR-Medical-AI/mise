@@ -180,70 +180,119 @@ export function shellArguments_slice(args: readonly string[], start: number): Sh
 }
 
 /**
+ * The word being read: its value, its glob pattern, its pieces, and whether
+ * it has begun. Each finished word joins the words read so far.
+ */
+class ShellWordBuilder {
+  /** The words finished so far, in order. */
+  readonly words: ShellWord[] = [];
+  /** The current word's value as written. */
+  private currentValue: string = '';
+  /** The current word's glob pattern, quoted characters escaped. */
+  private currentPattern: string = '';
+  /** Whether an unquoted wildcard stands in the current word. */
+  private pathnameExpansion: boolean = false;
+  /** Whether the current word has begun (an empty quoted word has). */
+  private wordStarted: boolean = false;
+  /** The current word's pieces, text and references. */
+  private segments: ShellSegment[] = [];
+  /** Text read since the last piece closed. */
+  private pendingText: string = '';
+
+  /** Whether the current word has begun. */
+  get begun(): boolean {
+    return this.wordStarted;
+  }
+
+  /**
+   * Begins the current word without adding to it: a quote or an escape has
+   * been read.
+   */
+  word_begin(): void {
+    this.wordStarted = true;
+  }
+
+  /**
+   * Closes the text read since the last piece into a piece of its own.
+   */
+  private text_flush(): void {
+    if (this.pendingText.length === 0) return;
+    this.segments.push({ text: this.pendingText, ref: null, quoted: false });
+    this.pendingText = '';
+  }
+
+  /**
+   * Adds one character to the current word.
+   *
+   * @param char - The character.
+   * @param literal - True when quoting or an escape makes it literal.
+   */
+  character_append(char: string, literal: boolean): void {
+    this.currentValue += char;
+    this.currentPattern += literal ? globLiteral_escape(char) : char;
+    this.pathnameExpansion ||= !literal && /[*?[\]]/.test(char);
+    this.pendingText += char;
+    this.wordStarted = true;
+  }
+
+  /**
+   * Adds a reference to the current word, as a piece of its own.
+   *
+   * @param name - The reference's name.
+   * @param raw - The reference as written.
+   * @param quoted - Whether it stands in double quotes.
+   */
+  reference_append(name: string, raw: string, quoted: boolean): void {
+    this.text_flush();
+    this.segments.push({ text: '', ref: name, quoted });
+    // The value keeps the reference as written: every reader that does not
+    // resolve references (completion, help, the tests) sees the line as the
+    // operator typed it.
+    this.currentValue += raw;
+    this.currentPattern += globLiteral_escape(raw);
+    this.wordStarted = true;
+  }
+
+  /**
+   * Finishes the current word, when one has begun, and starts afresh.
+   */
+  word_finish(): void {
+    if (!this.wordStarted) return;
+    this.text_flush();
+    const held: ShellSegment[] = this.segments;
+    this.words.push({
+      value: this.currentValue,
+      globPattern: this.currentPattern,
+      pathnameExpansion: this.pathnameExpansion,
+      pathnameExpanded: false,
+      ...(held.some((segment: ShellSegment): boolean => segment.ref !== null) ? { segments: held } : {}),
+    });
+    this.currentValue = '';
+    this.currentPattern = '';
+    this.pathnameExpansion = false;
+    this.wordStarted = false;
+    this.segments = [];
+    this.pendingText = '';
+  }
+}
+
+/**
  * Tokenizes a line while preserving quote and escape provenance for globbing.
  *
  * @param line - Raw command line input.
  * @returns Parsed shell words with rendered and glob-pattern representations.
  */
 export function shellWords_tokenize(line: string): ShellWord[] {
-  const tokens: ShellWord[] = [];
-  let currentValue: string = '';
-  let currentPattern: string = '';
-  let pathnameExpansion: boolean = false;
-  let wordStarted: boolean = false;
+  const word: ShellWordBuilder = new ShellWordBuilder();
   let inSingle: boolean = false;
   let inDouble: boolean = false;
   let escapeNext: boolean = false;
-
-  let segments: ShellSegment[] = [];
-  let pendingText: string = '';
-
-  const text_flush = (): void => {
-    if (pendingText.length === 0) return;
-    segments.push({ text: pendingText, ref: null, quoted: false });
-    pendingText = '';
-  };
-  const character_append = (char: string, literal: boolean): void => {
-    currentValue += char;
-    currentPattern += literal ? globLiteral_escape(char) : char;
-    pathnameExpansion ||= !literal && /[*?[\]]/.test(char);
-    pendingText += char;
-    wordStarted = true;
-  };
-  const reference_append = (name: string, raw: string, quoted: boolean): void => {
-    text_flush();
-    segments.push({ text: '', ref: name, quoted });
-    // The value keeps the reference as written: every reader that does not
-    // resolve references (completion, help, the tests) sees the line as the
-    // operator typed it.
-    currentValue += raw;
-    currentPattern += globLiteral_escape(raw);
-    wordStarted = true;
-  };
-  const word_pushCurrent = (): void => {
-    if (!wordStarted) return;
-    text_flush();
-    const held: ShellSegment[] = segments;
-    tokens.push({
-      value: currentValue,
-      globPattern: currentPattern,
-      pathnameExpansion,
-      pathnameExpanded: false,
-      ...(held.some((segment: ShellSegment): boolean => segment.ref !== null) ? { segments: held } : {}),
-    });
-    currentValue = '';
-    currentPattern = '';
-    pathnameExpansion = false;
-    wordStarted = false;
-    segments = [];
-    pendingText = '';
-  };
 
   for (let i = 0; i < line.length; i++) {
     const char: string = line[i];
 
     if (escapeNext) {
-      character_append(char, true);
+      word.character_append(char, true);
       escapeNext = false;
       continue;
     }
@@ -252,35 +301,35 @@ export function shellWords_tokenize(line: string): ShellWord[] {
     // character; in double quotes it escapes only $ ` " \ and newline.
     if (char === '\\' && backslash_escapesNext(inSingle, inDouble, line[i + 1])) {
       escapeNext = true;
-      wordStarted = true;
+      word.word_begin();
       continue;
     }
 
     if (char === "'" && !inDouble) {
       inSingle = !inSingle;
-      wordStarted = true;
+      word.word_begin();
       continue;
     }
 
     if (char === '"' && !inSingle) {
       inDouble = !inDouble;
-      wordStarted = true;
+      word.word_begin();
       continue;
     }
 
     if (!inSingle && !inDouble && /\s/.test(char)) {
-      word_pushCurrent();
+      word.word_finish();
       continue;
     }
 
     // An index into the session's last answer, unless it stands in quotes.
     // Only at the START of a word: `user@host` is not an index, and neither
     // is an email address in a tag value.
-    if (char === '@' && !inSingle && !inDouble && !wordStarted) {
+    if (char === '@' && !inSingle && !inDouble && !word.begun) {
       const rest: string = line.slice(i);
       const match: RegExpMatchArray | null = rest.match(INDEX_PATTERN);
       if (match !== null) {
-        reference_append(`@${match[1]}`, match[0], false);
+        word.reference_append(`@${match[1]}`, match[0], false);
         i += match[0].length - 1;
         continue;
       }
@@ -292,17 +341,17 @@ export function shellWords_tokenize(line: string): ShellWord[] {
       const rest: string = line.slice(i);
       const match: RegExpMatchArray | null = rest.match(REFERENCE_PATTERN);
       if (match !== null) {
-        reference_append(match[1] ?? match[2], match[0], inDouble);
+        word.reference_append(match[1] ?? match[2], match[0], inDouble);
         i += match[0].length - 1;
         continue;
       }
     }
 
-    character_append(char, inSingle || inDouble);
+    word.character_append(char, inSingle || inDouble);
   }
 
-  word_pushCurrent();
-  return tokens;
+  word.word_finish();
+  return word.words;
 }
 
 /**

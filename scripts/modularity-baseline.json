@@ -3,10 +3,6 @@
     "max-lines": 10,
     "max-lines-per-function": 38
   },
-  "packages/brasa": {
-    "max-lines": 1,
-    "max-lines-per-function": 14
-  },
   "packages/chili": {
     "max-lines-per-function": 3
   },
