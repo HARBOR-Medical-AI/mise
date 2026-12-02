@@ -7,7 +7,7 @@
  * change of identity, who is connected is the saved login the connection
  * was initialised with (`savedLogin_name`).
  */
-import { existsSync, mkdtempSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -87,11 +87,6 @@ async function savedIds_read(identity: string): Promise<number[]> {
  */
 function listed(records: Array<Record<string, unknown>>, whole: boolean = true): { ok: true; value: { records: unknown[]; whole: boolean } } {
   return { ok: true, value: { records, whole } };
-}
-
-/** Lets a sweep a reader started in the background finish, its file written included. */
-async function sweep_settle(): Promise<void> {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
 /** A promise held open until released. */
@@ -201,7 +196,7 @@ describe('the store is keyed by who is authenticated', () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     await store.pipelinePackages_restore(root);
     savedLogin_name.mockResolvedValue('mallory@http://elsewhere.test/api/v1/');
-    registry.mockResolvedValue(listed([{ id: 8, name: 'newcomer' }]));
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'newcomer' }]));
     await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
     expect(existsSync(store.pipelinePackagesPath_get('mallory@http://elsewhere.test/api/v1/', root))).toBe(false);
@@ -251,7 +246,7 @@ describe('the store is read only by its own identity', () => {
 });
 
 describe('an identity with no file of its own', () => {
-  it('is swept by an ordinary listing, shown what is held meanwhile, and a file kept under the CUBE alone is never restored', async () => {
+  it('is listed as partial until a sweep reads the registry whole, and a file kept under the CUBE alone is never restored', async () => {
     const cacheHome: string | undefined = process.env['XDG_CACHE_HOME'];
     process.env['XDG_CACHE_HOME'] = root;
     try {
@@ -261,25 +256,27 @@ describe('an identity with no file of its own', () => {
         JSON.stringify({ schema: 1, savedAt: 'then', packages: [package_make(99, 'legacy')] }));
       registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
       const provider = new share.ShareVfsProvider();
-      const meanwhile = await provider.list('/usr/share/packages');
-      expect(meanwhile.ok && meanwhile.value).toEqual([]);
-      await sweep_settle();
+      const mark: number = cumin.errorStack.checkpoint_mark();
+      const before = await provider.list('/usr/share/packages');
+      expect(before.ok && before.value).toEqual([]);
+      expect(cumin.errorStack.checkpoint_drain(mark).map((said) => said.message)).toEqual([expect.stringContaining('Cannot fully list /usr/share/packages')]);
+      expect(registry).not.toHaveBeenCalled();
+      await store.pipelinePackages_sweep();
       const after = await provider.list('/usr/share/packages');
       expect(after.ok && after.value.map((item) => item.name)).toEqual(['brainy']);
-      expect(registry).toHaveBeenCalledTimes(1);
+      expect(cumin.errorStack.checkpoint_drain(mark)).toEqual([]);
     } finally {
       if (cacheHome === undefined) delete process.env['XDG_CACHE_HOME'];
       else process.env['XDG_CACHE_HOME'] = cacheHome;
     }
   });
 
-  it('writes no file from a registry whose first page said nothing, and the next read sweeps again', async () => {
+  it('writes no file from a registry whose first page said nothing, and the next sweep reads it again', async () => {
     registry.mockResolvedValueOnce(listed([], false));
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
+    await store.pipelinePackages_sweep(root);
     expect(existsSync(store.pipelinePackagesPath_get(CHRIS, root))).toBe(false);
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
+    expect(await store.pipelinePackages_restore(root)).toBe(false);
+    await store.pipelinePackages_sweep(root);
     expect(registry).toHaveBeenCalledTimes(2);
     expect(await savedIds_read(CHRIS)).toEqual([]);
   });
@@ -288,33 +285,29 @@ describe('an identity with no file of its own', () => {
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'late' }]));
     pipelineManifestForPipeline_get.mockImplementationOnce(async () => ({ ok: true, value: MANIFEST }))
       .mockImplementationOnce(async () => ({ ok: false }));
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
+    await store.pipelinePackages_sweep(root);
     expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
     expect(existsSync(store.pipelinePackagesPath_get(CHRIS, root))).toBe(false);
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
+    await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
   });
 
-  it('writes the file of a registry read whole and empty, and asks it no more', async () => {
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
-    await store.pipelinePackages_restore(root);
-    await sweep_settle();
+  it('writes the file of a registry read whole and empty, and holds it whole after', async () => {
+    await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([]);
-    expect(registry).toHaveBeenCalledTimes(1);
+    expect(await store.pipelinePackages_restore(root)).toBe(true);
   });
 });
 
 describe('the warm-up sweep', () => {
-  it('writes again after a write failed, though it adds nothing new', async () => {
+  it('writes again after a write failed, though it adds nothing new, and leaves no temporary file behind', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'newcomer' }]));
     const rename = jest.spyOn(require('fs').promises, 'rename').mockRejectedValueOnce(new Error('EIO'));
     try {
       await expect(store.pipelinePackages_sweep(root)).rejects.toThrow('EIO');
       expect(await savedIds_read(CHRIS)).toEqual([7]);
+      expect(readdirSync(root).filter((name: string): boolean => name.endsWith('.tmp'))).toEqual([]);
       await store.pipelinePackages_sweep(root);
       expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
     } finally {
@@ -330,6 +323,17 @@ describe('the warm-up sweep', () => {
     await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 9]);
     expect(store.pipelinePackage_find('fresh')?.id).toBe(9);
+  });
+
+  it('drops a pipeline a whole pass no longer lists, and keeps it while a pass is not whole', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy'), package_make(6, 'gone')]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }], false));
+    await store.pipelinePackages_sweep(root);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7, 6]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
+    await store.pipelinePackages_sweep(root);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(await savedIds_read(CHRIS)).toEqual([7]);
   });
 });
 
@@ -357,9 +361,9 @@ describe('fills begun before a change of identity', () => {
     file_write(BOB, [package_make(8, 'bobs')]);
     const { held, release } = hold_make();
     savedLogin_name.mockImplementationOnce(async () => { await held; return CHRIS; });
-    const restoring: Promise<void> = store.pipelinePackages_restore(root);
+    const restoring: Promise<boolean> = store.pipelinePackages_restore(root);
     cumin.identityEpoch_raise(BOB);
-    const bobs: Promise<void> = store.pipelinePackages_restore(root);
+    const bobs: Promise<boolean> = store.pipelinePackages_restore(root);
     release();
     await Promise.all([restoring, bobs]);
     expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([8]);
@@ -368,7 +372,7 @@ describe('fills begun before a change of identity', () => {
   it('fills nothing from a restore in flight inside a scope across the change', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     cumin.identityEpoch_raise(CHRIS);
-    const restoring: Promise<void> = cumin.identityScope_run(() => store.pipelinePackages_restore(root));
+    const restoring: Promise<boolean> = cumin.identityScope_run(() => store.pipelinePackages_restore(root));
     cumin.identityEpoch_raise(BOB);
     await restoring;
     expect(store.pipelinePackages_all()).toEqual([]);

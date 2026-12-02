@@ -65,6 +65,8 @@ import {
   vfsDispatcher,
   type ProcTopologyStatus,
   procDataFacts_start,
+  pipelinePackages_restore,
+  pipelinePackages_sweep,
 } from '@fnndsc/salsa';
 import { BOOT_TAG_WIDTH, type BootStatus } from '../lib/bootsequence.js';
 
@@ -660,7 +662,7 @@ async function startupWarmup_walk(
           // current. The full roster walk catches feeds that changed or
           // vanished while the daemon was away.
           procCache_get().warmup_complete();
-          topologySweep = procRoster_sync(true).then((changed: number[]): void => {
+          topologySweep = procRoster_sync(true).then(async (changed: number[]): Promise<void> => {
             if (changed.length > 0) {
               reporter?.log('ok', 'Roster', `${count_noun(changed.length, 'feed')} moved while away; each refreshes on its next visit`);
             }
@@ -668,6 +670,8 @@ async function startupWarmup_walk(
             // what each feed's data is gets read here, quietly, for any feed
             // the checkpoint does not yet know it for.
             void procDataFacts_start();
+            // Nor does its package sweep: an identity with no whole package store of its own is swept here.
+            if (!(await pipelinePackages_restore())) await pipelinePackages_sweep().catch((): void => { /* the next sweep tries again */ });
           });
         } else {
           const index: Promise<number[]> = coldIndex ?? Promise.resolve([]);

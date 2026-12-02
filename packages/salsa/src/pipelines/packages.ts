@@ -24,6 +24,7 @@ import { homedir } from 'os';
 import { dirname, join } from 'path';
 import {
   chrisConnection,
+  NodeStorageProvider,
   identityCache_usable,
   identityChange_listen,
   identityEpoch_get,
@@ -57,12 +58,10 @@ interface StoreHolding {
   readonly epoch: number;
   /** The restore under way for it, which a second caller waits for. */
   restoring: Promise<void>;
-  /** Whether the identity's file holds the whole of the registry as last read whole. */
-  checkpointed: boolean;
-  /** Whether the store holds packages its file does not. */
+  /** Whether the store holds the whole registry: restored from the identity's file, or read whole by a sweep. */
+  whole: boolean;
+  /** Whether the store differs from the identity's file, or there is no file yet. */
   dirty: boolean;
-  /** Whether a reader has started a sweep that has not yet ended. */
-  sweepAsked: boolean;
 }
 
 /** The CUBE client a sweep fetches with. */
@@ -221,7 +220,7 @@ async function store_restore(root: string): Promise<StoreHolding | null> {
   let holding: StoreHolding | null = held;
   if (holding === null || holding.key !== key || holding.epoch !== began) {
     packages.clear();
-    const made: StoreHolding = { key, epoch: began, restoring: Promise.resolve(), checkpointed: false, dirty: false, sweepAsked: false };
+    const made: StoreHolding = { key, epoch: began, restoring: Promise.resolve(), whole: false, dirty: true };
     held = made;
     made.restoring = packagesStore_fill(made, root);
     holding = made;
@@ -233,19 +232,15 @@ async function store_restore(root: string): Promise<StoreHolding | null> {
 /**
  * Restores the store from its durable file for the identity connected,
  * once per identity. An identity with no file of its own (a first run, or
- * one whose store was kept under the CUBE alone before) starts the sweep
- * the warm-up runs, and is shown what the store holds meanwhile; until a
- * sweep writes the file, the next read starts another.
+ * one whose store was kept under the CUBE alone before) holds nothing
+ * whole until a sweep reads the registry whole: the warm-up runs one.
  *
  * @param root - Store directory override (tests).
+ * @returns Whether the store holds the whole registry, so a reader can say when it shows only part.
  */
-export async function pipelinePackages_restore(root: string = packagesRoot_get()): Promise<void> {
+export async function pipelinePackages_restore(root: string = packagesRoot_get()): Promise<boolean> {
   const holding: StoreHolding | null = await store_restore(root);
-  if (holding === null || holding.checkpointed || holding.sweepAsked) return;
-  holding.sweepAsked = true;
-  void pipelinePackages_sweep(root)
-    .catch((): void => { /* the next read tries again */ })
-    .finally((): void => { holding.sweepAsked = false; });
+  return holding !== null && holding.whole;
 }
 
 /**
@@ -258,7 +253,8 @@ async function packagesStore_fill(holding: StoreHolding, root: string): Promise<
   const entries: PipelinePackage[] | null = await packagesFile_read(holding.key, root);
   if (entries === null || !store_holds(holding.key, holding.epoch)) return;
   for (const entry of entries) packages.set(entry.id, entry);
-  holding.checkpointed = true;
+  holding.whole = true;
+  holding.dirty = false;
 }
 
 /** Counts saves in this process, so two saves at once never share a temporary file. */
@@ -281,8 +277,14 @@ async function packages_save(key: string, root: string = packagesRoot_get()): Pr
     packages: Array.from(packages.values()),
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.rename(temporaryPath, path);
+  try {
+    await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await fs.rename(temporaryPath, path);
+  } catch (error: unknown) {
+    // Nothing of a failed write is left behind (through the connection's own store, which removes its files); what failed is what is said.
+    await new NodeStorageProvider().remove(temporaryPath).catch((): void => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -313,15 +315,15 @@ async function package_fetch(client: SweepClient, record: PipelineRecord): Promi
 
 /**
  * Lists the registry and fetches the pipelines the store has never seen.
- * The file is written only when the store then holds the whole registry
- * (the listing came whole, and every manifest listed was read) and holds
- * something the file does not; otherwise what was fetched is kept in
- * memory, and the next sweep tries again. Nothing is added or written once
- * the identity has changed.
+ * When the listing came whole and every manifest listed was read, the
+ * store becomes exactly that pass (a pipeline no longer listed is dropped)
+ * and is written if it differs from the file; otherwise what was fetched is
+ * kept in memory, nothing is written, and the next sweep tries again.
+ * Nothing is added or written once the identity has changed.
  *
  * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
- * @throws {Error} When the file could not be written: the store stays as it is, and the next sweep writes it.
+ * @throws {Error} When the file could not be written: the store stays dirty, and the next sweep writes it.
  */
 async function packages_sweep(holding: StoreHolding, root: string): Promise<void> {
   const listed: Result<PipelineRegistryRead> = await pipelineRegistry_read();
@@ -341,10 +343,28 @@ async function packages_sweep(holding: StoreHolding, root: string): Promise<void
     packages.set(record.id, entry);
     holding.dirty = true;
   }
-  if (!whole || (holding.checkpointed && !holding.dirty)) return;
+  if (whole) await store_publish(holding, listed.value.records, root);
+}
+
+/**
+ * Makes the store exactly a whole pass over the registry, and writes it
+ * when it differs from the file.
+ *
+ * @param holding - Whose store, as of which epoch.
+ * @param records - Every pipeline the whole pass listed.
+ * @param root - Store directory.
+ */
+async function store_publish(holding: StoreHolding, records: PipelineRecord[], root: string): Promise<void> {
+  const listed: Set<number> = new Set(records.map((record: PipelineRecord): number => record.id));
+  for (const id of [...packages.keys()]) {
+    if (listed.has(id)) continue;
+    packages.delete(id);
+    holding.dirty = true;
+  }
+  holding.whole = true;
+  if (!holding.dirty) return;
   await packages_save(holding.key, root);
   holding.dirty = false;
-  holding.checkpointed = true;
 }
 
 /**

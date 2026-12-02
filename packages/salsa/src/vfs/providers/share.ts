@@ -145,8 +145,10 @@ export class ShareVfsProvider implements VFSProvider {
    * @returns The listing.
    */
   private async packages_list(path: string, parts: string[]): Promise<Result<VFSItem[]>> {
-    await pipelinePackages_restore();
+    const whole: boolean = await pipelinePackages_restore();
     if (parts.length === 0) {
+      // Until the registry has been read whole, the rows are what is held so far: said so, and never kept as the folder.
+      if (!whole) errorStack.stack_push('error', `Cannot fully list ${path}: the registry has not yet been read whole`);
       return Ok(pipelinePackages_all().map((entry: PipelinePackage): VFSItem => ({
         name: entry.name,
         type: 'dir',
