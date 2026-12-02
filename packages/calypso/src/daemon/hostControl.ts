@@ -335,8 +335,10 @@ export function hostShell_run(command: string, write: (channel: 'data' | 'err', 
     child.once('close', (code: number | null, ended: NodeJS.Signals | null): void => {
       signal?.removeEventListener('abort', stop);
       if (signal?.aborted === true) write('err', `${command}: stopped\n`);
-      // Stopped here is 130; ended by a signal otherwise is 128 plus its number, as a shell says it.
-      resolve(code ?? (signal?.aborted === true ? 130 : signalExit_code(ended) ?? 1));
+      // A stop taken here is 130, though the command then exited 0 (one that failed keeps its own status);
+      // ended by a signal otherwise is 128 plus its number, as a shell says it.
+      const stopped: boolean = signal?.aborted === true;
+      resolve(stopped && (code === null || code === 0) ? 130 : code ?? signalExit_code(ended) ?? 1);
     });
   });
 }

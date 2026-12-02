@@ -63,7 +63,7 @@ import { vfsDispatcher_get } from './filesystem.js';
 import { itemType_isContainer } from './itemKinds.js';
 import type { VFSDispatcher } from '@fnndsc/fond';
 import { quoteOpen_find, type OpenQuote } from '../lib/quoting.js';
-import { exitCode_read, exitCode_set, exitScope_run } from './handlerRun.js';
+import { exitCode_read, exitCode_set, exitCode_thrownSettle, exitScope_run } from './handlerRun.js';
 
 /**
  * Result of a completion request: the candidates and the prefix they
@@ -310,7 +310,8 @@ const EXIT_INTERRUPTED: number = 130;
 
 /**
  * Runs one segment of a command list from a cleared exit status, so the
- * status it leaves is its own. A segment that throws says why and ends 1.
+ * status it leaves is its own. A segment that throws says why and ends
+ * with the failing status it set, else 1, as a line that throws does.
  *
  * @param command - The segment's command.
  * @returns Its envelopes, or one error envelope when it threw.
@@ -322,7 +323,7 @@ async function listSegment_run(command: string): Promise<CommandEnvelope[]> {
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);
     sink_get().err_write(`${chalk.red(`Command error: ${msg}`)}\n`);
-    exitCode_set(1);
+    exitCode_thrownSettle();
     return [{ status: 'error', rendered: '' }];
   }
 }

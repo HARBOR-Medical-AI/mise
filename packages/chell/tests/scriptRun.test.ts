@@ -9,6 +9,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import type { BrasaEngine, CompletionResult, LineOptions } from '@fnndsc/brasa';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 
@@ -42,14 +43,19 @@ function engine_make(code: number, lines: string[]): BrasaEngine {
 
 describe('script_execute', () => {
   it('answers the status the script\'s play ended with, whatever settles after it', async () => {
-    const folder: string = mkdtempSync(path.join(tmpdir(), 'chell-script-'));
+    // A folder whose name a shell must quote: the play is given the file as it is named.
+    const folder: string = mkdtempSync(path.join(tmpdir(), "chell-script-it's "));
     const before: typeof process.exitCode = process.exitCode;
     try {
       const file: string = path.join(folder, 'flow.chell');
       writeFileSync(file, 'pwd\n');
       const lines: string[] = [];
       expect(await script_execute(engine_make(0, lines), file)).toBe(0);
-      expect(lines).toEqual([`play '${file}'`]);
+      expect(lines).toHaveLength(1);
+      expect((lines[0] as string).startsWith('play ')).toBe(true);
+      // The operand, read back as a POSIX shell reads it, is the file's own path.
+      const operand: string = (lines[0] as string).slice('play '.length);
+      expect(execFileSync('sh', ['-c', `printf '%s' ${operand}`], { encoding: 'utf8' })).toBe(file);
       expect(await script_execute(engine_make(2, lines), file)).toBe(2);
     } finally {
       process.exitCode = before;

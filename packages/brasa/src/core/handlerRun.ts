@@ -44,6 +44,19 @@ export function exitCode_set(code: number | undefined): void {
 }
 
 /**
+ * Leaves the status of work that threw failing: the failing status it set
+ * stays, and one it did not set (or set to 0) becomes 1.
+ *
+ * @example
+ * ```ts
+ * try { await segment(); } catch { exitCode_thrownSettle(); }
+ * ```
+ */
+export function exitCode_thrownSettle(): void {
+  if (exitCode_read() === 0) exitCode_set(1);
+}
+
+/**
  * Runs a line with an exit status of its own, then leaves that status as
  * the process's, so a one-shot `chell -c` still exits with its line's code.
  * A line that throws has failed: it ends with the status it set when that

@@ -66,7 +66,7 @@ export class ChRISResource {
   private _resourceCollection: ListResource | Resource | null = null;
   private _resourceArrayItems: Item[] | null = null;
   private _resourceArray: ItemResource[] | null | undefined = null;
-  /** Whether a query has been asked of this resource: once one has, its answer (or none) is what is read. */
+  /** Whether the last read was a query naming a search or a bound: then its answer (or none) is what is read. */
   private _queryAsked: boolean = false;
   private _resourceItem: ItemResource | null = null;
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
@@ -702,7 +702,9 @@ export class ChRISResource {
     this._resourceCollection = null;
     this._resourceArray = null;
     this._resourceArrayItems = null;
-    this._queryAsked = true;
+    // Only a query that names a search or a bound guards the rows: an implicit read of the whole
+    // collection that failed may simply be read again.
+    this._queryAsked = Object.keys(options ?? {}).some((key: string): boolean => key !== 'fields');
 
     await this.lazyBinding_resolve();
 

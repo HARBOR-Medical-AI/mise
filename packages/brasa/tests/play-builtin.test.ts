@@ -100,11 +100,11 @@ jest.unstable_mockModule('../src/core/engine.js', () => ({
     if (moved !== null) cwd = moved[1] as string;
     if (line === 'interrupt') throw new Error('interrupted');
     // A STOP pressed while the line runs: the command it reached answers ok all the same.
-    if (line === 'held; skipped') (await import('../src/core/cancellation.js')).commandCancellation_abort();
+    if (line === 'held; skipped' || line === 'declined; held') (await import('../src/core/cancellation.js')).commandCancellation_abort();
     const capture: RegExpMatchArray | null = line.match(/^([A-Z])=\$\((.*)\)$/);
     if (capture !== null) variables.set(capture[1] as string, { answer: { source: capture[2] as string, kind: 'run.scheduled', rows: [], data: { instanceId: 4813 } }, readOnly: false });
     // A line whose question was answered no: taken, and marked declined.
-    if (line === 'declined') return [{ status: 'ok', rendered: '', model: { kind: 'line.declined', data: {} } } as { status: string; rendered: string }];
+    if (line === 'declined' || line === 'declined; held') return [{ status: 'ok', rendered: '', model: { kind: 'line.declined', data: {} } } as { status: string; rendered: string }];
     // A list whose first command failed and whose second recovered: an error answered, status 0, as the session ends it.
     if (line.includes(' || ')) return [{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }];
     // A refusal sets the line's status, as the session's every refusal does.
@@ -363,6 +363,30 @@ describe('play', () => {
     expect(ran).toEqual(['held; skipped']);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).not.toBe(0);
+  });
+
+  it('runs no line when a STOP was taken while the manifest was read', async () => {
+    stored = ['pwd', 'ls'].join('\n');
+    const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
+    const envelope = await commandCancellation_run(async () => {
+      commandCancellation_abort();
+      return await builtin_play(['f.mise']);
+    });
+    expect(ran).toEqual([]);
+    expect(envelope.status).toBe('error');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a plain no ends the play as a choice; a STOP later in the same line fails it', async () => {
+    const { commandCancellation_run } = await import('../src/core/cancellation.js');
+    stored = ['declined', 'after'].join('\n');
+    const chosen = await commandCancellation_run(() => builtin_play(['f.mise']));
+    expect(chosen.status).toBe('ok');
+    ran.length = 0;
+    stored = ['declined; held', 'after'].join('\n');
+    const stopped = await commandCancellation_run(() => builtin_play(['f.mise']));
+    expect(ran).toEqual(['declined; held']);
+    expect(stopped.status).toBe('error');
   });
 
   it('stops where the trouble is, and says which line', async () => {

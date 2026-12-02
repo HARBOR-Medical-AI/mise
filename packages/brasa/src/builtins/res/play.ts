@@ -550,6 +550,13 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         continue;
       }
 
+      // A STOP taken before the line (while the manifest was read, or between lines) starts no line.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped before ${String(parsed.manifest)}:${String(line.number)}; it and the lines after it did not run`));
+        stoppedAt = line.number;
+        break;
+      }
+
       // The line is SHOWN as written, then handed to the session, which
       // resolves its references the way it resolves every other line's.
       sink_dataLine(chalk.cyan(`▸ ${line.text}`));
@@ -561,16 +568,17 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
       exitCode_set(0);
       const envelopes: CommandEnvelope[] = await line_execute(line.text);
       ran += 1;
+      // A STOP during the line stops the play there, a failure, though a question in it was answered no first:
+      // the next line is never started.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}:${String(line.number)}; the lines after it did not run`));
+        stoppedAt = line.number;
+        break;
+      }
       // The operator answered no to the line's question: the play stops there, as their choice, never as a refusal.
       if (envelopes.some((envelope: CommandEnvelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND)) {
         sink_dataLine(chalk.gray(`play: stopped at your answer to ${parsed.manifest}:${line.number}; the lines after it did not run`));
         declinedAt = line.number;
-        break;
-      }
-      // A STOP during the line stops the play there: the next line is never started.
-      if (commandCancellation_stopped()) {
-        sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}:${String(line.number)}; the lines after it did not run`));
-        stoppedAt = line.number;
         break;
       }
       if (exitCode_read() !== 0) {

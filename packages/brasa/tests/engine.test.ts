@@ -620,6 +620,16 @@ describe('line_execute — control flow', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('a list command that throws ends with the failing status it set, else 1, as a line does', async () => {
+    const { exitCode_set } = await import('../src/core/handlerRun.js');
+    mockPluginExecutable.mockImplementationOnce(async () => { exitCode_set(4); throw new Error('four'); });
+    await line_execute('whoami && whoami');
+    expect(process.exitCode).toBe(4);
+    mockPluginExecutable.mockRejectedValueOnce(new Error('none set'));
+    await line_execute('whoami && whoami');
+    expect(process.exitCode).toBe(1);
+  });
+
   it('a list a STOP cut short ends interrupted, though the command stopped answered ok', async () => {
     mockWhoami.mockImplementationOnce(async (): Promise<CommandEnvelope> => {
       line_abort();

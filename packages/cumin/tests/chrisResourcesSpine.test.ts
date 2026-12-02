@@ -109,6 +109,17 @@ describe('resources_getList', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('an implicit read of the whole collection that failed is read again when its rows are asked for', async () => {
+    const fetch = jest.fn()
+      .mockRejectedValueOnce(new Error('a moment\'s outage'))
+      .mockResolvedValue(listResource_make(rows_make(3)));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    await expect(resource.resourceFields_get()).rejects.toThrow("a moment's outage");
+    expect((await resource.resourceFields_get())?.items).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('rethrows when CUBE does not answer', async () => {
     const fetch = jest.fn().mockRejectedValue(new Error('hard down'));
     const resource: ChRISResource = new ChRISResource();
