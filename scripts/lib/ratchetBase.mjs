@@ -30,6 +30,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Runs git and returns what it printed, trimmed; throws with git's words when it fails. */
 function git_run(args, cwd) {
@@ -148,4 +150,34 @@ export function ceilings_compare(here, atBase, what) {
     if (count > was) risen.push(`${what}: ${key} is ${count} here and was ${was} at the base; a ceiling only falls`);
   }
   return risen;
+}
+
+/** The baseline file the count ratchets keep their ceilings in, from the repository's root. */
+export const BASELINE_FILE = 'scripts/ratchet-baseline.json';
+
+/**
+ * Reads one count ratchet's ceiling from the `ceilings` section of the
+ * baseline file, and holds it to the same ceiling at the change's base: a
+ * ceiling raised in the same change as the count it admits is no ceiling.
+ * A base whose baseline file has no `ceilings` section is from before the
+ * section, and holds nothing to compare with.
+ *
+ * @param {string} key - The ratchet's name in the section.
+ * @param {string} root - The repository.
+ * @returns {{ ceiling: number, risen: string[] }} The ceiling committed here, and a line when it is higher than the base's (or the base could not be read).
+ * @throws {Error} When the baseline file here cannot be read, or has no ceiling for the key.
+ */
+export function ceilingHeld_read(key, root) {
+  const here = ceilings_read(readFileSync(join(root, BASELINE_FILE), 'utf8'), 'ceilings', BASELINE_FILE);
+  if (here[key] === undefined) throw new Error(`${BASELINE_FILE} has no ceiling for ${key} in "ceilings"`);
+  const ceiling = here[key];
+  try {
+    const base = base_resolve(process.env, root);
+    const text = fileAtCommit_read(base.sha, BASELINE_FILE, root);
+    if (text === null || JSON.parse(text).ceilings === undefined) return { ceiling, risen: [] };
+    const atBase = ceilings_read(text, 'ceilings', `${BASELINE_FILE} at the base (${base.sha.slice(0, 8)})`);
+    return { ceiling, risen: ceilings_compare({ [key]: ceiling }, atBase, 'ceilings').map((line) => `${line} (base: ${base.how}, ${base.sha.slice(0, 8)})`) };
+  } catch (error) {
+    return { ceiling, risen: [`the ceiling of ${key} could not be compared with the base's: ${error.message}`] };
+  }
 }

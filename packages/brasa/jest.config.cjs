@@ -1,3 +1,5 @@
+const { coverageThreshold_read } = require('../../scripts/lib/coverageThreshold.cjs');
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -23,9 +25,6 @@ module.exports = {
   coverageProvider: 'babel',
   // Minimum coverage enforced by CI; raise as coverage improves. Baseline set
   // when the engine was lifted out of chell into this package.
-  coverageThreshold: {
-    global: { statements: 90, branches: 79, functions: 92, lines: 91 },
-    // Per-file floor: no covered file may fall below 60% statements/lines.
-    './src/**/*.ts': { statements: 60, lines: 60 },
-  },
+  // The floors are in scripts/ratchet-baseline.json, held to the base by scripts/coverage-thresholds.mjs: they rise, never fall.
+  coverageThreshold: coverageThreshold_read('packages/brasa'),
 };

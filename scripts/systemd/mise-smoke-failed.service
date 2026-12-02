@@ -1,0 +1,11 @@
+# What a failed nightly sets off (mise-smoke.service's OnFailure=): one line in
+# the smoke ledger, so a run that never reached its own accounting (a clone,
+# an install or a build that failed, a run that was killed) is read the next
+# day beside the ones that did. The failed unit's status and journal say the
+# rest. Installed beside mise-smoke.service (see there).
+[Unit]
+Description=mise nightly smoke failed: a line in its ledger
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash -c 'mkdir -p "%h/.local/state/mise/smoke" && printf "%%s  nightly FAILED: the unit did not finish (systemctl --user status mise-smoke; journalctl --user -u mise-smoke)\\n" "$$(date +%%F)" >> "%h/.local/state/mise/smoke/ledger.txt"'

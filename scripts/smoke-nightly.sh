@@ -25,9 +25,21 @@
 # The daemon logs in as the e2e identity with a token CUBE issues for the
 # run: no saved login is kept or copied between runs.
 #
+# It runs only from a clone of its own: each run makes a fresh clone of
+# origin, detached at origin/main, in a new folder of its own, installs and
+# builds it there, marks it, runs this script in it, and removes it at the end
+# (scripts/systemd/mise-smoke-run.sh). An operator's working checkout, on
+# whatever branch it is, is never what a nightly runs: started anywhere but a
+# clone so marked, this script refuses, and the refusal is a ledger line.
+#
+# A step or scenario the run skips is a ledger line too, under its lane. A
+# lane that ran no scenario at all (a SMOKE_ONLY that matched nothing) is a
+# red.
+#
 # Needs: ~/.config/mise/e2e.env (E2E_USER, E2E_PASSWORD, E2E_CUBE), readable
-# by this user alone, and a built repo (`make cook`); runs from a systemd
-# user timer on pangea (mise-smoke.timer).
+# by this user alone; runs from a systemd user timer on pangea
+# (scripts/systemd/mise-smoke.timer), whose unit says a failed run by
+# OnFailure= (scripts/systemd/mise-smoke-failed.service).
 # A password the caller's environment came with is dropped before anything at all is run: the credentials
 # file is the one source, and is read only for the one command that needs it.
 unset E2E_PASSWORD
@@ -63,15 +75,36 @@ daemon_start() { # extra env…: boots the private daemon, sets url and pid
   # The berth's process is the run's own on proof: its environment names this run's folder.
   daemon_note_owned "$pid" "XDG_RUNTIME_DIR=$P/run" || { echo "$day  the berth names a process that is not this run's daemon (pid $pid)" | tee -a "$ledger"; exit 1; }
 }
-# One stage's verdict: its ledger line, its reds beneath, and whether it failed.
-# A stage failed when its runner did (a failed scenario, a crash, 124 from
-# `timeout`) or when its log holds no summary line, whatever the runner said.
+# One stage's verdict: its ledger line, its reds and skips beneath, and whether
+# it failed. A stage failed when its runner did (a failed scenario, a crash,
+# 124 from `timeout`), when its log holds no summary line, whatever the
+# runner said, or when the runner's count of the scenarios it ran is 0 (a
+# lane that matched nothing) or missing.
 run_record() { # name, runner's exit status, the stage's log
   local name=$1 status=$2 file=$3
   local line; line=$(grep -E '^[0-9]+ ok' "$file" 2>/dev/null | head -1 | cut -c1-400)
+  # How many scenarios ran is the runner's own count ("Ns in N scenario(s)"), never its checks: a lane that
+  # matched no scenario still passes the checks the suite makes around them.
+  local ran; ran=$(sed -nE 's/^[0-9]+s in ([0-9]+) scenario\(s\).*/\1/p' "$file" 2>/dev/null | head -1)
+  local empty=0
+  if [ -n "$line" ] && [ -z "$ran" ]; then empty=1; line="$line: no count of the scenarios that ran"
+  elif [ -n "$line" ] && [ "$ran" -eq 0 ]; then empty=1; line="$line: no scenario ran (the lane matched nothing)"; fi
   echo "$day  $name  ${line:-no summary (crashed?)}" | tee -a "$ledger"
   grep -E '^\s+FAIL' "$file" 2>/dev/null | cut -c1-300 >> "$ledger" || true
-  if [ "$status" -ne 0 ] || [ -z "$line" ]; then failures=$((failures + 1)); fi
+  skips_record "$name" "$file"
+  if [ "$status" -ne 0 ] || [ -z "$line" ] || [ "$empty" -eq 1 ]; then failures=$((failures + 1)); fi
+}
+# A stage's skips, one ledger line each: a scenario it left out, or a part of
+# one it could not reach, named under the scenario it was in.
+skips_record() { # name, the stage's log
+  awk -v day="$day" -v lane="$1" '
+    /^[a-z0-9-]+$/ { scenario = $0; next }
+    /^  (ok|FAIL)  / { next }
+    /skip/ {
+      said = $0
+      if (said ~ /^ /) { sub(/^ +/, "", said); if (scenario != "") said = scenario ": " said }
+      print day "  " lane "  skip  " said
+    }' "$2" 2>/dev/null | cut -c1-300 >> "$ledger" || true
 }
 
 run() { # name, port, extra env…
@@ -140,7 +173,10 @@ door_step() {
 door_step_scoped() {
   PORTER_BIN=${PORTER_BIN:-$HOME/.local/share/porter-published/node_modules/.bin/porter}
   local env_file=${PORTER_ENV:-$HOME/.config/porter.env}
-  [ -f "$env_file" ] && [ -x "$PORTER_BIN" ] || return 0
+  if [ ! -f "$env_file" ] || [ ! -x "$PORTER_BIN" ]; then
+    echo "$day  door  skipped: no porter here to knock on (${PORTER_BIN} runnable, ${env_file} present: both are needed)" | tee -a "$ledger"
+    return 0
+  fi
   set -a; . "$env_file"; set +a
   local door_log="$STATE/$day-door.log"
   # A porter from before door tokens refuses the word itself, and says so;
@@ -191,6 +227,15 @@ upgrade_step() {
     run_root_keep "the upgrade step was ended by a signal (status $status)"
   fi
   UPGRADE_IN_FLIGHT=0
+}
+
+# Whether a folder is a clone a nightly run made for itself: the run marks its
+# clone (.git/mise-nightly-run, naming the clone) when it makes it. Says why
+# not, and fails, when it is not.
+clone_check() { # the folder
+  local marked
+  marked=$(cat "$1/.git/mise-nightly-run" 2>/dev/null) || { echo "$1 is not a clone a nightly run made (no .git/mise-nightly-run)"; return 1; }
+  [ "$marked" = "$1" ] || { echo "$1 is marked as the clone at $marked, not as itself"; return 1; }
 }
 
 # The run's last line in the ledger, and its verdict as a status.
@@ -244,6 +289,8 @@ nightly_main() {
   # the CUBE are taken into the environment; the password is not, and is given only to the one command that
   # writes a login payload.
   credentials_load "${E2E_ENV:-$HOME/.config/mise/e2e.env}" || { echo "$day  not started: $CREDENTIALS_SAID" | tee -a "$ledger"; exit 1; }
+  # What runs is origin/main as it stands, in a clone the run made: never a checkout someone is working in.
+  local refused; refused=$(clone_check "$ROOT") || { echo "$day  not started: $refused (scripts/systemd/mise-smoke-run.sh makes a run's own)" | tee -a "$ledger"; exit 1; }
   run_root_settle "" "" "${SMOKE_PRIVATE:-}" mise-smoke-nightly || { echo "$day  not started: $RUN_ROOT_SAID" | tee -a "$ledger"; exit 1; }
   P=$RUN_ROOT
   trap nightly_ending EXIT

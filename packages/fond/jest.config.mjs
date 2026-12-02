@@ -1,3 +1,5 @@
+import { coverageThreshold_read } from '../../scripts/lib/coverageThreshold.cjs';
+
 export default {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -13,8 +15,6 @@ export default {
   collectCoverageFrom: ['<rootDir>/src/**/*.ts', '!<rootDir>/src/index.ts', '!<rootDir>/src/**/*.d.ts'],
   coveragePathIgnorePatterns: ['/node_modules/', '/dist/'],
   coverageProvider: 'babel',
-  coverageThreshold: {
-    // Measured when the files moved from cumin (2026-10-08); a ratchet, raise as coverage improves.
-    global: { statements: 92, branches: 79, functions: 92, lines: 91 },
-  },
+  // The floors are in scripts/ratchet-baseline.json, held to the base by scripts/coverage-thresholds.mjs: they rise, never fall.
+  coverageThreshold: coverageThreshold_read('packages/fond'),
 };

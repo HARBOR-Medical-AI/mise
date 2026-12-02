@@ -123,9 +123,14 @@ const TERMINAL_ONLY = ['terminal-asks'];
 async function stage(name) {
   if (stageName !== null) await stage_leaks(stageName);
   stage_close();
-  const wanted = (only.length === 0 || only.some((s) => name.includes(s)))
-    && !skip.some((s) => name.includes(s));
-  if (!wanted) return false;
+  const selected = only.length === 0 || only.some((s) => name.includes(s));
+  if (!selected) return false;
+  // Selected and then left out by SMOKE_SKIP: a skip, said by name, so the nightly's ledger has it.
+  const skippedBy = skip.find((s) => name.includes(s));
+  if (skippedBy !== undefined) {
+    console.log(`${name}: skipped, SMOKE_SKIP names it (${skippedBy})`);
+    return false;
+  }
   if (suiteConsole === 'terminal' && TRANSCRIPT_ONLY.includes(name)) {
     console.log(`${name}: skipped, the transcript's own (the transcript lane runs it)`);
     return false;

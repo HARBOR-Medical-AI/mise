@@ -103,16 +103,16 @@ change set — the argument for keeping live exemplars around:
 Note: pl-dcm2niix needs its canonical arguments (see `DCM2NIIX_PARAMS` in
 exemplar 03); bare defaults fail on typical series. The newest registered
 build is not always the working one — on ekanite v2.0.0 fails where
-v1.0.2 succeeds — so pin with `CUBE_DCM2NIIX_VERSION` (in CI: the
-`CUBE_DCM2NIIX_VERSION` repo variable).
+v1.0.2 succeeds — so pin with `CUBE_DCM2NIIX_VERSION`. Exemplar 03 needs a
+PACS test study, so it runs by hand against a CUBE that has one, never in CI.
 
 Stage-2 daemon exit-gate note: exemplar 05 is the topology proof. It starts
 the daemon, attaches over WebSocket, drives live commands through the
 daemon-hosted engine, and restarts the daemon to prove context rehydrate.
-Browser compatibility is a separate ordinary-CI smoke in
-`packages/calypso/tests/browser.test.ts`: an actual headless browser attaches
-to a local daemon backed by a stub engine, so that proof needs no CUBE
-credentials and cannot destabilize live-CUBE automation.
+Browser compatibility is proved by the nightly ARGUS smoke
+(`scripts/smoke-nightly.sh`, run at 03:15 by the `mise-smoke.timer` user unit
+on pangea, from a fresh clone of origin/main): a real Chromium attaches to a
+private daemon of its own and drives the whole surface through it.
 
 ## Manifest exemplars
 

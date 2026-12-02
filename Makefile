@@ -401,7 +401,8 @@ deploy:
 	@bash scripts/deploy.sh
 
 # The nightly smoke's ledger: one line per run, its reds beneath (scripts/smoke-nightly.sh,
-# fired by the mise-smoke.timer user unit on pangea). A red is never "pre-existing".
+# fired on pangea by the user units in scripts/systemd/, each run from a fresh clone of
+# origin/main of its own). A red is never "pre-existing".
 # The upgrade path, live: a daemon on the previous published chell, a porter
 # from this checkout, two logins (one restart, then attach). One ledger line.
 smoke-upgrade:
@@ -411,14 +412,23 @@ smoke-report:
 	@tail -n 40 $$HOME/.local/state/mise/smoke/ledger.txt 2>/dev/null || echo "no nightly has run yet"
 
 # Local package.json versions against what the registry serves, one line
-# per package. After a publish the two columns must agree.
+# per package. After a publish the two columns must agree: a package whose
+# versions differ, or whose registry version could not be read, fails it.
+# Proved against a stand-in npm by scripts/verify-npm.test.sh.
 verify-npm:
 	@list=$$(node scripts/published-workspaces.mjs) || { echo "verify-npm: the published workspaces could not be listed: nothing compared."; exit 1; }; \
 	[ -n "$$list" ] || { echo "verify-npm: no published workspace was listed: nothing compared."; exit 1; }; \
-	echo "$$list" | while read -r dir name version; do \
-		printf "%-16s local %-9s npm %s\n" "$$name" "$$version" \
-			"$$(npm view "$$name" version 2>/dev/null || echo '?')"; \
-	done
+	printf '%s\n' "$$list" | { \
+		bad=0; \
+		while read -r dir name version; do \
+			served=$$(npm view "$$name" version 2>/dev/null) || served=''; \
+			if [ -z "$$served" ]; then verdict='LOOKUP FAILED'; bad=$$((bad + 1)); \
+			elif [ "$$served" != "$$version" ]; then verdict='MISMATCH'; bad=$$((bad + 1)); \
+			else verdict='ok'; fi; \
+			printf "%-16s local %-9s npm %-9s %s\n" "$$name" "$$version" "$${served:-?}" "$$verdict"; \
+		done; \
+		[ "$$bad" -eq 0 ] || { echo "verify-npm: $$bad package(s) not as published."; exit 1; }; \
+	}
 
 # Regenerates the lockfile with CI's npm pin and proves the result with a
 # dry-run `npm ci` — the exact command CI runs first.

@@ -1,3 +1,5 @@
+import { coverageThreshold_read } from '../../scripts/lib/coverageThreshold.cjs';
+
 export default {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -24,12 +26,6 @@ export default {
   coveragePathIgnorePatterns: ['/node_modules/', '/dist/'],
   coverageProvider: 'babel',
   // Minimum coverage enforced by CI; raise as coverage improves.
-  coverageThreshold: {
-    // Ratcheted 2026-08 after the screen.ts lift (65% -> 93%): thresholds sit
-    // just under the measured 90.6/76.8/92.4/91.0 so the gain cannot erode.
-    // Branches 77 since the path mapper, well covered, moved to salsa (77.8).
-    global: { statements: 91, branches: 77, functions: 93, lines: 92 },
-    // Per-file floor: no covered file may fall below 60% statements/lines.
-    './src/**/*.ts': { statements: 60, lines: 60 },
-  },
+  // The floors are in scripts/ratchet-baseline.json, held to the base by scripts/coverage-thresholds.mjs: they rise, never fall.
+  coverageThreshold: coverageThreshold_read('packages/chili'),
 };

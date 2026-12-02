@@ -12,6 +12,9 @@
  * This counts `grammar: 'expression'` in the package sources, comments and
  * the declaration type itself left out. More than the baseline fails; fewer
  * also fails, with the instruction to lower the baseline in the same change.
+ * The baseline is `ceilings.expression-grammars` in
+ * `scripts/ratchet-baseline.json`, and may not be higher than it was at the
+ * change's base (`scripts/lib/ratchetBase.mjs`).
  *
  * Enforces "One declaration per command" in docs/principles.adoc. Run via
  * `npm run lint:expressions`.
@@ -21,8 +24,10 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ceilingHeld_read } from './lib/ratchetBase.mjs';
 
-/**
+/*
  * Commands that declare an expression grammar. Lower it whenever it drops.
  * `echo` (a dash-word past the front is a word) and `command` (its words are
  * the host program's line, options and all) take their words as they come,
@@ -31,7 +36,13 @@ import { join, relative } from 'node:path';
  * dashes: `morse -d -.-. ---`) and `find` (tests, operators and parentheses:
  * `-name x -o ! -type d`, an expression POSIX gives it, not options).
  */
-const BASELINE = 6;
+/** The ceiling, from `scripts/ratchet-baseline.json` (`ceilings`), held to the base's; a fault per way it is not. */
+const held = ceilingHeld_read('expression-grammars', fileURLToPath(new URL('..', import.meta.url)));
+const BASELINE = held.ceiling;
+if (held.risen.length > 0) {
+  for (const line of held.risen) console.error(`expression-grammars: ${line}`);
+  process.exit(1);
+}
 
 /** A declaration's grammar given as an expression language. */
 const PATTERN = /(?<!readonly )\bgrammar:\s*'expression'/g;
@@ -77,14 +88,14 @@ if (total > BASELINE) {
   console.error(`expression-grammars: ${total} commands declare an expression grammar, baseline is ${BASELINE}.`);
   console.error('A command declares its options and operands, which the engine parses, completes');
   console.error('and describes. An expression language of its own is the exception: lower it');
-  console.error('elsewhere, or raise this baseline in a change that says why.');
+  console.error('elsewhere: its ceiling in scripts/ratchet-baseline.json may not rise above the base\'s.');
   console.error(hits.join('\n'));
   process.exit(1);
 }
 
 if (total < BASELINE) {
   console.error(`expression-grammars: count fell to ${total} (baseline ${BASELINE}) — good.`);
-  console.error(`Lower BASELINE to ${total} in scripts/expression-grammars.mjs as part of this`);
+  console.error(`Lower "expression-grammars" to ${total} in scripts/ratchet-baseline.json ("ceilings") as part of this`);
   console.error('change so the improvement locks in.');
   process.exit(1);
 }

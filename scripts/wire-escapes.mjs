@@ -11,8 +11,9 @@
  * daemon wire as facts, not as terminal escape-frame text". Issue #221 brought
  * the last producer, the spinner, into line: it now announces indeterminate
  * progress as a typed event and each surface draws waiting in its own idiom.
- * The count is zero, so this is effectively a hard check; the baseline is kept
- * because a future refactor may legitimately need to park a number here.
+ * The count is zero, so this is effectively a hard check. Its baseline is
+ * `ceilings.wire-escapes` in `scripts/ratchet-baseline.json`, and may not be
+ * higher than it was at the change's base.
  *
  * Enforces "Surfaces are views, not applications" in docs/principles.adoc. Run
  * via `npm run lint:wire`.
@@ -22,9 +23,16 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ceilingHeld_read } from './lib/ratchetBase.mjs';
 
-/** Sink writes carrying terminal escapes. Lower this whenever it drops. */
-const BASELINE = 0;
+/** The ceiling, from `scripts/ratchet-baseline.json` (`ceilings`), held to the base's; a fault per way it is not. */
+const held = ceilingHeld_read('wire-escapes', fileURLToPath(new URL('..', import.meta.url)));
+const BASELINE = held.ceiling;
+if (held.risen.length > 0) {
+  for (const line of held.risen) console.error(`wire-escapes: ${line}`);
+  process.exit(1);
+}
 
 /** A write to the session sink whose argument contains an escape or a return. */
 const PATTERN = /sink_get\(\)\.\w*write\([^)]*\\(?:r|x1[bB])/g;
@@ -84,7 +92,7 @@ if (total > BASELINE) {
 
 if (total < BASELINE) {
   console.error(`wire-escapes: count fell to ${total} (baseline ${BASELINE}) — good.`);
-  console.error(`Lower BASELINE to ${total} in scripts/wire-escapes.mjs as part of this change`);
+  console.error(`Lower "wire-escapes" to ${total} in scripts/ratchet-baseline.json ("ceilings") as part of this change`);
   console.error('so the improvement locks in.');
   process.exit(1);
 }
