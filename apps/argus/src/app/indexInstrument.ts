@@ -172,7 +172,7 @@ export class IndexInstrument {
 
     // Every feed's topology walk in flight, earliest first, and the walks
     // that stopped while their failure is remembered.
-    rows.push(...this.walkRows_compose(warmup));
+    for (const row of this.walkRows_compose(warmup)) rows.push(row);
 
     // The roster's own walk: the delta, or the ten-minute full walk.
     if (warmup?.roster !== undefined) {

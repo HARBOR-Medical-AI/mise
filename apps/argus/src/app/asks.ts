@@ -161,7 +161,8 @@ function errandBar_make(body: HTMLElement, request: SurfaceAsk): ErrandBar {
  */
 async function paneQuestion_ask(context: Pick<HostContext, 'paneInstance_get' | 'terminal'>, hooks: AskHooks, id: string, request: PaneAskRequest): Promise<string | null> {
   const { terminal } = context;
-  const mount: HTMLElement | undefined = context.paneInstance_get(id)?.mount;
+  const paneInstance_get: HostContext['paneInstance_get'] = context.paneInstance_get;
+  const mount: HTMLElement | undefined = paneInstance_get(id)?.mount;
   // A pane that is not on stage cannot carry a question; the console can,
   // and it exposes itself to do it.
   if (mount === undefined) {
