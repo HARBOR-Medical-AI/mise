@@ -1,0 +1,350 @@
+/**
+ * @file `query --anon`: the answer is screen-safe.
+ *
+ * Everything the query itself prints or hands a surface says no patient:
+ * the rows, the model, the CSV, the table, the progress line, every reason
+ * and refusal, and the hints. The paths a surface acts on stay real. Every
+ * identifier here is obviously fake (`MRN-TEST-…`, `DOE^TEST`, `98765…`);
+ * the claim is that none of them appears, one test per place it could.
+ *
+ * The model's `vfsPath` and `folderPath` fields are left out of the model
+ * check on purpose: they are paths a surface acts on, and stay real.
+ */
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { errorStack } from '@fnndsc/fond';
+import type { OutputSink } from '@fnndsc/menu/surface';
+import { chrisHelp_install } from './support/chrisHelp.js';
+import { cuminMock_install } from './support/cuminMock.js';
+
+chrisHelp_install();
+
+/** Fake record numbers: nothing here is anybody's. */
+const REAL_ONE: string = 'MRN-TEST-0001';
+const REAL_TWO: string = 'MRN-TEST-0002';
+/** Everything fake an answer here could leak: record numbers, the name, the numeric ids. */
+const REAL_ANY: RegExp = /MRN-TEST-|DOE|98765/;
+
+const mockCreate = jest.fn<(server: unknown, payload: { query: string; title: string }) => Promise<unknown>>();
+const mockDecode = jest.fn<(queryId: number) => Promise<unknown>>();
+const mockHeld = jest.fn<() => Promise<unknown>>(async () => ({ ok: true, value: new Map() }));
+const mockSpinnerStart = jest.fn<(message: string, quiet?: boolean) => void>();
+const mockSpinnerUpdate = jest.fn<(message: string) => void>();
+const mockFileContent = jest.fn<(target: string) => Promise<unknown>>();
+const idToMrn: Map<number, string> = new Map();
+
+cuminMock_install(() => ({
+  seriesStorage_resolve: jest.fn(async () => ({ ok: false })),
+  seriesStorage_resolveMany: mockHeld,
+  tag_extractValue: (v: unknown) => (v && typeof v === 'object' && 'value' in v ? String((v as { value?: unknown }).value ?? '') : String(v ?? '')),
+  studies_extractFromDecoded: jest.fn(() => []),
+  series_extractFromStudy: jest.fn(() => []),
+  envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, model }),
+  envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => ({ status: 'error', rendered, renderedErr }),
+  Ok: (value: unknown) => ({ ok: true, value }),
+  Err: () => ({ ok: false }),
+  chrisContext: { current_get: jest.fn(async () => null), ChRISuser_get: jest.fn(async () => 'chris') },
+  Context: { PACSserver: 'PACSserver', ChRISuser: 'ChRISuser' },
+  pacsQuery_get: jest.fn(async () => ({ ok: true, value: { status: 'succeeded MRN-TEST-0001' } })),
+  pacsQuery_resultDecode: mockDecode,
+  pacsQueries_create: mockCreate,
+  listCache_get: () => ({ cache_invalidate: jest.fn() }),
+  queryIndex_get: () => ({ entry_note: jest.fn(), entry_find: jest.fn(() => null), entry_drop: jest.fn() }),
+  pacsServers_list: jest.fn(async () => ({ ok: true, value: [{ id: 1, identifier: 'PACSDCM' }] })),
+}));
+const actualSalsa: Record<string, unknown> = await import('@fnndsc/salsa');
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ ...actualSalsa, fileContent_get: mockFileContent }));
+jest.unstable_mockModule('@fnndsc/chili/screen/screen.js', () => ({ screen: { table_output: jest.fn() } }));
+jest.unstable_mockModule('../src/lib/spinner.js', () => ({
+  spinner: { start: mockSpinnerStart, stop: jest.fn(), updateMessage: mockSpinnerUpdate },
+}));
+jest.unstable_mockModule('../src/builtins/utils.js', () => ({
+  error_stripDebugPrefix: (message: string): string => message,
+  path_resolve: async (target: string): Promise<string> => target,
+  storePath_resolve: async (target: string): Promise<string> => target,
+}));
+
+const { builtin_query } = await import('../src/builtins/net/query.js');
+const { QUERY_ANON_FAILED, QUERY_ANON_PROGRESS, TEXT_WITHHELD } = await import('../src/builtins/net/query.anon.js');
+const { sinkScope_run } = await import('../src/core/sink.js');
+const { token_derive } = await import('@fnndsc/salsa');
+
+/** What a command answered with, as these checks read it. */
+interface Answered {
+  status: string;
+  rendered: string;
+  renderedErr?: string;
+  model?: { data?: { expression?: string; vfsPath?: string; patients?: Array<Record<string, unknown>>; studies?: Array<Record<string, unknown> & { series: Array<Record<string, unknown>> }> } };
+}
+
+/**
+ * One study as a PACS answers it, for the patient asked after.
+ *
+ * @param mrn - The record number the PACS was asked about.
+ * @returns A DICOM-shaped study, its descriptions spelling the patient.
+ */
+function studyAnswer_make(mrn: string): Record<string, unknown> {
+  return {
+    StudyInstanceUID: '1.2.3',
+    StudyDescription: `Brain ${mrn}`,
+    PatientName: { value: 'DOE^TEST' },
+    PatientID: mrn,
+    StudyDate: '20240115',
+    series: [{ SeriesInstanceUID: '1.2.3.4', SeriesDescription: 'T1 DOE^TEST', Modality: 'MR' }],
+  };
+}
+
+/**
+ * Serves each created query a distinct id and the study it asked after; the
+ * named record number cannot be asked, and its reason quotes the question
+ * and its title as CUBE's own refusals do.
+ *
+ * @param unreachable - A record number whose question fails, or null.
+ */
+function pacs_stub(unreachable: string | null): void {
+  let nextId: number = 100;
+  mockCreate.mockImplementation(async (_server: unknown, payload: { query: string; title: string }) => {
+    const mrn: string = (JSON.parse(payload.query) as Record<string, string>).PatientID ?? '';
+    if (mrn === unreachable) {
+      errorStack.stack_push('error', `refused: query ${payload.query} titled ${payload.title}`);
+      return { ok: false };
+    }
+    const id: number = nextId++;
+    idToMrn.set(id, mrn);
+    return { ok: true, value: { id, owner_username: 'chris' } };
+  });
+  mockDecode.mockImplementation(async (queryId: number) => ({ ok: true, value: { json: [studyAnswer_make(idToMrn.get(queryId) ?? '')] } }));
+}
+
+/**
+ * The model as JSON, its actionable paths left out (see the file's header).
+ *
+ * @param answered - The envelope.
+ * @returns The JSON text.
+ */
+function modelJson_read(answered: Answered): string {
+  return JSON.stringify(answered.model, (key: string, value: unknown): unknown => (key === 'vfsPath' || key === 'folderPath' ? undefined : value));
+}
+
+/**
+ * Everything the answer says in words: rendered text and error text.
+ *
+ * @param answered - The envelope.
+ * @returns The text.
+ */
+function said_read(answered: Answered): string {
+  return `${answered.rendered}${answered.renderedErr ?? ''}`;
+}
+
+/**
+ * Runs a query line, catching what it says on the err channel.
+ *
+ * @param words - The words after `query`.
+ * @returns The envelope and the err channel's text.
+ */
+async function query_capture(words: string[]): Promise<{ answered: Answered; err: string }> {
+  let err: string = '';
+  const sink: OutputSink = {
+    data_write: (): void => undefined,
+    err_write: (chunk: string | Buffer): void => { err += chunk.toString(); },
+    status_write: (): void => undefined,
+    progress_write: (): void => undefined,
+    event_write: (): void => undefined,
+  } as unknown as OutputSink;
+  const answered = await sinkScope_run(sink, () => builtin_query(words)) as unknown as Answered;
+  return { answered, err };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  idToMrn.clear();
+  errorStack.checkpoint_drain(0);
+  process.exitCode = 0;
+  mockHeld.mockResolvedValue({ ok: true, value: new Map() });
+});
+
+afterEach(() => {
+  errorStack.checkpoint_drain(0);
+  process.exitCode = 0;
+});
+
+describe('a cohort asked with --anon', () => {
+  it('says no record number in the audit table, and says the stand-in instead', async () => {
+    pacs_stub(REAL_TWO);
+    const answered = await builtin_query(['--patients', `${REAL_ONE},${REAL_TWO}`, '--anon']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(answered.rendered).toContain(token_derive(REAL_ONE));
+    expect(answered.rendered).toContain(token_derive(REAL_TWO));
+  });
+
+  it('carries the stand-ins in the model, and a fixed reason for a question another patient\'s refusal stopped', async () => {
+    pacs_stub(REAL_TWO);
+    const answered = await builtin_query(['--patients', `${REAL_ONE},${REAL_TWO}`, '--anon']) as unknown as Answered;
+    expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+    const patients = answered.model?.data?.patients ?? [];
+    expect(patients.map((patient) => patient.patientId)).toEqual([token_derive(REAL_ONE), token_derive(REAL_TWO)]);
+    expect(patients[1]?.error).toBe(QUERY_ANON_FAILED);
+    // One person, one token: the patient's row and their studies agree.
+    expect(answered.model?.data?.studies?.[0]?.patientId).toBe(token_derive(REAL_ONE));
+  });
+
+  it('writes no record number into the CSV, and keeps each patient\'s studies on their row', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query(['--patients', `${REAL_ONE},${REAL_TWO}`, '--anon', '--csv']) as unknown as Answered;
+    expect(answered.rendered).not.toMatch(REAL_ANY);
+    expect(answered.rendered).toContain(`"${token_derive(REAL_ONE)}","`);
+    expect(answered.rendered).toContain(`"${TEXT_WITHHELD}"`);
+  });
+
+  it('shows no record number in the cohort\'s table either', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query(['--patients', `${REAL_ONE},${REAL_TWO}`, '--anon', '--table']) as unknown as Answered;
+    expect(answered.rendered).not.toMatch(REAL_ANY);
+    expect(answered.rendered).toContain(token_derive(REAL_TWO));
+  });
+
+  it('still shows the record numbers when nobody asked for stand-ins', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query(['--patients', `${REAL_ONE},${REAL_TWO}`]) as unknown as Answered;
+    expect(answered.rendered).toContain(REAL_ONE);
+    expect((answered.model?.data?.patients ?? []).map((patient) => patient.patientId)).toEqual([REAL_ONE, REAL_TWO]);
+  });
+
+  it('says the question from what was parsed: a positional patient a list replaced, and an escaped value', async () => {
+    pacs_stub(null);
+    const replaced = await builtin_query([`PatientID:${REAL_ONE}`, '--patients', `${REAL_TWO},MRN-TEST-0003`, '--anon']) as unknown as Answered;
+    expect(replaced.model?.data?.expression).toBe(`PatientID:${token_derive(REAL_ONE)} --patients ${token_derive(REAL_TWO)},${token_derive('MRN-TEST-0003')}`);
+    const escaped = await builtin_query(['{"PatientID": "MRN\\u002dTEST-0001"}', '--pacsserver', 'PACSDCM,ORTHANC', '--anon']) as unknown as Answered;
+    expect(escaped.model?.data?.expression).toBe(`PatientID:${token_derive(REAL_ONE)}`);
+  });
+
+  it('names a patient list by what it is, never by its file\'s name', async () => {
+    pacs_stub(null);
+    mockFileContent.mockResolvedValue({ ok: true, value: `${REAL_ONE}\n${REAL_TWO}\n` });
+    const answered = await builtin_query(['--patients', `@/home/chris/${REAL_ONE}.txt`, '--anon']) as unknown as Answered;
+    expect(answered.model?.data?.expression).toBe('--patients @‹patient list›');
+    expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+  });
+});
+
+describe('one patient asked with --anon', () => {
+  it('says no record number in the answer or the model, and a fixed progress line', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+    expect(answered.rendered).toContain(token_derive(REAL_ONE));
+    expect(mockSpinnerStart.mock.calls.map((call) => call[0])).toEqual([QUERY_ANON_PROGRESS]);
+    // The backend's own status words carry the question too, and are not passed on.
+    expect(mockSpinnerUpdate).not.toHaveBeenCalled();
+  });
+
+  it('withholds descriptions as free text, and never offers the line that would ask again', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    const study = answered.model?.data?.studies?.[0];
+    expect(study?.description).toBe(TEXT_WITHHELD);
+    expect(study?.series[0]?.description).toBe(TEXT_WITHHELD);
+    expect(answered.rendered).not.toContain('--fresh');
+  });
+
+  it('keeps the paths a surface acts on real', async () => {
+    pacs_stub(null);
+    const folder: string = `SERVICES/PACS/PACSDCM/${REAL_ONE}-TEST/Brain/T1`;
+    mockHeld.mockResolvedValue({ ok: true, value: new Map([['1.2.3.4', { folderPath: folder, fileCount: 3 }]]) });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    const study = answered.model?.data?.studies?.[0];
+    expect(String(study?.vfsPath)).toContain(`Study_1.2.3_Brain_${REAL_ONE}`);
+    expect(study?.series[0]?.folderPath).toBe(folder);
+  });
+
+  it('stands in for a value in any shape a PACS sends: other key spellings, numbers, lists, wrapped values', async () => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 7, owner_username: 'chris' } });
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [
+      { StudyInstanceUID: '1.2.3', patient_id: REAL_ONE, patient_name: 'DOE^TEST', series: [] },
+      { StudyInstanceUID: '1.2.5', PatientID: 987650001, PatientName: ['DOE^TEST'], AccessionNumber: { value: 987650002 }, series: [] },
+    ] } });
+    for (const format of [[], ['--table'], ['--csv']]) {
+      const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', ...format]) as unknown as Answered;
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+      expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+    }
+  });
+
+  it('says a failed question\'s reason in fixed words, its title and question withheld', async () => {
+    pacs_stub(REAL_ONE);
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--title', `audit ${REAL_ONE}`, '--anon']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(answered.renderedErr).toContain(QUERY_ANON_FAILED);
+  });
+
+  it('leaves the session only fixed words on the error stack, which is what a surface reads as the line\'s errors', async () => {
+    pacs_stub(REAL_ONE);
+    await builtin_query([`PatientID:${REAL_ONE}`, '--anon']);
+    const left: string[] = errorStack.stack_getAll().map((message) => message.message);
+    expect(left).toEqual([QUERY_ANON_FAILED]);
+  });
+
+  it('still says the reason as it was given without --anon', async () => {
+    pacs_stub(REAL_ONE);
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`]) as unknown as Answered;
+    expect(answered.renderedErr).toContain(REAL_ONE);
+  });
+});
+
+describe('a line refused under --anon', () => {
+  it('does not echo an expression it could not read', async () => {
+    const answered = await builtin_query([`PatientID:${REAL_ONE},nocolon:`, '--anon']) as unknown as Answered;
+    expect(answered.renderedErr).toContain('Invalid expression');
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+  });
+
+  it('does not quote a word the parser could not place', async () => {
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', `--note-${REAL_ONE}`]) as unknown as Answered;
+    expect(answered.renderedErr).toContain('withheld under --anon');
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+  });
+
+  it('does not name a patient list it could not read', async () => {
+    mockFileContent.mockResolvedValue({ ok: false });
+    const answered = await builtin_query(['--patients', `@/home/chris/${REAL_ONE}.txt`, '--anon']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(errorStack.stack_getAll().map((message) => message.message).join('\n')).not.toMatch(REAL_ANY);
+  });
+
+  it('refuses a record number that is not a string, before any question goes out, quoting none of it', async () => {
+    for (const value of ['987650001', '["MRN-TEST-0001"]', '{"id": "MRN-TEST-0001"}']) {
+      const answered = await builtin_query([`{"PatientID": ${value}}`, '--anon']) as unknown as Answered;
+      expect(answered.status).toBe('error');
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('the hint for a key a PACS ignores, under --anon', () => {
+  let home: string;
+  const env: string | undefined = process.env['XDG_CONFIG_HOME'];
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'query-anon-'));
+    fs.mkdirSync(path.join(home, 'mise'));
+    fs.writeFileSync(path.join(home, 'mise', 'pacs.json'), JSON.stringify({ ignoredKeys: { PACSDCM: ['PatientID'] } }));
+    process.env['XDG_CONFIG_HOME'] = home;
+  });
+
+  afterEach(() => {
+    if (env === undefined) delete process.env['XDG_CONFIG_HOME'];
+    else process.env['XDG_CONFIG_HOME'] = env;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('names the key and not what was asked of it', async () => {
+    pacs_stub(null);
+    const { err } = await query_capture([`PatientID:${REAL_ONE}`, '--anon']);
+    expect(err).toContain('ignores PatientID');
+    expect(err).not.toMatch(REAL_ANY);
+  });
+});

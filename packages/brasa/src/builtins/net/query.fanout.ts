@@ -13,6 +13,18 @@ import { Err, Ok, errorStack, type Result } from '@fnndsc/fond';
  * the individual questions they stand for, and refusing by name when the
  * cross-product would launch hundreds.
  *
+ * Key components:
+ * - queryTerms_parse, jsonTerms_parse: the question as typed, read into terms.
+ * - queryTerms_expand: terms into the questions they stand for.
+ * - patients_read, fanout_permit: a cohort read, and its size refused by name.
+ *
+ * Typical usage:
+ * ```ts
+ * const questions: Array<Record<string, string>> = queryTerms_expand(queryTerms_parse('PatientID:1,2') ?? {});
+ * ```
+ *
+ * Dependencies: fond's error stack; salsa's CFS read, for a cohort file.
+ *
  * @module
  */
 
@@ -79,6 +91,37 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
     terms[key] = [...(terms[key] ?? []), value];
   }
   return Object.keys(terms).length > 0 ? terms : null;
+}
+
+/**
+ * Reads a JSON question as single-valued terms.
+ *
+ * The JSON form predates multi-value and stays what it was: one question,
+ * spelled as an object. Its values must be strings: a record number written
+ * as a JSON number has already lost its leading zeros, or its precision,
+ * before anything could ask about it.
+ *
+ * @param expr - The expression, starting with `{`.
+ * @returns Terms with one value each; null when the JSON is not an object;
+ *   'unquoted' when a value is not a string.
+ *
+ * @example
+ * ```ts
+ * jsonTerms_parse('{"PatientID": "MRN-TEST-0001"}'); // { PatientID: ['MRN-TEST-0001'] }
+ * jsonTerms_parse('{"PatientID": 1234}');            // 'unquoted'
+ * ```
+ */
+export function jsonTerms_parse(expr: string): Record<string, string[]> | 'unquoted' | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(expr);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const entries: Array<[string, unknown]> = Object.entries(parsed as Record<string, unknown>);
+  if (entries.some(([, value]: [string, unknown]): boolean => typeof value !== 'string')) return 'unquoted';
+  return Object.fromEntries(entries.map(([key, value]: [string, unknown]): [string, string[]] => [key, [value as string]]));
 }
 
 /**

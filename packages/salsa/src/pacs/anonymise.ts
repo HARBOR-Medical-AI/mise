@@ -143,37 +143,19 @@ export function field_standIn(field: string, value: string): string {
 }
 
 /**
- * Walks a decoded PACS answer, standing in for every identifying value.
+ * The identifying field a key names, however it is spelled.
  *
- * Done on the DECODED payload rather than on the model or the rendering,
- * because both are built from it: substituting here means a listing, a
- * table, a CSV and a console line all say the same thing, and none of them
- * has to know this happened.
+ * A PACS answer is not always in DICOM's own spelling: a gateway may say
+ * `patient_id`, and an operator may type `patientid`. The key is read
+ * without case or underscores, so every spelling of an identifying field
+ * gets that field's stand-in.
  *
- * @param payload - The decoded answer, as DICOM-shaped objects.
- * @returns A copy carrying stand-ins.
+ * @param key - A key, as it arrived.
+ * @returns The DICOM keyword it names, or null when it names no identifying field.
  */
-export function answer_standIn(payload: unknown): unknown {
-  if (Array.isArray(payload)) return payload.map((one: unknown): unknown => answer_standIn(one));
-  if (payload === null || typeof payload !== 'object') return payload;
-
-  const out: Record<string, unknown> = {};
-  for (const [field, held] of Object.entries(payload as Record<string, unknown>)) {
-    if (held !== null && typeof held === 'object' && 'value' in (held as Record<string, unknown>)) {
-      const inner: Record<string, unknown> = held as Record<string, unknown>;
-      const value: unknown = inner.value;
-      out[field] = typeof value === 'string'
-        ? { ...inner, value: field_standIn(field, value) }
-        : { ...inner, value: answer_standIn(value) };
-      continue;
-    }
-    if (typeof held === 'string') {
-      out[field] = field_standIn(field, held);
-      continue;
-    }
-    out[field] = answer_standIn(held);
-  }
-  return out;
+export function identifyingField_find(key: string): string | null {
+  const plain: string = key.replace(/_/g, '').toLowerCase();
+  return STOOD_IN_FIELDS.find((field: string): boolean => field.toLowerCase() === plain) ?? null;
 }
 
 /**

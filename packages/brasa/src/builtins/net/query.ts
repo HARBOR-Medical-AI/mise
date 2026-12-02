@@ -6,25 +6,43 @@
  *
  * Also exports `pacsQuery_createAndWait` for reuse by `builtin_pull`.
  *
+ * Key components:
+ * - queryCommand, queryLine_run: the verb, and the handler `pacs query` shares.
+ * - pacsQuery_createAndWait: one question asked of a PACS, waited on.
+ *
+ * Typical usage:
+ * ```ts
+ * await builtin_query(['PatientID:1234', '--table']);
+ * ```
+ *
+ * Dependencies: query.cohort.ts and query.fanout.ts (the questions),
+ * query.model.ts and query.held.ts (the answer), query.anon.ts (`--anon`),
+ * query.view.ts, query.csv.ts and query.deliver.ts (how it reads).
+ *
  * @module
  */
 
 import { screen } from '@fnndsc/chili/screen/screen.js';
-import { chrisContext, Context, pacsQuery_get, pacsQuery_resultDecode, pacsQueries_create, pacsServers_list, PACSQueryCreateData, PACSQueryDecodedResult, PACSQueryRecord, listCache_get, queryIndex_get, seriesStorage_resolveMany, type SeriesStorageFilter } from '@fnndsc/cumin';
+import { chrisContext, Context, pacsQuery_get, pacsQuery_resultDecode, pacsQueries_create, pacsServers_list, PACSQueryCreateData, PACSQueryDecodedResult, PACSQueryRecord, listCache_get, queryIndex_get } from '@fnndsc/cumin';
 import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
 import { PACS_QUERY_MODEL_KIND, type PacsPatient, type PacsProvenance, type PacsQueryModel, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { queryFolderName_build, answer_standIn, criteria_standIn } from '@fnndsc/salsa';
+import { queryFolderName_build } from '@fnndsc/salsa';
 import chalk from 'chalk';
 
 import { pacsRefusal_hint, pacsRefusal_is } from './pacsAccess.js';
-import { series_cubePathGet } from './pacsUtils.js';
+import {
+  QUERY_ANON_FAILED,
+  QUERY_ANON_PROGRESS,
+  QUERY_ANON_REFUSED,
+  anonAnswer_run,
+  expressionShown_build,
+  pacsModel_standIn,
+} from './query.anon.js';
 import { QUERY_GRAMMAR, type QueryLine } from './query.args.js';
 import {
-  answer_stoodIn,
   cohortAsks_build,
   cohortTally_render,
   criteria_format,
-  expression_standIn,
   fanoutModel_build,
   inlineAsks_build,
   type QueryAnswer,
@@ -32,7 +50,8 @@ import {
 } from './query.cohort.js';
 import { pacsAnswer_renderTable, type PacsAnswerLevel } from './query.csv.js';
 import { csvAnswer_envelope, csv_deliver } from './query.deliver.js';
-import { queryTerms_parse } from './query.fanout.js';
+import { jsonTerms_parse, queryTerms_parse } from './query.fanout.js';
+import { modelPulledState_fill } from './query.held.js';
 import { ignoredKeys_hint } from './query.ignored.js';
 import { pacsQueryModel_build } from './query.model.js';
 import { pacsAnswer_render } from './query.view.js';
@@ -220,92 +239,7 @@ function queryIndex_file(
 // The answer's model is built in its own module, so a verb that reads one
 // answer (`gather add`) loads the projection without the whole query verb.
 export { pacsQueryModel_build };
-
-/**
- * What to ask CUBE, for an answer's held state.
- *
- * One filter per STUDY, which is the shape that matters: asking per series
- * costs two round trips each and a patient's history runs to hundreds,
- * while studies are counted in tens. A study the answer does not name is
- * left out, and its series are asked about one at a time instead.
- *
- * @param model - The answer.
- * @returns One filter per named study, in the answer's order.
- */
-export function pulledFilters_build(model: PacsQueryModel): SeriesStorageFilter[] {
-  return model.studies
-    .filter((study): boolean => typeof study.studyUID === 'string' && study.studyUID !== '')
-    .map((study): SeriesStorageFilter => ({ StudyInstanceUID: study.studyUID as string }));
-}
-
-/** How many already-in-CUBE checks run at once, on the per-series path. */
-const PULLED_CHECK_CONCURRENCY: number = 4;
-
-/**
- * Fills each series' `pulled` state by asking CUBE what it already holds.
- *
- * Asked by STUDY, not by series. The obvious shape — ask about each series
- * in turn — costs two round trips per series, and a patient's history runs
- * to hundreds: reconciling one stored answer of 299 series took twenty
- * seconds against a live CUBE, which is why a replayed query felt exactly
- * like a fresh one. CUBE indexes a stored series by its study, so the same
- * reconciliation is one page per study, and a study count is small.
- *
- * A study whose UID the answer does not carry falls back to asking about
- * its series one at a time, since a study that cannot be named in bulk is
- * still owed an answer.
- *
- * @param model - The query model to annotate in place.
- */
-async function modelPulledState_fill(model: PacsQueryModel): Promise<void> {
-  const named = model.studies.filter((study): boolean => typeof study.studyUID === 'string' && study.studyUID !== '');
-  const unnamed = model.studies.filter((study): boolean => !(typeof study.studyUID === 'string' && study.studyUID !== ''));
-
-  if (named.length > 0) {
-    const held = await seriesStorage_resolveMany(pulledFilters_build(model));
-    if (held.ok) {
-      for (const study of named) {
-        for (const series of study.series) {
-          const state = series.seriesUID === undefined ? undefined : held.value.get(series.seriesUID);
-          if (state === undefined || state.folderPath === null) continue;
-          series.pulled = true;
-          series.pulledFiles = state.fileCount;
-          // Where the series landed, so a surface can open it as an image.
-          series.folderPath = state.folderPath;
-        }
-      }
-    } else {
-      // CUBE would not answer in bulk. Ask the old way rather than report a
-      // whole answer as unheld, which would offer PULL for series already in.
-      await seriesPulledState_fillOneByOne(named.flatMap((study) => study.series));
-    }
-  }
-
-  if (unnamed.length > 0) await seriesPulledState_fillOneByOne(unnamed.flatMap((study) => study.series));
-}
-
-/**
- * The per-series fallback: one lookup each, a few at a time.
- *
- * An unreachable check leaves the flag unset rather than guessing.
- *
- * @param allSeries - The series to ask about.
- */
-async function seriesPulledState_fillOneByOne(allSeries: PacsQueryModel['studies'][number]['series']): Promise<void> {
-  for (let start: number = 0; start < allSeries.length; start += PULLED_CHECK_CONCURRENCY) {
-    const batch = allSeries.slice(start, start + PULLED_CHECK_CONCURRENCY);
-    await Promise.all(batch.map(async (series): Promise<void> => {
-      if (!series.seriesUID) return;
-      const home = await series_cubePathGet(series.seriesUID, 1, 0);
-      if (home !== null) {
-        series.pulled = true;
-        series.pulledFiles = home.fileCount;
-        if (home.folderPath !== null && home.folderPath !== undefined) series.folderPath = home.folderPath;
-      }
-    }));
-  }
-}
-
+export { pulledFilters_build } from './query.held.js';
 
 /**
  * Who is asking, as the index keys it.
@@ -420,23 +354,6 @@ async function replay_attempt(
     },
     answeredAt: entry.answeredAt,
   };
-}
-
-/**
- * Reads a JSON expression as single-valued terms.
- *
- * The JSON form predates multi-value and stays what it was: one question,
- * spelled as an object.
- *
- * @param expr - The expression, starting with `{`.
- * @returns Terms with one value each, or null when the JSON is not an object.
- */
-function termsFromJson_read(expr: string): Record<string, string[]> | null {
-  const parsed: Record<string, string> | null = queryExpr_parse(expr);
-  if (parsed === null) return null;
-  return Object.fromEntries(
-    Object.entries(parsed).map(([key, value]: [string, string]): [string, string[]] => [key, [value]]),
-  );
 }
 
 /** How many patient queries are in flight at once. */
@@ -615,7 +532,7 @@ async function cohort_answer(
     csvToAsk: boolean;
     /** True when the operator said to overwrite an existing table. */
     force: boolean;
-    /** True to stand in for what the answers say about a person. */
+    /** True to make the answer screen-safe (`--anon`). */
     anon: boolean;
     /** One row per study, or per series. */
     level: PacsAnswerLevel;
@@ -623,18 +540,14 @@ async function cohort_answer(
     table: boolean;
   },
 ): Promise<CommandEnvelope> {
-  spinner.start(`Querying PACS for ${asks.length} questions...`, true);
+  spinner.start(facts.anon ? QUERY_ANON_PROGRESS : `Querying PACS for ${asks.length} questions...`, true);
   const answers: QueryAnswer[] = await fanout_run(asks, facts.title, facts.owner, facts.fresh);
   spinner.stop();
 
-  const model: PacsQueryModel = fanoutModel_build(
-    facts.anon ? answers.map(answer_stoodIn) : answers,
-    {
-      pacsName: facts.pacsserver,
-      expression: facts.expression,
-    },
-  );
-  await modelPulledState_fill(model);
+  const built: PacsQueryModel = fanoutModel_build(answers, { pacsName: facts.pacsserver, expression: facts.expression });
+  await modelPulledState_fill(built);
+  // Built and reconciled on the real answers; shown, under --anon, saying no patient.
+  const model: PacsQueryModel = facts.anon ? pacsModel_standIn(built, facts.expression) : built;
 
   const patients: ReadonlyArray<PacsPatient> = model.patients ?? [];
   const unasked: number = patients.filter(
@@ -690,7 +603,11 @@ export const queryCommand = command_declare({
       + 'A PACS matches one patient at a time, so several MRNs (PatientID:1,2,3 or --patients) is several queries, one table. '
       + 'Some PACS ignore keys: PACSDCM answers SeriesDescription and StudyDescription as if they were not asked (query says so); '
       + 'narrow the answer with grep. The keys each server ignores are in ~/.config/mise/pacs.json, as '
-      + '{"ignoredKeys": {"PACSDCM": ["SeriesDescription", "StudyDescription"]}}.',
+      + '{"ignoredKeys": {"PACSDCM": ["SeriesDescription", "StudyDescription"]}}. '
+      + '--anon makes what the query itself prints or hands a surface screen-safe: names, record and accession numbers are stand-ins, '
+      + 'dates fall to the month, descriptions, reasons and the progress line say no patient. It does not mask the line you typed, '
+      + 'nor what you carry onward from it (history, variables, the next command). Paths stay real, because a surface acts on them: '
+      + 'vfsPath, the @STD/@SER handle targets, studies[].series[].folderPath and the --csv-to destination.',
     category: 'PACS',
     examples: [
       'query PatientID:1234',
@@ -819,16 +736,27 @@ function queryRequest_read(args: QueryLine): QueryRequest | CommandEnvelope {
   };
 }
 
+/** A question's terms, read. */
+interface TermsRead {
+  /** Each key with its values. */
+  readonly terms: Record<string, string[]>;
+}
+
 /**
- * Reads the expression's terms. A cohort may narrow with terms or with none
- * at all: `--patients @mrns.txt` is a complete question.
+ * Reads the expression's terms, or refuses a line whose expression does not
+ * read: under --anon without echoing it. A cohort may narrow with terms or
+ * with none at all: `--patients @mrns.txt` is a complete question.
  *
  * @param queryExpr - The expression as typed.
- * @returns The terms, or null when the expression does not read.
+ * @param anon - True when the line must not be echoed.
+ * @returns The terms, or the refusal.
  */
-function queryTerms_read(queryExpr: string): Record<string, string[]> | null {
-  if (queryExpr === '') return {};
-  return queryExpr.trimStart().startsWith('{') ? termsFromJson_read(queryExpr) : queryTerms_parse(queryExpr);
+function queryTerms_read(queryExpr: string, anon: boolean): TermsRead | CommandEnvelope {
+  if (queryExpr === '') return { terms: {} };
+  const terms: Record<string, string[]> | 'unquoted' | null = queryExpr.trimStart().startsWith('{') ? jsonTerms_parse(queryExpr) : queryTerms_parse(queryExpr);
+  if (terms === 'unquoted') return queryLine_refuse('query: every value of a JSON question must be a string (quote it: {"PatientID": "…"})');
+  if (terms === null) return queryLine_refuse(`query: Invalid expression${anon ? '' : `: "${queryExpr}"`}. Use Key:Value pairs (e.g. PatientID:1234) or JSON.`);
+  return { terms };
 }
 
 /**
@@ -867,10 +795,12 @@ async function queryServerDefault_resolve(): Promise<string[] | CommandEnvelope>
  *
  * @param terms - The terms asked.
  * @param identifiers - The servers asked.
+ * @param anon - True to name each key without what was asked of it.
  */
-function ignoredKeys_say(terms: Record<string, string[]>, identifiers: readonly string[]): void {
+function ignoredKeys_say(terms: Record<string, string[]>, identifiers: readonly string[], anon: boolean): void {
+  const asked: Record<string, string[]> = anon ? Object.fromEntries(Object.keys(terms).map((key: string): [string, string[]] => [key, []])) : terms;
   for (const server of [...new Set(identifiers)]) {
-    const hint: string | null = ignoredKeys_hint(terms, server);
+    const hint: string | null = ignoredKeys_hint(asked, server);
     if (hint !== null) sink_get().err_write(`${chalk.yellow(hint)}\n`);
   }
 }
@@ -878,22 +808,19 @@ function ignoredKeys_say(terms: Record<string, string[]>, identifiers: readonly 
 /**
  * The failure of a single question, as the error stack says it, carried
  * directly: in -c/-f mode nothing else will. A refusal says what to do about
- * it: PACS is a group CUBE grants.
+ * it: PACS is a group CUBE grants. Under --anon the reason is withheld: a
+ * PACS's own words may name anyone.
  *
+ * @param anon - True when the answer must be screen-safe.
  * @returns The error envelope.
  */
-function queryFailure_answer(): CommandEnvelope {
-  let errOut: string = '';
+function queryFailure_answer(anon: boolean): CommandEnvelope {
   const errs = errorStack.stack_getAll?.() ?? [];
-  if (errs.length) {
-    errs.forEach((err: unknown) => {
-      const msg: string = typeof err === 'string' ? err : ((err as { message?: string }).message ?? String(err));
-      errOut += `${chalk.red(msg)}\n`;
-    });
-  } else {
-    errOut += `${chalk.red('query: Failed — check connection and PACS server context.')}\n`;
-  }
-  const said: string[] = errs.map((err: unknown): string => typeof err === 'string' ? err : ((err as { message?: string }).message ?? String(err)));
+  const said: string[] = errs.map((err: unknown): string => (typeof err === 'string' ? err : (err as Partial<StackMessage>).message ?? String(err)));
+  const reasons: string[] = anon ? [QUERY_ANON_FAILED] : said;
+  let errOut: string = reasons.length > 0
+    ? reasons.map((reason: string): string => `${chalk.red(reason)}\n`).join('')
+    : `${chalk.red('query: Failed — check connection and PACS server context.')}\n`;
   if (pacsRefusal_is(said)) errOut += pacsRefusal_hint();
   exitCode_set(1);
   return envelope_error('', undefined, errOut);
@@ -935,20 +862,48 @@ function singleAnswer_text(model: PacsQueryModel, queryId: number, vfsPath: stri
     // The path spells the question, record number and all, and these three
     // lines exist to be read off a screen — which is the one thing that
     // must not happen here. The row's own controls still act on the real
-    // path, which the surface holds and never shows.
-    rendered += `${chalk.gray('  the path is held back while standing in for this answer')}\n`;
-  } else {
-    rendered += `${chalk.bold(`  VFS path: ${chalk.cyan(vfsPath)}`)}\n`;
-    rendered += `${chalk.gray(`  cd ${vfsPath}`)}\n`;
-    rendered += `${chalk.gray(`  pull ${vfsPath}`)}\n`;
+    // path, which the surface holds and never shows. The line that would
+    // ask again is held back with it: run, it would say the question.
+    return `${rendered}${chalk.gray('  the path is held back while standing in for this answer')}\n`;
   }
-  if (replayed !== undefined) {
-    // Said, never decided: mise states the age and leaves the judgement
-    // with the operator, who knows whether this question can gain an
-    // answer between then and now.
-    rendered += `${chalk.gray(`  query ${shownExpr}${anon ? ' --anon' : ''} --fresh   # ask the PACS again`)}\n`;
-  }
+  rendered += `${chalk.bold(`  VFS path: ${chalk.cyan(vfsPath)}`)}\n`;
+  rendered += `${chalk.gray(`  cd ${vfsPath}`)}\n`;
+  rendered += `${chalk.gray(`  pull ${vfsPath}`)}\n`;
+  // Said, never decided: mise states the age and leaves the judgement with
+  // the operator, who knows whether this question can gain an answer since.
+  if (replayed !== undefined) rendered += `${chalk.gray(`  query ${shownExpr} --fresh   # ask the PACS again`)}\n`;
   return rendered;
+}
+
+/** What one question came back with. */
+interface QuestionFetched {
+  /** The answer; null when the question failed. */
+  readonly result: QueryCreateResult | null;
+  /** When it was answered, for a replay; null for a fresh answer. */
+  readonly answeredAt: string | null;
+}
+
+/**
+ * Fetches one question's answer: replayed when it was asked before, else
+ * asked of the PACS while the progress line says so. Under --anon that line
+ * names no question, and the backend's own status words are not passed on.
+ *
+ * @param request - What the line asked for.
+ * @param criteria - The one question.
+ * @param target - Where it goes, and who asks.
+ * @returns The answer (null when the question failed), and when it was answered for a replay.
+ */
+async function question_fetch(request: QueryRequest, criteria: Record<string, string>, target: QueryTarget): Promise<QuestionFetched> {
+  if (!request.fresh) {
+    const replayed = await replay_attempt(criteria, target.identifier, target.owner);
+    if (replayed !== null) return replayed;
+  }
+  const askExpr: string = criteria_format(criteria);
+  const status_say: ((msg: string) => void) | undefined = request.anon ? undefined : (msg: string): void => spinner.updateMessage(msg);
+  spinner.start(request.anon ? QUERY_ANON_PROGRESS : `Querying PACS for ${askExpr}...`, true);
+  const result: QueryCreateResult | null = await pacsQuery_createAndWait(askExpr, request.title, target.pacsserver, status_say);
+  spinner.stop();
+  return { result, answeredAt: null };
 }
 
 /**
@@ -959,47 +914,31 @@ function singleAnswer_text(model: PacsQueryModel, queryId: number, vfsPath: stri
  * @param request - What the line asked for.
  * @param criteria - The one question.
  * @param target - Where it goes, and who asks.
+ * @param shownExpr - The question as shown under --anon; null otherwise.
  * @returns The answer, its model beside it.
  */
-async function singleQuestion_answer(request: QueryRequest, criteria: Record<string, string>, target: QueryTarget): Promise<CommandEnvelope> {
+async function singleQuestion_answer(request: QueryRequest, criteria: Record<string, string>, target: QueryTarget, shownExpr: string | null): Promise<CommandEnvelope> {
   const { tableMode, anon, level } = request;
   // One question, spelled as the create path wants it — which is not
   // necessarily what was typed: `--patients 1234` names a patient without
   // an expression to carry it.
   const askExpr: string = criteria_format(criteria);
-  let result: QueryCreateResult | null = null;
-  let answeredAt: string | null = null;
-  if (!request.fresh) {
-    const replayed = await replay_attempt(criteria, target.identifier, target.owner);
-    if (replayed !== null) {
-      result = replayed.result;
-      answeredAt = replayed.answeredAt;
-    }
-  }
-  if (result === null) {
-    spinner.start(`Querying PACS for ${askExpr}...`, true);
-    result = await pacsQuery_createAndWait(askExpr, request.title, target.pacsserver, (msg: string) => spinner.updateMessage(msg));
-    spinner.stop();
-  }
-  if (!result) return queryFailure_answer();
+  const { result, answeredAt } = await question_fetch(request, criteria, target);
+  if (!result) return queryFailure_answer(anon);
 
-  // Everything below reads from `decoded`, so standing in here reaches the
-  // table, the model a surface renders, and any CSV, all at once. The
-  // DICOM identifiers are left alone: they are never shown, and they are
-  // what the held-state reconciliation matches on.
-  if (anon) result = { ...result, decoded: { ...result.decoded, json: answer_standIn(result.decoded.json) } };
-  // What the operator typed, said in the same tokens the rows carry.
-  const shownExpr: string = anon ? criteria_format(criteria_standIn(criteria)) : askExpr;
-  const model: PacsQueryModel = pacsQueryModel_build(result.decoded, {
+  const built: PacsQueryModel = pacsQueryModel_build(result.decoded, {
     queryId: result.queryId,
     vfsPath: result.vfsPath,
     pacsName: target.identifier,
-    expression: shownExpr,
+    expression: askExpr,
     provenance: { replayed: answeredAt !== null, answeredAt: answeredAt ?? new Date().toISOString() },
   });
   // Mark what CUBE already holds: a surface then offers gather instead of
   // pull for series that are already home. One bounded sweep, no retries.
-  await modelPulledState_fill(model);
+  await modelPulledState_fill(built);
+  // Built and reconciled on the real answer; everything below (the table,
+  // the view, the CSV, the model a surface renders) reads its display form.
+  const model: PacsQueryModel = shownExpr === null ? built : pacsModel_standIn(built, shownExpr);
   // The table and the default view read the model, pulled state and all, so
   // the handles the view prints are the ones an index expands to (#1099).
   let renderedResult: string | null = null;
@@ -1018,12 +957,13 @@ async function singleQuestion_answer(request: QueryRequest, criteria: Record<str
       { kind: PACS_QUERY_MODEL_KIND, data: model },
     );
   }
-  return envelope_ok(singleAnswer_text(model, result.queryId, result.vfsPath, renderedResult, shownExpr, anon), { kind: PACS_QUERY_MODEL_KIND, data: model });
+  return envelope_ok(singleAnswer_text(model, result.queryId, result.vfsPath, renderedResult, askExpr, anon), { kind: PACS_QUERY_MODEL_KIND, data: model });
 }
 
 /**
  * Creates a PACS query, waits for results, displays findings, and prints the
- * VFS path: the handler of `query` and of `pacs query`.
+ * VFS path: the handler of `query` and of `pacs query`. Under --anon the
+ * answer is screen-safe, and so is every reason it leaves behind.
  *
  * @param args - The line, parsed.
  * @returns The answer, its model beside it.
@@ -1034,42 +974,54 @@ async function singleQuestion_answer(request: QueryRequest, criteria: Record<str
  * ```
  */
 export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
+  if (!args.options.anon) return queryLine_answer(args);
+  return anonAnswer_run((): Promise<CommandEnvelope> => queryLine_answer(args));
+}
+
+/**
+ * Answers a query line: its questions read, asked, and answered.
+ *
+ * @param args - The line, parsed.
+ * @returns The answer, its model beside it.
+ */
+async function queryLine_answer(args: QueryLine): Promise<CommandEnvelope> {
   const request: QueryRequest | CommandEnvelope = queryRequest_read(args);
   if ('status' in request) return request;
   const { queryExpr, patientsArg, anon } = request;
 
   // Validate expression early.
-  const terms: Record<string, string[]> | null = queryTerms_read(queryExpr);
-  if (terms === null) return queryLine_refuse(`query: Invalid expression: "${queryExpr}". Use Key:Value pairs (e.g. PatientID:1234) or JSON.`);
+  const read: TermsRead | CommandEnvelope = queryTerms_read(queryExpr, anon);
+  if (!('terms' in read)) return read;
+  const terms: Record<string, string[]> = read.terms;
 
   const named: string[] = serverList_parse(request.pacsserverOverride);
   const servers: string[] | CommandEnvelope = named.length > 0 ? named : await queryServerDefault_resolve();
   if (!Array.isArray(servers)) return servers;
-  const pacsserver: string = servers[0];
 
   // The index is keyed on what CUBE stores, which is the identifier.
   const identifiers: string[] = await Promise.all(
     servers.map((server: string): Promise<string> => pacsIdentifier_resolve(server)),
   );
-  const identifier: string = identifiers[0];
-  const owner: string = await askingIdentity_get();
-  ignoredKeys_say(terms, identifiers);
+  const target: QueryTarget = { identifier: identifiers[0], pacsserver: servers[0], owner: await askingIdentity_get() };
+  ignoredKeys_say(terms, identifiers, anon);
 
   // What the operator asked for, as the questions it stands for.
   const asks: QueryAsk[] | CommandEnvelope = patientsArg !== null
     ? await cohortAsks_build(patientsArg, terms, servers, identifiers)
     : inlineAsks_build(terms, servers, identifiers);
-  if (!Array.isArray(asks)) return asks;
+  if (!Array.isArray(asks)) return anon ? queryLine_refuse(QUERY_ANON_REFUSED) : asks;
 
+  // The question as shown under --anon: built from what was parsed, never searched for in what was typed.
+  const shownExpr: string | null = anon ? expressionShown_build(terms, patientsArg) : null;
   if (asks.length > 1) {
     const asked: string = patientsArg === null ? queryExpr : `${queryExpr} --patients ${patientsArg}`.trim();
     return await cohort_answer(asks, {
       // The model names the server the way CUBE does. `--pacsserver 1` and
       // `--pacsserver PACSDCM` are the same server, and a table that says
       // "1" tells an operator nothing about which PACS answered.
-      title: request.title, pacsserver: identifier, owner, fresh: request.fresh, csv: request.csv, csvTo: request.csvTo, csvToAsk: request.csvToAsk, force: request.force, anon, level: request.level, table: request.tableMode,
-      expression: anon ? expression_standIn(asked, asks) : asked,
+      title: request.title, pacsserver: target.identifier, owner: target.owner, fresh: request.fresh, csv: request.csv, csvTo: request.csvTo, csvToAsk: request.csvToAsk, force: request.force, anon, level: request.level, table: request.tableMode,
+      expression: shownExpr ?? asked,
     });
   }
-  return singleQuestion_answer(request, asks[0]?.criteria ?? {}, { identifier, pacsserver, owner });
+  return singleQuestion_answer(request, asks[0]?.criteria ?? {}, target, shownExpr);
 }

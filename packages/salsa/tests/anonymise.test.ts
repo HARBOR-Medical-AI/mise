@@ -11,11 +11,11 @@
 import { describe, it, expect } from '@jest/globals';
 import {
   STOOD_IN_FIELDS,
-  answer_standIn,
   birthDate_convertToYear,
   criteria_standIn,
   date_convertToMonth,
   field_standIn,
+  identifyingField_find,
   nameStandIn_derive,
   token_derive,
 } from '../src/pacs/anonymise.js';
@@ -95,47 +95,17 @@ describe('which fields are stood in for', () => {
   });
 });
 
-describe('a whole answer', () => {
-  const answer = [{
-    PatientID: { value: '1279049' },
-    PatientName: { value: 'DOE^JANE' },
-    PatientBirthDate: { value: '19971013' },
-    AccessionNumber: { value: '22119730' },
-    StudyDate: { value: '20260910' },
-    StudyInstanceUID: { value: '1.2.3' },
-    StudyDescription: { value: 'MR Brain' },
-    series: [{
-      SeriesInstanceUID: { value: '1.2.3.4' },
-      SeriesDescription: { value: 'AX T2 FLAIR' },
-      Modality: { value: 'MR' },
-    }],
-  }];
-
-  it('says nothing identifying anywhere in it', () => {
-    const stoodIn: string = JSON.stringify(answer_standIn(answer));
-    for (const secret of ['1279049', 'DOE', 'JANE', '22119730', '19971013']) {
-      expect(stoodIn).not.toContain(secret);
-    }
+describe('a key, however it is spelled', () => {
+  it('names the identifying field a gateway or an operator spells its own way', () => {
+    expect(identifyingField_find('PatientID')).toBe('PatientID');
+    expect(identifyingField_find('patient_id')).toBe('PatientID');
+    expect(identifyingField_find('patient_name')).toBe('PatientName');
+    expect(identifyingField_find('ACCESSIONNUMBER')).toBe('AccessionNumber');
   });
 
-  it('keeps its shape, so what reads it needs no telling', () => {
-    const out = answer_standIn(answer) as typeof answer;
-    expect(out[0]?.StudyDescription?.value).toBe('MR Brain');
-    expect(out[0]?.StudyInstanceUID?.value).toBe('1.2.3');
-    expect(out[0]?.series[0]?.Modality?.value).toBe('MR');
-    expect(out[0]?.series[0]?.SeriesInstanceUID?.value).toBe('1.2.3.4');
-    expect(out[0]?.StudyDate?.value).toBe('20260901');
-  });
-
-  it('stands in for a bare value too, since not every field arrives wrapped', () => {
-    const bare = answer_standIn({ PatientID: '1279049', Modality: 'MR' }) as Record<string, string>;
-    expect(bare.PatientID).not.toBe('1279049');
-    expect(bare.Modality).toBe('MR');
-  });
-
-  it('leaves the original untouched, since the real answer is still needed', () => {
-    answer_standIn(answer);
-    expect(answer[0]?.PatientID?.value).toBe('1279049');
+  it('names nothing for a key that identifies nobody', () => {
+    expect(identifyingField_find('Modality')).toBeNull();
+    expect(identifyingField_find('StudyDescription')).toBeNull();
   });
 });
 

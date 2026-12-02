@@ -137,6 +137,12 @@ export interface OptionGrammar {
    */
   readonly numeral?: boolean;
   /**
+   * Given on a line, a refusal of that line quotes none of its words, only
+   * the usage: the option asks that what the line names stay off the screen
+   * (`query --anon`).
+   */
+  readonly withholds?: boolean;
+  /**
    * Not one option but a family of long ones: every `--<name>` whose name
    * the pattern matches (`--<node>.<field>`, one per field of a pipeline's
    * nodes). Its `long` is the word usage shows (`<node>.<field>`). Each one

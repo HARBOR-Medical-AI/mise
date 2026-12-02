@@ -3,14 +3,13 @@
  * the answers they come back with, and their union as one model.
  *
  * query.fanout.ts holds the arithmetic (reading a cohort, expanding terms,
- * the limits); this module turns a line into its questions, stands in for
- * what they say about a person when asked to, and unions what came back.
+ * the limits); this module turns a line into its questions and unions what
+ * came back. Making the union screen-safe is query.anon.ts's.
  * The asking itself (create, replay, the PACS round trips) is the query
  * verb's.
  *
  * Key components:
  * - cohortAsks_build, inlineAsks_build: the questions a line stands for.
- * - answer_stoodIn, expression_standIn: stand-ins for what names a person.
  * - fanoutModel_build, cohortTally_render: the answers as one model, and its tally.
  *
  * Typical usage:
@@ -19,13 +18,12 @@
  * ```
  *
  * Dependencies: query.fanout.ts (the arithmetic), query.model.ts (one
- * answer's model), salsa's stand-ins.
+ * answer's model).
  *
  * @module
  */
 import { errorStack } from '@fnndsc/fond';
 import { envelope_error, type CommandEnvelope, type PacsPatient, type PacsQueryModel, type PacsStudy } from '@fnndsc/menu';
-import { answer_standIn, criteria_standIn } from '@fnndsc/salsa';
 import chalk from 'chalk';
 
 import {
@@ -100,68 +98,6 @@ export function criteria_format(criteria: Record<string, string>): string {
   return Object.entries(criteria)
     .map(([key, value]: [string, string]): string => `${key}:${value}`)
     .join(',');
-}
-
-/**
- * One answer with a stand-in for everything it says about a person.
- *
- * Substituted in the DECODED payload, which is what the model, the table,
- * the CSV and the console line are all built from — so one substitution
- * reaches every one of them and none of them has to know.
- *
- * @param answer - What came back.
- * @returns The same answer, saying nothing identifying.
- *
- * @example
- * ```ts
- * const shown: QueryAnswer = answer_stoodIn(answer);
- * ```
- */
-export function answer_stoodIn(answer: QueryAnswer): QueryAnswer {
-  if (answer.result === null) return answer;
-  return {
-    ...answer,
-    result: {
-      ...answer.result,
-      decoded: { ...answer.result.decoded, json: answer_standIn(answer.result.decoded.json) },
-    },
-  };
-}
-
-/**
- * The typed line, with stand-ins for the values in it.
- *
- * The line an operator typed is the first identifying thing on a screen,
- * and it is echoed above the answer. Rewriting the VALUES rather than
- * starring them out keeps the line honest — a PACS reads `*` as a wildcard,
- * so a starred line is one an onlooker could run to mean something else
- * entirely — and ties the line to the rows below it, which carry the same
- * tokens.
- *
- * @param expression - The line as typed.
- * @param asks - The questions it lowered to, holding the real values.
- * @returns The line with each value stood in for.
- *
- * @example
- * ```ts
- * const shown: string = expression_standIn('PatientID:1234,4532', asks);
- * ```
- */
-export function expression_standIn(expression: string, asks: ReadonlyArray<QueryAsk>): string {
-  let out: string = expression;
-  const seen: Array<[string, string]> = [];
-  for (const ask of asks) {
-    for (const [field, value] of Object.entries(ask.criteria)) seen.push([field, value]);
-  }
-  // Longest first: a short value that is a substring of a longer one must
-  // not be replaced inside it.
-  seen.sort((a: [string, string], b: [string, string]): number => b[1].length - a[1].length);
-  for (const [field, value] of seen) {
-    if (value === '') continue;
-    const stoodIn: string = criteria_standIn({ [field]: value })[field] ?? value;
-    out = out.split(value).join(stoodIn);
-  }
-  return out;
 }
 
 /**

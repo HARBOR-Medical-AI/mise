@@ -358,13 +358,14 @@ describe('replay', () => {
     mockServersList.mockResolvedValue(ok([{ id: 1, identifier: 'PACSDCM' }]));
   });
 
-  it('stands in for the question in the --fresh hint, and holds the path back (--anon)', async () => {
+  it('offers no line that would ask again, and holds the path back (--anon)', async () => {
     const { criteria_standIn } = await import('@fnndsc/salsa');
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
     const { rendered: output, model } = await builtin_query(['PatientID:X', '--anon']);
     const token: string = criteria_standIn({ PatientID: 'X' }).PatientID as string;
-    expect(output).toContain(`query PatientID:${token} --anon --fresh`);
+    expect(output).toContain('answered');
+    expect(output).not.toContain('--fresh');
     expect(output).toContain('the path is held back while standing in for this answer');
     expect(output).not.toContain('/net/pacs/queries');
     expect(output).not.toContain('DOE^JANE');

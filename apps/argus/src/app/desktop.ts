@@ -15,6 +15,7 @@ import type { HostContext } from './hostContext.js';
 import type { LayoutNode } from './layout.js';
 import { pane_isPrimary, paneInstance_dispose, paneInstances_list, type PaneKind } from './panes.js';
 import { place_derive } from './sides.js';
+import { lineMasked_derive } from '../features/pacs/anonLine.js';
 
 /** What PROCESS was pressed on, and where a run lands: a catalogue pane's binding. */
 export interface CatalogueBinding {
@@ -408,7 +409,8 @@ export function desktop_wire(context: Pick<HostContext, 'layout' | 'panels' | 'p
       // moves on. The query then fires async; no pane targets its results.
       const preset: string = action.domain === 'runs' ? 'dag' : action.domain === 'pacs' ? 'pacs' : 'files';
       domain_enter(preset);
-      if (action.query !== undefined) context.terminal.line_run(action.query);
+      // Echoed as the pane would show it: a screen-safe query replays masked.
+      if (action.query !== undefined) context.terminal.line_run(action.query, lineMasked_derive(action.query));
       if (action.feed !== undefined) {
         // The graph comes back as the roster would bring it, then the view
         // the operator had chosen, once the graph has landed.

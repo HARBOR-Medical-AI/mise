@@ -82,6 +82,16 @@ const GLYPHS = {
 /** How many submitted lines the arrow-key history retains. */
 const HISTORY_LIMIT: number = 200;
 
+/** A line pressed while another ran: what runs, what the transcript shows, and the echo standing for it. */
+interface QueuedLine {
+  /** The line that runs. */
+  line: string;
+  /** The line as shown. */
+  shown: string;
+  /** Its echo in the transcript. */
+  echo: HTMLElement;
+}
+
 
 /**
  * What kind of value a question wants, as the console renders it.
@@ -167,7 +177,7 @@ export class ArgusTerminal {
    * waiting, and it runs where it stands when the line before it ends. A
    * queue with no echo made a tile's press look like nothing at all.
    */
-  private readonly queuedLines: Array<{ line: string; echo: HTMLElement }> = [];
+  private readonly queuedLines: QueuedLine[] = [];
   /**
    * Whether a question is standing somewhere on the surface.
    *
@@ -289,13 +299,13 @@ export class ArgusTerminal {
     const exitOk: boolean = (this.promptContext?.lastExitCode ?? 0) === 0;
     this.inputGlyph.style.color = exitOk ? '#00D787' : '#FF005F';
     this.busy_set(false);
-    const queued: { line: string; echo: HTMLElement } | undefined = this.queuedLines.shift();
+    const queued: QueuedLine | undefined = this.queuedLines.shift();
     if (queued !== undefined) {
       // Its echo moves below what the line before it said, and stops waiting.
       queued.echo.querySelector('.argus-queued-note')?.remove();
       queued.echo.classList.remove('argus-queued');
       this.output.appendChild(queued.echo);
-      this.line_start(queued.line, queued.echo);
+      this.line_start(queued.line, queued.echo, queued.shown);
     }
     this.size_fit();
   }
@@ -598,13 +608,25 @@ export class ArgusTerminal {
     if (!open) return;
   }
 
-  public line_run(line: string): void {
+  /**
+   * Runs a line as if the operator had typed it, echoed (and mirrored) as
+   * `shown`: a pane that masks what it runs hands the masked line here.
+   *
+   * @param line - The command line to run, which history keeps.
+   * @param shown - The line as the transcript shows it; the line itself when not given.
+   *
+   * @example
+   * ```ts
+   * terminal.line_run(line, lineMasked_derive(line));
+   * ```
+   */
+  public line_run(line: string, shown: string = line): void {
     if (this.busy && !this.questionOpen) {
       const echo: HTMLElement = this.block_append(
         'argus-echo argus-queued',
-        `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(line)}</span> <span class="argus-queued-note">queued: runs when the line running now ends</span>`,
+        `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(shown)}</span> <span class="argus-queued-note">queued: runs when the line running now ends</span>`,
       );
-      this.queuedLines.push({ line, echo });
+      this.queuedLines.push({ line, shown, echo });
       this.size_fit();
       return;
     }
@@ -613,13 +635,13 @@ export class ArgusTerminal {
       // belongs to whatever asked, and the queue it guards drains when
       // that command finishes.
       this.history_push(line);
-      this.block_append('argus-echo', `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(line)}</span>`);
-      this.mirrorEcho_emit(line);
+      this.block_append('argus-echo', `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(shown)}</span>`);
+      this.mirrorEcho_emit(shown);
       this.size_fit();
       void this.submit(line);
       return;
     }
-    this.line_start(line, null);
+    this.line_start(line, null, shown);
   }
 
   /**
@@ -628,12 +650,13 @@ export class ArgusTerminal {
    *
    * @param line - The line.
    * @param echo - The echo already standing for it, when it was queued.
+   * @param shown - The line as the transcript shows it.
    */
-  private line_start(line: string, echo: HTMLElement | null): void {
+  private line_start(line: string, echo: HTMLElement | null, shown: string): void {
     this.busy_set(true);
     this.history_push(line);
-    if (echo === null) this.block_append('argus-echo', `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(line)}</span>`);
-    this.mirrorEcho_emit(line);
+    if (echo === null) this.block_append('argus-echo', `<span class="prompt-glyph">❯</span> <span class="user-input">${html_escape(shown)}</span>`);
+    this.mirrorEcho_emit(shown);
     this.size_fit();
     void this.submit(line);
   }

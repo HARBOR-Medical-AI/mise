@@ -27,9 +27,22 @@
  * than replacing itself with them, which is what levels mean when the
  * level above is still worth seeing.
  *
+ * Key components:
+ * - PacsPanel: the workspace.
+ * - PacsPanelHandlers: what it asks of its host.
+ *
+ * Typical usage:
+ * ```ts
+ * const pane: PacsPanel = new PacsPanel(element_require('pacs-workspace'), handlers);
+ * ```
+ *
+ * Dependencies: menu's PACS model and line writers; the roster's listing;
+ * anonLine.ts for the line as shown under ANON.
+ *
  * @module
  */
 import { pacsQueryModelSchema, pacsServersModelSchema, PACS_QUERY_MODEL_KIND, PACS_SERVERS_MODEL_KIND, type PacsPatient, type PacsProvenance, type PacsQueryModel, type PacsSeries, type PacsServer, type PacsStudy, type WireEnvelope, patientAddress_format, arg_quote, word_write } from '@fnndsc/menu';
+import { lineMasked_derive } from './anonLine.js';
 import type { ProgressMessage } from '../../calypso/client.js';
 import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
 import { PACS_PATIENT_ROSTER, PACS_SERIES_ROSTER, PACS_STUDY_ROSTER, verbRule_get, type PacsSeriesFacts } from '../roster/verbs.js';
@@ -42,10 +55,10 @@ import { PACS_LEAD_TRACKS } from './tracks.js';
 
 /** What the workspace asks of its host. */
 export interface PacsPanelHandlers {
-  /** Runs an instrument command silently. */
-  command_run: (line: string) => void;
-  /** Runs a command visibly in the console (the big, auditable actions). */
-  command_show: (line: string) => void;
+  /** Runs an instrument command silently; `shown` is the line as the console may echo it (masked under ANON). */
+  command_run: (line: string, shown?: string) => void;
+  /** Runs a command visibly in the console (the big, auditable actions), echoed as `shown` when given. */
+  command_show: (line: string, shown?: string) => void;
   /**
    * Runs a pull the operator pressed for, in the background (`pull … &`),
    * echoed in the console. Resolves with what the line answered: the
@@ -812,6 +825,10 @@ export class PacsPanel {
   /** QUERY, or RE-QUERY while a replayed answer is on stage. */
   private readonly run: HTMLElement;
   private model: PacsQueryModel | null = null;
+  /** The line this pane ran and awaits the answer of; null when none is in flight. */
+  private pendingLine: string | null = null;
+  /** The line that answered what is on stage, as it ran (`--anon` and all); null when it came from elsewhere. */
+  private answerLine: string | null = null;
   /** Whether the answer on stage came from a stored query. */
   /**
    * True while the pane stands in for what an answer says about a person.
@@ -1501,6 +1518,8 @@ export class PacsPanel {
     this.anonPill.classList.toggle('pacs-capsule-off', !on);
     this.revealPill.hidden = !on;
     this.model = null;
+    this.pendingLine = null;
+    this.answerLine = null;
     this.listing.rows_set([], { field: 'pending' });
     this.provenance_show(undefined);
     this.command.value = on
@@ -1560,13 +1579,36 @@ export class PacsPanel {
 
   /** Whether the strip of servers is unfolded. */
   /**
-   * The query line that reproduces the current results, for a desktop replay,
-   * or null when the workspace holds no answer yet.
+   * The line that answered what is on stage, for a desktop replay: as it
+   * ran, so a screen-safe answer replays screen-safe. Null when the pane
+   * holds no answer, or one it did not ask for itself.
    *
-   * @returns `pacs query <expression>`, or null.
+   * @returns The line, or null.
+   *
+   * @example
+   * ```ts
+   * const query: string | null = panel.query_get(); // 'pacs query PatientID:… --anon'
+   * ```
    */
   public query_get(): string | null {
-    return this.model === null ? null : `pacs query ${this.model.expression}`;
+    return this.model === null ? null : this.answerLine;
+  }
+
+  /**
+   * The answer on stage's question as a screen may show it: the pane's own
+   * line, masked under ANON; else the question the answer names (which the
+   * kernel stood in for when it was asked with `--anon`).
+   *
+   * @returns The line, or null when the pane holds no answer.
+   *
+   * @example
+   * ```ts
+   * const shown: string | null = panel.queryShown_get(); // 'pacs query PatientID:‹hidden› --anon'
+   * ```
+   */
+  public queryShown_get(): string | null {
+    if (this.model === null) return null;
+    return this.answerLine === null ? `pacs query ${this.model.expression}` : lineMasked_derive(this.answerLine);
   }
 
   public serverStrip_isOpen(): boolean {
@@ -1712,13 +1754,19 @@ export class PacsPanel {
    */
   private answer_export(): void {
     if (this.model === null) return;
-    const line: string = this.command.value.trim();
+    // The export is of the answer on stage, so it is that answer's own line
+    // (its --anon and all), never whatever the command line holds now. An
+    // answer the pane did not ask for has no line it can stand behind.
+    if (this.answerLine === null) {
+      this.handlers.note('export: this answer was not asked from this pane; ask it here to export it');
+      return;
+    }
     // The destination is ASKED for, not invented: `--csv-to` with no value
     // raises a location question, which opens an errand beside this pane.
     // The surface used to name a file the operator never chose and make a
     // folder behind their back to put it in.
-    const base: string = line === '' ? `pacs query ${this.model.expression}` : line;
-    this.handlers.command_show(`${base} --csv-to`);
+    const line: string = `${this.answerLine} --csv-to`;
+    this.handlers.command_show(line, lineMasked_derive(line));
   }
 
   /**
@@ -1739,9 +1787,10 @@ export class PacsPanel {
     const line: string = this.command.value.trim();
     if (line.length === 0) return;
     this.model = null;
+    this.pendingLine = line;
     this.listing.rows_set([], { field: 'pending' });
     this.listing.field_get()?.appendChild(this.waiting_build());
-    this.handlers.command_run(line);
+    this.handlers.command_run(line, lineMasked_derive(line));
   }
 
   /**
@@ -2090,6 +2139,15 @@ export class PacsPanel {
   }
 
   /**
+   * Binds a new answer to the line this pane sent for it, if it sent one:
+   * replayed, that line asks the question again, not afresh.
+   */
+  private answerLine_bind(): void {
+    this.answerLine = this.pendingLine === null ? null : this.pendingLine.replace(FRESH_FLAG_PATTERN, '').trimEnd();
+    this.pendingLine = null;
+  }
+
+  /**
    * Takes a query's answer: seeds what is known, then paints.
    *
    * The same query's model can arrive more than once, and a repeat must not
@@ -2101,6 +2159,7 @@ export class PacsPanel {
    */
   private results_render(model: PacsQueryModel): void {
     const sameQuery: boolean = this.model !== null && this.model.queryId === model.queryId;
+    if (!sameQuery) this.answerLine_bind();
     this.model = model;
     this.provenance_show(model.provenance);
     if (!sameQuery) {

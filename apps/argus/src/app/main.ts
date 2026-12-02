@@ -1519,7 +1519,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
   // and says what it holds in rows (#pacs-workspace).
   more_wire(element_require('pacs-workspace'), { rows: '.listing-row' });
   const pacsPanel: PacsPanel = new PacsPanel(element_require('pacs-workspace'), {
-    command_run: (line: string): void => {
+    command_run: (line: string, shown: string = line): void => {
       // The claim rule: a pane's own request resolves to it alone. The
       // DAG pane's own commands already come back this way, and the PACS
       // pane needs the same — asking the session for the registered
@@ -1534,13 +1534,14 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       // A retrieve comes as a joblet (`pull … &`): the answer is its start
       // notice, and its badges follow its progress on the bus (#1273).
       const operatorAct: boolean = /^(pacs query|pull )/.test(line);
-      if (operatorAct) terminal.line_echo(line);
+      // Echoed as the pane shows it: masked while ANON is on.
+      if (operatorAct) terminal.line_echo(shown);
       void client.line_execute(line, { silent: true, operator: operatorAct }).then((outcome: ExecuteOutcome): void => {
         for (const envelope of outcome.envelopes) pacsPanel.envelope_observe(envelope);
       });
     },
-    command_show: (line: string): void => {
-      terminal.line_run(line);
+    command_show: (line: string, shown?: string): void => {
+      terminal.line_run(line, shown);
     },
     // A pull pressed for is the operator's act, echoed into the transcript
     // and the console's history (the up arrow brings it back, as it did when
@@ -1794,7 +1795,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       runs_show: (filter?: string): void => runs_show(filter),
       feed_enter: (feedId: number): void => { runs_show(); panels.get('dag', 'dag')?.feed_enter(feedId); },
       line_offer: (line: string): void => terminal.line_offer(line),
-      pacs_query: (): string => pacsPanel.query_get() ?? '',
+      pacs_query: (): string => pacsPanel.queryShown_get() ?? '',
       pacs_open: (): void => { domain_enter('pacs'); layout.focus_set('pacs'); },
       // CLOUD runs the console's own line, so the door asks the same question pressed or typed.
       cloud_enter: door_isPresent(window.location.search) ? (): void => { element_require('gutter-console').click(); terminal.line_run('stratus oci'); } : null,
