@@ -138,7 +138,10 @@ const PIECE: RegExp = /'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])|(\\$|[^'"\\
  */
 function word_unquote(word: string): string {
   return word.replace(PIECE, (_piece: string, single?: string, double?: string, escaped?: string, plain?: string): string => {
-    if (double !== undefined) return double.replace(/\\(["\\])/g, '$1');
+    // Inside double quotes a backslash escapes only what the shell lets it:
+    // `$`, a backquote, `"`, `\\` and a newline (which it removes); before
+    // anything else it is itself.
+    if (double !== undefined) return double.replace(/\\([$`"\\\n])/g, (_escape: string, kept: string): string => (kept === '\n' ? '' : kept));
     return single ?? escaped ?? plain ?? '';
   });
 }

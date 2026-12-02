@@ -1542,18 +1542,31 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
     command_show: (line: string): void => {
       terminal.line_run(line);
     },
+    // A query or an export the pane asks for itself: echoed as the pane says
+    // (the fixed line while ANON is on), run as the operator's act, and
+    // answered to the pane, which owns the answer by its submission.
+    query_submit: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => {
+      terminal.line_echo(shown);
+      // Claimed by the pane alone: the shared observers never see it, so its
+      // answer is drawn only where it was asked for.
+      const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true, observe: false });
+      return outcome.envelopes;
+    },
     // A pull pressed for is the operator's act, echoed into the transcript
     // and the console's history (the up arrow brings it back, as it did when
     // PULL N ran through the console), then run silently as a joblet; its
     // start notice (`[1] pull … &`) or its refusal is said in the console as
     // a shell says it, and handed back to the pane, which holds the press
     // until the joblet's end.
-    pull_run: async (line: string): Promise<ReadonlyArray<WireEnvelope>> => {
-      terminal.line_echo(line, true);
+    pull_run: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => {
+      // Under ANON the pane hands a fixed line: echoed as that, kept out of
+      // the history, and the start notice (which names the path) not said.
+      const screened: boolean = shown !== line;
+      terminal.line_echo(shown, !screened);
       const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true });
       for (const envelope of outcome.envelopes) {
         const said: string = `${envelope.rendered}${envelope.renderedErr ?? ''}`.trim();
-        if (said !== '') terminal.line_note(said);
+        if (said !== '' && !screened) terminal.line_note(said);
         pacsPanel.envelope_observe(envelope);
       }
       return outcome.envelopes;
@@ -1705,6 +1718,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
     edit_open: (path: string): string | null => editorModule.edit_open(path),
     pillPane_spawn,
     pacsQuery_get: (): string | null => pacsPanel.query_get(),
+    pacsQuery_replay: (line: string): void => { pacsPanel.query_replay(line); },
     catalogue_find: (paneId: string): CatalogueBinding | undefined => catalogueBindings.get(paneId),
     catalogueIds: (): string[] => [...catalogueBindings.keys()],
     stage_relight: (): void => pacsStage_relight(),
@@ -1794,7 +1808,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       runs_show: (filter?: string): void => runs_show(filter),
       feed_enter: (feedId: number): void => { runs_show(); panels.get('dag', 'dag')?.feed_enter(feedId); },
       line_offer: (line: string): void => terminal.line_offer(line),
-      pacs_query: (): string => pacsPanel.query_get() ?? '',
+      pacs_query: (): string => pacsPanel.queryShown_get() ?? '',
       pacs_open: (): void => { domain_enter('pacs'); layout.focus_set('pacs'); },
       // CLOUD runs the console's own line, so the door asks the same question pressed or typed.
       cloud_enter: door_isPresent(window.location.search) ? (): void => { element_require('gutter-console').click(); terminal.line_run('stratus oci'); } : null,

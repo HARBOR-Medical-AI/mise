@@ -81,26 +81,39 @@ export function nameStandIn_derive(value: string): string {
 }
 
 /**
- * A study date, coarsened to the month it fell in.
+ * Whether a value is a real calendar date written as DICOM writes one:
+ * eight digits whose month and day exist (`20240230` does not).
  *
- * @param value - A DICOM date, `YYYYMMDD`.
- * @returns The first of that month, or the value unchanged when it is not a date.
+ * @param value - The value.
+ * @returns True for a real date.
+ *
+ * @example
+ * ```ts
+ * date_isReal('20240229'); // true
+ * date_isReal('98769901'); // false
+ * ```
  */
-export function date_convertToMonth(value: string): string {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 6)}01` : value;
+export function date_isReal(value: string): boolean {
+  if (!/^\d{8}$/.test(value)) return false;
+  const year: number = Number(value.slice(0, 4));
+  const month: number = Number(value.slice(4, 6));
+  const day: number = Number(value.slice(6, 8));
+  const calendar: Date = new Date(Date.UTC(year, month - 1, day));
+  return calendar.getUTCFullYear() === year && calendar.getUTCMonth() === month - 1 && calendar.getUTCDate() === day;
 }
 
 /**
- * A birth date, coarsened to its year.
+ * A study date, coarsened to the month it fell in.
  *
- * Coarser than a study date on purpose: an age, with a modality and a small
- * institution, identifies a person where a month of imaging does not.
+ * Something that is not a real date is withheld rather than passed on: a
+ * field a PACS filled with free text, or with digits that only look like a
+ * date, may hold anything at all.
  *
  * @param value - A DICOM date, `YYYYMMDD`.
- * @returns The first of that year, or the value unchanged when it is not a date.
+ * @returns The first of that month, or nothing when it is not a real date.
  */
-export function birthDate_convertToYear(value: string): string {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 4)}0101` : value;
+export function date_convertToMonth(value: string): string {
+  return date_isReal(value) ? `${value.slice(0, 6)}01` : '';
 }
 
 /** How each identifying field is stood in for. */
@@ -111,7 +124,9 @@ const STAND_INS: Readonly<Record<string, (value: string) => string>> = {
   OtherPatientNames: nameStandIn_derive,
   PatientMotherBirthName: nameStandIn_derive,
   AccessionNumber: (value: string): string => token_derive(value),
-  PatientBirthDate: birthDate_convertToYear,
+  // A birth date is withheld whole: an age, with a modality and a small
+  // institution, identifies a person where a month of imaging does not.
+  PatientBirthDate: (): string => '',
   PatientBirthTime: (): string => '',
   PatientAge: (): string => '',
   PatientAddress: (): string => '',
@@ -143,37 +158,19 @@ export function field_standIn(field: string, value: string): string {
 }
 
 /**
- * Walks a decoded PACS answer, standing in for every identifying value.
+ * The identifying field a key names, however it is spelled.
  *
- * Done on the DECODED payload rather than on the model or the rendering,
- * because both are built from it: substituting here means a listing, a
- * table, a CSV and a console line all say the same thing, and none of them
- * has to know this happened.
+ * A PACS answer is not always in DICOM's own spelling: a gateway may say
+ * `patient_id`, and an operator may type `patientid`. The key is read
+ * without case or underscores, so every spelling of an identifying field
+ * gets that field's stand-in.
  *
- * @param payload - The decoded answer, as DICOM-shaped objects.
- * @returns A copy carrying stand-ins.
+ * @param key - A key, as it arrived.
+ * @returns The DICOM keyword it names, or null when it names no identifying field.
  */
-export function answer_standIn(payload: unknown): unknown {
-  if (Array.isArray(payload)) return payload.map((one: unknown): unknown => answer_standIn(one));
-  if (payload === null || typeof payload !== 'object') return payload;
-
-  const out: Record<string, unknown> = {};
-  for (const [field, held] of Object.entries(payload as Record<string, unknown>)) {
-    if (held !== null && typeof held === 'object' && 'value' in (held as Record<string, unknown>)) {
-      const inner: Record<string, unknown> = held as Record<string, unknown>;
-      const value: unknown = inner.value;
-      out[field] = typeof value === 'string'
-        ? { ...inner, value: field_standIn(field, value) }
-        : { ...inner, value: answer_standIn(value) };
-      continue;
-    }
-    if (typeof held === 'string') {
-      out[field] = field_standIn(field, held);
-      continue;
-    }
-    out[field] = answer_standIn(held);
-  }
-  return out;
+export function identifyingField_find(key: string): string | null {
+  const plain: string = key.replace(/_/g, '').toLowerCase();
+  return STOOD_IN_FIELDS.find((field: string): boolean => field.toLowerCase() === plain) ?? null;
 }
 
 /**

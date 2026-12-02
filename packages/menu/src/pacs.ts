@@ -163,6 +163,12 @@ export const pacsQueryModelSchema = z.object({
    */
   written: z.string().optional(),
   /**
+   * Where the answer's table was sent when the write was not seen to finish:
+   * the content landed, and whether it reached the name is not known. A
+   * surface says so rather than that nothing was written.
+   */
+  writeUnconfirmed: z.string().optional(),
+  /**
    * Every patient the query asked about, hits and misses alike.
    *
    * Optional, like `provenance`: an envelope from a daemon that predates
@@ -229,3 +235,72 @@ export const PACS_QUERY_MODEL_KIND = 'pacs.query' as const;
 export function patientAddress_format(patient: { patientId: string; server?: string | undefined }): string {
   return `pacs:patient:${patient.server ?? '-'}:${patient.patientId}`;
 }
+
+/**
+ * The DICOM modality codes (PS3.3 C.7.3.1.1.1, defined terms), as a closed
+ * set. A surface that must say nothing it does not recognise, a screen-safe
+ * answer, shows a modality only when it is one of these.
+ */
+export const PACS_MODALITIES: ReadonlySet<string> = new Set([
+  'AR', 'ASMT', 'AU', 'BDUS', 'BI', 'BMD', 'CR', 'CT', 'CTPROTOCOL', 'DG', 'DOC', 'DX', 'ECG', 'EPS', 'ES',
+  'FID', 'GM', 'HC', 'HD', 'IO', 'IOL', 'IVOCT', 'IVUS', 'KER', 'KO', 'LEN', 'LS', 'M3D', 'MG', 'MR', 'NM',
+  'OAM', 'OCT', 'OP', 'OPM', 'OPT', 'OPTBSV', 'OPTENF', 'OPV', 'OSS', 'OT', 'PLAN', 'PR', 'PT', 'PX', 'REG',
+  'RESP', 'RF', 'RG', 'RTDOSE', 'RTIMAGE', 'RTINTENT', 'RTPLAN', 'RTRAD', 'RTRECORD', 'RTSEGANN', 'RTSTRUCT',
+  'RWV', 'SEG', 'SM', 'SMR', 'SR', 'SRF', 'STAIN', 'TEXTUREMAP', 'TG', 'US', 'VA', 'XA', 'XC',
+]);
+
+/**
+ * Whether a value is a list of DICOM modality codes and nothing else: one
+ * code, or several joined by `\`, `,` or `/` as PACS write ModalitiesInStudy.
+ *
+ * @param value - The value, as it arrived.
+ * @returns True when every part is a known code.
+ *
+ * @example
+ * ```typescript
+ * modality_isKnown('MR\\CT'); // true
+ * modality_isKnown('MRN-TEST-0001'); // false
+ * ```
+ */
+export function modality_isKnown(value: string): boolean {
+  const parts: string[] = value.split(/[\\,/]/);
+  return parts.length > 0 && parts.every((part: string): boolean => PACS_MODALITIES.has(part));
+}
+
+/**
+ * One option a PACS query line takes, as a surface that builds or reads the
+ * line must know it: its long name, whether it takes a value, and whether a
+ * value left out is a question rather than a refusal.
+ *
+ * @example
+ * ```typescript
+ * const csvTo: PacsQueryOption = { long: 'csv-to', value: true, asks: true };
+ * ```
+ */
+export interface PacsQueryOption {
+  /** Its long name, without the dashes. */
+  readonly long: string;
+  /** True when it takes a value. */
+  readonly value: boolean;
+  /** True when, given no value, the value is asked for. */
+  readonly asks: boolean;
+}
+
+/**
+ * The options of `query` and `pacs query`, in the order a line is written
+ * with them. The kernel's grammar for the line holds the same options, and a
+ * test holds the two together, so a surface reads and writes a query line
+ * with the grammar the kernel parses it with.
+ */
+export const PACS_QUERY_OPTIONS: ReadonlyArray<PacsQueryOption> = [
+  { long: 'anon', value: false, asks: false },
+  { long: 'title', value: true, asks: false },
+  { long: 'pacsserver', value: true, asks: false },
+  { long: 'patients', value: true, asks: false },
+  { long: 'csv', value: false, asks: false },
+  { long: 'force', value: false, asks: false },
+  { long: 'table', value: false, asks: false },
+  { long: 'series', value: false, asks: false },
+  { long: 'fresh', value: false, asks: false },
+  { long: 'csv-to', value: true, asks: true },
+];

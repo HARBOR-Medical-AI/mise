@@ -10,6 +10,30 @@
 import type { PACSQueryDecodedResult } from '@fnndsc/cumin';
 import type { PacsProvenance, PacsQueryModel, PacsStudy } from '@fnndsc/menu';
 
+/** The largest value a DICOM IS (Integer String) holds. */
+const IS_MAX: number = 2147483647;
+
+/**
+ * A count read as the DICOM IS it is: the whole value an optional `+` and
+ * digits, no more than an IS holds. A count is never read out of the front
+ * of other text.
+ *
+ * @param value - The value, as it arrived.
+ * @returns The count, or NaN when the value is not one.
+ *
+ * @example
+ * ```ts
+ * count_read('+12');                        // 12
+ * count_read('987650001 (record number)'); // NaN
+ * ```
+ */
+export function count_read(value: string): number {
+  const trimmed: string = value.trim();
+  if (!/^\+?\d+$/.test(trimmed)) return Number.NaN;
+  const count: number = Number(trimmed);
+  return count <= IS_MAX ? count : Number.NaN;
+}
+
 /**
  * Projects a decoded query result onto the wire's `pacs.query` model:
  * studies containing series, each series carrying its instance UID so a
@@ -59,7 +83,7 @@ export function pacsQueryModel_build(
     for (const seriesRaw of seriesArr) {
       if (!seriesRaw || typeof seriesRaw !== 'object') continue;
       const one: Record<string, unknown> = seriesRaw as Record<string, unknown>;
-      const files: number = parseInt(tagVal(one.NumberOfSeriesRelatedInstances ?? ''), 10);
+      const files: number = count_read(tagVal(one.NumberOfSeriesRelatedInstances ?? ''));
       const seriesUID: string = tagVal(one.SeriesInstanceUID ?? '');
       const seriesDesc: string = tagVal(one.SeriesDescription ?? '');
       const seriesFolder: string = `Series_${seriesUID}_${seriesDesc.replace(/[\s/]/g, '_')}`;

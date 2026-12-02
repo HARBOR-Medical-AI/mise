@@ -157,6 +157,13 @@ describe('a placed write (an export) proves its parent, and replaces only when f
     nothingWritten();
   });
 
+  it('content that landed under another name, its move onto the name not seen to finish, is unconfirmed, not failed', async () => {
+    cube_serve({}, []);
+    mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => Ok({ id: 77, path: `${dir}/landed-${name}` }));
+    mockIO.file_locate.mockImplementation(async () => Err());
+    expect(await file_place('/home/ada/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toMatchObject({ ok: false, errno: 'EINPROGRESS' });
+  });
+
   it('a missing parent is made and said; a file is then created', async () => {
     cube_serve({}, ['/home/ada/out']);
     expect(await file_place('/home/ada/out/q.csv', 'a,b\n', { existing: 'refuse', parent: 'make' })).toEqual({ ok: true, value: { done: 'created', created: '/home/ada/out' } });
@@ -239,6 +246,17 @@ describe('a copy reads its source whole, and writes create-only', () => {
     // Every read of the bytes is on the client the copy is bound to.
     expect(mockDownload.mock.calls.length).toBeGreaterThan(0);
     expect(mockDownload.mock.calls.every((call: unknown[]) => call[0] === 41 && call[1] === mockIO.client)).toBe(true);
+  });
+
+  it('a copy and a write whose store is unconfirmed say where the content landed, never a bare code', async () => {
+    cube_serve({ 'files /home/ada': { pages: [[{ id: 41, fname: 'home/ada/a.txt' }]] } });
+    mockIO.file_uploadReceipted.mockImplementation(async (_content: Blob, dir: string, name: string) => Ok({ id: 77, path: `${dir}/landed-${name}` }));
+    mockIO.file_locate.mockImplementation(async () => Err());
+    const copied = await provider.cp('/home/ada/a.txt', '/home/ada/c.txt', {});
+    expect(copied).toMatchObject({ ok: false, errno: 'EINPROGRESS' });
+    expect((copied as { reason?: string }).reason).toContain('not known whether it was then moved');
+    const written = await provider.write('/home/ada/d.txt', 'd');
+    expect((written as { reason?: string }).reason).toContain('not known whether it was then moved');
   });
 
   it('the source is walked by the id proved now, not the folder the memo named at its path: folder 8 replaced 7, and its file is copied', async () => {

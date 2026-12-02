@@ -50,16 +50,23 @@ export function ignoredKeys_read(env: NodeJS.ProcessEnv = process.env): Readonly
  * @param terms - The query's keys and their values.
  * @param server - The server's identifier (`PACSDCM`).
  * @param lists - The per-server lists.
+ * @param anon - True for the screen-safe words: the keys as the list names
+ *   them, no server and no value, so nothing the operator typed is said.
  * @returns The line, or null.
  */
 export function ignoredKeys_hint(
   terms: Readonly<Record<string, ReadonlyArray<string>>>,
   server: string,
   lists: Readonly<Record<string, ReadonlyArray<string>>> = ignoredKeys_read(),
+  anon: boolean = false,
 ): string | null {
   const ignored: ReadonlyArray<string> = lists[server] ?? [];
   const asked: string[] = Object.keys(terms).filter((key: string): boolean => ignored.some((one: string): boolean => one.toLowerCase() === key.toLowerCase()));
   if (asked.length === 0) return null;
+  if (anon) {
+    const named: string[] = ignored.filter((one: string): boolean => asked.some((key: string): boolean => key.toLowerCase() === one.toLowerCase()));
+    return `[!] the PACS ignores ${named.join(' and ')}: the answer is not narrowed by ${named.length === 1 ? 'it' : 'them'}. Filter it with: query … | grep -i <text>`;
+  }
   // The grep that does what the key could not: its value without the PACS
   // wildcards, matched in any case.
   const words: string[] = asked.flatMap((key: string): string[] => (terms[key] ?? []).map((value: string): string => value.replace(/\*/g, '').trim())).filter((word: string): boolean => word !== '');

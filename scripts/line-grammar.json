@@ -27,9 +27,6 @@
     "since",
     "ask.all ? ' --all' : ''"
   ],
-  "apps/argus/src/features/pacs/panel.ts": [
-    "base"
-  ],
   "apps/argus/src/features/script/chrisSeat.ts": [
     "text"
   ],

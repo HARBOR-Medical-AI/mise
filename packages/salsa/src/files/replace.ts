@@ -236,30 +236,59 @@ async function leftover_remove(acts: HolderClient, fileId: number, where: string
  * ```
  */
 export async function file_createProved(acts: HolderClient, target: string, content: Blob): Promise<boolean> {
+  return await fileCreate_attempt(acts, target, content) === 'created';
+}
+
+/** What storing content at a free path came to: there, not there, or not known to be there. */
+type CreateDone = 'created' | 'failed' | 'unconfirmed';
+
+/**
+ * Stores content at a path proved to hold nothing, and says what it came
+ * to: `unconfirmed` when the content landed and its move onto the name was
+ * not seen to finish, which is neither a write nor its absence.
+ *
+ * @param acts - The client the write is bound to.
+ * @param target - The absolute CUBE path, proved absent by the caller.
+ * @param content - The content.
+ * @returns What it came to; the reason on the error stack when not `created`.
+ */
+async function fileCreate_attempt(acts: HolderClient, target: string, content: Blob): Promise<CreateDone> {
   if (!await acts.current_is()) {
     errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED}. Nothing was written.`);
-    return false;
+    return 'failed';
   }
   const receipt: Result<UploadReceipt> = await acts.file_uploadReceipted(content, path.posix.dirname(target), path.posix.basename(target));
   if (!receipt.ok) {
     errorStack.stack_push('error', `Could not write ${target}: the content could not be stored.`);
-    return false;
+    return 'failed';
   }
   const landed: string = receipt.value.path;
-  if (landed === target) return true;
+  if (landed === target) return 'created';
   const place: Place = await file_moveProved(acts, receipt.value.id, landed, target);
-  if (place === 'destination') return true;
+  if (place === 'destination') return 'created';
   if (place === 'stopped') {
     errorStack.stack_push('error', `Could not write ${target}: ${CONNECTION_CHANGED}. The content is at ${landed}. Nothing was removed.`);
-    return false;
+    return 'failed';
   }
   if (place === 'unknown') {
     errorStack.stack_push('error', `Could not write ${target}: the content landed at ${landed}, and it is not known whether it was then moved. Look at ${landed} and ${target}. Nothing was removed.`);
-    return false;
+    return 'unconfirmed';
   }
   errorStack.stack_push('error', `Could not write ${target}: the content landed at ${landed} and could not be moved onto the name.`);
   await leftover_remove(acts, receipt.value.id, landed, 'The content');
-  return false;
+  return 'failed';
+}
+
+/**
+ * A create's end as a store's outcome: an unconfirmed move is `EINPROGRESS`,
+ * the store having accepted what it has not been seen to finish.
+ *
+ * @param done - What the create came to.
+ * @returns The outcome.
+ */
+function createDone_convertToOutcome(done: CreateDone): VfsOutcome<StoreDone> {
+  if (done === 'created') return vfs_ok('created');
+  return vfs_fail(done === 'unconfirmed' ? 'EINPROGRESS' : 'EIO');
 }
 
 /**
@@ -315,7 +344,7 @@ export async function file_store(acts: HolderClient, target: string, content: Bl
   const answer: PathAnswer = await pathHolders_answer(target, acts);
   if (answer.kind === 'error') return store_refuse(answer.notDirectory ? 'ENOTDIR' : 'EIO', `Could not write ${target}: what holds that path could not be learned. Nothing was written.`);
   if (answer.kind === 'absent' && folderRequired && answer.folderAbsent === true) return store_refuse('ENOENT', `Could not write ${target}: ${path.posix.dirname(target)}, the folder it goes into, is gone. Nothing was written.`);
-  if (answer.kind === 'absent') return await file_createProved(acts, target, content) ? vfs_ok('created') : vfs_fail('EIO');
+  if (answer.kind === 'absent') return createDone_convertToOutcome(await fileCreate_attempt(acts, target, content));
   if (answer.kind === 'ambiguous') return store_refuse('EPERM', `Could not write ${target}: ${holders_describe(answer.holders)} hold that path. Nothing was written.`);
   const sole: PathHolderRecord = answer.holder;
   if (sole.kind !== 'file') return store_refuse(sole.kind === 'dir' ? 'EISDIR' : 'EPERM', `Could not write ${target}: a ${sole.kind} holds that path. Nothing was written.`);

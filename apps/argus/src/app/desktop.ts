@@ -8,6 +8,17 @@
  * The host hands in its open verbs as hooks (an image, a directory, a
  * catalogue, a cohort, a graph, a drawer-pill pane); this module keeps the
  * births, the replay place the opens read, and the capture and the replay.
+ *
+ * Key components:
+ * - desktop_wire: the desktop, wired to its host.
+ *
+ * Typical usage:
+ * ```ts
+ * const desktop: Desktop = desktop_wire(context, hooks);
+ * ```
+ *
+ * Dependencies: the layout, the pane registry and the dormant cards; the
+ * PACS pane, which asks a replayed query as its own.
  */
 import type { GatherFeed, GatherSeries } from '../features/gather/panel.js';
 import type { DesktopAction, DesktopShape, GroupSnapshot } from './dormant.js';
@@ -49,6 +60,8 @@ export interface DesktopHooks {
   pillPane_spawn: (parentId: string, binding: 'view' | 'fs' | 'empty', dir: 'row' | 'col', before: boolean) => string | null;
   /** The PACS query on stage, for a PACS domain's capture; null when none. */
   pacsQuery_get: () => string | null;
+  /** Asks a kept PACS question again as the PACS pane's own, so its answer is drawn there. */
+  pacsQuery_replay: (line: string) => void;
   /** A catalogue pane's binding, when the pane is one. */
   catalogue_find: (paneId: string) => CatalogueBinding | undefined;
   /** Every catalogue pane's id. */
@@ -408,7 +421,9 @@ export function desktop_wire(context: Pick<HostContext, 'layout' | 'panels' | 'p
       // moves on. The query then fires async; no pane targets its results.
       const preset: string = action.domain === 'runs' ? 'dag' : action.domain === 'pacs' ? 'pacs' : 'files';
       domain_enter(preset);
-      if (action.query !== undefined) context.terminal.line_run(action.query);
+      // Asked again as the PACS pane's own question, so its rows are drawn
+      // there, ANON and all, and its echo is the pane's.
+      if (action.query !== undefined) hooks.pacsQuery_replay(action.query);
       if (action.feed !== undefined) {
         // The graph comes back as the roster would bring it, then the view
         // the operator had chosen, once the graph has landed.

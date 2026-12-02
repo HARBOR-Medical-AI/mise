@@ -498,8 +498,29 @@ export async function commandLine_parse(declaration: CommandDeclaration, words: 
   } catch (error: unknown) {
     if (!(error instanceof LineRefusal)) throw error;
     const where: string = error.subcommand === null ? declaration.name : `${declaration.name}: ${error.subcommand}`;
-    return { ok: false, refusal: `${where}: ${error.message}; usage: ${commandUsage_render(declaration, error.subcommand)}` };
+    const said: string = lineWithholds_find(grammar, words) ?? error.message;
+    return { ok: false, refusal: `${where}: ${said}; usage: ${commandUsage_render(declaration, error.subcommand)}` };
   }
+}
+
+/**
+ * Whether a line gives an option that withholds its words, and if so the
+ * refusal said in their place.
+ *
+ * @param grammar - The command's grammar.
+ * @param words - The line's words.
+ * @returns The refusal's words, quoting nothing of the line; null when no such option is given.
+ */
+function lineWithholds_find(grammar: CommandGrammar, words: readonly ShellWord[]): string | null {
+  const scopes: OptionsGrammar[] = [grammar.options ?? {}, grammar.bare?.options ?? {}, ...Object.values(grammar.subcommands ?? {}).map((one: SubcommandGrammar): OptionsGrammar => one.options ?? {})];
+  for (const scope of scopes) {
+    for (const option of Object.values(scope)) {
+      const flag: string = `--${option.long ?? ''}`;
+      // The option given any way the parser reads it, `--anon=true` among them.
+      if (option.withholds === true && words.some((word: ShellWord): boolean => word.value === flag || word.value.startsWith(`${flag}=`))) return `the line was refused; its words are withheld under ${flag}`;
+    }
+  }
+  return null;
 }
 
 /**

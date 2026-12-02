@@ -226,6 +226,8 @@ export type CsvWrite =
     ok: false;
     /** Why. */
     message: string;
+    /** True when the content landed and its move onto the name was not seen to finish. */
+    unconfirmed?: boolean;
     /** What the write left behind and said so. */
     warnings: readonly string[];
   };
@@ -309,6 +311,22 @@ export async function csvFile_write(
 }
 
 /**
+ * Why a table was not written: the store's reason, and whether the content
+ * landed with its move onto the name not seen to finish.
+ *
+ * @param resolved - Where it was sent.
+ * @param errno - What the store said.
+ * @param reason - The store's own words, when it gave them.
+ * @param warnings - What the write left behind.
+ * @param stripPrefix - Takes the debug prefix off the store's words.
+ * @returns The failure.
+ */
+function writeFailure_make(resolved: string, errno: string, reason: string | undefined, warnings: readonly string[], stripPrefix: (message: string) => string): CsvWrite {
+  const why: string = reason === undefined ? errno : stripPrefix(reason);
+  return { ok: false, message: `could not write ${resolved}: ${why}`, warnings, ...(errno === 'EINPROGRESS' ? { unconfirmed: true } : {}) };
+}
+
+/**
  * The write itself, once the guard above owns the failures.
  *
  * @param csv - The rendered table.
@@ -363,10 +381,7 @@ async function csvFile_put(
     const above: number = parent.lastIndexOf('/');
     listCache_get().cache_invalidate(above <= 0 ? '/' : parent.slice(0, above));
   }
-  if (!placed.ok) {
-    const why: string = placed.reason === undefined ? placed.errno : error_stripDebugPrefix(placed.reason);
-    return { ok: false, message: `could not write ${resolved}: ${why}`, warnings };
-  }
+  if (!placed.ok) return writeFailure_make(resolved, placed.errno, placed.reason, warnings, error_stripDebugPrefix);
   return {
     ok: true,
     path: resolved,

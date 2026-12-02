@@ -37,7 +37,7 @@ export const QUERY_GRAMMAR = {
     force: { long: 'force', summary: 'Overwrite the table at that path; without it, an existing file is kept' },
     table: { long: 'table', summary: 'Show the answer\'s rows as an aligned table: the CSV\'s columns, for a screen' },
     series: { long: 'series', summary: 'One row per series instead of per study; alone, it shows the series table' },
-    anon: { long: 'anon', summary: 'Stand in for names and record numbers (for demonstrating on a live PACS)' },
+    anon: { long: 'anon', withholds: true, summary: 'Make the answer screen-safe: stand-ins for patients, descriptions and reasons withheld (help query says what it covers)' },
     fresh: { long: 'fresh', summary: 'Ask the PACS even if this question was answered before' },
   },
 } as const satisfies CommandGrammar;
