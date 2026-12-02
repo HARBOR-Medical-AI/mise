@@ -662,7 +662,7 @@ async function startupWarmup_walk(
           // current. The full roster walk catches feeds that changed or
           // vanished while the daemon was away.
           procCache_get().warmup_complete();
-          topologySweep = procRoster_sync(true).then(async (changed: number[]): Promise<void> => {
+          topologySweep = procRoster_sync(true).then((changed: number[]): void => {
             if (changed.length > 0) {
               reporter?.log('ok', 'Roster', `${count_noun(changed.length, 'feed')} moved while away; each refreshes on its next visit`);
             }
@@ -670,9 +670,10 @@ async function startupWarmup_walk(
             // what each feed's data is gets read here, quietly, for any feed
             // the checkpoint does not yet know it for.
             void procDataFacts_start();
-            // Nor does its package sweep: an identity with no whole package store of its own is swept here.
-            if (!(await pipelinePackages_restore())) await pipelinePackages_sweep().catch((): void => { /* the next sweep tries again */ });
           });
+          // Nor does its package sweep: an identity with no whole package store of its own is swept beside the walk, never holding it.
+          void pipelinePackages_restore().then((whole: boolean): Promise<void> | undefined => (whole ? undefined : pipelinePackages_sweep()))
+            .catch((error: unknown): void => { reporter?.log('fail', 'Packages', `Sweep failed: ${error instanceof Error ? error.message : String(error)}`); });
         } else {
           const index: Promise<number[]> = coldIndex ?? Promise.resolve([]);
           topologySweep = index.then((): Promise<void> => procTopology_warmup());

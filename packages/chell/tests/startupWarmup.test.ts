@@ -412,6 +412,30 @@ describe('daemonSession_run', () => {
     expect(mockPackagesSweep).toHaveBeenCalledTimes(1);
   });
 
+  it('says Topology Ready while the package sweep is still out, and says when the sweep fails', async () => {
+    mockCheckpointRestore.mockResolvedValueOnce({ restored: true, count: 12, writtenAt: '2026-07-16T00:00:00Z' });
+    mockPackagesRestore.mockResolvedValueOnce(false);
+    let fail: (error: Error) => void = (): void => undefined;
+    mockPackagesSweep.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+    const report = jest.fn();
+    const engine: BrasaEngine = {
+      line_execute: jest.fn(async () => []),
+      line_complete: jest.fn(async (prefix: string) => ({ candidates: [], prefix })),
+      sink_install: jest.fn(),
+      surface_install: jest.fn(),
+    };
+
+    await daemonSession_run(engine, 'rudolph', { plugins: false, feeds: false, publicFeeds: false, jobs: true }, false, { log: report });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mockPackagesSweep).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith('ok', 'Topology', expect.stringContaining('Ready'));
+    expect(mockUniverseLayoutsWarm).toHaveBeenCalled();
+    fail(new Error('registry stalled'));
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(report).toHaveBeenCalledWith('fail', 'Packages', 'Sweep failed: registry stalled');
+  });
+
   it('reports a background topology failure after publishing engine readiness', async () => {
     mockTopologyWarmup.mockRejectedValueOnce(new Error('topology connection lost'));
     const statusLog_mock = jest.fn<StartupWarmupReporter['log']>();

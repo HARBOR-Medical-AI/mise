@@ -21,9 +21,10 @@
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, resolve } from 'path';
 import {
   chrisConnection,
+  listCache_get,
   NodeStorageProvider,
   identityCache_usable,
   identityChange_listen,
@@ -78,6 +79,17 @@ interface PackagesFile {
   /** The packages. */
   readonly packages: PipelinePackage[];
 }
+
+/** What an identity's file held when it was read. */
+interface FileRead {
+  /** Its rows that could be read. */
+  readonly entries: PipelinePackage[];
+  /** Whether every row could. */
+  readonly whole: boolean;
+}
+
+/** Where the store is listed: its kept listings go when which pipelines it holds changes. */
+const PACKAGES_LISTING: string = '/usr/share/packages';
 
 /** Bumped when the persisted shape changes; older files are ignored. */
 const PACKAGES_SCHEMA: number = 2;
@@ -191,14 +203,15 @@ function package_check(value: unknown): value is PipelinePackage {
  *
  * @param key - The identity.
  * @param root - Store directory.
- * @returns Its valid entries, or null when there is no file of this identity's to restore.
+ * @returns Its valid entries, and whether every row was one; null when there is no file of this identity's to restore.
  */
-async function packagesFile_read(key: string, root: string): Promise<PipelinePackage[] | null> {
+async function packagesFile_read(key: string, root: string): Promise<FileRead | null> {
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(pipelinePackagesPath_get(key, root), 'utf8'));
     const file: Partial<Record<keyof PackagesFile, unknown>> = parsed as Partial<Record<keyof PackagesFile, unknown>>;
     if (file.identity !== key || !Array.isArray(file.packages)) return null;
-    return file.packages.filter(package_check);
+    const entries: PipelinePackage[] = file.packages.filter(package_check);
+    return { entries, whole: entries.length === file.packages.length };
   } catch {
     return null;
   }
@@ -244,17 +257,19 @@ export async function pipelinePackages_restore(root: string = packagesRoot_get()
 }
 
 /**
- * Fills the store for an identity from its file, when it has one.
+ * Fills the store for an identity from its file, when it has one. A file
+ * with a row that could not be read is shown for what it holds, and is not
+ * whole: the warm-up sweeps again.
  *
  * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
  */
 async function packagesStore_fill(holding: StoreHolding, root: string): Promise<void> {
-  const entries: PipelinePackage[] | null = await packagesFile_read(holding.key, root);
-  if (entries === null || !store_holds(holding.key, holding.epoch)) return;
-  for (const entry of entries) packages.set(entry.id, entry);
-  holding.whole = true;
-  holding.dirty = false;
+  const file: FileRead | null = await packagesFile_read(holding.key, root);
+  if (file === null || !store_holds(holding.key, holding.epoch)) return;
+  for (const entry of file.entries) packages.set(entry.id, entry);
+  holding.whole = file.whole;
+  holding.dirty = !file.whole;
 }
 
 /** Counts saves in this process, so two saves at once never share a temporary file. */
@@ -267,7 +282,8 @@ let savesStarted: number = 0;
  * @param root - Store directory override (tests).
  */
 async function packages_save(key: string, root: string = packagesRoot_get()): Promise<void> {
-  const path: string = pipelinePackagesPath_get(key, root);
+  // One absolute path for the write, the rename and the cleanup alike, whatever the working directory does meanwhile.
+  const path: string = resolve(pipelinePackagesPath_get(key, root));
   savesStarted += 1;
   const temporaryPath: string = `${path}.${process.pid}.${String(savesStarted)}.tmp`;
   const file: PackagesFile = {
@@ -314,12 +330,12 @@ async function package_fetch(client: SweepClient, record: PipelineRecord): Promi
 }
 
 /**
- * Lists the registry and fetches the pipelines the store has never seen.
- * When the listing came whole and every manifest listed was read, the
- * store becomes exactly that pass (a pipeline no longer listed is dropped)
- * and is written if it differs from the file; otherwise what was fetched is
- * kept in memory, nothing is written, and the next sweep tries again.
- * Nothing is added or written once the identity has changed.
+ * Lists the registry and fetches the pipelines the store has never seen,
+ * building the pass apart from the store. Only a whole pass (the listing
+ * came whole, and every manifest listed was read) is published: the store
+ * becomes exactly that pass and is written if it differs from the file. A
+ * pass that is not whole leaves the store as it was, and the next sweep
+ * tries again. Nothing is published once the identity has changed.
  *
  * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
@@ -327,39 +343,36 @@ async function package_fetch(client: SweepClient, record: PipelineRecord): Promi
  */
 async function packages_sweep(holding: StoreHolding, root: string): Promise<void> {
   const listed: Result<PipelineRegistryRead> = await pipelineRegistry_read();
-  if (!listed.ok) return;
+  if (!listed.ok || !listed.value.whole) return;
   const client: SweepClient | null = await chrisConnection.client_get();
   if (!client || !store_holds(holding.key, holding.epoch)) return;
 
-  let whole: boolean = listed.value.whole;
+  const pass: Map<number, PipelinePackage> = new Map<number, PipelinePackage>();
   for (const record of listed.value.records) {
-    if (packages.has(record.id)) continue;
-    const entry: PipelinePackage | null = await package_fetch(client, record);
-    if (!store_holds(holding.key, holding.epoch)) return;
-    if (entry === null) {
-      whole = false;
-      continue;
-    }
-    packages.set(record.id, entry);
-    holding.dirty = true;
+    const known: PipelinePackage | undefined = packages.get(record.id);
+    const entry: PipelinePackage | null = known ?? await package_fetch(client, record);
+    if (!store_holds(holding.key, holding.epoch) || entry === null) return;
+    pass.set(record.id, entry);
   }
-  if (whole) await store_publish(holding, listed.value.records, root);
+  await store_publish(holding, pass, root);
 }
 
 /**
  * Makes the store exactly a whole pass over the registry, and writes it
- * when it differs from the file.
+ * when it differs from the file. When which pipelines it holds changes, the
+ * kept listings of `/usr/share/packages` and beneath it are dropped.
  *
  * @param holding - Whose store, as of which epoch.
- * @param records - Every pipeline the whole pass listed.
+ * @param pass - Every pipeline the whole pass listed, with its package.
  * @param root - Store directory.
  */
-async function store_publish(holding: StoreHolding, records: PipelineRecord[], root: string): Promise<void> {
-  const listed: Set<number> = new Set(records.map((record: PipelineRecord): number => record.id));
-  for (const id of [...packages.keys()]) {
-    if (listed.has(id)) continue;
-    packages.delete(id);
+async function store_publish(holding: StoreHolding, pass: Map<number, PipelinePackage>, root: string): Promise<void> {
+  const changed: boolean = pass.size !== packages.size || [...pass.keys()].some((id: number): boolean => !packages.has(id));
+  if (changed) {
+    packages.clear();
+    for (const [id, entry] of pass) packages.set(id, entry);
     holding.dirty = true;
+    listCache_get().cache_invalidateTree(PACKAGES_LISTING);
   }
   holding.whole = true;
   if (!holding.dirty) return;

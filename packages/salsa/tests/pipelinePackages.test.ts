@@ -281,12 +281,12 @@ describe('an identity with no file of its own', () => {
     expect(await savedIds_read(CHRIS)).toEqual([]);
   });
 
-  it('writes no file while a manifest could not be read, keeps what it read, and writes when it is', async () => {
+  it('publishes and writes nothing of a pass whose manifest could not be read, and writes when it is', async () => {
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'late' }]));
     pipelineManifestForPipeline_get.mockImplementationOnce(async () => ({ ok: true, value: MANIFEST }))
       .mockImplementationOnce(async () => ({ ok: false }));
     await store.pipelinePackages_sweep(root);
-    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(store.pipelinePackages_all()).toEqual([]);
     expect(existsSync(store.pipelinePackagesPath_get(CHRIS, root))).toBe(false);
     await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
@@ -330,9 +330,65 @@ describe('the warm-up sweep', () => {
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }], false));
     await store.pipelinePackages_sweep(root);
     expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7, 6]);
+    expect(await store.pipelinePackages_restore(root)).toBe(true);
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
     await store.pipelinePackages_sweep(root);
     expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(await savedIds_read(CHRIS)).toEqual([7]);
+  });
+
+  it('leaves the whole store as it was when a manifest of a pass could not be read', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'read' }, { id: 10, name: 'late' }]));
+    pipelineManifestForPipeline_get.mockImplementationOnce(async () => ({ ok: true, value: MANIFEST }))
+      .mockImplementationOnce(async () => ({ ok: false }));
+    await store.pipelinePackages_sweep(root);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(await store.pipelinePackages_restore(root)).toBe(true);
+    expect(await savedIds_read(CHRIS)).toEqual([7]);
+  });
+
+  it('drops the kept listings of the packages tree when a pass changes which pipelines it holds, and only then', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    const kept = cumin.listCache_get();
+    kept.cache_set('/usr/share/packages', [{ name: 'brainy' }]);
+    kept.cache_set('/usr/share/packages/brainy', [{ name: 'manifest.yaml' }]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
+    await store.pipelinePackages_sweep(root);
+    expect(kept.cache_get('/usr/share/packages')).not.toBeNull();
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 9, name: 'fresh' }]));
+    await store.pipelinePackages_sweep(root);
+    expect(kept.cache_get('/usr/share/packages')).toBeNull();
+    expect(kept.cache_get('/usr/share/packages/brainy')).toBeNull();
+  });
+
+  it('writes, renames and cleans up at one absolute path though the working directory moves meanwhile', async () => {
+    const start: string = process.cwd();
+    const elsewhere: string = mkdtempSync(join(tmpdir(), 'pkg-elsewhere-'));
+    process.chdir(root);
+    const rename = jest.spyOn(require('fs').promises, 'rename').mockImplementationOnce(async () => {
+      process.chdir(elsewhere);
+      throw new Error('EIO');
+    });
+    try {
+      registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
+      await expect(store.pipelinePackages_sweep('.')).rejects.toThrow('EIO');
+      expect(readdirSync(root).filter((name: string): boolean => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      rename.mockRestore();
+      process.chdir(start);
+    }
+  });
+});
+
+describe('a file with a row that could not be read', () => {
+  it('is shown for what it holds, and is not whole', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy'), { id: 9, name: 'broken (no manifest)' }]);
+    expect(await store.pipelinePackages_restore(root)).toBe(false);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
+    await store.pipelinePackages_sweep(root);
+    expect(await store.pipelinePackages_restore(root)).toBe(true);
     expect(await savedIds_read(CHRIS)).toEqual([7]);
   });
 });
