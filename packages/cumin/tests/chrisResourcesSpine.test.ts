@@ -120,6 +120,24 @@ describe('resources_getList', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('an older read answering after a newer query was asked keeps nothing: the newer query\'s answer stands', async () => {
+    const answers: Array<(value: ListResource | null) => void> = [];
+    const fetch = jest.fn(() => new Promise<ListResource | null>((resolve) => { answers.push(resolve); }));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    const first: Promise<unknown> = resource.resources_getList();
+    const second: Promise<unknown> = resource.resources_getList();
+    const filtered: Promise<unknown> = resource.resources_getList({ name: 'item-9' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(answers).toHaveLength(3);
+    answers[2]?.(null);
+    answers[0]?.(listResource_make(rows_make(3)));
+    answers[1]?.(listResource_make(rows_make(5)));
+    await Promise.all([first, second, filtered]);
+    expect(await resource.resourceFields_get()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('rethrows when CUBE does not answer', async () => {
     const fetch = jest.fn().mockRejectedValue(new Error('hard down'));
     const resource: ChRISResource = new ChRISResource();

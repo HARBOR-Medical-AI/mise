@@ -68,6 +68,8 @@ export class ChRISResource {
   private _resourceArray: ItemResource[] | null | undefined = null;
   /** Whether the last read was a query naming a search or a bound: then its answer (or none) is what is read. */
   private _queryAsked: boolean = false;
+  /** How many reads have been asked of this resource: only the newest one's answer is kept. */
+  private _readSeq: number = 0;
   private _resourceItem: ItemResource | null = null;
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
   private _lazyMethodName: string | null = null;
@@ -702,6 +704,8 @@ export class ChRISResource {
     this._resourceCollection = null;
     this._resourceArray = null;
     this._resourceArrayItems = null;
+    // Each read is numbered as it is asked; an older read answering after a newer one was asked keeps nothing.
+    const mine: number = ++this._readSeq;
     // Only a query that names a search or a bound guards the rows: an implicit read of the whole
     // collection that failed may simply be read again.
     this._queryAsked = Object.keys(options ?? {}).some((key: string): boolean => key !== 'fields');
@@ -710,6 +714,7 @@ export class ChRISResource {
 
     if (!this.resourceMethod) return params;
     const resources: ListResource | Resource | null = await this.resourceMethod(pureparams);
+    if (mine !== this._readSeq) return params;
     if (resources == undefined || resources == null) {
       console.log(
         this._resourceName + " resource list returned 'undefined' or 'null'"

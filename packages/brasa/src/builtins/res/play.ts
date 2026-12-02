@@ -539,6 +539,14 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   try {
     await depthScope.run(depth_get() + 1, (): Promise<void> => recorderMuted_run((): Promise<void> => variableScope_run(values, async (): Promise<void> => {
     for (const line of manifest.lines) {
+      // A STOP taken before the line (while the manifest was read, or between lines) starts no line,
+      // nor previews one.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped before ${String(parsed.manifest)}:${String(line.number)}; it and the lines after it did not run`));
+        stoppedAt = line.number;
+        break;
+      }
+
       // A dry run shows what WOULD run, expanded by the kernel's own
       // expander rather than a second one living here: a reference nothing
       // can answer yet stands as written, since nothing has run to give it
@@ -548,13 +556,6 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         linePassed_note(line.text, passedVerbs, passedAssigned);
         ran += 1;
         continue;
-      }
-
-      // A STOP taken before the line (while the manifest was read, or between lines) starts no line.
-      if (commandCancellation_stopped()) {
-        sink_errLine(chalk.yellow(`play: stopped before ${String(parsed.manifest)}:${String(line.number)}; it and the lines after it did not run`));
-        stoppedAt = line.number;
-        break;
       }
 
       // The line is SHOWN as written, then handed to the session, which
@@ -594,6 +595,11 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         stoppedAt = line.number;
         break;
       }
+    }
+    // A STOP no line saw (a manifest with no lines, a dry run's last preview) still stops the play.
+    if (stoppedAt === null && declinedAt === null && commandCancellation_stopped()) {
+      sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}`));
+      stoppedAt = manifest.lines.at(-1)?.number ?? 0;
     }
     if (manifest.answers !== null) answered = variable_get(manifest.answers);
     })));

@@ -324,6 +324,11 @@ function signalExit_code(signal: NodeJS.Signals | null): number | null {
  * @returns The exit code: 130 when stopped, 128 plus the signal's number when a signal ended it, 1 when it died without either.
  */
 export function hostShell_run(command: string, write: (channel: 'data' | 'err', chunk: string) => void, signal?: AbortSignal): Promise<number> {
+  // A stop taken before the command starts: its shell is never started.
+  if (signal?.aborted === true) {
+    write('err', `${command}: stopped\n`);
+    return Promise.resolve(130);
+  }
   return new Promise((resolve: (code: number) => void, reject: (error: Error) => void): void => {
     // Its own process group, so a cancel reaches everything the shell started.
     const child: ChildProcess = spawn(command, { shell: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: process.cwd(), detached: true });

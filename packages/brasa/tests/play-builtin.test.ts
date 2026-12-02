@@ -377,6 +377,29 @@ describe('play', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it('previews no line, and fails, when a STOP was taken while a dry run\'s manifest was read', async () => {
+    stored = ['pwd', 'ls'].join('\n');
+    const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
+    const envelope = await commandCancellation_run(async () => {
+      commandCancellation_abort();
+      return await builtin_play(['f.mise', '--dry-run']);
+    });
+    expect(output.some((line: string): boolean => line.includes('▸'))).toBe(false);
+    expect(envelope.status).toBe('error');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('fails a manifest with no lines when a STOP was taken while it was read', async () => {
+    stored = '# nothing to run';
+    const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
+    const envelope = await commandCancellation_run(async () => {
+      commandCancellation_abort();
+      return await builtin_play(['f.mise']);
+    });
+    expect(envelope.status).toBe('error');
+    expect(process.exitCode).toBe(1);
+  });
+
   it('a plain no ends the play as a choice; a STOP later in the same line fails it', async () => {
     const { commandCancellation_run } = await import('../src/core/cancellation.js');
     stored = ['declined', 'after'].join('\n');

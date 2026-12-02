@@ -53,9 +53,10 @@ describe('script_execute', () => {
       expect(await script_execute(engine_make(0, lines), file)).toBe(0);
       expect(lines).toHaveLength(1);
       expect((lines[0] as string).startsWith('play ')).toBe(true);
-      // The operand, read back as a POSIX shell reads it, is the file's own path.
-      const operand: string = (lines[0] as string).slice('play '.length);
-      expect(execFileSync('sh', ['-c', `printf '%s' ${operand}`], { encoding: 'utf8' })).toBe(file);
+      // The operands, read back as a POSIX shell reads them, are exactly one: the file's own path.
+      const operands: string = (lines[0] as string).slice('play '.length);
+      const read: string = execFileSync('sh', ['-c', `set -- ${operands}; printf '%s\\n' "$@"`], { encoding: 'utf8' });
+      expect(read.split('\n').slice(0, -1)).toEqual([file]);
       expect(await script_execute(engine_make(2, lines), file)).toBe(2);
     } finally {
       process.exitCode = before;
