@@ -179,11 +179,9 @@ export class ChRISConnection {
   }
 
   /**
-   * The name of the saved login this connection was initialised with, while
-   * a usable token read from that login's own file is held: who the session
-   * is authenticated as before any change of identity. Taken when the
-   * connection was initialised, so a context moved since (by this process or
-   * another) does not move it.
+   * Who the session is authenticated as before any change of identity: the
+   * saved login read at initialisation, while a usable token from its own
+   * file is held. A context moved since does not move it.
    *
    * @returns `user@url`, or null when no saved login holds a usable token.
    *
@@ -479,10 +477,23 @@ export class ChRISConnection {
       // Read for who is connected now: if that changes before the read comes back, what was read is of the
       // context as it was, and is not put in place of the new one's.
       const began: number = this.credentials;
-      const loaded: string | null = await this._config.chrisURL_load();
+      const loaded: string | null = await this.url_load();
       if (began === this.credentials && !this.chrisURL) this.chrisURL = loaded;
     }
     return this.chrisURL;
+  }
+
+  /**
+   * The CUBE for a connection that names none yet: while the token file in
+   * use is the saved login's, the address read with it at startup, so the
+   * first client and whatever is keyed by that login name one CUBE.
+   *
+   * @returns The address, or null when none is saved.
+   */
+  private async url_load(): Promise<string | null> {
+    const saved: SavedLoginHeld | null = this.savedLogin;
+    if (saved !== null && this.tokenFile === saved.tokenFile) return saved.url;
+    return this._config ? await this._config.chrisURL_load() : null;
   }
 
   /**
@@ -506,7 +517,7 @@ export class ChRISConnection {
     // The token file follows the configuration only while it is known to be the named identity's.
     if (this.saved) this.tokenFile = this._config!.tokenFilepath;
     if (!this.chrisURL) {
-      const loaded: string | null = this._config ? await this._config.chrisURL_load() : null;
+      const loaded: string | null = await this.url_load();
       if (began !== this.credentials) return this.client;
       if (!this.chrisURL) this.chrisURL = loaded;
     }

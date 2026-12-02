@@ -1057,6 +1057,16 @@ describe('the saved login a connection was initialised with', () => {
     expect(await missing.savedLogin_name()).toBeNull();
   });
 
+  it('names the CUBE its first client is made for, whatever another process has saved since', async () => {
+    const config: ConnectionConfig = savedConfig_make();
+    // Another process has since saved another CUBE where this login's address is kept.
+    (config.chrisURL_load as unknown as jest.Mock).mockResolvedValue('https://elsewhere/api/v1/');
+    const conn: ChRISConnection = new ChRISConnection(config, storage_make({ files: { '/cfg/chris/token': 'TOKEN' } }));
+    mockClientCreate.mockImplementation((url: string, token: string): object => ({ url, token }));
+    expect(await conn.client_get()).toEqual({ url: 'https://cube/api/v1/', token: 'TOKEN' });
+    expect(await conn.savedLogin_name()).toBe('chris@https://cube/api/v1/');
+  });
+
   it('is nobody when no login was saved', async () => {
     const conn: ChRISConnection = new ChRISConnection(config_make(), storage_make({ files: { '/cfg/token': 'TOKEN' } }));
     expect(await conn.savedLogin_name()).toBeNull();

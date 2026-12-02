@@ -28,10 +28,11 @@ import {
   identityChange_listen,
   identityEpoch_get,
   identityName_get,
-  pipelines_list,
+  pipelineRegistry_read,
   pipeline_get,
   type PipelineHandle,
   type PipelineRecord,
+  type PipelineRegistryRead,
   type Result,
 } from '@fnndsc/cumin';
 import { pipelineManifestForPipeline_get, type PipelineManifest } from './manifest.js';
@@ -56,12 +57,13 @@ interface StoreHolding {
   readonly epoch: number;
   /** The restore under way for it, which a second caller waits for. */
   restoring: Promise<void>;
-  /** A sweep made in place of a missing file, not yet taken by a sweep as its own pass. */
-  rebuildUnclaimed: boolean;
+  /** Whether the identity's file holds the whole of the registry as last read whole. */
+  checkpointed: boolean;
+  /** Whether the store holds packages its file does not. */
+  dirty: boolean;
+  /** Whether a reader has started a sweep that has not yet ended. */
+  sweepAsked: boolean;
 }
-
-/** How a pass over the registry ended: done, refused or unreachable, or overtaken by a change of identity. */
-type SweepOutcome = 'swept' | 'failed' | 'stale';
 
 /** The CUBE client a sweep fetches with. */
 type SweepClient = NonNullable<Awaited<ReturnType<typeof chrisConnection.client_get>>>;
@@ -208,7 +210,7 @@ async function packagesFile_read(key: string, root: string): Promise<PipelinePac
  * waits for a restore of it already under way.
  *
  * @param root - Store directory.
- * @returns The holding the store is now, or null when the work may not have one or the restore failed.
+ * @returns The holding the store is now, or null when the work may not have one.
  */
 async function store_restore(root: string): Promise<StoreHolding | null> {
   const began: number = identityEpoch_get();
@@ -219,7 +221,7 @@ async function store_restore(root: string): Promise<StoreHolding | null> {
   let holding: StoreHolding | null = held;
   if (holding === null || holding.key !== key || holding.epoch !== began) {
     packages.clear();
-    const made: StoreHolding = { key, epoch: began, restoring: Promise.resolve(), rebuildUnclaimed: false };
+    const made: StoreHolding = { key, epoch: began, restoring: Promise.resolve(), checkpointed: false, dirty: false, sweepAsked: false };
     held = made;
     made.restoring = packagesStore_fill(made, root);
     holding = made;
@@ -231,38 +233,36 @@ async function store_restore(root: string): Promise<StoreHolding | null> {
 /**
  * Restores the store from its durable file for the identity connected,
  * once per identity. An identity with no file of its own (a first run, or
- * one whose store was kept under the CUBE alone before) is swept once in
- * its place, so a listing shows the registry rather than nothing; a sweep
- * that could not reach the registry is asked again by the next read.
+ * one whose store was kept under the CUBE alone before) starts the sweep
+ * the warm-up runs, and is shown what the store holds meanwhile; until a
+ * sweep writes the file, the next read starts another.
  *
  * @param root - Store directory override (tests).
  */
 export async function pipelinePackages_restore(root: string = packagesRoot_get()): Promise<void> {
-  await store_restore(root);
+  const holding: StoreHolding | null = await store_restore(root);
+  if (holding === null || holding.checkpointed || holding.sweepAsked) return;
+  holding.sweepAsked = true;
+  void pipelinePackages_sweep(root)
+    .catch((): void => { /* the next read tries again */ })
+    .finally((): void => { holding.sweepAsked = false; });
 }
 
 /**
- * Fills the store for an identity from its file, or by one sweep when it has none.
+ * Fills the store for an identity from its file, when it has one.
  *
  * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
  */
 async function packagesStore_fill(holding: StoreHolding, root: string): Promise<void> {
   const entries: PipelinePackage[] | null = await packagesFile_read(holding.key, root);
-  if (!store_holds(holding.key, holding.epoch)) return;
-  if (entries !== null) {
-    for (const entry of entries) packages.set(entry.id, entry);
-    return;
-  }
-  const outcome: SweepOutcome = await packages_sweep(holding.key, root, holding.epoch, true)
-    .catch((): SweepOutcome => 'failed');
-  if (outcome === 'swept') holding.rebuildUnclaimed = true;
-  // A registry that could not be read is not an empty one: nothing is held, and the next read asks again.
-  if (outcome === 'failed' && held === holding) {
-    held = null;
-    packages.clear();
-  }
+  if (entries === null || !store_holds(holding.key, holding.epoch)) return;
+  for (const entry of entries) packages.set(entry.id, entry);
+  holding.checkpointed = true;
 }
+
+/** Counts saves in this process, so two saves at once never share a temporary file. */
+let savesStarted: number = 0;
 
 /**
  * Writes the store durably, atomically, keyed by its identity.
@@ -272,7 +272,8 @@ async function packagesStore_fill(holding: StoreHolding, root: string): Promise<
  */
 async function packages_save(key: string, root: string = packagesRoot_get()): Promise<void> {
   const path: string = pipelinePackagesPath_get(key, root);
-  const temporaryPath: string = `${path}.${process.pid}.tmp`;
+  savesStarted += 1;
+  const temporaryPath: string = `${path}.${process.pid}.${String(savesStarted)}.tmp`;
   const file: PackagesFile = {
     schema: PACKAGES_SCHEMA,
     identity: key,
@@ -311,53 +312,51 @@ async function package_fetch(client: SweepClient, record: PipelineRecord): Promi
 }
 
 /**
- * Lists the registry and fetches the pipelines the store has never seen,
- * then saves. Nothing is added or written once the identity has changed.
+ * Lists the registry and fetches the pipelines the store has never seen.
+ * The file is written only when the store then holds the whole registry
+ * (the listing came whole, and every manifest listed was read) and holds
+ * something the file does not; otherwise what was fetched is kept in
+ * memory, and the next sweep tries again. Nothing is added or written once
+ * the identity has changed.
  *
- * @param key - The identity the store holds.
+ * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
- * @param began - The identity epoch the sweep was begun under.
- * @param whole - Whether the store has no file yet: it is written even when nothing was added.
- * @returns How the pass ended.
+ * @throws {Error} When the file could not be written: the store stays as it is, and the next sweep writes it.
  */
-async function packages_sweep(key: string, root: string, began: number, whole: boolean): Promise<SweepOutcome> {
-  const listed: Result<PipelineRecord[]> = await pipelines_list();
-  if (!store_holds(key, began)) return 'stale';
-  if (!listed.ok) return 'failed';
+async function packages_sweep(holding: StoreHolding, root: string): Promise<void> {
+  const listed: Result<PipelineRegistryRead> = await pipelineRegistry_read();
+  if (!listed.ok) return;
   const client: SweepClient | null = await chrisConnection.client_get();
-  if (!client) return 'failed';
+  if (!client || !store_holds(holding.key, holding.epoch)) return;
 
-  let added: boolean = false;
-  for (const record of listed.value) {
+  let whole: boolean = listed.value.whole;
+  for (const record of listed.value.records) {
     if (packages.has(record.id)) continue;
     const entry: PipelinePackage | null = await package_fetch(client, record);
-    if (!store_holds(key, began)) return 'stale';
-    if (entry === null) continue;
+    if (!store_holds(holding.key, holding.epoch)) return;
+    if (entry === null) {
+      whole = false;
+      continue;
+    }
     packages.set(record.id, entry);
-    added = true;
+    holding.dirty = true;
   }
-  if ((added || whole) && store_holds(key, began)) {
-    await packages_save(key, root).catch((): void => { /* held in memory; the next pass that adds writes it */ });
-  }
-  return 'swept';
+  if (!whole || (holding.checkpointed && !holding.dirty)) return;
+  await packages_save(holding.key, root);
+  holding.dirty = false;
+  holding.checkpointed = true;
 }
 
 /**
  * The warm-up tail: lists the registry and fetches manifests only for
  * pipelines the store has never seen, then saves. Sequential awaits are the
- * throttle; per-pipeline failures are skipped and retried next sweep. A
- * sweep its own restore just made, for a missing file, is this pass.
+ * throttle; per-pipeline failures are skipped and retried next sweep.
  *
  * @param root - Store directory override (tests).
  */
 export async function pipelinePackages_sweep(root: string = packagesRoot_get()): Promise<void> {
   const holding: StoreHolding | null = await store_restore(root);
-  if (holding === null) return;
-  if (holding.rebuildUnclaimed) {
-    holding.rebuildUnclaimed = false;
-    return;
-  }
-  await packages_sweep(holding.key, root, holding.epoch, false);
+  if (holding !== null) await packages_sweep(holding, root);
 }
 
 /**

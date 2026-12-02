@@ -151,6 +151,45 @@ export interface WorkflowResult {
 }
 
 /**
+ * The registry as one walk read it.
+ *
+ * @example
+ * const read: PipelineRegistryRead = { records: [], whole: true };
+ */
+export interface PipelineRegistryRead {
+  /** The pipelines read. */
+  records: PipelineRecord[];
+  /** Whether they are the whole registry: false when the walk stopped short, or its first page said nothing. */
+  whole: boolean;
+}
+
+/**
+ * Reads the registered pipelines, optionally filtered by name substring,
+ * and says whether what was read is all of them.
+ *
+ * @param search - Optional name substring filter.
+ * @returns The records and whether they are whole; Err when the first page could not be fetched.
+ *
+ * @example
+ * const read: Result<PipelineRegistryRead> = await pipelineRegistry_read();
+ */
+export async function pipelineRegistry_read(search?: string): Promise<Result<PipelineRegistryRead>> {
+  try {
+    const group: ChRISPipelineGroup = new ChRISPipelineGroup();
+    const params: PipelineSearchParams = search ? { name: search } : {};
+    const result = await group.asset.resources_getAll(params);
+    // No rows are "no pipelines" only when the first page came whole; a walk that stopped short says so.
+    const whole: boolean = result?.incomplete === undefined && group.asset.firstPage_isWhole();
+    const records: PipelineRecord[] = result?.tableData ? listData_get({ data: result.tableData }, PIPELINE_TABLE_ROW_SHAPE) : [];
+    return Ok({ records, whole });
+  } catch (error: unknown) {
+    const msg: string = error instanceof Error ? error.message : String(error);
+    errorStack.stack_push('error', `pipelines_list: ${msg}`);
+    return Err();
+  }
+}
+
+/**
  * Lists all registered pipelines, optionally filtered by name substring.
  *
  * @param search - Optional name substring filter.
@@ -159,17 +198,8 @@ export interface WorkflowResult {
 export async function pipelines_list(
   search?: string
 ): Promise<Result<PipelineRecord[]>> {
-  try {
-    const group: ChRISPipelineGroup = new ChRISPipelineGroup();
-    const params: PipelineSearchParams = search ? { name: search } : {};
-    const result = await group.asset.resources_getAll(params);
-    if (!result || !result.tableData) return Ok([]);
-    return Ok(listData_get({ data: result.tableData }, PIPELINE_TABLE_ROW_SHAPE));
-  } catch (error: unknown) {
-    const msg: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push('error', `pipelines_list: ${msg}`);
-    return Err();
-  }
+  const read: Result<PipelineRegistryRead> = await pipelineRegistry_read(search);
+  return read.ok ? Ok(read.value.records) : Err();
 }
 
 /**

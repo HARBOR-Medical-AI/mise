@@ -13,7 +13,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 const context_getSingle = jest.fn(async () => ({ user: 'mallory', URL: 'http://elsewhere.test/api/v1/' }));
-const pipelines_list = jest.fn();
+const registry = jest.fn();
 const pipeline_get = jest.fn();
 const client_get = jest.fn(async () => ({}));
 const savedLogin_name = jest.fn(async (): Promise<string | null> => CHRIS);
@@ -23,7 +23,7 @@ jest.mock('../src/context/index', () => ({ context_getSingle }));
 jest.mock('../src/pipelines/manifest', () => ({ pipelineManifestForPipeline_get }));
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
-  pipelines_list,
+  pipelineRegistry_read: registry,
   pipeline_get,
   chrisConnection: { client_get, savedLogin_name },
 }));
@@ -79,6 +79,21 @@ async function savedIds_read(identity: string): Promise<number[]> {
   return saved.packages.map((entry: { id: number }) => entry.id).sort();
 }
 
+/**
+ * A registry read as cumin answers it.
+ *
+ * @param records - The pipelines listed.
+ * @param whole - Whether they are the whole registry.
+ */
+function listed(records: Array<Record<string, unknown>>, whole: boolean = true): { ok: true; value: { records: unknown[]; whole: boolean } } {
+  return { ok: true, value: { records, whole } };
+}
+
+/** Lets a sweep a reader started in the background finish, its file written included. */
+async function sweep_settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 /** A promise held open until released. */
 function hold_make(): { held: Promise<void>; release: () => void } {
   let release: () => void = (): void => undefined;
@@ -89,7 +104,7 @@ function hold_make(): { held: Promise<void>; release: () => void } {
 beforeEach(() => {
   jest.clearAllMocks();
   savedLogin_name.mockResolvedValue(CHRIS);
-  pipelines_list.mockResolvedValue({ ok: true, value: [] });
+  registry.mockResolvedValue(listed([]));
   pipeline_get.mockResolvedValue({});
   pipelineManifestForPipeline_get.mockImplementation(async (record: { id: number; name: string }) => (
     { ok: true, value: { ...MANIFEST, pipelineID: record.id, name: record.name } }
@@ -119,10 +134,10 @@ describe('pipeline package store', () => {
 
   it('sweeps only unseen pipelines and persists the grown store', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
-    pipelines_list.mockResolvedValue({ ok: true, value: [
+    registry.mockResolvedValue(listed([
       { id: 7, name: 'brainy' },
       { id: 8, name: 'newcomer', authors: 'b' },
-    ] });
+    ]));
 
     await store.pipelinePackages_sweep(root);
 
@@ -166,10 +181,10 @@ describe('the store is keyed by who is authenticated', () => {
   it('restores nothing and saves nothing on a cold start with no saved token', async () => {
     savedLogin_name.mockResolvedValue(null);
     file_write(CHRIS, [package_make(7, 'brainy')]);
-    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 8, name: 'newcomer' }] });
+    registry.mockResolvedValue(listed([{ id: 8, name: 'newcomer' }]));
     await store.pipelinePackages_sweep(root);
     expect(store.pipelinePackages_all()).toEqual([]);
-    expect(pipelines_list).not.toHaveBeenCalled();
+    expect(registry).not.toHaveBeenCalled();
   });
 
   it('asks again for the saved login after a cold lookup found nobody', async () => {
@@ -186,7 +201,7 @@ describe('the store is keyed by who is authenticated', () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     await store.pipelinePackages_restore(root);
     savedLogin_name.mockResolvedValue('mallory@http://elsewhere.test/api/v1/');
-    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 8, name: 'newcomer' }] });
+    registry.mockResolvedValue(listed([{ id: 8, name: 'newcomer' }]));
     await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
     expect(existsSync(store.pipelinePackagesPath_get('mallory@http://elsewhere.test/api/v1/', root))).toBe(false);
@@ -197,10 +212,10 @@ describe('the store is keyed by who is authenticated', () => {
     await store.pipelinePackages_restore(root);
     cumin.identityEpoch_raise(null);
     expect(store.pipelinePackage_find('brainy')).toBeNull();
-    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 8, name: 'newcomer' }] });
+    registry.mockResolvedValue(listed([{ id: 8, name: 'newcomer' }]));
     await store.pipelinePackages_sweep(root);
     expect(store.pipelinePackages_all()).toEqual([]);
-    expect(pipelines_list).not.toHaveBeenCalled();
+    expect(registry).not.toHaveBeenCalled();
   });
 
   it('follows a login held for the session only, whatever the saved context still names', async () => {
@@ -236,7 +251,7 @@ describe('the store is read only by its own identity', () => {
 });
 
 describe('an identity with no file of its own', () => {
-  it('is swept once by an ordinary listing, and a file kept under the CUBE alone is never restored', async () => {
+  it('is swept by an ordinary listing, shown what is held meanwhile, and a file kept under the CUBE alone is never restored', async () => {
     const cacheHome: string | undefined = process.env['XDG_CACHE_HOME'];
     process.env['XDG_CACHE_HOME'] = root;
     try {
@@ -244,43 +259,77 @@ describe('an identity with no file of its own', () => {
       require('fs').mkdirSync(legacyRoot, { recursive: true });
       writeFileSync(join(legacyRoot, `packages-${require('crypto').createHash('sha256').update(URL).digest('hex').slice(0, 16)}-v1.json`),
         JSON.stringify({ schema: 1, savedAt: 'then', packages: [package_make(99, 'legacy')] }));
-      pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 7, name: 'brainy' }] });
+      registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
       const provider = new share.ShareVfsProvider();
-      const listed = await provider.list('/usr/share/packages');
-      expect(listed.ok && listed.value.map((item) => item.name)).toEqual(['brainy']);
-      await provider.list('/usr/share/packages');
-      expect(pipelines_list).toHaveBeenCalledTimes(1);
+      const meanwhile = await provider.list('/usr/share/packages');
+      expect(meanwhile.ok && meanwhile.value).toEqual([]);
+      await sweep_settle();
+      const after = await provider.list('/usr/share/packages');
+      expect(after.ok && after.value.map((item) => item.name)).toEqual(['brainy']);
+      expect(registry).toHaveBeenCalledTimes(1);
     } finally {
       if (cacheHome === undefined) delete process.env['XDG_CACHE_HOME'];
       else process.env['XDG_CACHE_HOME'] = cacheHome;
     }
   });
-});
 
-describe('a rebuild in place of a missing file', () => {
-  it('is asked again by the next read when the registry could not be read, and recovers', async () => {
-    pipelines_list.mockResolvedValueOnce({ ok: false });
-    pipelines_list.mockResolvedValueOnce({ ok: true, value: [{ id: 7, name: 'brainy' }] });
+  it('writes no file from a registry whose first page said nothing, and the next read sweeps again', async () => {
+    registry.mockResolvedValueOnce(listed([], false));
     await store.pipelinePackages_restore(root);
-    expect(store.pipelinePackages_all()).toEqual([]);
+    await sweep_settle();
+    expect(existsSync(store.pipelinePackagesPath_get(CHRIS, root))).toBe(false);
     await store.pipelinePackages_restore(root);
-    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
-    expect(pipelines_list).toHaveBeenCalledTimes(2);
-  });
-
-  it('is not asked again when the registry was read and is empty', async () => {
-    await store.pipelinePackages_restore(root);
-    await store.pipelinePackages_restore(root);
-    expect(store.pipelinePackages_all()).toEqual([]);
-    expect(pipelines_list).toHaveBeenCalledTimes(1);
+    await sweep_settle();
+    expect(registry).toHaveBeenCalledTimes(2);
     expect(await savedIds_read(CHRIS)).toEqual([]);
   });
 
-  it('is the one pass of a cold sweep: the registry is asked once', async () => {
-    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 7, name: 'brainy' }] });
+  it('writes no file while a manifest could not be read, keeps what it read, and writes when it is', async () => {
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'late' }]));
+    pipelineManifestForPipeline_get.mockImplementationOnce(async () => ({ ok: true, value: MANIFEST }))
+      .mockImplementationOnce(async () => ({ ok: false }));
+    await store.pipelinePackages_restore(root);
+    await sweep_settle();
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(existsSync(store.pipelinePackagesPath_get(CHRIS, root))).toBe(false);
+    await store.pipelinePackages_restore(root);
+    await sweep_settle();
+    expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
+  });
+
+  it('writes the file of a registry read whole and empty, and asks it no more', async () => {
+    await store.pipelinePackages_restore(root);
+    await sweep_settle();
+    await store.pipelinePackages_restore(root);
+    await sweep_settle();
+    expect(await savedIds_read(CHRIS)).toEqual([]);
+    expect(registry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the warm-up sweep', () => {
+  it('writes again after a write failed, though it adds nothing new', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'newcomer' }]));
+    const rename = jest.spyOn(require('fs').promises, 'rename').mockRejectedValueOnce(new Error('EIO'));
+    try {
+      await expect(store.pipelinePackages_sweep(root)).rejects.toThrow('EIO');
+      expect(await savedIds_read(CHRIS)).toEqual([7]);
+      await store.pipelinePackages_sweep(root);
+      expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
+    } finally {
+      rename.mockRestore();
+    }
+  });
+
+  it('picks up a pipeline registered after the file was written', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));
     await store.pipelinePackages_sweep(root);
-    expect(pipelines_list).toHaveBeenCalledTimes(1);
-    expect(await savedIds_read(CHRIS)).toEqual([7]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 9, name: 'fresh' }]));
+    await store.pipelinePackages_sweep(root);
+    expect(await savedIds_read(CHRIS)).toEqual([7, 9]);
+    expect(store.pipelinePackage_find('fresh')?.id).toBe(9);
   });
 });
 
@@ -289,7 +338,7 @@ describe('fills begun before a change of identity', () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     await store.pipelinePackages_restore(root);
     const { held, release } = hold_make();
-    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 7, name: 'brainy' }, { id: 8, name: 'chris-only' }] });
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'chris-only' }]));
     pipelineManifestForPipeline_get.mockImplementationOnce(async () => { await held; return { ok: true, value: MANIFEST }; });
     const sweeping: Promise<void> = store.pipelinePackages_sweep(root);
     await new Promise((resolve) => setImmediate(resolve));
