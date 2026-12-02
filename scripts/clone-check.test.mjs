@@ -16,7 +16,8 @@
  *   the change; a grown clone fails; a ceiling raised beside its count
  *   fails against the base; a clone taken out fails until `--lower`
  *   lowers it; a file the modularity config leaves out is not read; a
- *   workspace with no source fails.
+ *   clone between `.mts` and `.cts` sources is found; a workspace with no
+ *   source fails.
  *
  * Run via `npm run test:clones`. What it makes is under one folder per
  * run in the runner's temporary folder (`RUNNER_TEMP`) or the system's,
@@ -188,10 +189,20 @@ const leftOut = check_run(withBaseline);
 expect_that('a file the modularity config leaves out is not read', leftOut.status === 0, leftOut.said);
 renameSync(join(tree, 'packages/brasa'), join(run, 'aside-brasa'));
 
+// Sources in .mts and .cts are read as .ts ones are: a copy between them is a clone.
+const MODULE_BLOCK = block_make(Array(10).fill(7));
+file_put(join(tree, 'packages/a/src/extra.mts'), `const five = 5\n${MODULE_BLOCK}\n`);
+file_put(join(tree, 'apps/b/src/extra.cts'), `const six = 6\n${MODULE_BLOCK}\n`);
+const modules = check_run(withBaseline);
+expect_that('a clone between an .mts and a .cts source is found and counted',
+  modules.status === 1 && modules.said.includes('150 tokens, 10 code lines: apps/b/src/extra.cts:2-11  packages/a/src/extra.mts:2-11') && modules.said.includes('packages/a: 300 duplicated tokens, its ceiling is 150'), modules.said);
+renameSync(join(tree, 'packages/a/src/extra.mts'), join(run, 'aside-extra.mts'));
+renameSync(join(tree, 'apps/b/src/extra.cts'), join(run, 'aside-extra.cts'));
+
 // A workspace whose src holds no source file.
 file_put(join(tree, 'packages/gamma/src/readme.txt'), 'no source here\n');
 const empty = check_run(withBaseline);
-expect_that('a workspace whose src holds no .ts file fails', empty.status === 1 && empty.said.includes('packages/gamma: its src folder holds no .ts file'), empty.said);
+expect_that('a workspace whose src holds no source file fails', empty.status === 1 && empty.said.includes('packages/gamma: its src folder holds no .ts, .mts or .cts file'), empty.said);
 renameSync(join(tree, 'packages/gamma'), join(run, 'aside-gamma'));
 
 // The clone taken out: both workspaces fall, and fail until lowered.

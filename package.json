@@ -50,7 +50,7 @@
     "lint:hostgate": "node scripts/host-gate.mjs",
     "lint:host-writes": "node scripts/host-writes.mjs",
     "test:host-writes": "node scripts/host-writes.test.mjs",
-    "lint:modularity": "node scripts/eslint-ratchet.mjs --config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --concurrency off --sites",
+    "lint:modularity": "node scripts/eslint-ratchet.mjs --config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --extensions ts,mts,cts --concurrency off --sites",
     "lint:clones": "node scripts/clone-check.mjs",
     "test:clones": "node scripts/clone-check.test.mjs"
   },

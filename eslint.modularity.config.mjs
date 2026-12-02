@@ -8,8 +8,10 @@
  * with this config, `scripts/modularity-baseline.json` and `--sites`), so
  * each workspace's count of each may only fall, and every over-limit
  * function and file is listed with its size on every run.
- * Sources only (`src/`), the same patterns as `eslint.config.mjs`: tests
- * are not held to a size. The rules need no type information, so the
+ * Sources only (`src/`), the patterns of `eslint.config.mjs` widened to
+ * `.mts` and `.cts`: tests are not held to a size. No comment in a source
+ * can turn either rule off, and a function called where it is written
+ * (an IIFE) counts like any other. The rules need no type information, so the
  * parser runs without a project.
  *
  * The files left out are named here, each with its reason, and only a
@@ -30,13 +32,15 @@ export const MODULARITY_EXCLUDED = [
 
 export default [
   {
-    files: ['packages/*/src/**/*.ts', 'apps/*/src/**/*.ts'],
+    files: ['packages/*/src/**/*.{ts,mts,cts}', 'apps/*/src/**/*.{ts,mts,cts}'],
     ignores: MODULARITY_EXCLUDED.map((excluded) => excluded.file),
     languageOptions: { parser: tseslint.parser },
-    // The sources' disable comments name the style guide's rules, which this config does not run.
-    linterOptions: { reportUnusedDisableDirectives: 'off' },
+    // No comment in a source turns these rules off: an offender is counted wherever it is. The sources'
+    // disable comments name the style guide's rules, which this config does not run, so none is unused here.
+    linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'off' },
     rules: {
-      'max-lines-per-function': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
+      // A function called where it is written (an IIFE) is a function all the same.
+      'max-lines-per-function': ['error', { max: 80, IIFEs: true, skipBlankLines: true, skipComments: true }],
       'max-lines': ['error', { max: 800, skipBlankLines: true, skipComments: true }],
     },
   },

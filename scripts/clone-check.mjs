@@ -2,7 +2,7 @@
  * @file The clone check: each workspace's duplicated code may only fall.
  *
  * Every workspace's sources (`packages/<name>/src`, `apps/<name>/src`,
- * every `.ts` file, less the files `eslint.modularity.config.mjs` leaves
+ * every `.ts`, `.mts` and `.cts` file, less the files `eslint.modularity.config.mjs` leaves
  * out, each with its reason) are read into tokens and searched for
  * clones, as `scripts/lib/clones.mjs` says: a span of 150 tokens or 30
  * code lines that is the same as another, within a file or across
@@ -62,7 +62,7 @@ const workspace_of = (file) => file.split('/').slice(0, 2).join('/');
  * Every source file the check reads, by workspace.
  *
  * @param {Set<string>} excluded - Files left out, from the root.
- * @returns {Map<string, string[]>} Each workspace with a `src` folder to its `.ts` files, from the root, in order.
+ * @returns {Map<string, string[]>} Each workspace with a `src` folder to its `.ts`, `.mts` and `.cts` files, from the root, in order.
  */
 function sources_list(excluded) {
   const found = new Map();
@@ -71,7 +71,7 @@ function sources_list(excluded) {
     for (const entry of readdirSync(join(root, group), { withFileTypes: true })) {
       const src = join(root, group, entry.name, 'src');
       if (!entry.isDirectory() || !existsSync(src)) continue;
-      const files = readdirSync(src, { recursive: true }).map(String).filter((path) => path.endsWith('.ts'))
+      const files = readdirSync(src, { recursive: true }).map(String).filter((path) => /\.[mc]?ts$/.test(path))
         .map((path) => `${group}/${entry.name}/src/${path.split('\\').join('/')}`).filter((file) => !excluded.has(file)).sort();
       found.set(`${group}/${entry.name}`, files);
     }
@@ -91,7 +91,7 @@ if (workspaces.size === 0) faults.push(`no workspace with a src folder under ${r
 const symbols = new Map();
 const files = [];
 for (const [workspace, list] of workspaces) {
-  if (list.length === 0) faults.push(`${workspace}: its src folder holds no .ts file: the workspace was not checked`);
+  if (list.length === 0) faults.push(`${workspace}: its src folder holds no .ts, .mts or .cts file: the workspace was not checked`);
   for (const file of list) files.push({ file, ...tokens_read(readFileSync(join(root, file), 'utf8'), file, symbols) });
 }
 const classes = clones_find(files);

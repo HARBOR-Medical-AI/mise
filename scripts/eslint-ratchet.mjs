@@ -49,7 +49,12 @@
  * workspace and largest first (by the size a message gives in
  * parentheses), those touched by the change first: so a function that
  * grew, or a new one in place of one taken out, shows while the count
- * stays where it was. `--concurrency <n|off|auto>` is ESLint's
+ * stays where it was. `--extensions <list>` names the extensions of the
+ * sources linted (`ts` unless named; the modularity checks take `ts,mts,cts`).
+ * A config that allows no inline comment (`noInlineConfig`, as the
+ * modularity config does) has ESLint say of each that it had no effect;
+ * that is meant, and is neither a finding nor a fault.
+ * `--concurrency <n|off|auto>` is ESLint's
  * (default `auto`): the modularity checks need no type information and
  * run quickest with `off`.
  *
@@ -89,6 +94,8 @@ const bootstrap = flag_take('--bootstrap');
 const lower = flag_take('--lower');
 const sites = flag_take('--sites');
 const configFile = option_take('--config');
+/** The extensions of the sources linted, `ts` unless named (`--extensions ts,mts,cts`). */
+const extensions = (option_take('--extensions') ?? 'ts').split(',').filter((extension) => extension !== '');
 /** ESLint's `concurrency`: a number, `off` or `auto` (the default); a config without type information runs best with `off`. */
 const concurrencyGiven = option_take('--concurrency') ?? 'auto';
 const concurrency = /^[0-9]+$/.test(concurrencyGiven) ? Number(concurrencyGiven) : concurrencyGiven;
@@ -128,7 +135,7 @@ const counts = {};
 const findings = {};
 let files = 0;
 for (const workspace of workspaces) {
-  const results = await eslint.lintFiles([`${workspace}/src/**/*.ts`]);
+  const results = await eslint.lintFiles(extensions.map((extension) => `${workspace}/src/**/*.${extension}`));
   // A workspace whose sources gave ESLint nothing has not been checked.
   if (results.length === 0) faults.push(`${workspace}: its sources yielded no file to ESLint: the workspace was not linted`);
   files += results.length;
@@ -139,6 +146,8 @@ for (const workspace of workspaces) {
         faults.push(`${file}:${message.line ?? 0}: ESLint could not read it: ${message.message}`);
         continue;
       }
+      // A config that allows no inline comment says of each one that it had no effect: so it is meant.
+      if (message.ruleId === null && /has no effect because you have 'noInlineConfig' setting/.test(message.message)) continue;
       // A message with no rule is a comment that disables a rule nothing broke; with the config's own
       // warning about a file it does not cover it is a fault of the patterns, said as one.
       if (message.ruleId === null && !/disable directive/i.test(message.message)) {

@@ -16,7 +16,8 @@
  *   tree made here with a violation planted under each folder the command
  *   is meant to reach, in `apps/` and `packages/`, `test` and `tests`.
  * - The modularity config reaches the sources the style guide's reaches,
- *   and leaves out only files it names, each there and with a reason.
+ *   and `.mts` and `.cts` beside them, and leaves out only files it names,
+ *   each there and with a reason.
  *
  * Run via `npm run test:ratchets`. Everything it makes is under one folder
  * per run, in the runner's temporary folder (`RUNNER_TEMP`, which a CI
@@ -205,7 +206,7 @@ for (const lint of lints) {
   const modularity = await import(join(repo, 'eslint.modularity.config.mjs'));
   const styleFiles = styleGuide.find((block) => block.files?.includes('packages/*/src/**/*.ts'))?.files;
   const modularityFiles = modularity.default.map((block) => block.files).filter((files) => files !== undefined);
-  expect_that('the modularity config reaches the same sources as the style guide\'s', styleFiles !== undefined && modularityFiles.length === 1 && JSON.stringify(modularityFiles[0]) === JSON.stringify(styleFiles), `${JSON.stringify(styleFiles)} ${JSON.stringify(modularityFiles)}`);
+  expect_that('the modularity config reaches the style guide\'s sources, and .mts and .cts beside them', styleFiles !== undefined && modularityFiles.length === 1 && JSON.stringify(modularityFiles[0]) === JSON.stringify(styleFiles.map((pattern) => pattern.replace(/\*\.ts$/, '*.{ts,mts,cts}'))), `${JSON.stringify(styleFiles)} ${JSON.stringify(modularityFiles)}`);
   const unexplained = modularity.MODULARITY_EXCLUDED.filter((one) => typeof one.reason !== 'string' || one.reason.length < 10 || !existsSync(join(repo, one.file)));
   expect_that('every file the modularity checks leave out is there and says why', unexplained.length === 0, JSON.stringify(unexplained));
   expect_that('the modularity config ignores exactly the files it names', JSON.stringify(modularity.default[0].ignores) === JSON.stringify(modularity.MODULARITY_EXCLUDED.map((one) => one.file)), JSON.stringify(modularity.default[0].ignores));

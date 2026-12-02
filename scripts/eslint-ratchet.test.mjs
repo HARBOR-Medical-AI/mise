@@ -21,8 +21,10 @@
  *   taken out, both at a flat count, listed as touched by the change; a
  *   function that grew past the limit from inside, its first line not
  *   touched, put first when the rule rises; a raised ceiling refused
- *   against the base; a fall that names the command that lowers it; and
- *   the style guide's run, beside it, writing nothing of theirs.
+ *   against the base; a fall that names the command that lowers it; no
+ *   offender hidden by a comment that turns a rule off, by being an IIFE,
+ *   or by being in `.mts` or `.cts`; and the style guide's run, beside it,
+ *   writing nothing of theirs.
  *
  * Run via `npm run test:lint`. What it makes is under one folder per run
  * in the runner's temporary folder (`RUNNER_TEMP`) or the system's, named
@@ -392,6 +394,18 @@ const mFallen = modularity_run(mWithBaseline, 'lint:modularity');
 expect_that('a fall names the modularity baseline and the command that lowers it',
   mFallen.status === 1 && mFallen.said.includes('apps/beta: max-lines fell to 0 (ceiling 1)') && mFallen.said.includes('Lower it in scripts/modularity-baseline.json') && mFallen.said.includes('--config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --lower'), mFallen.said);
 mgit('checkout', '-q', '--', '.');
+// Nothing hides an offender: a comment that turns a rule off, a function called where it is written, a source
+// in .mts or .cts. Each is counted, and the comments the config ignores are neither findings nor faults.
+file_put(join(mtree, 'packages/alpha/src/hidden.ts'), `// eslint-disable-next-line max-lines-per-function\n${function_make('hidden', 90)}export const fromIife: number = (() => {\n  let total: number = 0;\n${Array.from({ length: 82 }, (_unused, at) => `  total += ${at};`).join('\n')}\n  return total;\n})();\n`);
+file_put(join(mtree, 'apps/beta/src/module.mts'), function_make('moduleLong', 85));
+file_put(join(mtree, 'apps/beta/src/common.cts'), `/* eslint-disable max-lines */\n${file_make(801)}`);
+const mHidden = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a disabling comment, an IIFE, and sources in .mts and .cts hide no offender',
+  mHidden.status === 1 && mHidden.said.includes('packages/alpha: 3 findings of max-lines-per-function, its ceiling is 1') && mHidden.said.includes("packages/alpha/src/hidden.ts:2-91 Function 'hidden' has too many lines (90)")
+  && /packages\/alpha\/src\/hidden\.ts:92-177 Arrow function has too many lines \(86\)/.test(mHidden.said) && mHidden.said.includes('apps/beta: 1 findings of max-lines-per-function, its ceiling is 0') && mHidden.said.includes("apps/beta/src/module.mts:1-85 Function 'moduleLong' has too many lines (85)")
+  && mHidden.said.includes('apps/beta: 2 findings of max-lines, its ceiling is 1') && /apps\/beta\/src\/common\.cts:\d+-\d+ File has too many lines \(801\)/.test(mHidden.said) && !mHidden.said.includes('noInlineConfig'), mHidden.said);
+for (const made of ['packages/alpha/src/hidden.ts', 'apps/beta/src/module.mts', 'apps/beta/src/common.cts']) renameSync(join(mtree, made), join(run, `modularity-${made.split('/').pop()}`));
+expect_that('with those taken out it passes again', modularity_run(mWithBaseline, 'lint:modularity').status === 0);
 
 console.log(failed === 0 ? `lint ratchet: its judging, and the ratchet over a made tree, hold (made in ${run})` : `lint ratchet test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);
