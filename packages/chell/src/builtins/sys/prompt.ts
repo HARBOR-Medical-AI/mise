@@ -9,9 +9,7 @@
 import chalk from 'chalk';
 import { settings, settings_save } from '../../config/settings.js';
 import { THEME_NAMES, P10K_OPTIONAL_SEGMENTS, prompt_render, type ThemeName, type P10kSegmentConfig, type PromptContext } from '../../core/prompt/index.js';
-import { context_getSingle } from '@fnndsc/salsa';
-import { SingleContext } from '@fnndsc/cumin';
-import { session } from '@fnndsc/brasa';
+import { session, sessionContext_get, type SingleContext } from '@fnndsc/brasa';
 import { repl_question } from '@fnndsc/brasa';
 import { promptContext_build, segmentTokens_parse } from './prompt.helpers.js';
 
@@ -75,7 +73,7 @@ function configure_print(pacsserver: string | null): void {
  * Renders and prints the current prompt once (useful for single-shot testing).
  */
 async function promptShow_handle(): Promise<void> {
-  const context: SingleContext = await context_getSingle();
+  const context: SingleContext = await sessionContext_get();
   const cwd: string = await session.getCWD();
   const ctx: PromptContext = promptContext_build(
     context,
@@ -99,7 +97,7 @@ async function promptConfigure_handle(): Promise<void> {
     return;
   }
 
-  const ctxForConfigure: SingleContext = await context_getSingle();
+  const ctxForConfigure: SingleContext = await sessionContext_get();
   const pacsserver: string | null = ctxForConfigure.pacsserver ?? null;
 
   configure_print(pacsserver);

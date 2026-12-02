@@ -9,21 +9,18 @@
 
 import { ThemeDefault } from './theme_default.js';
 import { ThemeP10k } from './theme_p10k.js';
-import type { ProcPromptProgress } from '@fnndsc/cumin';
+import type { SessionPromptContext } from '@fnndsc/brasa';
 import type { PromptSegment } from '@fnndsc/menu';
 
-/**
- * Which optional p10k segments are enabled.
- *
- * @property pacs - Show PACS server segment (when a server is set in context).
- * @property time - Show current time (HH:MM).
- * @property duration - Show last command duration when ≥3s.
- * @property status - Show last exit code when non-zero.
- */
+/** Which optional p10k segments are enabled. */
 export interface P10kSegmentConfig {
+  /** Show the PACS server segment (when a server is set in context). */
   pacs: boolean;
+  /** Show the current time (HH:MM). */
   time: boolean;
+  /** Show the last command's duration when it took 3 s or more. */
   duration: boolean;
+  /** Show the last exit code when it is not zero. */
   status: boolean;
 }
 
@@ -51,7 +48,7 @@ export interface PromptContext {
   lastCommandDurationMs: number;
   p10kSegments: P10kSegmentConfig;
   /** Present while /proc indexing is active, reconciling, or has failed. */
-  procWarmup?: ProcPromptProgress;
+  procWarmup?: SessionPromptContext['procWarmup'];
   /** Calypso's declared host-control tiers; a `HOST` segment says `!` lands on its host. */
   hostControl?: string[];
   /** How many questions are open in the session, on any surface; a `?` segment says so. */

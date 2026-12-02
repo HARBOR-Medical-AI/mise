@@ -14,14 +14,12 @@ jest.unstable_mockModule('../src/core/prompt/index.js', () => ({
   prompt_render: mockRender,
 }));
 
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ context_getSingle: jest.fn(async () => ({ pacsserver: null })) }));
-jest.unstable_mockModule('@fnndsc/cumin', () => ({}));
-
 const mockQuestion = jest.fn(async () => '');
 // session and repl_question now live in the brasa engine package.
 jest.unstable_mockModule('@fnndsc/brasa', () => ({
   session: { getCWD: jest.fn(async () => '/home/chris'), offline: false, physicalMode_get: jest.fn(() => false) },
   repl_question: mockQuestion,
+  sessionContext_get: jest.fn(async () => ({ pacsserver: null })),
 }));
 jest.unstable_mockModule('../src/builtins/sys/prompt.helpers.js', () => ({
   promptContext_build: jest.fn(() => ({})),

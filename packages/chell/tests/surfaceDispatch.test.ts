@@ -5,7 +5,7 @@
  */
 import { jest, describe, it, expect } from '@jest/globals';
 import type { BrasaEngine, CompletionResult } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/builtins/sys/prompt.js', () => ({
   builtin_prompt: jest.fn(async (): Promise<void> => undefined),

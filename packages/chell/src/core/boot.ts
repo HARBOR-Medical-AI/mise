@@ -15,23 +15,23 @@ import * as os from 'os';
 import chalk from 'chalk';
 import { REPL } from './repl.js';
 import { session, homePath_derive } from '@fnndsc/brasa';
-import { Result, Ok, Err, Client, type CommandEnvelope } from '@fnndsc/cumin';
+import { Result, Ok, Err } from '@fnndsc/fond';
+import type { CommandEnvelope } from '@fnndsc/menu';
 import { spinner } from '@fnndsc/brasa';
 import { logo_print, logo_animatePulse, logo_animateStop, logo_reviveOnScreen } from '../lib/logo.js';
 import {
   BootInfoItem,
   BootInfoItem3,
   BootPanels,
+  BOOT_TAG_WIDTH,
   bootLogger_create,
   bootsequence_printIntroPanelsStacked
 } from '../lib/bootsequence.js';
 import { settings_load } from '../config/settings.js';
 import { cli_parse, ChellCLIConfig } from './cli.js';
 import { bootFlags_compute, remoteRunArgs_derive, type BootFlags, type RemoteRunArgs } from './bootFlags.js';
-import { context_getSingle } from '@fnndsc/salsa';
-import { chrisContext, Context, SingleContext } from '@fnndsc/cumin';
 import { engine_create, stopOnError_set, type BrasaEngine } from '@fnndsc/brasa';
-import { sessionFromSaved_connect, sessionWithToken_connect, type SavedSessionResult, type TokenSessionResult } from '@fnndsc/brasa';
+import { sessionContext_get, sessionFromSaved_connect, sessionWithToken_connect, type SavedSessionResult, type SingleContext, type TokenSessionResult } from '@fnndsc/brasa';
 import { stdinLine_read } from '../lib/stdinLine.js';
 import type { DaemonConsoleTarget } from './daemonConsole.js';
 import { surface_set } from '@fnndsc/brasa';
@@ -41,14 +41,9 @@ import { game_play, gameShow_find, gameTerminal_is, type GameShow } from './game
 import { greeting_print } from './greeting.js';
 import { versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, type PackageInfo } from '@fnndsc/brasa';
 import { script_execute } from './scriptRun.js';
-import {
-  daemonSession_run,
-  queryCheckpoint_flush,
-  queryCheckpoint_prime,
-  startupWarmup_run,
-  type StartupWarmupCache,
-  type StartupWarmupFlags,
-} from './startupWarmup.js';
+import { queryCheckpoint_flush, queryCheckpoint_prime, startupWarmup_run, type StartupWarmupCache, type StartupWarmupFlags } from '@fnndsc/brasa';
+import { passwordLogin_run } from './passwordLogin.js';
+import { daemonSession_run } from './startupWarmup.js';
 
 /**
  * Prompts the user for a password without echoing input. A standard input
@@ -179,34 +174,10 @@ async function connectionFromArgs_open(
   }
 
   if (!url || !password) {
-    return Ok(await context_getSingle());
+    return Ok(await sessionContext_get());
   }
 
-  spinner.start(`Establishing uplink to ${url}`);
-  try {
-    await session.connection.connection_connect({ user: user!, password, url });
-    session.offline = false;
-    await chrisContext.current_set(Context.ChRISuser, user!);
-    await chrisContext.current_set(Context.ChRISURL, url);
-    // The working directory is the identity's own and is NOT reset here:
-    // this line once wrote `/` on every credentialed boot, which is why a
-    // daemon always came up at the root however the operator had left it.
-    // With nothing stored the kernel answers the identity's home.
-    await chrisContext.current_set(Context.ChRISfeed, '');
-    await chrisContext.current_set(Context.ChRISplugin, '');
-    spinner.stop();
-    if (config.mode !== 'execute' && config.mode !== 'script') {
-      console.log(chalk.green('[+] Connection established.'));
-    }
-    boot?.log('ok', 'Connect', `Connected to ${url}`);
-    return Ok(await context_getSingle());
-  } catch (error: unknown) {
-    spinner.stop();
-    const errorMessage: string = error instanceof Error ? error.message : String(error);
-    console.error(chalk.red(`[!] Connection failed: ${errorMessage}`));
-    boot?.log('fail', 'Connect', errorMessage);
-    return Err();
-  }
+  return passwordLogin_run(user, url, password, config.mode !== 'execute' && config.mode !== 'script', boot);
 }
 
 /**
@@ -236,7 +207,7 @@ async function connectionFromToken_open(
   const token: string | null = await stdinLine_read();
   if (token === null || token.length === 0) {
     console.error(chalk.red('Error: --auth-token-stdin read no token: stdin ended before a line arrived.'));
-    boot?.log('fail', 'Connect', 'No token on stdin');
+    boot?.row_log('fail', 'Connect', 'No token on stdin');
     return Err();
   }
 
@@ -245,13 +216,13 @@ async function connectionFromToken_open(
   spinner.stop();
   if (result.status === 'refused') {
     console.error(chalk.red(`[!] Connection refused: ${result.error ?? 'the server did not accept the token'}`));
-    boot?.log('fail', 'Connect', result.error ?? 'Token refused');
+    boot?.row_log('fail', 'Connect', result.error ?? 'Token refused');
     return Err();
   }
   if (config.mode !== 'execute' && config.mode !== 'script') {
     console.log(chalk.green('[+] Connection established.'));
   }
-  boot?.log('ok', 'Connect', `Connected to ${url} (token)`);
+  boot?.row_log('ok', 'Connect', `Connected to ${url} (token)`);
   return Ok(result.context);
 }
 
@@ -289,10 +260,10 @@ async function connectionFromSavedToken_open(
         : result.status === 'unreachable' ? `CUBE did not answer${result.error ? ` (${result.error})` : ''}; the saved token was not checked, so log in again once it answers`
         : 'no token is saved for this identity';
     console.error(chalk.red(`[!] Connection refused: ${why}`));
-    boot?.log('fail', 'Connect', why);
+    boot?.row_log('fail', 'Connect', why);
     return Err();
   }
-  boot?.log('ok', 'Connect', `Connected to ${url} (saved token)`);
+  boot?.row_log('ok', 'Connect', `Connected to ${url} (saved token)`);
   return Ok(ctx);
 }
 
@@ -326,7 +297,7 @@ async function connectionFromSavedSession_open(
       console.log(chalk.yellow('[!] No token found'));
       console.log(chalk.yellow('[!] Running in disconnected mode'));
       reconnectHint();
-      boot?.log('skip', 'Session', 'No saved token; offline');
+      boot?.row_log('skip', 'Session', 'No saved token; offline');
       break;
     case 'no-client':
       console.log(chalk.yellow('[!] Failed to create client'));
@@ -352,7 +323,7 @@ async function connectionFromSavedSession_open(
         console.log(chalk.gray(`    URL:  ${chalk.cyan(ctx.URL)}`));
         console.log(chalk.green('[+] Token validated with server'));
         console.log(chalk.green('[+] Session restored'));
-        boot?.log('ok', 'Session', `Restored ${ctx.user}@${ctx.URL}`);
+        boot?.row_log('ok', 'Session', `Restored ${ctx.user}@${ctx.URL}`);
       }
       break;
   }
@@ -429,6 +400,8 @@ async function interactiveSession_run(
     currentContext.user ?? undefined,
     flags.isInteractiveSession,
     boot,
+    false,
+    BOOT_TAG_WIDTH,
   );
 
   if (flags.isInteractiveSession) {
@@ -596,7 +569,7 @@ async function localEngine_start(config: ChellCLIConfig, flags: BootFlags, boot:
 
   if (flags.isInteractiveSession) {
     console.log(chalk.green('[+] Session initialized.'));
-    boot?.log('ok', 'Session', 'Components initialized');
+    boot?.row_log('ok', 'Session', 'Components initialized');
   }
 
   // Set physical filesystem mode if requested

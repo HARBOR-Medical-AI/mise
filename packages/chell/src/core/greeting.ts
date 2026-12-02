@@ -11,7 +11,7 @@
  */
 import chalk from 'chalk';
 import { sinkScope_run, type BrasaEngine, type OutputSink } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 import { surfaceLine_execute } from './surfaceDispatch.js';
 
 /** A sink that keeps nothing: the greeting prints what `motd` answered, and nothing it refused. */
