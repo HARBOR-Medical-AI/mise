@@ -34,6 +34,7 @@ export * from './core/hostGate.js';
 export * from './chris/promptContext.js';
 export * from './core/warmupFailures.js';
 export * from './chris/connect.js';
+export * from './chris/warmup.js';
 export * from './core/question.js';
 export * from './core/elevation.js';
 export * from './core/version.js';

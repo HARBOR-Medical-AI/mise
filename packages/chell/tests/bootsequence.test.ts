@@ -43,7 +43,7 @@ describe('boot rows', () => {
   function rows_render(): void {
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
     const statuses: BootStatus[] = ['ok', 'retry', 'skip', 'fail'];
-    for (const status of statuses) logger.log(status, 'Folders', 'message');
+    for (const status of statuses) logger.row_log(status, 'Folders', 'message');
   }
 
   it('starts every label in the same column, whatever the status', () => {
@@ -61,16 +61,16 @@ describe('boot rows', () => {
 
   it('pads the tag rather than truncating it', () => {
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('retry', 'Groups', 'retrying');
-    logger.log('ok', 'Groups', 'done');
+    logger.row_log('retry', 'Groups', 'retrying');
+    logger.row_log('ok', 'Groups', 'done');
     expect(plain_make(lines[0])).toContain('[RETRY]');
     expect(plain_make(lines[1])).toContain('[ OK ]');
   });
 
   it('off a terminal, a settled step appends its row: there is no screen to rewrite', () => {
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
-    logger.log('ok', 'Groups', 'Cached 70 groups');
+    logger.row_log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
+    logger.row_log('ok', 'Groups', 'Cached 70 groups');
     expect(lines.map(plain_make)).toEqual([
       '[PENDING] Groups       Resolving /etc/group behind the prompt\n',
       '[ OK ]    Groups       Cached 70 groups\n',
@@ -88,10 +88,10 @@ describe('a pending row settles in place on a terminal', () => {
   it('rewrites the pending row where it stands, counting the rows printed since', () => {
     const terminal = terminal_make(true);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
-    logger.log('pending', 'Feeds', 'Warming /home/rudolph/feeds behind the prompt');
-    logger.log('ok', 'Jobs', 'Indexed 3 feeds');
-    logger.log('ok', 'Groups', 'Cached 70 groups');
+    logger.row_log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
+    logger.row_log('pending', 'Feeds', 'Warming /home/rudolph/feeds behind the prompt');
+    logger.row_log('ok', 'Jobs', 'Indexed 3 feeds');
+    logger.row_log('ok', 'Groups', 'Cached 70 groups');
     const rewrite: string = terminal.writes[3];
     // Three rows were printed after Groups: the cursor climbs three.
     expect(climb_read(rewrite)).toBe(3);
@@ -106,9 +106,9 @@ describe('a pending row settles in place on a terminal', () => {
   it('settles a row once: a second outcome for the label appends', () => {
     const terminal = terminal_make(true);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Queries', 'Indexing prior PACS queries behind the prompt');
-    logger.log('ok', 'Queries', 'Indexed 1 PACS query');
-    logger.log('ok', 'Queries', 'Indexed again');
+    logger.row_log('pending', 'Queries', 'Indexing prior PACS queries behind the prompt');
+    logger.row_log('ok', 'Queries', 'Indexed 1 PACS query');
+    logger.row_log('ok', 'Queries', 'Indexed again');
     expect(climb_read(terminal.writes[1])).toBe(1);
     expect(terminal.writes[2]).toBe(plain_make(terminal.writes[2]) === terminal.writes[2] ? terminal.writes[2] : terminal.writes[2]);
     expect(plain_make(terminal.writes[2]).endsWith('Indexed again\n')).toBe(true);
@@ -117,10 +117,10 @@ describe('a pending row settles in place on a terminal', () => {
   it('keeps a retry open, so the outcome that follows settles the same row', () => {
     const terminal = terminal_make(true);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
-    logger.log('ok', 'Feeds', 'Cached 4 items');
-    logger.log('retry', 'Groups', 'Attempt 1/3 failed; retrying.');
-    logger.log('ok', 'Groups', 'Cached 70 groups');
+    logger.row_log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
+    logger.row_log('ok', 'Feeds', 'Cached 4 items');
+    logger.row_log('retry', 'Groups', 'Attempt 1/3 failed; retrying.');
+    logger.row_log('ok', 'Groups', 'Cached 70 groups');
     expect(climb_read(terminal.writes[2])).toBe(2);
     expect(climb_read(terminal.writes[3])).toBe(2);
   });
@@ -128,9 +128,9 @@ describe('a pending row settles in place on a terminal', () => {
   it('counts wrapped rows: a long row beneath the pending one costs the climb its true height', () => {
     const terminal = terminal_make(true, 40);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'behind');
-    logger.log('ok', 'Jobs', 'x'.repeat(70));
-    logger.log('ok', 'Groups', 'done');
+    logger.row_log('pending', 'Groups', 'behind');
+    logger.row_log('ok', 'Jobs', 'x'.repeat(70));
+    logger.row_log('ok', 'Groups', 'done');
     // The Jobs row wrapped to three rows of forty; pending row plus three.
     expect(climb_read(terminal.writes[2])).toBe(4);
   });
@@ -140,9 +140,9 @@ describe('a pending row settles in place on a terminal', () => {
     // that zero through and make every settle bail. It must default instead.
     const terminal = terminal_make(true, 80, 0);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'behind');
-    logger.log('ok', 'Feeds', 'Cached 4 items');
-    logger.log('ok', 'Groups', 'Cached 70 groups');
+    logger.row_log('pending', 'Groups', 'behind');
+    logger.row_log('ok', 'Feeds', 'Cached 4 items');
+    logger.row_log('ok', 'Groups', 'Cached 70 groups');
     // Groups' own row plus the Feeds row beneath it: a climb of two, not a bail.
     expect(climb_read(terminal.writes[2])).toBe(2);
   });
@@ -150,9 +150,9 @@ describe('a pending row settles in place on a terminal', () => {
   it('gives up and appends when the row has scrolled off the screen', () => {
     const terminal = terminal_make(true, 80, 4);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'behind');
-    for (let index: number = 0; index < 5; index++) logger.log('ok', `Row${index}`, 'filler');
-    logger.log('ok', 'Groups', 'done');
+    logger.row_log('pending', 'Groups', 'behind');
+    for (let index: number = 0; index < 5; index++) logger.row_log('ok', `Row${index}`, 'filler');
+    logger.row_log('ok', 'Groups', 'done');
     const last: string = terminal.writes[terminal.writes.length - 1];
     expect(climb_read(last)).toBeNull();
     expect(plain_make(last).endsWith('done\n')).toBe(true);
@@ -161,8 +161,8 @@ describe('a pending row settles in place on a terminal', () => {
   it('gives up and appends when the outcome needs more rows than the pending row took', () => {
     const terminal = terminal_make(true, 40);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'short');
-    logger.log('ok', 'Groups', 'y'.repeat(70));
+    logger.row_log('pending', 'Groups', 'short');
+    logger.row_log('ok', 'Groups', 'y'.repeat(70));
     expect(climb_read(terminal.writes[1])).toBeNull();
     expect(terminal.writes.length).toBe(2);
   });
@@ -170,15 +170,15 @@ describe('a pending row settles in place on a terminal', () => {
   it('clears a spinner mid-row before a new row lands, so the two never share a line', () => {
     const terminal = terminal_make(true);
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
-    logger.log('pending', 'Groups', 'behind');
+    logger.row_log('pending', 'Groups', 'behind');
     // A spinner frame: carriage return, glyph, text, no newline.
     terminal.write('\r⣻         Jobs         Indexing /proc/jobs (feed list)... (7.2s)');
-    logger.log('ok', 'Roster', '1 feed moved while away');
+    logger.row_log('ok', 'Roster', '1 feed moved while away');
     expect(terminal.writes[2]).toBe('\r\x1b[2K');
     expect(plain_make(terminal.writes[3]).startsWith('[ OK ]    Roster')).toBe(true);
     // And a settle during that spinner climbs past the spinner's row without disturbing it.
     terminal.write('\r⣽         Jobs         Indexing /proc/jobs (feed list)... (7.3s)');
-    logger.log('ok', 'Groups', 'done');
+    logger.row_log('ok', 'Groups', 'done');
     expect(climb_read(terminal.writes[5])).toBe(2);
   });
 });

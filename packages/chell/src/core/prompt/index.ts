@@ -9,7 +9,7 @@
 
 import { ThemeDefault } from './theme_default.js';
 import { ThemeP10k } from './theme_p10k.js';
-import type { ProcPromptProgress } from '@fnndsc/cumin';
+import type { SessionPromptContext } from '@fnndsc/brasa';
 import type { PromptSegment } from '@fnndsc/menu';
 
 /**
@@ -51,7 +51,7 @@ export interface PromptContext {
   lastCommandDurationMs: number;
   p10kSegments: P10kSegmentConfig;
   /** Present while /proc indexing is active, reconciling, or has failed. */
-  procWarmup?: ProcPromptProgress;
+  procWarmup?: SessionPromptContext['procWarmup'];
   /** Calypso's declared host-control tiers; a `HOST` segment says `!` lands on its host. */
   hostControl?: string[];
   /** How many questions are open in the session, on any surface; a `?` segment says so. */

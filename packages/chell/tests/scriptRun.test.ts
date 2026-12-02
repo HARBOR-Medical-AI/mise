@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { BrasaEngine, CompletionResult, LineOptions } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/builtins/sys/prompt.js', () => ({
   builtin_prompt: jest.fn(async (): Promise<void> => undefined),

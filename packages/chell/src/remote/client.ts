@@ -18,7 +18,7 @@
  */
 import { createInterface, type Interface } from 'node:readline/promises';
 import chalk from 'chalk';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 import type { ConsentAsk } from './hostConsent.js';
 import { REPL } from '../core/repl.js';
 import { RemoteEngine, type DaemonStack } from './remoteEngine.js';

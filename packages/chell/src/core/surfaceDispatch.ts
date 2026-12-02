@@ -11,7 +11,7 @@
  */
 
 import type { BrasaEngine, LineOptions } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { builtin_prompt } from '../builtins/sys/prompt.js';
 

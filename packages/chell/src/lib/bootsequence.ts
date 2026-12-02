@@ -188,7 +188,7 @@ export function bootLogger_create(title: string, useAscii: boolean, options: Boo
   return {
     header_print(): void { terminal.write(`${lineTop}\n`); },
     footer_print(): void { terminal.write(`${lineBot}\n`); },
-    log(status: BootStatus, label: string, message: string): void {
+    row_log(status: BootStatus, label: string, message: string): void {
       const row: string = `${statusTag(status)} ${statusPad(label)} ${message}`;
       const stillOpen: boolean = status === 'pending' || status === 'retry';
       const tracked: StreamRows | null = rows_tracked();

@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { BrasaEngine, OutputSink } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 
 // The sink boundary the greeting uses: a host sink, a scope that swaps it
 // for the length of one call, and delivery to whichever is active.

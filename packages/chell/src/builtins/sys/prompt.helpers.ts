@@ -7,7 +7,7 @@
  * @module
  */
 import type { PromptContext, P10kSegmentConfig } from '../../core/prompt/index.js';
-import type { SingleContext } from '@fnndsc/cumin';
+import type { SingleContext } from '@fnndsc/brasa';
 
 /**
  * Builds a {@link PromptContext} from session/context state, applying the

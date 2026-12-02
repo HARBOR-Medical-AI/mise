@@ -7,7 +7,7 @@
  * @module
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { CommandEnvelope } from '@fnndsc/cumin';
+import type { CommandEnvelope } from '@fnndsc/menu';
 import type { LocalEditRequest, LocalEditResult } from '@fnndsc/brasa';
 import type { RemoteEngineOptions } from '../src/remote/remoteEngine.js';
 

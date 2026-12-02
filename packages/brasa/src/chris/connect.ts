@@ -15,6 +15,9 @@ import { session } from '../session/index.js';
 import { context_getSingle } from '@fnndsc/salsa';
 import { SingleContext, Client, chrisContext, Context, type TokenConnectOutcome } from '@fnndsc/cumin';
 
+/** A session's context: who, where, and the folder, feed, plugin and PACS server it is at. */
+export type { SingleContext } from '@fnndsc/cumin';
+
 /**
  * The outcome of a saved-session restore.
  *
@@ -132,4 +135,49 @@ export async function sessionWithToken_connect(user: string, url: string, token:
   await chrisContext.current_set(Context.ChRISfeed, '');
   await chrisContext.current_set(Context.ChRISplugin, '');
   return { status: 'connected', context: await context_getSingle() };
+}
+
+/**
+ * Connects a session with a password, without prompting: the password is
+ * the caller's to have asked for. On acceptance the context is set the way
+ * a token hand-over sets it: the identity, and no feed or plugin. The
+ * working directory is the identity's own and is not reset: a credentialed
+ * boot once wrote `/` here, which is why a daemon always came up at the root
+ * however the operator had left it; with nothing stored the kernel answers
+ * the identity's home.
+ *
+ * @param user - The CUBE username.
+ * @param url - The CUBE API base.
+ * @param password - The password.
+ * @returns The connected session's context.
+ * @throws {Error} When the server refuses the login or cannot be reached; the context is left as it was.
+ *
+ * @example
+ * ```ts
+ * const context: SingleContext = await sessionWithPassword_connect('chris', 'https://cube.example.org/api/v1/', password);
+ * ```
+ */
+export async function sessionWithPassword_connect(user: string, url: string, password: string): Promise<SingleContext> {
+  await session.connection.connection_connect({ user, password, url });
+  session.offline = false;
+  await chrisContext.current_set(Context.ChRISuser, user);
+  await chrisContext.current_set(Context.ChRISURL, url);
+  await chrisContext.current_set(Context.ChRISfeed, '');
+  await chrisContext.current_set(Context.ChRISplugin, '');
+  return context_getSingle();
+}
+
+/**
+ * The session's context as it stands: who, where, and the folder, feed,
+ * plugin and PACS server it is at.
+ *
+ * @returns The context.
+ *
+ * @example
+ * ```ts
+ * const context: SingleContext = await sessionContext_get();
+ * ```
+ */
+export function sessionContext_get(): Promise<SingleContext> {
+  return context_getSingle();
 }
