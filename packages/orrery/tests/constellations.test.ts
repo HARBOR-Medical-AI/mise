@@ -4,6 +4,7 @@
  * weighs by how little it is used, and the sky is the same run to run.
  */
 import { describe, it, expect } from '@jest/globals';
+import { readFileSync } from 'node:fs';
 import { constellations_layout, pluginWeights_compute, LANDMARK_SHARE } from '../src/layout/constellations.js';
 import { layoutEngine_get, layoutNeeds_missing } from '../src/layout/registry.js';
 import { PHYSICS_DEFAULT, type LayoutNode, type Positions } from '../src/layout/types.js';
@@ -50,6 +51,15 @@ describe('constellations_layout', () => {
   it('lays a feed\'s stage nearer its own plugin\'s star than another family\'s', () => {
     expect(distance(positions, 'feed:0:2', 'star:pl-fastsurfer')).toBeLessThan(distance(positions, 'feed:0:2', 'star:pl-report'));
     expect(distance(positions, 'feed:7:1', 'star:pl-civet')).toBeLessThan(distance(positions, 'feed:7:1', 'star:pl-fastsurfer'));
+  });
+
+  it('matches its pinned sky, to the last bit: plain, with a node held, and with neither charge nor collision', () => {
+    const pinned = JSON.parse(readFileSync(new URL('./fixtures/constellations-baseline.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    const frozen = constellations_layout(sky().map((node) => (node.id === 'feed:3:0' ? { ...node, seed: [9, 9, 9] as [number, number, number], frozen: true } : node)), PHYSICS_DEFAULT);
+    const bare = constellations_layout(sky(), { ...PHYSICS_DEFAULT, charge: false, collide: false });
+    expect(JSON.parse(JSON.stringify(positions))).toEqual(pinned['sky']);
+    expect(JSON.parse(JSON.stringify(frozen))).toEqual(pinned['frozen']);
+    expect(JSON.parse(JSON.stringify(bare))).toEqual(pinned['bare']);
   });
 
   it('draws the same sky from the same space', () => {

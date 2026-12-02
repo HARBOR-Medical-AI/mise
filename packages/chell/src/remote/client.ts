@@ -254,34 +254,39 @@ export interface RemoteRunOptions {
   allowHostRequests?: boolean;
 }
 
+/** An explicit daemon address, with what reaches it. */
+interface RemoteAttach {
+  /** The daemon's address. */
+  address: string;
+  /** The attach token, when the address does not carry one. */
+  token?: string;
+  /** Headers for the upgrade: a door's cookie, which is then the credential. */
+  headers?: Record<string, string>;
+}
+
+/** How an attached session's end is told: by this client, or by the daemon. */
+interface RemoteClose {
+  /** The client closed it itself: nothing is said. */
+  intentional: boolean;
+  /** Why the daemon went, when it said before it went. */
+  closing: ClosingCause | null;
+}
+
 /**
- * Runs the remote client: resolves a daemon berth, attaches, and enters the
- * REPL.
+ * The berth to attach to: an explicit address (through a door there is no
+ * token to carry: the cookie in the headers is the credential), or the
+ * identity's berth resolved on this machine. Exits when there is none.
  *
- * @param identity - The `<user>@<where>` to attach to, as typed (see
- *   {@link berthIdentities_derive}), or undefined to resolve the sole live berth.
- * @param commandToExecute - An optional one-shot command. When present, execute
- *   it and detach without creating an interactive REPL.
- * @param attach - An explicit daemon address, for a daemon on another machine
- *   that this host's berth directory cannot know about. Bypasses discovery.
- * @param options - `stopOnError` for a one-shot line; `splash` to draw the
- *   session's art once the attach answer names its backend.
- * @returns A promise that resolves when the client session ends.
+ * @param identity - The `<user>@<where>` to attach to, as typed, or undefined.
+ * @param attach - An explicit daemon address, when given.
+ * @returns The berth.
  */
-export async function remote_run(
-  identity?: string,
-  commandToExecute?: string,
-  attach?: { address: string; token?: string; headers?: Record<string, string> },
-  options: RemoteRunOptions = {},
-): Promise<void> {
-  // Through a door there is no token to carry: the cookie in the headers is
-  // the credential, and the door puts the token on the daemon's side.
+async function remoteBerth_resolve(identity: string | undefined, attach: RemoteAttach | undefined): Promise<Berth> {
   const addressed: Berth | null = attach
     ? (attach.headers !== undefined
       ? { identity: identity ?? attach.address, url: attach.address, token: '' }
       : berth_parse(attach.address, attach.token))
     : null;
-  const headers: Record<string, string> = attach?.headers ?? {};
   // An address names no identity; a caller that knows one (the daemon
   // console attaching to its own daemon) says so, and the surface greets
   // with it rather than with the address twice.
@@ -291,18 +296,28 @@ export async function remote_run(
   if (!berth) {
     process.exit(1);
   }
+  return berth;
+}
 
+/**
+ * Attaches to the daemon, with this machine's surface answering what the
+ * session asks of it. Exits when the daemon cannot be reached.
+ *
+ * @param berth - The berth.
+ * @param headers - Headers for the upgrade.
+ * @param oneShot - Whether a one-shot line runs (other surfaces' activity is then not shown).
+ * @param options - How the client runs.
+ * @param close - How the session's end is told; the client and the daemon write it.
+ * @returns The attached engine.
+ */
+async function remoteEngine_connect(berth: Berth, headers: Record<string, string>, oneShot: boolean, options: RemoteRunOptions, close: RemoteClose): Promise<RemoteEngine> {
   const consent_ask: ConsentAsk = (question: string, signal: AbortSignal): Promise<string> => surface_get().prompt({ message: question, purpose: CONSENT_PURPOSE, signal });
-  let engine: RemoteEngine;
-  let intentionalClose: boolean = false;
-  // Why the daemon went, when it says before it goes.
-  let closing: ClosingCause | null = null;
   try {
-    engine = await RemoteEngine.connect({
+    return await RemoteEngine.connect({
       url: berth.url,
       token: berth.token,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      onSession: commandToExecute === undefined
+      onSession: !oneShot
         ? (surface: string, envelope: CommandEnvelope): void => {
             if (envelope.rendered.length > 0) {
               // Above whatever is being typed, which is then drawn again:
@@ -337,16 +352,16 @@ export async function remote_run(
       ...(process.stdin.isTTY === true && process.stdout.isTTY === true
         ? { terminal: { input: process.stdin, output: process.stdout, term: process.env['TERM'] ?? '' } }
         : {}),
-      onClosing: (cause: ClosingCause): void => { closing = cause; },
+      onClosing: (cause: ClosingCause): void => { close.closing = cause; },
       // The daemon's code moved on disk mid-session: say so where the operator is looking.
       onStale: (stale: boolean): void => {
         if (!stale) return;
         process.stderr.write(`\n${staleLines_render(surfaceNews_read()).map((line: string): string => chalk.yellow(line)).join('\n')}\n`);
       },
       onClose: (): void => {
-        if (intentionalClose) return;
+        if (close.intentional) return;
         // A daemon that said why it went is believed; an unannounced drop is a disconnect.
-        console.error(chalk.yellow(`\n${closing !== null ? closingLine_render(closing) : '[!] Daemon disconnected.'}`));
+        console.error(chalk.yellow(`\n${close.closing !== null ? closingLine_render(close.closing) : '[!] Daemon disconnected.'}`));
         process.exit(0);
       },
     });
@@ -354,48 +369,63 @@ export async function remote_run(
     const message: string = err instanceof Error ? err.message : String(err);
     console.error(chalk.red(`[!] Could not attach to the daemon: ${message}`));
     process.exit(1);
-    return;
   }
-  // Said once, plainly: nothing this session asks is checked against the line or put to the person.
-  if (options.allowHostRequests === true) {
-    console.error(chalk.yellow('[!] --allow-host-requests: this session may run anything it asks on this machine until it disconnects, without asking.'));
-  }
+}
 
-  if (commandToExecute !== undefined) {
-    const progressRenderer: TerminalProgressRenderer = new TerminalProgressRenderer();
-    sink_set(new StdoutSink(progressRenderer));
-    surface_set(cliSurface_create(undefined, berthBytes_fetch(berth, headers)));
-    try {
-      // `-e` through a door: the daemon's own stop-on-error is not this
-      // process's, so the line is run a segment at a time here and stops at
-      // the first whose answer is an error (`cd nowhere; rm -r x` removes nothing).
-      const run: LineRun = options.stopOnError === true
-        ? await segments_execute(engine, commandToExecute)
-        : await segment_run(engine, commandToExecute);
-      const envelopes: CommandEnvelope[] = run.envelopes;
-      // The line's own status, as the daemon's `$?` holds it.
-      process.exitCode = run.exitCode;
-      // `chell --remote -c cmatrix` on a terminal plays it here.
-      const show: GameShow | null = gameShow_find(envelopes);
-      if (show !== null && gameTerminal_is()) await game_play(show);
-    } catch (error: unknown) {
-      const message: string = error instanceof Error ? error.message : String(error);
-      process.exitCode = 1;
-      console.error(chalk.red(`Command error: ${message}`));
-    } finally {
-      // Nothing announced by the command may outlive it; see the same clear in
-      // the REPL's line handler.
-      progressRenderer.clear();
-      intentionalClose = true;
-      engine.close();
-    }
-    return;
+/**
+ * Runs one line through the attached daemon and detaches, the process's
+ * exit status the line's own.
+ *
+ * @param engine - The attached engine.
+ * @param berth - The berth, whose bytes the surface fetches.
+ * @param headers - Headers for those fetches.
+ * @param commandToExecute - The line.
+ * @param options - How the client runs (`stopOnError`).
+ * @param close - Marked intentional as the client detaches.
+ */
+async function remoteOneShot_run(engine: RemoteEngine, berth: Berth, headers: Record<string, string>, commandToExecute: string, options: RemoteRunOptions, close: RemoteClose): Promise<void> {
+  const progressRenderer: TerminalProgressRenderer = new TerminalProgressRenderer();
+  sink_set(new StdoutSink(progressRenderer));
+  surface_set(cliSurface_create(undefined, berthBytes_fetch(berth, headers)));
+  try {
+    // `-e` through a door: the daemon's own stop-on-error is not this
+    // process's, so the line is run a segment at a time here and stops at
+    // the first whose answer is an error (`cd nowhere; rm -r x` removes nothing).
+    const run: LineRun = options.stopOnError === true
+      ? await segments_execute(engine, commandToExecute)
+      : await segment_run(engine, commandToExecute);
+    const envelopes: CommandEnvelope[] = run.envelopes;
+    // The line's own status, as the daemon's `$?` holds it.
+    process.exitCode = run.exitCode;
+    // `chell --remote -c cmatrix` on a terminal plays it here.
+    const show: GameShow | null = gameShow_find(envelopes);
+    if (show !== null && gameTerminal_is()) await game_play(show);
+  } catch (error: unknown) {
+    const message: string = error instanceof Error ? error.message : String(error);
+    process.exitCode = 1;
+    console.error(chalk.red(`Command error: ${message}`));
+  } finally {
+    // Nothing announced by the command may outlive it; see the same clear in
+    // the REPL's line handler.
+    progressRenderer.clear();
+    close.intentional = true;
+    engine.close();
   }
+}
 
+/**
+ * Greets an interactive attach: the session's art, the daemon's own
+ * versions and build, whether its code moved, and its host control.
+ *
+ * @param engine - The attached engine.
+ * @param berth - The berth attached to.
+ * @param splash - Whether, and how, to draw the session's art.
+ */
+function remoteGreeting_print(engine: RemoteEngine, berth: Berth, splash: RemoteRunOptions['splash']): void {
   // The splash is the session's composition, known only now: the brain for
   // ChRIS, the Trusted Domain mark for stratus, nothing for another backend.
-  if (options.splash !== undefined) {
-    const art: string[] = splashLines_render(engine.backend_get(), options.splash.colorize);
+  if (splash !== undefined) {
+    const art: string[] = splashLines_render(engine.backend_get(), splash.colorize);
     if (art.length > 0) {
       for (const line of art) console.log(line);
       console.log('');
@@ -433,6 +463,43 @@ export async function remote_run(
     console.log(chalk.yellow(`[!] HOST CONTROL: ${hostControl.join(' ')} — ${hostControl_phrase(hostControl)}`));
   }
   console.log(chalk.gray("    Type 'exit' to detach.\n"));
+}
+
+/**
+ * Runs the remote client: resolves a daemon berth, attaches, and enters the
+ * REPL.
+ *
+ * @param identity - The `<user>@<where>` to attach to, as typed (see
+ *   {@link berthIdentities_derive}), or undefined to resolve the sole live berth.
+ * @param commandToExecute - An optional one-shot command. When present, execute
+ *   it and detach without creating an interactive REPL.
+ * @param attach - An explicit daemon address, for a daemon on another machine
+ *   that this host's berth directory cannot know about. Bypasses discovery.
+ * @param options - `stopOnError` for a one-shot line; `splash` to draw the
+ *   session's art once the attach answer names its backend.
+ * @returns A promise that resolves when the client session ends.
+ */
+export async function remote_run(
+  identity?: string,
+  commandToExecute?: string,
+  attach?: RemoteAttach,
+  options: RemoteRunOptions = {},
+): Promise<void> {
+  const berth: Berth = await remoteBerth_resolve(identity, attach);
+  const headers: Record<string, string> = attach?.headers ?? {};
+  const close: RemoteClose = { intentional: false, closing: null };
+  const engine: RemoteEngine = await remoteEngine_connect(berth, headers, commandToExecute !== undefined, options, close);
+  // Said once, plainly: nothing this session asks is checked against the line or put to the person.
+  if (options.allowHostRequests === true) {
+    console.error(chalk.yellow('[!] --allow-host-requests: this session may run anything it asks on this machine until it disconnects, without asking.'));
+  }
+
+  if (commandToExecute !== undefined) {
+    await remoteOneShot_run(engine, berth, headers, commandToExecute, options, close);
+    return;
+  }
+
+  remoteGreeting_print(engine, berth, options.splash);
   // The session greets: who you are, what you hold, what is running — the
   // kernel's `motd`, the same greeting a browser shows, with the fortune
   // that used to stand here inside it.

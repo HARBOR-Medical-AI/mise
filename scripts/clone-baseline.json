@@ -2,17 +2,8 @@
   "apps/argus": {
     "duplicated-tokens": 1654
   },
-  "packages/chell": {
-    "duplicated-tokens": 1579
-  },
   "packages/chili": {
     "duplicated-tokens": 1513
-  },
-  "packages/cumin": {
-    "duplicated-tokens": 496
-  },
-  "packages/salsa": {
-    "duplicated-tokens": 308
   },
   "packages/stratus": {
     "duplicated-tokens": 300

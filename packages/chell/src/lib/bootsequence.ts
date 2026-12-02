@@ -209,36 +209,60 @@ export function bootLogger_create(title: string, useAscii: boolean, options: Boo
   };
 }
 
-function box_render(title: string, rows: BootInfoItem[], useColor: boolean, useAscii: boolean): string[] {
-  if (rows.length === 0) return [];
-  const horiz: string = useAscii ? '-' : '─';
-  const vert: string = useAscii ? '|' : '│';
-  const cornerTL: string = useAscii ? '+' : '┌';
-  const cornerTR: string = useAscii ? '+' : '┐';
-  const cornerBL: string = useAscii ? '+' : '└';
-  const cornerBR: string = useAscii ? '+' : '┘';
+/** The characters a panel's frame is drawn with. */
+interface BoxGlyphs {
+  /** The top and bottom edge. */
+  horiz: string;
+  /** The left and right edge. */
+  vert: string;
+  /** Top-left corner. */
+  cornerTL: string;
+  /** Top-right corner. */
+  cornerTR: string;
+  /** Bottom-left corner. */
+  cornerBL: string;
+  /** Bottom-right corner. */
+  cornerBR: string;
+}
 
-  const maxLabel: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, item.label.length), title.length);
-  const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, text_visibleLength(item.value)), 0);
-  const innerWidth: number = Math.max(maxLabel + maxValue + 3, title.length + 2);
-  const line: string = horiz.repeat(innerWidth);
+/**
+ * The frame's characters: box drawing, or plain ASCII.
+ *
+ * @param useAscii - Use ASCII box characters.
+ * @returns The glyphs.
+ */
+function boxGlyphs_pick(useAscii: boolean): BoxGlyphs {
+  return {
+    horiz: useAscii ? '-' : '─',
+    vert: useAscii ? '|' : '│',
+    cornerTL: useAscii ? '+' : '┌',
+    cornerTR: useAscii ? '+' : '┐',
+    cornerBL: useAscii ? '+' : '└',
+    cornerBR: useAscii ? '+' : '┘',
+  };
+}
 
+/**
+ * Frames a panel's rows: the top edge, the title row, each row between the
+ * side edges, and the bottom edge.
+ *
+ * @param title - The panel's title.
+ * @param rows - Its rows, each already `innerWidth` wide.
+ * @param innerWidth - The width inside the frame.
+ * @param useColor - Whether to colorize the title.
+ * @param useAscii - Use ASCII box characters.
+ * @returns The panel's lines.
+ */
+function boxFrame_wrap(title: string, rows: string[], innerWidth: number, useColor: boolean, useAscii: boolean): string[] {
+  const glyphs: BoxGlyphs = boxGlyphs_pick(useAscii);
+  const line: string = glyphs.horiz.repeat(innerWidth);
   const titlePadded: string = title.padEnd(innerWidth);
-  const lines: string[] = [];
-  lines.push(`${cornerTL}${line}${cornerTR}`);
-  lines.push(`${vert}${useColor ? chalk.cyan(titlePadded) : titlePadded}${vert}`);
-  rows.forEach((item: BootInfoItem) => {
-    const rawContent: string = `${item.label.padEnd(maxLabel)} ${item.value}`;
-    const visLen: number = text_visibleLength(rawContent);
-    const padCount: number = Math.max(0, innerWidth - visLen);
-    
-    const label: string = useColor ? chalk.yellow(item.label.padEnd(maxLabel)) : item.label.padEnd(maxLabel);
-    const value: string = useColor ? chalk.white(item.value) : item.value;
-    const paddedLine: string = `${label} ${value}${' '.repeat(padCount)}`;
-    lines.push(`${vert}${paddedLine}${vert}`);
-  });
-  lines.push(`${cornerBL}${line}${cornerBR}`);
-  return lines;
+  return [
+    `${glyphs.cornerTL}${line}${glyphs.cornerTR}`,
+    `${glyphs.vert}${useColor ? chalk.cyan(titlePadded) : titlePadded}${glyphs.vert}`,
+    ...rows.map((row: string): string => `${glyphs.vert}${row}${glyphs.vert}`),
+    `${glyphs.cornerBL}${line}${glyphs.cornerBR}`,
+  ];
 }
 
 function box_minWidth(title: string, rows: BootInfoItem[]): number {
@@ -262,13 +286,6 @@ function box_render3Col_withMin(
   minInner: number
 ): string[] {
   if (rows.length === 0) return [];
-  const horiz: string = useAscii ? '-' : '─';
-  const vert: string = useAscii ? '|' : '│';
-  const cornerTL: string = useAscii ? '+' : '┌';
-  const cornerTR: string = useAscii ? '+' : '┐';
-  const cornerBL: string = useAscii ? '+' : '└';
-  const cornerBR: string = useAscii ? '+' : '┘';
-
   const c1Width: number = rows.reduce((max: number, r: BootInfoItem3) => Math.max(max, r.app.length), 0);
   const c2NatWidth: number = rows.reduce((max: number, r: BootInfoItem3) => Math.max(max, r.name.length), 0);
   const c3Width: number = rows.reduce((max: number, r: BootInfoItem3) => Math.max(max, r.version.length), 0);
@@ -277,53 +294,53 @@ function box_render3Col_withMin(
   // Stretch col2 to absorb any extra width
   const c2Width: number = c2NatWidth + (innerWidth - naturalInner);
 
-  const line: string = horiz.repeat(innerWidth);
-  const titlePadded: string = title.padEnd(innerWidth);
-  const lines: string[] = [];
-  lines.push(`${cornerTL}${line}${cornerTR}`);
-  lines.push(`${vert}${useColor ? chalk.cyan(titlePadded) : titlePadded}${vert}`);
-
-  rows.forEach((item: BootInfoItem3) => {
+  const body: string[] = rows.map((item: BootInfoItem3): string => {
     const c1: string = useColor ? chalk.yellow(item.app.padEnd(c1Width)) : item.app.padEnd(c1Width);
     const c2: string = useColor ? chalk.white(item.name.padEnd(c2Width)) : item.name.padEnd(c2Width);
     const c3: string = useColor ? chalk.gray(item.version.padStart(c3Width)) : item.version.padStart(c3Width);
-    lines.push(`${vert}${c1}  ${c2}  ${c3}${vert}`);
+    return `${c1}  ${c2}  ${c3}`;
   });
-
-  lines.push(`${cornerBL}${line}${cornerBR}`);
-  return lines;
+  return boxFrame_wrap(title, body, innerWidth, useColor, useAscii);
 }
 
 function box_render_withMin(title: string, rows: BootInfoItem[], useColor: boolean, useAscii: boolean, minInner: number): string[] {
   if (rows.length === 0) return [];
-  const horiz: string = useAscii ? '-' : '─';
-  const vert: string = useAscii ? '|' : '│';
-  const cornerTL: string = useAscii ? '+' : '┌';
-  const cornerTR: string = useAscii ? '+' : '┐';
-  const cornerBL: string = useAscii ? '+' : '└';
-  const cornerBR: string = useAscii ? '+' : '┘';
-
   const maxLabel: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, item.label.length), title.length);
   const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, text_visibleLength(item.value)), 0);
   const innerWidth: number = Math.max(maxLabel + maxValue + 3, title.length + 2, minInner);
-  const line: string = horiz.repeat(innerWidth);
 
-  const titlePadded: string = title.padEnd(innerWidth);
-  const lines: string[] = [];
-  lines.push(`${cornerTL}${line}${cornerTR}`);
-  lines.push(`${vert}${useColor ? chalk.cyan(titlePadded) : titlePadded}${vert}`);
-  rows.forEach((item: BootInfoItem) => {
+  const body: string[] = rows.map((item: BootInfoItem): string => {
     const rawContent: string = `${item.label.padEnd(maxLabel)} ${item.value}`;
     const visLen: number = text_visibleLength(rawContent);
     const padCount: number = Math.max(0, innerWidth - visLen);
-    
+
     const label: string = useColor ? chalk.yellow(item.label.padEnd(maxLabel)) : item.label.padEnd(maxLabel);
     const value: string = useColor ? chalk.white(item.value) : item.value;
-    const paddedLine: string = `${label} ${value}${' '.repeat(padCount)}`;
-    lines.push(`${vert}${paddedLine}${vert}`);
+    return `${label} ${value}${' '.repeat(padCount)}`;
   });
-  lines.push(`${cornerBL}${line}${cornerBR}`);
-  return lines;
+  return boxFrame_wrap(title, body, innerWidth, useColor, useAscii);
+}
+
+/**
+ * The three intro panels (ChELL, Local, ChRIS) as one stack, every panel as
+ * wide as the widest, a blank line between them.
+ *
+ * @param panels - Boot-info panels.
+ * @param useColor - Whether to colorize output.
+ * @param useAscii - Use ASCII box characters.
+ * @returns The stack's lines.
+ */
+function panelStack_render(panels: BootPanels, useColor: boolean, useAscii: boolean): string[] {
+  const minInner: number = Math.max(
+    box_minWidth3Col('ChELL', panels.header),
+    box_minWidth('Local', panels.local),
+    box_minWidth('ChRIS', panels.chris)
+  );
+
+  const headerBox: string[] = box_render3Col_withMin('ChELL', panels.header, useColor, useAscii, minInner);
+  const localBox: string[] = box_render_withMin('Local', panels.local, useColor, useAscii, minInner);
+  const chrisBox: string[] = box_render_withMin('ChRIS', panels.chris, useColor, useAscii, minInner);
+  return [...headerBox, '', ...localBox, '', ...chrisBox];
 }
 
 /**
@@ -341,17 +358,7 @@ export function bootsequence_printIntroPanels(
   useAscii: boolean
 ): void {
   const leftPad: string = '  ';
-  const minInner: number = Math.max(
-    box_minWidth3Col('ChELL', panels.header),
-    box_minWidth('Local', panels.local),
-    box_minWidth('ChRIS', panels.chris)
-  );
-
-  const headerBox: string[] = box_render3Col_withMin('ChELL', panels.header, useColor, useAscii, minInner);
-  const localBox: string[] = box_render_withMin('Local', panels.local, useColor, useAscii, minInner);
-  const chrisBox: string[] = box_render_withMin('ChRIS', panels.chris, useColor, useAscii, minInner);
-
-  const rightLinesRaw: string[] = [...headerBox, '', ...localBox, '', ...chrisBox];
+  const rightLinesRaw: string[] = panelStack_render(panels, useColor, useAscii);
   const rightWidth: number = rightLinesRaw.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
   const rightLines: string[] = rightLinesRaw.map((line: string) => {
     const currentLen: number = text_visibleLength(line);
@@ -398,17 +405,7 @@ export function bootsequence_printIntroPanelsStacked(
   useAscii: boolean
 ): void {
   const leftPad: string = '  ';
-  const minInner: number = Math.max(
-    box_minWidth3Col('ChELL', panels.header),
-    box_minWidth('Local', panels.local),
-    box_minWidth('ChRIS', panels.chris)
-  );
-
-  const headerBox: string[] = box_render3Col_withMin('ChELL', panels.header, useColor, useAscii, minInner);
-  const localBox: string[] = box_render_withMin('Local', panels.local, useColor, useAscii, minInner);
-  const chrisBox: string[] = box_render_withMin('ChRIS', panels.chris, useColor, useAscii, minInner);
-
-  const stackLines: string[] = [...headerBox, '', ...localBox, '', ...chrisBox];
+  const stackLines: string[] = panelStack_render(panels, useColor, useAscii);
   const boxesWidth: number = stackLines.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
   const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
   const contentWidth: number = Math.max(boxesWidth, logoWidth);

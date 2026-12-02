@@ -6,7 +6,10 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { porterApp_build, cookie_carried, DEVICE_CODES_PER_MINUTE, LOGIN_FAILURES_PER_ADDRESS, LOGIN_FAILURES_PER_NAME, type PorterApp } from '../../src/app.js';
+import { porterApp_build, type PorterApp } from '../../src/app.js';
+import { cookie_carried } from '../../src/routes/doorRequest.js';
+import { LOGIN_FAILURES_PER_ADDRESS, LOGIN_FAILURES_PER_NAME } from '../../src/routes/login.js';
+import { DEVICE_CODES_PER_MINUTE } from '../../src/routes/tokens.js';
 import { porterConfig_resolve, trustedProxies_read, type PorterConfig } from '../../src/config.js';
 import { AttemptLimit, HitLimit, type Attempt } from '../../src/limit.js';
 import { cubeToken_mint, type FetchLike } from '../../src/cube/auth.js';

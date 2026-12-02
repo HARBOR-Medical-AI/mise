@@ -6,14 +6,13 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { soundOverride_read } from '../../src/app.js';
+import { mountUrl_split, soundOverride_read } from '../../src/routes/mount.js';
 
 describe('soundOverride_read', () => {
   it('serves a sound from the folder, typed, and nothing else', async () => {
     const dir: string = await mkdtemp(join(tmpdir(), 'sounds-'));
     await writeFile(join(dir, 'press.mp3'), Buffer.from('beep'));
     // As the mount splits a request: the rest begins with a slash.
-    const { mountUrl_split } = await import('../../src/app.js');
     const rest = mountUrl_split('/s/0123456789abcdef/sounds/press.mp3?v=1')!.rest;
     expect(rest).toBe('/sounds/press.mp3?v=1');
     expect(await soundOverride_read(dir, rest)).toEqual({ bytes: Buffer.from('beep'), type: 'audio/mpeg' });

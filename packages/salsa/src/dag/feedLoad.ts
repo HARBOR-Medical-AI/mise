@@ -15,7 +15,9 @@
  * @module
  */
 import { procCache_get, ProcCache } from '@fnndsc/cumin';
-import { feedInstances_ensureStarted, feedMeta_ensure, feedVisit_sync, type FeedTopologyReadiness } from '../vfs/providers/proc.js';
+import { feedMeta_ensure } from '../vfs/providers/proc/feedIndex.js';
+import { feedInstances_ensureStarted, type FeedTopologyReadiness } from '../vfs/providers/proc/feedTopology.js';
+import { feedVisit_sync } from '../vfs/providers/proc/roster.js';
 import { feedJoins_ensure } from './feedJoins.js';
 
 /**

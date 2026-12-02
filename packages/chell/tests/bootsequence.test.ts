@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
-import { bootLogger_create } from '../src/lib/bootsequence.js';
+import { bootLogger_create, bootsequence_printIntroPanels, bootsequence_printIntroPanelsStacked } from '../src/lib/bootsequence.js';
 import type { BootStatus, BootTerminal } from '../src/lib/bootsequence.js';
 
 /** Strips ANSI colour so column positions can be measured. */
@@ -180,5 +180,63 @@ describe('a pending row settles in place on a terminal', () => {
     terminal.write('\r⣽         Jobs         Indexing /proc/jobs (feed list)... (7.3s)');
     logger.log('ok', 'Groups', 'done');
     expect(climb_read(terminal.writes[5])).toBe(2);
+  });
+});
+
+describe('the intro panels', () => {
+  const panels = {
+    header: [{ app: 'chell', name: 'ChRIS shell', version: '1.2.3' }, { app: 'salsa', name: 'logic', version: '10.0.0' }],
+    local: [{ label: 'Host', value: 'pangea' }],
+    chris: [{ label: 'CUBE', value: 'http://cube:8000/api/v1/' }],
+  };
+  const printed = (print: () => void): string[] => {
+    const lines: string[] = [];
+    const spy = jest.spyOn(console, 'log').mockImplementation((line?: unknown): void => { lines.push(String(line)); });
+    print();
+    spy.mockRestore();
+    return lines;
+  };
+  it('stacks three panels of one width beside the logo, framed in ASCII', () => {
+    expect(printed(() => { bootsequence_printIntroPanels(['ab'], panels, false, true); })).toEqual([
+      "  ChELL neofetch ------------------------",
+      "       +--------------------------------+",
+      "  ab   |ChELL                           |",
+      "       |chell  ChRIS shell         1.2.3|",
+      "       |salsa  logic              10.0.0|",
+      "       +--------------------------------+",
+      "  ",
+      "       +--------------------------------+",
+      "       |Local                           |",
+      "       |Host  pangea                    |",
+      "       +--------------------------------+",
+      "  ",
+      "       +--------------------------------+",
+      "       |ChRIS                           |",
+      "       |CUBE  http://cube:8000/api/v1/  |",
+      "       +--------------------------------+",
+    ]);
+  });
+
+  it('stacks the panels above the logo, each padded to the widest', () => {
+    expect(printed(() => { bootsequence_printIntroPanelsStacked(['ab'], panels, false, true); })).toEqual([
+      "  ChELL neofetch -------------------",
+      "  +--------------------------------+",
+      "  |ChELL                           |",
+      "  |chell  ChRIS shell         1.2.3|",
+      "  |salsa  logic              10.0.0|",
+      "  +--------------------------------+",
+      "",
+      "  +--------------------------------+",
+      "  |Local                           |",
+      "  |Host  pangea                    |",
+      "  +--------------------------------+",
+      "",
+      "  +--------------------------------+",
+      "  |ChRIS                           |",
+      "  |CUBE  http://cube:8000/api/v1/  |",
+      "  +--------------------------------+",
+      "",
+      "  ab                                ",
+    ]);
   });
 });

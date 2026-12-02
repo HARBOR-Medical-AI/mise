@@ -9,7 +9,9 @@
  * @module
  */
 
-import { ChRISPlugin, Client, Result, Ok, Err, errorStack, runtimeOutput_err } from '@fnndsc/cumin';
+import { ChRISPlugin, Result, Ok, Err, errorStack, runtimeOutput_err } from '@fnndsc/cumin';
+
+import { adminToken_fetch } from './adminToken.js';
 
 /** A HATEOAS-style collection link (relation + URL). */
 interface CollectionLink {
@@ -108,27 +110,7 @@ export async function plugin_importFromStore(
     }
   });
 
-  let adminToken: string | undefined;
-
-  if (adminCreds && adminCreds.username && adminCreds.password) {
-    const client: Client | null = await chrisPlugin.client_get();
-    if (client) {
-      const authUrl: string = client.url + 'auth-token/';
-      try {
-        const token: string = await Client.getAuthToken(
-          authUrl,
-          adminCreds.username,
-          adminCreds.password
-        );
-        if (token) {
-          adminToken = token;
-        }
-      } catch (e: unknown) {
-        const msg: string = e instanceof Error ? e.message : String(e);
-        errorStack.stack_push('warning', `Failed to get admin token: ${msg}`);
-      }
-    }
-  }
+  const adminToken: string | undefined = await adminToken_fetch(chrisPlugin, adminCreds);
 
   const registeredPlugin: Record<string, unknown> | null = await chrisPlugin.plugin_registerWithAdmin(
     sanitizedData,

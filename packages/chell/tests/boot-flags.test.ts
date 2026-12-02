@@ -4,7 +4,7 @@
  * @module
  */
 import { describe, it, expect } from '@jest/globals';
-import { bootFlags_compute } from '../src/core/bootFlags.js';
+import { bootFlags_compute, remoteRunArgs_derive } from '../src/core/bootFlags.js';
 
 describe('bootFlags_compute', () => {
   it('enables interactive defaults on a TTY', () => {
@@ -63,5 +63,37 @@ describe('bootFlags_compute', () => {
     expect(f.prefetchPlugins).toBe(false);
     expect(f.showLogo).toBe(false);
     expect(f.prefetchJobs).toBe(true);
+  });
+});
+
+describe('remoteRunArgs_derive', () => {
+  it('attaches to an explicit address with its token, and draws the art on an interactive terminal', () => {
+    const config = { mode: 'remote' as const, attach: 'ws://host:1234', attachToken: 'tok', remoteTarget: 'chris@cube' };
+    expect(remoteRunArgs_derive(config, bootFlags_compute(config, true))).toEqual({
+      identity: 'chris@cube',
+      attach: { address: 'ws://host:1234', token: 'tok' },
+      options: { stopOnError: false, allowHostRequests: false, splash: { colorize: true } },
+    });
+  });
+
+  it('draws no art for a one-shot line, carries -e and --allow-host-requests, and resolves the berth when no address is given', () => {
+    const config = { mode: 'remote' as const, commandToExecute: 'ls', stopOnError: true, allowHostRequests: true };
+    expect(remoteRunArgs_derive(config, bootFlags_compute(config, true))).toEqual({
+      identity: undefined,
+      attach: undefined,
+      options: { stopOnError: true, allowHostRequests: true },
+    });
+  });
+
+  it('draws the art uncoloured under --ascii-boot, and none off a terminal', () => {
+    const ascii = { mode: 'remote' as const, asciiBoot: true };
+    expect(remoteRunArgs_derive(ascii, bootFlags_compute(ascii, true)).options.splash).toEqual({ colorize: false });
+    const piped = { mode: 'remote' as const };
+    expect(remoteRunArgs_derive(piped, bootFlags_compute(piped, false)).options.splash).toBeUndefined();
+  });
+
+  it('attaches by address alone when no token was given', () => {
+    const config = { mode: 'remote' as const, attach: 'ws://host:1234' };
+    expect(remoteRunArgs_derive(config, bootFlags_compute(config, true)).attach).toEqual({ address: 'ws://host:1234' });
   });
 });

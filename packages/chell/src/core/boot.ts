@@ -27,7 +27,7 @@ import {
 } from '../lib/bootsequence.js';
 import { settings_load } from '../config/settings.js';
 import { cli_parse, ChellCLIConfig } from './cli.js';
-import { bootFlags_compute, type BootFlags } from './bootFlags.js';
+import { bootFlags_compute, remoteRunArgs_derive, type BootFlags, type RemoteRunArgs } from './bootFlags.js';
 import { context_getSingle } from '@fnndsc/salsa';
 import { chrisContext, Context, SingleContext } from '@fnndsc/cumin';
 import { engine_create, stopOnError_set, type BrasaEngine } from '@fnndsc/brasa';
@@ -462,97 +462,139 @@ async function interactiveSession_run(
 }
 
 /**
- * Starts the ChELL REPL.
- * Initializes connection and enters the command loop.
+ * Runs chell as a remote surface: it attaches to a daemon and drives it with
+ * the ordinary REPL; it needs no local engine, session, or CUBE connection.
+ * A door wins over everything: the terminal logs in there and attaches to
+ * whatever the door mounts, with the door's cookie on the upgrade.
  *
- * @param argv - The argument vector to parse. Defaults to `process.argv`; the
- *   `calypso` entry passes an argv with daemon mode forced in.
- * @returns A Promise that resolves when the shell exits.
+ * @param config - The parsed CLI config, in remote mode.
+ * @param flags - The boot flags.
  */
-export async function chell_start(argv: string[] = process.argv): Promise<void> {
-  const config: ChellCLIConfig = await cli_parse(argv, versionReport_build(), infoReport_build());
-  const {
-    isInteractiveSession,
-    useAsciiBoot,
-    prefetchPlugins,
-    prefetchFeeds,
-    prefetchPublicFeeds,
-    prefetchJobs,
-    showLogo,
-  }: BootFlags = bootFlags_compute(config, !!process.stdout.isTTY);
-  const boot: ReturnType<typeof bootLogger_create> | null = isInteractiveSession ? bootLogger_create('ChELL Boot', useAsciiBoot) : null;
-
-  if (config.mode === 'auth' && config.auth !== undefined) {
-    const { auth_run } = await import('../remote/auth.js');
-    process.exit(await auth_run(config.auth));
-  }
-  if (config.mode === 'help' || config.mode === 'version' || config.mode === 'info') {
-    if (config.output) console.log(config.output);
-    return;
-  }
-
-  // --- Common Initialization ---
-
-  // `--no-logo` hides the logo; it does not print it uncoloured. Off a TTY
-  // the flag is implied, so a host reading this boot off a pipe — the
-  // porter's greeter, which draws the brain itself — gets rows and no art.
-  // A remote surface draws its art after the attach answer, which names the
-  // session's backend and so which art is its own.
-  if (isInteractiveSession && showLogo && config.mode !== 'remote') {
-    logo_print(!useAsciiBoot);
-  }
-
-  await settings_load();
-
-  // --- Remote Mode ---
-  // A remote surface attaches to a daemon and drives it with the ordinary
-  // REPL; it needs no local engine, session, or CUBE connection.
-  if (config.mode === 'remote') {
-    const { remote_run } = await import('../remote/client.js');
-    const cc: { user?: string; url?: string } | undefined = config.connectConfig;
-    // A `<user>@<where>` target names the identity to attach to, as typed; the
-    // client tries it exactly before it reads it as a CUBE URL. A bare
-    // `--remote` resolves the sole live berth (identity undefined).
-    const identity: string | undefined = config.remoteTarget;
-    const splash: { colorize: boolean } | undefined = isInteractiveSession && showLogo && config.commandToExecute === undefined
-      ? { colorize: !useAsciiBoot }
-      : undefined;
-    // A door wins over everything: the terminal logs in there and attaches
-    // to whatever the door mounts, with the door's cookie on the upgrade.
-    if (config.door !== undefined) {
-      const { door_enter } = await import('../remote/door.js');
-      const reach = await door_enter(config.door, cc?.user, config.connectConfig?.password);
-      if (reach === null) {
-        process.exit(1);
-      }
-      await remote_run(reach.identity, config.commandToExecute, { address: reach.url, headers: reach.headers }, { stopOnError: config.stopOnError === true, allowHostRequests: config.allowHostRequests === true, ...(splash !== undefined ? { splash } : {}) });
-      if (config.commandToExecute !== undefined) {
-        process.exit(process.exitCode ?? 0);
-      }
-      return;
+async function remoteMode_run(config: ChellCLIConfig, flags: BootFlags): Promise<void> {
+  const { remote_run } = await import('../remote/client.js');
+  const args: RemoteRunArgs = remoteRunArgs_derive(config, flags);
+  if (config.door !== undefined) {
+    const { door_enter } = await import('../remote/door.js');
+    const reach = await door_enter(config.door, config.connectConfig?.user, config.connectConfig?.password);
+    if (reach === null) {
+      process.exit(1);
     }
-    // An explicit address wins over identity resolution: a daemon on another
-    // machine has no berth in this host's runtime directory to resolve.
-    const attach = config.attach !== undefined
-      ? { address: config.attach, ...(config.attachToken !== undefined ? { token: config.attachToken } : {}) }
-      : undefined;
-    await remote_run(identity, config.commandToExecute, attach, { stopOnError: config.stopOnError === true, allowHostRequests: config.allowHostRequests === true, ...(splash !== undefined ? { splash } : {}) });
-    if (config.commandToExecute !== undefined) {
-      process.exit(process.exitCode ?? 0);
-    }
-    return;
+    await remote_run(reach.identity, config.commandToExecute, { address: reach.url, headers: reach.headers }, args.options);
+  } else {
+    await remote_run(args.identity, config.commandToExecute, args.attach, args.options);
   }
+  if (config.commandToExecute !== undefined) {
+    process.exit(process.exitCode ?? 0);
+  }
+}
 
-  // Install the CLI surface so builtins can prompt in every mode. The REPL
-  // reinstalls a surface backed by its persistent readline interface for
-  // interactive use; execute and script modes keep this one-shot surface.
+/**
+ * Hosts the connected engine over WebSocket and stays alive on the server.
+ *
+ * @param engine - The connected engine.
+ * @param config - The parsed CLI config, in daemon mode.
+ * @param currentContext - The resolved session context.
+ * @param flags - The boot flags.
+ * @param boot - The boot logger, or null when non-interactive.
+ */
+async function daemonMode_run(
+  engine: BrasaEngine,
+  config: ChellCLIConfig,
+  currentContext: SingleContext,
+  flags: BootFlags,
+  boot: ReturnType<typeof bootLogger_create> | null,
+): Promise<void> {
+  // Off a TTY the daemon's stdout is somebody's pipe — a porter's, a
+  // service manager's — and that somebody may go away first. A session
+  // outlives its door: a write to a pipe with no reader is dropped, not
+  // fatal, so the wire and the surfaces on it never notice.
+  if (process.stdout.isTTY !== true) {
+    const pipe_tolerate = (error: NodeJS.ErrnoException): void => {
+      if (error.code !== 'EPIPE') throw error;
+    };
+    process.stdout.on('error', pipe_tolerate);
+    process.stderr.on('error', pipe_tolerate);
+  }
+  const warmupFlags: StartupWarmupFlags = {
+    plugins: flags.prefetchPlugins,
+    feeds: flags.prefetchFeeds,
+    publicFeeds: flags.prefetchPublicFeeds,
+    jobs: flags.prefetchJobs,
+  };
+  await daemonSession_run(
+    engine,
+    currentContext.user ?? undefined,
+    warmupFlags,
+    flags.isInteractiveSession,
+    boot ?? bootLogger_create('ChELL Boot', flags.useAsciiBoot),
+    undefined,
+    { flag: config.hostControl, env: process.env['CALYPSO_HOST_CONTROL'], exposed: config.exposeHostControl === true },
+    // A boot ends at a login only where there is a terminal to log in on.
+    // Off a TTY — a service manager, a login front holding the pipe — a
+    // console spawned onto stdin would attach a surface to nothing and
+    // wait for an Enter that cannot come; the daemon just keeps listening,
+    // the same as the standalone `calypso` binary already does.
+    process.stdin.isTTY === true && process.stdout.isTTY === true ? undefined : daemonConsole_skip,
+  );
+}
+
+/**
+ * Runs one line (`-c`) or a script (`-f`) and exits with its status, as `$?`
+ * holds it. A one-shot skips the warm-up, correctly — but not the replay
+ * index, which a previous run already paid to build and which decides
+ * whether a scripted PACS question troubles the PACS at all; what the run
+ * learned of prior PACS queries outlives it, since the checkpoint's
+ * debounced writer never fires in a process this short.
+ *
+ * @param engine - The connected engine.
+ * @param config - The parsed CLI config, in execute or script mode.
+ * @param currentContext - The resolved session context.
+ */
+async function oneShot_run(engine: BrasaEngine, config: ChellCLIConfig, currentContext: SingleContext): Promise<void> {
+  if (config.mode === 'execute' && config.commandToExecute) {
+    // Set stop-on-error flag if requested
+    if (config.stopOnError) {
+      stopOnError_set(true);
+    }
+    await queryCheckpoint_prime(currentContext.user ?? undefined);
+    // The run exits with its line's status, as `$?` holds it: the engine's
+    // word for the line (`false || pwd` ends 0), heard as the line ends.
+    let lineExit: number = 0;
+    const lineExit_hear: (code: number) => void = (code: number): void => { lineExit = code; };
+    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute, { ended: lineExit_hear });
+    // `chell -c cmatrix` on a terminal plays it, as the shell would.
+    const show: GameShow | null = gameShow_find(envelopes);
+    if (show !== null && gameTerminal_is()) await game_play(show);
+    await queryCheckpoint_flush();
+    process.exit(lineExit);
+  }
+  if (config.mode === 'script' && config.scriptFile) {
+    await queryCheckpoint_prime(currentContext.user ?? undefined);
+    // The run exits with its script's status, heard as the play ends, as `-c` exits with its line's.
+    const scriptExit: number = await script_execute(engine, config.scriptFile);
+    await queryCheckpoint_flush();
+    process.exit(scriptExit);
+  }
+}
+
+/**
+ * Creates the engine and connects it: the CLI surface installed so builtins
+ * can prompt in every mode (the REPL reinstalls one backed by its persistent
+ * readline), physical mode set when asked, and the session context resolved.
+ *
+ * @param config - The parsed CLI config.
+ * @param flags - The boot flags.
+ * @param boot - The boot logger, or null when non-interactive.
+ * @returns The engine and the session context.
+ */
+async function localEngine_start(config: ChellCLIConfig, flags: BootFlags, boot: ReturnType<typeof bootLogger_create> | null): Promise<LocalSession> {
   surface_set(cliSurface_create());
 
   spinner.start('Initializing session components');
   const engine: BrasaEngine = await engine_create();
   spinner.stop();
 
-  if (isInteractiveSession) {
+  if (flags.isInteractiveSession) {
     console.log(chalk.green('[+] Session initialized.'));
     boot?.log('ok', 'Session', 'Components initialized');
   }
@@ -571,6 +613,57 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
   if (!currentContext.folder) {
     currentContext = { ...currentContext, folder: homePath_derive(currentContext.user) };
   }
+  return { engine, context: currentContext };
+}
+
+/** The local engine and the session it connected. */
+interface LocalSession {
+  /** The engine. */
+  engine: BrasaEngine;
+  /** The resolved session context, its folder set. */
+  context: SingleContext;
+}
+
+/**
+ * Starts the ChELL REPL.
+ * Initializes connection and enters the command loop.
+ *
+ * @param argv - The argument vector to parse. Defaults to `process.argv`; the
+ *   `calypso` entry passes an argv with daemon mode forced in.
+ * @returns A Promise that resolves when the shell exits.
+ */
+export async function chell_start(argv: string[] = process.argv): Promise<void> {
+  const config: ChellCLIConfig = await cli_parse(argv, versionReport_build(), infoReport_build());
+  const flags: BootFlags = bootFlags_compute(config, !!process.stdout.isTTY);
+  const { isInteractiveSession, useAsciiBoot, showLogo }: BootFlags = flags;
+  const boot: ReturnType<typeof bootLogger_create> | null = isInteractiveSession ? bootLogger_create('ChELL Boot', useAsciiBoot) : null;
+
+  if (config.mode === 'auth' && config.auth !== undefined) {
+    const { auth_run } = await import('../remote/auth.js');
+    process.exit(await auth_run(config.auth));
+  }
+  if (config.mode === 'help' || config.mode === 'version' || config.mode === 'info') {
+    if (config.output) console.log(config.output);
+    return;
+  }
+
+  // `--no-logo` hides the logo; it does not print it uncoloured. Off a TTY
+  // the flag is implied, so a host reading this boot off a pipe — the
+  // porter's greeter, which draws the brain itself — gets rows and no art.
+  // A remote surface draws its art after the attach answer, which names the
+  // session's backend and so which art is its own.
+  if (isInteractiveSession && showLogo && config.mode !== 'remote') {
+    logo_print(!useAsciiBoot);
+  }
+
+  await settings_load();
+
+  if (config.mode === 'remote') {
+    await remoteMode_run(config, flags);
+    return;
+  }
+
+  const { engine, context: currentContext }: LocalSession = await localEngine_start(config, flags, boot);
 
   // Credentials are good: reset the screen and bring the brain to life above a
   // clear one. Animating in place would leave it anchored off the top of a
@@ -585,87 +678,12 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
     logo_reviveOnScreen();
   }
 
-
-  // --- Daemon Mode ---
-  // Host the connected engine over WebSocket and stay alive on the server.
   if (config.mode === 'daemon') {
-    // Off a TTY the daemon's stdout is somebody's pipe — a porter's, a
-    // service manager's — and that somebody may go away first. A session
-    // outlives its door: a write to a pipe with no reader is dropped, not
-    // fatal, so the wire and the surfaces on it never notice.
-    if (process.stdout.isTTY !== true) {
-      const pipe_tolerate = (error: NodeJS.ErrnoException): void => {
-        if (error.code !== 'EPIPE') throw error;
-      };
-      process.stdout.on('error', pipe_tolerate);
-      process.stderr.on('error', pipe_tolerate);
-    }
-    const warmupFlags: StartupWarmupFlags = {
-      plugins: prefetchPlugins,
-      feeds: prefetchFeeds,
-      publicFeeds: prefetchPublicFeeds,
-      jobs: prefetchJobs,
-    };
-    await daemonSession_run(
-      engine,
-      currentContext.user ?? undefined,
-      warmupFlags,
-      isInteractiveSession,
-      boot ?? bootLogger_create('ChELL Boot', useAsciiBoot),
-      undefined,
-      { flag: config.hostControl, env: process.env['CALYPSO_HOST_CONTROL'], exposed: config.exposeHostControl === true },
-      // A boot ends at a login only where there is a terminal to log in on.
-      // Off a TTY — a service manager, a login front holding the pipe — a
-      // console spawned onto stdin would attach a surface to nothing and
-      // wait for an Enter that cannot come; the daemon just keeps listening,
-      // the same as the standalone `calypso` binary already does.
-      process.stdin.isTTY === true && process.stdout.isTTY === true ? undefined : daemonConsole_skip,
-    );
+    await daemonMode_run(engine, config, currentContext, flags, boot);
     return;
   }
 
-  // --- Execution Mode ---
+  await oneShot_run(engine, config, currentContext);
 
-  if (config.mode === 'execute' && config.commandToExecute) {
-    // Set stop-on-error flag if requested
-    if (config.stopOnError) {
-      stopOnError_set(true);
-    }
-    // A one-shot skips the warm-up, correctly — but not the replay index,
-    // which a previous run already paid to build and which decides whether
-    // a scripted PACS question troubles the PACS at all.
-    await queryCheckpoint_prime(currentContext.user ?? undefined);
-    // The run exits with its line's status, as `$?` holds it: the engine's
-    // word for the line (`false || pwd` ends 0), heard as the line ends.
-    let lineExit: number = 0;
-    const lineExit_hear: (code: number) => void = (code: number): void => { lineExit = code; };
-    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute, { ended: lineExit_hear });
-    // `chell -c cmatrix` on a terminal plays it, as the shell would.
-    const show: GameShow | null = gameShow_find(envelopes);
-    if (show !== null && gameTerminal_is()) await game_play(show);
-    // What this run learned about prior PACS queries outlives it: the
-    // checkpoint's debounced writer never fires in a process this short.
-    await queryCheckpoint_flush();
-    process.exit(lineExit);
-  }
-
-  // --- Script Mode ---
-
-  if (config.mode === 'script' && config.scriptFile) {
-    await queryCheckpoint_prime(currentContext.user ?? undefined);
-    // The run exits with its script's status, heard as the play ends, as `-c` exits with its line's.
-    const scriptExit: number = await script_execute(engine, config.scriptFile);
-    await queryCheckpoint_flush();
-    process.exit(scriptExit);
-  }
-
-  // --- Interactive Mode ---
-
-  await interactiveSession_run(
-    engine,
-    config,
-    currentContext,
-    { prefetchPlugins, prefetchFeeds, prefetchPublicFeeds, prefetchJobs, isInteractiveSession, useAsciiBoot },
-    boot,
-  );
+  await interactiveSession_run(engine, config, currentContext, flags, boot);
 }

@@ -10,7 +10,9 @@ const topologyLoaded_has = jest.fn();
 const feedInstanceIDs_get = jest.fn((): number[] => []);
 const instance_get = jest.fn();
 
-jest.mock('../src/vfs/providers/proc', () => ({ feedInstances_ensureStarted, feedMeta_ensure, feedVisit_sync }));
+jest.mock('../src/vfs/providers/proc/feedTopology', () => ({ feedInstances_ensureStarted }));
+jest.mock('../src/vfs/providers/proc/feedIndex', () => ({ feedMeta_ensure }));
+jest.mock('../src/vfs/providers/proc/roster', () => ({ feedVisit_sync }));
 jest.mock('../src/dag/feedJoins', () => ({ feedJoins_ensure }));
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),

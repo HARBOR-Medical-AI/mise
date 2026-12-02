@@ -457,41 +457,33 @@ export class RemoteEngine implements BrasaEngine {
    * @param fromHold - True when it was held behind a question and is handled now (it was received earlier).
    */
   private message_handle(payload: Buffer, fromHold: boolean = false): void {
+    const message: ServerMessage | null = this.message_admit(payload, fromHold);
+    if (message !== null) this.message_dispatch(message);
+  }
+
+  /**
+   * Reads a message from the daemon and says whether it is handled now: a
+   * hand-over is claimed as it arrives, what a question holds waits, an
+   * unknown or malformed message is noted and dropped, and after the close
+   * a request is refused.
+   *
+   * @param payload - The raw message bytes.
+   * @param fromHold - True when it was held behind a question and is handled now.
+   * @returns The message to dispatch, or null when there is none to dispatch now.
+   */
+  private message_admit(payload: Buffer, fromHold: boolean): ServerMessage | null {
     const raw: unknown = safeJson_parse(payload.toString());
     const parsed = serverMessage_parse(raw);
     // A hand-over is claimed once, when it is received, bound to its line (before it may be held), so the program's
     // end, which is never held, cancels it; a claim refused is answered at once, and a malformed one is not held.
     const start: boolean = typeof raw === 'object' && raw !== null && Reflect.get(raw, 'type') === 'hostPtyStart';
-    if (!fromHold && start && !this.closed && parsed.ok && parsed.value?.type === 'hostPtyStart' && !this.desk.pty_receive(parsed.value)) return;
+    if (!fromHold && start && !this.closed && parsed.ok && parsed.value?.type === 'hostPtyStart' && !this.desk.pty_receive(parsed.value)) return null;
     // While a question is put to the person, the terminal is the question's: what the session says waits, except
     // a line's end (which answers its questions) and its requests (which wait their own turn).
-    if (!(start && !parsed.ok) && this.hold.message_take(payload, raw)) return;
+    if (!(start && !parsed.ok) && this.hold.message_take(payload, raw)) return null;
     if (!parsed.ok || parsed.value === undefined) {
-      // A well-formed message of a type this client does not know is a
-      // newer daemon speaking a wider vocabulary — the open-world rule says
-      // skip it, and say so once per type rather than once per second.
-      const rawType: string | undefined =
-        typeof raw === 'object' && raw !== null && typeof (raw as { type?: unknown }).type === 'string'
-          ? (raw as { type: string }).type
-          : undefined;
-      const unknownType: string | undefined =
-        rawType !== undefined && !SERVER_MESSAGE_TYPES.has(rawType) ? rawType : undefined;
-      if (unknownType !== undefined) {
-        // Each noted once, up to a bound, by at most its first characters, quoted: past the bound, further types
-        // are ignored without a note (and not remembered).
-        const named: string = unknownType.length > UNKNOWN_TYPE_CHARS ? `${unknownType.slice(0, UNKNOWN_TYPE_CHARS)}…` : unknownType;
-        if (!this.unknownTypesSeen.has(named) && this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX) {
-          this.unknownTypesSeen.add(named);
-          this.notice_show(chalk.dim(this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX
-            ? `[i] The daemon sends ${consentText_quote(named)} messages this chell predates; ignoring them.`
-            : '[i] The daemon sends more kinds of message this chell predates; ignoring them, and noting no more.'));
-        }
-        return;
-      }
-      // A malformed message is real protocol drift; dropping it silently
-      // would leave any correlated pending request hanging unexplained.
-      this.notice_show(chalk.yellow(`[!] Ignoring invalid message from calypso: ${parsed.ok ? 'empty payload' : (parsed.error ?? 'unparseable')}`));
-      return;
+      this.invalidMessage_note(raw, parsed.ok ? 'empty payload' : (parsed.error ?? 'unparseable'));
+      return null;
     }
     const message: ServerMessage = parsed.value;
     // From the moment the connection closes, nothing more is shown and nothing more is run here: a waiting call
@@ -499,8 +491,95 @@ export class RemoteEngine implements BrasaEngine {
     if (this.closed) {
       const refusal: Record<string, unknown> | null = closedRequest_refusal(message);
       if (refusal !== null) this.ws.send(JSON.stringify(refusal));
-      if (refusal !== null || !closedMessage_settles(message.type)) return;
+      if (refusal !== null || !closedMessage_settles(message.type)) return null;
     }
+    return message;
+  }
+
+  /**
+   * Notes a message this client cannot read. A well-formed message of a type
+   * this client does not know is a newer daemon speaking a wider vocabulary —
+   * the open-world rule says skip it, and say so once per type rather than
+   * once per second. A malformed message is real protocol drift; dropping it
+   * silently would leave any correlated pending request hanging unexplained.
+   *
+   * @param raw - The message as parsed from JSON.
+   * @param why - Why it did not parse, for a malformed one.
+   */
+  private invalidMessage_note(raw: unknown, why: string): void {
+    const rawType: string | undefined =
+      typeof raw === 'object' && raw !== null && typeof (raw as { type?: unknown }).type === 'string'
+        ? (raw as { type: string }).type
+        : undefined;
+    const unknownType: string | undefined =
+      rawType !== undefined && !SERVER_MESSAGE_TYPES.has(rawType) ? rawType : undefined;
+    if (unknownType === undefined) {
+      this.notice_show(chalk.yellow(`[!] Ignoring invalid message from calypso: ${why}`));
+      return;
+    }
+    // Each noted once, up to a bound, by at most its first characters, quoted: past the bound, further types
+    // are ignored without a note (and not remembered).
+    const named: string = unknownType.length > UNKNOWN_TYPE_CHARS ? `${unknownType.slice(0, UNKNOWN_TYPE_CHARS)}…` : unknownType;
+    if (!this.unknownTypesSeen.has(named) && this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX) {
+      this.unknownTypesSeen.add(named);
+      this.notice_show(chalk.dim(this.unknownTypesSeen.size < UNKNOWN_TYPES_MAX
+        ? `[i] The daemon sends ${consentText_quote(named)} messages this chell predates; ignoring them.`
+        : '[i] The daemon sends more kinds of message this chell predates; ignoring them, and noting no more.'));
+    }
+  }
+
+  /**
+   * Hands a request the daemon makes of this machine to the desk that runs
+   * it: a pipe segment, a shell, an edit, a delivery, or a program on a
+   * terminal handed over.
+   *
+   * @param message - The message.
+   * @returns True when it was such a request.
+   */
+  private deskMessage_route(message: ServerMessage): boolean {
+    switch (message.type) {
+      case 'pipe':
+        void this.desk.pipe_run(message.pipeId, message.command, message.input, message.lineId);
+        return true;
+      case 'shell':
+        void this.desk.shell_run(message.shellId, message.command, message.lineId);
+        return true;
+      case 'edit':
+        void this.desk.edit_run(message.editId, message.content, message.named, message.lineId);
+        return true;
+      case 'deliver':
+        void this.desk.deliver_run(message.deliverId, message.id, {
+          path: message.path,
+          filename: message.filename,
+          ...(message.destination !== undefined ? { destination: message.destination } : {}),
+          ...(message.size !== undefined ? { size: message.size } : {}),
+          ...(message.contentType !== undefined ? { contentType: message.contentType } : {}),
+          ...(message.source !== undefined ? { source: message.source } : {}),
+        });
+        return true;
+      case 'hostPtyStart':
+        void this.desk.hostPty_start(message.ptyId, message.lineId, message.command);
+        return true;
+      case 'hostPtyData':
+        // A program not yet handed the terminal has what it writes kept for when it is.
+        if (!this.desk.pty_early(message.ptyId, message.data)) this.hostPty?.data(message.ptyId, message.data);
+        return true;
+      case 'hostPtyExit':
+        this.hostPty?.exit(message.ptyId);
+        this.desk.pty_end(message.ptyId);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Acts on an admitted message from the daemon.
+   *
+   * @param message - The message.
+   */
+  private message_dispatch(message: ServerMessage): void {
+    if (this.deskMessage_route(message)) return;
     switch (message.type) {
       case 'result':
         // Remembered only for a line in flight here.
@@ -548,38 +627,8 @@ export class RemoteEngine implements BrasaEngine {
         }
         this.output_render(message.channel, message.chunk, message.id);
         break;
-      case 'pipe':
-        void this.desk.pipe_run(message.pipeId, message.command, message.input, message.lineId);
-        break;
-      case 'shell':
-        void this.desk.shell_run(message.shellId, message.command, message.lineId);
-        break;
-      case 'edit':
-        void this.desk.edit_run(message.editId, message.content, message.named, message.lineId);
-        break;
-      case 'deliver':
-        void this.desk.deliver_run(message.deliverId, message.id, {
-          path: message.path,
-          filename: message.filename,
-          ...(message.destination !== undefined ? { destination: message.destination } : {}),
-          ...(message.size !== undefined ? { size: message.size } : {}),
-          ...(message.contentType !== undefined ? { contentType: message.contentType } : {}),
-          ...(message.source !== undefined ? { source: message.source } : {}),
-        });
-        break;
       case 'closing':
         this.onClosing?.(message.cause);
-        break;
-      case 'hostPtyStart':
-        void this.desk.hostPty_start(message.ptyId, message.lineId, message.command);
-        break;
-      case 'hostPtyData':
-        // A program not yet handed the terminal has what it writes kept for when it is.
-        if (!this.desk.pty_early(message.ptyId, message.data)) this.hostPty?.data(message.ptyId, message.data);
-        break;
-      case 'hostPtyExit':
-        this.hostPty?.exit(message.ptyId);
-        this.desk.pty_end(message.ptyId);
         break;
       case 'consoleNote':
         // A note from the browser this console belongs to: above the line

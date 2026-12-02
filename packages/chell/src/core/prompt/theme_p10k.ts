@@ -221,97 +221,13 @@ export class ThemeP10k implements PromptTheme {
     fixed.push({ text: `${ICON_USER} ${ctx.user}`, color: PROMPT_PALETTE.USER });
 
     // Optional auxiliary state and command telemetry follow the core sequence.
-    const trailing: SegmentSpec[] = [];
-
-    if (ctx.physicalMode) {
-      trailing.push({ text: `${ICON_MICROSCOPE} PHYSICAL`, color: PROMPT_PALETTE.PHYSICAL });
-    }
-
-    if (ctx.hostControl !== undefined && ctx.hostControl.length > 0) {
-      // Every `!` line says where it lands: on the daemon host.
-      trailing.push({ text: `⚠ HOST ${ctx.hostControl.join(',')}`, color: PROMPT_PALETTE.HOSTCTL });
-    }
-
-    if (ctx.questions !== undefined && ctx.questions > 0) {
-      // A question open somewhere in the session; `who` says who asked what.
-      trailing.push({ text: `? ${ctx.questions} waiting`, color: PROMPT_PALETTE.HOSTCTL });
-    }
-
-    if (ctx.p10kSegments.time) {
-      trailing.push({ text: `${ICON_CLOCK} ${time_now()}`, color: PROMPT_PALETTE.TIME });
-    }
-
-    if (ctx.p10kSegments.duration && ctx.lastCommandDurationMs >= DURATION_THRESHOLD_MS) {
-      trailing.push({
-        text: `${ICON_BOLT} ${duration_format(ctx.lastCommandDurationMs)}`,
-        color: PROMPT_PALETTE.DURATION,
-      });
-    }
-
-    if (ctx.p10kSegments.status && ctx.lastExitCode !== 0) {
-      trailing.push({ text: `${ICON_ERROR} ${ctx.lastExitCode}`, color: PROMPT_PALETTE.STATUS });
-    }
-
-    const procSegments: SegmentSpec[] = [];
-    if (ctx.procWarmup) {
-      if (ctx.procWarmup.sweeping !== false) {
-        const progress: string = procProgress_format(
-          ctx.procWarmup.loaded,
-          ctx.procWarmup.total ?? 0,
-        );
-        const state: ProcPromptState = procPromptState_get(ctx.procWarmup);
-        const presentation = PROC_STATE_SEGMENTS[state];
-        procSegments.push({
-          text: `${presentation.icon} ${presentation.label}: ${progress}`,
-          color: presentation.color,
-        });
-      }
-      // A feed's first-visit load and roster arrivals: index movement no
-      // command announces, so the prompt says it.
-      for (const feed of ctx.procWarmup.feeds ?? (ctx.procWarmup.feed ? [ctx.procWarmup.feed] : [])) {
-        procSegments.push({
-          text: feed.failed !== undefined
-            ? `${ICON_ERROR} feed ${feed.id}: FAILED at ${procProgress_format(feed.loaded, feed.total)}`
-            : `${ICON_REFRESH} feed ${feed.id}: ${procProgress_format(feed.loaded, feed.total)}`,
-          color: feed.failed !== undefined ? PROC_STATE_SEGMENTS.failed.color : PROMPT_PALETTE.TIME,
-        });
-      }
-      if (ctx.procWarmup.roster !== undefined) {
-        procSegments.push({ text: `${ICON_REFRESH} roster: ${ctx.procWarmup.roster === 'full' ? 'full walk' : 'delta'}`, color: PROMPT_PALETTE.TIME });
-      }
-      if (ctx.procWarmup.arrived && ctx.procWarmup.arrived.length > 0) {
-        procSegments.push({
-          text: feedArrivals_format(ctx.procWarmup.arrived).trim(),
-          color: PROMPT_PALETTE.TIME,
-        });
-      }
-    }
-
-    // A session still warming says so: a surface can attach before the
-    // daemon's warm-up ends, and its lines are answered meanwhile.
-    if (ctx.warmupPending && ctx.warmupPending.length > 0) {
-      procSegments.push({
-        text: `${ICON_REFRESH} warming: ${ctx.warmupPending.map((label: string): string => label.toLowerCase()).join(' ')}`,
-        color: PROMPT_PALETTE.TIME,
-      });
-    }
-
-    const rightSegments: SegmentSpec[] = [...procSegments, ...trailing];
+    const rightSegments: SegmentSpec[] = [...procSegments_build(ctx), ...trailing_build(ctx)];
 
     // Compute path budget: terminal limit minus fixed + trailing segment overhead + dir overhead
     const limit: number = Math.floor(ctx.terminalWidth * FILL_RATIO);
-
-    const fixedRendered: string = fixed
-      .map((segment: SegmentSpec) => segment_render(segment.text, segment.color))
-      .join('');
-    const trailingRendered: string = rightSegments
-      .map((segment: SegmentSpec) => segment_render(segment.text, segment.color))
-      .join('');
-    const fixedOverhead: number = ansi_visibleLength(fixedRendered) + fixed.length;
-    const trailingOverhead: number = ansi_visibleLength(trailingRendered) + rightSegments.length;
     // dir: +2 padding, +1 sep before, +1 final sep (or sep to first trailing)
     const dirOverhead: number = 4;
-    const pathBudget: number = limit - fixedOverhead - trailingOverhead - dirOverhead;
+    const pathBudget: number = limit - overhead_measure(fixed) - overhead_measure(rightSegments) - dirOverhead;
     const displayPath: string = homePath_abbreviate(ctx.cwd, ctx.user);
     const dirPath: string = path_truncate(displayPath, Math.max(pathBudget, 4));
 
@@ -321,20 +237,9 @@ export class ThemeP10k implements PromptTheme {
       ...rightSegments,
     ];
 
-    let line1: string = '';
-    for (let i: number = 0; i < defs.length; i++) {
-      const def: SegmentSpec = defs[i];
-      line1 += segment_render(def.text, def.color);
-      if (i < defs.length - 1) {
-        line1 += separator_render(def.color, defs[i + 1].color);
-      } else {
-        line1 += separator_final(def.color);
-      }
-    }
-
     const glyphColor: HexColor = statusColor_get(ctx.lastExitCode);
     const line2: string = chalk.hex(glyphColor)('❯') + ' ';
-    return `${line1}\n${line2}`;
+    return `${bar_assemble(defs)}\n${line2}`;
   }
 
   /**
@@ -375,6 +280,61 @@ export class ThemeP10k implements PromptTheme {
     const glyphColor: HexColor = statusColor_get(ctx.lastExitCode);
     return `${bar_assemble(defs)}\n${chalk.hex(glyphColor)('❯')} `;
   }
+}
+
+/**
+ * The session's own movement no command announces: the /proc index's
+ * warm-up, a feed's first-visit load and roster arrivals, and the steps
+ * still warming behind the prompt.
+ *
+ * @param ctx - The prompt context.
+ * @returns The segments, possibly none.
+ */
+function procSegments_build(ctx: PromptContext): SegmentSpec[] {
+  const procSegments: SegmentSpec[] = [];
+  if (ctx.procWarmup) {
+    if (ctx.procWarmup.sweeping !== false) {
+      const progress: string = procProgress_format(
+        ctx.procWarmup.loaded,
+        ctx.procWarmup.total ?? 0,
+      );
+      const state: ProcPromptState = procPromptState_get(ctx.procWarmup);
+      const presentation = PROC_STATE_SEGMENTS[state];
+      procSegments.push({
+        text: `${presentation.icon} ${presentation.label}: ${progress}`,
+        color: presentation.color,
+      });
+    }
+    // A feed's first-visit load and roster arrivals: index movement no
+    // command announces, so the prompt says it.
+    for (const feed of ctx.procWarmup.feeds ?? (ctx.procWarmup.feed ? [ctx.procWarmup.feed] : [])) {
+      procSegments.push({
+        text: feed.failed !== undefined
+          ? `${ICON_ERROR} feed ${feed.id}: FAILED at ${procProgress_format(feed.loaded, feed.total)}`
+          : `${ICON_REFRESH} feed ${feed.id}: ${procProgress_format(feed.loaded, feed.total)}`,
+        color: feed.failed !== undefined ? PROC_STATE_SEGMENTS.failed.color : PROMPT_PALETTE.TIME,
+      });
+    }
+    if (ctx.procWarmup.roster !== undefined) {
+      procSegments.push({ text: `${ICON_REFRESH} roster: ${ctx.procWarmup.roster === 'full' ? 'full walk' : 'delta'}`, color: PROMPT_PALETTE.TIME });
+    }
+    if (ctx.procWarmup.arrived && ctx.procWarmup.arrived.length > 0) {
+      procSegments.push({
+        text: feedArrivals_format(ctx.procWarmup.arrived).trim(),
+        color: PROMPT_PALETTE.TIME,
+      });
+    }
+  }
+
+  // A session still warming says so: a surface can attach before the
+  // daemon's warm-up ends, and its lines are answered meanwhile.
+  if (ctx.warmupPending && ctx.warmupPending.length > 0) {
+    procSegments.push({
+      text: `${ICON_REFRESH} warming: ${ctx.warmupPending.map((label: string): string => label.toLowerCase()).join(' ')}`,
+      color: PROMPT_PALETTE.TIME,
+    });
+  }
+  return procSegments;
 }
 
 /**

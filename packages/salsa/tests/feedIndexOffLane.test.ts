@@ -14,7 +14,10 @@ jest.mock('@fnndsc/cumin', () => ({
 jest.mock('../src/jobs/index', () => ({}));
 
 import { procCache_get, identityEpoch_raise, identityScope_run } from '@fnndsc/cumin';
-import { feedInstances_ensureStarted, feedInstances_ensureLoaded, procFeed_refreshStart, procRoster_sync, procRoster_syncStart, procVisitState_reset, ROSTER_DELTA_MIN_MS } from '../src/vfs/providers/proc';
+import { ROSTER_DELTA_MIN_MS } from '../src/vfs/providers/proc/book';
+import { feedInstances_ensureStarted, feedInstances_ensureLoaded, procFeed_refreshStart } from '../src/vfs/providers/proc/feedTopology';
+import { procRoster_sync, procRoster_syncStart } from '../src/vfs/providers/proc/roster';
+import { procVisitState_reset } from '../src/vfs/providers/proc/sweep';
 
 const cache = procCache_get();
 

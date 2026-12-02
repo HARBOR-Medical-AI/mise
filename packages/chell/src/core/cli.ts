@@ -129,6 +129,188 @@ export function attachTokenEnv_take(env: NodeJS.ProcessEnv = process.env): strin
   return handed !== undefined && handed !== '' ? handed : undefined;
 }
 
+/** A CUBE connection named on the command line. */
+type ConnectConfig = { user?: string; password?: string; url?: string };
+
+/** What the positional target names: a user and a CUBE, and the connection they make. */
+interface ConnectTarget {
+  /** The user, from `-u` or a `<user>@<url>` target. */
+  user: string | undefined;
+  /** The CUBE address, given a scheme when it had none. */
+  url: string | undefined;
+  /** The connection the target makes, when it names a CUBE. */
+  connectConfig: ConnectConfig | undefined;
+}
+
+/**
+ * Reads the positional target: `<user>@<url>` or a bare URL, given `http://` when it has no scheme.
+ *
+ * @param target - The positional target argument.
+ * @param options - The parsed CLI options (`-u`, `-p`).
+ * @returns The user, the address and the connection they make.
+ */
+function connectTarget_parse(target: string | undefined, options: CliActionOptions): ConnectTarget {
+  let user: string | undefined = options.user;
+  let url: string | undefined = target;
+  const password: string | undefined = options.password;
+  let connectConfig: ConnectConfig | undefined;
+
+  if (url && url.includes('@')) {
+    const parts: string[] = url.split('@');
+    user = parts[0];
+    url = parts[1];
+  }
+
+  if (url) {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'http://' + url;
+    }
+    connectConfig = { user, password, url };
+  }
+  return { user, url, connectConfig };
+}
+
+/**
+ * The configuration of a remote surface: it attaches to a daemon and needs
+ * no local engine, connection, or CUBE credentials — but a `<user>@<url>`
+ * target names which identity's daemon to attach to when several run on
+ * this machine.
+ *
+ * @param target - The positional target argument.
+ * @param named - What the target names.
+ * @param options - The parsed CLI options.
+ * @param handed - The attach token a daemon handed over in the environment.
+ * @returns The configuration.
+ */
+function remoteConfig_build(target: string | undefined, named: ConnectTarget, options: CliActionOptions, handed: string | undefined): ChellCLIConfig {
+  const config: ChellCLIConfig = { mode: 'remote', connectConfig: named.connectConfig };
+  if (target !== undefined && target.includes('@')) {
+    config.remoteTarget = target;
+  } else if (named.user !== undefined && named.url !== undefined) {
+    config.remoteTarget = `${named.user}@${named.url}`;
+  }
+  // Berth discovery reads this machine's runtime directory, so it cannot see
+  // a daemon on another host. An explicit address is how a surface elsewhere
+  // attaches, and it bypasses discovery entirely.
+  if (options.attach !== undefined) {
+    config.attach = options.attach;
+  }
+  // The attach token comes on the command line when a person types it, and in the environment when a
+  // daemon starts this shell: a daemon never puts it on a command line, which every user of the host can
+  // list.
+  if (options.token !== undefined) {
+    config.attachToken = options.token;
+  } else if (handed !== undefined) {
+    config.attachToken = handed;
+  }
+  // A door takes a name and a password rather than an address and a token;
+  // `-u` and `-p` reach it without a `<user>@<url>` target, which names a
+  // CUBE the door already knows.
+  if (options.door !== undefined) {
+    config.door = options.door;
+    config.connectConfig = { ...(config.connectConfig ?? {}), ...(options.user !== undefined ? { user: options.user } : {}), ...(options.password !== undefined ? { password: options.password } : {}) };
+  }
+  if (options.command !== undefined) {
+    config.commandToExecute = options.command;
+  }
+  if (options.allowHostRequests === true) config.allowHostRequests = true;
+  if (options.e) config.stopOnError = true;
+  return config;
+}
+
+/**
+ * Chooses the run mode (remote, daemon, script, execute, connect, interactive) from the options and target.
+ *
+ * @param target - The positional target argument.
+ * @param named - What the target names.
+ * @param options - The parsed CLI options.
+ * @param fileExists - Predicate testing whether a path exists (for script auto-detect).
+ * @param handed - The attach token a daemon handed over in the environment.
+ * @returns The configuration for that mode.
+ */
+function modeConfig_choose(
+  target: string | undefined,
+  named: ConnectTarget,
+  options: CliActionOptions,
+  fileExists: (path: string) => boolean,
+  handed: string | undefined,
+): ChellCLIConfig {
+  const connectConfig: ConnectConfig | undefined = named.connectConfig;
+  if (options.remote) return remoteConfig_build(target, named, options, handed);
+  if (options.daemon) {
+    return {
+      mode: 'daemon',
+      physicalFS: options.physicalFS,
+      connectConfig,
+      ...(options.hostControl !== undefined ? { hostControl: options.hostControl } : {}),
+      ...(options.exposeHostControl ? { exposeHostControl: true } : {}),
+    };
+  }
+  if (options.file) {
+    return { mode: 'script', scriptFile: options.file, stopOnError: options.e || false, physicalFS: options.physicalFS, connectConfig };
+  }
+  if (options.command) {
+    return { mode: 'execute', commandToExecute: options.command, stopOnError: options.e || false, physicalFS: options.physicalFS, connectConfig };
+  }
+  if (target && fileExists(target)) {
+    // Auto-detect script file: if target exists as a file, treat as script
+    return { mode: 'script', scriptFile: target, stopOnError: options.e || false, physicalFS: options.physicalFS };
+  }
+  if (connectConfig) return { mode: 'connect', physicalFS: options.physicalFS, connectConfig };
+  return { mode: 'interactive', physicalFS: options.physicalFS };
+}
+
+/**
+ * Routes a bare `chell` or `chell -c "…"` through the default door when one
+ * is set (`chell auth login`), the way `gh` reaches GitHub with no flags once
+ * logged in. `--no-door` asks for the local chell anyway; a target
+ * (`user@url`) names a CUBE directly and is never routed through a door.
+ *
+ * @param config - The configuration chosen so far.
+ * @param connectConfig - The connection the target names, if any.
+ * @param options - The parsed CLI options.
+ * @param defaultDoor - Reads the default door, when one is set.
+ * @returns The configuration, through the door when that applies.
+ */
+function doorDefault_apply(config: ChellCLIConfig, connectConfig: ConnectConfig | undefined, options: CliActionOptions, defaultDoor: () => string | null): ChellCLIConfig {
+  if ((config.mode !== 'interactive' && config.mode !== 'execute') || connectConfig !== undefined || options.noDoor) return config;
+  const door: string | null = defaultDoor();
+  if (door === null) return config;
+  return {
+    mode: 'remote',
+    door,
+    physicalFS: options.physicalFS,
+    ...(config.commandToExecute !== undefined ? { commandToExecute: config.commandToExecute } : {}),
+    ...(config.stopOnError ? { stopOnError: true } : {}),
+    // Said on the command line, it holds through the door too.
+    ...(options.allowHostRequests === true ? { allowHostRequests: true } : {}),
+    ...(options.user !== undefined || options.password !== undefined
+      ? { connectConfig: { ...(options.user !== undefined ? { user: options.user } : {}), ...(options.password !== undefined ? { password: options.password } : {}) } }
+      : {}),
+  };
+}
+
+/**
+ * Applies the login and startup preference toggles given on the command line.
+ *
+ * @param config - The configuration; changed in place.
+ * @param options - The parsed CLI options.
+ */
+function startupToggles_apply(config: ChellCLIConfig, options: CliActionOptions): void {
+  if (options.authTokenStdin) {
+    config.authTokenStdin = true;
+  }
+  if (options.savedToken) {
+    config.savedToken = true;
+  }
+  if (typeof options.prefetchFeeds === 'boolean') config.prefetchFeeds = options.prefetchFeeds;
+  if (typeof options.prefetchPublicFeeds === 'boolean') config.prefetchPublicFeeds = options.prefetchPublicFeeds;
+  if (typeof options.prefetchPlugins === 'boolean') config.prefetchPlugins = options.prefetchPlugins;
+  if (typeof options.prefetchJobs === 'boolean') config.prefetchJobs = options.prefetchJobs;
+  if (typeof options.asciiBoot === 'boolean') config.asciiBoot = options.asciiBoot;
+  if (typeof options.logo === 'boolean') config.showLogo = options.logo;
+}
+
 /**
  * Builds a {@link ChellCLIConfig} from the parsed target/options, determining
  * the run mode (script/execute/connect/interactive) and applying startup
@@ -148,119 +330,10 @@ export function cliConfig_parse(
   defaultDoor: () => string | null = doorDefault_read,
   handed?: string,
 ): ChellCLIConfig {
-  let user: string | undefined = options.user;
-  let url: string | undefined = target;
-  const password: string | undefined = options.password;
-  let connectConfig: { user?: string; password?: string; url?: string } | undefined;
-
-  if (url && url.includes('@')) {
-    const parts: string[] = url.split('@');
-    user = parts[0];
-    url = parts[1];
-  }
-
-  if (url) {
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = 'http://' + url;
-    }
-    connectConfig = { user, password, url };
-  }
-
-  let config: ChellCLIConfig;
-  if (options.remote) {
-    // A remote surface attaches to a daemon; it needs no local engine,
-    // connection, or CUBE credentials — but a `<user>@<url>` target names which
-    // identity's daemon to attach to when several run on this machine.
-    config = { mode: 'remote', connectConfig };
-    if (target !== undefined && target.includes('@')) {
-      config.remoteTarget = target;
-    } else if (user !== undefined && url !== undefined) {
-      config.remoteTarget = `${user}@${url}`;
-    }
-    // Berth discovery reads this machine's runtime directory, so it cannot see
-    // a daemon on another host. An explicit address is how a surface elsewhere
-    // attaches, and it bypasses discovery entirely.
-    if (options.attach !== undefined) {
-      config.attach = options.attach;
-    }
-    // The attach token comes on the command line when a person types it, and in the environment when a
-    // daemon starts this shell: a daemon never puts it on a command line, which every user of the host can
-    // list.
-    if (options.token !== undefined) {
-      config.attachToken = options.token;
-    } else if (handed !== undefined) {
-      config.attachToken = handed;
-    }
-    // A door takes a name and a password rather than an address and a token;
-    // `-u` and `-p` reach it without a `<user>@<url>` target, which names a
-    // CUBE the door already knows.
-    if (options.door !== undefined) {
-      config.door = options.door;
-      config.connectConfig = { ...(config.connectConfig ?? {}), ...(options.user !== undefined ? { user: options.user } : {}), ...(options.password !== undefined ? { password: options.password } : {}) };
-    }
-    if (options.command !== undefined) {
-      config.commandToExecute = options.command;
-    }
-    if (options.allowHostRequests === true) config.allowHostRequests = true;
-    if (options.e) config.stopOnError = true;
-  } else if (options.daemon) {
-    config = {
-      mode: 'daemon',
-      physicalFS: options.physicalFS,
-      connectConfig,
-      ...(options.hostControl !== undefined ? { hostControl: options.hostControl } : {}),
-      ...(options.exposeHostControl ? { exposeHostControl: true } : {}),
-    };
-  } else if (options.file) {
-    config = { mode: 'script', scriptFile: options.file, stopOnError: options.e || false, physicalFS: options.physicalFS, connectConfig };
-  } else if (options.command) {
-    config = { mode: 'execute', commandToExecute: options.command, stopOnError: options.e || false, physicalFS: options.physicalFS, connectConfig };
-  } else if (target && fileExists(target)) {
-    // Auto-detect script file: if target exists as a file, treat as script
-    config = { mode: 'script', scriptFile: target, stopOnError: options.e || false, physicalFS: options.physicalFS };
-  } else if (connectConfig) {
-    config = { mode: 'connect', physicalFS: options.physicalFS, connectConfig };
-  } else {
-    config = { mode: 'interactive', physicalFS: options.physicalFS };
-  }
-
-  // A default door (`chell auth login`) is the way in when nothing else was
-  // said: a bare `chell` or a `chell -c "…"` with no target goes through it,
-  // the way `gh` reaches GitHub with no flags once logged in. `--no-door`
-  // asks for the local chell anyway; a target (`user@url`) names a CUBE
-  // directly and is never routed through a door.
-  if ((config.mode === 'interactive' || config.mode === 'execute') && connectConfig === undefined && !options.noDoor) {
-    const door: string | null = defaultDoor();
-    if (door !== null) {
-      config = {
-        mode: 'remote',
-        door,
-        physicalFS: options.physicalFS,
-        ...(config.commandToExecute !== undefined ? { commandToExecute: config.commandToExecute } : {}),
-        ...(config.stopOnError ? { stopOnError: true } : {}),
-        // Said on the command line, it holds through the door too.
-        ...(options.allowHostRequests === true ? { allowHostRequests: true } : {}),
-        ...(options.user !== undefined || options.password !== undefined
-          ? { connectConfig: { ...(options.user !== undefined ? { user: options.user } : {}), ...(options.password !== undefined ? { password: options.password } : {}) } }
-          : {}),
-      };
-    }
-  }
-  if (options.authTokenStdin) {
-    config.authTokenStdin = true;
-  }
-  if (options.savedToken) {
-    config.savedToken = true;
-  }
-
-  // Apply startup preference toggles when provided
-  if (typeof options.prefetchFeeds === 'boolean') config.prefetchFeeds = options.prefetchFeeds;
-  if (typeof options.prefetchPublicFeeds === 'boolean') config.prefetchPublicFeeds = options.prefetchPublicFeeds;
-  if (typeof options.prefetchPlugins === 'boolean') config.prefetchPlugins = options.prefetchPlugins;
-  if (typeof options.prefetchJobs === 'boolean') config.prefetchJobs = options.prefetchJobs;
-  if (typeof options.asciiBoot === 'boolean') config.asciiBoot = options.asciiBoot;
-  if (typeof options.logo === 'boolean') config.showLogo = options.logo;
-
+  const named: ConnectTarget = connectTarget_parse(target, options);
+  const chosen: ChellCLIConfig = modeConfig_choose(target, named, options, fileExists, handed);
+  const config: ChellCLIConfig = doorDefault_apply(chosen, named.connectConfig, options, defaultDoor);
+  startupToggles_apply(config, options);
   return config;
 }
 
@@ -317,19 +390,12 @@ function chellHelp_format(cmd: Command, helper: Help): string {
 }
 
 /**
- * Builds the configured commander program (name, version, help text, and
- * options) for chell, without an action handler attached.
+ * The man page's head: the name and what chell is, shown above the usage.
  *
- * @param version - The package version string.
- * @returns The configured commander Command.
+ * @returns The text.
  */
-function cliProgram_build(version: string): Command {
-  const program: Command = new Command();
-  program
-    .name('chell')
-    .version(version)
-    .description('ChRIS Interactive Shell (ChELL) - A powerful, terminal-based virtual file system (VFS) and interactive REPL for ChRIS.')
-    .addHelpText('before', `
+function chellHelpBefore_render(): string {
+  return `
 ${chalk.bold.cyan('NAME')}
     ${chalk.bold('chell')} - ChRIS Interactive Shell (ChELL Executes Layered Logic)
 
@@ -346,42 +412,32 @@ ${chalk.bold.cyan('DESCRIPTION')}
     Whether navigating data or running pipelines, ChELL leverages your current
     working directory as execution context, letting you run containerized medical
     image analyses using command-line muscle-memory.
-      `)
-    .argument('[target]', 'Target CUBE (user@url or url)')
-    .option('-u, --user <user>', 'Username')
-    .option('-p, --password <password>', 'Password')
-    .option('-c, --command <command>', 'Execute command(s) and exit (use ; to separate multiple commands)')
-    .option('-f, --file <path>', 'Execute commands from script file')
-    .option('-e', 'Stop a -c batch at its first error (like bash set -e). A script always stops at its first refused line')
-    .option('--physicalFS', 'Use physical filesystem paths (skip logical-to-physical mapping)')
-    .option('--prefetch-feeds', 'Prefetch user feeds at startup (interactive mode)')
-    .option('--no-prefetch-feeds', 'Disable feed prefetch at startup')
-    .option('--prefetch-public-feeds', 'Prefetch public feeds at startup (interactive mode)')
-    .option('--no-prefetch-plugins', 'Skip plugin cache prefetch at startup')
-    .option('--no-prefetch-jobs', 'Skip /proc/jobs job cache prefetch at startup')
-    .option('--ascii-boot', 'Force ASCII-only boot UI (no box-drawing characters)')
-    .option('--no-logo', 'Hide the ChRIS logo on startup (interactive mode)')
-    .option('--daemon', 'Run calypso here: host this engine as a session other surfaces attach to (same as the `calypso` command)')
-    .option('--host-control [tiers]', 'With --daemon: calypso acts on its own host — `!` runs here, pipes run here, upload/download reach this disk (tiers: shell,files,pipes,tasks; bare = shell,files,pipes; env CALYPSO_HOST_CONTROL)')
-    .option('--expose-host-control', 'With --host-control and a non-loopback CALYPSO_BIND: yes, hand a shell on this host to anyone holding the attach URL')
-    .option('--remote', 'Attach to a running calypso as a remote surface')
-    .option('--attach <url>', 'Address of calypso on another machine; accepts the URL it prints, token and all')
-    .option('--token <token>', 'Attach token, when the --attach URL does not carry one')
-    .option('--door <url>', 'With --remote: come through a porter — log in there (a door token from chell auth login, -u/-p, or be asked), and attach to the session it mounts')
-    .option('--no-door', 'The local chell, even when chell auth login has set a default door')
-    .option('--allow-host-requests', 'With --remote: let the session run anything it asks on this machine until it disconnects, without asking (otherwise only what each line asked for, and the rest is put to you)')
-    .option('--auth-token-stdin', 'Log in with a CUBE auth token read from stdin (one line) instead of a password; needs <user>@<url>')
-    .option('--saved-token', 'Log in with the token <user>@<url> saved last time, refusing if there is none or it is refused (no offline fallback)')
-    .option('--info', 'Show a detailed table of the stack packages, roles, and versions, then exit')
-    .addHelpText('after', `
+      `;
+}
+
+/**
+ * The man page's AUTH section: the `chell auth` verbs.
+ *
+ * @returns The text.
+ */
+function chellHelpAuth_render(): string {
+  return `
 ${chalk.bold.cyan('AUTH')}
   ${chalk.bold.green('chell auth login')}     log in at a porter once (a browser code, a password, or a pasted token) and keep a door token
   ${chalk.bold.green('chell auth status')}    who you are at the door and how long the token lives
   ${chalk.bold.green('chell auth logout')}    revoke the token at the door and remove its file
   ${chalk.bold.green('chell auth token')}     mint a token to carry to another machine (--name <what it is for>)
   ${chalk.bold.green('chell auth tokens')}    this identity's tokens at the door
-`)
-    .addHelpText('after', `
+`;
+}
+
+/**
+ * The man page's tail: the interactive commands, shell features, scripting and examples.
+ *
+ * @returns The text.
+ */
+function chellHelpAfter_render(): string {
+  return `
 ${chalk.bold.cyan('INTERACTIVE COMMANDS')}
   ${chalk.bold.green('connect')}     Connect to a ChRIS CUBE
   ${chalk.bold.green('logout')}      Log out from the current CUBE session
@@ -409,7 +465,62 @@ ${chalk.bold.cyan('EXAMPLES')}
   ${chalk.bold('chell')} ${chalk.yellow('script.chell')}                                 # Run script file (auto-detect)
   ${chalk.bold('chell')} ${chalk.bold.green('-e')} ${chalk.yellow('script.chell')}                               # Run script file (it always stops on first error)
   ${chalk.bold('./script.chell')}                                     # Execute direct script via shebang
-      `)
+      `;
+}
+
+/**
+ * Declares chell's target argument and options on a program.
+ *
+ * @param program - The program.
+ * @returns The same program, for chaining.
+ */
+function chellOptions_declare(program: Command): Command {
+  return program
+    .argument('[target]', 'Target CUBE (user@url or url)')
+    .option('-u, --user <user>', 'Username')
+    .option('-p, --password <password>', 'Password')
+    .option('-c, --command <command>', 'Execute command(s) and exit (use ; to separate multiple commands)')
+    .option('-f, --file <path>', 'Execute commands from script file')
+    .option('-e', 'Stop a -c batch at its first error (like bash set -e). A script always stops at its first refused line')
+    .option('--physicalFS', 'Use physical filesystem paths (skip logical-to-physical mapping)')
+    .option('--prefetch-feeds', 'Prefetch user feeds at startup (interactive mode)')
+    .option('--no-prefetch-feeds', 'Disable feed prefetch at startup')
+    .option('--prefetch-public-feeds', 'Prefetch public feeds at startup (interactive mode)')
+    .option('--no-prefetch-plugins', 'Skip plugin cache prefetch at startup')
+    .option('--no-prefetch-jobs', 'Skip /proc/jobs job cache prefetch at startup')
+    .option('--ascii-boot', 'Force ASCII-only boot UI (no box-drawing characters)')
+    .option('--no-logo', 'Hide the ChRIS logo on startup (interactive mode)')
+    .option('--daemon', 'Run calypso here: host this engine as a session other surfaces attach to (same as the `calypso` command)')
+    .option('--host-control [tiers]', 'With --daemon: calypso acts on its own host — `!` runs here, pipes run here, upload/download reach this disk (tiers: shell,files,pipes,tasks; bare = shell,files,pipes; env CALYPSO_HOST_CONTROL)')
+    .option('--expose-host-control', 'With --host-control and a non-loopback CALYPSO_BIND: yes, hand a shell on this host to anyone holding the attach URL')
+    .option('--remote', 'Attach to a running calypso as a remote surface')
+    .option('--attach <url>', 'Address of calypso on another machine; accepts the URL it prints, token and all')
+    .option('--token <token>', 'Attach token, when the --attach URL does not carry one')
+    .option('--door <url>', 'With --remote: come through a porter — log in there (a door token from chell auth login, -u/-p, or be asked), and attach to the session it mounts')
+    .option('--no-door', 'The local chell, even when chell auth login has set a default door')
+    .option('--allow-host-requests', 'With --remote: let the session run anything it asks on this machine until it disconnects, without asking (otherwise only what each line asked for, and the rest is put to you)')
+    .option('--auth-token-stdin', 'Log in with a CUBE auth token read from stdin (one line) instead of a password; needs <user>@<url>')
+    .option('--saved-token', 'Log in with the token <user>@<url> saved last time, refusing if there is none or it is refused (no offline fallback)')
+    .option('--info', 'Show a detailed table of the stack packages, roles, and versions, then exit');
+}
+
+/**
+ * Builds the configured commander program (name, version, help text, and
+ * options) for chell, without an action handler attached.
+ *
+ * @param version - The package version string.
+ * @returns The configured commander Command.
+ */
+function cliProgram_build(version: string): Command {
+  const program: Command = new Command();
+  program
+    .name('chell')
+    .version(version)
+    .description('ChRIS Interactive Shell (ChELL) - A powerful, terminal-based virtual file system (VFS) and interactive REPL for ChRIS.')
+    .addHelpText('before', chellHelpBefore_render());
+  chellOptions_declare(program)
+    .addHelpText('after', chellHelpAuth_render())
+    .addHelpText('after', chellHelpAfter_render())
     .configureHelp({ formatHelp: chellHelp_format });
   return program;
 }

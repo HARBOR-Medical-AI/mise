@@ -35,37 +35,24 @@ jest.mock('../src/dag/feedData', () => ({
 }));
 
 import { procCache_get, Ok, Err, HolderClient, ProcFeed, ProcInstance } from '@fnndsc/cumin';
+import { ProcVfsProvider, feedStatus_derive } from '../src/vfs/providers/proc';
+import { procPipelineBackfill_status } from '../src/vfs/providers/proc/backfill';
+import { FEED_RECHECK_MS, ROSTER_FULL_WALK_MS, ROSTER_DELTA_PAGE, ROSTER_LIST_BUDGET_MS } from '../src/vfs/providers/proc/book';
+import { procTopologyCatchup_enqueue, procTopologyCatchup_status, procTopologyCatchup_await } from '../src/vfs/providers/proc/catchup';
+import { procFeed_ensureLoaded, feedMeta_ensure, feedStatus_refresh, feedCached_isSettled, procFeed_probe } from '../src/vfs/providers/proc/feedIndex';
+import { feedInstances_ensureLoaded } from '../src/vfs/providers/proc/feedTopology';
+import { procTarget_parse, procTarget_locate } from '../src/vfs/providers/proc/locate';
+import { procPath_parse } from '../src/vfs/providers/proc/path';
+import { feedVisit_sync, procRoster_sync, procRoster_bootSync } from '../src/vfs/providers/proc/roster';
 import {
-  ProcVfsProvider,
-  feedStatus_derive,
-  procPath_parse,
   procTopology_warmup,
   procTopology_retry,
   procTopology_status,
   procTopology_await,
   procTopology_reconcileFeeds,
   procCache_refresh,
-  procFeed_ensureLoaded,
-  feedInstances_ensureLoaded,
-  feedMeta_ensure,
-  feedStatus_refresh,
-  feedVisit_sync,
-  feedCached_isSettled,
-  procRoster_sync,
-  procRoster_bootSync,
-  procTopologyCatchup_enqueue,
-  procTopologyCatchup_status,
-  procTopologyCatchup_await,
   procVisitState_reset,
-  procPipelineBackfill_status,
-  FEED_RECHECK_MS,
-  ROSTER_FULL_WALK_MS,
-  ROSTER_DELTA_PAGE,
-  ROSTER_LIST_BUDGET_MS,
-  procFeed_probe,
-  procTarget_parse,
-  procTarget_locate,
-} from '../src/vfs/providers/proc';
+} from '../src/vfs/providers/proc/sweep';
 
 // Feed-list pages wait as long as CUBE's feed list takes (#1280).
 const FEED_LIST_TIMEOUT_MS: number = 120_000;

@@ -67,6 +67,14 @@ interface Placed {
   centre: Vec3;
 }
 
+/** The placed particle a walker touched that is most like it. */
+interface TouchBest {
+  /** That particle. */
+  best: Placed;
+  /** How alike the two are, 0..1. */
+  likeness: number;
+}
+
 /**
  * How alike two feeds are by what they ran: the weight of the plugins both
  * ran over the weight of the plugins either ran.
@@ -214,6 +222,180 @@ function restingAgainst(other: Placed, from: Vec3, radius: number, random: () =>
 }
 
 /**
+ * One feed as a particle: its plugins, its time, and its molecule unfolded
+ * round its own centre (or, for a feed already grown, held as it stands).
+ *
+ * @param key - The feed's group key.
+ * @param members - Its nodes.
+ * @returns The particle.
+ */
+function particle_make(key: string, members: LayoutNode[]): Particle {
+  const plugins: Set<string> = new Set();
+  let created: number = Number.POSITIVE_INFINITY;
+  for (const node of members) {
+    const plugin: unknown = node.attrs?.['plugin'];
+    if (typeof plugin === 'string') plugins.add(plugin);
+    const at: unknown = node.attrs?.['createdAt'];
+    if (typeof at === 'number' && at < created) created = at;
+  }
+  if (members.every((node: LayoutNode): boolean => node.frozen === true && node.seed !== undefined)) {
+    // Already grown: it stays exactly where it stands, a ball round its own centre.
+    const seeds: Vec3[] = members.map((node: LayoutNode): Vec3 => node.seed as Vec3);
+    const centre: Vec3 = [0, 1, 2].map((axis: number): number => seeds.reduce((sum: number, at: Vec3): number => sum + (at[axis] as number), 0) / seeds.length) as Vec3;
+    const local: Map<string, Vec3> = new Map();
+    let radius: number = NODE_RADIUS;
+    for (const node of members) {
+      const at: Vec3 = node.seed as Vec3;
+      const moved: Vec3 = [at[0] - centre[0], at[1] - centre[1], at[2] - centre[2]];
+      local.set(node.id, moved);
+      radius = Math.max(radius, Math.hypot(moved[0], moved[1], moved[2]) + node.radius);
+    }
+    return { key, nodes: members, plugins, created, local, radius, held: true, centre };
+  }
+  // Unfolded by its own key, so feeds alike do not stand as clones.
+  const { local, radius } = molecule_build(members, randomFor_key(`turn:${key}`));
+  return { key, nodes: members, plugins, created, local, radius, held: false };
+}
+
+/**
+ * The coral as it grows: the particles stuck so far, bucketed for touch
+ * tests, how far it reaches, and where every node and arrival landed.
+ */
+class Coral {
+  /** The particles stuck so far, in the order they stuck. */
+  public readonly placed: Placed[] = [];
+  /** How far from the centre the coral reaches. */
+  public extent: number = 0;
+  /** The placed particles, bucketed by place. */
+  public readonly grid: Grid;
+
+  /**
+   * @param biggest - The widest particle's radius, which sizes the grid's cells.
+   * @param positions - Where each node lands; written as particles stick.
+   * @param arrival - Each node's feed's place in the order; written as particles stick.
+   */
+  constructor(biggest: number, private readonly positions: Positions, private readonly arrival: Record<string, number>) {
+    this.grid = new Grid(2 * biggest + STICK_GAP);
+  }
+
+  /**
+   * Sticks a particle at a centre: its molecule unfolds there.
+   *
+   * @param particle - The particle.
+   * @param index - Its place in the order.
+   * @param centre - Where it stuck.
+   */
+  public particle_settle(particle: Particle, index: number, centre: Vec3): void {
+    const holder: Placed = { particle, centre };
+    this.placed.push(holder);
+    this.grid.add(holder);
+    this.extent = Math.max(this.extent, Math.hypot(centre[0], centre[1], centre[2]) + particle.radius);
+    for (const node of particle.nodes) {
+      const local: Vec3 = particle.local.get(node.id) ?? [0, 0, 0];
+      // A held node stands exactly at its seed, to the last bit.
+      this.positions[node.id] = particle.held && node.seed !== undefined ? node.seed : [centre[0] + local[0], centre[1] + local[1], centre[2] + local[2]];
+      this.arrival[node.id] = index;
+    }
+  }
+}
+
+/**
+ * A particle's closest kin among those placed: the most alike, the newest among equals.
+ *
+ * @param particle - The walker.
+ * @param placed - The particles placed, at least one.
+ * @param weights - How much each plugin says.
+ * @returns The kin.
+ */
+function kin_find(particle: Particle, placed: ReadonlyArray<Placed>, weights: ReadonlyMap<string, number>): Placed {
+  let kin: Placed = placed[placed.length - 1] as Placed;
+  let kinLikeness: number = -1;
+  for (const other of placed) {
+    const likeness: number = feedLikeness_compute(particle.plugins, other.particle.plugins, weights);
+    if (likeness >= kinLikeness) { kin = other; kinLikeness = likeness; }
+  }
+  return kin;
+}
+
+/**
+ * Of the placed particles a walker touched, the one most like it.
+ *
+ * @param particle - The walker.
+ * @param touched - What it touched, at least one.
+ * @param weights - How much each plugin says.
+ * @returns That particle and how alike they are.
+ */
+function touchedBest_find(particle: Particle, touched: ReadonlyArray<Placed>, weights: ReadonlyMap<string, number>): TouchBest {
+  let best: Placed = touched[0] as Placed;
+  let bestLikeness: number = -1;
+  for (const other of touched) {
+    const likeness: number = feedLikeness_compute(particle.plugins, other.particle.plugins, weights);
+    if (likeness > bestLikeness) { best = other; bestLikeness = likeness; }
+  }
+  return { best, likeness: bestLikeness };
+}
+
+/**
+ * Walks a particle from a sphere round the coral toward its kin until it
+ * sticks: a random step with a drift toward the kin; a touch sticks as the
+ * likeness says, else the walker is pushed off and wanders on; out of
+ * steps, it sticks to its kin, a branch of its own.
+ *
+ * @param particle - The walker.
+ * @param coral - What has grown.
+ * @param biggest - The widest particle's radius.
+ * @param weights - How much each plugin says.
+ * @param random - The walker's own chance.
+ * @returns Where it stuck.
+ */
+function particle_walk(particle: Particle, coral: Coral, biggest: number, weights: ReadonlyMap<string, number>, random: () => number): Vec3 {
+  const kin: Placed = kin_find(particle, coral.placed, weights);
+  const launch: number = coral.extent + LAUNCH_MARGIN * particle.radius + biggest;
+  const step: number = Math.max(0.5, particle.radius * 0.5);
+  const start: Vec3 = direction_compute(random);
+  let at: Vec3 = [start[0] * launch, start[1] * launch, start[2] * launch];
+  let stuck: Vec3 | null = null;
+  for (let taken = 0; taken < STEP_BUDGET && stuck === null; taken++) {
+    const wander: Vec3 = direction_compute(random);
+    const toward: Vec3 = [kin.centre[0] - at[0], kin.centre[1] - at[1], kin.centre[2] - at[2]];
+    const distance: number = Math.max(1e-9, Math.hypot(toward[0], toward[1], toward[2]));
+    const heading: Vec3 = [
+      wander[0] * (1 - DRIFT) + (toward[0] / distance) * DRIFT,
+      wander[1] * (1 - DRIFT) + (toward[1] / distance) * DRIFT,
+      wander[2] * (1 - DRIFT) + (toward[2] / distance) * DRIFT,
+    ];
+    const next: Vec3 = [at[0] + heading[0] * step, at[1] + heading[1] * step, at[2] + heading[2] * step];
+    const touched: Placed[] = coral.grid.touching(next, particle.radius);
+    if (touched.length === 0) {
+      // Strayed too far: launched again from the sphere.
+      if (Math.hypot(next[0], next[1], next[2]) > launch * 2) {
+        const again: Vec3 = direction_compute(random);
+        at = [again[0] * launch, again[1] * launch, again[2] * launch];
+      } else {
+        at = next;
+      }
+      continue;
+    }
+    // A touch: it sticks as the likeness says, to the most alike it touched.
+    const { best, likeness } = touchedBest_find(particle, touched, weights);
+    if (random() < Math.max(STICK_FLOOR, likeness)) {
+      stuck = restingAgainst(best, at, particle.radius, random);
+      if (coral.grid.touching(stuck, particle.radius - 1e-6).some((other: Placed): boolean => other !== best && overlaps(stuck as Vec3, particle.radius, other))) stuck = null;
+    }
+    // Not this time: it is pushed off what it touched and wanders on,
+    // round the stranger toward its kin.
+    if (stuck === null) {
+      const off: Vec3 = restingAgainst(best, at, particle.radius, random);
+      const push: Vec3 = [off[0] - best.centre[0], off[1] - best.centre[1], off[2] - best.centre[2]];
+      const length: number = Math.max(1e-9, Math.hypot(push[0], push[1], push[2]));
+      at = [off[0] + (push[0] / length) * step, off[1] + (push[1] / length) * step, off[2] + (push[2] / length) * step];
+    }
+  }
+  // Out of steps: it sticks to its kin, a branch of its own.
+  return stuck ?? freeSpot_near(kin, particle.radius, coral.grid, random);
+}
+
+/**
  * Grows a space by accretion.
  *
  * Nodes of one `group` are one feed; a feed's time is the least
@@ -245,33 +427,7 @@ export function accretion_layout(
     if (node.group === null) { positions[node.id] = [0, 0, 0]; continue; }
     byGroup.set(node.group, [...(byGroup.get(node.group) ?? []), node]);
   }
-  const particles: Particle[] = [...byGroup].map(([key, members]): Particle => {
-    const plugins: Set<string> = new Set();
-    let created: number = Number.POSITIVE_INFINITY;
-    for (const node of members) {
-      const plugin: unknown = node.attrs?.['plugin'];
-      if (typeof plugin === 'string') plugins.add(plugin);
-      const at: unknown = node.attrs?.['createdAt'];
-      if (typeof at === 'number' && at < created) created = at;
-    }
-    if (members.every((node: LayoutNode): boolean => node.frozen === true && node.seed !== undefined)) {
-      // Already grown: it stays exactly where it stands, a ball round its own centre.
-      const seeds: Vec3[] = members.map((node: LayoutNode): Vec3 => node.seed as Vec3);
-      const centre: Vec3 = [0, 1, 2].map((axis: number): number => seeds.reduce((sum: number, at: Vec3): number => sum + (at[axis] as number), 0) / seeds.length) as Vec3;
-      const local: Map<string, Vec3> = new Map();
-      let radius: number = NODE_RADIUS;
-      for (const node of members) {
-        const at: Vec3 = node.seed as Vec3;
-        const moved: Vec3 = [at[0] - centre[0], at[1] - centre[1], at[2] - centre[2]];
-        local.set(node.id, moved);
-        radius = Math.max(radius, Math.hypot(moved[0], moved[1], moved[2]) + node.radius);
-      }
-      return { key, nodes: members, plugins, created, local, radius, held: true, centre };
-    }
-    // Unfolded by its own key, so feeds alike do not stand as clones.
-    const { local, radius } = molecule_build(members, randomFor_key(`turn:${key}`));
-    return { key, nodes: members, plugins, created, local, radius, held: false };
-  });
+  const particles: Particle[] = [...byGroup].map(([key, members]): Particle => particle_make(key, members));
   // Oldest first; a feed with no time after every timed one, by key.
   particles.sort((a: Particle, b: Particle): number => a.created - b.created || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
@@ -280,90 +436,16 @@ export function accretion_layout(
   const weights: Map<string, number> = pluginWeights_compute(feedsUsing, particles.length);
 
   const biggest: number = Math.max(NODE_RADIUS, ...particles.map((particle: Particle): number => particle.radius));
-  const grid: Grid = new Grid(2 * biggest + STICK_GAP);
-  const placed: Placed[] = [];
-  let extent: number = 0;
-
-  const settle = (particle: Particle, index: number, centre: Vec3): void => {
-    const holder: Placed = { particle, centre };
-    placed.push(holder);
-    grid.add(holder);
-    extent = Math.max(extent, Math.hypot(centre[0], centre[1], centre[2]) + particle.radius);
-    for (const node of particle.nodes) {
-      const local: Vec3 = particle.local.get(node.id) ?? [0, 0, 0];
-      // A held node stands exactly at its seed, to the last bit.
-      positions[node.id] = particle.held && node.seed !== undefined ? node.seed : [centre[0] + local[0], centre[1] + local[1], centre[2] + local[2]];
-      arrival[node.id] = index;
-    }
-  };
+  const coral: Coral = new Coral(biggest, positions, arrival);
   // What has grown stays: held feeds stand first, and only newcomers walk.
   particles.forEach((particle: Particle, index: number): void => {
-    if (particle.held && particle.centre !== undefined) settle(particle, index, particle.centre);
+    if (particle.held && particle.centre !== undefined) coral.particle_settle(particle, index, particle.centre);
   });
   particles.forEach((particle: Particle, index: number): void => {
     if (particle.held) return;
     const random: () => number = randomFor_key(`accrete:${particle.key}`);
-    let centre: Vec3;
-    if (placed.length === 0) {
-      centre = [0, 0, 0];
-    } else {
-      // Its closest kin: the most alike, the newest among equals.
-      let kin: Placed = placed[placed.length - 1] as Placed;
-      let kinLikeness: number = -1;
-      for (const other of placed) {
-        const likeness: number = feedLikeness_compute(particle.plugins, other.particle.plugins, weights);
-        if (likeness >= kinLikeness) { kin = other; kinLikeness = likeness; }
-      }
-      const launch: number = extent + LAUNCH_MARGIN * particle.radius + biggest;
-      const step: number = Math.max(0.5, particle.radius * 0.5);
-      const start: Vec3 = direction_compute(random);
-      let at: Vec3 = [start[0] * launch, start[1] * launch, start[2] * launch];
-      let stuck: Vec3 | null = null;
-      for (let taken = 0; taken < STEP_BUDGET && stuck === null; taken++) {
-        const wander: Vec3 = direction_compute(random);
-        const toward: Vec3 = [kin.centre[0] - at[0], kin.centre[1] - at[1], kin.centre[2] - at[2]];
-        const distance: number = Math.max(1e-9, Math.hypot(toward[0], toward[1], toward[2]));
-        const heading: Vec3 = [
-          wander[0] * (1 - DRIFT) + (toward[0] / distance) * DRIFT,
-          wander[1] * (1 - DRIFT) + (toward[1] / distance) * DRIFT,
-          wander[2] * (1 - DRIFT) + (toward[2] / distance) * DRIFT,
-        ];
-        const next: Vec3 = [at[0] + heading[0] * step, at[1] + heading[1] * step, at[2] + heading[2] * step];
-        const touched: Placed[] = grid.touching(next, particle.radius);
-        if (touched.length === 0) {
-          // Strayed too far: launched again from the sphere.
-          if (Math.hypot(next[0], next[1], next[2]) > launch * 2) {
-            const again: Vec3 = direction_compute(random);
-            at = [again[0] * launch, again[1] * launch, again[2] * launch];
-          } else {
-            at = next;
-          }
-          continue;
-        }
-        // A touch: it sticks as the likeness says, to the most alike it touched.
-        let best: Placed = touched[0] as Placed;
-        let bestLikeness: number = -1;
-        for (const other of touched) {
-          const likeness: number = feedLikeness_compute(particle.plugins, other.particle.plugins, weights);
-          if (likeness > bestLikeness) { best = other; bestLikeness = likeness; }
-        }
-        if (random() < Math.max(STICK_FLOOR, bestLikeness)) {
-          stuck = restingAgainst(best, at, particle.radius, random);
-          if (grid.touching(stuck, particle.radius - 1e-6).some((other: Placed): boolean => other !== best && overlaps(stuck as Vec3, particle.radius, other))) stuck = null;
-        }
-        // Not this time: it is pushed off what it touched and wanders on,
-        // round the stranger toward its kin.
-        if (stuck === null) {
-          const off: Vec3 = restingAgainst(best, at, particle.radius, random);
-          const push: Vec3 = [off[0] - best.centre[0], off[1] - best.centre[1], off[2] - best.centre[2]];
-          const length: number = Math.max(1e-9, Math.hypot(push[0], push[1], push[2]));
-          at = [off[0] + (push[0] / length) * step, off[1] + (push[1] / length) * step, off[2] + (push[2] / length) * step];
-        }
-      }
-      // Out of steps: it sticks to its kin, a branch of its own.
-      centre = stuck ?? freeSpot_near(kin, particle.radius, grid, random);
-    }
-    settle(particle, index, centre);
+    const centre: Vec3 = coral.placed.length === 0 ? [0, 0, 0] : particle_walk(particle, coral, biggest, weights, random);
+    coral.particle_settle(particle, index, centre);
     if (index % 8 === 0) onProgress(index / Math.max(1, particles.length));
   });
   onProgress(1);
