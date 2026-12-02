@@ -608,7 +608,26 @@ describe('line_execute — control flow', () => {
       });
       await line_execute(line);
       expect(mockWhoami).toHaveBeenCalledTimes(1);
+      expect(process.exitCode).toBe(1);
     }
+  });
+
+  it('a line that throws before it set a status ends 1, then the throw goes on', async () => {
+    mockPluginExecutable.mockRejectedValueOnce(new Error('the backend fell over'));
+    const ended = jest.fn();
+    await expect(line_execute('whoami', { ended })).rejects.toThrow('the backend fell over');
+    expect(ended).toHaveBeenCalledWith(1);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('a list a STOP cut short ends interrupted, though the command stopped answered ok', async () => {
+    mockWhoami.mockImplementationOnce(async (): Promise<CommandEnvelope> => {
+      line_abort();
+      return { status: 'ok', rendered: '' };
+    });
+    await line_execute('whoami; whoami');
+    expect(mockWhoami).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBe(130);
   });
 
   it('with stop-on-error set, a failure stops the list unless a || or && after it guards it', async () => {
@@ -884,6 +903,20 @@ describe('an assignment line', () => {
       async (): Promise<CommandEnvelope[]> => [{ status: 'ok', rendered: 'rudolph\n' }]);
     expect(envelopes).toEqual([{ status: 'ok', rendered: 'rudolph\n' }]);
     expect(variable_get('A')?.answer).toMatchObject({ kind: 'text', source: 'whoami' });
+  });
+
+  it('ends with the captured command\'s own status when it failed, the name unchanged and the failure said', async () => {
+    mockWhoami.mockResolvedValueOnce({ status: 'ok', rendered: '', model: RUN });
+    await line_execute('A=$(whoami)');
+    mockShellCommand.mockResolvedValueOnce(7);
+    await line_execute('A=$(!exit 7)');
+    expect(mockShellCommand).toHaveBeenCalledWith('exit 7');
+    expect(process.exitCode).toBe(7);
+    expect(variable_get('A')?.answer.data).toEqual(RUN.data);
+    expect(output.errText_get()).toContain('A=$(…): the command failed; A is unchanged');
+    // A line the assignment itself refuses still ends 1.
+    await line_execute('A=sag cohort');
+    expect(process.exitCode).toBe(1);
   });
 
   it('holds one word, and refuses a value that is several', async () => {

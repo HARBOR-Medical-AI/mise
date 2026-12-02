@@ -10,8 +10,8 @@
  * @module
  */
 
-import type { CommandEnvelope } from '@fnndsc/cumin';
 import type { BrasaEngine, LineOptions } from '@fnndsc/brasa';
+import type { CommandEnvelope } from '@fnndsc/cumin';
 import chalk from 'chalk';
 import { builtin_prompt } from '../builtins/sys/prompt.js';
 

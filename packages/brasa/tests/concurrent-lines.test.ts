@@ -39,6 +39,13 @@ describe('a line\'s exit status', () => {
     expect(process.exitCode).toBe(2);
   });
 
+  it('a line that throws keeps a failing status it set, and ends 1 when it set none', async () => {
+    const heard: number[] = [];
+    await expect(exitScope_run(async (): Promise<void> => { exitCode_set(3); throw new Error('three'); }, (code: number): void => { heard.push(code); })).rejects.toThrow('three');
+    await expect(exitScope_run(async (): Promise<void> => { throw new Error('none'); }, (code: number): void => { heard.push(code); })).rejects.toThrow('none');
+    expect(heard).toEqual([3, 1]);
+  });
+
   it('is the process\'s outside any line, as a test calling a handler reads it', () => {
     exitCode_set(1);
     expect(process.exitCode).toBe(1);

@@ -99,6 +99,8 @@ jest.unstable_mockModule('../src/core/engine.js', () => ({
     const moved: RegExpMatchArray | null = line.match(/^cd (\S+)$/);
     if (moved !== null) cwd = moved[1] as string;
     if (line === 'interrupt') throw new Error('interrupted');
+    // A STOP pressed while the line runs: the command it reached answers ok all the same.
+    if (line === 'held; skipped') (await import('../src/core/cancellation.js')).commandCancellation_abort();
     const capture: RegExpMatchArray | null = line.match(/^([A-Z])=\$\((.*)\)$/);
     if (capture !== null) variables.set(capture[1] as string, { answer: { source: capture[2] as string, kind: 'run.scheduled', rows: [], data: { instanceId: 4813 } }, readOnly: false });
     // A line whose question was answered no: taken, and marked declined.
@@ -352,6 +354,15 @@ describe('play', () => {
     const envelope = await builtin_play(['f.mise']);
     expect(ran).toEqual(['cd /nope || pwd', 'ls']);
     expect(envelope.status).toBe('ok');
+  });
+
+  it('starts no line after one a STOP reached, and fails', async () => {
+    stored = ['held; skipped', 'after'].join('\n');
+    const { commandCancellation_run } = await import('../src/core/cancellation.js');
+    const envelope = await commandCancellation_run(() => builtin_play(['f.mise']));
+    expect(ran).toEqual(['held; skipped']);
+    expect(envelope.status).toBe('error');
+    expect(process.exitCode).not.toBe(0);
   });
 
   it('stops where the trouble is, and says which line', async () => {

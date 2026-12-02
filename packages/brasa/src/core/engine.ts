@@ -305,6 +305,9 @@ async function shellEscape_execute(
   }
 }
 
+/** The status of a list a STOP cut short whose last command run had not failed: a shell's for SIGINT. */
+const EXIT_INTERRUPTED: number = 130;
+
 /**
  * Runs one segment of a command list from a cleared exit status, so the
  * status it leaves is its own. A segment that throws says why and ends 1.
@@ -332,7 +335,8 @@ async function listSegment_run(command: string): Promise<CommandEnvelope[]> {
  * exit status is the last run segment's: `a || b` with `a` failing and
  * `b` succeeding ends 0.
  *
- * A stopped line runs nothing after the segment that was stopped. With
+ * A stopped line runs nothing after the segment that was stopped, and a
+ * list it cut short ends with its failure, or {@link EXIT_INTERRUPTED}. With
  * stop-on-error set, a segment that fails ends the list unless a `&&` or
  * `||` after it guards it, as `sh -e` does; the envelopes collected so far
  * are returned and no total time is printed.
@@ -353,7 +357,11 @@ async function batch_execute(
     if ((when === 'success' && !succeeded) || (when === 'failure' && succeeded)) continue;
     envelopes.push(...await listSegment_run(command));
     succeeded = exitCode_read() === 0;
-    if (commandCancellation_stopped()) return envelopes;
+    if (commandCancellation_stopped()) {
+      // A list the operator stopped short did not run through: it ends with the failure it had, or as interrupted.
+      if (succeeded && at < commands.length - 1) exitCode_set(EXIT_INTERRUPTED);
+      return envelopes;
+    }
     const guarded: boolean = (commands[at + 1]?.when ?? 'always') !== 'always';
     if (!succeeded && stopOnError && !guarded) return envelopes;
   }

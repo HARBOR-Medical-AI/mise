@@ -76,8 +76,9 @@ describe('resources_getList', () => {
     await expect(resource.resources_getList({ name: 'item' })).rejects.toThrow('400 unknown query param');
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenLastCalledWith({ limit: 100, offset: 0, name: 'item' });
-    // What is read now is a fresh question's answer (here, nothing), never the refused query's predecessor.
+    // What is read now is the refused query's answer: nothing. No request is made without the search.
     expect(await resource.resourceFields_get()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('an exact field matches as CUBE matches it: its rows come as given, never filtered here by substring', async () => {
@@ -88,6 +89,24 @@ describe('resources_getList', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith({ limit: 100, offset: 0, id: '1' });
     expect((await resource.resourceFields_get())?.items).toHaveLength(12);
+  });
+
+  it('a bounded search whose page did not come answers no rows: it is never asked again without its search', async () => {
+    const fetch = jest.fn(async (params: Record<string, unknown>) => ('name' in params ? null : listResource_make(rows_make(3))));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never, 'Filtered');
+    const answer: FilteredResourceData | null = await resource.resources_listAndFilterByOptions({ name: 'item-9', limit: 5 });
+    expect(answer?.tableData ?? []).toEqual([]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining("Filtered resource list returned 'undefined' or 'null'"));
+  });
+
+  it('a fresh resource nothing was asked of still loads its collection when its rows are read', async () => {
+    const fetch = jest.fn(async () => listResource_make(rows_make(3)));
+    const resource: ChRISResource = new ChRISResource();
+    resource.binding_applyGet({}, fetch as never);
+    expect((await resource.resourceFields_get())?.items).toHaveLength(3);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('rethrows when CUBE does not answer', async () => {

@@ -18,6 +18,7 @@ import chalk from 'chalk';
 import { Readable, Writable } from 'stream';
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
 import { readFileSync } from 'fs';
+import { constants as osConstants } from 'node:os';
 import { ReadStream } from 'node:tty';
 import type { Surface, SurfaceCapabilities, PromptRequest, LocalEditRequest, LocalEditResult } from '@fnndsc/brasa';
 import { segment_pipeThrough, file_read, privateTemp_write, suffix_safe, type PrivateTemp } from '@fnndsc/brasa';
@@ -615,6 +616,23 @@ function localEdit_run(request: LocalEditRequest): Promise<LocalEditResult> {
 }
 
 /**
+ * The exit status a shell gives a command a signal ended: 128 plus the
+ * signal's number (SIGTERM is 143).
+ *
+ * @param signal - The signal that ended it, as a process's `close` says it; null when none did.
+ * @returns The status, or null when no signal ended it or the signal has no number here.
+ *
+ * @example
+ * ```ts
+ * signalExit_code('SIGTERM'); // 143
+ * ```
+ */
+function signalExit_code(signal: NodeJS.Signals | null): number | null {
+  if (signal === null) return null;
+  return 128 + osConstants.signals[signal];
+}
+
+/**
  * Runs a host-shell command on this CLI machine with direct terminal access.
  *
  * @param command - The shell command without the leading `!`.
@@ -652,7 +670,8 @@ function shellCommand_run(command: string): Promise<number> {
       env: process.env,
     });
     child.once('error', (error: Error): void => { settle(); reject(error); });
-    child.once('close', (code: number | null): void => { settle(); resolve(code ?? 1); });
+    // A command a signal ended exits as a shell says it: 128 plus the signal's number.
+    child.once('close', (code: number | null, signal: NodeJS.Signals | null): void => { settle(); resolve(code ?? signalExit_code(signal) ?? 1); });
   });
 }
 

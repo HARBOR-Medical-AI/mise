@@ -93,6 +93,21 @@ describe('cliSurface capabilities', () => {
     interrupt_set(false);
   });
 
+  it('a host command a signal ended exits 128 plus its number; an exit of its own is kept', async () => {
+    spawnMock.mockImplementationOnce(() => {
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit('close', null, 'SIGTERM'));
+      return child;
+    });
+    await expect(cliSurface_create().shellCommand('kill -TERM $$')).resolves.toBe(143);
+    spawnMock.mockImplementationOnce(() => {
+      const child = new EventEmitter();
+      process.nextTick(() => child.emit('close', 7, null));
+      return child;
+    });
+    await expect(cliSurface_create().shellCommand('exit 7')).resolves.toBe(7);
+  });
+
   it('runs a shell command on the CLI host with inherited terminal I/O', async () => {
     await expect(cliSurface_create().shellCommand('pwd')).resolves.toBe(0);
     expect(spawnMock).toHaveBeenCalledWith('pwd', {

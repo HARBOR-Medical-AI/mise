@@ -40,7 +40,7 @@ import { duration_parse } from '../../lib/duration.js';
 import { recorderMuted_run } from '../../session/recorder.js';
 import { session } from '../../session/index.js';
 import { sink_dataLine, sink_errLine } from '../../core/sink.js';
-import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
+import { commandCancellation_enable, commandCancellation_signalGet, commandCancellation_stopped } from '../../core/cancellation.js';
 import { backendInstalled_get, type LineState, type LineStatusProvider } from '../../core/backend.js';
 import { exitCode_read, exitCode_set } from '../../core/handlerRun.js';
 import { reference_changedBy, reference_isReserved, reference_resolve, unresolvedStands_run, type LinesPassed } from '../../core/expansion.js';
@@ -565,6 +565,12 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
       if (envelopes.some((envelope: CommandEnvelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND)) {
         sink_dataLine(chalk.gray(`play: stopped at your answer to ${parsed.manifest}:${line.number}; the lines after it did not run`));
         declinedAt = line.number;
+        break;
+      }
+      // A STOP during the line stops the play there: the next line is never started.
+      if (commandCancellation_stopped()) {
+        sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}:${String(line.number)}; the lines after it did not run`));
+        stoppedAt = line.number;
         break;
       }
       if (exitCode_read() !== 0) {

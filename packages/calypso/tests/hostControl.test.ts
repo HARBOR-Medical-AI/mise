@@ -83,6 +83,9 @@ describe('the readout and the runners', () => {
     expect(code).toBe(3);
     expect(out).toEqual(expect.arrayContaining([['data', 'out'], ['err', 'err']]));
   });
+  it('a host command a signal ended returns 128 plus its number, as a shell says it', async () => {
+    expect(await hostShell_run('kill -TERM $$', (): void => undefined)).toBe(143);
+  });
   it('a cancelled host command is killed, its whole group, and says it was stopped', async () => {
     const controller: AbortController = new AbortController();
     const out: string[] = [];

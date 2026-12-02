@@ -66,6 +66,8 @@ export class ChRISResource {
   private _resourceCollection: ListResource | Resource | null = null;
   private _resourceArrayItems: Item[] | null = null;
   private _resourceArray: ItemResource[] | null | undefined = null;
+  /** Whether a query has been asked of this resource: once one has, its answer (or none) is what is read. */
+  private _queryAsked: boolean = false;
   private _resourceItem: ItemResource | null = null;
   private resourceMethod: ((params: ListOptions) => Promise<ListResource | Resource>) | null = null;
   private _lazyMethodName: string | null = null;
@@ -599,7 +601,10 @@ export class ChRISResource {
     options?: ListOptions | null,
     fields?: string
   ): Promise<ResourcesByFields | null> {
-    if (!this._resourceCollection) {
+    // Only a resource nothing has been asked of yet loads its collection here. One whose query came
+    // back with nothing, or was refused, has no rows: asking again without that query would answer
+    // a broader question than the one asked.
+    if (!this._resourceCollection && !this._queryAsked) {
       await this.resources_getList();
     }
     if (!this._resourceArrayItems) {
@@ -697,6 +702,7 @@ export class ChRISResource {
     this._resourceCollection = null;
     this._resourceArray = null;
     this._resourceArrayItems = null;
+    this._queryAsked = true;
 
     await this.lazyBinding_resolve();
 

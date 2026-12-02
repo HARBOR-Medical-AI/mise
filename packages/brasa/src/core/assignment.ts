@@ -86,8 +86,12 @@ export async function assignment_execute(assignment: Assignment, line: string, r
   // The capture's status is its own: one an earlier command left set is never its failure.
   exitCode_set(0);
   const envelopes: CommandEnvelope[] = await sinkScope_run(tee, (): Promise<CommandEnvelope[]> => run(assignment.capture));
-  if (exitCode_read() !== 0) {
-    return [...envelopes, ...assignment_refuse(`${name}=$(…): the command failed; ${name} is unchanged`)];
+  // A capture that failed leaves the name as it was, and the line ends with the command's own status.
+  const captured: number = exitCode_read();
+  if (captured !== 0) {
+    const refused: CommandEnvelope[] = assignment_refuse(`${name}=$(…): the command failed; ${name} is unchanged`);
+    exitCode_set(captured);
+    return [...envelopes, ...refused];
   }
 
   // The answer is the last model the line gave: a pipe's is its last

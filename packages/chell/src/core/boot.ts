@@ -12,8 +12,6 @@
  * @module
  */
 import * as os from 'os';
-import { existsSync } from 'fs';
-import path from 'path';
 import chalk from 'chalk';
 import { REPL } from './repl.js';
 import { session, homePath_derive } from '@fnndsc/brasa';
@@ -42,7 +40,7 @@ import { surfaceLine_execute } from './surfaceDispatch.js';
 import { game_play, gameShow_find, gameTerminal_is, type GameShow } from './gamePlayer.js';
 import { greeting_print } from './greeting.js';
 import { versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, type PackageInfo } from '@fnndsc/brasa';
-import { path_quote } from '@fnndsc/menu';
+import { script_execute } from './scriptRun.js';
 import {
   daemonSession_run,
   queryCheckpoint_flush,
@@ -147,29 +145,6 @@ function localTime_format(): string {
   const dateStr: string = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const timeStr: string = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
   return `${dateStr} ${timeStr} ${offsetStr}`;
-}
-
-/**
- * Runs a chell script file: as a manifest, through `play`. A script and a
- * manifest are one format (kernel lines, `#` comments, an optional `@`
- * header) with one runner, so a script stops at its first refused line as a
- * manifest does, says which, and exits non-zero. `-e` asked for exactly
- * that and is still accepted. A shebang first line is a comment.
- *
- * The path is the host's: it is made absolute here, so `play` finds the file
- * beside the engine rather than a CFS file that happens to share its name.
- *
- * @param engine - The engine that runs the play.
- * @param scriptPath - Path to the script file, on this host.
- * @returns A Promise that resolves when the play ends.
- */
-async function script_execute(engine: BrasaEngine, scriptPath: string): Promise<void> {
-  if (!existsSync(scriptPath)) {
-    console.error(chalk.red(`Error: Script file not found: ${scriptPath}`));
-    process.exit(1);
-  }
-  const absolute: string = path.resolve(scriptPath);
-  await surfaceLine_execute(engine, `play ${path_quote(absolute)}`);
 }
 
 type BootLogger = ReturnType<typeof bootLogger_create>;
@@ -678,9 +653,10 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
 
   if (config.mode === 'script' && config.scriptFile) {
     await queryCheckpoint_prime(currentContext.user ?? undefined);
-    await script_execute(engine, config.scriptFile);
+    // The run exits with its script's status, heard as the play ends, as `-c` exits with its line's.
+    const scriptExit: number = await script_execute(engine, config.scriptFile);
     await queryCheckpoint_flush();
-    process.exit(process.exitCode || 0);
+    process.exit(scriptExit);
   }
 
   // --- Interactive Mode ---
