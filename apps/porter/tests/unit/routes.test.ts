@@ -9,13 +9,15 @@ import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import { connect as netConnect, createServer as createNetServer, type AddressInfo, type Socket as NetSocket } from 'node:net';
 import { createServer, get as httpGet, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { SessionRegistry } from '../../src/registry.js';
-import { upstreamPath_build, mountUrl_split, berthHttp_derive, cookieGrant_read, type PorterApp } from '../../src/app.js';
+import { type PorterApp } from '../../src/app.js';
+import { cookieGrant_read } from '../../src/routes/doorRequest.js';
+import { upstreamPath_build, mountUrl_split, berthHttp_derive } from '../../src/routes/mount.js';
 import { doorApp_build as porterApp_build, DOOR_ORIGIN } from './fromDoor.js';
 import type { Berth, BerthAccess, BootListener, BootReport, SessionHost } from '../../src/host/sessionHost.js';
 import type { PorterConfig } from '../../src/config.js';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { chmodSync } from 'node:fs';
-import { TokenStore } from '../../src/tokens.js';
+import { TokenStore, type TokenCheck } from '../../src/tokens.js';
 import { GrantStore } from '../../src/grants.js';
 import { cubeAdmin_check, type AdminAnswer, type AdminVerdict } from '../../src/cube/auth.js';
 import { tmpdir } from 'node:os';
@@ -1892,6 +1894,32 @@ describe('door tokens (chell auth)', () => {
     await door.app.close();
   });
 
+  it('says a failed drop of a lapsed renewal through the porter\'s own log, called on its options, and drops it at a later tick', async () => {
+    let failing: number = 0;
+    const store: TokenStore = new TokenStore(join(tokensDir, 'drops-said.json'), 30, (): Date => new Date(), {
+      read_after: async (): Promise<void> => { if (failing > 0) { failing -= 1; throw new Error('the store is busy'); } },
+    });
+    let clock: number = Date.now();
+    // A log that is a method of the options object: it reaches its lines through its receiver.
+    const options = {
+      installed: {}, config: { ...config, tokensFile: join(tokensDir, 'drops-said.json') }, host, tokens: store, now: (): number => clock, sweepMs: 20,
+      mint: async (_c: string, username: string) => ({ token: `TOKEN-${username}` }),
+      lines: [] as string[],
+      log(this: { lines: string[] }, line: string): void { this.lines.push(line); },
+    };
+    const door: PorterApp = await porterApp_build(options);
+    await door.app.ready();
+    const standing = await store.mint('chris@https://cube.example.org/api/v1/', 'chris', 'chris@titan');
+    const { code } = (await door.app.inject({ method: 'POST', url: '/auth/device', payload: { host: 'titan' } })).json() as { code: string };
+    await door.app.inject({ method: 'POST', url: '/login', headers: { 'content-type': 'application/json', origin: DOOR_ORIGIN }, payload: { username: 'chris', password: 'right', code } });
+    failing = 2;
+    clock += 11 * 60 * 1000;
+    for (let i = 0; i < 100 && (await store.list()).length > 1; i++) await new Promise((resolve) => { setTimeout(resolve, 10); });
+    expect(options.lines.filter((line: string): boolean => line.includes('could not be dropped yet'))).toHaveLength(2);
+    expect((await store.list()).map((t) => t.hash)).toEqual([standing.record.hash]);
+    await door.app.close();
+  });
+
   it('a code that expires during its mint, whose drop then fails, is dropped at a later tick and leaves the standing token', async () => {
     let release: () => void = (): void => undefined;
     let hold: boolean = false;
@@ -2155,6 +2183,29 @@ describe('door tokens (chell auth)', () => {
     expect(host.spawned).toEqual([]);
     expect(host.restarted).toEqual([]);
     expect(said.filter((line) => line.includes('joins the boot already under way'))).toHaveLength(2);
+  });
+
+  it('a token login looks for a boot under way in the same turn as its token is admitted: a boot that settles just after is still joined', async () => {
+    host.found = null;
+    host.report = { state: 'booting', lines: [] };
+    /** A store that lets the boot settle one turn after it admits a token. */
+    class SettlingStore extends TokenStore {
+      login_authorize(bearer: string, identityOf: (user: string) => string): Promise<TokenCheck> {
+        return super.login_authorize(bearer, identityOf).then((checked: TokenCheck): TokenCheck => {
+          queueMicrotask((): void => { queueMicrotask((): void => { host.report = null; }); });
+          return checked;
+        });
+      }
+    }
+    const store: SettlingStore = new SettlingStore(join(tokensDir, 'settling.json'), 30);
+    const lines: string[] = [];
+    const door: PorterApp = await porterApp_build({ installed: {}, config: { ...config, tokensFile: join(tokensDir, 'settling.json') }, host, tokens: store, log: (line: string): void => { lines.push(line); } });
+    const minted = await store.mint('chris@https://cube.example.org/api/v1/', 'chris', 'laptop');
+    const login = await door.app.inject({ method: 'POST', url: '/login', headers: { accept: 'application/json', authorization: `Bearer ${minted.token}` } });
+    expect(login.json()).toMatchObject({ state: 'starting' });
+    expect(host.restarted).toEqual([]);
+    expect(lines.some((line: string): boolean => line.includes('joins the boot already under way'))).toBe(true);
+    await door.app.close();
   });
 
   it('refuses an unknown, a malformed and an expired token by name, and says so in the journal', async () => {

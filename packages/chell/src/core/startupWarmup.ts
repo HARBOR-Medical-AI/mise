@@ -385,7 +385,393 @@ export async function startupWarmup_run(
 }
 
 /**
+ * Restores the checkpoints a connected identity left: its folder listings
+ * (stale-marked: the first `ls` anywhere already listed renders at once and
+ * revalidates behind itself; the row reports age as well as count, because a
+ * count alone says nothing about whether the restore is worth having) and
+ * what has already been asked of a PACS (expensive to build — every row of
+ * the collection drags its compressed result — and cheap to keep, so it is
+ * restored rather than swept again). Each is then watched and written.
+ *
+ * @param reporter - Host status logger, or null.
+ * @returns The identity whose checkpoints were restored, or null when the session names none.
+ */
+async function checkpoints_restore(reporter: StartupWarmupReporter | null): Promise<string | null> {
+  const identity: string | null = await sessionIdentity_name();
+  if (identity === null) return null;
+  flushIdentity = identity;
+  const listings: ListCheckpointRestoreResult = await listCheckpoint_restore(identity);
+  listCheckpoint_watch(identity);
+  reporter?.log(
+    listings.restored ? 'ok' : 'skip',
+    'Folders',
+    listings.restored
+      ? `Restored ${count_noun(listings.count, 'folder listing')}${restoreAge_describe()}, stale until revisited`
+      : (listings.reason ?? 'No folder-listing checkpoint'),
+  );
+  const queries: QueryIndexRestoreResult = await queryIndexCheckpoint_restore(identity);
+  // The index now holds the whole of this identity's checkpoint, and is written as it stands from here.
+  // Said after the restore, never before it: until then a write adds to the file and replaces nothing.
+  // (Not heard, as the watcher is not installed, if someone else connected while the disk was read.)
+  if (queries.restored || queries.reason === 'no query index') queryIndexCheckpoint_hold(identity);
+  queryIndexCheckpoint_watch(identity);
+  reporter?.log(
+    queries.restored ? 'ok' : 'skip',
+    'Queries',
+    queries.restored
+      ? `Restored ${count_noun(queries.count, 'PACS query', 'PACS queries')} already asked`
+      : (queries.reason ?? 'No PACS query index'),
+  );
+  return identity;
+}
+
+/**
+ * Prefetches `/bin` for completions, a step that blocks boot: its plugin and
+ * pipeline counts, or its failure, which gates.
+ *
+ * @param interactive - Whether progress may use an interactive spinner.
+ * @param reporter - Host status logger, or null.
+ * @param result - The warm-up's counts and failures; written.
+ */
+async function pluginsStep_run(interactive: boolean, reporter: StartupWarmupReporter | null, result: StartupWarmupCache): Promise<void> {
+  const pluginsResult: PrefetchResult = await startupPrefetch_retry(
+    'Plugins',
+    'Prefetching /bin for completions',
+    interactive,
+    reporter,
+    async (): Promise<PrefetchResult> => {
+      const listingResult: Result<ListingItem[]> = await vfs.data_get('/bin');
+      if (listingResult.ok) {
+        return {
+          ok: true,
+          count: listingResult.value.filter((item: ListingItem): boolean => item.type === 'plugin').length,
+          pipelineCount: listingResult.value.filter((item: ListingItem): boolean => item.type === 'pipeline').length,
+        };
+      }
+      const error: StackMessage | undefined = errorStack.stack_pop();
+      return { ok: false, message: error ? error_stripDebugPrefix(error.message) : 'Failed to prefetch /bin' };
+    },
+  );
+  if (pluginsResult.ok) {
+    result.plugins = pluginsResult.count;
+    result.pipelines = pluginsResult.pipelineCount;
+    reporter?.log('ok', 'Plugins', `Cached ${count_noun(pluginsResult.count ?? 0, 'plugin')}`);
+    reporter?.log('ok', 'Pipelines', `Cached ${count_noun(pluginsResult.pipelineCount ?? 0, 'pipeline')}`);
+  } else {
+    result.failures.push('Plugins');
+    reporter?.log('fail', 'Plugins', pluginsResult.message || 'Failed to prefetch /bin');
+  }
+}
+
+/**
+ * Resolves `/etc/group` behind the prompt.
+ *
+ * @param reporter - Host status logger, or null.
+ * @param reportSettlement - Whether outcomes arriving after boot are reported.
+ * @param result - The warm-up's deferred steps; written.
+ */
+function groupsStep_defer(reporter: StartupWarmupReporter | null, reportSettlement: boolean, result: StartupWarmupCache): void {
+  if (session.offline) {
+    reporter?.log('skip', 'Groups', 'Offline mode');
+    return;
+  }
+  result.deferred.push(warmup_defer(
+    'Groups',
+    'Resolving /etc/group behind the prompt',
+    reporter,
+    reportSettlement,
+    async (): Promise<PrefetchResult> => {
+      const projection: Result<string> = await vfsDispatcher.read('/etc/group');
+      if (projection.ok) {
+        const count: number = projection.value.split('\n').filter(Boolean).length;
+        return { ok: true, count };
+      }
+      const error: StackMessage | undefined = errorStack.stack_pop();
+      return { ok: false, message: error?.message ?? 'Failed to resolve /etc/group' };
+    },
+    (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'group')}`,
+  ));
+}
+
+/**
+ * Indexes the PACS query back catalogue behind the prompt. It resumes from
+ * the index's floor, so a restored index walks only what arrived since — and
+ * a cold one pays the whole walk once, behind the prompt, never in front of
+ * a query.
+ *
+ * @param reporter - Host status logger, or null.
+ * @param reportSettlement - Whether outcomes arriving after boot are reported.
+ * @param checkpointIdentity - The identity whose checkpoints this boot restored, or null.
+ * @returns The deferred step.
+ */
+function queriesSweep_defer(reporter: StartupWarmupReporter | null, reportSettlement: boolean, checkpointIdentity: string | null): DeferredWarmup {
+  return warmup_defer(
+    'Queries',
+    'Indexing prior PACS queries behind the prompt',
+    reporter,
+    reportSettlement,
+    async (): Promise<PrefetchResult> => {
+      // Every identity's queries, not just this one's: the index is also
+      // the log that `/net/pacs/queries` lists, and that log has always
+      // shown whatever CUBE holds. A replay stays scoped to the asking
+      // identity by the index key, not by what was swept.
+      const swept: Result<QuerySweepResult> = await queryIndex_sweep();
+      if (!swept.ok) {
+        const error: StackMessage | undefined = errorStack.stack_pop();
+        return { ok: false, message: error?.message ?? 'Failed to index prior PACS queries' };
+      }
+      if (swept.value.bounded) {
+        return {
+          ok: false,
+          message: `${count_noun(swept.value.total, 'PACS query', 'PACS queries')} indexed, stopped at the page bound — the index is incomplete`,
+        };
+      }
+      // Made durable here rather than left to the debounced writer: that
+      // timer is unref'd, so a one-shot `chell -c` would exit before it
+      // fired and throw away a walk of the whole collection. The sweep is
+      // the expensive thing; it is saved the moment it is worth saving.
+      if (checkpointIdentity !== null) {
+        await queryIndexCheckpoint_save(checkpointIdentity).catch((): void => {
+          /* the debounced writer retries on the next mutation */
+        });
+      }
+      return {
+        ok: true,
+        count: swept.value.total,
+        pipelineCount: swept.value.indexed,
+      };
+    },
+    // The amount of queries the index holds, and how many this top-up added
+    // — a resume that found nothing new says just the total, not "1".
+    (outcome: PrefetchResult): string => {
+      const total: number = outcome.count ?? 0;
+      const fresh: number = outcome.pipelineCount ?? 0;
+      return `${count_noun(total, 'PACS query', 'PACS queries')} indexed${fresh > 0 ? `, ${fresh} new` : ''}`;
+    },
+  );
+}
+
+/**
+ * Warms the identity's feeds, `/PUBLIC`, `/SHARED` and the PACS query index, all behind the prompt.
+ *
+ * @param flags - Resource caches selected by the host's boot flags.
+ * @param user - Authenticated username used to construct the feed path.
+ * @param reporter - Host status logger, or null.
+ * @param reportSettlement - Whether outcomes arriving after boot are reported.
+ * @param checkpointIdentity - The identity whose checkpoints this boot restored, or null.
+ * @param result - The warm-up's deferred steps; written.
+ */
+function feedSteps_defer(
+  flags: StartupWarmupFlags,
+  user: string | undefined,
+  reporter: StartupWarmupReporter | null,
+  reportSettlement: boolean,
+  checkpointIdentity: string | null,
+  result: StartupWarmupCache,
+): void {
+  if (session.offline || !flags.feeds) {
+    reporter?.log('skip', 'Feeds', session.offline ? 'Offline mode' : 'Prefetch disabled');
+    return;
+  }
+  const feedPath: string | undefined = user ? `/home/${user}/feeds` : undefined;
+  if (feedPath) {
+    result.deferred.push(warmup_defer(
+      'Feeds',
+      `Warming ${feedPath} behind the prompt`,
+      reporter,
+      reportSettlement,
+      (): Promise<PrefetchResult> => prefetch_path(feedPath),
+      (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from ${feedPath}`,
+    ));
+  } else {
+    reporter?.log('skip', 'Feeds', 'No user context');
+  }
+
+  if (flags.publicFeeds) {
+    result.deferred.push(warmup_defer(
+      'Public',
+      'Warming /PUBLIC behind the prompt',
+      reporter,
+      reportSettlement,
+      (): Promise<PrefetchResult> => prefetch_path('/PUBLIC'),
+      (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from /PUBLIC`,
+    ));
+  }
+
+  // `/SHARED` is where another identity's work becomes visible, and it
+  // had no step at all: nothing to fail, so a CUBE that stopped serving
+  // shared paths stayed silent until somebody went looking.
+  result.deferred.push(warmup_defer(
+    'Shared',
+    'Warming /SHARED behind the prompt',
+    reporter,
+    reportSettlement,
+    (): Promise<PrefetchResult> => prefetch_path('/SHARED'),
+    (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from /SHARED`,
+  ));
+
+  result.deferred.push(queriesSweep_defer(reporter, reportSettlement, checkpointIdentity));
+}
+
+/** What the jobs index's first step left: the roster's delta, or the cold walk under way. */
+interface JobsIndexing {
+  /** The feeds a restored roster's delta brought in. */
+  rosterAdded: number[];
+  /** The cold walk of the whole feed index, when one was begun. */
+  coldIndex: Promise<number[]> | null;
+}
+
+/**
+ * The Jobs row: what was restored and what walks behind, or why a
+ * checkpoint was refused. A checkpoint that was there and refused is said,
+ * with why: a boot that reads like a first boot hides a torn index.
+ *
+ * @param checkpoint - The /proc checkpoint's restore, or null when none was tried.
+ * @param jobsResult - The index's first step.
+ * @param rosterAdded - The feeds the roster's delta brought in.
+ * @returns The row's message.
+ */
+function jobsLine_compose(checkpoint: ProcCheckpointRestoreResult | null, jobsResult: PrefetchResult, rosterAdded: number[]): string {
+  const torn: number = checkpoint?.torn?.length ?? 0;
+  const refused: boolean = checkpoint !== null && !checkpoint.restored && checkpoint.reason !== undefined && checkpoint.reason !== 'no checkpoint';
+  return checkpoint?.restored
+    ? `Restored ${count_noun(checkpoint.count, 'job')}${checkpoint.migrated ? ' (checkpoint migrated to per-feed shards)' : ''}; ${count_noun(jobsResult.count ?? 0, 'feed')}, ${rosterAdded.length} new — full roster refresh in background${torn > 0 ? `; ${count_noun(torn, 'feed')} with a torn shard walks again` : ''}`
+    : `${refused ? `Checkpoint refused (${checkpoint?.reason}); indexing` : 'Indexing'} the feed list in background — /proc/jobs fills in as it lands`;
+}
+
+/**
+ * Begins the topology behind the prompt. Restored topology is in service
+ * now and visits keep each feed current; the full roster walk catches feeds
+ * that changed or vanished while the daemon was away, and the data facts
+ * and package sweep a restore skips run beside it. A cold boot's topology
+ * follows its index walk. The index whole, the session lays the universe
+ * out once for every surface (in a worker thread, off the lane).
+ *
+ * @param checkpoint - The /proc checkpoint's restore, or null when none was tried.
+ * @param coldIndex - The cold index walk, when one was begun.
+ * @param reporter - Host status logger, or null.
+ * @param reportSettlement - Whether outcomes arriving after boot are reported.
+ */
+function topologySweep_follow(checkpoint: ProcCheckpointRestoreResult | null, coldIndex: Promise<number[]> | null, reporter: StartupWarmupReporter | null, reportSettlement: boolean): void {
+  let topologySweep: Promise<void>;
+  if (checkpoint?.restored) {
+    procCache_get().warmup_complete();
+    topologySweep = procRoster_sync(true).then((changed: number[]): void => {
+      if (changed.length > 0) {
+        reporter?.log('ok', 'Roster', `${count_noun(changed.length, 'feed')} moved while away; each refreshes on its next visit`);
+      }
+      // No sweep runs after a restore, so its tails do not either:
+      // what each feed's data is gets read here, quietly, for any feed
+      // the checkpoint does not yet know it for.
+      void procDataFacts_start();
+    });
+    // Nor does its package sweep: an identity with no whole package store of its own is swept beside the walk, never holding it.
+    void pipelinePackages_restore().then((whole: boolean): Promise<void> | undefined => (whole ? undefined : pipelinePackages_sweep()))
+      .catch((error: unknown): void => { reporter?.log('fail', 'Packages', `Sweep failed: ${error instanceof Error ? error.message : String(error)}`); });
+  } else {
+    const index: Promise<number[]> = coldIndex ?? Promise.resolve([]);
+    topologySweep = index.then((): Promise<void> => procTopology_warmup());
+  }
+  // A layout it already keeps is left as it is.
+  void topologySweep.then((): void => {
+    if (procTopology_status().state !== 'complete') return;
+    void universeLayouts_warm(() => procUniverseModel_build().feeds);
+  }, (): void => { /* no index, no layout */ });
+  if (!reportSettlement) {
+    void topologySweep.catch((): void => { /* failure is visible through proc lifecycle state */ });
+    return;
+  }
+  void topologySweep.then(
+    (): void => {
+      const topology: ProcTopologyStatus = procTopology_status();
+      if (topology.state !== 'complete') {
+        reporter?.log('fail', 'Topology', `Warm-up failed: ${topology.failure ?? 'the topology index did not complete'}`);
+        return;
+      }
+      const progress: ProcWarmupProgress = procCache_get().warmupProgress_get();
+      const total: number = progress.total > 0 ? progress.total : progress.loaded;
+      reporter?.log('ok', 'Topology', `Ready — ${progress.loaded}/${count_noun(total, 'job')} indexed`);
+    },
+    (error: unknown): void => {
+      const message: string = error instanceof Error ? error.message : String(error);
+      reporter?.log('fail', 'Topology', `Warm-up failed: ${message}`);
+    },
+  );
+}
+
+/**
+ * Indexes /proc/jobs, a step that blocks boot: a restored roster goes into
+ * service on a delta (feeds newer than the highest restored id); a cold
+ * boot's walk of the whole feed index (a page per hundred feeds, each page
+ * CUBE's slowest list) runs behind the listening daemon, as a restored
+ * roster's full walk does — in front of it, an identity that sees thousands
+ * of feeds outlasted the door's wait and never booted. A /proc read that
+ * arrives first joins the walk. The topology then follows behind the prompt.
+ *
+ * @param user - Authenticated username, when there is one.
+ * @param interactive - Whether progress may use an interactive spinner.
+ * @param reporter - Host status logger, or null.
+ * @param reportSettlement - Whether outcomes arriving after boot are reported.
+ * @param result - The warm-up's failures; written.
+ */
+async function jobsStep_run(
+  user: string | undefined,
+  interactive: boolean,
+  reporter: StartupWarmupReporter | null,
+  reportSettlement: boolean,
+  result: StartupWarmupCache,
+): Promise<void> {
+  let checkpoint: ProcCheckpointRestoreResult | null = null;
+  if (reportSettlement && user) {
+    const identity: string | null = await sessionIdentity_name();
+    if (identity !== null) {
+      checkpoint = await procCheckpoint_restore(identity);
+      procCheckpoint_watch(identity);
+    }
+  }
+  const indexing: JobsIndexing = { rosterAdded: [], coldIndex: null };
+  const jobsResult: PrefetchResult = await startupPrefetch_retry(
+    'Jobs',
+    'Indexing /proc/jobs (feed list)...',
+    interactive,
+    reporter,
+    async (): Promise<PrefetchResult> => {
+      try {
+        if (checkpoint?.restored) {
+          indexing.rosterAdded = await procRoster_bootSync();
+        } else {
+          const coldIndex: Promise<number[]> = procCache_refresh();
+          indexing.coldIndex = coldIndex;
+          coldIndex.catch((): void => {
+            if (procCache_get().lifecycle_get().checkpointAt) procCache_get().cache_clear();
+          });
+        }
+        return { ok: true, count: procCache_get().feedIDs_get().length };
+      } catch (error: unknown) {
+        if (procCache_get().lifecycle_get().checkpointAt) procCache_get().cache_clear();
+        const message: string = error instanceof Error ? error.message : String(error);
+        return { ok: false, message };
+      }
+    },
+  );
+  if (!jobsResult.ok) {
+    result.failures.push('Jobs');
+    reporter?.log('fail', 'Jobs', jobsResult.message || 'Failed to index /proc/jobs');
+    return;
+  }
+  reporter?.log('ok', 'Jobs', jobsLine_compose(checkpoint, jobsResult, indexing.rosterAdded));
+  errorStack.scope_run((): void => { topologySweep_follow(checkpoint, indexing.coldIndex, reporter, reportSettlement); });
+}
+
+/**
  * The warm-up itself: see {@link startupWarmup_run}, whose arguments these are.
+ *
+ * Feed movement dirties the listings inside a feed; an arrival or a
+ * departure changes the folder a feed appears *in*. The roster speaks only
+ * in feed ids, so the host names those folders once here, and says which is
+ * which: a public feed landing must not dirty this identity's own feeds
+ * folder. The shared and public roots are known without an authenticated
+ * user; only the identity's own folder needs one.
  *
  * @param flags - Resource caches selected by the host's boot flags.
  * @param user - Authenticated username used to construct the feed path.
@@ -405,317 +791,28 @@ async function startupWarmup_walk(
   reportSettlement: boolean,
 ): Promise<StartupWarmupCache> {
   const result: StartupWarmupCache = { failures: [], deferred: [] };
-  /** The identity whose checkpoints this boot restored, once known. */
-  let checkpointIdentity: string | null = null;
-
-  // Feed movement dirties the listings inside a feed; an arrival or a
-  // departure changes the folder a feed appears *in*. The roster speaks
-  // only in feed ids, so the host names those folders once here, and says
-  // which is which: a public feed landing must not dirty this identity's
-  // own feeds folder. The shared and public roots are known without an
-  // authenticated user; only the identity's own folder needs one.
   procCache_get().rosterFolders_set({
     ...(user !== undefined ? { owner: user, own: `/home/${user}/feeds` } : {}),
     shared: '/SHARED',
     public: '/PUBLIC',
   });
-
-  // Folder listings survive a restart as a stale-marked checkpoint: the
-  // first `ls` anywhere already listed renders at once and revalidates
-  // behind itself. The row reports age as well as count, because a count
-  // alone says nothing about whether the restore is worth having.
-  if (!session.offline && user) {
-    const identity: string | null = await sessionIdentity_name();
-    if (identity !== null) {
-      checkpointIdentity = identity;
-      flushIdentity = identity;
-      const listings: ListCheckpointRestoreResult = await listCheckpoint_restore(identity);
-      listCheckpoint_watch(identity);
-      reporter?.log(
-        listings.restored ? 'ok' : 'skip',
-        'Folders',
-        listings.restored
-          ? `Restored ${count_noun(listings.count, 'folder listing')}${restoreAge_describe()}, stale until revisited`
-          : (listings.reason ?? 'No folder-listing checkpoint'),
-      );
-      // What has already been asked of a PACS. Expensive to build — every
-      // row of the collection drags its compressed result — and cheap to
-      // keep, so it is restored rather than swept again.
-      const queries: QueryIndexRestoreResult = await queryIndexCheckpoint_restore(identity);
-      // The index now holds the whole of this identity's checkpoint, and is written as it stands from here.
-      // Said after the restore, never before it: until then a write adds to the file and replaces nothing.
-      // (Not heard, as the watcher is not installed, if someone else connected while the disk was read.)
-      if (queries.restored || queries.reason === 'no query index') queryIndexCheckpoint_hold(identity);
-      queryIndexCheckpoint_watch(identity);
-      reporter?.log(
-        queries.restored ? 'ok' : 'skip',
-        'Queries',
-        queries.restored
-          ? `Restored ${count_noun(queries.count, 'PACS query', 'PACS queries')} already asked`
-          : (queries.reason ?? 'No PACS query index'),
-      );
-    }
-  }
-
+  // A step with nothing to do says so at once: the warm-up waits only on work, so an offline session's
+  // skipped rows are all said before the warm-up first waits.
+  const checkpointIdentity: string | null = !session.offline && user ? await checkpoints_restore(reporter) : null;
   if (!session.offline && flags.plugins) {
-    const pluginsResult: PrefetchResult = await startupPrefetch_retry(
-      'Plugins',
-      'Prefetching /bin for completions',
-      interactive,
-      reporter,
-      async (): Promise<PrefetchResult> => {
-        const listingResult: Result<ListingItem[]> = await vfs.data_get('/bin');
-        if (listingResult.ok) {
-          return {
-            ok: true,
-            count: listingResult.value.filter((item: ListingItem): boolean => item.type === 'plugin').length,
-            pipelineCount: listingResult.value.filter((item: ListingItem): boolean => item.type === 'pipeline').length,
-          };
-        }
-        const error: StackMessage | undefined = errorStack.stack_pop();
-        return { ok: false, message: error ? error_stripDebugPrefix(error.message) : 'Failed to prefetch /bin' };
-      },
-    );
-    if (pluginsResult.ok) {
-      result.plugins = pluginsResult.count;
-      result.pipelines = pluginsResult.pipelineCount;
-      reporter?.log('ok', 'Plugins', `Cached ${count_noun(pluginsResult.count ?? 0, 'plugin')}`);
-      reporter?.log('ok', 'Pipelines', `Cached ${count_noun(pluginsResult.pipelineCount ?? 0, 'pipeline')}`);
-    } else {
-      result.failures.push('Plugins');
-      reporter?.log('fail', 'Plugins', pluginsResult.message || 'Failed to prefetch /bin');
-    }
-  } else if (!session.offline) {
-    reporter?.log('skip', 'Plugins', 'Prefetch disabled');
-    reporter?.log('skip', 'Pipelines', 'Prefetch disabled');
+    await pluginsStep_run(interactive, reporter, result);
   } else {
-    reporter?.log('skip', 'Plugins', 'Offline mode');
-    reporter?.log('skip', 'Pipelines', 'Offline mode');
+    const why: string = session.offline ? 'Offline mode' : 'Prefetch disabled';
+    reporter?.log('skip', 'Plugins', why);
+    reporter?.log('skip', 'Pipelines', why);
   }
-
-  if (!session.offline) {
-    result.deferred.push(warmup_defer(
-      'Groups',
-      'Resolving /etc/group behind the prompt',
-      reporter,
-      reportSettlement,
-      async (): Promise<PrefetchResult> => {
-        const projection: Result<string> = await vfsDispatcher.read('/etc/group');
-        if (projection.ok) {
-          const count: number = projection.value.split('\n').filter(Boolean).length;
-          return { ok: true, count };
-        }
-        const error: StackMessage | undefined = errorStack.stack_pop();
-        return { ok: false, message: error?.message ?? 'Failed to resolve /etc/group' };
-      },
-      (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'group')}`,
-    ));
-  } else {
-    reporter?.log('skip', 'Groups', 'Offline mode');
-  }
-
-  if (!session.offline && flags.feeds) {
-    const feedPath: string | undefined = user ? `/home/${user}/feeds` : undefined;
-    if (feedPath) {
-      result.deferred.push(warmup_defer(
-        'Feeds',
-        `Warming ${feedPath} behind the prompt`,
-        reporter,
-        reportSettlement,
-        (): Promise<PrefetchResult> => prefetch_path(feedPath),
-        (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from ${feedPath}`,
-      ));
-    } else {
-      reporter?.log('skip', 'Feeds', 'No user context');
-    }
-
-    if (flags.publicFeeds) {
-      result.deferred.push(warmup_defer(
-        'Public',
-        'Warming /PUBLIC behind the prompt',
-        reporter,
-        reportSettlement,
-        (): Promise<PrefetchResult> => prefetch_path('/PUBLIC'),
-        (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from /PUBLIC`,
-      ));
-    }
-
-    // `/SHARED` is where another identity's work becomes visible, and it
-    // had no step at all: nothing to fail, so a CUBE that stopped serving
-    // shared paths stayed silent until somebody went looking.
-    result.deferred.push(warmup_defer(
-      'Shared',
-      'Warming /SHARED behind the prompt',
-      reporter,
-      reportSettlement,
-      (): Promise<PrefetchResult> => prefetch_path('/SHARED'),
-      (outcome: PrefetchResult): string => `Cached ${count_noun(outcome.count ?? 0, 'item')} from /SHARED`,
-    ));
-
-    // The PACS query back catalogue. It resumes from the index's floor, so
-    // a restored index walks only what arrived since — and a cold one pays
-    // the whole walk once, behind the prompt, never in front of a query.
-    result.deferred.push(warmup_defer(
-      'Queries',
-      'Indexing prior PACS queries behind the prompt',
-      reporter,
-      reportSettlement,
-      async (): Promise<PrefetchResult> => {
-        // Every identity's queries, not just this one's: the index is also
-        // the log that `/net/pacs/queries` lists, and that log has always
-        // shown whatever CUBE holds. A replay stays scoped to the asking
-        // identity by the index key, not by what was swept.
-        const swept: Result<QuerySweepResult> = await queryIndex_sweep();
-        if (!swept.ok) {
-          const error: StackMessage | undefined = errorStack.stack_pop();
-          return { ok: false, message: error?.message ?? 'Failed to index prior PACS queries' };
-        }
-        if (swept.value.bounded) {
-          return {
-            ok: false,
-            message: `${count_noun(swept.value.total, 'PACS query', 'PACS queries')} indexed, stopped at the page bound — the index is incomplete`,
-          };
-        }
-        // Made durable here rather than left to the debounced writer: that
-        // timer is unref'd, so a one-shot `chell -c` would exit before it
-        // fired and throw away a walk of the whole collection. The sweep is
-        // the expensive thing; it is saved the moment it is worth saving.
-        if (checkpointIdentity !== null) {
-          await queryIndexCheckpoint_save(checkpointIdentity).catch((): void => {
-            /* the debounced writer retries on the next mutation */
-          });
-        }
-        return {
-          ok: true,
-          count: swept.value.total,
-          pipelineCount: swept.value.indexed,
-        };
-      },
-      // The amount of queries the index holds, and how many this top-up added
-      // — a resume that found nothing new says just the total, not "1".
-      (outcome: PrefetchResult): string => {
-        const total: number = outcome.count ?? 0;
-        const fresh: number = outcome.pipelineCount ?? 0;
-        return `${count_noun(total, 'PACS query', 'PACS queries')} indexed${fresh > 0 ? `, ${fresh} new` : ''}`;
-      },
-    ));
-  } else if (!session.offline) {
-    reporter?.log('skip', 'Feeds', 'Prefetch disabled');
-  } else {
-    reporter?.log('skip', 'Feeds', 'Offline mode');
-  }
-
+  groupsStep_defer(reporter, reportSettlement, result);
+  feedSteps_defer(flags, user, reporter, reportSettlement, checkpointIdentity, result);
   if (!session.offline && flags.jobs) {
-    let checkpoint: ProcCheckpointRestoreResult | null = null;
-    let rosterAdded: number[] = [];
-    if (reportSettlement && user) {
-      const identity: string | null = await sessionIdentity_name();
-      if (identity !== null) {
-        checkpoint = await procCheckpoint_restore(identity);
-        procCheckpoint_watch(identity);
-      }
-    }
-    // A cold boot's walk of the whole feed index (a page per hundred feeds,
-    // each page CUBE's slowest list) runs behind the listening daemon, as a
-    // restored roster's full walk does: in front of it, an identity that
-    // sees thousands of feeds outlasted the door's wait and never booted
-    // (#1280). A /proc read that arrives first joins the walk.
-    let coldIndex: Promise<number[]> | null = null;
-    const jobsResult: PrefetchResult = await startupPrefetch_retry(
-      'Jobs',
-      'Indexing /proc/jobs (feed list)...',
-      interactive,
-      reporter,
-      async (): Promise<PrefetchResult> => {
-        try {
-          if (checkpoint?.restored) {
-            // A restored roster goes into service on a delta (feeds newer
-            // than the highest restored id).
-            rosterAdded = await procRoster_bootSync();
-          } else {
-            coldIndex = procCache_refresh();
-            coldIndex.catch((): void => {
-              if (procCache_get().lifecycle_get().checkpointAt) procCache_get().cache_clear();
-            });
-          }
-          return { ok: true, count: procCache_get().feedIDs_get().length };
-        } catch (error: unknown) {
-          if (procCache_get().lifecycle_get().checkpointAt) procCache_get().cache_clear();
-          const message: string = error instanceof Error ? error.message : String(error);
-          return { ok: false, message };
-        }
-      },
-    );
-    if (jobsResult.ok) {
-      // A checkpoint that was there and refused is said, with why: a boot
-      // that reads like a first boot hides a torn index (titan, 2026-10-05).
-      const torn: number = checkpoint?.torn?.length ?? 0;
-      const refused: boolean = checkpoint !== null && !checkpoint.restored && checkpoint.reason !== undefined && checkpoint.reason !== 'no checkpoint';
-      const jobsMessage: string = checkpoint?.restored
-        ? `Restored ${count_noun(checkpoint.count, 'job')}${checkpoint.migrated ? ' (checkpoint migrated to per-feed shards)' : ''}; ${count_noun(jobsResult.count ?? 0, 'feed')}, ${rosterAdded.length} new — full roster refresh in background${torn > 0 ? `; ${count_noun(torn, 'feed')} with a torn shard walks again` : ''}`
-        : `${refused ? `Checkpoint refused (${checkpoint?.reason}); indexing` : 'Indexing'} the feed list in background — /proc/jobs fills in as it lands`;
-      reporter?.log('ok', 'Jobs', jobsMessage);
-      errorStack.scope_run((): void => {
-        let topologySweep: Promise<void>;
-        if (checkpoint?.restored) {
-          // Restored topology is in service now; visits keep each feed
-          // current. The full roster walk catches feeds that changed or
-          // vanished while the daemon was away.
-          procCache_get().warmup_complete();
-          topologySweep = procRoster_sync(true).then((changed: number[]): void => {
-            if (changed.length > 0) {
-              reporter?.log('ok', 'Roster', `${count_noun(changed.length, 'feed')} moved while away; each refreshes on its next visit`);
-            }
-            // No sweep runs after a restore, so its tails do not either:
-            // what each feed's data is gets read here, quietly, for any feed
-            // the checkpoint does not yet know it for.
-            void procDataFacts_start();
-          });
-          // Nor does its package sweep: an identity with no whole package store of its own is swept beside the walk, never holding it.
-          void pipelinePackages_restore().then((whole: boolean): Promise<void> | undefined => (whole ? undefined : pipelinePackages_sweep()))
-            .catch((error: unknown): void => { reporter?.log('fail', 'Packages', `Sweep failed: ${error instanceof Error ? error.message : String(error)}`); });
-        } else {
-          const index: Promise<number[]> = coldIndex ?? Promise.resolve([]);
-          topologySweep = index.then((): Promise<void> => procTopology_warmup());
-        }
-        // The index whole, the session lays the universe out once for every
-        // surface (in a worker thread, off the lane); a layout it already
-        // keeps is left as it is.
-        void topologySweep.then((): void => {
-          if (procTopology_status().state !== 'complete') return;
-          void universeLayouts_warm(() => procUniverseModel_build().feeds);
-        }, (): void => { /* no index, no layout */ });
-        if (reportSettlement) {
-          void topologySweep.then(
-            (): void => {
-              const topology: ProcTopologyStatus = procTopology_status();
-              if (topology.state !== 'complete') {
-                reporter?.log('fail', 'Topology', `Warm-up failed: ${topology.failure ?? 'the topology index did not complete'}`);
-                return;
-              }
-              const progress: ProcWarmupProgress = procCache_get().warmupProgress_get();
-              const total: number = progress.total > 0 ? progress.total : progress.loaded;
-              reporter?.log('ok', 'Topology', `Ready — ${progress.loaded}/${count_noun(total, 'job')} indexed`);
-            },
-            (error: unknown): void => {
-              const message: string = error instanceof Error ? error.message : String(error);
-              reporter?.log('fail', 'Topology', `Warm-up failed: ${message}`);
-            },
-          );
-        } else {
-          void topologySweep.catch((): void => { /* failure is visible through proc lifecycle state */ });
-        }
-      });
-    } else {
-      result.failures.push('Jobs');
-      reporter?.log('fail', 'Jobs', jobsResult.message || 'Failed to index /proc/jobs');
-    }
-  } else if (!session.offline) {
-    reporter?.log('skip', 'Jobs', 'Prefetch disabled');
+    await jobsStep_run(user, interactive, reporter, reportSettlement, result);
   } else {
-    reporter?.log('skip', 'Jobs', 'Offline mode');
+    reporter?.log('skip', 'Jobs', session.offline ? 'Offline mode' : 'Prefetch disabled');
   }
-
   return result;
 }
 

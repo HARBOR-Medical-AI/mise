@@ -6,7 +6,8 @@
 import { mkdtemp, readFile, stat, writeFile, mkdir, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { listCache_get } from '../src/cache/listCache';
+import { ListCache, listCache_get } from '../src/cache/listCache';
+import { identityElevated_run } from '../src/connect/identityEpoch';
 import {
   listCheckpointPath_get,
   listCheckpoint_restore,
@@ -102,4 +103,15 @@ it('restore merges: a path already cached in this process outranks the checkpoin
   cache.cache_set('/etc/group', { content: 'rendered just now' });
   expect(await listCheckpoint_restore(identity, root)).toMatchObject({ restored: true, count: 1 });
   expect(cache.cache_get<{ content: string }>('/etc/group')?.data.content).toBe('rendered just now');
+});
+
+it('a watcher asked for by work run as another user reads no cache and listens to none', () => {
+  const made = jest.spyOn(ListCache, 'instance_get');
+  const listened = jest.spyOn(ListCache.prototype, 'changeListener_add');
+  const watch_stop: () => void = identityElevated_run({ of: 'the admin' }, (): (() => void) => listCheckpoint_watch(identity, root));
+  watch_stop();
+  expect(made).not.toHaveBeenCalled();
+  expect(listened).not.toHaveBeenCalled();
+  made.mockRestore();
+  listened.mockRestore();
 });

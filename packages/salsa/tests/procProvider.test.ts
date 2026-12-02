@@ -4,7 +4,8 @@
  * @module
  */
 import { describe, it, expect } from '@jest/globals';
-import { feedStatus_derive, procPath_parse } from '../src/vfs/providers/proc';
+import { feedStatus_derive } from '../src/vfs/providers/proc';
+import { procPath_parse } from '../src/vfs/providers/proc/path';
 
 function feed(p: Partial<Record<string, number>>): any {
   return { erroredJobs: 0, startedJobs: 0, scheduledJobs: 0, createdJobs: 0, cancelledJobs: 0, finishedJobs: 0, ...p };

@@ -242,6 +242,14 @@ describe('remote_run', () => {
     );
   });
 
+  it('carries the headers given with an address as they stood when the run began', async () => {
+    const attach: { address: string; headers: Record<string, string> } = { address: 'ws://door.example.org/s/key/', headers: { cookie: 'mise=one' } };
+    const run: Promise<void> = remote_run('chris@cube', 'pwd', attach);
+    attach.headers = { cookie: 'mise=two' };
+    await run;
+    expect(remoteConnect_mock).toHaveBeenCalledWith(expect.objectContaining({ url: 'ws://door.example.org/s/key/', headers: { cookie: 'mise=one' } }));
+  });
+
   it('exits unsuccessfully when no daemon berth is available', async () => {
     const error_spy = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
     const exit_spy = jest.spyOn(process, 'exit').mockImplementation(((): never => {

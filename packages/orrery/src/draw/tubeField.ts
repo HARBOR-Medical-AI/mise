@@ -64,6 +64,20 @@ export interface TubeFieldHost {
   palette(): Palette;
 }
 
+/** One tube to draw: a parent sphere to a child, or a join. */
+interface TubeEdge {
+  /** The parent's id. */
+  fromId: string;
+  /** The parent. */
+  from: TubeNode;
+  /** The child's id. */
+  toId: string;
+  /** The child. */
+  to: TubeNode;
+  /** Whether it is a join rather than a parent edge. */
+  join: boolean;
+}
+
 /** One set of tubes: a molecule's, as built, with what it was built from. */
 interface TubeSet {
   mesh: THREE.InstancedMesh;
@@ -144,33 +158,9 @@ export class TubeField {
   public build(owner: TubeOwner, entries: ReadonlyArray<string>, members: ReadonlySet<string>): void {
     const opacity: number = owner.mix;
     const palette: Palette = this.host.palette();
-    const edges: Array<{ fromId: string; from: TubeNode; toId: string; to: TubeNode; join: boolean }> = [];
-    for (const id of entries) {
-      const child: TubeNode | undefined = this.host.node(id);
-      if (child === undefined) continue;
-      for (const parentId of child.parents) {
-        const parent: TubeNode | undefined = this.host.node(parentId);
-        if (parent !== undefined && members.has(parentId)) edges.push({ fromId: parentId, from: parent, toId: id, to: child, join: false });
-      }
-      for (const parentId of child.joins) {
-        const parent: TubeNode | undefined = this.host.node(parentId);
-        if (parent !== undefined && members.has(parentId)) edges.push({ fromId: parentId, from: parent, toId: id, to: child, join: true });
-      }
-    }
+    const edges: TubeEdge[] = this.edges_collect(entries, members);
     if (edges.length === 0) return;
-    // A stage's depth in its molecule: the wave reaches it that many steps in.
-    const depth: Map<string, number> = new Map();
-    const depth_compute = (id: string, seen: Set<string> = new Set()): number => {
-      const known: number | undefined = depth.get(id);
-      if (known !== undefined) return known;
-      if (seen.has(id)) return 0;
-      seen.add(id);
-      const node: TubeNode | undefined = this.host.node(id);
-      const parents: string[] = node === undefined ? [] : [...node.parents, ...node.joins].filter((p: string): boolean => members.has(p));
-      const d: number = parents.length === 0 ? 0 : 1 + Math.max(...parents.map((p: string): number => depth_compute(p, seen)));
-      depth.set(id, d);
-      return d;
-    };
+    const depth_compute: (id: string) => number = this.depth_reader(members);
     const now: number = performance.now();
     const colors: Float32Array = new Float32Array(edges.length * 3);
     const modes: Float32Array = new Float32Array(edges.length);
@@ -233,6 +223,53 @@ export class TubeField {
       if (cycle !== undefined) cycle.value = (deepest + 1) * WAVE_STEP_MS + PULSE_TRIP_MS / 2 + REPLAY_REST_MS;
     }
     this.sets.push({ mesh, edges: set, lamps, blinks, owner, entries, members });
+  }
+
+  /**
+   * The tubes a molecule's solid spheres call for: one per parent edge and
+   * one per join, each between two solid spheres.
+   *
+   * @param entries - The molecule's nodes.
+   * @param members - The nodes whose spheres are solid.
+   * @returns The edges, child by child.
+   */
+  private edges_collect(entries: ReadonlyArray<string>, members: ReadonlySet<string>): TubeEdge[] {
+    const edges: TubeEdge[] = [];
+    for (const id of entries) {
+      const child: TubeNode | undefined = this.host.node(id);
+      if (child === undefined) continue;
+      for (const parentId of child.parents) {
+        const parent: TubeNode | undefined = this.host.node(parentId);
+        if (parent !== undefined && members.has(parentId)) edges.push({ fromId: parentId, from: parent, toId: id, to: child, join: false });
+      }
+      for (const parentId of child.joins) {
+        const parent: TubeNode | undefined = this.host.node(parentId);
+        if (parent !== undefined && members.has(parentId)) edges.push({ fromId: parentId, from: parent, toId: id, to: child, join: true });
+      }
+    }
+    return edges;
+  }
+
+  /**
+   * Reads a stage's depth in its molecule: the wave reaches it that many steps in.
+   *
+   * @param members - The nodes whose spheres are solid; only they count as parents.
+   * @returns The depth of a stage by id, remembered as it is worked out.
+   */
+  private depth_reader(members: ReadonlySet<string>): (id: string) => number {
+    const depth: Map<string, number> = new Map();
+    const depth_compute = (id: string, seen: Set<string> = new Set()): number => {
+      const known: number | undefined = depth.get(id);
+      if (known !== undefined) return known;
+      if (seen.has(id)) return 0;
+      seen.add(id);
+      const node: TubeNode | undefined = this.host.node(id);
+      const parents: string[] = node === undefined ? [] : [...node.parents, ...node.joins].filter((p: string): boolean => members.has(p));
+      const d: number = parents.length === 0 ? 0 : 1 + Math.max(...parents.map((p: string): number => depth_compute(p, seen)));
+      depth.set(id, d);
+      return d;
+    };
+    return (id: string): number => depth_compute(id);
   }
 
   /**

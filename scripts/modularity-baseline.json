@@ -3,10 +3,6 @@
     "max-lines": 10,
     "max-lines-per-function": 38
   },
-  "apps/porter": {
-    "max-lines": 1,
-    "max-lines-per-function": 2
-  },
   "packages/brasa": {
     "max-lines": 1,
     "max-lines-per-function": 14
@@ -15,21 +11,8 @@
     "max-lines": 1,
     "max-lines-per-function": 4
   },
-  "packages/chell": {
-    "max-lines-per-function": 7
-  },
   "packages/chili": {
     "max-lines-per-function": 3
-  },
-  "packages/cumin": {
-    "max-lines-per-function": 1
-  },
-  "packages/orrery": {
-    "max-lines-per-function": 4
-  },
-  "packages/salsa": {
-    "max-lines": 1,
-    "max-lines-per-function": 4
   },
   "packages/stratus": {
     "max-lines": 1,

@@ -15,8 +15,9 @@ import { createHash, randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
+import { checkpointWatch_start } from './checkpointWatch';
 import { listCache_get, type ListCacheEntrySnapshot, type ListCacheSnapshot } from './listCache';
-import { identityCache_usable, identityChange_listen, identityEpoch_get } from '../connect/identityEpoch';
+import { identityCache_usable, identityEpoch_get } from '../connect/identityEpoch';
 
 const LIST_CHECKPOINT_SCHEMA: number = 1;
 
@@ -30,18 +31,15 @@ interface ListCheckpointFile {
   entries: ListCacheEntrySnapshot[];
 }
 
-/**
- * Outcome of attempting to restore a listing checkpoint.
- *
- * @property restored - Whether validated entries replaced the cache.
- * @property count - Number of restored listings.
- * @property writtenAt - Checkpoint creation time when restoration succeeded.
- * @property reason - Human-readable reason when restoration was skipped.
- */
+/** Outcome of attempting to restore a listing checkpoint. */
 export interface ListCheckpointRestoreResult {
+  /** Whether validated entries replaced the cache. */
   restored: boolean;
+  /** Number of restored listings. */
   count: number;
+  /** Checkpoint creation time when restoration succeeded. */
   writtenAt?: string;
+  /** Human-readable reason when restoration was skipped. */
   reason?: string;
 }
 
@@ -166,32 +164,5 @@ export function listCheckpoint_watch(
   delayMs: number = 2000,
   floorMs: number = LIST_CHECKPOINT_FLOOR_MS,
 ): () => void {
-  // Installed only by the session's own identity's work: a warm-up that outlived a change of identity (its
-  // restore came back after someone else connected) watches nothing, and writes nothing under its name.
-  if (!identityCache_usable()) return (): void => undefined;
-  let timer: NodeJS.Timeout | null = null;
-  let lastWrite: number = 0;
-  // The identity this watcher writes for is the one connected when it was started. Once another has
-  // connected, what the cache holds is the other's: nothing more is written under this name.
-  const began: number = identityEpoch_get();
-  const listener_remove: () => void = listCache_get().changeListener_add((): void => {
-    if (timer || identityEpoch_get() !== began) return;
-    const wait: number = Math.max(delayMs, lastWrite + floorMs - Date.now());
-    timer = setTimeout((): void => {
-      timer = null;
-      lastWrite = Date.now();
-      if (identityEpoch_get() !== began) return;
-      void listCheckpoint_save(identity, root).catch((): void => { /* next mutation retries */ });
-    }, wait);
-    timer.unref();
-  });
-  const watch_stop = (): void => {
-    listener_remove();
-    if (timer) clearTimeout(timer);
-    timer = null;
-    retire_remove();
-  };
-  // Retired at a change of identity: the cache it watched is no longer the one it writes for.
-  const retire_remove: () => void = identityChange_listen(watch_stop);
-  return watch_stop;
+  return checkpointWatch_start(listCache_get, (): Promise<void> => listCheckpoint_save(identity, root), delayMs, floorMs);
 }

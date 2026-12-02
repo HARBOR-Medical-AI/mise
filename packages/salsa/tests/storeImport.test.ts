@@ -64,6 +64,14 @@ beforeEach(() => {
 });
 
 describe('plugin_importFromStore', () => {
+  it('without admin credentials, for a plugin that carries its parameters, asks for the registration at once', async () => {
+    mockRegisterWithAdmin.mockResolvedValue({ name: 'pl-x', id: 4 });
+    const importing: Promise<unknown> = plugin_importFromStore('https://store/plugins/1/', { name: 'pl-x', dock_image: 'org/pl-x', parameters: [] }, ['host']);
+    expect(mockRegisterWithAdmin).toHaveBeenCalledWith({ name: 'pl-x', dock_image: 'org/pl-x', parameters: [] }, ['host'], undefined);
+    expect(mockClientGet).not.toHaveBeenCalled();
+    await importing;
+  });
+
   it('sanitizes fields, fetches parameters from links, and registers', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => paramsCollection });
     mockRegisterWithAdmin.mockResolvedValue({ name: 'pl-x', id: 4 });

@@ -332,6 +332,124 @@ async function pipelineBySlugID_read(client: Client, pipelineID: number): Promis
 }
 
 /**
+ * Reads the pipeline a number names.
+ *
+ * @param client - The connection's client.
+ * @param numericId - The number typed.
+ * @returns The record, or a failure with the reason on the error stack.
+ */
+async function pipelineByNumber_resolve(client: Client, numericId: number): Promise<Result<PipelineRecord>> {
+  try {
+    const data: PipelineRecord | null = await pipelineByID_read(client, numericId);
+    if (!data) {
+      errorStack.stack_push('error', `Pipeline with ID ${numericId} not found`);
+      return Err();
+    }
+    return Ok(data);
+  } catch (error: unknown) {
+    const msg: string = error instanceof Error ? error.message : String(error);
+    errorStack.stack_push('error', `pipeline_resolve: ${msg}`);
+    return Err();
+  }
+}
+
+/**
+ * Searches the pipelines by name, keeping the items the search served (a
+ * pipeline's pipings hang off its item). The search is read as a page, not
+ * through pipelines_list, so those items can be kept; the whole answer is
+ * read, and held to what is read of it, before any of it is kept: a page
+ * whose items or rows are not what they should be is an error on the stack,
+ * and leaves the memo as it was. A slug's id is the pipeline it means: one
+ * that the search turns up under another id is left out.
+ *
+ * @param client - The connection's client.
+ * @param nameOrId - What was typed.
+ * @returns The pipelines found, or a failure with the reason on the error stack.
+ */
+async function pipelinesByName_search(client: Client, nameOrId: string): Promise<Result<PipelineRecord[]>> {
+  let found: PipelineRecord[];
+  let served: KeptItem[];
+  try {
+    const page: PipelinePage = await resource_call(client, PIPELINE_PAGE_SHAPE, 'getPipelines', { name: nameOrId, limit: PIPELINE_SEARCH_LIMIT });
+    found = listData_get(page, PIPELINE_RECORD_SHAPE);
+    served = pipelineItems_read(page);
+  } catch (error: unknown) {
+    const msg: string = error instanceof Error ? error.message : String(error);
+    errorStack.stack_push('error', `pipelines_list: ${msg}`);
+    return Err();
+  }
+  for (const one of served) pipelineResource_keep(client, one.id, one.item);
+  const slugWanted: number | null = specifierID_read(nameOrId);
+  if (slugWanted !== null) found = found.filter((p: PipelineRecord): boolean => p.id === slugWanted);
+  return Ok(found);
+}
+
+/**
+ * Finds a pipeline by a source file's name: the file whose base name, less
+ * its YAML extension, is what was typed, and the pipeline of that file's name.
+ *
+ * @param client - The connection's client.
+ * @param nameOrId - What was typed.
+ * @returns The record; null when no source file leads to one; a failure, with
+ *   the reason on the error stack, when an answer was malformed or the listing failed.
+ */
+async function pipelineBySourceFile_find(client: Client, nameOrId: string): Promise<Result<PipelineRecord | null>> {
+  try {
+    const sfList: ItemListSlice = await resource_call(
+      client, ITEM_LIST_SLICE_SHAPE, 'getPipelineSourceFiles', { fname: nameOrId, limit: 1 }
+    );
+    const sfItems: PipelineSourceFileItem[] = items_get(sfList, SOURCE_FILE_ITEM_SHAPE).filter(
+      (item: PipelineSourceFileItem) => {
+        const base: string = item.data.fname.split('/').pop() ?? '';
+        return base.replace(/\.(ya?ml)$/i, '') === nameOrId;
+      }
+    );
+    if (sfItems.length > 0 && sfItems[0].data.pipeline_name) {
+      const byName: Result<PipelineRecord[]> = await pipelines_list(sfItems[0].data.pipeline_name);
+      // A listing that failed has said why; that is the answer, not "no such pipeline".
+      if (!byName.ok) return Err();
+      const exactByName: PipelineRecord | undefined = byName.value.find(
+        (p: PipelineRecord) => p.name === sfItems[0].data.pipeline_name
+      );
+      if (exactByName) return Ok(exactByName);
+    }
+  } catch (error: unknown) {
+    // A source-file answer that is not what is read is said, with its place: it is not a miss. Anything
+    // else (CUBE would not answer) leaves this way of finding the pipeline untried, as before.
+    if (error instanceof ShapeError) {
+      errorStack.stack_push('error', `pipeline_resolve: ${error.message}`);
+      return Err();
+    }
+  }
+  return Ok(null);
+}
+
+/**
+ * The ways tried when a search by name found nothing: the id a slug names,
+ * then a source file's name.
+ *
+ * @param client - The connection's client.
+ * @param nameOrId - What was typed.
+ * @returns The record, or a failure with the reason on the error stack.
+ */
+async function pipelineFallback_find(client: Client, nameOrId: string): Promise<Result<PipelineRecord>> {
+  // ID-suffix fallback: slug of form "{name}_id{N}" generated for pipelines without source files
+  const idSuffixMatch: RegExpMatchArray | null = nameOrId.match(/_id(\d+)$/);
+  if (idSuffixMatch) {
+    const directId: number = parseInt(idSuffixMatch[1], 10);
+    const direct: Result<PipelineRecord | null> = await pipelineBySlugID_read(client, directId);
+    if (!direct.ok) return Err();
+    if (direct.value) return Ok(direct.value);
+  }
+  // Slug fallback: treat nameOrId as a source file fname fragment
+  const bySource: Result<PipelineRecord | null> = await pipelineBySourceFile_find(client, nameOrId);
+  if (!bySource.ok) return Err();
+  if (bySource.value) return Ok(bySource.value);
+  errorStack.stack_push('error', `No pipeline matching '${nameOrId}'`);
+  return Err();
+}
+
+/**
  * Finds one pipeline by what a person typed: its id, a `/bin` slug that
  * names its id, its exact name, or a source file's name.
  *
@@ -343,22 +461,7 @@ async function pipelineResolve_fetch(
   client: Client,
   nameOrId: string
 ): Promise<Result<PipelineRecord>> {
-  const isNumericID: boolean = /^\d+$/.test(nameOrId);
-  if (isNumericID) {
-    const numericId: number = parseInt(nameOrId, 10);
-    try {
-      const data: PipelineRecord | null = await pipelineByID_read(client, numericId);
-      if (!data) {
-        errorStack.stack_push('error', `Pipeline with ID ${numericId} not found`);
-        return Err();
-      }
-      return Ok(data);
-    } catch (error: unknown) {
-      const msg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push('error', `pipeline_resolve: ${msg}`);
-      return Err();
-    }
-  }
+  if (/^\d+$/.test(nameOrId)) return pipelineByNumber_resolve(client, parseInt(nameOrId, 10));
 
   // A /bin slug names its pipeline's id (`<base>_id<N>`, minted by the
   // listing from the record), so the id is the identity: one list by id
@@ -373,73 +476,15 @@ async function pipelineResolve_fetch(
     if (bySlug.value) return Ok(bySlug.value);
   }
 
-  // The search is read as a page, not through pipelines_list, so the items
-  // it served can be kept: a pipeline's pipings hang off its item.
-  // The whole answer is read, and held to what is read of it, before any of it is kept: a page whose items
-  // or rows are not what they should be is an error on the stack, and leaves the memo as it was.
-  let found: PipelineRecord[];
-  let served: KeptItem[];
-  try {
-    const page: PipelinePage = await resource_call(client, PIPELINE_PAGE_SHAPE, 'getPipelines', { name: nameOrId, limit: PIPELINE_SEARCH_LIMIT });
-    found = listData_get(page, PIPELINE_RECORD_SHAPE);
-    served = pipelineItems_read(page);
-  } catch (error: unknown) {
-    const msg: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push('error', `pipelines_list: ${msg}`);
-    return Err();
-  }
-  for (const one of served) pipelineResource_keep(client, one.id, one.item);
-  // A slug's id is the pipeline it means: one that a search by name turns up under another id is not it.
-  const slugWanted: number | null = specifierID_read(nameOrId);
-  if (slugWanted !== null) found = found.filter((p: PipelineRecord): boolean => p.id === slugWanted);
+  const searched: Result<PipelineRecord[]> = await pipelinesByName_search(client, nameOrId);
+  if (!searched.ok) return Err();
+  const found: PipelineRecord[] = searched.value;
   const exact: PipelineRecord | undefined = found.find(
     (p: PipelineRecord) => p.name === nameOrId
   );
   if (exact) return Ok(exact);
   if (found.length === 1) return Ok(found[0]);
-  if (found.length === 0) {
-    const fallbackClient: Client = client;
-    // ID-suffix fallback: slug of form "{name}_id{N}" generated for pipelines without source files
-    const idSuffixMatch: RegExpMatchArray | null = nameOrId.match(/_id(\d+)$/);
-    if (idSuffixMatch) {
-      const directId: number = parseInt(idSuffixMatch[1], 10);
-      const direct: Result<PipelineRecord | null> = await pipelineBySlugID_read(fallbackClient, directId);
-      if (!direct.ok) return Err();
-      if (direct.value) return Ok(direct.value);
-    }
-
-    // Slug fallback: treat nameOrId as a source file fname fragment
-    try {
-      const sfList: ItemListSlice = await resource_call(
-        fallbackClient, ITEM_LIST_SLICE_SHAPE, 'getPipelineSourceFiles', { fname: nameOrId, limit: 1 }
-      );
-      const sfItems: PipelineSourceFileItem[] = items_get(sfList, SOURCE_FILE_ITEM_SHAPE).filter(
-        (item: PipelineSourceFileItem) => {
-          const base: string = item.data.fname.split('/').pop() ?? '';
-          return base.replace(/\.(ya?ml)$/i, '') === nameOrId;
-        }
-      );
-      if (sfItems.length > 0 && sfItems[0].data.pipeline_name) {
-        const byName: Result<PipelineRecord[]> = await pipelines_list(sfItems[0].data.pipeline_name);
-        // A listing that failed has said why; that is the answer, not "no such pipeline".
-        if (!byName.ok) return Err();
-        const exactByName: PipelineRecord | undefined = byName.value.find(
-          (p: PipelineRecord) => p.name === sfItems[0].data.pipeline_name
-        );
-        if (exactByName) return Ok(exactByName);
-      }
-    } catch (error: unknown) {
-      // A source-file answer that is not what is read is said, with its place: it is not a miss. Anything
-      // else (CUBE would not answer) leaves this way of finding the pipeline untried, as before.
-      if (error instanceof ShapeError) {
-        errorStack.stack_push('error', `pipeline_resolve: ${error.message}`);
-        return Err();
-      }
-    }
-    
-    errorStack.stack_push('error', `No pipeline matching '${nameOrId}'`);
-    return Err();
-  }
+  if (found.length === 0) return pipelineFallback_find(client, nameOrId);
 
   errorStack.stack_push(
     'error',

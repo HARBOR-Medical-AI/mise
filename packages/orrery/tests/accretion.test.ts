@@ -3,6 +3,7 @@
  * no two overlapping, each molecule whole, the same coral every time.
  */
 import { describe, it, expect } from '@jest/globals';
+import { readFileSync } from 'node:fs';
 import { accretion_layout, feedLikeness_compute } from '../src/layout/accretion.js';
 import { layoutEngine_get, layoutNeeds_missing } from '../src/layout/registry.js';
 import { PHYSICS_DEFAULT, type LayoutNode, type Positions, type Vec3 } from '../src/layout/types.js';
@@ -94,6 +95,14 @@ describe('accretion_layout', () => {
     const nearest: number = Math.min(...Array.from({ length: 16 }, (_v, id) => gap(mine, centre(positions, id, 3))));
     expect(nearest).toBeLessThan(10);
     expect(late.arrival['feed:17:0']).toBe(16);
+  });
+
+  it('matches its pinned coral, to the last bit, and so does a newcomer\'s accretion', () => {
+    const pinned = JSON.parse(readFileSync(new URL('./fixtures/accretion-baseline.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    const grown: LayoutNode[] = lab().filter((node) => node.group !== 'feed:16').map((node) => ({ ...node, seed: positions[node.id] as Vec3, frozen: true }));
+    const late = accretion_layout([...grown, ...feed(17, ['pl-dircopy', 'pl-civet', 'pl-report'], 17)], PHYSICS_DEFAULT);
+    expect(JSON.parse(JSON.stringify({ positions, arrival }))).toEqual(pinned['lab']);
+    expect(JSON.parse(JSON.stringify(late))).toEqual(pinned['late']);
   });
 
   it('grows the same coral every time', () => {

@@ -49,6 +49,14 @@ beforeEach(() => {
 });
 
 describe('plugin_registerWithAdmin', () => {
+  it('without admin credentials asks for the registration at once, waiting on no token', async () => {
+    mockRegisterWithAdmin.mockResolvedValue({ name: 'pl-new', id: 9 });
+    const registering: Promise<unknown> = plugin_registerWithAdmin(descriptor, ['host']);
+    expect(mockRegisterWithAdmin).toHaveBeenCalledWith(descriptor, ['host'], undefined);
+    expect(mockClientGet).not.toHaveBeenCalled();
+    await registering;
+  });
+
   it('acquires an admin token from credentials and registers', async () => {
     mockClientGet.mockResolvedValue({ url: 'https://cube/api/v1/' });
     mockGetAuthToken.mockResolvedValue('ADMIN_TOKEN');

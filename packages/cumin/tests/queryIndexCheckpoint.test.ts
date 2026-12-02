@@ -11,7 +11,9 @@
 import { mkdtemp, readFile, stat, writeFile, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { queryIndex_get, type QueryIndexEntry } from '../src/cache/queryIndex';
+import * as queryIndexModule from '../src/cache/queryIndex';
+import { QueryIndex, queryIndex_get, type QueryIndexEntry } from '../src/cache/queryIndex';
+import { identityElevated_run } from '../src/connect/identityEpoch';
 import {
   queryIndexCheckpointPath_get,
   queryIndexCheckpoint_restore,
@@ -149,4 +151,15 @@ it('stops writing once the watch is released', async () => {
   const written: string = await readFile(queryIndexCheckpointPath_get(identity, root), 'utf8');
   const parsed = JSON.parse(written) as { entries: unknown[] };
   expect(parsed.entries).toHaveLength(1);
+});
+
+it('a watcher asked for by work run as another user reads no index and listens to none', () => {
+  const read = jest.spyOn(queryIndexModule, 'queryIndex_get');
+  const listened = jest.spyOn(QueryIndex.prototype, 'changeListener_add');
+  const watch_stop: () => void = identityElevated_run({ of: 'the admin' }, (): (() => void) => queryIndexCheckpoint_watch(identity, root));
+  watch_stop();
+  expect(read).not.toHaveBeenCalled();
+  expect(listened).not.toHaveBeenCalled();
+  read.mockRestore();
+  listened.mockRestore();
 });
