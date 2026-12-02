@@ -516,7 +516,8 @@ function lineWithholds_find(grammar: CommandGrammar, words: readonly ShellWord[]
   for (const scope of scopes) {
     for (const option of Object.values(scope)) {
       const flag: string = `--${option.long ?? ''}`;
-      if (option.withholds === true && words.some((word: ShellWord): boolean => word.value === flag)) return `the line was refused; its words are withheld under ${flag}`;
+      // The option given any way the parser reads it, `--anon=true` among them.
+      if (option.withholds === true && words.some((word: ShellWord): boolean => word.value === flag || word.value.startsWith(`${flag}=`))) return `the line was refused; its words are withheld under ${flag}`;
     }
   }
   return null;

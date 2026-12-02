@@ -1536,9 +1536,11 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
       const operatorAct: boolean = /^(pacs query|pull )/.test(line);
       // Echoed as the pane shows it: masked while ANON is on.
       if (operatorAct) terminal.line_echo(shown);
-      void client.line_execute(line, { silent: true, operator: operatorAct }).then((outcome: ExecuteOutcome): void => {
-        for (const envelope of outcome.envelopes) pacsPanel.envelope_observe(envelope);
-      });
+      // What came back is the pane's to take: a query it awaits is over
+      // whatever came back, a failure included.
+      void client.line_execute(line, { silent: true, operator: operatorAct })
+        .then((outcome: ExecuteOutcome): void => { pacsPanel.answer_take(line, outcome.envelopes); })
+        .catch((): void => { pacsPanel.answer_take(line, []); });
     },
     command_show: (line: string, shown?: string): void => {
       terminal.line_run(line, shown);

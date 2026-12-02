@@ -307,6 +307,14 @@ describe('a line refused under --anon', () => {
     expect(said_read(answered)).not.toMatch(REAL_ANY);
   });
 
+  it('withholds the line\'s words when --anon is given with a value, as --anon=true', async () => {
+    for (const words of [[`--${REAL_ONE}`, '--anon=true'], [REAL_ONE, '--anon=true']]) {
+      const answered = await builtin_query(words) as unknown as Answered;
+      expect(answered.renderedErr).toContain('withheld under --anon');
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+    }
+  });
+
   it('does not name a patient list it could not read', async () => {
     mockFileContent.mockResolvedValue({ ok: false });
     const answered = await builtin_query(['--patients', `@/home/chris/${REAL_ONE}.txt`, '--anon']) as unknown as Answered;
@@ -321,6 +329,92 @@ describe('a line refused under --anon', () => {
       expect(said_read(answered)).not.toMatch(REAL_ANY);
     }
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('asks a number for a key that names nobody as its decimal, as it always did', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query(['{"SeriesNumber": 7}']) as unknown as Answered;
+    expect(answered.status).toBe('ok');
+    expect(JSON.parse(mockCreate.mock.calls[0]?.[1].query ?? '{}')).toEqual({ SeriesNumber: '7' });
+  });
+
+  it('refuses every identifier that is not a string, an accession and a name among them', async () => {
+    for (const json of ['{"AccessionNumber": 987650002}', '{"PatientName": ["DOE^TEST"]}', '{"OtherPatientIDs": 987650003}']) {
+      const answered = await builtin_query([json, '--anon']) as unknown as Answered;
+      expect(answered.status).toBe('error');
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('the question as shown under --anon', () => {
+  /** A question that names a patient every way a key can, and asks two servers so the model carries it. */
+  const QUESTION: string = [
+    'PatientBirthName:DOE^TEST', 'PatientComments:MRN-TEST-0001', '00100020:MRN-TEST-0002', 'Unheard:MRN-TEST-0003',
+    'PatientBirthDate:19900101-19901231', 'Modality:MR', 'SeriesDate:MRN-TEST-0004', 'StudyDate:20240115-20240220', 'AccessionNumber:ACC-TEST-01',
+  ].join(',');
+
+  it('shows only the keys it knows, each value validated or stood in; every other term withheld whole', async () => {
+    pacs_stub(null);
+    const answered = await builtin_query([QUESTION, '--pacsserver', 'PACSDCM,ORTHANC', '--anon']) as unknown as Answered;
+    const withheld: string = `${TEXT_WITHHELD},`.repeat(5);
+    expect(answered.model?.data?.expression).toBe(`${withheld}Modality:MR,SeriesDate:${TEXT_WITHHELD},StudyDate:20240101-20240201,AccessionNumber:${token_derive('ACC-TEST-01')}`);
+    expect(modelJson_read(answered)).not.toMatch(/MRN-TEST-|DOE|1990|ACC-TEST/);
+  });
+
+  it('withholds a date range that is not one, and a key it does not know, whatever it names', async () => {
+    pacs_stub(null);
+    for (const term of [`StudyDate:20240101-${REAL_ONE}`, `StudyID:${REAL_ONE}`, 'PatientComments:DOE^TEST', 'RequestingPhysician:DOE^TEST']) {
+      const answered = await builtin_query([`${term},Modality:MR`, '--pacsserver', 'PACSDCM,ORTHANC', '--anon']) as unknown as Answered;
+      expect(answered.model?.data?.expression).toMatch(new RegExp(`^(StudyDate:)?${TEXT_WITHHELD},Modality:MR$`));
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+    }
+  });
+
+  it('asks the PACS exactly what was typed', async () => {
+    pacs_stub(null);
+    await builtin_query([QUESTION, '--pacsserver', 'PACSDCM,ORTHANC', '--anon']);
+    const asked: Record<string, string> = JSON.parse(mockCreate.mock.calls[0]?.[1].query ?? '{}') as Record<string, string>;
+    expect(asked['PatientComments']).toBe(REAL_ONE);
+    expect(asked['00100020']).toBe(REAL_TWO);
+  });
+});
+
+describe('dates and modalities an answer carries, under --anon', () => {
+  it('withholds a date that is not a date and a modality that is not a DICOM code, on every display', async () => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 9, owner_username: 'chris' } });
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{
+      StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, StudyDate: REAL_TWO, ModalitiesInStudy: 'DOE^TEST',
+      series: [{ SeriesInstanceUID: '1.2.3.4', SeriesDescription: 'T1', Modality: 'MRN-TEST-0003' }],
+    }] } });
+    for (const format of [[], ['--table'], ['--csv'], ['--series']]) {
+      const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', ...format]) as unknown as Answered;
+      expect(said_read(answered)).not.toMatch(REAL_ANY);
+      expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+    }
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    const study = answered.model?.data?.studies?.[0];
+    expect(study?.date).toBe('');
+    expect(study?.modalities).toBe(TEXT_WITHHELD);
+    expect(study?.series[0]?.modality).toBe(TEXT_WITHHELD);
+  });
+
+  it('withholds an answer\'s date written any other way, record number and all', async () => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 9, owner_username: 'chris' } });
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, StudyDate: `2024-01-15 ${REAL_ONE}`, series: [] }] } });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon', '--csv']) as unknown as Answered;
+    expect(said_read(answered)).not.toMatch(REAL_ANY);
+    expect(modelJson_read(answered)).not.toMatch(REAL_ANY);
+  });
+
+  it('keeps a real date (to its month) and a real modality list', async () => {
+    mockCreate.mockResolvedValue({ ok: true, value: { id: 9, owner_username: 'chris' } });
+    mockDecode.mockResolvedValue({ ok: true, value: { json: [{ StudyInstanceUID: '1.2.3', PatientID: REAL_ONE, StudyDate: '20240115', ModalitiesInStudy: 'MR\\CT', series: [] }] } });
+    const answered = await builtin_query([`PatientID:${REAL_ONE}`, '--anon']) as unknown as Answered;
+    const study = answered.model?.data?.studies?.[0];
+    expect(study?.date).toBe('20240101');
+    expect(study?.modalities).toBe('MR\\CT');
   });
 });
 

@@ -83,24 +83,14 @@ export function nameStandIn_derive(value: string): string {
 /**
  * A study date, coarsened to the month it fell in.
  *
+ * Something that is not a date is withheld rather than passed on: a field a
+ * PACS filled with free text may hold anything at all.
+ *
  * @param value - A DICOM date, `YYYYMMDD`.
- * @returns The first of that month, or the value unchanged when it is not a date.
+ * @returns The first of that month, or nothing when it is not a date.
  */
 export function date_convertToMonth(value: string): string {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 6)}01` : value;
-}
-
-/**
- * A birth date, coarsened to its year.
- *
- * Coarser than a study date on purpose: an age, with a modality and a small
- * institution, identifies a person where a month of imaging does not.
- *
- * @param value - A DICOM date, `YYYYMMDD`.
- * @returns The first of that year, or the value unchanged when it is not a date.
- */
-export function birthDate_convertToYear(value: string): string {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 4)}0101` : value;
+  return /^\d{8}$/.test(value) ? `${value.slice(0, 6)}01` : '';
 }
 
 /** How each identifying field is stood in for. */
@@ -111,7 +101,9 @@ const STAND_INS: Readonly<Record<string, (value: string) => string>> = {
   OtherPatientNames: nameStandIn_derive,
   PatientMotherBirthName: nameStandIn_derive,
   AccessionNumber: (value: string): string => token_derive(value),
-  PatientBirthDate: birthDate_convertToYear,
+  // A birth date is withheld whole: an age, with a modality and a small
+  // institution, identifies a person where a month of imaging does not.
+  PatientBirthDate: (): string => '',
   PatientBirthTime: (): string => '',
   PatientAge: (): string => '',
   PatientAddress: (): string => '',

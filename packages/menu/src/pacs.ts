@@ -229,3 +229,34 @@ export const PACS_QUERY_MODEL_KIND = 'pacs.query' as const;
 export function patientAddress_format(patient: { patientId: string; server?: string | undefined }): string {
   return `pacs:patient:${patient.server ?? '-'}:${patient.patientId}`;
 }
+
+/**
+ * The DICOM modality codes (PS3.3 C.7.3.1.1.1, defined terms), as a closed
+ * set. A surface that must say nothing it does not recognise, a screen-safe
+ * answer, shows a modality only when it is one of these.
+ */
+export const PACS_MODALITIES: ReadonlySet<string> = new Set([
+  'AR', 'ASMT', 'AU', 'BDUS', 'BI', 'BMD', 'CR', 'CT', 'CTPROTOCOL', 'DG', 'DOC', 'DX', 'ECG', 'EPS', 'ES',
+  'FID', 'GM', 'HC', 'HD', 'IO', 'IOL', 'IVOCT', 'IVUS', 'KER', 'KO', 'LEN', 'LS', 'M3D', 'MG', 'MR', 'NM',
+  'OAM', 'OCT', 'OP', 'OPM', 'OPT', 'OPTBSV', 'OPTENF', 'OPV', 'OSS', 'OT', 'PLAN', 'PR', 'PT', 'PX', 'REG',
+  'RESP', 'RF', 'RG', 'RTDOSE', 'RTIMAGE', 'RTINTENT', 'RTPLAN', 'RTRAD', 'RTRECORD', 'RTSEGANN', 'RTSTRUCT',
+  'RWV', 'SEG', 'SM', 'SMR', 'SR', 'SRF', 'STAIN', 'TEXTUREMAP', 'TG', 'US', 'VA', 'XA', 'XC',
+]);
+
+/**
+ * Whether a value is a list of DICOM modality codes and nothing else: one
+ * code, or several joined by `\`, `,` or `/` as PACS write ModalitiesInStudy.
+ *
+ * @param value - The value, as it arrived.
+ * @returns True when every part is a known code.
+ *
+ * @example
+ * ```typescript
+ * modality_isKnown('MR\\CT'); // true
+ * modality_isKnown('MRN-TEST-0001'); // false
+ * ```
+ */
+export function modality_isKnown(value: string): boolean {
+  const parts: string[] = value.split(/[\\,/]/);
+  return parts.length > 0 && parts.every((part: string): boolean => PACS_MODALITIES.has(part));
+}

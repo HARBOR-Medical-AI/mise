@@ -1,4 +1,5 @@
 import { Err, Ok, errorStack, type Result } from '@fnndsc/fond';
+import { identifyingField_find } from '@fnndsc/salsa';
 /**
  * @file A PACS question that names several patients is several questions.
  *
@@ -94,20 +95,35 @@ export function queryTerms_parse(expr: string): Record<string, string[]> | null 
 }
 
 /**
+ * One JSON value as a term's value: a string as it is; a finite number,
+ * for a key that names no patient, as its decimal (`{"SeriesNumber": 7}`
+ * asks `7`); anything else, or a number for an identifier, refused.
+ *
+ * @param key - The key.
+ * @param value - The value the JSON held.
+ * @returns The value as asked, or null to refuse the question.
+ */
+function jsonValue_read(key: string, value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  return typeof value === 'number' && Number.isFinite(value) && identifyingField_find(key) === null ? String(value) : null;
+}
+
+/**
  * Reads a JSON question as single-valued terms.
  *
  * The JSON form predates multi-value and stays what it was: one question,
- * spelled as an object. Its values must be strings: a record number written
- * as a JSON number has already lost its leading zeros, or its precision,
- * before anything could ask about it.
+ * spelled as an object. An identifier (a record number, a name, an
+ * accession) must be a string: written as a JSON number it has already lost
+ * its leading zeros, or its precision, before anything could ask about it.
  *
  * @param expr - The expression, starting with `{`.
  * @returns Terms with one value each; null when the JSON is not an object;
- *   'unquoted' when a value is not a string.
+ *   'unquoted' when a value is neither a string nor a number a key may take.
  *
  * @example
  * ```ts
  * jsonTerms_parse('{"PatientID": "MRN-TEST-0001"}'); // { PatientID: ['MRN-TEST-0001'] }
+ * jsonTerms_parse('{"SeriesNumber": 7}');            // { SeriesNumber: ['7'] }
  * jsonTerms_parse('{"PatientID": 1234}');            // 'unquoted'
  * ```
  */
@@ -119,9 +135,13 @@ export function jsonTerms_parse(expr: string): Record<string, string[]> | 'unquo
     return null;
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const entries: Array<[string, unknown]> = Object.entries(parsed as Record<string, unknown>);
-  if (entries.some(([, value]: [string, unknown]): boolean => typeof value !== 'string')) return 'unquoted';
-  return Object.fromEntries(entries.map(([key, value]: [string, unknown]): [string, string[]] => [key, [value as string]]));
+  const terms: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const asked: string | null = jsonValue_read(key, value);
+    if (asked === null) return 'unquoted';
+    terms[key] = [asked];
+  }
+  return terms;
 }
 
 /**

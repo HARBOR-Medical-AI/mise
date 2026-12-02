@@ -28,6 +28,35 @@ import { csvFile_write, pacsAnswer_renderCsv, pacsAnswer_renderTable, type CsvWr
 import { exitCode_set } from '../../core/handlerRun.js';
 import { writeWarnings_render } from '../fs/writeReport.js';
 
+/** What the write said of itself, under `--anon`: a recovery name may spell what was asked. */
+const CSV_ANON_WARNED: string = 'query: the write left a note; it is withheld under --anon';
+
+/**
+ * What the write left behind, said: in its own words, or under `--anon` in
+ * fixed ones.
+ *
+ * @param warnings - What the write said of itself.
+ * @param anon - True when the answer is screen-safe.
+ * @returns The lines, or nothing.
+ */
+function writeWarnings_say(warnings: readonly string[], anon: boolean): string {
+  if (!anon) return writeWarnings_render('query', warnings);
+  return warnings.length > 0 ? `${chalk.yellow(CSV_ANON_WARNED)}\n` : '';
+}
+
+/**
+ * Why the table was not written: in the write's own words, or under
+ * `--anon` in fixed ones beside the destination it was sent to.
+ *
+ * @param message - The write's reason.
+ * @param target - Where it was sent.
+ * @param anon - True when the answer is screen-safe.
+ * @returns The sentence.
+ */
+function writeFailure_say(message: string, target: string, anon: boolean): string {
+  return anon ? `query: the table was not written to ${target}; the reason is withheld under --anon` : `query: ${message}`;
+}
+
 /**
  * What became of an answer's table: shown or written, or why it was not.
  *
@@ -72,6 +101,8 @@ export type CsvDelivery =
  * @param force - True to replace a table already there.
  * @param level - One row per study, or per series.
  * @param table - True to show the rows on screen beside the word that they were written.
+ * @param anon - True when the answer is screen-safe: what the write says of
+ *   itself (a reason, a recovery name) is withheld, and where it went is not.
  * @returns The CSV text and where it went, or a failure already explained.
  *
  * @example
@@ -86,6 +117,7 @@ export async function csv_deliver(
   force: boolean = false,
   level: PacsAnswerLevel = 'study',
   table: boolean = false,
+  anon: boolean = false,
 ): Promise<CsvDelivery> {
   const csv: string = pacsAnswer_renderCsv(model, level);
   let target: string | null = destination;
@@ -101,8 +133,8 @@ export async function csv_deliver(
 
   const written: CsvWrite = await csvFile_write(csv, target, force);
   // What the write left behind (a table kept at a recovery name) is said, done or not.
-  const warned: string = writeWarnings_render('query', written.warnings);
-  if (!written.ok) return { ok: false, message: `query: ${written.message}\n${warned}`.trimEnd() };
+  const warned: string = writeWarnings_say(written.warnings, anon);
+  if (!written.ok) return { ok: false, message: `${writeFailure_say(written.message, target, anon)}\n${warned}`.trimEnd() };
   // A folder that had to be made is said, not discovered later.
   const made: string = written.created === undefined
     ? ''

@@ -8,6 +8,17 @@
  * The host hands in its open verbs as hooks (an image, a directory, a
  * catalogue, a cohort, a graph, a drawer-pill pane); this module keeps the
  * births, the replay place the opens read, and the capture and the replay.
+ *
+ * Key components:
+ * - desktop_wire: the desktop, wired to its host.
+ *
+ * Typical usage:
+ * ```ts
+ * const desktop: Desktop = desktop_wire(context, hooks);
+ * ```
+ *
+ * Dependencies: the layout, the pane registry and the dormant cards; the
+ * PACS pane's masking, for a replayed query's echo.
  */
 import type { GatherFeed, GatherSeries } from '../features/gather/panel.js';
 import type { DesktopAction, DesktopShape, GroupSnapshot } from './dormant.js';

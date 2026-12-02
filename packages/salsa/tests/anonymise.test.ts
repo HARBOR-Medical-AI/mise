@@ -11,7 +11,6 @@
 import { describe, it, expect } from '@jest/globals';
 import {
   STOOD_IN_FIELDS,
-  birthDate_convertToYear,
   criteria_standIn,
   date_convertToMonth,
   field_standIn,
@@ -67,13 +66,15 @@ describe('dates', () => {
     expect(date_convertToMonth('20260910')).toBe('20260901');
   });
 
-  it('coarsens a birth date all the way to its year, since an age identifies', () => {
-    expect(birthDate_convertToYear('19971013')).toBe('19970101');
+  it('withholds a birth date whole, since an age identifies', () => {
+    expect(field_standIn('PatientBirthDate', '19971013')).toBe('');
+    expect(field_standIn('PatientBirthDate', '19970101-19971231')).toBe('');
   });
 
-  it('leaves something that is not a date alone', () => {
+  it('withholds something that is not a date, since it may hold anything', () => {
     expect(date_convertToMonth('')).toBe('');
-    expect(date_convertToMonth('unknown')).toBe('unknown');
+    expect(date_convertToMonth('MRN-TEST-0001')).toBe('');
+    expect(date_convertToMonth('2026-09-10')).toBe('');
   });
 });
 

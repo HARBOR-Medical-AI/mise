@@ -42,7 +42,8 @@
  * @module
  */
 import { pacsQueryModelSchema, pacsServersModelSchema, PACS_QUERY_MODEL_KIND, PACS_SERVERS_MODEL_KIND, type PacsPatient, type PacsProvenance, type PacsQueryModel, type PacsSeries, type PacsServer, type PacsStudy, type WireEnvelope, patientAddress_format, arg_quote, word_write } from '@fnndsc/menu';
-import { lineMasked_derive } from './anonLine.js';
+import { lineAnon_place, lineMasked_derive } from './anonLine.js';
+import { switch_drop, switch_place } from './queryLine.js';
 import type { ProgressMessage } from '../../calypso/client.js';
 import { Listing, listingChild_declare, type ListingStateParts } from '../roster/listing.js';
 import { PACS_PATIENT_ROSTER, PACS_SERIES_ROSTER, PACS_STUDY_ROSTER, verbRule_get, type PacsSeriesFacts } from '../roster/verbs.js';
@@ -502,14 +503,10 @@ const FRESH_FLAG: string = '--fresh';
 /** What standing in for an answer's people lowers to. */
 const ANON_FLAG: string = '--anon';
 
-/** Matches the flag anywhere on the line, so it is never doubled. */
-const ANON_FLAG_PATTERN: RegExp = /\s*--anon\b/;
 
 /** The form fields that name a person, masked while ANON is on. */
 const IDENTIFYING_FIELDS: ReadonlyArray<string> = ['pacs-f-name', 'pacs-f-mrn', 'pacs-f-accession', 'pacs-f-date'];
 
-/** Matches the flag anywhere on the line, so it is never doubled. */
-const FRESH_FLAG_PATTERN: RegExp = /\s*--fresh\b/;
 
 /**
  * How long ago something was, in the coarsest true unit.
@@ -1522,9 +1519,10 @@ export class PacsPanel {
     this.answerLine = null;
     this.listing.rows_set([], { field: 'pending' });
     this.provenance_show(undefined);
+    const typed: string = this.command.value.trim();
     this.command.value = on
-      ? `${this.command.value.trim()} ${ANON_FLAG}`.trim()
-      : this.command.value.replace(ANON_FLAG_PATTERN, '').trimEnd();
+      ? (typed === '' ? '' : (lineAnon_place(typed) ?? typed))
+      : switch_drop(typed, ANON_FLAG);
     this.masking_apply();
   }
 
@@ -1765,7 +1763,7 @@ export class PacsPanel {
     // raises a location question, which opens an errand beside this pane.
     // The surface used to name a file the operator never chose and make a
     // folder behind their back to put it in.
-    const line: string = `${this.answerLine} --csv-to`;
+    const line: string = switch_place(this.answerLine, '--csv-to') ?? `${this.answerLine} --csv-to`;
     this.handlers.command_show(line, lineMasked_derive(line));
   }
 
@@ -1781,11 +1779,17 @@ export class PacsPanel {
    * @param fresh - True when the operator asked to bypass the stored answer.
    */
   private query_run(fresh: boolean = false): void {
-    if (fresh && !FRESH_FLAG_PATTERN.test(this.command.value)) {
-      this.command.value = `${this.command.value.trim()} ${FRESH_FLAG}`;
+    if (fresh) this.command.value = switch_place(this.command.value.trim(), FRESH_FLAG) ?? this.command.value;
+    const typed: string = this.command.value.trim();
+    if (typed.length === 0) return;
+    // With ANON on, --anon is in force as an option of the line that runs, or
+    // nothing runs: a line it cannot be placed in with certainty is refused.
+    const line: string | null = this.anon ? lineAnon_place(typed) : typed;
+    if (line === null) {
+      this.handlers.note('query: this line cannot be asked anonymised as written; ANON needs a plain pacs query line');
+      return;
     }
-    const line: string = this.command.value.trim();
-    if (line.length === 0) return;
+    this.command.value = line;
     this.model = null;
     this.pendingLine = line;
     this.listing.rows_set([], { field: 'pending' });
@@ -1812,7 +1816,7 @@ export class PacsPanel {
       this.provenance.textContent = '';
       // The line and the control must agree: once the answer is fresh,
       // a further press means what QUERY means.
-      this.command.value = this.command.value.replace(FRESH_FLAG_PATTERN, '').trimEnd();
+      this.command.value = switch_drop(this.command.value, FRESH_FLAG);
       return;
     }
     const at: string = provenance?.answeredAt ?? '';
@@ -1849,11 +1853,72 @@ export class PacsPanel {
   }
 
   /**
+   * Takes what a line this pane sent came back with. The query it awaits is
+   * over whatever came back (an answer, a failure, nothing), and an answer
+   * to it is this pane's own: the one answer drawn while ANON is on, and
+   * the one a replay or an export may stand behind.
+   *
+   * @param line - The line the pane sent.
+   * @param envelopes - What it answered; none when it failed outright.
+   *
+   * @example
+   * ```ts
+   * pacsPanel.answer_take(line, outcome.envelopes);
+   * ```
+   */
+  public answer_take(line: string, envelopes: ReadonlyArray<WireEnvelope>): void {
+    const own: boolean = this.pendingLine !== null && line === this.pendingLine;
+    if (own) this.pendingLine = null;
+    for (const envelope of envelopes) this.envelope_observe(envelope, own ? line : null);
+  }
+
+  /**
+   * Says, in place of an answer, that one is hidden: an answer this pane did
+   * not ask for itself while ANON is on may name anyone.
+   */
+  private answerHidden_show(): void {
+    this.model = null;
+    this.answerLine = null;
+    this.provenance_show(undefined);
+    this.listing.rows_set([], { field: 'pending' });
+    const said: HTMLElement = document.createElement('div');
+    said.className = 'pacs-waiting-note';
+    said.textContent = 'ANSWER HIDDEN WHILE ANONYMISED';
+    this.listing.field_get()?.appendChild(said);
+  }
+
+  /**
+   * Settles an answer from elsewhere that is not to be drawn. A table
+   * written from the answer on stage says only where it went: the answer,
+   * and what stands behind it, stay. With ANON on, the one answer drawn is
+   * this pane's own: while it awaits one, others are left; otherwise an
+   * answer from elsewhere is hidden.
+   *
+   * @param model - The answer.
+   * @returns True when it was settled without drawing it.
+   */
+  private foreign_settle(model: PacsQueryModel): boolean {
+    if (model.written !== undefined && this.model?.queryId === model.queryId) {
+      this.wrote_show(model.written);
+      return true;
+    }
+    if (!this.anon) return false;
+    if (this.pendingLine === null) this.answerHidden_show();
+    return true;
+  }
+
+  /**
    * Observes envelopes; a `pacs.query` model repaints the results.
    *
    * @param envelope - Any envelope crossing the session.
+   * @param own - The line this pane sent that answered it; null for an answer from elsewhere.
+   *
+   * @example
+   * ```ts
+   * pacsPanel.envelope_observe(envelope);
+   * ```
    */
-  public envelope_observe(envelope: WireEnvelope): void {
+  public envelope_observe(envelope: WireEnvelope, own: string | null = null): void {
     if (envelope.model?.kind === PACS_SERVERS_MODEL_KIND) {
       // What `pacs list` says, whoever asked it: the operator typing it in
       // the console fills the strip exactly as the strip's own ask does.
@@ -1864,10 +1929,12 @@ export class PacsPanel {
     if (envelope.model?.kind !== PACS_QUERY_MODEL_KIND) return;
     const parsed = pacsQueryModelSchema.safeParse(envelope.model.data);
     if (!parsed.success) return;
+    const model: PacsQueryModel = parsed.data;
+    if (own === null && this.foreign_settle(model)) return;
     // Where a table went is a fact about this pane's answer, so this pane says it; and it is read from the
     // answer's model, never out of the words the kernel printed, which any other line could print too.
-    if (parsed.data.written !== undefined) this.wrote_show(parsed.data.written);
-    this.results_render(parsed.data);
+    if (model.written !== undefined) this.wrote_show(model.written);
+    this.results_render(model, own);
   }
 
   /**
@@ -2139,15 +2206,6 @@ export class PacsPanel {
   }
 
   /**
-   * Binds a new answer to the line this pane sent for it, if it sent one:
-   * replayed, that line asks the question again, not afresh.
-   */
-  private answerLine_bind(): void {
-    this.answerLine = this.pendingLine === null ? null : this.pendingLine.replace(FRESH_FLAG_PATTERN, '').trimEnd();
-    this.pendingLine = null;
-  }
-
-  /**
    * Takes a query's answer: seeds what is known, then paints.
    *
    * The same query's model can arrive more than once, and a repeat must not
@@ -2156,10 +2214,13 @@ export class PacsPanel {
    * (a different id, or a query just sent) resets the pane.
    *
    * @param model - The decoded answer.
+   * @param own - The line this pane sent that answered it; null for an answer from elsewhere.
    */
-  private results_render(model: PacsQueryModel): void {
+  private results_render(model: PacsQueryModel, own: string | null): void {
     const sameQuery: boolean = this.model !== null && this.model.queryId === model.queryId;
-    if (!sameQuery) this.answerLine_bind();
+    // Bound to the line that produced THIS answer, never inherited through a
+    // query id another line reused; replayed, it asks again, not afresh.
+    this.answerLine = own === null ? null : switch_drop(own, FRESH_FLAG);
     this.model = model;
     this.provenance_show(model.provenance);
     if (!sameQuery) {

@@ -27,8 +27,8 @@
  * Dependencies: salsa's stand-ins.
  */
 import { errorStack, type StackMessage } from '@fnndsc/fond';
-import type { CommandEnvelope, PacsPatient, PacsQueryModel, PacsSeries, PacsStudy } from '@fnndsc/menu';
-import { field_standIn, identifyingField_find } from '@fnndsc/salsa';
+import { modality_isKnown, type CommandEnvelope, type PacsPatient, type PacsQueryModel, type PacsSeries, type PacsStudy } from '@fnndsc/menu';
+import { field_standIn, token_derive } from '@fnndsc/salsa';
 
 /** The progress line under `--anon`: it names no question. */
 export const QUERY_ANON_PROGRESS: string = 'Querying PACS (anonymised)...';
@@ -45,20 +45,83 @@ export const TEXT_WITHHELD: string = '‹withheld›';
 /** A patient list named by its file, as shown: the file's name may name a patient. */
 const PATIENT_LIST_SHOWN: string = '@‹patient list›';
 
-/** Keys whose values are free text, withheld whole rather than searched. */
-const FREE_TEXT_KEY: RegExp = /description$/i;
+/** A DICOM date, or a range of them, as a query writes one: `D`, `D-D`, `-D`, `D-`. */
+const DATE_RANGE: RegExp = /^(?:\d{8}|\d{8}-|-\d{8}|\d{8}-\d{8})$/;
 
 /**
- * One value of a question, as shown.
+ * A date or a date range, each date coarsened to its month; null for
+ * anything else.
+ *
+ * @param value - The value asked.
+ * @returns The range as shown, or null to withhold it.
+ */
+function dateRange_show(value: string): string | null {
+  if (!DATE_RANGE.test(value)) return null;
+  return value.split('-').map((date: string): string => (date === '' ? '' : field_standIn('StudyDate', date))).join('-');
+}
+
+/**
+ * A modality list as shown: only when every code in it is a DICOM one.
+ *
+ * @param value - The value.
+ * @returns It, or null to withhold it.
+ */
+function modality_show(value: string): string | null {
+  return modality_isKnown(value) ? value : null;
+}
+
+/**
+ * A record number as shown: its stand-in.
+ *
+ * @param value - The record number.
+ * @returns The stand-in.
+ */
+function patientId_show(value: string): string {
+  return field_standIn('PatientID', value);
+}
+
+/**
+ * A name as shown: its stand-in.
+ *
+ * @param value - The name.
+ * @returns The stand-in.
+ */
+function patientName_show(value: string): string {
+  return field_standIn('PatientName', value);
+}
+
+/**
+ * The keys a question may show under `--anon`, each with how its value is
+ * shown: a stand-in, or the value once it is validated (null withholds it).
+ * A key not here is withheld whole, whatever it is: an allowlist, because
+ * a key nobody thought of is exactly the one that leaks.
+ */
+const TERM_SHOWN: ReadonlyMap<string, (value: string) => string | null> = new Map<string, (value: string) => string | null>([
+  ['PatientID', patientId_show],
+  ['PatientName', patientName_show],
+  ['AccessionNumber', token_derive],
+  ['StudyInstanceUID', token_derive],
+  ['SeriesInstanceUID', token_derive],
+  ['Modality', modality_show],
+  ['ModalitiesInStudy', modality_show],
+  ['StudyDate', dateRange_show],
+  ['SeriesDate', dateRange_show],
+]);
+
+/**
+ * One term of a question, as shown: its key in DICOM's spelling and each
+ * value as that key shows it, or the term withheld whole.
  *
  * @param key - The key, as typed.
- * @param value - The value.
- * @returns The stand-in for an identifying key, the placeholder for free text, else the value.
+ * @param values - Its values.
+ * @returns The term as shown.
  */
-function termValue_show(key: string, value: string): string {
-  const field: string | null = identifyingField_find(key);
-  if (field !== null) return field_standIn(field, value);
-  return FREE_TEXT_KEY.test(key) ? TEXT_WITHHELD : value;
+function term_show(key: string, values: ReadonlyArray<string>): string {
+  const plain: string = key.replace(/_/g, '').toLowerCase();
+  const field: string | undefined = [...TERM_SHOWN.keys()].find((one: string): boolean => one.toLowerCase() === plain);
+  const value_show: ((value: string) => string | null) | undefined = field === undefined ? undefined : TERM_SHOWN.get(field);
+  if (field === undefined || value_show === undefined) return TEXT_WITHHELD;
+  return `${field}:${values.map((value: string): string => value_show(value) ?? TEXT_WITHHELD).join(',')}`;
 }
 
 /**
@@ -80,7 +143,9 @@ function patientsArg_show(patientsArg: string): string {
 /**
  * The question as shown under `--anon`, built from its parsed terms and its
  * patient list, never from the typed text: a value spelled with escapes, or
- * a term a `--patients` list replaced, is stood in all the same.
+ * a term a `--patients` list replaced, is stood in all the same. Only keys
+ * it recognises are shown, each value validated or stood in; any other term
+ * is withheld whole. What is asked of the PACS is unchanged.
  *
  * @param terms - The parsed terms, each with its values.
  * @param patientsArg - The `--patients` value, or null.
@@ -93,7 +158,7 @@ function patientsArg_show(patientsArg: string): string {
  */
 export function expressionShown_build(terms: Readonly<Record<string, ReadonlyArray<string>>>, patientsArg: string | null): string {
   const said: string = Object.entries(terms)
-    .map(([key, values]: [string, ReadonlyArray<string>]): string => `${key}:${values.map((value: string): string => termValue_show(key, value)).join(',')}`)
+    .map(([key, values]: [string, ReadonlyArray<string>]): string => term_show(key, values))
     .join(',');
   const patients: string = patientsArg === null ? '' : ` --patients ${patientsArg_show(patientsArg)}`;
   return `${said}${patients}`.trim();
@@ -110,7 +175,18 @@ function text_withhold(text: string): string {
 }
 
 /**
- * One study as shown. Its paths, UIDs and held state stay as they are.
+ * A modality as a row shows it: withheld unless every code is a DICOM one.
+ *
+ * @param value - The value the PACS sent.
+ * @returns It, nothing for nothing, or the placeholder.
+ */
+function modalityRow_show(value: string): string {
+  return value === '' ? '' : (modality_show(value) ?? TEXT_WITHHELD);
+}
+
+/**
+ * One study as shown. Its paths, UIDs and held state stay as they are; a
+ * date that is not a date is withheld.
  *
  * @param study - The study, as the PACS answered.
  * @returns The study, saying no patient.
@@ -122,8 +198,9 @@ function study_standIn(study: PacsStudy): PacsStudy {
     patientName: field_standIn('PatientName', study.patientName),
     accession: field_standIn('AccessionNumber', study.accession),
     date: field_standIn('StudyDate', study.date),
+    modalities: modalityRow_show(study.modalities),
     description: text_withhold(study.description),
-    series: study.series.map((series: PacsSeries): PacsSeries => ({ ...series, description: text_withhold(series.description) })),
+    series: study.series.map((series: PacsSeries): PacsSeries => ({ ...series, modality: modalityRow_show(series.modality), description: text_withhold(series.description) })),
   };
 }
 

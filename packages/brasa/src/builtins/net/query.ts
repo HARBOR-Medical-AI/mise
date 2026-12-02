@@ -555,7 +555,7 @@ async function cohort_answer(
   ).length;
 
   if (facts.csv || facts.csvTo !== null || facts.csvToAsk) {
-    return csvAnswer_envelope(await csv_deliver(model, facts.csvTo, facts.csvToAsk, facts.force, facts.level, facts.table), model);
+    return csvAnswer_envelope(await csv_deliver(model, facts.csvTo, facts.csvToAsk, facts.force, facts.level, facts.table, facts.anon), model);
   }
   // A fan-out over something other than patients has no audit table to
   // show; its studies are the answer, and they are already in the model.
@@ -605,7 +605,8 @@ export const queryCommand = command_declare({
       + 'narrow the answer with grep. The keys each server ignores are in ~/.config/mise/pacs.json, as '
       + '{"ignoredKeys": {"PACSDCM": ["SeriesDescription", "StudyDescription"]}}. '
       + '--anon makes what the query itself prints or hands a surface screen-safe: names, record and accession numbers are stand-ins, '
-      + 'dates fall to the month, descriptions, reasons and the progress line say no patient. It does not mask the line you typed, '
+      + 'dates fall to the month, descriptions, reasons and the progress line say no patient, and anything it does not recognise is withheld. '
+      + 'It does not mask the line you typed, '
       + 'nor what you carry onward from it (history, variables, the next command). Paths stay real, because a surface acts on them: '
       + 'vfsPath, the @STD/@SER handle targets, studies[].series[].folderPath and the --csv-to destination.',
     category: 'PACS',
@@ -754,7 +755,7 @@ interface TermsRead {
 function queryTerms_read(queryExpr: string, anon: boolean): TermsRead | CommandEnvelope {
   if (queryExpr === '') return { terms: {} };
   const terms: Record<string, string[]> | 'unquoted' | null = queryExpr.trimStart().startsWith('{') ? jsonTerms_parse(queryExpr) : queryTerms_parse(queryExpr);
-  if (terms === 'unquoted') return queryLine_refuse('query: every value of a JSON question must be a string (quote it: {"PatientID": "…"})');
+  if (terms === 'unquoted') return queryLine_refuse('query: a JSON question\'s identifiers must be strings, its other values strings or numbers (quote it: {"PatientID": "…"})');
   if (terms === null) return queryLine_refuse(`query: Invalid expression${anon ? '' : `: "${queryExpr}"`}. Use Key:Value pairs (e.g. PatientID:1234) or JSON.`);
   return { terms };
 }
@@ -946,7 +947,7 @@ async function singleQuestion_answer(request: QueryRequest, criteria: Record<str
   if (!tableMode) renderedResult = pacsAnswer_render(model);
 
   if (request.csv || request.csvTo !== null || request.csvToAsk) {
-    return csvAnswer_envelope(await csv_deliver(model, request.csvTo, request.csvToAsk, request.force, level, tableMode), model);
+    return csvAnswer_envelope(await csv_deliver(model, request.csvTo, request.csvToAsk, request.force, level, tableMode, anon), model);
   }
   if (!renderedResult) {
     // Nothing matched: browsing or pulling the empty query would be

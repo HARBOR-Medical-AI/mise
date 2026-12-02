@@ -15,7 +15,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import type { PacsQueryModel } from '@fnndsc/menu';
+import type { PacsQueryModel, WireEnvelope } from '@fnndsc/menu';
 import { desktop_wire, type DesktopHooks } from '../../src/app/desktop.js';
 import type { DormantRegistry, GroupSnapshot } from '../../src/app/dormant.js';
 import type { LayoutManager } from '../../src/app/layout.js';
@@ -23,6 +23,7 @@ import { PanelRoster, type PaneInstance } from '../../src/app/panes.js';
 import { ArgusTerminal, type ConsoleDelegate } from '../../src/console/terminal.js';
 import { lineMasked_derive } from '../../src/features/pacs/anonLine.js';
 import { PacsPanel } from '../../src/features/pacs/panel.js';
+import { switch_drop, switch_has, switch_place } from '../../src/features/pacs/queryLine.js';
 
 /** Everything fake a line here could leak. */
 const REAL_ANY: RegExp = /MRN-TEST-|DOE/;
@@ -45,6 +46,25 @@ describe('lineMasked_derive', () => {
       .toBe('query --patients ‹hidden› --title ‹hidden› --anon');
     expect(lineMasked_derive('pacs query \'{"PatientID": "MRN-TEST-0001"}\' --anon')).toBe('pacs query ‹hidden› --anon');
     expect(lineMasked_derive('pacs query \'PatientID:MRN-TEST-0001 --anon')).not.toMatch(REAL_ANY);
+  });
+
+  it('shows a private line it cannot read completely as one fixed line', () => {
+    for (const line of [
+      'pacs query PatientID:MRN-TEST-0001 --anon; echo MRN-TEST-0002',
+      'pacs query PatientID:MRN-TEST-0001 --anon && cat MRN-TEST-0002',
+      'pacs query PatientID:MRN-TEST-0001 --anon | grep DOE',
+      'pacs query PatientID:MRN-TEST-0001 --anon --note=MRN-TEST-0002',
+      'pacs query --anon --bogus MRN-TEST-0001',
+      'query --MRN-TEST-0001 --anon',
+      'query PatientID:MRN-TEST-0001 --anon=true',
+    ]) expect(lineMasked_derive(line)).toBe('pacs query ‹anonymised›');
+  });
+
+  it('shows a modality only when it is a DICOM code', () => {
+    expect(lineMasked_derive('pacs query Modality:MRN-TEST-0001,StudyDate:20240115 --anon')).toBe('pacs query Modality:‹hidden›,StudyDate:‹hidden› --anon');
+    expect(lineMasked_derive('pacs query Modality:MR,ModalitiesInStudy:CT --anon')).toBe('pacs query Modality:MR,ModalitiesInStudy:CT --anon');
+    // A segment without a key is never shown, whatever it continues.
+    expect(lineMasked_derive('query Modality:MR,MRN-TEST-0001 --anon')).toBe('query Modality:MR,‹hidden› --anon');
   });
 
   it('leaves a line without --anon as it is', () => {
@@ -97,22 +117,88 @@ describe('the PACS pane with ANON ON', () => {
     expect(sent?.shown).toBe('pacs query PatientID:‹hidden› --anon');
   });
 
-  it('binds replay and export to the answer it asked for, --anon kept, and the tile shows it masked', () => {
+  /** Presses QUERY and returns the line the pane sent. */
+  const query_press = (): string => {
     (document.getElementById('pacs-run') as HTMLElement).click();
-    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(7) } } as never);
+    return runs.find((run) => run.line.startsWith('pacs query'))?.line ?? '';
+  };
+  /** An answer, as an envelope. */
+  const answer_make = (queryId: number): WireEnvelope => ({ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(queryId) } } as WireEnvelope);
+  /** The pane's own words in place of an answer. */
+  const hidden_read = (): boolean => (document.getElementById('pacs-workspace')?.textContent ?? '').includes('ANSWER HIDDEN WHILE ANONYMISED');
+  /** The command line, as edited by hand. */
+  const command_type = (line: string): void => { (document.getElementById('pacs-command') as HTMLInputElement).value = line; };
+
+  it('puts --anon in force as an option even when the line lost it, before any --', () => {
+    command_type('pacs query PatientID:MRN-TEST-0001');
+    expect(query_press()).toBe('pacs query PatientID:MRN-TEST-0001 --anon');
+    runs = [];
+    command_type('pacs query -- PatientID:MRN-TEST-0001 --anon');
+    expect(query_press()).toBe('pacs query --anon -- PatientID:MRN-TEST-0001 --anon');
+  });
+
+  it('refuses a line it cannot put --anon into with certainty', () => {
+    command_type('pacs query PatientID:MRN-TEST-0001; echo hi');
+    expect(query_press()).toBe('');
+    expect(notes.join('\n')).toContain('cannot be asked anonymised');
+  });
+
+  it('draws only its own answer; one from elsewhere is hidden, and stands behind no replay', () => {
+    panel.envelope_observe(answer_make(5));
+    expect(hidden_read()).toBe(true);
+    expect(panel.query_get()).toBeNull();
+    expect(panel.queryShown_get()).toBeNull();
+    const line: string = query_press();
+    panel.answer_take(line, [answer_make(6)]);
+    expect(hidden_read()).toBe(false);
+    expect(panel.query_get()).toBe(line);
+  });
+
+  it('is done awaiting its query whatever came back, so a failure leaves nothing to stand behind', () => {
+    const line: string = query_press();
+    panel.answer_take(line, [{ status: 'error', rendered: '', renderedErr: 'query: refused\n' } as WireEnvelope]);
+    panel.envelope_observe(answer_make(5));
+    expect(hidden_read()).toBe(true);
+    expect(panel.query_get()).toBeNull();
+  });
+
+  it('binds replay and export to the answer it asked for, --anon kept, and the tile shows it masked', () => {
+    const line: string = query_press();
+    panel.answer_take(line, [answer_make(7)]);
     expect(panel.query_get()).toBe('pacs query PatientID:MRN-TEST-0001 --anon');
     expect(panel.queryShown_get()).toBe('pacs query PatientID:‹hidden› --anon');
     (document.getElementById('pacs-export') as HTMLElement).click();
     expect(shows).toEqual([{ line: 'pacs query PatientID:MRN-TEST-0001 --anon --csv-to', shown: 'pacs query PatientID:‹hidden› --anon --csv-to' }]);
   });
 
-  it('refuses to replay or export an answer it did not ask for', () => {
-    panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(8) } } as never);
+  it('with ANON off, refuses to replay or export an answer it did not ask for, even under a query id it once asked', () => {
+    (document.getElementById('pacs-anon') as HTMLButtonElement).click();
+    const line: string = query_press();
+    panel.answer_take(line, [answer_make(8)]);
+    expect(panel.query_get()).toBe(line);
+    panel.envelope_observe(answer_make(8));
     expect(panel.query_get()).toBeNull();
     (document.getElementById('pacs-export') as HTMLElement).click();
     expect(shows).toEqual([]);
     expect(notes.join('\n')).toContain('export:');
-    expect(panel.queryShown_get()).not.toMatch(REAL_ANY);
+  });
+
+  it('drops --fresh from a replay only where it is the switch, never from inside a value', () => {
+    command_type("pacs query 'StudyDescription:x --fresh' --fresh");
+    const line: string = query_press();
+    panel.answer_take(line, [answer_make(9)]);
+    expect(panel.query_get()).toBe("pacs query 'StudyDescription:x --fresh' --anon");
+  });
+});
+
+describe('the pane\'s line, read as words', () => {
+  it('finds, drops and places a switch only where it is one', () => {
+    expect(switch_has("pacs query 'StudyDescription:--fresh'", '--fresh')).toBe(false);
+    expect(switch_has('pacs query -- --fresh', '--fresh')).toBe(false);
+    expect(switch_has('pacs query Modality:MR --fresh', '--fresh')).toBe(true);
+    expect(switch_drop("pacs query 'a --fresh b' --fresh -- --fresh", '--fresh')).toBe("pacs query 'a --fresh b' -- --fresh");
+    expect(switch_place('pacs query -- Modality:MR', '--fresh')).toBe('pacs query --fresh -- Modality:MR');
+    expect(switch_place("pacs query 'open", '--fresh')).toBeNull();
   });
 });
 

@@ -236,6 +236,8 @@ export {
   pacsServersModelSchema,
   PACS_QUERY_MODEL_KIND,
   PACS_SERVERS_MODEL_KIND,
+  PACS_MODALITIES,
+  modality_isKnown,
   patientAddress_format,
   type PacsSeries,
   type PacsStudy,
