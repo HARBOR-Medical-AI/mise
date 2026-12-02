@@ -4,7 +4,6 @@
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 import {
-  ansi_strip,
   StdoutSink,
   BufferSink,
   CaptureSink,
@@ -244,6 +243,12 @@ describe('PipeCaptureSink', () => {
     expect(Array.from(buffer.subarray(6))).toEqual([0x00, 0x01, 0xff]);
   });
 
+  it('hands the next segment plain text: cursor, erase and link escapes go with the colours', () => {
+    const pipe: PipeCaptureSink = new PipeCaptureSink();
+    pipe.data_write('\x1b[K\x1b[2Jtext\x1b[1;31mred \x1b]8;;https://cube/x\x07link\x1b]8;;\x07\n');
+    expect(pipe.buffer_get().toString('utf-8')).toBe('textred link\n');
+  });
+
   it('passes the err channel to the surrounding sink and drops status/progress', () => {
     const errors: string[] = [];
     const live: OutputSink = {
@@ -292,19 +297,5 @@ describe('sinkScope_run', () => {
     expect(scoped.text_get()).toBe('inside');
     expect(host.text_get()).toBe('');
     expect(sink_get()).toBe(host);
-  });
-});
-
-describe('ansi_strip', () => {
-  it('removes SGR color sequences', () => {
-    expect(ansi_strip('\x1b[32mgreen\x1b[0m plain')).toBe('green plain');
-  });
-
-  it('removes cursor and erase sequences', () => {
-    expect(ansi_strip('\x1b[K\x1b[2Jtext\x1b[1;31mred')).toBe('textred');
-  });
-
-  it('leaves plain text untouched', () => {
-    expect(ansi_strip('just text\n')).toBe('just text\n');
   });
 });

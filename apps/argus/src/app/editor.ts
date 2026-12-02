@@ -14,10 +14,10 @@
  * A module of the host: the host hands in its spawn and placement verbs; the
  * module keeps the pane instances and their saves.
  */
+import { ansi_strip, editExtension_extract } from '@fnndsc/menu';
 import type { ExecuteOutcome, SurfaceEdit } from '../calypso/client.js';
 import { lineVisible_run } from './lines.js';
 import { EditPanel } from '../features/edit/panel.js';
-import { editExtension_extract } from '@fnndsc/menu';
 import { editLine_compose, saveLine_compose } from '../features/edit/line.js';
 import type { ReplayPlace } from './desktop.js';
 import type { HostContext } from './hostContext.js';
@@ -179,7 +179,7 @@ export function editor_wire(context: Pick<HostContext, 'layout' | 'panels' | 'su
     void context.client.line_execute(line, { silent: true, observe: false }).then((outcome: ExecuteOutcome): void => {
       if (outcome_succeeded(outcome)) return;
       const refused = outcome.envelopes.find((envelope): boolean => envelope.status !== 'ok');
-      panel.opening_fail((refused?.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '').trim() || 'the kernel refused');
+      panel.opening_fail(ansi_strip(refused?.renderedErr ?? '').trim() || 'the kernel refused');
     }).catch((error: unknown): void => panel.opening_fail(error instanceof Error ? error.message : String(error)));
     return id;
   };

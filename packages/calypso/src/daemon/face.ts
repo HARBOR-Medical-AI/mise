@@ -17,6 +17,7 @@
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { logo_frameRender, logoColumns_count, logoRows_count } from '@fnndsc/brasa/core';
 
@@ -48,8 +49,6 @@ export interface FaceOptions {
   telemetry_get?: () => FaceTelemetry;
 }
 
-/** Strips ANSI escapes for width math and log-strip storage. */
-const ESCAPE_PATTERN: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** Log lines kept for the drop-to-text flush. */
 const RING_CAPACITY: number = 400;
@@ -87,7 +86,7 @@ export class FaceLogRing {
    * @param chunk - The text a hijacked stdout/stderr write carried.
    */
   public push(chunk: string): void {
-    const text: string = this.pending + chunk.replace(ESCAPE_PATTERN, '');
+    const text: string = this.pending + ansi_strip(chunk);
     const parts: string[] = text.split('\n');
     this.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
     for (const part of parts) {

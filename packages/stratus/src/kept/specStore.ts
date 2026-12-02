@@ -8,7 +8,6 @@
  * Key components:
  * - KeptFolders: one folder per name, its record and its own files; a cluster's store is one.
  * - SpecStore: the same, with the spec a `new` line declares.
- * - file_writeAtomic: a file written whole or not at all, owner-only.
  *
  * Typical usage:
  * ```ts
@@ -16,12 +15,14 @@
  * nets.record_update('scratch', (record: NetRecord): void => { record.declared = now; });
  * ```
  *
- * Dependencies: the host's file system.
+ * Dependencies: the host's file system, and the engine's one atomic writer (`file_writeAtomic`).
  *
  * @module
  */
 import * as fs from 'fs';
 import * as path from 'path';
+
+import { file_writeAtomic } from '@fnndsc/brasa/core';
 
 /** What every kept record carries. */
 export interface KeptRecord {
@@ -39,18 +40,6 @@ export interface SpecCodec<Spec> {
   readonly noun: string;
   render(name: string, spec: Spec): string;
   parse(text: string): { spec: Spec } | { error: string };
-}
-
-/**
- * Writes a file whole or not at all, readable by its owner only.
- *
- * @param file - Where.
- * @param text - What.
- */
-export function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
-  fs.renameSync(temporary, file);
 }
 
 /**

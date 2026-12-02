@@ -23,8 +23,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+
+import { file_writeAtomic } from '@fnndsc/brasa/core';
+
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
-import { file_writeAtomic, KeptFolders } from '../kept/specStore.js';
+import { KeptFolders } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';

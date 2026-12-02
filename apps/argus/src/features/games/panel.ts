@@ -14,6 +14,8 @@
  */
 import { PROGRAMS, program_isName, type GameProgram, type Grid, type Palette, type ProgramName } from '@fnndsc/menu/games';
 
+import { pane_find } from '../../frame/dom.js';
+
 export { PROGRAMS, program_isName };
 
 /** The glyph cell's bounds, in pixels; the cell itself is sized to the field. */
@@ -53,14 +55,14 @@ export class GamesPanel {
    */
   constructor(mount: HTMLElement) {
     this.pane = mount;
-    this.field = element_find(mount, '.games-field');
-    this.canvas = element_find(mount, '.games-canvas') as HTMLCanvasElement;
+    this.field = pane_find(mount, '.games-field', 'games pane');
+    this.canvas = pane_find(mount, '.games-canvas', 'games pane') as HTMLCanvasElement;
     this.state = mount.querySelector<HTMLElement>('.pane-state');
-    this.focusMark = element_find(mount, '.games-focus');
-    this.pausePill = element_find(mount, '.games-pause');
+    this.focusMark = pane_find(mount, '.games-focus', 'games pane');
+    this.pausePill = pane_find(mount, '.games-pause', 'games pane');
     this.field.tabIndex = 0;
     this.pausePill.addEventListener('click', (): void => this.pause_toggle());
-    element_find(mount, '.games-restart').addEventListener('click', (): void => { if (this.name !== null) this.program_run(this.name); });
+    pane_find(mount, '.games-restart', 'games pane').addEventListener('click', (): void => { if (this.name !== null) this.program_run(this.name); });
     this.field.addEventListener('mousedown', (): void => { this.field.focus(); this.focusMark_paint(true); });
     this.field.addEventListener('focusin', (): void => this.focusMark_paint(true));
     this.field.addEventListener('focusout', (event: FocusEvent): void => {
@@ -204,10 +206,4 @@ export class GamesPanel {
     this.focusMark.hidden = !on;
     this.pane.classList.toggle('games-field-focused', on);
   }
-}
-
-function element_find(mount: HTMLElement, selector: string): HTMLElement {
-  const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
-  if (found === null) throw new Error(`games pane: missing ${selector}`);
-  return found;
 }

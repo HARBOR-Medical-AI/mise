@@ -4,6 +4,7 @@
  * @module
  */
 
+import { ansi_strip } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { streamRows_track, stdoutRows_ensure, stdoutRows_current, type RowStream, type StreamRows } from './terminalRows.js';
 
@@ -25,8 +26,7 @@ export interface BootInfoItem3 {
 }
 
 function text_visibleLength(text: string): number {
-  // Strip all ANSI escape sequences robustly to calculate correct visible width
-  return text.replace(/[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g, '').length;
+  return ansi_strip(text).length;
 }
 
 /**

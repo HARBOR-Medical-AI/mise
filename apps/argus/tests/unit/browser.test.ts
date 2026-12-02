@@ -6,7 +6,6 @@
 import { describe, it, expect } from '@jest/globals';
 
 import { feedOf_path, imagery_is, nodeOf_path, path_isProjection, shares_read, TABLE_FILE_PATTERN } from '../../src/app/browser.js';
-import { ansi_strip } from '../../src/calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../src/calypso/client.js';
 
 describe('path readings', () => {
@@ -28,12 +27,6 @@ describe('path readings', () => {
     expect(path_isProjection('/home/u/procs')).toBe(false);
     expect(TABLE_FILE_PATTERN.test('a.CSV')).toBe(true);
     expect(TABLE_FILE_PATTERN.test('a.csv.gz')).toBe(false);
-  });
-});
-
-describe('ansi_strip', () => {
-  it('drops escape sequences and keeps the words', () => {
-    expect(ansi_strip('\x1b[31mred\x1b[0m plain')).toBe('red plain');
   });
 });
 

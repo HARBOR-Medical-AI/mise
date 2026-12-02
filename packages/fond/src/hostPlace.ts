@@ -15,7 +15,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 /** Where a name belongs under a folder, or why it has no place there. */
@@ -744,4 +744,25 @@ export function ownFile_take(folder: string, name: string, maxBytes: number, uid
   } finally {
     rmSync(aside, { force: true });
   }
+}
+
+/**
+ * A path with a leading `~` made the home folder, as a shell would: `~` alone
+ * and `~/` followed by a path. Anything else is returned as given: a
+ * relative path stays relative (the caller decides what it is relative to),
+ * and `~name` is another account's home, which this does not look up.
+ *
+ * @param typed - The path as typed.
+ * @param home - The home folder (a test's seam).
+ * @returns The path, its `~` expanded.
+ *
+ * @example
+ * ```ts
+ * home_expand('~/.ssh/id_ed25519.pub'); // '/home/chris/.ssh/id_ed25519.pub'
+ * home_expand('keys/id.pub');           // 'keys/id.pub'
+ * ```
+ */
+export function home_expand(typed: string, home: string = homedir()): string {
+  if (typed === '~') return home;
+  return typed.startsWith('~/') ? path.join(home, typed.slice(2)) : typed;
 }

@@ -22,7 +22,7 @@
  * @module
  */
 import { berthKey_compute, identity_normalise } from '@fnndsc/calypso/berth';
-import { berthCapacity_derive, profileFloor_get, type ChrisProfileFloor, type HostSize } from '@fnndsc/menu';
+import { ansi_strip, berthCapacity_derive, type ChrisProfileFloor, type HostSize, profileFloor_get } from '@fnndsc/menu';
 import type { BerthAccess } from '../host/sessionHost.js';
 import { bootLine_redact } from '../host/bootLines.js';
 import type { DockerAnswer, DockerApi, LogFollow, LogLineSink } from './docker.js';
@@ -570,8 +570,7 @@ const LAST_WORDS_WAIT_MS: number = 1_000;
  * lastWords_join(['[ OK ] CUBE', '', '[FAIL] Plugins none']); // '[ OK ] CUBE / [FAIL] Plugins none'
  */
 export function lastWords_join(lines: ReadonlyArray<string>): string {
-  // eslint-disable-next-line no-control-regex
-  return lines.map((line: string): string => line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim()).filter((line: string): boolean => line !== '').slice(-3).join(' / ') || 'no words';
+  return lines.map((line: string): string => ansi_strip(line).trim()).filter((line: string): boolean => line !== '').slice(-3).join(' / ') || 'no words';
 }
 
 /** What the engine's pull stream says when the registry gave an image the host did not hold. */

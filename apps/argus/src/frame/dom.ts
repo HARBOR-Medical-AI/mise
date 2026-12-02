@@ -40,17 +40,24 @@ export function template_stamp(templateId: string): HTMLElement {
 }
 
 /**
- * Finds a required descendant of a stamped pane.
+ * Finds a required descendant of a stamped pane: the one finder every pane
+ * uses on its template.
  *
  * @param mount - The pane element.
  * @param selector - The descendant's selector.
+ * @param pane - Which pane's template, for the error (`image pane`).
  * @returns The element.
- * @throws {Error} When absent.
+ * @throws {Error} When absent: the template and its code disagree.
+ *
+ * @example
+ * ```ts
+ * const field: HTMLElement = pane_find(mount, '.image-field', 'image pane');
+ * ```
  */
-export function pane_find(mount: HTMLElement, selector: string): HTMLElement {
+export function pane_find(mount: HTMLElement, selector: string, pane: string = 'pane'): HTMLElement {
   const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
   if (found === null) {
-    throw new Error(`pane template is missing ${selector}`);
+    throw new Error(`${pane} template is missing ${selector}`);
   }
   return found;
 }

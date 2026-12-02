@@ -3,7 +3,7 @@
  * porter's greeter renders a boot the way the console renders a transcript.
  */
 import { describe, it, expect } from '@jest/globals';
-import { ansi_renderHtml, html_escape, CONSOLE_PALETTE } from '../src/ansi/ansi';
+import { ansi_renderHtml, ansi_strip, html_escape, CONSOLE_PALETTE } from '../src/ansi/ansi';
 
 describe('ansi_renderHtml', () => {
   it('leaves plain text alone, escaped', () => {
@@ -56,3 +56,38 @@ describe('CONSOLE_PALETTE', () => {
     for (const hex of Object.values(CONSOLE_PALETTE)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
   });
 });
+
+describe('ansi_strip', () => {
+  // Every class of escape the strippers it replaced handled between them: SGR-only ones (chalk's colours),
+  // CSI with private bytes (a spinner's ?25l), OSC (titles, links), the one-byte C1 CSI and ESC's own forms.
+  it.each([
+    ['SGR', '\x1b[0mA\x1b[1;32mB\x1b[39m'],
+    ['256-colour and truecolour SGR', '\x1b[38;5;196mA\x1b[48;2;10;20;30mB'],
+    ['SGR with colon sub-parameters', '\x1b[38:2::10:20:30mA\x1b[4:3mB'],
+    ['cursor movement and erasure', '\x1b[1AA\x1b[2K\x1b[10;20HB\x1b[J'],
+    ['CSI with private parameters', '\x1b[?25lA\x1b[?25hB\x1b[>4;1m'],
+    ['CSI with an intermediate byte', '\x1b[1 qA\x1b[!pB'],
+    ['the one-byte C1 CSI', '\x9b31mA\x9b0mB'],
+    ['OSC ended by BEL', '\x1b]0;a title\x07A\x1b]8;;https://cube/x\x07B\x1b]8;;\x07'],
+    ['OSC ended by ST', '\x1b]2;title\x1b\\A\x1b]8;;https://cube/x\x1b\\B'],
+    ['nF: charset and DEC line forms', '\x1b(BA\x1b)0\x1b#8B'],
+    ['Fp: cursor save and restore', '\x1b7A\x1b8B'],
+    ['Fe and Fs: index, keypad, reset', '\x1bMA\x1b=\x1b>B\x1bc'],
+  ])('strips %s', (_kind: string, text: string) => {
+    expect(ansi_strip(text)).toBe('AB');
+  });
+
+  it('leaves plain text, line ends, BEL and carriage returns alone', () => {
+    expect(ansi_strip('plain [1m text\r\n\x07ok')).toBe('plain [1m text\r\n\x07ok');
+  });
+
+  it('drops only the escape of an unfinished sequence, never the text after it', () => {
+    expect(ansi_strip('tail\x1b')).toBe('tail\x1b');
+    expect(ansi_strip('a\x1b[')).toBe('a');
+  });
+
+  it('strips what chalk paints around a row', () => {
+    expect(ansi_strip('\x1b[32m[ OK ]\x1b[39m \x1b[1mPlugins\x1b[22m Cached 2 plugins')).toBe('[ OK ] Plugins Cached 2 plugins');
+  });
+});
+

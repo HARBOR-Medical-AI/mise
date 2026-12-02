@@ -24,10 +24,10 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ProgressEvent, type ProgressRenderer, NullProgressRenderer } from './progress.js';
+import { ansi_strip, type CommandEnvelope } from '@fnndsc/menu';
 // The sink interface is menu's (`@fnndsc/menu/surface`); the sinks themselves
 // and the installed instance stay here.
 import type { OutputSink } from '@fnndsc/menu/surface';
-import type { CommandEnvelope } from '@fnndsc/menu';
 export type { OutputSink } from '@fnndsc/menu/surface';
 
 
@@ -216,6 +216,7 @@ export class PipeCaptureSink implements OutputSink {
 
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
+    // Plain text at the pipe and redirect boundary, as a program behind a real shell pipe sees no colour.
     this.chunks.push(typeof chunk === 'string'
       ? Buffer.from(ansi_strip(chunk), 'utf-8')
       : chunk);
@@ -438,21 +439,3 @@ export function envelopeHandler_wrap(
   };
 }
 
-/** Matches ANSI escape sequences (SGR colors, cursor movement, erase). */
-const ANSI_PATTERN: RegExp = /\x1b\[[0-9;?]*[a-zA-Z]/g;
-
-/**
- * Strips ANSI escape sequences from text.
- *
- * Applied at the pipe and redirect boundary so downstream consumers receive
- * plain text, the way programs behind a real shell pipe see no color. This
- * is a deliberate, documented deviation from the historical behavior, in
- * which escape bytes leaked into pipes because color detection saw the
- * terminal regardless of capture.
- *
- * @param text - Text possibly containing ANSI sequences.
- * @returns The text with all ANSI sequences removed.
- */
-export function ansi_strip(text: string): string {
-  return text.replace(ANSI_PATTERN, '');
-}

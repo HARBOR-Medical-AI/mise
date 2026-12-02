@@ -193,14 +193,23 @@ export function duration_format(seconds: number): string {
 }
 
 /**
- * Formats a byte count for the facts chip, compactly.
+ * Formats a byte count compactly: the one form the RUNS roster, a feed's
+ * facts and the files pane's grid and cards share.
  *
  * @param bytes - The size in bytes.
- * @returns The human form (e.g. `2.4K`, `13M`).
+ * @param unitBelowKi - Whether a count under a kibibyte says `B` (`512B`, the roster and facts) or stands bare
+ *   (`512`, the files pane, whose column already says what it counts).
+ * @returns The human form (e.g. `512B`, `2.4K`, `13M`).
+ *
+ * @example
+ * ```ts
+ * size_format(2_500_000); // '2.4M'
+ * size_format(512, false); // '512'
+ * ```
  */
-export function size_format(bytes: number): string {
+export function size_format(bytes: number, unitBelowKi: boolean = true): string {
   if (bytes < 1024) {
-    return `${bytes}B`;
+    return unitBelowKi ? `${String(bytes)}B` : String(bytes);
   }
   const units: string[] = ['K', 'M', 'G', 'T'];
   let value: number = bytes;

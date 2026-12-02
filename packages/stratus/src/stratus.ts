@@ -18,6 +18,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { engine_create, type BrasaEngine } from '@fnndsc/brasa/core';
 import { daemon_launch, daemonConsole_run, hostControl_parseArgv, packageWebRoot_find, type DaemonLaunchInfo, type HostControlPolicy } from '@fnndsc/calypso';
+import { home_expand } from '@fnndsc/fond';
 import { fileAccount_make } from './installer/account.js';
 import { stratusBackend_make, type StratusBackend, type StratusBackendOptions } from './backend.js';
 import type { CloudDriver } from './cloud/driver.js';
@@ -33,8 +34,6 @@ import { ociBuildApi_make } from './cloud/oci/buildApi.js';
 import { ociKeepApi_make } from './cloud/oci/keepApi.js';
 import { AssistedInstaller, serviceAccount_read } from './installer/assisted.js';
 import { promises as dnsPromises } from 'node:dns';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { fakeChrisWork, fakeVerifyReach } from './kube/fakeKube.js';
 import { rmApi_make } from './cloud/oci/rmApi.js';
 
@@ -60,16 +59,6 @@ const USAGE: string = [
   '  --ssh-key FILE   the public key the nodes take (~/.ssh/id_ed25519.pub)',
   '  --fake           host a session over the fake cloud, for tests',
 ].join('\n');
-
-/**
- * A path with a leading `~` made absolute.
- *
- * @param file - The path.
- * @returns It, from the home folder.
- */
-function home_expand(file: string): string {
-  return file.startsWith('~/') ? join(homedir(), file.slice(2)) : file;
-}
 
 /**
  * OCI's build parts: Resource Manager, the build's other calls, the

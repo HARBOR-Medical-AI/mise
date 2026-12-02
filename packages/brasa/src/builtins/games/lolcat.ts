@@ -8,9 +8,9 @@
  *
  * @module
  */
+import { ansi_strip, CommandEnvelope, envelope_error, envelope_ok } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { text_input } from './stdin.js';
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 
@@ -36,7 +36,7 @@ export function rainbow_rgb(position: number, spread: number): [number, number, 
  * @returns The text with a colour per character; plain spaces stay plain.
  */
 export function lolcat_paint(text: string, spread: number = LOLCAT_SPREAD, phase: number = 0): string {
-  const clean: string = text.replace(/\x1b\[[0-9;]*m/g, '');
+  const clean: string = ansi_strip(text);
   return clean.split('\n').map((line: string, row: number): string =>
     [...line].map((c: string, col: number): string => {
       if (c === ' ') return c;

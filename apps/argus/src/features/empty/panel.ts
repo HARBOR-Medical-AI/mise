@@ -11,11 +11,12 @@
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 import type { WireEnvelope } from '@fnndsc/menu';
 
 import type { PaneKind } from '../../app/panes.js';
-import { ansi_strip } from '../../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../calypso/client.js';
+import { pane_find } from '../../frame/dom.js';
 import { more_wire } from '../roster/more.js';
 
 /** The pane kinds an envelope model can claim. */
@@ -46,23 +47,23 @@ export class EmptyPanel {
    */
   constructor(mount: HTMLElement, handlers: EmptyPanelHandlers) {
     this.handlers = handlers;
-    this.result = element_find(mount, '.empty-result');
+    this.result = pane_find(mount, '.empty-result', 'empty pane');
     // The answer scrolls without a scrollbar and says what it holds.
     more_wire(this.result);
-    const prompt: HTMLInputElement = element_find(mount, '.empty-prompt') as HTMLInputElement;
+    const prompt: HTMLInputElement = pane_find(mount, '.empty-prompt', 'empty pane') as HTMLInputElement;
     prompt.addEventListener('keydown', (event: KeyboardEvent): void => {
       if (event.key === 'Enter' && prompt.value.trim().length > 0) {
         void this.line_run(prompt.value.trim());
         prompt.value = '';
       }
     });
-    element_find(mount, '.empty-go-files').addEventListener('click', (): void => {
+    pane_find(mount, '.empty-go-files', 'empty pane').addEventListener('click', (): void => {
       void this.line_run('ls .');
     });
-    element_find(mount, '.empty-go-dag').addEventListener('click', (): void => {
+    pane_find(mount, '.empty-go-dag', 'empty pane').addEventListener('click', (): void => {
       void this.line_run('proc feeds');
     });
-    element_find(mount, '.empty-go-pacs').addEventListener('click', (): void => {
+    pane_find(mount, '.empty-go-pacs', 'empty pane').addEventListener('click', (): void => {
       this.handlers.claim('pacs', []);
     });
     // The new pane takes focus, and its focus is the prompt.
@@ -98,20 +99,3 @@ export class EmptyPanel {
     this.result.textContent = ansi_strip(rendered) || '(no output)';
   }
 }
-
-/**
- * Finds a required descendant.
- *
- * @param mount - The pane element.
- * @param selector - The descendant's selector.
- * @returns The element.
- * @throws {Error} When absent.
- */
-function element_find(mount: HTMLElement, selector: string): HTMLElement {
-  const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
-  if (found === null) {
-    throw new Error(`empty pane template is missing ${selector}`);
-  }
-  return found;
-}
-

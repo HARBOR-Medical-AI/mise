@@ -416,4 +416,6 @@ export {
   type VmStatusModel,
 } from './script.js';
 export { SERIES_FOLDER_PATTERN, PACS_TREE_ROOT, seriesFolder_is } from './seriesFolder.js';
+export { ansi_strip } from './ansi/ansi.js';
+export { bytes_format } from './bytes.js';
 export { arg_quote, word_write, path_quote, path_write, home_path, line_split, line_tokens, script_lines, script_commands } from './line.js';

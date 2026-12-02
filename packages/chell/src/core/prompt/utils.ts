@@ -2,6 +2,7 @@
  * @file Shared prompt rendering utilities.
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 
 /**
  * Returns the visible (non-ANSI) length of a string.
@@ -10,7 +11,7 @@
  * @returns Number of visible columns.
  */
 export function ansi_visibleLength(s: string): number {
-  return s.replace(/\x1b\[[0-9;]*m/g, '').length;
+  return ansi_strip(s).length;
 }
 
 /**

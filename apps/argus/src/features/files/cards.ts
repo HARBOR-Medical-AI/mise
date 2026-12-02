@@ -13,8 +13,9 @@
  *
  * @module
  */
-import { type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, TEXT_EXTENSIONS, PREVIEW_TEXT_MAX_BYTES, PREVIEW_HEAD_BYTES, PREVIEW_IMAGE_MAX_BYTES, PREVIEW_CACHE_MAX, extension_isImage, extension_parse, text_isBinary, type PreviewProvider, type GlimpseNode, GLIMPSE_NODE_MAX, graphSvg_build, type FileAction, actionKind_derive, path_join, size_format } from './entries.js';
+import { type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, TEXT_EXTENSIONS, PREVIEW_TEXT_MAX_BYTES, PREVIEW_HEAD_BYTES, PREVIEW_IMAGE_MAX_BYTES, PREVIEW_CACHE_MAX, extension_isImage, extension_parse, text_isBinary, type PreviewProvider, type GlimpseNode, GLIMPSE_NODE_MAX, graphSvg_build, type FileAction, actionKind_derive, path_join } from './entries.js';
 import type { FilesFace } from './face.js';
+import { size_format } from '../dag/roster.js';
 import { DICOM_FILE_PATTERN, SERIES_FOLDER_PATTERN } from '../image/engine.js';
 import type { ListingBlock } from '../roster/declaration.js';
 
@@ -103,7 +104,7 @@ export class FileCards {
     badge.textContent = item.type.toUpperCase();
     const size: HTMLSpanElement = document.createElement('span');
     size.className = 'files-card-size';
-    size.textContent = item.type === 'dir' || item.size === 0 ? '' : size_format(item.size);
+    size.textContent = item.type === 'dir' || item.size === 0 ? '' : size_format(item.size, false);
     head.append(badge, size);
     const title: HTMLElement = document.createElement('div');
     title.className = 'files-card-title';

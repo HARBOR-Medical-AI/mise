@@ -17,6 +17,7 @@
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 import type { TrekState, XY } from 'bsd-trek/host';
 
 import { pill_make } from './controls.js';
@@ -895,7 +896,7 @@ export class TrekBridge {
    */
   private text_take(text: string): void {
     // the engine's colour codes and its bell (the C rings it on a hit) are not words
-    const clean: string = text.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x07/g, '');
+    const clean: string = ansi_strip(text).replace(/\x07/g, '');
     if (this.computerRunning) this.parts.computerView.answer_take(clean);
     const pieces: string[] = (this.partial + clean).split('\n');
     this.partial = pieces.pop() ?? '';

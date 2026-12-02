@@ -135,12 +135,21 @@ export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = proc
 }
 
 /**
- * Writes a file whole or not at all.
+ * Writes a file whole or not at all, readable by its owner only: the one
+ * writer of the engine's own records (the runner's jobs, a backend's kept
+ * folders). The text goes to a temporary of mode 0600 beside the name, then
+ * is renamed over it; a write that fails leaves the old file as it was.
  *
  * @param file - Where.
  * @param text - What.
+ * @throws {Error} When the temporary cannot be written or renamed.
+ *
+ * @example
+ * ```ts
+ * file_writeAtomic(path.join(folder, 'state.json'), `${JSON.stringify(record, null, 2)}\n`);
+ * ```
  */
-function file_writeAtomic(file: string, text: string): void {
+export function file_writeAtomic(file: string, text: string): void {
   const temporary: string = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, text, { mode: 0o600 });
   fs.renameSync(temporary, file);

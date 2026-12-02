@@ -24,7 +24,8 @@
  * @module
  */
 
-import { LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
+
+import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
 import type { AskAbout, RunEnd } from '../features/script/model.js';
@@ -84,7 +85,7 @@ export function runEnd_read(outcome: ExecuteOutcome): RunEnd {
   // channel, colour removed. Never what the line happened to print on the way.
   const why: string[] = ok ? [] : refused.flatMap((envelope): string[] => (envelope.errors !== undefined && envelope.errors.length > 0
     ? envelope.errors.map((error): string => error.message)
-    : (envelope.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n'))).map((line: string): string => line.trim()).filter((line: string): boolean => line !== '');
+    : ansi_strip(envelope.renderedErr ?? '').split('\n'))).map((line: string): string => line.trim()).filter((line: string): boolean => line !== '');
   if (!ok && why.length === 0) why.push(outcome.exitCode !== undefined && outcome.exitCode !== 0 ? `the line ended with status ${String(outcome.exitCode)}, and the session gave no reason` : 'the session refused it, and gave no reason');
   return { ok, declined: outcome.envelopes.some((envelope): boolean => envelope.model?.kind === LINE_DECLINED_MODEL_KIND), why };
 }

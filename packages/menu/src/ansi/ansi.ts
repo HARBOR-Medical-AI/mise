@@ -257,3 +257,32 @@ export function ansi_renderHtml(text: string): string {
   emit(text.slice(lastIndex));
   return html;
 }
+
+/**
+ * Matches one terminal escape sequence of any class, for stripping: CSI
+ * (`ESC [` or the one-byte C1 `0x9B`, with private, colon and intermediate
+ * bytes: SGR, cursor, erase, `?25l`), OSC (`ESC ]` to BEL or to ST:
+ * titles, hyperlinks), nF (`ESC` with intermediate bytes then a final:
+ * `ESC ( B` charset designation, `ESC # 8`), and the two-byte Fp and Fe
+ * forms (`ESC 7`, `ESC 8`, `ESC M`). OSC is tried before the two-byte
+ * forms, whose range holds `]`.
+ */
+const ESCAPE_ANY: RegExp = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-~]/g;
+
+/**
+ * Strips every terminal escape sequence from text, leaving what a reader
+ * sees: the one stripper for every surface and engine that needs plain
+ * text (a pipe, a column width, a pane's words). Carriage returns, BEL and
+ * other control characters outside an escape are left to the caller.
+ *
+ * @param text - Text possibly holding escape sequences.
+ * @returns The text without them.
+ *
+ * @example
+ * ```ts
+ * ansi_strip('\x1b[1;32mfeed_21\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x07'); // 'feed_21 link'
+ * ```
+ */
+export function ansi_strip(text: string): string {
+  return text.replace(ESCAPE_ANY, '');
+}

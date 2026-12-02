@@ -10,7 +10,6 @@
  * - `answerListings_extract`: the listings an `ls` answered.
  * - `answerText_extract`: the text an answer rendered, plain.
  * - `plain_extract`: a terminal's colour codes and carriage returns stripped.
- * - `ansi_strip`: a terminal's escape sequences stripped (carriage returns kept).
  * - `ParsedModel`: a schema's safe parse, as a reading takes it.
  *
  * Typical usage:
@@ -18,10 +17,11 @@
  * const model = answerModel_extract(answer, STRATUS_VM_COST_MODEL_KIND, (data: unknown) => vmCostModelSchema.safeParse(data));
  * ```
  *
- * Dependencies: none; an answer is anything with envelopes.
+ * Dependencies: the wire package's escape stripper; an answer is anything with envelopes.
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 
 /**
  * An answer as these readings see it: its envelopes, each with what it rendered and the model it carries.
@@ -67,21 +67,6 @@ export interface ParsedModel<T> {
 }
 
 /**
- * Strips ANSI escape sequences from rendered text; carriage returns are kept.
- *
- * @param text - The ANSI-decorated text.
- * @returns The plain text.
- *
- * @example
- * ```ts
- * ansi_strip('\x1b[1mfeed_21\x1b[0m'); // 'feed_21'
- * ```
- */
-export function ansi_strip(text: string): string {
-  return text.replace(/\x1b\[[0-9;:]*[A-Za-z]/g, '');
-}
-
-/**
  * Strips a terminal's colour codes and carriage returns from text a screen shows.
  *
  * @param text - The text.
@@ -93,8 +78,7 @@ export function ansi_strip(text: string): string {
  * ```
  */
 export function plain_extract(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
+  return ansi_strip(text).replace(/\r/g, '');
 }
 
 /**

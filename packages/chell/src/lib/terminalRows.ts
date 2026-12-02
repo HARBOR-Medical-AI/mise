@@ -11,12 +11,8 @@
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
 
-/**
- * Matches every ANSI escape: colour, cursor movement, mode. None of them
- * occupies a column.
- */
-const ESCAPE_PATTERN: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** Save-cursor sequences: what follows, up to the restore, moves nothing. */
 const SAVE_CURSOR: RegExp = /\x1b\[s|\x1b7/;
@@ -55,7 +51,7 @@ export class RowCounter {
     const before: number = this.total;
     if (SAVE_CURSOR.test(text)) this.saved = { total: this.total, column: this.column };
     const columns: number = this.terminal.columns || 80;
-    const lines: string[] = text.replace(ESCAPE_PATTERN, '').split('\n');
+    const lines: string[] = ansi_strip(text).split('\n');
     lines.forEach((line: string, index: number): void => {
       const parts: string[] = line.split('\r');
       // Text before a carriage return is overwritten in place; only the
