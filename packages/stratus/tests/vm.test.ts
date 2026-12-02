@@ -313,6 +313,34 @@ describe('vm, over the fake cloud', () => {
     for (const content of handed) expect(said).not.toContain(content);
   });
 
+  it('a builder that cannot be read for the keep is a keep that failed: said in its own words, and the build goes on', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    const held: CloudBuilder = context.builder as CloudBuilder;
+    // The build asks whether the cloud keeps (its keep_write), then reads the builder again for the keep itself: that read throws, once.
+    let armed: boolean = false;
+    let thrown: number = 0;
+    const watched: CloudBuilder = new Proxy(held, {
+      get: (target: CloudBuilder, key: string | symbol): unknown => {
+        if (key === 'keep_write' && thrown === 0) armed = true;
+        return Reflect.get(target, key, target);
+      },
+    });
+    const reading: VmCommandContext = Object.defineProperty({ ...context }, 'builder', {
+      get: (): CloudBuilder => {
+        if (armed) { armed = false; thrown += 1; throw new Error('SENTINEL the builder could not be read'); }
+        return watched;
+      },
+    });
+    surface.answers = ['n'];
+    const built: CommandEnvelope = await vm_run(reading, ['build', 'store']);
+    expect(thrown).toBe(1);
+    expect(plain(built.rendered)).toContain('vm build store: what is declared was not kept in the tenancy first (no status); the machine\'s apply keeps it again\n');
+    expect(`${built.rendered ?? ''}${built.renderedErr ?? ''}`).not.toContain('SENTINEL');
+    // The build went on to its plan and its question, once.
+    expect(surface.asked.filter((asked: string): boolean => asked.startsWith('vm build store: data 3 to create'))).toHaveLength(1);
+    expect(plain(built.rendered)).toContain('stopped before the apply');
+  });
+
   it('says nothing of what an error quotes when the keep fails: not the cloud\'s echo, and not the parser\'s fragment of a kept record', async () => {
     await vm_run(context, ['new', 'store', ...STORE_LINE]);
     // An error whose message echoes what it was sent.

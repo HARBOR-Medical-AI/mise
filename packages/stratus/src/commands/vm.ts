@@ -650,14 +650,14 @@ async function vmBuild_run(context: VmCommandContext, named: string | undefined,
  * another session or host, is taken first, so the build plans what was last
  * declared. Not kept, the build goes on and says so.
  *
- * @param builder - The cloud, which keeps.
- * @param store - The VMs.
+ * @param context - The session's stores and cloud, read for the keep inside its guard: one that throws is a keep that failed.
  * @param need - The VM, as read.
  * @param unkept - Given the line to say when the declaration could not be kept.
  */
-async function buildDeclaration_keep(builder: CloudBuilder, store: VmStore, need: Pick<VmRead, 'name' | 'record'>, unkept: BuildUnkept): Promise<void> {
+async function buildDeclaration_keep(context: VmCommandContext, need: Pick<VmRead, 'name' | 'record'>, unkept: BuildUnkept): Promise<void> {
   try {
-    await vmKept_write(builder, store, need.name, need.record.region, { log: (): void => undefined, signal: new AbortController().signal });
+    // The caller saw the cloud keeps (its keep_write); the builder and the store are read again here, as the keep reads them.
+    await vmKept_write(context.builder as CloudBuilder, context.store, need.name, need.record.region, { log: (): void => undefined, signal: new AbortController().signal });
   } catch (error: unknown) {
     // Not kept now: the machine's apply keeps it again. The build goes on,
     // and says so. The reason is never the error's own message, which may
@@ -835,7 +835,7 @@ async function vmBuild_plan(context: VmCommandContext, named: string | undefined
   if (!tasks_granted()) return envelope_error('', undefined, `vm build: ${TIER_REFUSAL}\n`);
   const deps = deps_make(context);
   if ('error' in deps) return envelope_error('', undefined, `vm build: ${deps.error}\n`);
-  if (context.builder?.keep_write !== undefined) await buildDeclaration_keep(context.builder, context.store, need, unkept);
+  if (context.builder?.keep_write !== undefined) await buildDeclaration_keep(context, need, unkept);
   const name: string = need.name;
   const keptNow = context.store.spec_read(name);
   const spec: VmSpec = keptNow !== null && 'spec' in keptNow ? keptNow.spec : need.spec;

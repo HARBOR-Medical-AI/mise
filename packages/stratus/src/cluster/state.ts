@@ -131,12 +131,10 @@ export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
 /** The clusters this daemon builds, on its host. */
 export class ClusterStore extends KeptFolders<ClusterRecord> {
   /**
-   * The noun a refusal says.
-   *
-   * @returns `cluster`.
+   * @param root - The folder the clusters live in.
    */
-  protected recordNoun_get(): string {
-    return 'cluster';
+  constructor(root: string) {
+    super(root, (): string => 'cluster');
   }
 
   /**

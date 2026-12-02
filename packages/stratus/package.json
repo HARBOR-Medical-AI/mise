@@ -32,7 +32,7 @@
   },
   "scripts": {
     "build": "rm -fr dist && tsc && chmod +x ./dist/stratus.js",
-    "test": "NODE_OPTIONS='--experimental-vm-modules --disable-warning=ExperimentalWarning' jest --coverage",
+    "test": "tsc -p tests/types && NODE_OPTIONS='--experimental-vm-modules --disable-warning=ExperimentalWarning' jest --coverage",
     "test:boot": "node scripts/stratusBoot.mjs",
     "prepublishOnly": "test -f dist/index.js && test -f dist/index.d.ts"
   },

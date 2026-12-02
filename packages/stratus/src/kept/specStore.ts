@@ -54,6 +54,13 @@ export function file_writeAtomic(file: string, text: string): void {
 }
 
 /**
+ * Each store's noun for its refusals, read only when one is made. Held beside
+ * the store rather than on it: a store's type is its public members alone, so
+ * an object holding them is a store (`ClusterStore` is taken by its shape).
+ */
+const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
+
+/**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
  * per name, its record in `state.json` written whole and owner-only, its own
  * files beside it. A change to a record not kept is refused in the kind's noun.
@@ -61,15 +68,11 @@ export function file_writeAtomic(file: string, text: string): void {
 export abstract class KeptFolders<Record extends { name: string }> {
   /**
    * @param root - The folder they live in.
+   * @param recordNoun - What is kept, in a word (`cluster`, `network`), for the refusals; read only when one is made.
    */
-  constructor(readonly root: string) {}
-
-  /**
-   * What is kept, in a word, for the refusals; read only when one is made.
-   *
-   * @returns The noun (`cluster`, `network`).
-   */
-  protected abstract recordNoun_get(): string;
+  constructor(readonly root: string, recordNoun: () => string) {
+    RECORD_NOUNS.set(this, recordNoun);
+  }
 
   /**
    * One's folder.
@@ -118,7 +121,7 @@ export abstract class KeptFolders<Record extends { name: string }> {
    */
   record_update(name: string, change: (record: Record) => void): Record {
     const record: Record | null = this.record_read(name);
-    if (record === null) throw new Error(`${name}: no such ${this.recordNoun_get()}`);
+    if (record === null) throw new Error(`${name}: no such ${RECORD_NOUNS.get(this)?.() ?? 'record'}`);
     change(record);
     this.record_write(record);
     return record;
@@ -155,16 +158,8 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
    * @param codec - How their spec is written and read.
    */
   constructor(root: string, protected readonly codec: SpecCodec<Spec>) {
-    super(root);
-  }
-
-  /**
-   * The codec's noun, read only when a refusal says it.
-   *
-   * @returns The noun.
-   */
-  protected recordNoun_get(): string {
-    return this.codec.noun;
+    // The codec's noun, read only when a refusal says it.
+    super(root, (): string => codec.noun);
   }
 
   /**
