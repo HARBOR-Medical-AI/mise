@@ -26,9 +26,10 @@ import { VmAccounts } from './accounts.js';
 import { VmBuild } from './build.js';
 import { VmPasswords } from './passwords.js';
 import { ChrisSettings } from './profiles.js';
+import type { ParsedModel } from '../../calypso/answerModel.js';
 import type { ChrisSeat } from '../script/chrisSeat.js';
 import type { ScriptEdits } from '../script/edits.js';
-import type { ScriptHooks, LineBusy, LineRefusal, VmRunsRead, ChrisAbsence } from '../script/hooks.js';
+import type { QuietAnswer, ScriptHooks, LineBusy, LineRefusal, VmRunsRead, ChrisAbsence } from '../script/hooks.js';
 import type { ScriptLine, ScriptStep } from '../script/model.js';
 import type { ScreenParts } from '../script/parts.js';
 import type { ScreenPricing } from '../script/pricing.js';
@@ -46,6 +47,8 @@ import type { ReadHold } from '../takeover/tier.js';
  * ```
  */
 export interface VmFace {
+  /** A model from a quiet answer, read the controller's way (a screen built on it may read it otherwise). */
+  readonly model_take: <T>(answer: QuietAnswer, kind: string, parse: (data: unknown) => ParsedModel<T>) => T | null;
   /** The screen's VmAccounts. */
   readonly accounts: VmAccounts;
   /** Whether an act is under way here: a line in the lane, a question standing, or a step's task running; commits wait. */

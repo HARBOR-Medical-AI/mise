@@ -17,7 +17,6 @@ import { type VmCostRate, type VmStatusRow, STRATUS_VM_COST_MODEL_KIND, vmCostMo
 
 import type { VmFace } from './face.js';
 import { TEARDOWN_KEY } from './model.js';
-import { answerModel_extract } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH, money_text } from '../controller/model.js';
 import type { QuietAnswer } from '../script/hooks.js';
 import { el } from '../takeover/el.js';
@@ -55,7 +54,7 @@ export class VmTeardown {
     if (this.teardownCost?.vm !== name) {
       this.teardownCost = { vm: name, rate: null };
       void this.face.hooks.ask(`vm cost ${name}`).then((answer: QuietAnswer): void => {
-        const model = answerModel_extract(answer, STRATUS_VM_COST_MODEL_KIND, (data: unknown) => vmCostModelSchema.safeParse(data));
+        const model = this.face.model_take(answer, STRATUS_VM_COST_MODEL_KIND, (data: unknown) => vmCostModelSchema.safeParse(data));
         if (this.teardownCost?.vm === name) this.teardownCost = { vm: name, rate: model?.vms[0]?.cost ?? null };
         this.face.screen_draw();
       }, (): void => undefined);

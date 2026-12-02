@@ -130,7 +130,7 @@ export class ScriptScreen {
       get left(): ScriptFace['left'] { return screen.left; },
       lineBox_make: (line: ScriptLine): HTMLElement => screen.lineBox_make(line),
       lineShown_redraw: (line: ScriptLine): void => { screen.lineShown_redraw(line); },
-      line_send: (line: string, step: string | null, keepLog?: boolean): Promise<boolean> => screen.line_send(line, step, keepLog),
+      line_send: (...args: Parameters<ScriptFace['line_send']>): Promise<boolean> => screen.line_send(...args),
       get lines(): ScriptFace['lines'] { return screen.lines; },
       log_add: (text: string, kind: 'sent' | 'out' | 'ask' | 'answer' | 'note'): void => { screen.log_add(text, kind); },
       offerDeclare_is: (): boolean => screen.declareOffered(),
@@ -147,7 +147,7 @@ export class ScriptScreen {
       screen_draw: (): void => { screen.draw(); },
       script_open: (path: string): Promise<void> => screen.open(path),
       side_make: (step: ScriptStep): HTMLElement => screen.side_make(step),
-      status_read: (path: string, text?: string | null): Promise<LineStandings | null> => screen.status_read(path, text),
+      status_read: (...args: Parameters<ScriptFace['status_read']>): Promise<LineStandings | null> => screen.status_read(...args),
       get stepLogFrom(): ScriptFace['stepLogFrom'] { return screen.stepLogFrom; },
       get stepLogs(): ScriptFace['stepLogs'] { return screen.stepLogs; },
       get steps(): ScriptFace['steps'] { return screen.steps; },
@@ -837,7 +837,7 @@ export class ScriptScreen {
       if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
       this.busy = null;
       // A refusal is said where its control stands, with why, and stays there until that seat sends again (a-change-is-a-loop, clauses 5 and 6).
-      if (line === 'scripts pull') this.library.pulled_note(this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
+      if (line === 'scripts pull') this.library.pulled_note(new Date().toISOString(), this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
       if (failed || this.busyDeclined) this.refusal = { view: step ?? this.view, line, at: new Date().toISOString(), declined: this.busyDeclined, why: endWhy || (typedEnd ? '' : this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-2).join(' ')) || 'the session refused it' };
       this.hooks.voice.cue(failed ? 'redalert' : 'ack');
       await this.standings_refresh();

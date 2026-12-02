@@ -10,6 +10,7 @@
  * - `answerListings_extract`: the listings an `ls` answered.
  * - `answerText_extract`: the text an answer rendered, plain.
  * - `plain_extract`: a terminal's colour codes and carriage returns stripped.
+ * - `ParsedModel`: a schema's safe parse, as a reading takes it.
  *
  * Typical usage:
  * ```ts
@@ -47,6 +48,21 @@ export interface Listed {
   readonly path: string;
   /** What it holds. */
   readonly items: ReadonlyArray<{ name: string; type: string; status?: string; title?: string }>;
+}
+
+/**
+ * A schema's safe parse, as a reading takes it: whether the data parsed, and what it parsed to.
+ *
+ * @example
+ * ```ts
+ * const parse = (data: unknown): ParsedModel<VmCostModel> => vmCostModelSchema.safeParse(data);
+ * ```
+ */
+export interface ParsedModel<T> {
+  /** Whether it parsed. */
+  success: boolean;
+  /** What it parsed to. */
+  data?: T;
 }
 
 /**

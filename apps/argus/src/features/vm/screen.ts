@@ -34,7 +34,7 @@ import { ChrisSettings } from './profiles.js';
 import { BUILD_PHASES, buildQuestion_plain, chrisQuestion_plain, type BuildQuestion } from './run.js';
 import { VmServices } from './services.js';
 import { VmTeardown } from './teardown.js';
-import type { Listed } from '../../calypso/answerModel.js';
+import type { Listed, ParsedModel } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH } from '../controller/model.js';
 import { saveLine_compose } from '../edit/line.js';
 import type { OpenAsk, QuietAnswer, ScriptHooks, VmRunsRead, ChrisAbsence } from '../script/hooks.js';
@@ -83,6 +83,7 @@ export class VmScreen extends ScriptScreen {
    */
   private static vmFace_make(screen: VmScreen): VmFace {
     return {
+      model_take: <T>(answer: QuietAnswer, kind: string, parse: (data: unknown) => ParsedModel<T>): T | null => screen.model_take(answer, kind, parse),
       get accounts(): VmFace['accounts'] { return screen.accounts; },
       acting_is: (): boolean => screen.acting_is(),
       get build(): VmFace['build'] { return screen.build; },
@@ -99,7 +100,7 @@ export class VmScreen extends ScriptScreen {
       hold_derive: (line: string): ReadHold => screen.hold_derive(line),
       get hooks(): VmFace['hooks'] { return screen.hooks; },
       get left(): VmFace['left'] { return screen.left; },
-      line_send: (line: string, step: string | null, keepLog?: boolean): Promise<boolean> => screen.line_send(line, step, keepLog),
+      line_send: (...args: Parameters<VmFace['line_send']>): Promise<boolean> => screen.line_send(...args),
       get lines(): VmFace['lines'] { return screen.lines; },
       get logOpen(): VmFace['logOpen'] { return screen.logOpen; },
       logOpen_set: (open: boolean): void => { screen.logOpen_set(open); },

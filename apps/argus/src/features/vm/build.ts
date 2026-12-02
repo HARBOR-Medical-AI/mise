@@ -19,7 +19,6 @@ import type { VmFace } from './face.js';
 import { leverFloor_derive } from './model.js';
 import { READ_HELD_SHORT, duration_text } from './parts.js';
 import { BUILD_PHASES, buildRun_answer, buildRun_ask, buildRun_end, buildRun_start, buildRun_step, type BuildRun } from './run.js';
-import { answerModel_extract } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH, money_text } from '../controller/model.js';
 import type { VmRunsRead } from '../script/hooks.js';
 import { answer_isYes, buildWould_derive, costLine_derive, line_parse, lineOption_get, lineOption_set, rate_words, stepBuildLine_get, vmLevers_read, vmSliders_build, type BuildWould, type ScriptLine, type ScriptStep, type SliderSpec, type AskAbout } from '../script/model.js';
@@ -428,7 +427,7 @@ export class VmBuild {
       const priced = async (text: string): Promise<number | null> => {
         const priceLine: string | null = costLine_derive(text);
         if (priceLine === null) return null;
-        const model = answerModel_extract(await this.face.hooks.ask(priceLine), STRATUS_VM_COST_MODEL_KIND, (data: unknown) => vmCostModelSchema.safeParse(data));
+        const model = this.face.model_take(await this.face.hooks.ask(priceLine), STRATUS_VM_COST_MODEL_KIND, (data: unknown) => vmCostModelSchema.safeParse(data));
         const cost: VmCostRate | null | undefined = model?.vms[0]?.cost;
         return cost == null ? null : (cost.machineHour + cost.dataHour) * HOURS_PER_MONTH;
       };

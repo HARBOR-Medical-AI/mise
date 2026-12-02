@@ -58,15 +58,16 @@ export class ScriptLibrary {
   /**
    * Notes what a PULL said, with when: its receipt stands in the library until the next PULL.
    *
+   * @param at - When, ISO: taken before what it said is read, as the lane always took it.
    * @param said - Its last lines, the empty ones left out.
    *
    * @example
    * ```ts
-   * if (line === 'scripts pull') this.library.pulled_note(this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
+   * if (line === 'scripts pull') this.library.pulled_note(new Date().toISOString(), this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
    * ```
    */
-  public pulled_note(said: string[]): void {
-    this.pulled = { at: new Date().toISOString(), said };
+  public pulled_note(at: string, said: string[]): void {
+    this.pulled = { at, said };
   }
 
   /**

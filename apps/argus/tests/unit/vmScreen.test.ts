@@ -103,7 +103,7 @@ let runGate: { word: string; gate: Promise<void> } | null = null;
 /** While set, `vm cost` answers these rows, each with what it runs and costs, in place of the one declared row. */
 let COST_ROWS: unknown[] | null = null;
 
-function screen_make(mine: string[] = []): { screen: VmScreen; sent: string[]; asked: string[]; fed: Array<string | null> } {
+function screen_make(mine: string[] = [], make: (hooks: ScriptHooks) => VmScreen = (hooks: ScriptHooks): VmScreen => new VmScreen(hooks)): { screen: VmScreen; sent: string[]; asked: string[]; fed: Array<string | null> } {
   WRITTEN.clear();
   const sent: string[] = [];
   const asked: string[] = [];
@@ -147,7 +147,7 @@ function screen_make(mine: string[] = []): { screen: VmScreen; sent: string[]; a
     elevate_ask: null,
     voice: { pill: (): void => undefined, cue: (): void => undefined },
   };
-  screen = new VmScreen(hooks);
+  screen = make(hooks);
   document.body.append(screen.root);
   screen.screen_show();
   return { screen, sent, asked, fed };
@@ -1552,6 +1552,34 @@ describe('the VM controller', () => {
       } finally {
         runGate = null;
       }
+    });
+    it('a cost answer is read through the screen\'s own model_take: a teardown\'s bill and a lever\'s share of the change', async () => {
+      const kinds: string[] = [];
+      /** A controller whose model reading is overridden, as a screen built on it may. */
+      class Spying extends VmScreen {
+        protected override model_take<T>(answer: QuietAnswer, kind: string, parse: (data: unknown) => { success: boolean; data?: T }): T | null {
+          kinds.push(kind);
+          return super.model_take(answer, kind, parse);
+        }
+      }
+      const { screen } = screen_make([], (hooks: ScriptHooks): VmScreen => new Spying(hooks));
+      await screen.vm_open('store');
+      await settle(12);
+      kinds.length = 0;
+      screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="teardown"]')?.click();
+      await settle(12);
+      expect(kinds).toContain('stratus.vm.cost');
+      screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-3"]')?.click();
+      await settle(12);
+      kinds.length = 0;
+      const disk: HTMLInputElement = screen.root.querySelector('#ss-slider-disk') as HTMLInputElement;
+      disk.value = '180';
+      disk.dispatchEvent(new Event('input'));
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      await settle(12);
+      expect(kinds.filter((kind: string): boolean => kind === 'stratus.vm.cost').length).toBeGreaterThan(0);
+      screen.dispose();
+      screen.root.remove();
     });
   });
 });

@@ -79,7 +79,7 @@ export class TdController {
       following_is: (name: string): boolean => screen.following_is(name),
       header_draw: (): void => { screen.header_draw(); },
       get hooks(): TdFace['hooks'] { return screen.hooks; },
-      linePill_make: (label: string, line: string, tone?: 'plain' | 'bill' | 'destroy' | 'quiet', refusedFor?: string): HTMLButtonElement => screen.linePill_make(label, line, tone, refusedFor),
+      linePill_make: (...args: Parameters<TdFace['linePill_make']>): HTMLButtonElement => screen.linePill_make(...args),
       line_send: (line: string): Promise<void> => screen.line_send(line),
       names_get: (): string[] => screen.names_get(),
       get parts(): TdFace['parts'] { return screen.parts; },
