@@ -64,7 +64,10 @@ export class VFS {
    * result as an ambient `fs.listing` envelope, so every surface showing
    * that path repaints. One fetch per path at a time, on an error stack of
    * its own. A read that could not reach the whole folder replaces nothing
-   * and announces nothing: the stale listing stands.
+   * and announces nothing: the stale listing stands. Nor does a read made by
+   * work that is no longer the session's own (begun before the identity
+   * changed, or done as another user): it is not what the surfaces' identity
+   * would be shown.
    *
    * @param effectivePath - The absolute path to refresh.
    */
@@ -77,6 +80,7 @@ export class VFS {
       const since: number | undefined = listingCache_get().stamp_take?.();
       const fetched: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), {});
       if (!fetched.ok || fetched.value.unread !== null) return;
+      if (backendInstalled_get()?.work_current?.() === false) return;
       const items: ListingItem[] = fetched.value.items;
       folderListing_keep(listingCache_get(), effectivePath, items, since);
       ambient_publish({

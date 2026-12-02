@@ -11,7 +11,7 @@
  * @module
  */
 import { chrisConnection, chrisConnection_init, NodeStorageProvider, chrisContext, Context } from '@fnndsc/cumin';
-import { identityScope_fork, identityScope_turn } from '@fnndsc/cumin/identity-epoch';
+import { identityCache_usable, identityScope_fork, identityScope_turn } from '@fnndsc/cumin/identity-epoch';
 import { runtimeOutput_set } from '@fnndsc/cumin/runtime-output';
 import type { Backend, SessionIdentity } from '../core/backend.js';
 import { Session } from '../session/index.js';
@@ -65,6 +65,8 @@ export const chrisBackend: Backend = {
   // A line is one piece of work begun under whoever is connected when it starts: what it fetches is kept
   // only while that is still who is connected.
   work_run: <T>(work: () => Promise<T>, apart?: boolean): Promise<T> => (apart === true ? identityScope_fork(work) : identityScope_turn(work)),
+  // Work begun as someone since replaced, or done as another user, is not the session's to announce.
+  work_current: (): boolean => identityCache_usable(),
   session: {
     async init(): Promise<void> {
       chrisMounts_register();

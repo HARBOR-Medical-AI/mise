@@ -301,6 +301,33 @@ describe('VFS.list rendering and refresh', () => {
     }
   });
 
+  it('announces nothing of a revalidation that comes back after the identity changed', async () => {
+    const { ambient_listen } = await import('../src/core/ambient.js');
+    const epoch = await import('@fnndsc/cumin/identity-epoch');
+    const backend = await import('../src/core/backend.js');
+    const before = backend.backendInstalled_get();
+    if (before === null) throw new Error('no backend installed');
+    // As the ChRIS backend says it: work is the session's own while its identity is the one connected.
+    backend.backend_install({ ...before, work_current: epoch.identityCache_usable });
+    const events: unknown[] = [];
+    const stop = ambient_listen((event) => { events.push(event); });
+    try {
+      cacheStore.set('/home/chris', { data: [item('old')], fresh: false });
+      let release: (value: unknown) => void = () => undefined;
+      mockDispatcherList.mockReturnValueOnce(new Promise((resolve: (value: unknown) => void) => { release = resolve; }));
+      const envelope = await epoch.identityScope_run(() => new VFS().list());
+      expect(envelope.rendered).toContain('(cached, refreshing...)');
+      epoch.identityEpoch_raise('b@http://cube.test/api/v1/');
+      release(ok([item('theirs')]));
+      for (let i = 0; i < 5; i++) await new Promise((r: (v: unknown) => void) => setImmediate(r));
+      expect(events).toEqual([]);
+      expect(mockCacheSet).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      backend.backend_install(before);
+    }
+  });
+
   it('shows a spinner when a cache miss takes longer than 500ms', async () => {
     jest.useFakeTimers();
     let resolveList: (v: unknown) => void = () => undefined;

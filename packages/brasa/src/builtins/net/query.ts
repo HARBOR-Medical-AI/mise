@@ -9,6 +9,7 @@
  * @module
  */
 
+import { identityChange_listen } from '@fnndsc/cumin/identity-epoch';
 import chalk from 'chalk';
 import { chrisContext, Context, pacsQuery_get, pacsQuery_resultDecode, pacsQueries_create, pacsServers_list, PACSQueryCreateData, PACSQueryDecodedResult, PACSQueryRecord, listCache_get, queryIndex_get, seriesStorage_resolveMany, type SeriesStorageFilter } from '@fnndsc/cumin';
 import { queryFolderName_build, answer_standIn, criteria_standIn } from '@fnndsc/salsa';
@@ -325,6 +326,9 @@ async function askingIdentity_get(): Promise<string> {
  * change under a session, and this is on the path of every query.
  */
 const pacsIdentifiers: Map<string, string> = new Map();
+
+// What a name resolves to is one CUBE's answer to one identity: after a change of identity it is asked again.
+identityChange_listen((): void => { pacsIdentifiers.clear(); });
 
 /**
  * Resolves whatever names a PACS server into its canonical identifier.

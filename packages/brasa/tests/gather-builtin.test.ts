@@ -263,6 +263,14 @@ describe('gather', () => {
     expect(madeDirs).toEqual(['/home/chris/gather']);
   });
 
+  it('makes the holding directory again after the identity changes', async () => {
+    const { identityEpoch_raise } = await import('@fnndsc/cumin/identity-epoch');
+    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    identityEpoch_raise('b@http://other.test/api/v1/');
+    await builtin_gather(['add', '/net/pacs/queries/qid:1/4.5.6']);
+    expect(madeDirs).toEqual(['/home/chris/gather', '/home/chris/gather']);
+  });
+
   it('writes the cohort once per gather, with the folders CUBE named in it', async () => {
     storage.set('1.2.3', { fileCount: 3, folderPath: '/home/chris/PACS/s1' });
     await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);

@@ -105,6 +105,19 @@ const studyPayload = [{
   ],
 }];
 
+describe('what a PACS server name resolves to', () => {
+  it('is asked of CUBE again after the identity changes', async () => {
+    const { pacsIdentifier_resolve } = await import('../src/builtins/net/query.js');
+    const { identityEpoch_raise } = await import('@fnndsc/cumin/identity-epoch');
+    mockServersList.mockResolvedValue(ok([{ id: 41, identifier: 'ALPHA' }]));
+    expect(await pacsIdentifier_resolve('41')).toBe('ALPHA');
+    mockServersList.mockResolvedValue(ok([{ id: 41, identifier: 'BETA' }]));
+    expect(await pacsIdentifier_resolve('41')).toBe('ALPHA');
+    identityEpoch_raise('b@http://other.test/api/v1/');
+    expect(await pacsIdentifier_resolve('41')).toBe('BETA');
+  });
+});
+
 describe('pacsQuery_createAndWait', () => {
   it('rejects an invalid query expression', async () => {
     expect(await pacsQuery_createAndWait('nocolon', 'T', 'PACSDCM')).toBeNull();

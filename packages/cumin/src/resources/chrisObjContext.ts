@@ -1,6 +1,13 @@
 /**
  * @file Factory for creating context-bound ChRIS embedded resource groups.
  *
+ * Nothing is kept between creations. A group holds the resource fetched with
+ * the client current when it was made, so a kept group would hand the next
+ * caller someone else's binding: another identity's after a change of who
+ * is connected, the session's to a `sudo`, or a folder that has since been
+ * deleted and made again (CUBE gives it a new id). Each create binds to the
+ * client current for the work that asks.
+ *
  * @module
  */
 
@@ -24,8 +31,6 @@ class ObjContextCreationError extends Error {
 
 class ChRISObjContextFactory {
   private config: ObjContextConfig;
-  private cache: Map<string, ChRISEmbeddedResourceGroup<ChRISResourceType>> =
-    new Map();
 
   constructor(config: ObjContextConfig) {
     this.config = config;
@@ -34,19 +39,6 @@ class ChRISObjContextFactory {
   async create(
     context: string
   ): Promise<ChRISEmbeddedResourceGroup<ChRISResourceType> | null> {
-    // Folder paths are not stable identities in CUBE: deleting and re-uploading
-    // a directory assigns a new folder id, so a group bound at first touch would
-    // keep listing (or 404ing against) the dead folder for the life of the
-    // process. Long-running daemons make that lifetime unbounded, so folder
-    // contexts are re-resolved on every call. Plugin and feed ids are stable
-    // and stay cached.
-    const cacheable: boolean = this.config.contextType !== "folder";
-    const cacheKey: string = `${this.config.name}:${context}`;
-
-    if (cacheable && this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey)!;
-    }
-
     try {
       const objContext: ChRISEmbeddedResourceGroup<ChRISResourceType> | null =
         await ChRISEmbeddedResourceGroup.create<ChRISResourceType>(
@@ -56,9 +48,6 @@ class ChRISObjContextFactory {
         );
       if (!objContext) {
         return null;
-      }
-      if (cacheable) {
-        this.cache.set(cacheKey, objContext);
       }
       return objContext;
     } catch (error: unknown) {
@@ -74,20 +63,6 @@ class ChRISObjContextFactory {
       );
       return null;
     }
-  }
-
-  /**
-   * Evicts a cached context group, forcing the next create to re-resolve.
-   *
-   * Plugin and feed ids are stable enough to cache for the process lifetime,
-   * but a deleted-and-recreated id would serve a dead binding forever (the
-   * folder-context incident, one identity class over). Callers that delete a
-   * plugin or feed should evict its context here.
-   *
-   * @param context - The context string whose cached group to drop.
-   */
-  evict(context: string): void {
-    this.cache.delete(`${this.config.name}:${context}`);
   }
 }
 
@@ -157,20 +132,6 @@ export async function objContext_create(
     throw error;
     return null;
   }
-}
-
-/**
- * Evicts a cached context group so the next create re-resolves it.
- *
- * Use after deleting the underlying resource (a plugin, a feed): its id may
- * be reassigned, and the cached binding would otherwise outlive it for the
- * whole process.
- *
- * @param type - The context type (e.g. "InstancesOfPlugin", "ChRISFeedGroup").
- * @param context - The context string (e.g. "plugin:123").
- */
-export function objContext_evict(type: string, context: string): void {
-  objContextFactories[type]?.evict(context);
 }
 
 // Usage examples:

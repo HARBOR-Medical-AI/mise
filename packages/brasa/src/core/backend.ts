@@ -353,6 +353,13 @@ export interface Backend {
    * within itself. Absent, a line is simply run.
    */
   readonly work_run?: <T>(work: () => Promise<T>, apart?: boolean) => Promise<T>;
+  /**
+   * Whether the piece of work now running is still the session's own: begun
+   * under the session it has now (ChRIS: who is connected now) and not done
+   * on another's behalf (`sudo`). What such work brings back is shown to it
+   * alone, never announced to every surface. Absent, all work is.
+   */
+  readonly work_current?: () => boolean;
   /** Runs one command with administrator rights (`sudo`); absent, `sudo` is refused. */
   readonly elevate?: (credentials: ElevationCredentials, run: () => Promise<CommandEnvelope>) => Promise<CommandEnvelope>;
   /** Watches a subject a surface named (ChRIS: a feed's jobs), on behalf of an owner. */

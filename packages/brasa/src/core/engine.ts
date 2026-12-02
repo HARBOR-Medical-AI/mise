@@ -508,9 +508,24 @@ export function line_abort(id?: string): boolean {
 export async function line_complete(linePrefix: string): Promise<CompletionResult> {
   // A completion is a piece of the backend's work as a line is (see `Backend.work_run`): what it fetches
   // to complete with (the plugin list, a folder's listing) is kept by the same rule.
+  return await surfaceWork_run((): Promise<CompletionResult> => lineComplete_run(linePrefix));
+}
+
+/**
+ * Runs a surface's request (a completion, a file's bytes) as a piece of
+ * the backend's work, as a line is (see `Backend.work_run`): what it
+ * fetches is kept only while who it was asked as is still who is connected.
+ *
+ * @param work - The request.
+ * @returns What the request returns.
+ *
+ * @example
+ * const bytes: Buffer = await surfaceWork_run((): Promise<Buffer> => files.read(filePath));
+ */
+async function surfaceWork_run<T>(work: () => Promise<T>): Promise<T> {
   const work_mark: Backend['work_run'] = backendInstalled_get()?.work_run;
-  if (work_mark === undefined) return await lineComplete_run(linePrefix);
-  return await work_mark((): Promise<CompletionResult> => lineComplete_run(linePrefix));
+  if (work_mark === undefined) return await work();
+  return await work_mark(work);
 }
 
 /**
@@ -642,7 +657,7 @@ export async function engine_create(backend?: Backend): Promise<BrasaEngine> {
 export async function file_write(filePath: string, bytes: Buffer): Promise<void> {
   const files: Backend['files'] = backendInstalled_get()?.files;
   if (files === undefined) throw new Error(`cannot write ${filePath}: this session has no files`);
-  await files.write(filePath, bytes);
+  await surfaceWork_run((): Promise<void> => files.write(filePath, bytes));
 }
 
 /**
@@ -656,7 +671,7 @@ export async function file_write(filePath: string, bytes: Buffer): Promise<void>
 export async function file_read(filePath: string): Promise<Buffer> {
   const files: Backend['files'] = backendInstalled_get()?.files;
   if (files === undefined) throw new FileReadRefusal(filePath, 404, 'this session has no files');
-  return await files.read(filePath);
+  return await surfaceWork_run((): Promise<Buffer> => files.read(filePath));
 }
 
 /**
@@ -670,8 +685,10 @@ export async function file_read(filePath: string): Promise<Buffer> {
 export async function file_stream(filePath: string): Promise<FileByteStream> {
   const files: Backend['files'] = backendInstalled_get()?.files;
   if (files === undefined) throw new FileReadRefusal(filePath, 404, 'this session has no files');
-  if (files.stream !== undefined) return await files.stream(filePath);
-  const bytes: Buffer = await files.read(filePath);
-  const { Readable } = await import('node:stream');
-  return { stream: Readable.from(bytes), size: bytes.length };
+  return await surfaceWork_run(async (): Promise<FileByteStream> => {
+    if (files.stream !== undefined) return await files.stream(filePath);
+    const bytes: Buffer = await files.read(filePath);
+    const { Readable } = await import('node:stream');
+    return { stream: Readable.from(bytes), size: bytes.length };
+  });
 }

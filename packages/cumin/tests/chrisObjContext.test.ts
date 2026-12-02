@@ -8,8 +8,9 @@ jest.mock('../src/resources/chrisEmbeddedResourceGroup', () => ({
 }));
 
 import { ChRISEmbeddedResourceGroup } from '../src/resources/chrisEmbeddedResourceGroup';
-import { objContext_create, objContext_evict } from '../src/resources/chrisObjContext';
+import { objContext_create } from '../src/resources/chrisObjContext';
 import { errorStack } from '../src/error/errorStack';
+import { identityElevated_run, identityEpoch_raise } from '../src/connect/identityEpoch';
 
 const mockCreate: jest.Mock = ChRISEmbeddedResourceGroup.create as unknown as jest.Mock;
 
@@ -36,25 +37,25 @@ describe('objContext_create', () => {
     expect(mockCreate).toHaveBeenCalledWith('ParametersOfPlugin', 'getPluginParameters', 'plugin:12');
   });
 
-  it('caches stable-id contexts (plugin) and skips a second creation', async () => {
-    mockCreate.mockResolvedValue({ bound: true });
-    await objContext_create('InstancesOfPlugin', 'plugin:7');
-    await objContext_create('InstancesOfPlugin', 'plugin:7');
-    expect(mockCreate).toHaveBeenCalledTimes(1);
+  it('asks again for a plugin context after the identity changes', async () => {
+    mockCreate.mockResolvedValueOnce({ boundAs: 'a' }).mockResolvedValueOnce({ boundAs: 'b' });
+    expect(await objContext_create('ParametersOfPlugin', 'plugin:7')).toEqual({ boundAs: 'a' });
+    identityEpoch_raise('b@http://cube.test/api/v1/');
+    expect(await objContext_create('ParametersOfPlugin', 'plugin:7')).toEqual({ boundAs: 'b' });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('binds a plugin context made as another user to that work alone', async () => {
+    mockCreate.mockResolvedValueOnce({ boundAs: 'elevated' }).mockResolvedValueOnce({ boundAs: 'session' });
+    expect(await identityElevated_run({}, () => objContext_create('InstancesOfPlugin', 'plugin:8'))).toEqual({ boundAs: 'elevated' });
+    expect(await objContext_create('InstancesOfPlugin', 'plugin:8')).toEqual({ boundAs: 'session' });
+    expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 
   it('re-resolves folder contexts on every call (paths are not stable ids)', async () => {
     mockCreate.mockResolvedValue({ bound: true });
     await objContext_create('ChRISFilesContext', 'folder:/home/chris');
     await objContext_create('ChRISFilesContext', 'folder:/home/chris');
-    expect(mockCreate).toHaveBeenCalledTimes(2);
-  });
-
-  it('re-creates a stable-id context after eviction', async () => {
-    mockCreate.mockResolvedValue({ bound: true });
-    await objContext_create('InstancesOfPlugin', 'plugin:9');
-    objContext_evict('InstancesOfPlugin', 'plugin:9');
-    await objContext_create('InstancesOfPlugin', 'plugin:9');
     expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 

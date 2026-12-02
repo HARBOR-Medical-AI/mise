@@ -27,6 +27,7 @@ import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.
 import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
 import { listCache_get, seriesStorage_resolveMany } from '@fnndsc/cumin';
 import type { ListCache, SeriesStorageFilter, SeriesStorageState } from '@fnndsc/cumin';
+import { identityChange_listen } from '@fnndsc/cumin/identity-epoch';
 import { errorStack, type Result } from '@fnndsc/fond';
 import type { EnvelopeModel, ListingItem } from '@fnndsc/menu';
 import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
@@ -195,6 +196,9 @@ const cohortDirsKnown: Set<string> = new Set();
 export function cohortDirs_forget(): void {
   cohortDirsKnown.clear();
 }
+
+// A folder made is one identity's, on one CUBE: after a change of identity the next write makes its own.
+identityChange_listen(cohortDirs_forget);
 
 /**
  * Writes the cohort back, and tells the listing cache the folder changed.
