@@ -119,15 +119,15 @@ interface Measure {
 
 function measure_take(daemon: CalypsoDaemon, engine: ReturnType<typeof countingEngine_create>): Measure {
   const inner = daemon as unknown as {
-    wss: { clients: Set<unknown> }; hostPtys: Map<unknown, unknown>; questionsOpen: Map<unknown, unknown>; running: Set<unknown>; stopPending: Map<unknown, unknown>; viewerOf: Map<unknown, unknown>;
+    wss: { clients: Set<unknown> }; hostPtyRelay: { ptys: Map<unknown, unknown> }; questionsOpen: Map<unknown, unknown>; commandLane: { running: Set<unknown>; stopPending: Map<unknown, unknown> }; viewerOf: Map<unknown, unknown>;
   };
   return {
     surfaces: daemon.surfaces_count(),
     sockets: inner.wss.clients.size,
-    hostPtys: inner.hostPtys.size,
+    hostPtys: inner.hostPtyRelay.ptys.size,
     questionsOpen: inner.questionsOpen.size,
-    running: inner.running.size,
-    stopPending: inner.stopPending.size,
+    running: inner.commandLane.running.size,
+    stopPending: inner.commandLane.stopPending.size,
     viewerOf: inner.viewerOf.size,
     watchedSubjects: engine.watches.size,
     ambientListeners: engine.ambient.size,

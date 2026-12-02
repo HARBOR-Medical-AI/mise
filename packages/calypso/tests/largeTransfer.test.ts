@@ -17,7 +17,8 @@
 import { createHash } from 'node:crypto';
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
-import { CalypsoDaemon, VFS_POST_LIMIT } from '../src/daemon/server';
+import { CalypsoDaemon } from '../src/daemon/server';
+import { VFS_POST_LIMIT } from '../src/daemon/httpRoutes';
 import type { HostedEngine } from '../src/daemon/engine';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 
@@ -143,7 +144,7 @@ describe('a large upload', () => {
   /** Writes held open by the test, each ended by calling its entry. */
   let waiting: Array<() => void>;
   let gated: boolean;
-  const held = (): number => (daemon as unknown as { uploads: { held: number } }).uploads.held;
+  const held = (): number => (daemon as unknown as { http: { uploads: { held: number } } }).http.uploads.held;
   const held_await = async (bytes: number): Promise<void> => {
     for (let i = 0; i < 400 && held() !== bytes; i++) await new Promise<void>((resolve) => { setTimeout(resolve, 10); });
     expect(held()).toBe(bytes);
