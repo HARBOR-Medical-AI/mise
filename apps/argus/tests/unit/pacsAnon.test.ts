@@ -26,6 +26,13 @@ import { ArgusTerminal, type ConsoleDelegate } from '../../src/console/terminal.
 import { PacsPanel } from '../../src/features/pacs/panel.js';
 import { QUERY_LINE_HIDDEN, paneQuery_line, paneQuery_parse, type PaneQuery } from '../../src/features/pacs/paneQuery.js';
 
+// A study's series are laid out in a level of their own, which watches its size; nothing is laid out here.
+globalThis.ResizeObserver = class {
+  observe(): void { /* nothing is laid out here */ }
+  unobserve(): void { /* nothing is laid out here */ }
+  disconnect(): void { /* nothing is laid out here */ }
+} as unknown as typeof ResizeObserver;
+
 /** Everything fake a line here could leak. */
 const REAL_ANY: RegExp = /MRN-TEST-|DOE/;
 
@@ -293,8 +300,12 @@ describe('the PACS pane with ANON ON', () => {
     query_press();
     sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(6), studies: [study] } } } as WireEnvelope]);
     await settle();
-    const held = (panel as unknown as { model: PacsQueryModel }).model.studies[0]?.series[0];
-    (panel as unknown as { seriesPull_press: (series: unknown) => void }).seriesPull_press(held);
+    // The row's own PULL, pressed as the operator would: the patient unfolded (its one study opens with it), the
+    // series indicated, its verb taken from the frame. The row is keyed by the real UID it acts on.
+    await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 80); });
+    document.querySelector<HTMLElement>('.pacs-patient-row .listing-control')?.click();
+    document.querySelector<HTMLElement>(`.listing-row.pacs-series[data-seriesuid="${real}"]`)?.click();
+    [...document.querySelectorAll<HTMLElement>('#pacs-workspace .mode-frame .listing-action')].find((button: HTMLElement): boolean => /PULL/.test(button.textContent ?? ''))?.click();
     expect(pulls[0]?.shown).toBe('pull ‹anonymised series› &');
     expect(pulls[0]?.line).toContain(real);
     panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p1', itemId: real, phase: 'watching', unit: 'files', status: 'error', reason: `CUBE refused ${qpath}` } as never);

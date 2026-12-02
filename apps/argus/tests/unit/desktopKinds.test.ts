@@ -181,3 +181,25 @@ describe('a desktop of every kind', () => {
     expect({ did: stage.did.map(named), replaying: desktop.replaying(), place: desktop.replayPlace_get(), kept: kept.has('card') }).toEqual(expected_read('replay'));
   });
 });
+
+describe('a desktop wired over a receiver-sensitive pane lookup', () => {
+  it('calls the lookup on its own, so a browser\'s card is saved', () => {
+    const files: PaneInstance = pane_make('files');
+    const stage: Stage = { shown: [files.id], preset: 'files', tree: { pane: files.id }, did: [] };
+    const panels: PanelRoster = new PanelRoster();
+    panels.set('files', files.id, { path_current: (): string => '/home/ada/data' } as unknown as PanelKinds['files']);
+    const added: GroupSnapshot[] = [];
+    const dormant = { add: (snapshot: GroupSnapshot): void => { added.push(snapshot); } } as unknown as DormantRegistry;
+    // The registry's lookup, as a page's own function: called with any receiver but none, it refuses.
+    const lookup = function (this: unknown, id: string): PaneInstance | undefined {
+      if (this !== undefined) throw new TypeError('the lookup was called as a method');
+      return paneInstances_list().find((one: PaneInstance): boolean => one.id === id);
+    };
+    const desktop: Desktop = desktop_wire({ layout: layout_make(stage), panels, paneInstance_get: lookup, dormant, terminal: {} as never }, {
+      catalogue_find: (): undefined => undefined, pacsQuery_get: (): null => null, stage_relight: (): void => undefined,
+    } as unknown as DesktopHooks);
+    expect(desktop.strip_capture([files.id])).toBeUndefined();
+    desktop.capture();
+    expect(added.map((card: GroupSnapshot) => card.actions)).toEqual([[{ op: 'dir', path: '/home/ada/data', target: 0, dir: 'col', side: 'after' }]]);
+  });
+});

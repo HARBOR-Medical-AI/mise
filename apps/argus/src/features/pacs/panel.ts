@@ -307,15 +307,6 @@ export class PacsPanel {
   }
 
   /**
-   * Pulls one series: its row's PULL, and a fault's.
-   *
-   * @param args - The series.
-   */
-  private seriesPull_press(...args: Parameters<PacsBadges['seriesPull_press']>): void {
-    this.badges.seriesPull_press(...args);
-  }
-
-  /**
    * The face the panel's owners reach it through: each read a getter over
    * the panel's field as it stands, each act its own method on it.
    *

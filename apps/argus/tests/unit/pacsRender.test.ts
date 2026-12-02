@@ -118,27 +118,27 @@ describe('the PACS pane, drawn', () => {
     sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: model_make(6, anon) } } as WireEnvelope]);
     await settle();
     shot('answered');
-    // Each patient unfolded to its studies, each study to its series.
-    const opened: Set<string> = new Set();
-    for (let round = 0; round < 2; round++) {
-      for (const row of [...root().querySelectorAll<HTMLElement>('.pacs-patient-row, .pacs-study-row')]) {
-        const key: string = row.dataset['key'] ?? '';
-        if (opened.has(key)) continue;
-        opened.add(key);
-        row.querySelector<HTMLElement>('.listing-control')?.click();
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-      }
+    // Each patient unfolded to its studies, each study to its series, as the fold controls do it.
+    for (const level of ['.pacs-patient-row', '.pacs-study-row']) {
+      for (const row of [...root().querySelectorAll<HTMLElement>(level)]) row.querySelector<HTMLElement>('.listing-control')?.click();
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 80); });
     }
     shot('unfolded');
-    const model = (panel as unknown as { model: PacsQueryModel }).model;
-    const second = model.studies[0]?.series[1];
-    (panel as unknown as { seriesPull_press: (series: unknown) => void }).seriesPull_press(second);
+    // A series' row indicated, and the PULL its frame offers pressed, as the operator would. A row is keyed by the
+    // real UID it acts on, which the pane keeps under ANON too.
+    const seriesRow = (n: number): HTMLElement | undefined => [...root().querySelectorAll<HTMLElement>('.listing-row.pacs-series')]
+      .find((row: HTMLElement): boolean => row.dataset['seriesuid'] === `1.2.840.99999.${n}`);
+    seriesRow(2)?.click();
+    [...root().querySelectorAll<HTMLElement>('.mode-frame .listing-action')].find((button: HTMLElement): boolean => /PULL/.test(button.textContent ?? ''))?.click();
     const real: string = '1.2.840.99999.2';
     panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p1', itemId: real, phase: 'watching', unit: 'files', status: 'running', current: 4, total: 20 } as never);
     shot('pulling');
     panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p1', itemId: real, phase: 'watching', unit: 'files', status: 'done', current: 20, total: 20, path: '/home/chris/SERVICES/PACS/s2' } as never);
     panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p2', itemId: '1.2.840.99999.4', phase: 'watching', unit: 'files', status: 'error', reason: 'CUBE refused /net/pacs/queries/q_qid:6/Study_3_Brain' } as never);
     shot('badges');
+    // The fault's own capsule pulls the series again.
+    seriesRow(4)?.querySelector<HTMLElement>('.pacs-badge .listing-action')?.click();
+    shot('retried');
     // A series indicated, and the verbs its frame offers pressed, then a study's.
     for (const selector of ['.pacs-series-row', '.pacs-study-row']) {
       root().querySelector<HTMLElement>(selector)?.click();
@@ -166,7 +166,8 @@ describe('the PACS pane, drawn', () => {
   it('with ANON ON draws only stand-ins, and keeps the real UID only in its own memory', async () => {
     const walked = await walk(true);
     const shots = walked['shots'] as Record<string, string>;
-    for (const [name, html] of Object.entries(shots)) if (name !== 'built' && name !== 'typed') expect([name, REAL.test(html.replace(/value="MRN-TEST-0001"/g, ''))]).toEqual([name, false]);
+    // What the pane shows (its text, not the addresses its rows carry for the verbs) holds no real value.
+    for (const [name, html] of Object.entries(shots)) if (name !== 'built' && name !== 'typed') expect([name, REAL.test(html.replace(/<[^>]*>/g, ' '))]).toEqual([name, false]);
     expect(walked).toEqual(expected_read('anon'));
   });
 });

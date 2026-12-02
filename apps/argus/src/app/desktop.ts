@@ -149,6 +149,13 @@ type BornPlace = Required<Pick<DesktopAction, 'dir' | 'side'>>;
 
 /** How the stage came to be: each pane's birth, and the replay in flight. */
 class DesktopTrail {
+  /**
+   * Makes the trail over the pane registry's lookup, taken once when the desktop is wired.
+   *
+   * @param paneLookup - The pane registry's lookup, called on its own.
+   */
+  constructor(public readonly paneLookup: HostContext['paneInstance_get']) {}
+
   /** How each split-born pane was born. */
   public readonly births: Map<string, PaneBirth> = new Map();
   /** Whether a replay is in flight; capture is suppressed during it. */
@@ -178,25 +185,26 @@ class DesktopTrail {
 /**
  * A pane's kind, from the registry.
  *
- * @param context - The pane registry.
+ * @param trail - The registry's lookup, taken when the desktop was wired.
  * @param id - The pane.
  * @returns Its kind, or null.
  */
-function paneKind_read(context: DesktopContext, id: string): PaneKind | null {
-  return context.paneInstance_get(id)?.kind ?? null;
+function paneKind_read(trail: DesktopTrail, id: string): PaneKind | null {
+  const paneInstance_get: DesktopTrail['paneLookup'] = trail.paneLookup;
+  return paneInstance_get(id)?.kind ?? null;
 }
 
 /**
  * A glyph standing in for a pane whose surface is not a raster (a listing, tags).
  *
- * @param context - The pane registry.
+ * @param trail - The registry's lookup, taken when the desktop was wired.
  * @param id - The pane.
  * @returns The glyph.
  */
-function kindGlyph_derive(context: DesktopContext, id: string): string {
+function kindGlyph_derive(trail: DesktopTrail, id: string): string {
   if (id === 'pacs') return '⊞';
   if (id === 'dag') return '⋔';
-  const kind: string | null = paneKind_read(context, id);
+  const kind: string | null = paneKind_read(trail, id);
   if (kind === 'image') return '▣';
   if (kind === 'tags') return '≣';
   if (kind === 'edit') return '✎';
@@ -208,12 +216,12 @@ function kindGlyph_derive(context: DesktopContext, id: string): string {
  * a raster where a pane has a canvas, a glyph tile where it does not — so a desktop reads as the arrangement it is
  * (PACS | DIR | viewer), not as one lone viewer.
  *
- * @param context - The pane registry.
+ * @param trail - The registry's lookup, taken when the desktop was wired.
  * @param stageIds - The panes on stage.
  * @returns The strip as a PNG data URL, or undefined.
  */
-function stage_strip(context: DesktopContext, stageIds: readonly string[]): string | undefined {
-  const { paneInstance_get } = context;
+function stage_strip(trail: DesktopTrail, stageIds: readonly string[]): string | undefined {
+  const paneInstance_get: DesktopTrail['paneLookup'] = trail.paneLookup;
   if (stageIds.length === 0) return undefined;
   const rects: { id: string; left: number; top: number; width: number; height: number }[] = [];
   for (const id of stageIds) {
@@ -260,7 +268,7 @@ function stage_strip(context: DesktopContext, stageIds: readonly string[]): stri
         ctx.font = `${Math.max(9, Math.min(28, Math.round(Math.min(tw, th) * 0.5)))}px serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(kindGlyph_derive(context, rect.id), tx + tw / 2, ty + th / 2 + 1);
+        ctx.fillText(kindGlyph_derive(trail, rect.id), tx + tw / 2, ty + th / 2 + 1);
       }
       ctx.strokeStyle = 'rgba(255,255,255,0.22)';
       ctx.lineWidth = 1;
@@ -373,7 +381,7 @@ function gatherAction_build(context: DesktopContext, id: string, target: number,
  */
 function paneAction_build(context: DesktopContext, hooks: DesktopHooks, trail: DesktopTrail, id: string, preset: string, target: number): PaneAction | null {
   const { panels } = context;
-  const kind: string | null = paneKind_read(context, id);
+  const kind: string | null = paneKind_read(trail, id);
   const birth: PaneBirth | undefined = trail.births.get(id);
   // The real split the pane was born with — a stacked or before-split pane
   // carries its own orientation and side, not the column-right default.
@@ -526,7 +534,7 @@ function stage_capture(context: DesktopContext, hooks: DesktopHooks, trail: Desk
   }
   const content = actions.filter((action): boolean => action.op !== 'domain' || action.feed !== undefined);
   if (content.length === 0) return;
-  const thumbnail: string | undefined = stage_strip(context, stageIds);
+  const thumbnail: string | undefined = stage_strip(trail, stageIds);
   // The tiling as it stands, leaves as action indices: a pane moved after
   // its birth stands where it was moved to, which its birth cannot say.
   const stageTree: LayoutNode | null = layout.tree_get();
@@ -622,7 +630,7 @@ function domainAction_replay(context: DesktopContext, hooks: DesktopHooks, domai
  */
 function action_replay(context: DesktopContext, hooks: DesktopHooks, trail: DesktopTrail, domainEnter: (preset: string) => void, action: DesktopAction, host: string | null): string | null {
   const { layout, panels } = context;
-  const paneOf = (kind: string): string[] => paneInstances_list().filter((instance): boolean => layout.panes_shown().includes(instance.id) && paneKind_read(context, instance.id) === kind).map((instance): string => instance.id);
+  const paneOf = (kind: string): string[] => paneInstances_list().filter((instance): boolean => layout.panes_shown().includes(instance.id) && paneKind_read(trail, instance.id) === kind).map((instance): string => instance.id);
   // The split this pane was born with — replayed opens read it so a
   // stacked or before-split pane returns where it was.
   const place: ReplayPlace = { dir: action.dir ?? 'col', before: action.side === 'before' };
@@ -769,7 +777,8 @@ async function trail_restore(context: DesktopContext, hooks: DesktopHooks, trail
  * ```
  */
 export function desktop_wire(context: Pick<HostContext, 'layout' | 'panels' | 'paneInstance_get' | 'dormant' | 'terminal'>, hooks: DesktopHooks): Desktop {
-  const trail: DesktopTrail = new DesktopTrail();
+  const { paneInstance_get } = context;
+  const trail: DesktopTrail = new DesktopTrail(paneInstance_get);
   const orphans_dispose = (): void => { stage_sweep(context, hooks); };
   /**
    * Enters a gutter domain. The one chokepoint every domain switch routes
@@ -787,7 +796,7 @@ export function desktop_wire(context: Pick<HostContext, 'layout' | 'panels' | 'p
     birth_record: (...args: Parameters<DesktopTrail['birth_record']>): void => { trail.birth_record(...args); },
     replayPlace_get: (): ReplayPlace | null => trail.replayPlace,
     replaying: (): boolean => trail.replaying,
-    strip_capture: (stageIds: readonly string[]): string | undefined => stage_strip(context, stageIds),
+    strip_capture: (stageIds: readonly string[]): string | undefined => stage_strip(trail, stageIds),
     capture: (): void => { stage_capture(context, hooks, trail); },
     orphans_dispose,
     domain_enter,
