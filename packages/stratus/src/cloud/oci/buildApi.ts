@@ -91,36 +91,40 @@ export interface OciBuildApiOptions {
   readonly region: string;
 }
 
+/**
+ * The root and every active compartment beneath it: where a shared thing
+ * (the zone, the tag namespace) may live.
+ *
+ * @param ident - The region's identity client.
+ * @param tenancyId - The tenancy, the root.
+ * @returns The root's id, then each compartment's.
+ */
+async function compartments_all(ident: identity.IdentityClient, tenancyId: string): Promise<string[]> {
+  const beneath: identity.models.Compartment[] = await pages_drain((page: string | undefined) => ident.listCompartments({ compartmentId: tenancyId, compartmentIdInSubtree: true, lifecycleState: identity.models.Compartment.LifecycleState.Active, page }));
+  return [tenancyId, ...beneath.map((compartment): string => compartment.id).filter((id): id is string => typeof id === 'string')];
+}
+
+/** The calls on the tenancy and its compartments: the checks, the tags, the room left. */
+type TenancyCalls = Pick<OciBuildApi, 'tenancy_get' | 'compartmentState_get' | 'tagNamespaceCompartment_find' | 'compartmentChild_ensure' | 'tag_exists' | 'limitFree_get' | 'compartment_describe' | 'compartment_tagRemove' | 'compartment_tagSet' | 'compartment_delete'>;
+
+/** The DNS calls: where a zone lives, its name servers, its A records. */
+type ZoneCalls = Pick<OciBuildApi, 'zoneCompartment_find' | 'zoneNames_list' | 'zoneNameservers_get' | 'record_upsert' | 'record_delete'>;
+
+/** The Object Storage calls: the bucket, its objects and links. */
+type ObjectCalls = Pick<OciBuildApi, 'bucket_ensure' | 'object_put' | 'object_delete' | 'link_create' | 'link_delete' | 'bucket_remove'>;
+
+/** The calls on a machine and what it stands on: its address, bastion sessions, volumes, its tags. */
+type MachineCalls = Pick<OciBuildApi, 'publicIp_assign' | 'bastionSession_create' | 'bastionSession_state' | 'volume_delete' | 'volumes_list' | 'instance_tagsMerge'>;
 
 /**
- * The build's calls over the SDK.
+ * The calls on the tenancy and its compartments.
  *
- * @param options - The profile and the region.
+ * @param ident - The region's identity client.
+ * @param limit - The region's limits client.
+ * @param tenancyId - The tenancy.
  * @returns The calls.
  */
-export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
-  const provider: common.ConfigFileAuthenticationDetailsProvider = new common.ConfigFileAuthenticationDetailsProvider(options.configFile, options.profile);
-  const regional = <T extends { regionId?: string }>(client: T): T => { client.regionId = options.region; return client; };
-  const ident: identity.IdentityClient = regional(new identity.IdentityClient({ authenticationDetailsProvider: provider }));
-  const limit: limits.LimitsClient = regional(new limits.LimitsClient({ authenticationDetailsProvider: provider }));
-  const dnsClient: dns.DnsClient = regional(new dns.DnsClient({ authenticationDetailsProvider: provider }));
-  const store: objectstorage.ObjectStorageClient = regional(new objectstorage.ObjectStorageClient({ authenticationDetailsProvider: provider }));
-  const blocks: core.BlockstorageClient = regional(new core.BlockstorageClient({ authenticationDetailsProvider: provider }));
-  const network: core.VirtualNetworkClient = regional(new core.VirtualNetworkClient({ authenticationDetailsProvider: provider }));
-  const bastions: bastion.BastionClient = regional(new bastion.BastionClient({ authenticationDetailsProvider: provider }));
-  const compute: core.ComputeClient = regional(new core.ComputeClient({ authenticationDetailsProvider: provider }));
-  const tenancyId: string = provider.getTenantId();
-  let namespace: string | null = null;
-  // The root and every active compartment beneath it: where a shared thing
-  // (the zone, the tag namespace) may live.
-  const compartments_all = async (): Promise<string[]> => {
-    const beneath: identity.models.Compartment[] = await pages_drain((page: string | undefined) => ident.listCompartments({ compartmentId: tenancyId, compartmentIdInSubtree: true, lifecycleState: identity.models.Compartment.LifecycleState.Active, page }));
-    return [tenancyId, ...beneath.map((compartment): string => compartment.id).filter((id): id is string => typeof id === 'string')];
-  };
-  const namespace_get = async (): Promise<string> => {
-    if (namespace === null) namespace = (await store.getNamespace({ compartmentId: tenancyId })).value;
-    return namespace;
-  };
+function tenancyCalls_make(ident: identity.IdentityClient, limit: limits.LimitsClient, tenancyId: string): TenancyCalls {
   return {
     async tenancy_get() {
       const tenancy = (await ident.getTenancy({ tenancyId })).tenancy;
@@ -129,22 +133,8 @@ export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
     async compartmentState_get(compartmentId) {
       return String((await ident.getCompartment({ compartmentId })).compartment.lifecycleState);
     },
-    async zoneCompartment_find(zone) {
-      for (const compartmentId of await compartments_all()) {
-        const zones: dns.models.ZoneSummary[] = await pages_drain((page: string | undefined) => dnsClient.listZones({ compartmentId, name: zone, page }));
-        if (zones.length > 0) return compartmentId;
-      }
-      return null;
-    },
-    async zoneNames_list() {
-      const names: Set<string> = new Set();
-      for (const compartmentId of await compartments_all()) {
-        for (const zone of await pages_drain((page: string | undefined) => dnsClient.listZones({ compartmentId, page }))) if (typeof zone.name === 'string') names.add(zone.name);
-      }
-      return [...names].sort();
-    },
     async tagNamespaceCompartment_find(namespaceName) {
-      for (const compartmentId of await compartments_all()) {
+      for (const compartmentId of await compartments_all(ident, tenancyId)) {
         const spaces: identity.models.TagNamespaceSummary[] = await pages_drain((page: string | undefined) => ident.listTagNamespaces({ compartmentId, page }));
         if (spaces.some((space): boolean => space.name === namespaceName)) return compartmentId;
       }
@@ -173,10 +163,92 @@ export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
       const answer = await limit.getResourceAvailability({ serviceName: service, limitName: name, compartmentId: tenancyId });
       return answer.resourceAvailability.available ?? null;
     },
+    async compartment_describe(compartmentId) {
+      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
+      const parentId: string | undefined = compartment.compartmentId;
+      const parentName: string | null = parentId === undefined || parentId === tenancyId ? null : (await ident.getCompartment({ compartmentId: parentId })).compartment.name ?? null;
+      return { name: compartment.name ?? '', parentName, tags: { ...(compartment.freeformTags ?? {}) } };
+    },
+    async compartment_tagRemove(compartmentId, key) {
+      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
+      const tags: Record<string, string> = { ...(compartment.freeformTags ?? {}) };
+      if (!(key in tags)) return;
+      delete tags[key];
+      await ident.updateCompartment({ compartmentId, updateCompartmentDetails: { freeformTags: tags } });
+    },
+    async compartment_tagSet(compartmentId, key, value) {
+      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
+      const tags: Record<string, string> = { ...(compartment.freeformTags ?? {}) };
+      if (tags[key] === value) return;
+      tags[key] = value;
+      await ident.updateCompartment({ compartmentId, updateCompartmentDetails: { freeformTags: tags } });
+    },
+    async compartment_delete(compartmentId) {
+      try {
+        await ident.deleteCompartment({ compartmentId });
+      } catch (error: unknown) {
+        if (!notFound(error)) throw error;
+      }
+    },
+  };
+}
+
+/**
+ * The DNS calls.
+ *
+ * @param ident - The region's identity client, for the compartments a zone may live in.
+ * @param dnsClient - The region's DNS client.
+ * @param tenancyId - The tenancy.
+ * @returns The calls.
+ */
+function zoneCalls_make(ident: identity.IdentityClient, dnsClient: dns.DnsClient, tenancyId: string): ZoneCalls {
+  return {
+    async zoneCompartment_find(zone) {
+      for (const compartmentId of await compartments_all(ident, tenancyId)) {
+        const zones: dns.models.ZoneSummary[] = await pages_drain((page: string | undefined) => dnsClient.listZones({ compartmentId, name: zone, page }));
+        if (zones.length > 0) return compartmentId;
+      }
+      return null;
+    },
+    async zoneNames_list() {
+      const names: Set<string> = new Set();
+      for (const compartmentId of await compartments_all(ident, tenancyId)) {
+        for (const zone of await pages_drain((page: string | undefined) => dnsClient.listZones({ compartmentId, page }))) if (typeof zone.name === 'string') names.add(zone.name);
+      }
+      return [...names].sort();
+    },
     async zoneNameservers_get(zone, compartmentId) {
       const answer = await dnsClient.getZone({ zoneNameOrId: zone, compartmentId });
       return (answer.zone.nameservers ?? []).map((server): string => server.hostname.replace(/\.$/, '')).sort();
     },
+    async record_upsert(zone, name, address, compartmentId) {
+      await dnsClient.updateRRSet({ zoneNameOrId: zone, domain: name, rtype: 'A', compartmentId, updateRRSetDetails: { items: [{ domain: name, rtype: 'A', rdata: address, ttl: 300 }] } });
+    },
+    async record_delete(zone, name, compartmentId) {
+      try {
+        await dnsClient.deleteRRSet({ zoneNameOrId: zone, domain: name, rtype: 'A', compartmentId });
+      } catch (error: unknown) {
+        if (!notFound(error)) throw error;
+      }
+    },
+  };
+}
+
+/**
+ * The Object Storage calls; the namespace is asked once, on first use.
+ *
+ * @param store - The region's Object Storage client.
+ * @param tenancyId - The tenancy.
+ * @param options - Where the calls go: a link's address is the region's.
+ * @returns The calls.
+ */
+function objectCalls_make(store: objectstorage.ObjectStorageClient, tenancyId: string, options: OciBuildApiOptions): ObjectCalls {
+  let namespace: string | null = null;
+  const namespace_get = async (): Promise<string> => {
+    if (namespace === null) namespace = (await store.getNamespace({ compartmentId: tenancyId })).value;
+    return namespace;
+  };
+  return {
     async bucket_ensure(bucket, compartmentId) {
       const namespaceName: string = await namespace_get();
       try {
@@ -212,84 +284,6 @@ export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
         if (!notFound(error)) throw error;
       }
     },
-    async record_upsert(zone, name, address, compartmentId) {
-      await dnsClient.updateRRSet({ zoneNameOrId: zone, domain: name, rtype: 'A', compartmentId, updateRRSetDetails: { items: [{ domain: name, rtype: 'A', rdata: address, ttl: 300 }] } });
-    },
-    async publicIp_assign(publicIpId, privateIpId) {
-      await network.updatePublicIp({ publicIpId, updatePublicIpDetails: { privateIpId } });
-    },
-    async bastionSession_create(request) {
-      const made = await bastions.createSession({
-        createSessionDetails: {
-          bastionId: request.bastionId,
-          displayName: request.name,
-          keyType: bastion.models.CreateSessionDetails.KeyType.Pub,
-          keyDetails: { publicKeyContent: request.publicKey },
-          targetResourceDetails: { sessionType: 'PORT_FORWARDING', targetResourcePrivateIpAddress: request.privateIp, targetResourcePort: request.port } as bastion.models.CreatePortForwardingSessionTargetResourceDetails,
-          sessionTtlInSeconds: request.ttlSeconds,
-        },
-      });
-      return made.session.id;
-    },
-    async bastionSession_state(sessionId) {
-      return String((await bastions.getSession({ sessionId })).session.lifecycleState);
-    },
-    async volume_delete(volumeId) {
-      try {
-        await blocks.deleteVolume({ volumeId });
-      } catch (error: unknown) {
-        if (!notFound(error)) throw error;
-      }
-    },
-    async record_delete(zone, name, compartmentId) {
-      try {
-        await dnsClient.deleteRRSet({ zoneNameOrId: zone, domain: name, rtype: 'A', compartmentId });
-      } catch (error: unknown) {
-        if (!notFound(error)) throw error;
-      }
-    },
-    async volumes_list(compartmentId) {
-      const volumes: Array<{ id: string; name: string; tags: Record<string, string> }> = [];
-      for await (const volume of blocks.listAllVolumes({ compartmentId })) {
-        const state: string = String(volume.lifecycleState ?? '').toLowerCase();
-        if (state === 'terminated' || state === 'terminating' || typeof volume.id !== 'string') continue;
-        volumes.push({ id: volume.id, name: volume.displayName ?? volume.id, tags: ociTags_flatten(volume.freeformTags ?? {}, (volume.definedTags ?? {}) as Record<string, Record<string, unknown>>) });
-      }
-      return volumes;
-    },
-    async compartment_describe(compartmentId) {
-      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
-      const parentId: string | undefined = compartment.compartmentId;
-      const parentName: string | null = parentId === undefined || parentId === tenancyId ? null : (await ident.getCompartment({ compartmentId: parentId })).compartment.name ?? null;
-      return { name: compartment.name ?? '', parentName, tags: { ...(compartment.freeformTags ?? {}) } };
-    },
-    async compartment_tagRemove(compartmentId, key) {
-      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
-      const tags: Record<string, string> = { ...(compartment.freeformTags ?? {}) };
-      if (!(key in tags)) return;
-      delete tags[key];
-      await ident.updateCompartment({ compartmentId, updateCompartmentDetails: { freeformTags: tags } });
-    },
-    async instance_tagsMerge(instanceId, tags) {
-      const instance = (await compute.getInstance({ instanceId })).instance;
-      const merged: Record<string, string> = { ...(instance.freeformTags ?? {}), ...tags };
-      if (Object.entries(tags).every(([key, value]): boolean => instance.freeformTags?.[key] === value)) return;
-      await compute.updateInstance({ instanceId, updateInstanceDetails: { freeformTags: merged } });
-    },
-    async compartment_tagSet(compartmentId, key, value) {
-      const compartment = (await ident.getCompartment({ compartmentId })).compartment;
-      const tags: Record<string, string> = { ...(compartment.freeformTags ?? {}) };
-      if (tags[key] === value) return;
-      tags[key] = value;
-      await ident.updateCompartment({ compartmentId, updateCompartmentDetails: { freeformTags: tags } });
-    },
-    async compartment_delete(compartmentId) {
-      try {
-        await ident.deleteCompartment({ compartmentId });
-      } catch (error: unknown) {
-        if (!notFound(error)) throw error;
-      }
-    },
     async bucket_remove(bucket, compartmentId) {
       const namespaceName: string = await namespace_get();
       let kept: objectstorage.models.Bucket;
@@ -318,5 +312,96 @@ export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
       await store.deleteBucket({ namespaceName, bucketName: bucket });
       return true;
     },
+  };
+}
+
+/** The region's clients a machine's calls use. */
+interface MachineClients {
+  /** Virtual Network's, for the public address. */
+  readonly network: core.VirtualNetworkClient;
+  /** The bastion service's. */
+  readonly bastions: bastion.BastionClient;
+  /** Block Storage's, for the volumes. */
+  readonly blocks: core.BlockstorageClient;
+  /** Compute's, for the instance's tags. */
+  readonly compute: core.ComputeClient;
+}
+
+/**
+ * The calls on a machine and what it stands on.
+ *
+ * @param clients - The region's network, bastion, block storage and compute clients.
+ * @returns The calls.
+ */
+function machineCalls_make(clients: MachineClients): MachineCalls {
+  const { network, bastions, blocks, compute } = clients;
+  return {
+    async publicIp_assign(publicIpId, privateIpId) {
+      await network.updatePublicIp({ publicIpId, updatePublicIpDetails: { privateIpId } });
+    },
+    async bastionSession_create(request) {
+      const made = await bastions.createSession({
+        createSessionDetails: {
+          bastionId: request.bastionId,
+          displayName: request.name,
+          keyType: bastion.models.CreateSessionDetails.KeyType.Pub,
+          keyDetails: { publicKeyContent: request.publicKey },
+          targetResourceDetails: { sessionType: 'PORT_FORWARDING', targetResourcePrivateIpAddress: request.privateIp, targetResourcePort: request.port } as bastion.models.CreatePortForwardingSessionTargetResourceDetails,
+          sessionTtlInSeconds: request.ttlSeconds,
+        },
+      });
+      return made.session.id;
+    },
+    async bastionSession_state(sessionId) {
+      return String((await bastions.getSession({ sessionId })).session.lifecycleState);
+    },
+    async volume_delete(volumeId) {
+      try {
+        await blocks.deleteVolume({ volumeId });
+      } catch (error: unknown) {
+        if (!notFound(error)) throw error;
+      }
+    },
+    async volumes_list(compartmentId) {
+      const volumes: Array<{ id: string; name: string; tags: Record<string, string> }> = [];
+      for await (const volume of blocks.listAllVolumes({ compartmentId })) {
+        const state: string = String(volume.lifecycleState ?? '').toLowerCase();
+        if (state === 'terminated' || state === 'terminating' || typeof volume.id !== 'string') continue;
+        volumes.push({ id: volume.id, name: volume.displayName ?? volume.id, tags: ociTags_flatten(volume.freeformTags ?? {}, (volume.definedTags ?? {}) as Record<string, Record<string, unknown>>) });
+      }
+      return volumes;
+    },
+    async instance_tagsMerge(instanceId, tags) {
+      const instance = (await compute.getInstance({ instanceId })).instance;
+      const merged: Record<string, string> = { ...(instance.freeformTags ?? {}), ...tags };
+      if (Object.entries(tags).every(([key, value]): boolean => instance.freeformTags?.[key] === value)) return;
+      await compute.updateInstance({ instanceId, updateInstanceDetails: { freeformTags: merged } });
+    },
+  };
+}
+
+/**
+ * The build's calls over the SDK.
+ *
+ * @param options - The profile and the region.
+ * @returns The calls.
+ */
+export function ociBuildApi_make(options: OciBuildApiOptions): OciBuildApi {
+  const provider: common.ConfigFileAuthenticationDetailsProvider = new common.ConfigFileAuthenticationDetailsProvider(options.configFile, options.profile);
+  const regional = <T extends { regionId?: string }>(client: T): T => { client.regionId = options.region; return client; };
+  const ident: identity.IdentityClient = regional(new identity.IdentityClient({ authenticationDetailsProvider: provider }));
+  const limit: limits.LimitsClient = regional(new limits.LimitsClient({ authenticationDetailsProvider: provider }));
+  const dnsClient: dns.DnsClient = regional(new dns.DnsClient({ authenticationDetailsProvider: provider }));
+  const store: objectstorage.ObjectStorageClient = regional(new objectstorage.ObjectStorageClient({ authenticationDetailsProvider: provider }));
+  const blocks: core.BlockstorageClient = regional(new core.BlockstorageClient({ authenticationDetailsProvider: provider }));
+  const network: core.VirtualNetworkClient = regional(new core.VirtualNetworkClient({ authenticationDetailsProvider: provider }));
+  const bastions: bastion.BastionClient = regional(new bastion.BastionClient({ authenticationDetailsProvider: provider }));
+  const compute: core.ComputeClient = regional(new core.ComputeClient({ authenticationDetailsProvider: provider }));
+  const tenancyId: string = provider.getTenantId();
+  return {
+    ...tenancyCalls_make(ident, limit, tenancyId),
+    ...zoneCalls_make(ident, dnsClient, tenancyId),
+    ...objectCalls_make(store, tenancyId, options),
+    ...machineCalls_make({ network, bastions, blocks, compute }),
   };
 }

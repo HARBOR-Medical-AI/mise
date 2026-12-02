@@ -60,6 +60,49 @@ import { reschedule, schedule, unschedule, xresched, xsched } from './schedule.j
 import { snova } from './snova.js';
 import { snapshot_take, type Kling, type Quad, type TrekEvent, type TrekState, type XY } from './state.js';
 
+/** The first event due before a date, as the scan of the event list finds it. */
+interface EventNext {
+  /** The date of the event found, or the date scanned to when none falls due. */
+  xdate: number;
+  /** The slot of the event found; the slot passed in when none falls due (the C's `ev`). */
+  ev: number;
+  /** The slot of the event found, or -1 when none falls due. */
+  evnum: number;
+}
+
+/** Where the search around a full quadrant stopped, its loop counters as the C leaves them. */
+interface QuadNeighbour {
+  /** The row the search stopped at. */
+  i: number;
+  /** The column the search stopped at: past the full quadrant's column + 1 when no neighbour will do. */
+  j: number;
+  /** The last quadrant looked at: the neighbour found, when one was. */
+  q: Quad;
+}
+
+/**
+ * Reads one quadrant of the galaxy.
+ *
+ * @param s - The game state.
+ * @param x - The quadrant row.
+ * @param y - The quadrant column.
+ * @returns The quadrant at x,y.
+ */
+function quad_get(s: TrekState, x: number, y: number): Quad {
+  return (s.Quad[x] as Quad[])[y] as Quad;
+}
+
+/**
+ * Reads one entry of the event list.
+ *
+ * @param s - The game state.
+ * @param n - The index into Event[].
+ * @returns The event at index n.
+ */
+function event_get(s: TrekState, n: number): TrekEvent {
+  return s.Event[n] as TrekEvent;
+}
+
 /**
  * Causes time to elapse: processes every event that falls due, in date order, then eats and regenerates energy.
  *
@@ -79,33 +122,9 @@ import { snapshot_take, type Kling, type Quad, type TrekEvent, type TrekState, t
  */
 export async function events(t: Trek, timewarp: number): Promise<number> {
   const s: TrekState = t.s;
-  const { Move, Now, Ship, Param, Etc, Game } = s;
-  /**
-   * Reads one quadrant of the galaxy.
-   *
-   * @param x - The quadrant row.
-   * @param y - The quadrant column.
-   * @returns The quadrant at x,y.
-   */
-  const quad_get = (x: number, y: number): Quad => (s.Quad[x] as Quad[])[y] as Quad;
-  /**
-   * Reads one entry of the event list.
-   *
-   * @param n - The index into Event[].
-   * @returns The event at index n.
-   */
-  const event_get = (n: number): TrekEvent => s.Event[n] as TrekEvent;
-  let i: number;
-  let j: number = 0;
-  let rtime: number;
-  let xdate: number;
+  const { Move, Now, Ship, Etc, Game } = s;
   let ev: number = -1;
-  let ix: number = 0;
-  let iy: number = 0;
-  let q: Quad;
   let e: number;
-  let evnum: number;
-  let restcancel: number;
 
   // if nothing happened, just allow for any Klingons killed
   if (Move.time <= 0.0) {
@@ -124,25 +143,14 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
 
   // scan the event list
   while (true) {
-    restcancel = 0;
-    evnum = -1;
+    let restcancel: number = 0;
     // xdate is the date of the current event
-    xdate = idate + Move.time;
-
-    // find the first event that has happened
-    for (i = 0; i < MAXEVENTS; i++) {
-      const one: TrekEvent = event_get(i);
-      if (one.evcode === 0 || one.evcode & E_GHOST) continue;
-      if (one.date < xdate) {
-        xdate = one.date;
-        ev = i;
-        evnum = i;
-      }
-    }
+    const { xdate, ev: found, evnum }: EventNext = eventNext_find(t, idate + Move.time, ev);
+    ev = found;
     e = ev;
 
     // find the time between events
-    rtime = xdate - Now.date;
+    const rtime: number = xdate - Now.date;
 
     // decrement the magic "Federation Resources" pseudo-variable
     Now.resource -= Now.klings * rtime;
@@ -155,7 +163,7 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
     // check for out of time
     if (Now.time <= 0.0) await lose(t, L_NOTIME);
     if (evnum >= 0 && s.Trace) {
-      const one: TrekEvent = event_get(e);
+      const one: TrekEvent = event_get(s, e);
       t.io.printf('xdate = %.2f, evcode %d params %d %d %d\n', xdate, one.evcode, one.x, one.y, one.systemname);
     }
 
@@ -163,7 +171,7 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
     if (evnum < 0) break;
 
     // otherwise one did.  Find out what it is
-    switch (event_get(e).evcode & E_EVENT) {
+    switch (event_get(s, e).evcode & E_EVENT) {
       case E_SNOVA: // supernova
         // cause the supernova to happen
         await snova(t, -1, 0);
@@ -172,30 +180,7 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
         break;
 
       case E_LRTB: // long range tractor beam
-        // schedule the next one
-        xresched(t, e, E_LRTB, Now.klings);
-        // LRTB cannot occur if we are docked
-        if (Ship.cond !== DOCKED) {
-          // pick a new quadrant
-          i = ranf(t.rnd, Now.klings) + 1;
-          for (ix = 0; ix < NQUADS; ix++) {
-            for (iy = 0; iy < NQUADS; iy++) {
-              q = quad_get(ix, iy);
-              if (q.stars >= 0) if ((i -= q.klings) <= 0) break;
-            }
-            if (i <= 0) break;
-          }
-
-          // test for LRTB to same quadrant
-          if (Ship.quadx === ix && Ship.quady === iy) break;
-
-          // nope, dump him in the new quadrant
-          Ship.quadx = ix;
-          Ship.quady = iy;
-          t.io.printf('\n%s caught in long range tractor beam\n', Ship.shipname);
-          t.io.printf('*** Pulled to quadrant %d,%d\n', Ship.quadx, Ship.quady);
-          Ship.sectx = ranf(t.rnd, NSECTS);
-          Ship.secty = ranf(t.rnd, NSECTS);
+        if (tractorBeam_pull(t, e)) {
           await initquad(t, 0);
           // truncate the move time
           Move.time = xdate - idate;
@@ -203,185 +188,26 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
         break;
 
       case E_KATSB: // Klingon attacks starbase
-        // if out of bases, forget it
-        if (Now.bases <= 0) {
-          unschedule(t, e);
-          break;
-        }
-
-        // check for starbase and Klingons in same quadrant
-        for (i = 0; i < Now.bases; i++) {
-          ix = (Now.base[i] as XY).x;
-          iy = (Now.base[i] as XY).y;
-          // see if a Klingon exists in this quadrant
-          q = quad_get(ix, iy);
-          if (q.klings <= 0) continue;
-
-          // see if already distressed
-          for (j = 0; j < MAXEVENTS; j++) {
-            const one: TrekEvent = event_get(j);
-            if ((one.evcode & E_EVENT) !== E_KDESB) continue;
-            if (one.x === ix && one.y === iy) break;
-          }
-          if (j < MAXEVENTS) continue;
-
-          // got a potential attack
-          break;
-        }
-        e = ev;
-        if (i >= Now.bases) {
-          // not now; wait a while and see if some Klingons move in
-          reschedule(t, e, 0.5 + 3.0 * franf(t.rnd));
-          break;
-        }
-        // schedule a new attack, and a destruction of the base
-        xresched(t, e, E_KATSB, 1);
-        e = xsched(t, E_KDESB, 1, ix, iy, 0);
-
-        // report it if we can
-        if (!damaged(t, SSRADIO)) {
-          t.io.printf('\nUhura:  Captain, we have received a distress signal\n');
-          t.io.printf('  from the starbase in quadrant %d,%d.\n', ix, iy);
-          restcancel++;
-        } else {
-          // SSRADIO out, make it so we can't see the distress call but it's still there!!!
-          event_get(e).evcode |= E_HIDDEN;
-        }
+        restcancel = starbaseAttack_schedule(t, ev);
         break;
 
       case E_KDESB: { // Klingon destroys starbase
-        unschedule(t, e);
-        const one: TrekEvent = event_get(e);
-        q = quad_get(one.x, one.y);
-        // if the base has mysteriously gone away, or if the Klingon got tired and went home, ignore this event
-        if (q.bases <= 0 || q.klings <= 0) break;
-        // are we in the same quadrant?
-        if (one.x === Ship.quadx && one.y === Ship.quady) {
-          // yep, kill one in this quadrant
-          t.io.printf('\nSpock: ');
-          await killb(t, Ship.quadx, Ship.quady);
-        } else {
-          // kill one in some other quadrant
-          await killb(t, one.x, one.y);
-        }
+        const target: XY | null = starbaseLoss_target(t, e);
+        if (target !== null) await killb(t, target.x, target.y);
         break;
       }
 
       case E_ISSUE: // issue a distress call
-        xresched(t, e, E_ISSUE, 1);
-        // if we already have too many, throw this one away
-        if (Ship.distressed >= MAXDISTR) break;
-        // try a bunch of times to find something suitable
-        q = quad_get(0, 0);
-        for (i = 0; i < 100; i++) {
-          ix = ranf(t.rnd, NQUADS);
-          iy = ranf(t.rnd, NQUADS);
-          q = quad_get(ix, iy);
-          // need a quadrant which is not the current one, which has some inhabited stars which are not
-          // already under attack, which is not supernova'ed, and which has some Klingons in it
-          if (!((ix === Ship.quadx && iy === Ship.quady) || q.stars < 0 || q.qsystemname & Q_DISTRESSED || (q.qsystemname & Q_SYSTEM) === 0 || q.klings <= 0)) break;
-        }
-        // can't seem to find one; ignore this call
-        if (i >= 100) break;
-
-        // got one!!  Schedule its enslavement
-        Ship.distressed++;
-        e = xsched(t, E_ENSLV, 1, ix, iy, q.qsystemname);
-        q.qsystemname = e | Q_DISTRESSED;
-
-        // tell the captain about it if we can
-        if (!damaged(t, SSRADIO)) {
-          t.io.printf('\nUhura: Captain, starsystem %s in quadrant %d,%d is under attack\n', Systemname[event_get(e).systemname] as string, ix, iy);
-          restcancel++;
-        } else {
-          // if we can't tell him, make it invisible
-          event_get(e).evcode |= E_HIDDEN;
-        }
+        restcancel = distressCall_issue(t, e);
         break;
 
-      case E_ENSLV: { // starsystem is enslaved
-        unschedule(t, e);
-        // see if current distress call still active
-        const one: TrekEvent = event_get(e);
-        q = quad_get(one.x, one.y);
-        if (q.klings <= 0) {
-          // no Klingons, clean up
-          // restore the system name
-          q.qsystemname = one.systemname;
-          break;
-        }
-
-        // play stork and schedule the first baby
-        e = schedule(t, E_REPRO, (Param.eventdly[E_REPRO] as number) * franf(t.rnd), one.x, one.y, one.systemname);
-
-        // report the disaster if we can
-        const baby: TrekEvent = event_get(e);
-        if (!damaged(t, SSRADIO)) {
-          t.io.printf("\nUhura:  We've lost contact with starsystem %s\n", Systemname[baby.systemname] as string);
-          t.io.printf('  in quadrant %d,%d.\n', baby.x, baby.y);
-        } else {
-          baby.evcode |= E_HIDDEN;
-        }
+      case E_ENSLV: // starsystem is enslaved
+        restcancel = system_enslave(t, e);
         break;
-      }
 
-      case E_REPRO: { // Klingon reproduces
-        // see if distress call is still active
-        const one: TrekEvent = event_get(e);
-        q = quad_get(one.x, one.y);
-        if (q.klings <= 0) {
-          unschedule(t, e);
-          q.qsystemname = one.systemname;
-          break;
-        }
-        xresched(t, e, E_REPRO, 1);
-        // reproduce one Klingon
-        ix = one.x;
-        iy = one.y;
-        if (Now.klings === 127) {
-          // full right now
-          break;
-        }
-        if (q.klings >= MAXKLQUAD) {
-          // this quadrant not ok, pick an adjacent one
-          for (i = ix - 1; i <= ix + 1; i++) {
-            if (i < 0 || i >= NQUADS) continue;
-            for (j = iy - 1; j <= iy + 1; j++) {
-              if (j < 0 || j >= NQUADS) continue;
-              q = quad_get(i, j);
-              // check for this quad ok (not full & no snova)
-              if (q.klings >= MAXKLQUAD || q.stars < 0) continue;
-              break;
-            }
-            if (j <= iy + 1) break;
-          }
-          // cannot create another yet
-          if (j > iy + 1) break;
-          ix = i;
-          iy = j;
-        }
-        // deliver the child
-        q.klings++;
-        Now.klings++;
-        if (ix === Ship.quadx && iy === Ship.quady) {
-          // we must position Klingon
-          const r: XY = sector(t);
-          ix = r.x;
-          iy = r.y;
-          (s.Sect[ix] as string[])[iy] = KLINGON;
-          const k: Kling = Etc.klingon[Etc.nkling++] as Kling;
-          k.x = ix;
-          k.y = iy;
-          k.power = Param.klingpwr;
-          k.srndreq = 0;
-          const first: Kling = Etc.klingon[0] as Kling;
-          compkldist(t, first.dist === first.avgdist ? 0 : 1);
-        }
-
-        // recompute time left
-        Now.time = Now.resource / Now.klings;
+      case E_REPRO: // Klingon reproduces
+        restcancel = klingon_reproduce(t, e);
         break;
-      }
 
       case E_SNAP: // take a snapshot of the galaxy
         xresched(t, e, E_SNAP, 1);
@@ -398,34 +224,9 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
         reschedule(t, e, 0.5);
         break;
 
-      case E_FIXDV: {
-        i = event_get(e).systemname;
-        unschedule(t, e);
-
-        // de-damage the device
-        const device: Device = Device[i] as Device;
-        t.io.printf('%s reports repair work on the %s finished.\n', device.person, device.name);
-
-        // handle special processing upon fix
-        switch (i) {
-          case LIFESUP:
-            Ship.reserves = Param.reserves;
-            break;
-
-          case SINS:
-            if (Ship.cond === DOCKED) break;
-            t.io.printf('Spock has tried to recalibrate your Space Internal Navigation System,\n');
-            t.io.printf('  but he has no standard base to calibrate to.  Suggest you get\n');
-            t.io.printf('  to a starbase immediately so that you can properly recalibrate.\n');
-            Ship.sinsbad = 1;
-            break;
-
-          case SSRADIO:
-            restcancel = dumpssradio(t);
-            break;
-        }
+      case E_FIXDV:
+        restcancel = device_repair(t, e);
         break;
-      }
 
       default:
         break;
@@ -437,17 +238,403 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
   // unschedule an attack during a rest period
   if ((e = Now.eventptr[E_ATTACK] as number) !== -1) unschedule(t, e);
 
-  if (!timewarp) {
-    // eat up energy if cloaked
-    if (Ship.cloaked) Ship.energy = Math.trunc(Ship.energy - Param.cloakenergy * Move.time);
+  if (!timewarp) energy_settle(t);
+  return 0;
+}
 
-    // regenerate resources
-    rtime = 1.0 - Math.exp(-Param.regenfac * Move.time);
-    Ship.shield = Math.trunc(Ship.shield + (Param.shield - Ship.shield) * rtime);
-    Ship.energy = Math.trunc(Ship.energy + (Param.energy - Ship.energy) * rtime);
+/**
+ * Finds the first event, ghosts aside, that falls due before a date.
+ *
+ * C: part of `events()` in events.c (find the first event that has happened).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param until - The date to scan to: the end of this move.
+ * @param last - The slot found by the last scan, kept when none falls due.
+ * @returns The date and slot of the event found, and -1 in evnum when none falls due.
+ */
+function eventNext_find(t: Trek, until: number, last: number): EventNext {
+  let xdate: number = until;
+  let ev: number = last;
+  let evnum: number = -1;
+  for (let i: number = 0; i < MAXEVENTS; i++) {
+    const one: TrekEvent = event_get(t.s, i);
+    if (one.evcode === 0 || one.evcode & E_GHOST) continue;
+    if (one.date < xdate) {
+      xdate = one.date;
+      ev = i;
+      evnum = i;
+    }
+  }
+  return { xdate, ev, evnum };
+}
 
-    // decrement life support reserves
-    if (damaged(t, LIFESUP) && Ship.cond !== DOCKED) Ship.reserves -= Move.time;
+/**
+ * Schedules the next long range tractor beam, and pulls the ship to the quadrant it picks.
+ *
+ * The beam cannot take hold while docked, and a pull to the quadrant the ship is in moves nothing.
+ * Pulled, the ship is put in a random sector of its new quadrant; the caller lays the quadrant out
+ * and truncates the move time.
+ *
+ * C: part of `events()` in events.c (case E_LRTB).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns True when the ship was pulled to a new quadrant.
+ */
+function tractorBeam_pull(t: Trek, e: number): boolean {
+  const s: TrekState = t.s;
+  let i: number;
+  let ix: number;
+  let iy: number = 0;
+
+  // schedule the next one
+  xresched(t, e, E_LRTB, s.Now.klings);
+  // LRTB cannot occur if we are docked
+  if (s.Ship.cond === DOCKED) return false;
+  // pick a new quadrant
+  i = ranf(t.rnd, s.Now.klings) + 1;
+  for (ix = 0; ix < NQUADS; ix++) {
+    for (iy = 0; iy < NQUADS; iy++) {
+      const q: Quad = quad_get(t.s, ix, iy);
+      if (q.stars >= 0) if ((i -= q.klings) <= 0) break;
+    }
+    if (i <= 0) break;
+  }
+
+  // test for LRTB to same quadrant
+  if (s.Ship.quadx === ix && s.Ship.quady === iy) return false;
+
+  // nope, dump him in the new quadrant
+  s.Ship.quadx = ix;
+  s.Ship.quady = iy;
+  t.io.printf('\n%s caught in long range tractor beam\n', s.Ship.shipname);
+  t.io.printf('*** Pulled to quadrant %d,%d\n', s.Ship.quadx, s.Ship.quady);
+  s.Ship.sectx = ranf(t.rnd, NSECTS);
+  s.Ship.secty = ranf(t.rnd, NSECTS);
+  return true;
+}
+
+/**
+ * Finds a starbase with Klingons beside it and no attack on it yet, and schedules the attack and the base's destruction.
+ *
+ * With no bases left the event is forgotten; with no base to attack it waits a while for Klingons to move in.
+ *
+ * C: part of `events()` in events.c (case E_KATSB).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param ev - The event's slot (the C's `e = ev`).
+ * @returns The rest-cancel count: 1 when Uhura reported the distress signal, else 0.
+ */
+function starbaseAttack_schedule(t: Trek, ev: number): number {
+  const s: TrekState = t.s;
+  let i: number;
+  let j: number;
+  let ix: number = 0;
+  let iy: number = 0;
+
+  // if out of bases, forget it
+  if (s.Now.bases <= 0) {
+    unschedule(t, ev);
+    return 0;
+  }
+
+  // check for starbase and Klingons in same quadrant
+  for (i = 0; i < s.Now.bases; i++) {
+    ix = (s.Now.base[i] as XY).x;
+    iy = (s.Now.base[i] as XY).y;
+    // see if a Klingon exists in this quadrant
+    const q: Quad = quad_get(t.s, ix, iy);
+    if (q.klings <= 0) continue;
+
+    // see if already distressed
+    for (j = 0; j < MAXEVENTS; j++) {
+      const one: TrekEvent = event_get(t.s, j);
+      if ((one.evcode & E_EVENT) !== E_KDESB) continue;
+      if (one.x === ix && one.y === iy) break;
+    }
+    if (j < MAXEVENTS) continue;
+
+    // got a potential attack
+    break;
+  }
+  if (i >= s.Now.bases) {
+    // not now; wait a while and see if some Klingons move in
+    reschedule(t, ev, 0.5 + 3.0 * franf(t.rnd));
+    return 0;
+  }
+  // schedule a new attack, and a destruction of the base
+  xresched(t, ev, E_KATSB, 1);
+  const e: number = xsched(t, E_KDESB, 1, ix, iy, 0);
+
+  // report it if we can
+  if (!damaged(t, SSRADIO)) {
+    t.io.printf('\nUhura:  Captain, we have received a distress signal\n');
+    t.io.printf('  from the starbase in quadrant %d,%d.\n', ix, iy);
+    return 1;
+  }
+  // SSRADIO out, make it so we can't see the distress call but it's still there!!!
+  event_get(t.s, e).evcode |= E_HIDDEN;
+  return 0;
+}
+
+/**
+ * Ends a Klingon's attack on a starbase, and names the quadrant whose base falls.
+ *
+ * Spock reports a base lost in this quadrant; the caller destroys it.
+ *
+ * C: part of `events()` in events.c (case E_KDESB).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns The quadrant of the base to destroy, or null when the base has gone or the Klingons went home.
+ */
+function starbaseLoss_target(t: Trek, e: number): XY | null {
+  const s: TrekState = t.s;
+  unschedule(t, e);
+  const one: TrekEvent = event_get(t.s, e);
+  const q: Quad = quad_get(t.s, one.x, one.y);
+  // if the base has mysteriously gone away, or if the Klingon got tired and went home, ignore this event
+  if (q.bases <= 0 || q.klings <= 0) return null;
+  // are we in the same quadrant?
+  if (one.x === s.Ship.quadx && one.y === s.Ship.quady) {
+    // yep, kill one in this quadrant
+    t.io.printf('\nSpock: ');
+    return { x: s.Ship.quadx, y: s.Ship.quady };
+  }
+  // kill one in some other quadrant
+  return { x: one.x, y: one.y };
+}
+
+/**
+ * Schedules the next distress call, and puts a starsystem under attack.
+ *
+ * C: part of `events()` in events.c (case E_ISSUE).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns The rest-cancel count: 1 when Uhura reported the attack, else 0.
+ */
+function distressCall_issue(t: Trek, e: number): number {
+  const s: TrekState = t.s;
+  let i: number;
+  let ix: number = 0;
+  let iy: number = 0;
+  let q: Quad;
+
+  xresched(t, e, E_ISSUE, 1);
+  // if we already have too many, throw this one away
+  if (s.Ship.distressed >= MAXDISTR) return 0;
+  // try a bunch of times to find something suitable
+  q = quad_get(t.s, 0, 0);
+  for (i = 0; i < 100; i++) {
+    ix = ranf(t.rnd, NQUADS);
+    iy = ranf(t.rnd, NQUADS);
+    q = quad_get(t.s, ix, iy);
+    // need a quadrant which is not the current one, which has some inhabited stars which are not
+    // already under attack, which is not supernova'ed, and which has some Klingons in it
+    if (!((ix === s.Ship.quadx && iy === s.Ship.quady) || q.stars < 0 || q.qsystemname & Q_DISTRESSED || (q.qsystemname & Q_SYSTEM) === 0 || q.klings <= 0)) break;
+  }
+  // can't seem to find one; ignore this call
+  if (i >= 100) return 0;
+
+  // got one!!  Schedule its enslavement
+  s.Ship.distressed++;
+  const slave: number = xsched(t, E_ENSLV, 1, ix, iy, q.qsystemname);
+  q.qsystemname = slave | Q_DISTRESSED;
+
+  // tell the captain about it if we can
+  if (!damaged(t, SSRADIO)) {
+    t.io.printf('\nUhura: Captain, starsystem %s in quadrant %d,%d is under attack\n', Systemname[event_get(t.s, slave).systemname] as string, ix, iy);
+    return 1;
+  }
+  // if we can't tell him, make it invisible
+  event_get(t.s, slave).evcode |= E_HIDDEN;
+  return 0;
+}
+
+/**
+ * Enslaves a starsystem still held by Klingons, and schedules the first Klingon born there.
+ *
+ * C: part of `events()` in events.c (case E_ENSLV).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns The rest-cancel count: always 0, as this case never asks.
+ */
+function system_enslave(t: Trek, e: number): number {
+  const s: TrekState = t.s;
+  unschedule(t, e);
+  // see if current distress call still active
+  const one: TrekEvent = event_get(t.s, e);
+  const q: Quad = quad_get(t.s, one.x, one.y);
+  if (q.klings <= 0) {
+    // no Klingons, clean up
+    // restore the system name
+    q.qsystemname = one.systemname;
+    return 0;
+  }
+
+  // play stork and schedule the first baby
+  const slot: number = schedule(t, E_REPRO, (s.Param.eventdly[E_REPRO] as number) * franf(t.rnd), one.x, one.y, one.systemname);
+
+  // report the disaster if we can
+  const baby: TrekEvent = event_get(t.s, slot);
+  if (!damaged(t, SSRADIO)) {
+    t.io.printf("\nUhura:  We've lost contact with starsystem %s\n", Systemname[baby.systemname] as string);
+    t.io.printf('  in quadrant %d,%d.\n', baby.x, baby.y);
+  } else {
+    baby.evcode |= E_HIDDEN;
   }
   return 0;
+}
+
+/**
+ * Has a Klingon born in an enslaved system's quadrant, or next door when it is full.
+ *
+ * C: part of `events()` in events.c (case E_REPRO).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns The rest-cancel count: always 0, as this case never asks.
+ */
+function klingon_reproduce(t: Trek, e: number): number {
+  const s: TrekState = t.s;
+  let q: Quad;
+
+  // see if distress call is still active
+  const one: TrekEvent = event_get(s, e);
+  q = quad_get(s, one.x, one.y);
+  if (q.klings <= 0) {
+    unschedule(t, e);
+    q.qsystemname = one.systemname;
+    return 0;
+  }
+  xresched(t, e, E_REPRO, 1);
+  // reproduce one Klingon
+  let ix: number = one.x;
+  let iy: number = one.y;
+  if (s.Now.klings === 127) {
+    // full right now
+    return 0;
+  }
+  if (q.klings >= MAXKLQUAD) {
+    // this quadrant not ok, pick an adjacent one
+    const next: QuadNeighbour = quadNeighbour_find(s, ix, iy, q);
+    q = next.q;
+    // cannot create another yet
+    if (next.j > iy + 1) return 0;
+    ix = next.i;
+    iy = next.j;
+  }
+  // deliver the child
+  q.klings++;
+  s.Now.klings++;
+  if (ix === s.Ship.quadx && iy === s.Ship.quady) {
+    // we must position Klingon
+    const r: XY = sector(t);
+    ix = r.x;
+    iy = r.y;
+    (s.Sect[ix] as string[])[iy] = KLINGON;
+    const k: Kling = s.Etc.klingon[s.Etc.nkling++] as Kling;
+    k.x = ix;
+    k.y = iy;
+    k.power = s.Param.klingpwr;
+    k.srndreq = 0;
+    const first: Kling = s.Etc.klingon[0] as Kling;
+    compkldist(t, first.dist === first.avgdist ? 0 : 1);
+  }
+
+  // recompute time left
+  s.Now.time = s.Now.resource / s.Now.klings;
+  return 0;
+}
+
+/**
+ * Searches the quadrants around a full one, row by row, for one neither full nor gone supernova.
+ *
+ * C: part of `events()` in events.c (case E_REPRO, the adjacent quadrant).
+ *
+ * @param s - The game state.
+ * @param ix - The full quadrant's row.
+ * @param iy - The full quadrant's column.
+ * @param q - The full quadrant, kept when no neighbour is looked at.
+ * @returns Where the search stopped: a column past iy + 1 means no neighbour will do.
+ */
+function quadNeighbour_find(s: TrekState, ix: number, iy: number, q: Quad): QuadNeighbour {
+  let i: number;
+  let j: number = 0;
+  let last: Quad = q;
+  for (i = ix - 1; i <= ix + 1; i++) {
+    if (i < 0 || i >= NQUADS) continue;
+    for (j = iy - 1; j <= iy + 1; j++) {
+      if (j < 0 || j >= NQUADS) continue;
+      last = quad_get(s, i, j);
+      // check for this quad ok (not full & no snova)
+      if (last.klings >= MAXKLQUAD || last.stars < 0) continue;
+      break;
+    }
+    if (j <= iy + 1) break;
+  }
+  return { i, j, q: last };
+}
+
+/**
+ * Finishes a device's repair, with what its fix brings: life support reserves, a SINS that needs a base, the radio's backlog.
+ *
+ * C: part of `events()` in events.c (case E_FIXDV).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param e - The event's slot.
+ * @returns The rest-cancel count: dumpssradio()'s for the subspace radio, else 0.
+ */
+function device_repair(t: Trek, e: number): number {
+  const s: TrekState = t.s;
+  let restcancel: number = 0;
+  const i: number = event_get(t.s, e).systemname;
+  unschedule(t, e);
+
+  // de-damage the device
+  const device: Device = Device[i] as Device;
+  t.io.printf('%s reports repair work on the %s finished.\n', device.person, device.name);
+
+  // handle special processing upon fix
+  switch (i) {
+    case LIFESUP:
+      s.Ship.reserves = s.Param.reserves;
+      break;
+
+    case SINS:
+      if (s.Ship.cond === DOCKED) break;
+      t.io.printf('Spock has tried to recalibrate your Space Internal Navigation System,\n');
+      t.io.printf('  but he has no standard base to calibrate to.  Suggest you get\n');
+      t.io.printf('  to a starbase immediately so that you can properly recalibrate.\n');
+      s.Ship.sinsbad = 1;
+      break;
+
+    case SSRADIO:
+      restcancel = dumpssradio(t);
+      break;
+  }
+  return restcancel;
+}
+
+/**
+ * Eats the cloaking device's energy, regenerates shields and energy, and draws on life support when it is damaged.
+ *
+ * C: part of `events()` in events.c (the tail, outside a time warp).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+function energy_settle(t: Trek): void {
+  const s: TrekState = t.s;
+  // eat up energy if cloaked
+  if (s.Ship.cloaked) s.Ship.energy = Math.trunc(s.Ship.energy - s.Param.cloakenergy * s.Move.time);
+
+  // regenerate resources
+  const rtime: number = 1.0 - Math.exp(-s.Param.regenfac * s.Move.time);
+  s.Ship.shield = Math.trunc(s.Ship.shield + (s.Param.shield - s.Ship.shield) * rtime);
+  s.Ship.energy = Math.trunc(s.Ship.energy + (s.Param.energy - s.Ship.energy) * rtime);
+
+  // decrement life support reserves
+  if (damaged(t, LIFESUP) && s.Ship.cond !== DOCKED) s.Ship.reserves -= s.Move.time;
 }

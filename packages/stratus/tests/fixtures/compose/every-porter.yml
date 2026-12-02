@@ -1,0 +1,219 @@
+# ChRIS, profile every, with porter: written by stratus's chris deploy; replay the script to change it.
+name: chris
+services:
+  caddy:
+    image: docker.io/library/caddy:2.10
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        aliases:
+          - cube.example.org
+      door:
+        ipv4_address: 10.213.76.2
+    restart: unless-stopped
+    depends_on:
+      chris:
+        condition: service_started
+  pfcon:
+    image: ghcr.io/fnndsc/pfcon:5.3.1
+    env_file:
+      - pfcon.env
+    volumes:
+      - files:/var/local/storeBase
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      org.chrisproject.role: pfcon
+    networks:
+      default:
+        aliases:
+          - pfcon.local
+    userns_mode: host
+    restart: unless-stopped
+    depends_on:
+      files-fix:
+        condition: service_completed_successfully
+  scheduler:
+    image: ghcr.io/fnndsc/cube:6.11.0
+    command:
+      - celery
+      - '-A'
+      - core
+      - beat
+      - '-l'
+      - info
+      - '--scheduler'
+      - django_celery_beat.schedulers:DatabaseScheduler
+    env_file:
+      - cube.env
+    volumes:
+      - files:/data
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      dragonfly:
+        condition: service_started
+      nats:
+        condition: service_started
+  worker-periodic:
+    image: ghcr.io/fnndsc/cube:6.11.0
+    command:
+      - celery
+      - '-A'
+      - core
+      - worker
+      - '-c'
+      - '2'
+      - '-l'
+      - info
+      - '-Q'
+      - periodic
+    env_file:
+      - cube.env
+    volumes:
+      - files:/data
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      dragonfly:
+        condition: service_started
+      nats:
+        condition: service_started
+  worker:
+    image: ghcr.io/fnndsc/cube:6.11.0
+    command:
+      - celery
+      - '-A'
+      - core
+      - worker
+      - '-c'
+      - '4'
+      - '-l'
+      - info
+      - '-Q'
+      - main1,main2
+    env_file:
+      - cube.env
+    volumes:
+      - files:/data
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      dragonfly:
+        condition: service_started
+      nats:
+        condition: service_started
+      pfcon:
+        condition: service_started
+  chris:
+    image: ghcr.io/fnndsc/cube:6.11.0
+    env_file:
+      - cube.env
+    volumes:
+      - files:/data
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      dragonfly:
+        condition: service_started
+      nats:
+        condition: service_started
+    ports:
+      - 127.0.0.1:8000:8000
+  migrate:
+    image: ghcr.io/fnndsc/cube:6.11.0
+    command:
+      - python
+      - manage.py
+      - migrate
+      - '--noinput'
+    env_file:
+      - cube.env
+    volumes:
+      - files:/data
+    restart: 'no'
+    depends_on:
+      db:
+        condition: service_healthy
+      files-fix:
+        condition: service_completed_successfully
+  files-fix:
+    image: docker.io/library/alpine:3.22
+    user: root
+    command:
+      - chmod
+      - g+rwx
+      - /data
+    volumes:
+      - files:/data
+    restart: 'no'
+  nats:
+    image: docker.io/library/nats:2.10.20-alpine3.20
+    restart: unless-stopped
+  dragonfly:
+    image: docker.dragonflydb.io/dragonflydb/dragonfly:v1.37.0
+    restart: unless-stopped
+    ulimits:
+      memlock: -1
+  db:
+    image: docker.io/library/postgres:17
+    env_file:
+      - cube.env
+    environment:
+      POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256'
+    volumes:
+      - db:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U chris -d chris
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 60s
+  porter:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM docker.io/library/node:24.11.1-bookworm
+        LABEL org.fnndsc.stratus.image=porter
+        RUN npm install -g @fnndsc/porter@latest && npm cache clean --force
+        RUN install -d -o node -g node -m 0750 /var/lib/porter/sessions
+        USER node
+        WORKDIR /home/node
+        CMD ["porter"]
+    image: stratus/porter:latest
+    env_file:
+      - porter.env
+    networks:
+      default: {}
+      door:
+        ipv4_address: 10.213.76.3
+    volumes:
+      - porter:/var/lib/porter
+    restart: unless-stopped
+    depends_on:
+      caddy:
+        condition: service_started
+volumes:
+  files: null
+  db: null
+  caddy-data: null
+  caddy-config: null
+  porter: null
+networks:
+  door:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.213.76.0/29

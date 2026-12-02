@@ -113,6 +113,74 @@ export function structuralPaths_list(session: StratusSession): string[] {
 }
 
 /**
+ * The build's deps: the cloud's build half and the installer, with the
+ * waits, the reach and ChRIS on a cluster. A cloud with neither cannot build yet.
+ *
+ * @param options - The backend's options.
+ * @param store - Where the clusters are kept.
+ * @returns The deps, or null when the cloud cannot build.
+ */
+function buildDeps_make(options: StratusBackendOptions, store: ClusterStore): BuildDeps | null {
+  return options.builder !== undefined && options.installer !== undefined
+    ? {
+      store, builder: options.builder, installer: options.installer, zones: 3, version: '4.22', ...(options.waits ?? BUILD_WAITS),
+      reach: options.verifyReach ?? verifyReach_default(),
+      ...(options.chris !== undefined ? { chris: options.chris } : {}),
+      shape_find: async (region: string, family: string): Promise<string | null> => familyShape_find(await options.driver.shapes_list(region), family)?.name ?? null,
+    }
+    : null;
+}
+
+/**
+ * The backend's file face over the dispatcher: one file's bytes for `play`
+ * and a surface, where a path stands when its read failed, and a write; the
+ * tree is read-only but for /scripts/mine, so a write elsewhere is refused.
+ *
+ * @param dispatcher - The tree's mounts.
+ * @returns The read, the standing and the write.
+ */
+function backendFiles_make(dispatcher: VFSDispatcher): NonNullable<Backend['files']> {
+  return {
+    read: async (path: string): Promise<Buffer> => {
+      const bytes: VfsOutcome<Buffer> = await dispatcher.readBinary(path);
+      if (!bytes.ok) throw new FileReadRefusal(path, bytes.errno === 'ENOENT' ? 404 : 403, bytes.reason ?? bytes.errno);
+      return bytes.value;
+    },
+    // Where a path stands when a read of it failed: outside every mount (a
+    // checkout on this host), proved absent by the mount that owns it (only
+    // /scripts can), or unknown, which is every failed read of the tenancy.
+    standing: (path: string): Promise<PathStanding> => dispatcher.path_standing(path),
+    write: async (path: string, bytes: Buffer): Promise<void> => {
+      const written: VfsOutcome = await dispatcher.write(path, bytes);
+      if (!written.ok) throw new Error(`cannot write ${path}: ${written.reason ?? (written.errno === 'EROFS' ? READ_ONLY_REASON : written.errno)}`);
+    },
+  };
+}
+
+/**
+ * The backend's prompt: the wire's ChRIS-shaped context filled with what a
+ * substrate session has, and the backend-neutral segments.
+ *
+ * @param session - The session.
+ * @returns The prompt's reader.
+ */
+function backendPrompt_make(session: StratusSession): NonNullable<Backend['prompt']> {
+  return async (last?: PromptLastCommand): Promise<PromptContext> => {
+    const cwd: string = session.cwd_get() ?? (await session.home_get());
+    return {
+      user: (await session.user_get()) ?? 'disconnected',
+      uri: session.identity?.tenancy ?? '',
+      cwd,
+      pacsserver: null,
+      physicalMode: false,
+      lastExitCode: last?.lastExitCode ?? 0,
+      lastCommandDurationMs: last?.lastCommandDurationMs ?? 0,
+      segments: stratusSegments_build(session, cwd),
+    };
+  };
+}
+
+/**
  * Makes the stratus backend over a driver.
  *
  * @param options - The driver and the session's settings.
@@ -123,14 +191,7 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
   const store: ClusterStore = options.store ?? new ClusterStore(clustersRoot_derive());
   if (options.store === undefined) clustersRoot_settle(store.root);
   // The steps run over the cloud's build half and the installer; a cloud with neither cannot build yet.
-  const deps: BuildDeps | null = options.builder !== undefined && options.installer !== undefined
-    ? {
-      store, builder: options.builder, installer: options.installer, zones: 3, version: '4.22', ...(options.waits ?? BUILD_WAITS),
-      reach: options.verifyReach ?? verifyReach_default(),
-      ...(options.chris !== undefined ? { chris: options.chris } : {}),
-      shape_find: async (region: string, family: string): Promise<string | null> => familyShape_find(await options.driver.shapes_list(region), family)?.name ?? null,
-    }
-    : null;
+  const deps: BuildDeps | null = buildDeps_make(options, store);
   const clusters: ClusterTree = new ClusterTree({
     store,
     sources: options.clusters ?? [],
@@ -175,21 +236,7 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
       },
     },
     // One file's bytes for `play` and a surface; the tree is read-only but for /scripts/mine, so a write elsewhere is refused.
-    files: {
-      read: async (path: string): Promise<Buffer> => {
-        const bytes: VfsOutcome<Buffer> = await dispatcher.readBinary(path);
-        if (!bytes.ok) throw new FileReadRefusal(path, bytes.errno === 'ENOENT' ? 404 : 403, bytes.reason ?? bytes.errno);
-        return bytes.value;
-      },
-      // Where a path stands when a read of it failed: outside every mount (a
-      // checkout on this host), proved absent by the mount that owns it (only
-      // /scripts can), or unknown, which is every failed read of the tenancy.
-      standing: (path: string): Promise<PathStanding> => dispatcher.path_standing(path),
-      write: async (path: string, bytes: Buffer): Promise<void> => {
-        const written: VfsOutcome = await dispatcher.write(path, bytes);
-        if (!written.ok) throw new Error(`cannot write ${path}: ${written.reason ?? (written.errno === 'EROFS' ? READ_ONLY_REASON : written.errno)}`);
-      },
-    },
+    files: backendFiles_make(dispatcher),
     completion: { rootWords: ['net'] },
     // A cluster's build runs as a task; one left running when the daemon stopped goes on from its first step not done.
     jobs: [{
@@ -204,19 +251,7 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
     expectSubjects: [clusterExpectSubject_make({ store, driver: options.driver, now: (): Date => new Date() })],
     // Where a script's lines stand, for `play --status` (D17), from the kept records alone.
     lineStatuses: lineStatusProviders_make({ nets, vms, clusters: store }),
-    prompt: async (last?: PromptLastCommand): Promise<PromptContext> => {
-      const cwd: string = session.cwd_get() ?? (await session.home_get());
-      return {
-        user: (await session.user_get()) ?? 'disconnected',
-        uri: session.identity?.tenancy ?? '',
-        cwd,
-        pacsserver: null,
-        physicalMode: false,
-        lastExitCode: last?.lastExitCode ?? 0,
-        lastCommandDurationMs: last?.lastCommandDurationMs ?? 0,
-        segments: stratusSegments_build(session, cwd),
-      };
-    },
+    prompt: backendPrompt_make(session),
   };
   return { backend, session, tenancy, clusters, store, nets, vms };
 }

@@ -53,6 +53,34 @@ import type { TrekState } from './state.js';
 /** float.h's DBL_MIN: the smallest normalized double (not Number.MIN_VALUE, which is subnormal). */
 const DBL_MIN: number = 2.2250738585072014e-308;
 
+/** The step a move takes each sector, the larger component one whole sector. */
+interface Heading {
+  /** Row step per sector moved. */
+  dx: number;
+  /** Column step per sector moved. */
+  dy: number;
+  /** The larger of the raw row and column components, the step was scaled by. */
+  bigger: number;
+}
+
+/** The move time, cut short when a long range tractor beam falls due first. */
+interface TractorTrap {
+  /** The time the move may take. */
+  time: number;
+  /** The time until the tractor beam, a little after it, when it cut the move; DBL_MIN when it did not. */
+  evtime: number;
+}
+
+/** What the ship ran into inside the quadrant. */
+interface Obstacle {
+  /** 'stopped' when the computer stopped the ship short, 'hole' for a black hole, 'ram' for anything else rammed. */
+  hit: 'stopped' | 'hole' | 'ram';
+  /** The sector row: where the ship stopped, or what it hit. */
+  ix: number;
+  /** The sector column: where the ship stopped, or what it hit. */
+  iy: number;
+}
+
 /**
  * Moves the ship under warp or impulse power.
  *
@@ -99,19 +127,13 @@ const DBL_MIN: number = 2.2250738585072014e-308;
  * @returns The time the move actually took.
  */
 export async function move(t: Trek, ramflag: number, course: number, time: number, speed: number): Promise<number> {
-  const { Ship, Param, Move, Etc }: TrekState = t.s;
-  let angle: number;
+  const { Ship, Move }: TrekState = t.s;
   let x: number;
   let y: number;
-  let dx: number;
-  let dy: number;
   let ix: number = 0;
   let iy: number = 0;
-  let bigger: number;
   let n: number;
   let i: number;
-  let dist: number;
-  let evtime: number;
 
   if (t.s.Trace) {
     t.io.printf('move: ramflag %d course %d time %.2f speed %.2f\n',
@@ -119,38 +141,13 @@ export async function move(t: Trek, ramflag: number, course: number, time: numbe
   }
   const sectsize: number = NSECTS;
   /* initialize delta factors for move */
-  angle = course * 0.0174532925;
-  if (damaged(t, SINS)) {
-    angle += Param.navigcrud[1] * (franf(t.rnd) - 0.5);
-  } else if (Ship.sinsbad) {
-    angle += Param.navigcrud[0] * (franf(t.rnd) - 0.5);
-  }
-  dx = -Math.cos(angle);
-  dy = Math.sin(angle);
-  bigger = Math.abs(dx);
-  dist = Math.abs(dy);
-  if (dist > bigger) bigger = dist;
-  dx /= bigger;
-  dy /= bigger;
+  const { dx, dy, bigger }: Heading = heading_derive(t, course);
 
   /* check for long range tractor beams */
-  /****  TEMPORARY CODE == DEBUGGING  ****/
-  evtime = t.s.Event[t.s.Now.eventptr[E_LRTB]].date - t.s.Now.date;
-  if (t.s.Trace) {
-    // the C prints the event pointer with %p; the port prints its index
-    t.io.printf('E.ep = %d, ->evcode = %d, ->date = %.2f, ' +
-      'evtime = %.2f\n',
-    t.s.Now.eventptr[E_LRTB], t.s.Event[t.s.Now.eventptr[E_LRTB]].evcode,
-    t.s.Event[t.s.Now.eventptr[E_LRTB]].date, evtime);
-  }
-  if (time > evtime && Etc.nkling < 3) {
-    /* then we got a LRTB */
-    evtime += 0.005;
-    time = evtime;
-  } else {
-    evtime = DBL_MIN;
-  }
-  dist = time * speed;
+  const trap: TractorTrap = tractorTrap_read(t, time);
+  time = trap.time;
+  const evtime: number = trap.evtime;
+  let dist: number = time * speed;
 
   /* move within quadrant */
   t.s.Sect[Ship.sectx][Ship.secty] = EMPTY;
@@ -173,62 +170,30 @@ export async function move(t: Trek, ramflag: number, course: number, time: numbe
     }
     if (x < 0.0 || y < 0.0 || x >= sectsize || y >= sectsize) {
       /* enter new quadrant */
-      dx = Ship.quadx * NSECTS + Ship.sectx + dx * xn;
-      dy = Ship.quady * NSECTS + Ship.secty + dy * xn;
-      if (dx < 0.0) ix = -1;
-      else ix = Math.trunc(dx + 0.5);
-      if (dy < 0.0) iy = -1;
-      else iy = Math.trunc(dy + 0.5);
-      if (t.s.Trace) t.io.printf('New quad: ix = %d, iy = %d\n', ix, iy);
-      Ship.sectx = Math.trunc(x);
-      Ship.secty = Math.trunc(y);
-      compkldist(t, 0);
-      Move.newquad = 2;
-      await attack(t, 0);
-      await checkcond(t);
-      Ship.quadx = Math.trunc(ix / NSECTS);
-      Ship.quady = Math.trunc(iy / NSECTS);
-      Ship.sectx = ix % NSECTS;
-      Ship.secty = iy % NSECTS;
-      if (ix < 0 || Ship.quadx >= NQUADS || iy < 0 ||
-          Ship.quady >= NQUADS) {
-        if (!damaged(t, COMPUTER)) {
-          await dumpme(t, 0);
-        } else {
-          await lose(t, L_NEGENB);
-        }
-      }
-      await initquad(t, 0);
+      await quadrant_leave(t, x, y, dx, dy, xn);
       n = 0;
       break;
     }
     if (t.s.Sect[ix][iy] !== EMPTY) {
       /* we just hit something */
-      if (!damaged(t, COMPUTER) && ramflag <= 0) {
-        ix = Math.trunc(x - dx);
-        iy = Math.trunc(y - dy);
-        t.io.printf('Computer reports navigation error; ' +
-          '%s stopped at %d,%d\n',
-        Ship.shipname, ix, iy);
-        Ship.energy = Math.trunc(Ship.energy - Param.stopengy * speed);
-        break;
-      }
-      /* test for a black hole */
-      if (t.s.Sect[ix][iy] === HOLE) {
+      const met: Obstacle = obstacle_meet(t, ramflag, x, y, dx, dy, ix, iy, speed);
+      ix = met.ix;
+      iy = met.iy;
+      if (met.hit === 'hole') {
         /* get dumped elsewhere in the galaxy */
         await dumpme(t, 1);
         await initquad(t, 0);
         n = 0;
-        break;
+      } else if (met.hit === 'ram') {
+        await ram(t, ix, iy);
       }
-      await ram(t, ix, iy);
       break;
     }
   }
   if (n > 0) {
-    dx = Ship.sectx - ix;
-    dy = Ship.secty - iy;
-    dist = Math.sqrt(dx * dx + dy * dy) / NSECTS;
+    const sx: number = Ship.sectx - ix;
+    const sy: number = Ship.secty - iy;
+    dist = Math.sqrt(sx * sx + sy * sy) / NSECTS;
     time = dist / speed;
     if (evtime > time) {
       /* spring the LRTB trap */
@@ -240,4 +205,140 @@ export async function move(t: Trek, ramflag: number, course: number, time: numbe
   t.s.Sect[Ship.sectx][Ship.secty] = Ship.ship;
   compkldist(t, 0);
   return time;
+}
+
+/**
+ * Works out the step a move takes per sector along a course, the course wandering when SINS is out or uncalibrated.
+ *
+ * C: part of `move()` in move.c (initialize delta factors for move).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param course - The course, 0 .. 360 degrees.
+ * @returns The row and column steps, scaled so the larger is one sector, and the factor they were scaled by.
+ */
+function heading_derive(t: Trek, course: number): Heading {
+  const s: TrekState = t.s;
+  let angle: number = course * 0.0174532925;
+  if (damaged(t, SINS)) {
+    angle += s.Param.navigcrud[1] * (franf(t.rnd) - 0.5);
+  } else if (s.Ship.sinsbad) {
+    angle += s.Param.navigcrud[0] * (franf(t.rnd) - 0.5);
+  }
+  let dx: number = -Math.cos(angle);
+  let dy: number = Math.sin(angle);
+  let bigger: number = Math.abs(dx);
+  const dist: number = Math.abs(dy);
+  if (dist > bigger) bigger = dist;
+  dx /= bigger;
+  dy /= bigger;
+  return { dx, dy, bigger };
+}
+
+/**
+ * Cuts the move short, with few Klingons about, when the long range tractor beam falls due before it ends.
+ *
+ * C: part of `move()` in move.c (check for long range tractor beams).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param time - The time the move is expected to take.
+ * @returns The time the move may take, and the time until the beam (DBL_MIN when it does not cut the move).
+ */
+function tractorTrap_read(t: Trek, time: number): TractorTrap {
+  const s: TrekState = t.s;
+  let cut: number = time;
+  /****  TEMPORARY CODE == DEBUGGING  ****/
+  let evtime: number = s.Event[s.Now.eventptr[E_LRTB]].date - s.Now.date;
+  if (s.Trace) {
+    // the C prints the event pointer with %p; the port prints its index
+    t.io.printf('E.ep = %d, ->evcode = %d, ->date = %.2f, ' +
+      'evtime = %.2f\n',
+    s.Now.eventptr[E_LRTB], s.Event[s.Now.eventptr[E_LRTB]].evcode,
+    s.Event[s.Now.eventptr[E_LRTB]].date, evtime);
+  }
+  if (cut > evtime && s.Etc.nkling < 3) {
+    /* then we got a LRTB */
+    evtime += 0.005;
+    cut = evtime;
+  } else {
+    evtime = DBL_MIN;
+  }
+  return { time: cut, evtime };
+}
+
+/**
+ * Leaves the quadrant: the Klingons get their chance at the ship, then it lands in the quadrant its course reaches,
+ * thrown back or lost at the negative energy barrier when that is off the galaxy.
+ *
+ * C: part of `move()` in move.c (enter new quadrant).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param x - The sector row reached, off the quadrant.
+ * @param y - The sector column reached, off the quadrant.
+ * @param dx - The row step per sector.
+ * @param dy - The column step per sector.
+ * @param xn - The number of sectors the whole move covers.
+ */
+async function quadrant_leave(t: Trek, x: number, y: number, dx: number, dy: number, xn: number): Promise<void> {
+  const s: TrekState = t.s;
+  let ix: number;
+  let iy: number;
+  const gx: number = s.Ship.quadx * NSECTS + s.Ship.sectx + dx * xn;
+  const gy: number = s.Ship.quady * NSECTS + s.Ship.secty + dy * xn;
+  if (gx < 0.0) ix = -1;
+  else ix = Math.trunc(gx + 0.5);
+  if (gy < 0.0) iy = -1;
+  else iy = Math.trunc(gy + 0.5);
+  if (s.Trace) t.io.printf('New quad: ix = %d, iy = %d\n', ix, iy);
+  s.Ship.sectx = Math.trunc(x);
+  s.Ship.secty = Math.trunc(y);
+  compkldist(t, 0);
+  s.Move.newquad = 2;
+  await attack(t, 0);
+  await checkcond(t);
+  s.Ship.quadx = Math.trunc(ix / NSECTS);
+  s.Ship.quady = Math.trunc(iy / NSECTS);
+  s.Ship.sectx = ix % NSECTS;
+  s.Ship.secty = iy % NSECTS;
+  if (ix < 0 || s.Ship.quadx >= NQUADS || iy < 0 ||
+      s.Ship.quady >= NQUADS) {
+    if (!damaged(t, COMPUTER)) {
+      await dumpme(t, 0);
+    } else {
+      await lose(t, L_NEGENB);
+    }
+  }
+  await initquad(t, 0);
+}
+
+/**
+ * Meets something in the ship's path: the computer stops the ship short unless ramming is allowed or the computer is
+ * out; otherwise it is a black hole or a ram, which the caller carries out.
+ *
+ * C: part of `move()` in move.c (we just hit something).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param ramflag - Positive when the ship may ram what is in its way.
+ * @param x - The sector row reached.
+ * @param y - The sector column reached.
+ * @param dx - The row step per sector.
+ * @param dy - The column step per sector.
+ * @param ix - The sector row of what is in the way.
+ * @param iy - The sector column of what is in the way.
+ * @param speed - The speed, for the energy an emergency stop costs.
+ * @returns What was met, and the sector: where the ship stopped, or what it hit.
+ */
+function obstacle_meet(t: Trek, ramflag: number, x: number, y: number, dx: number, dy: number, ix: number, iy: number, speed: number): Obstacle {
+  const s: TrekState = t.s;
+  if (!damaged(t, COMPUTER) && ramflag <= 0) {
+    const sx: number = Math.trunc(x - dx);
+    const sy: number = Math.trunc(y - dy);
+    t.io.printf('Computer reports navigation error; ' +
+      '%s stopped at %d,%d\n',
+    s.Ship.shipname, sx, sy);
+    s.Ship.energy = Math.trunc(s.Ship.energy - s.Param.stopengy * speed);
+    return { hit: 'stopped', ix: sx, iy: sy };
+  }
+  /* test for a black hole */
+  if (s.Sect[ix][iy] === HOLE) return { hit: 'hole', ix, iy };
+  return { hit: 'ram', ix, iy };
 }

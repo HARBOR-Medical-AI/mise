@@ -73,7 +73,24 @@ import type { Kling, TrekState } from './state.js';
  * @param fl - 0 before an attack, 1 after an attack, 2 when leaving a quadrant.
  */
 export async function klmove(t: Trek, fl: number): Promise<void> {
-  const { Ship, Param, Move, Etc }: TrekState = t.s;
+  const { Etc }: TrekState = t.s;
+
+  if (t.s.Trace) t.io.printf('klmove: fl = %d, Etc.nkling = %d\n', fl, Etc.nkling);
+  for (let n: number = 0; n < Etc.nkling; n++) klingon_shift(t, n, fl);
+  compkldist(t, 0);
+}
+
+/**
+ * Moves one Klingon, if it chooses to: some steps toward or away from the ship, around stars, perhaps out of the quadrant.
+ *
+ * C: part of `klmove()` in klmove.c (the body of the loop over the Klingons).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param n - The Klingon's index in Etc.klingon.
+ * @param fl - 0 before an attack, 1 after an attack, 2 when leaving a quadrant.
+ */
+function klingon_shift(t: Trek, n: number, fl: number): void {
+  const s: TrekState = t.s;
   let k: Kling | null;
   let dx: number;
   let dy: number;
@@ -84,97 +101,126 @@ export async function klmove(t: Trek, fl: number): Promise<void> {
   let motion: number;
   let fudgex: number;
   let fudgey: number;
-  let qx: number;
-  let qy: number;
   let bigger: number;
   let i: number;
 
-  if (t.s.Trace) t.io.printf('klmove: fl = %d, Etc.nkling = %d\n', fl, Etc.nkling);
-  for (let n: number = 0; n < Etc.nkling; n++) {
-    k = Etc.klingon[n];
-    i = 100;
-    if (fl) i = Math.trunc(100.0 * k.power / Param.klingpwr);
-    if (ranf(t.rnd, i) >= Param.moveprob[2 * Move.newquad + fl]) continue;
-    /* compute distance to move */
-    motion = ranf(t.rnd, 75) - 25;
-    motion = Math.trunc(motion * (k.avgdist * Param.movefac[2 * Move.newquad + fl]));
-    /* compute direction */
-    dx = Ship.sectx - k.x + ranf(t.rnd, 3) - 1;
-    dy = Ship.secty - k.y + ranf(t.rnd, 3) - 1;
-    bigger = dx;
-    if (dy > bigger) bigger = dy;
-    if (bigger === 0.0) bigger = 1.0;
-    dx = dx / bigger + 0.5;
-    dy = dy / bigger + 0.5;
-    if (motion < 0) {
-      motion = -motion;
-      dx = -dx;
-      dy = -dy;
+  k = s.Etc.klingon[n];
+  i = 100;
+  if (fl) i = Math.trunc(100.0 * k.power / s.Param.klingpwr);
+  if (ranf(t.rnd, i) >= s.Param.moveprob[2 * s.Move.newquad + fl]) return;
+  /* compute distance to move */
+  motion = ranf(t.rnd, 75) - 25;
+  motion = Math.trunc(motion * (k.avgdist * s.Param.movefac[2 * s.Move.newquad + fl]));
+  /* compute direction */
+  dx = s.Ship.sectx - k.x + ranf(t.rnd, 3) - 1;
+  dy = s.Ship.secty - k.y + ranf(t.rnd, 3) - 1;
+  bigger = dx;
+  if (dy > bigger) bigger = dy;
+  if (bigger === 0.0) bigger = 1.0;
+  dx = dx / bigger + 0.5;
+  dy = dy / bigger + 0.5;
+  if (motion < 0) {
+    motion = -motion;
+    dx = -dx;
+    dy = -dy;
+  }
+  fudgex = fudgey = 1;
+  /* try to move the klingon */
+  nextx = k.x;
+  nexty = k.y;
+  for (; motion > 0; motion--) {
+    lookx = Math.trunc(nextx + dx);
+    looky = Math.trunc(nexty + dy);
+    if (lookx < 0 || lookx >= NSECTS ||
+        looky < 0 || looky >= NSECTS) {
+      /* new quadrant */
+      if (klingonQuadrant_escape(t, n, k, lookx, looky) === 'escaped') k = null;
+      break;
     }
-    fudgex = fudgey = 1;
-    /* try to move the klingon */
-    nextx = k.x;
-    nexty = k.y;
-    for (; motion > 0; motion--) {
-      lookx = Math.trunc(nextx + dx);
-      looky = Math.trunc(nexty + dy);
-      if (lookx < 0 || lookx >= NSECTS ||
-          looky < 0 || looky >= NSECTS) {
-        /* new quadrant */
-        qx = Ship.quadx;
-        qy = Ship.quady;
-        if (lookx < 0) qx -= 1;
-        else if (lookx >= NSECTS) qx += 1;
-        if (looky < 0) qy -= 1;
-        else if (looky >= NSECTS) qy += 1;
-        if (qx < 0 || qx >= NQUADS ||
-            qy < 0 || qy >= NQUADS ||
-            t.s.Quad[qx][qy].stars < 0 ||
-            t.s.Quad[qx][qy].klings > MAXKLQUAD - 1) {
+    if (s.Sect[lookx][looky] !== EMPTY) {
+      lookx = nextx + fudgex;
+      if (lookx < 0 || lookx >= NSECTS) lookx = Math.trunc(nextx + dx);
+      if (s.Sect[lookx][looky] !== EMPTY) {
+        fudgex = -fudgex;
+        looky = nexty + fudgey;
+        if (looky < 0 || looky >= NSECTS ||
+            s.Sect[lookx][looky] !== EMPTY) {
+          fudgey = -fudgey;
           break;
         }
-        if (!damaged(t, SRSCAN)) {
-          t.io.printf('Klingon at %d,%d escapes to ' +
-            'quadrant %d,%d\n',
-          k.x, k.y, qx, qy);
-          motion = t.s.Quad[qx][qy].scanned;
-          if (motion >= 0 && motion < 1000) t.s.Quad[qx][qy].scanned += 100;
-          motion = t.s.Quad[Ship.quadx][Ship.quady].scanned;
-          if (motion >= 0 && motion < 1000) t.s.Quad[Ship.quadx][Ship.quady].scanned -= 100;
-        }
-        t.s.Sect[k.x][k.y] = EMPTY;
-        t.s.Quad[qx][qy].klings += 1;
-        Etc.nkling -= 1;
-        // *k = Etc.klingon[Etc.nkling]: a struct copy into this slot
-        Etc.klingon[n] = { ...Etc.klingon[Etc.nkling] };
-        t.s.Quad[Ship.quadx][Ship.quady].klings -= 1;
-        k = null;
-        break;
       }
-      if (t.s.Sect[lookx][looky] !== EMPTY) {
-        lookx = nextx + fudgex;
-        if (lookx < 0 || lookx >= NSECTS) lookx = Math.trunc(nextx + dx);
-        if (t.s.Sect[lookx][looky] !== EMPTY) {
-          fudgex = -fudgex;
-          looky = nexty + fudgey;
-          if (looky < 0 || looky >= NSECTS ||
-              t.s.Sect[lookx][looky] !== EMPTY) {
-            fudgey = -fudgey;
-            break;
-          }
-        }
-      }
-      nextx = lookx;
-      nexty = looky;
     }
-    if (k && (k.x !== nextx || k.y !== nexty)) {
-      if (!damaged(t, SRSCAN)) {
-        t.io.printf('Klingon at %d,%d moves to %d,%d\n',
-          k.x, k.y, nextx, nexty);
-      }
-      t.s.Sect[k.x][k.y] = EMPTY;
-      t.s.Sect[k.x = nextx][k.y = nexty] = KLINGON;
-    }
+    nextx = lookx;
+    nexty = looky;
   }
-  compkldist(t, 0);
+  if (k && (k.x !== nextx || k.y !== nexty)) {
+    if (!damaged(t, SRSCAN)) {
+      t.io.printf('Klingon at %d,%d moves to %d,%d\n',
+        k.x, k.y, nextx, nexty);
+    }
+    s.Sect[k.x][k.y] = EMPTY;
+    s.Sect[k.x = nextx][k.y = nexty] = KLINGON;
+  }
+}
+
+/**
+ * Moves a Klingon stepping off the quadrant into the next one, unless that is off the galaxy, gone supernova or full.
+ *
+ * The Klingon's slot is filled from the end of the list, and the charts of both quadrants are updated when the short
+ * range scanners can see it go.
+ *
+ * C: part of `klmove()` in klmove.c (new quadrant).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param n - The Klingon's index in Etc.klingon.
+ * @param k - The Klingon.
+ * @param lookx - The sector row it steps to, off the quadrant or not.
+ * @param looky - The sector column it steps to, off the quadrant or not.
+ * @returns 'escaped' when it left the quadrant, 'blocked' when it could not.
+ */
+function klingonQuadrant_escape(t: Trek, n: number, k: Kling, lookx: number, looky: number): 'blocked' | 'escaped' {
+  const s: TrekState = t.s;
+  let qx: number = s.Ship.quadx;
+  let qy: number = s.Ship.quady;
+  if (lookx < 0) qx -= 1;
+  else if (lookx >= NSECTS) qx += 1;
+  if (looky < 0) qy -= 1;
+  else if (looky >= NSECTS) qy += 1;
+  if (qx < 0 || qx >= NQUADS ||
+      qy < 0 || qy >= NQUADS ||
+      s.Quad[qx][qy].stars < 0 ||
+      s.Quad[qx][qy].klings > MAXKLQUAD - 1) {
+    return 'blocked';
+  }
+  if (!damaged(t, SRSCAN)) escapeChart_mark(t, k, qx, qy);
+  s.Sect[k.x][k.y] = EMPTY;
+  s.Quad[qx][qy].klings += 1;
+  s.Etc.nkling -= 1;
+  // *k = Etc.klingon[Etc.nkling]: a struct copy into this slot
+  s.Etc.klingon[n] = { ...s.Etc.klingon[s.Etc.nkling] };
+  s.Quad[s.Ship.quadx][s.Ship.quady].klings -= 1;
+  return 'escaped';
+}
+
+/**
+ * Reports a Klingon escaping and moves it on the star chart: one more in the quadrant it reaches, one fewer here,
+ * where those quadrants have been scanned.
+ *
+ * C: part of `klmove()` in klmove.c (new quadrant, the short range scanners working).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param k - The Klingon escaping.
+ * @param qx - The quadrant row it escapes to.
+ * @param qy - The quadrant column it escapes to.
+ */
+function escapeChart_mark(t: Trek, k: Kling, qx: number, qy: number): void {
+  const s: TrekState = t.s;
+  let motion: number;
+  t.io.printf('Klingon at %d,%d escapes to ' +
+    'quadrant %d,%d\n',
+  k.x, k.y, qx, qy);
+  motion = s.Quad[qx][qy].scanned;
+  if (motion >= 0 && motion < 1000) s.Quad[qx][qy].scanned += 100;
+  motion = s.Quad[s.Ship.quadx][s.Ship.quady].scanned;
+  if (motion >= 0 && motion < 1000) s.Quad[s.Ship.quadx][s.Ship.quady].scanned -= 100;
 }

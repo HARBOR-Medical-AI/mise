@@ -71,10 +71,7 @@ const Color: ReadonlyArray<string> = ['GREEN', 'DOCKED', 'YELLOW', 'RED'];
  */
 export async function srscan(t: Trek, f: number): Promise<void> {
   let statinfo: number;
-  let s: string;
-  let percent: number;
   let q: Quad | null = null;
-  let p: Cvntab;
 
   if (f >= 0 && check_out(t, SRSCAN)) {
     return;
@@ -107,62 +104,11 @@ export async function srscan(t: Trek, f: number): Promise<void> {
       t.io.printf('%d', i);
       if (statinfo) t.io.printf('   ');
     }
-    if (statinfo) {
-      switch (i) {
-        case 0:
-          t.io.printf('stardate      %.2f', t.s.Now.date);
-          break;
-        case 1:
-          t.io.printf('condition     %s', Color[t.s.Ship.cond]);
-          if (t.s.Ship.cloaked) t.io.printf(', CLOAKED');
-          break;
-        case 2:
-          t.io.printf('position      %d,%d/%d,%d', t.s.Ship.quadx, t.s.Ship.quady, t.s.Ship.sectx, t.s.Ship.secty);
-          break;
-        case 3:
-          t.io.printf('warp factor   %.1f', t.s.Ship.warp);
-          break;
-        case 4:
-          t.io.printf('total energy  %d', t.s.Ship.energy);
-          break;
-        case 5:
-          t.io.printf('torpedoes     %d', t.s.Ship.torped);
-          break;
-        case 6:
-          s = 'down';
-          if (t.s.Ship.shldup) s = 'up';
-          if (damaged(t, SHIELD)) s = 'damaged';
-          percent = Math.trunc(100.0 * t.s.Ship.shield / t.s.Param.shield);
-          t.io.printf('shields       %s, %d%%', s, percent);
-          break;
-        case 7:
-          t.io.printf('Klingons left %d', t.s.Now.klings);
-          break;
-        case 8:
-          t.io.printf('time left     %.2f', t.s.Now.time);
-          break;
-        case 9:
-          t.io.printf('life support  ');
-          if (damaged(t, LIFESUP)) {
-            t.io.printf('damaged, reserves = %.2f', t.s.Ship.reserves);
-            break;
-          }
-          t.io.printf('active');
-          break;
-      }
-    }
+    if (statinfo) statusLine_print(t, i);
     t.io.printf('\n');
   }
   if (f < 0) {
-    t.io.printf('current crew  %d\n', t.s.Ship.crew);
-    t.io.printf('brig space    %d\n', t.s.Ship.brigfree);
-    t.io.printf('Klingon power %d\n', t.s.Param.klingpwr);
-    let n: number = t.s.Game.length - 1;
-    if (t.s.Game.length > 2) n--;
-    p = Lentab[n] as Cvntab;
-    t.io.printf('Length, Skill %s%s, ', p.abbrev, p.full);
-    p = Skitab[t.s.Game.skill - 1] as Cvntab;
-    t.io.printf('%s%s\n', p.abbrev, p.full);
+    statusTail_print(t);
     return;
   }
   t.io.printf('  ');
@@ -173,4 +119,79 @@ export async function srscan(t: Trek, f: number): Promise<void> {
   const here: Quad = q as Quad;
   if (here.qsystemname & Q_DISTRESSED) t.io.printf('Distressed ');
   if (here.qsystemname) t.io.printf('Starsystem %s\n', systemname(t, here) ?? '(null)');
+}
+
+/**
+ * Prints the status report's entry beside one row of the scan.
+ *
+ * C: part of `srscan()` in srscan.c (the status switch).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param i - The row: 0 stardate, 1 condition, 2 position, 3 warp, 4 energy, 5 torpedoes, 6 shields, 7 Klingons, 8 time, 9 life support.
+ */
+function statusLine_print(t: Trek, i: number): void {
+  let s: string;
+  let percent: number;
+  switch (i) {
+    case 0:
+      t.io.printf('stardate      %.2f', t.s.Now.date);
+      break;
+    case 1:
+      t.io.printf('condition     %s', Color[t.s.Ship.cond]);
+      if (t.s.Ship.cloaked) t.io.printf(', CLOAKED');
+      break;
+    case 2:
+      t.io.printf('position      %d,%d/%d,%d', t.s.Ship.quadx, t.s.Ship.quady, t.s.Ship.sectx, t.s.Ship.secty);
+      break;
+    case 3:
+      t.io.printf('warp factor   %.1f', t.s.Ship.warp);
+      break;
+    case 4:
+      t.io.printf('total energy  %d', t.s.Ship.energy);
+      break;
+    case 5:
+      t.io.printf('torpedoes     %d', t.s.Ship.torped);
+      break;
+    case 6:
+      s = 'down';
+      if (t.s.Ship.shldup) s = 'up';
+      if (damaged(t, SHIELD)) s = 'damaged';
+      percent = Math.trunc(100.0 * t.s.Ship.shield / t.s.Param.shield);
+      t.io.printf('shields       %s, %d%%', s, percent);
+      break;
+    case 7:
+      t.io.printf('Klingons left %d', t.s.Now.klings);
+      break;
+    case 8:
+      t.io.printf('time left     %.2f', t.s.Now.time);
+      break;
+    case 9:
+      t.io.printf('life support  ');
+      if (damaged(t, LIFESUP)) {
+        t.io.printf('damaged, reserves = %.2f', t.s.Ship.reserves);
+        break;
+      }
+      t.io.printf('active');
+      break;
+  }
+}
+
+/**
+ * Prints the lines a status report adds below the scan rows: crew, brig, Klingon power, and the game's length and skill.
+ *
+ * C: part of `srscan()` in srscan.c (f < 0).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+function statusTail_print(t: Trek): void {
+  let p: Cvntab;
+  t.io.printf('current crew  %d\n', t.s.Ship.crew);
+  t.io.printf('brig space    %d\n', t.s.Ship.brigfree);
+  t.io.printf('Klingon power %d\n', t.s.Param.klingpwr);
+  let n: number = t.s.Game.length - 1;
+  if (t.s.Game.length > 2) n--;
+  p = Lentab[n] as Cvntab;
+  t.io.printf('Length, Skill %s%s, ', p.abbrev, p.full);
+  p = Skitab[t.s.Game.skill - 1] as Cvntab;
+  t.io.printf('%s%s\n', p.abbrev, p.full);
 }

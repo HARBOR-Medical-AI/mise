@@ -29,7 +29,7 @@ import { NetStore } from '../src/net/state.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { net_run, type NetCommandContext } from '../src/commands/net.js';
 import { sshLine_build, vm_run, type VmCommandContext } from '../src/commands/vm.js';
-import { STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
+import { LINE_DECLINED_MODEL_KIND, STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
 
 const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const STORE_LINE: string[] = ['--net', 'scratch', '--open', '443,80', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--data-backup', 'daily', '--os', 'ubuntu-26.04'];
@@ -700,6 +700,62 @@ describe('vm, over the fake cloud', () => {
     expect(over.status).toBe('error');
     expect(over.renderedErr).toContain('the tenancy already runs a VM by that name (built by another stratus session)');
     expect(store.record_read('store')).toBeNull();
+  });
+
+  it('brings its cache in line with what the tenancy says: a first sighting noted, a machine gone marked, a take that fails said and left found', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    surface.answers = ['y', 'y'];
+    await vm_run(context, ['build', 'store']);
+    // A machine this host has not yet seen: the listing notes what it saw.
+    store.record_update('store', (current: VmRecord): void => { delete current.seen; });
+    await vm_run(context, ['status']);
+    expect(store.record_read('store')?.seen).toEqual({ instanceId: 'ocid1.instance.oc1..fake-store', vcpus: 2, memoryGib: 8 });
+    // A VM another session built that cannot be read in: said, and listed as found.
+    const placeId: string = store.record_read('store')?.placeId as string;
+    seen.instances = [{ name: 'other', id: 'ocid1.instance.other', state: 'running', region: 'us-ashburn-1', created: '', tags: { 'mise-service': 'other' }, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.40.0.11'], vcpus: 2, memoryGib: 8, containerId: placeId }];
+    const builder: CloudBuilder = context.builder as CloudBuilder;
+    const stacksRead = builder.moduleStacks_read;
+    builder.moduleStacks_read = async (): Promise<never> => { throw new Error('stacks unread'); };
+    const listed: string = plain((await vm_run(context, ['status'])).rendered);
+    builder.moduleStacks_read = stacksRead;
+    expect(listed).toContain('other: not read from the tenancy (stacks unread)\n');
+    expect(listed).toContain('other  found running');
+    seen.instances = [];
+    // Its machine gone from the tenancy, its data standing: the cache says the machine was torn down.
+    world.moduleStacks.delete('fake-stack-vmMachine-store');
+    expect(plain((await vm_run(context, ['store'])).rendered)).toContain('machine torn down');
+    expect(store.record_read('store')).toMatchObject({ machineGone: expect.any(String) });
+    expect(store.record_read('store')?.built).toBeUndefined();
+  });
+
+  it('prices what it can: a price list that fails is not priced, a search that fails or no connection leaves what runs as last read', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    const unpriced: VmCommandContext = { ...context, driver: { ...context.driver, prices_list: async (): Promise<never> => { throw new Error('no prices'); } } as unknown as CloudDriver };
+    expect(plain((await vm_run(unpriced, ['cost', 'store'])).rendered)).toContain('store: 2 vCPU · 8 GiB · disk 50 GB · data 50 GB (daily backups): not priced (the cloud gave no list price for its shape or storage)\n');
+    const unsearched: VmCommandContext = { ...context, driver: { ...context.driver, instances_find: async (): Promise<never> => { throw new Error('no search'); } } as unknown as CloudDriver };
+    expect(plain((await vm_run(unsearched, ['cost'])).rendered)).toContain('the tenancy was not searched (no search): what runs is as last read\n');
+    const offline: VmCommandContext = { ...context, region: (): null => null };
+    expect(plain((await vm_run(offline, ['cost'])).rendered)).toContain('not connected: what runs was not read\n');
+  });
+
+  it('with nothing to plan but the machine\'s own setup owed, asks; a no leaves the machine as it is, a yes sets it up', async () => {
+    const lines: string[] = [];
+    const reaching: VmCommandContext = { ...context, remote_open: async () => ({ run: async (line: string) => { lines.push(line); return { code: 0, stdout: 'stratus-host\n', stderr: '' }; } }) };
+    await vm_run(reaching, ['new', 'store', ...STORE_LINE]);
+    surface.answers = ['y', 'y'];
+    await vm_run(reaching, ['build', 'store']);
+    store.record_update('store', (current: VmRecord): void => { current.host = { ports: [80], ssh: null }; });
+    surface.asked = [];
+    surface.answers = ['n'];
+    const declined: CommandEnvelope = await vm_run(reaching, ['build', 'store']);
+    expect(surface.asked).toEqual(['vm build store: its firewall admits 80,443. Nothing bills. A NO changes nothing on the machine. Continue? [y/N]']);
+    expect(plain(declined.rendered)).toBe('stopped before setting the machine up; nothing changed on it (vm build store asks again)\n');
+    expect(declined.model).toEqual({ kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
+    expect(lines).toEqual([]);
+    surface.answers = ['y'];
+    expect((await vm_run(reaching, ['build', 'store'])).status).toBe('ok');
+    expect(lines).toEqual(['bash -s']);
+    expect(store.record_read('store')?.host).toEqual({ ports: [80, 443], ssh: null });
   });
 
   it('refuses a verb it does not have, by name', async () => {

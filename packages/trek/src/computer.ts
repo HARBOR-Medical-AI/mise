@@ -46,7 +46,7 @@ import { check_out } from './check_out.js';
 import { getcodpar, getfltpar, getintpar, readdelim, type Cvntab } from './getpar.js';
 import { EOF } from './io.js';
 import { score } from './score.js';
-import type { Quad, TrekEvent } from './state.js';
+import type { Quad, TrekEvent, TrekState } from './state.js';
 import { warp } from './warp.js';
 
 /** The request table. */
@@ -118,152 +118,42 @@ const CPUCASE: ReadonlyArray<number> = [1, 2, 3, 3, 4, 5, 6, 7, 8];
  * @param _v - The command table's argument, unused.
  */
 export async function computer(t: Trek, _v: number): Promise<void> {
-  const { Ship, Etc, Param } = t.s;
-  let ix: number;
-  let iy: number;
   let i: number;
-  let j: number;
-  let tqx: number;
-  let tqy: number;
-  let cost: number;
-  let course: number;
-  let dist: number;
-  let time: number;
-  let warpfact: number;
 
   if (check_out(t, COMPUTER)) return;
   while (true) {
     const r: Cvntab = await getcodpar(t, '\nRequest', Cputab);
-    request: switch (CPUCASE[Cputab.indexOf(r)]) {
+    switch (CPUCASE[Cputab.indexOf(r)]) {
       case 1 /* star chart */:
-        t.io.printf('Computer record of galaxy for all long range sensor scans\n\n');
-        t.io.printf('  ');
-        /* print top header */
-        for (i = 0; i < NQUADS; i++) t.io.printf('-%d- ', i);
-        t.io.printf('\n');
-        for (i = 0; i < NQUADS; i++) {
-          t.io.printf('%d ', i);
-          for (j = 0; j < NQUADS; j++) {
-            if (i === Ship.quadx && j === Ship.quady) {
-              t.io.printf('$$$ ');
-              continue;
-            }
-            const q: Quad = t.s.Quad[i][j];
-            /* 1000 or 1001 is special case */
-            if (q.scanned >= 1000) {
-              if (q.scanned > 1000) t.io.printf('.1. ');
-              else t.io.printf('/// ');
-            } else if (q.scanned < 0) {
-              t.io.printf('... ');
-            } else {
-              t.io.printf('%3d ', q.scanned);
-            }
-          }
-          t.io.printf('%d\n', i);
-        }
-        t.io.printf('  ');
-        /* print bottom footer */
-        for (i = 0; i < NQUADS; i++) t.io.printf('-%d- ', i);
-        t.io.printf('\n');
+        starChart_print(t);
         break;
 
       case 2 /* trajectory */:
-        if (check_out(t, SRSCAN)) {
-          break;
-        }
-        if (Etc.nkling <= 0) {
-          t.io.printf('No Klingons in this quadrant\n');
-          break;
-        }
-        /* for each Klingon, give the course & distance */
-        for (i = 0; i < Etc.nkling; i++) {
-          t.io.printf('Klingon at %d,%d', Etc.klingon[i].x, Etc.klingon[i].y);
-          // as the C: the ship's quadrant is passed as the target quadrant
-          const calc: CourseCalc = kalc(t, Ship.quadx, Ship.quady, Etc.klingon[i].x, Etc.klingon[i].y);
-          prkalc(t, calc.course, calc.dist);
-        }
+        trajectory_print(t);
         break;
 
-      case 3 /* course calculation */: {
-        if (await readdelim(t, 47)) {
-          tqx = Ship.quadx;
-          tqy = Ship.quady;
-        } else {
-          ix = await getintpar(t, 'Quadrant');
-          if (ix < 0 || ix >= NSECTS) break request;
-          iy = await getintpar(t, 'q-y');
-          if (iy < 0 || iy >= NSECTS) break request;
-          tqx = ix;
-          tqy = iy;
-        }
-        ix = await getintpar(t, 'Sector');
-        if (ix < 0 || ix >= NSECTS) break;
-        iy = await getintpar(t, 's-y');
-        if (iy < 0 || iy >= NSECTS) break;
-        const calc: CourseCalc = kalc(t, tqx, tqy, ix, iy);
-        course = calc.course;
-        dist = calc.dist;
-        if (r.value2) {
-          await warp(t, -1, course, dist);
-          break;
-        }
-        t.io.printf('%d,%d/%d,%d to %d,%d/%d,%d', Ship.quadx, Ship.quady, Ship.sectx, Ship.secty, tqx, tqy, ix, iy);
-        prkalc(t, course, dist);
+      case 3 /* course calculation */:
+        await course_ask(t, r);
         break;
-      }
 
       case 4 /* score */:
         score(t);
         break;
 
       case 5 /* phaser effectiveness */:
-        dist = await getfltpar(t, 'range');
-        if (dist < 0.0) break;
-        dist *= 10.0;
-        cost = Math.trunc(Math.pow(0.90, dist) * 98.0 + 0.5);
-        t.io.printf('Phasers are %d%% effective at that range\n', cost);
+        await phaserRange_ask(t);
         break;
 
       case 6 /* warp cost (time/energy) */:
-        dist = await getfltpar(t, 'distance');
-        if (dist < 0.0) break;
-        warpfact = await getfltpar(t, 'warp factor');
-        if (warpfact <= 0.0) warpfact = Ship.warp;
-        cost = Math.trunc((dist + 0.05) * warpfact * warpfact * warpfact);
-        time = (Param.warptime * dist) / (warpfact * warpfact);
-        t.io.printf('Warp %.2f distance %.2f cost %.2f stardates %d (%d w/ shlds up) units\n', warpfact, dist, time, cost, cost + cost);
+        await warpCost_ask(t);
         break;
 
       case 7 /* impulse cost */:
-        dist = await getfltpar(t, 'distance');
-        if (dist < 0.0) break;
-        cost = Math.trunc(20 + 100 * dist);
-        time = dist / 0.095;
-        t.io.printf('Distance %.2f cost %.2f stardates %d units\n', dist, time, cost);
+        await impulseCost_ask(t);
         break;
 
       case 8 /* distresslist */:
-        j = 1;
-        t.io.printf('\n');
-        /* scan the event list */
-        for (i = 0; i < MAXEVENTS; i++) {
-          const e: TrekEvent = t.s.Event[i];
-          /* ignore hidden entries */
-          if (e.evcode & E_HIDDEN) continue;
-          switch (e.evcode & E_EVENT) {
-            case E_KDESB:
-              t.io.printf('Klingon is attacking starbase in quadrant %d,%d\n', e.x, e.y);
-              j = 0;
-              break;
-
-            case E_ENSLV:
-            case E_REPRO:
-              t.io.printf('Starsystem %s in quadrant %d,%d is distressed\n', Systemname[e.systemname], e.x, e.y);
-              j = 0;
-              break;
-          }
-        }
-        if (j) t.io.printf('No known distress calls are active\n');
+        distressList_print(t);
         break;
     }
 
@@ -280,6 +170,191 @@ export async function computer(t: Trek, _v: number): Promise<void> {
       }
     }
   }
+}
+
+/**
+ * Prints the star chart: every quadrant scanned, every starbase known, the ship's own quadrant as $$$.
+ *
+ * C: part of `computer()` in computer.c (case 1, star chart).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+function starChart_print(t: Trek): void {
+  const s: TrekState = t.s;
+  let i: number;
+  t.io.printf('Computer record of galaxy for all long range sensor scans\n\n');
+  t.io.printf('  ');
+  /* print top header */
+  for (i = 0; i < NQUADS; i++) t.io.printf('-%d- ', i);
+  t.io.printf('\n');
+  for (i = 0; i < NQUADS; i++) {
+    t.io.printf('%d ', i);
+    for (let j: number = 0; j < NQUADS; j++) {
+      if (i === s.Ship.quadx && j === s.Ship.quady) {
+        t.io.printf('$$$ ');
+        continue;
+      }
+      const q: Quad = s.Quad[i][j];
+      /* 1000 or 1001 is special case */
+      if (q.scanned >= 1000) {
+        if (q.scanned > 1000) t.io.printf('.1. ');
+        else t.io.printf('/// ');
+      } else if (q.scanned < 0) {
+        t.io.printf('... ');
+      } else {
+        t.io.printf('%3d ', q.scanned);
+      }
+    }
+    t.io.printf('%d\n', i);
+  }
+  t.io.printf('  ');
+  /* print bottom footer */
+  for (i = 0; i < NQUADS; i++) t.io.printf('-%d- ', i);
+  t.io.printf('\n');
+}
+
+/**
+ * Prints the course and distance to every Klingon in the quadrant, unless the short range scanners are out.
+ *
+ * C: part of `computer()` in computer.c (case 2, trajectory).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+function trajectory_print(t: Trek): void {
+  const s: TrekState = t.s;
+  if (check_out(t, SRSCAN)) {
+    return;
+  }
+  if (s.Etc.nkling <= 0) {
+    t.io.printf('No Klingons in this quadrant\n');
+    return;
+  }
+  /* for each Klingon, give the course & distance */
+  for (let i: number = 0; i < s.Etc.nkling; i++) {
+    t.io.printf('Klingon at %d,%d', s.Etc.klingon[i].x, s.Etc.klingon[i].y);
+    // as the C: the ship's quadrant is passed as the target quadrant
+    const calc: CourseCalc = kalc(t, s.Ship.quadx, s.Ship.quady, s.Etc.klingon[i].x, s.Etc.klingon[i].y);
+    prkalc(t, calc.course, calc.dist);
+  }
+}
+
+/**
+ * Reads a target quadrant (a slash for this one) and sector, and prints the course and distance there, or moves there.
+ *
+ * C: part of `computer()` in computer.c (case 3, course calculation and move).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param r - The request read: its value2 is set for move, which performs the move.
+ */
+async function course_ask(t: Trek, r: Cvntab): Promise<void> {
+  const s: TrekState = t.s;
+  let ix: number;
+  let iy: number;
+  let tqx: number;
+  let tqy: number;
+  if (await readdelim(t, 47)) {
+    tqx = s.Ship.quadx;
+    tqy = s.Ship.quady;
+  } else {
+    ix = await getintpar(t, 'Quadrant');
+    if (ix < 0 || ix >= NSECTS) return;
+    iy = await getintpar(t, 'q-y');
+    if (iy < 0 || iy >= NSECTS) return;
+    tqx = ix;
+    tqy = iy;
+  }
+  ix = await getintpar(t, 'Sector');
+  if (ix < 0 || ix >= NSECTS) return;
+  iy = await getintpar(t, 's-y');
+  if (iy < 0 || iy >= NSECTS) return;
+  const calc: CourseCalc = kalc(t, tqx, tqy, ix, iy);
+  const course: number = calc.course;
+  const dist: number = calc.dist;
+  if (r.value2) {
+    await warp(t, -1, course, dist);
+    return;
+  }
+  t.io.printf('%d,%d/%d,%d to %d,%d/%d,%d', s.Ship.quadx, s.Ship.quady, s.Ship.sectx, s.Ship.secty, tqx, tqy, ix, iy);
+  prkalc(t, course, dist);
+}
+
+/**
+ * Reads a range and prints how effective the phasers are at it.
+ *
+ * C: part of `computer()` in computer.c (case 5, phaser effectiveness).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+async function phaserRange_ask(t: Trek): Promise<void> {
+  let dist: number = await getfltpar(t, 'range');
+  if (dist < 0.0) return;
+  dist *= 10.0;
+  const cost: number = Math.trunc(Math.pow(0.90, dist) * 98.0 + 0.5);
+  t.io.printf('Phasers are %d%% effective at that range\n', cost);
+}
+
+/**
+ * Reads a distance and a warp factor (the ship's when none is given), and prints the time and energy the move costs.
+ *
+ * C: part of `computer()` in computer.c (case 6, warp cost).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+async function warpCost_ask(t: Trek): Promise<void> {
+  const s: TrekState = t.s;
+  const dist: number = await getfltpar(t, 'distance');
+  if (dist < 0.0) return;
+  let warpfact: number = await getfltpar(t, 'warp factor');
+  if (warpfact <= 0.0) warpfact = s.Ship.warp;
+  const cost: number = Math.trunc((dist + 0.05) * warpfact * warpfact * warpfact);
+  const time: number = (s.Param.warptime * dist) / (warpfact * warpfact);
+  t.io.printf('Warp %.2f distance %.2f cost %.2f stardates %d (%d w/ shlds up) units\n', warpfact, dist, time, cost, cost + cost);
+}
+
+/**
+ * Reads a distance and prints the time and energy an impulse move over it costs.
+ *
+ * C: part of `computer()` in computer.c (case 7, impulse cost).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+async function impulseCost_ask(t: Trek): Promise<void> {
+  const dist: number = await getfltpar(t, 'distance');
+  if (dist < 0.0) return;
+  const cost: number = Math.trunc(20 + 100 * dist);
+  const time: number = dist / 0.095;
+  t.io.printf('Distance %.2f cost %.2f stardates %d units\n', dist, time, cost);
+}
+
+/**
+ * Prints every distress call known: starbases under attack and starsystems distressed, hidden calls aside.
+ *
+ * C: part of `computer()` in computer.c (case 8, distresslist).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ */
+function distressList_print(t: Trek): void {
+  let j: number = 1;
+  t.io.printf('\n');
+  /* scan the event list */
+  for (let i: number = 0; i < MAXEVENTS; i++) {
+    const e: TrekEvent = t.s.Event[i];
+    /* ignore hidden entries */
+    if (e.evcode & E_HIDDEN) continue;
+    switch (e.evcode & E_EVENT) {
+      case E_KDESB:
+        t.io.printf('Klingon is attacking starbase in quadrant %d,%d\n', e.x, e.y);
+        j = 0;
+        break;
+
+      case E_ENSLV:
+      case E_REPRO:
+        t.io.printf('Starsystem %s in quadrant %d,%d is distressed\n', Systemname[e.systemname], e.x, e.y);
+        j = 0;
+        break;
+    }
+  }
+  if (j) t.io.printf('No known distress calls are active\n');
 }
 
 /** A course and a distance, as kalc() works them out. */

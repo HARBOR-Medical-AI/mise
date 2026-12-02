@@ -5,6 +5,19 @@
  * handles on it) and the files a build leaves (`plan.json`). Networks and
  * VMs keep theirs the same way, each under its own root.
  *
+ * Key components:
+ * - KeptFolders: one folder per name, its record and its own files; a cluster's store is one.
+ * - SpecStore: the same, with the spec a `new` line declares.
+ * - file_writeAtomic: a file written whole or not at all, owner-only.
+ *
+ * Typical usage:
+ * ```ts
+ * const nets: NetStore = new NetStore(netsRoot_derive());
+ * nets.record_update('scratch', (record: NetRecord): void => { record.declared = now; });
+ * ```
+ *
+ * Dependencies: the host's file system.
+ *
  * @module
  */
 import * as fs from 'fs';
@@ -34,19 +47,29 @@ export interface SpecCodec<Spec> {
  * @param file - Where.
  * @param text - What.
  */
-function file_writeAtomic(file: string, text: string): void {
+export function file_writeAtomic(file: string, text: string): void {
   const temporary: string = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, text, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
 
-/** The things of one kind this daemon declares and builds, on its host. */
-export class SpecStore<Spec, Record extends KeptRecord> {
+/**
+ * The folders a daemon keeps one kind of thing in, on its host: one folder
+ * per name, its record in `state.json` written whole and owner-only, its own
+ * files beside it. A change to a record not kept is refused in the kind's noun.
+ */
+export abstract class KeptFolders<Record extends { name: string }> {
   /**
    * @param root - The folder they live in.
-   * @param codec - How their spec is written and read.
    */
-  constructor(readonly root: string, protected readonly codec: SpecCodec<Spec>) {}
+  constructor(readonly root: string) {}
+
+  /**
+   * What is kept, in a word, for the refusals; read only when one is made.
+   *
+   * @returns The noun (`cluster`, `network`).
+   */
+  protected abstract recordNoun_get(): string;
 
   /**
    * One's folder.
@@ -62,26 +85,6 @@ export class SpecStore<Spec, Record extends KeptRecord> {
   names_list(): string[] {
     if (!fs.existsSync(this.root)) return [];
     return fs.readdirSync(this.root).filter((name: string): boolean => fs.existsSync(path.join(this.root, name, 'state.json'))).sort();
-  }
-
-  /**
-   * Declares one: writes its spec, and its first state when it has none.
-   *
-   * @param name - Its name.
-   * @param spec - Its spec.
-   * @param region - The region a new one is built in.
-   * @returns Its record.
-   */
-  declare(name: string, spec: Spec, region: string): Record {
-    const folder: string = this.folder_derive(name);
-    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
-    const now: string = new Date().toISOString();
-    const kept: Record | null = this.record_read(name);
-    if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
-    const record = { name, created: now, region, declared: now } as Record;
-    this.record_write(record);
-    return record;
   }
 
   /**
@@ -115,22 +118,10 @@ export class SpecStore<Spec, Record extends KeptRecord> {
    */
   record_update(name: string, change: (record: Record) => void): Record {
     const record: Record | null = this.record_read(name);
-    if (record === null) throw new Error(`${name}: no such ${this.codec.noun}`);
+    if (record === null) throw new Error(`${name}: no such ${this.recordNoun_get()}`);
     change(record);
     this.record_write(record);
     return record;
-  }
-
-  /**
-   * One's spec.
-   *
-   * @param name - Its name.
-   * @returns The spec, or why it does not read, or null when there is no file.
-   */
-  spec_read(name: string): { spec: Spec } | { error: string } | null {
-    const file: string = path.join(this.folder_derive(name), 'spec.yaml');
-    if (!fs.existsSync(file)) return null;
-    return this.codec.parse(fs.readFileSync(file, 'utf-8'));
   }
 
   /**
@@ -154,6 +145,58 @@ export class SpecStore<Spec, Record extends KeptRecord> {
   file_read(name: string, file: string): string | null {
     const where: string = path.join(this.folder_derive(name), file);
     return fs.existsSync(where) ? fs.readFileSync(where, 'utf-8') : null;
+  }
+}
+
+/** The things of one kind this daemon declares and builds, on its host. */
+export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Record> {
+  /**
+   * @param root - The folder they live in.
+   * @param codec - How their spec is written and read.
+   */
+  constructor(root: string, protected readonly codec: SpecCodec<Spec>) {
+    super(root);
+  }
+
+  /**
+   * The codec's noun, read only when a refusal says it.
+   *
+   * @returns The noun.
+   */
+  protected recordNoun_get(): string {
+    return this.codec.noun;
+  }
+
+  /**
+   * Declares one: writes its spec, and its first state when it has none.
+   *
+   * @param name - Its name.
+   * @param spec - Its spec.
+   * @param region - The region a new one is built in.
+   * @returns Its record.
+   */
+  declare(name: string, spec: Spec, region: string): Record {
+    const folder: string = this.folder_derive(name);
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
+    const now: string = new Date().toISOString();
+    const kept: Record | null = this.record_read(name);
+    if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
+    const record = { name, created: now, region, declared: now } as Record;
+    this.record_write(record);
+    return record;
+  }
+
+  /**
+   * One's spec.
+   *
+   * @param name - Its name.
+   * @returns The spec, or why it does not read, or null when there is no file.
+   */
+  spec_read(name: string): { spec: Spec } | { error: string } | null {
+    const file: string = path.join(this.folder_derive(name), 'spec.yaml');
+    if (!fs.existsSync(file)) return null;
+    return this.codec.parse(fs.readFileSync(file, 'utf-8'));
   }
 
   /**

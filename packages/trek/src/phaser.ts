@@ -48,7 +48,7 @@ import { getcodpar, getfltpar, getintpar, skiptonl, testnl, type Cvntab } from '
 import { killk } from './kill.js';
 import { out } from './out.js';
 import { franf } from './rand.js';
-import type { Kling } from './state.js';
+import type { Kling, TrekState } from './state.js';
 
 /* factors for phaser hits; see description below */
 
@@ -116,18 +116,9 @@ export async function phaser(t: Trek, _v: number): Promise<void> {
   let j: number;
   let k: Kling;
   let ki: number;
-  let dx: number;
-  let dy: number;
-  let anglefactor: number;
-  let distfactor: number;
   let b: Banks;
-  let manual: number;
-  let flag: number;
-  let extra: number = 0;
-  let hit: number;
-  let tot: number;
+  let extra: number;
   let n: number;
-  const hitreqd: number[] = new Array<number>(NBANKS).fill(0);
   const bank: Banks[] = Array.from({ length: NBANKS }, (): Banks => ({ units: 0, angle: 0, spread: 0 }));
 
   if (Ship.cond === DOCKED) {
@@ -149,7 +140,71 @@ export async function phaser(t: Trek, _v: number): Promise<void> {
   }
 
   /* decide if we want manual or automatic mode */
-  manual = 0;
+  const manual: number = await phaserMode_choose(t);
+
+  /* initialize the bank[] array */
+  for (i = 0; i < NBANKS; i++) bank[i].units = 0;
+  if (manual) {
+    /* collect manual mode statistics */
+    if (!(await banksManual_read(t, bank))) return;
+    extra = 0;
+  } else {
+    /* automatic distribution of power */
+    if (Etc.nkling <= 0) {
+      t.io.printf('Sulu: But there are no Klingons in this quadrant\n');
+      return;
+    }
+    const overkill: number | null = await banksAuto_aim(t, bank);
+    if (overkill === null) return;
+    extra = overkill;
+  }
+
+  if (t.s.Trace) banks_trace(t, bank);
+
+  /* actually fire the shots */
+  Move.free = 0;
+  for (i = 0; i < NBANKS; i++) {
+    b = bank[i];
+    if (b.units <= 0) {
+      continue;
+    }
+    t.io.printf('\nPhaser bank %d fires:\n', i);
+    n = Etc.nkling;
+    ki = 0;
+    for (j = 0; j < n; j++) {
+      if (b.units <= 0) break;
+      k = Etc.klingon[ki];
+      if (!klingon_zap(t, b, k)) {
+        ki++;
+        continue;
+      }
+      if (k.power <= 0) {
+        await killk(t, k.x, k.y);
+        continue;
+      }
+      ki++;
+    }
+  }
+
+  /* compute overkill */
+  for (i = 0; i < NBANKS; i++) extra += bank[i].units;
+  if (extra > 0) t.io.printf('\n%d units expended on empty space\n', extra);
+}
+
+/**
+ * Decides between manual and automatic mode.
+ *
+ * A newline instead of a mode picks manual when the computer or the short
+ * range scanners are out; otherwise the mode is asked for, and automatic
+ * with the computer out falls back to manual.
+ *
+ * C: part of `phaser()` in phaser.c (decide if we want manual or automatic mode).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @returns Nonzero for manual mode, 0 for automatic.
+ */
+async function phaserMode_choose(t: Trek): Promise<number> {
+  let manual: number = 0;
   if (await testnl(t)) {
     if (damaged(t, COMPUTER)) {
       t.io.printf('%s', Device[COMPUTER].name);
@@ -170,185 +225,223 @@ export async function phaser(t: Trek, _v: number): Promise<void> {
     await skiptonl(t, 0);
     manual++;
   }
+  return manual;
+}
 
-  /* initialize the bank[] array */
-  flag = 1;
-  for (i = 0; i < NBANKS; i++) bank[i].units = 0;
-  if (manual) {
-    /* collect manual mode statistics */
-    while (flag) {
-      t.io.printf('%d units available\n', Ship.energy);
-      extra = 0;
-      flag = 0;
-      for (i = 0; i < NBANKS; i++) {
-        b = bank[i];
-        t.io.printf('\nBank %d:\n', i);
-        hit = await getintpar(t, 'units');
-        if (hit < 0) return;
-        if (hit === 0) break;
-        extra += hit;
-        if (extra > Ship.energy) {
-          t.io.printf('available energy exceeded.  ');
-          await skiptonl(t, 0);
-          flag++;
-          break;
-        }
-        b.units = hit;
-        hit = await getintpar(t, 'course');
-        if (hit < 0 || hit > 360) return;
-        b.angle = hit * 0.0174532925;
-        b.spread = await getfltpar(t, 'spread');
-        if (b.spread < 0 || b.spread > 1) return;
-      }
-      Ship.energy -= extra;
-    }
-    extra = 0;
-  } else {
-    /* automatic distribution of power */
-    if (Etc.nkling <= 0) {
-      t.io.printf('Sulu: But there are no Klingons in this quadrant\n');
-      return;
-    }
-    t.io.printf('Phasers locked on target.  ');
-    while (flag) {
-      t.io.printf('%d units available\n', Ship.energy);
-      hit = await getintpar(t, 'Units to fire');
-      if (hit <= 0) return;
-      if (hit > Ship.energy) {
+/**
+ * Reads each bank's units, course and spread by hand, until the units asked for are within the energy available.
+ *
+ * A zero for a bank's units ends the list; the units asked for are charged to the ship's energy.
+ *
+ * C: part of `phaser()` in phaser.c (collect manual mode statistics).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param bank - The banks, filled in place.
+ * @returns False when a negative unit count, a course out of range or a spread out of range ends the command (the C's return).
+ */
+async function banksManual_read(t: Trek, bank: Banks[]): Promise<boolean> {
+  const s: TrekState = t.s;
+  let flag: number = 1;
+  let hit: number;
+  while (flag) {
+    t.io.printf('%d units available\n', s.Ship.energy);
+    let extra: number = 0;
+    flag = 0;
+    for (let i: number = 0; i < NBANKS; i++) {
+      const b: Banks = bank[i];
+      t.io.printf('\nBank %d:\n', i);
+      hit = await getintpar(t, 'units');
+      if (hit < 0) return false;
+      if (hit === 0) break;
+      extra += hit;
+      if (extra > s.Ship.energy) {
         t.io.printf('available energy exceeded.  ');
         await skiptonl(t, 0);
-        continue;
+        flag++;
+        break;
       }
-      flag = 0;
-      Ship.energy -= hit;
-      extra = hit;
-      n = Etc.nkling;
-      if (n > NBANKS) n = NBANKS;
-      tot = Math.trunc((n * (n + 1)) / 2);
-      for (i = 0; i < n; i++) {
-        k = Etc.klingon[i];
-        b = bank[i];
-        distfactor = k.dist;
-        anglefactor = (ALPHA * BETA * OMEGA) / (distfactor * distfactor + EPSILON);
-        anglefactor *= GAMMA;
-        distfactor = k.power;
-        distfactor /= anglefactor;
-        hitreqd[i] = Math.trunc(distfactor + 0.5);
-        dx = Ship.sectx - k.x;
-        dy = k.y - Ship.secty;
-        b.angle = Math.atan2(dy, dx);
-        b.spread = 0.0;
-        b.units = Math.trunc(((n - i) / tot) * extra);
-        if (t.s.Trace) {
-          t.io.printf('b%d hr%d u%d df%.2f af%.2f\n', i, hitreqd[i], b.units, distfactor, anglefactor);
-        }
-        extra -= b.units;
-        hit = b.units - hitreqd[i];
-        if (hit > 0) {
-          extra += hit;
-          b.units -= hit;
-        }
-      }
-
-      /* give out any extra energy we might have around */
-      if (extra > 0) {
-        for (i = 0; i < n; i++) {
-          b = bank[i];
-          hit = hitreqd[i] - b.units;
-          if (hit <= 0) continue;
-          if (hit >= extra) {
-            b.units += extra;
-            extra = 0;
-            break;
-          }
-          b.units = hitreqd[i];
-          extra -= hit;
-        }
-        if (extra > 0) t.io.printf('%d units overkill\n', extra);
-      }
+      b.units = hit;
+      hit = await getintpar(t, 'course');
+      if (hit < 0 || hit > 360) return false;
+      b.angle = hit * 0.0174532925;
+      b.spread = await getfltpar(t, 'spread');
+      if (b.spread < 0 || b.spread > 1) return false;
     }
+    s.Ship.energy -= extra;
   }
+  return true;
+}
 
-  if (t.s.Trace) {
-    for (i = 0; i < NBANKS; i++) {
-      b = bank[i];
-      t.io.printf('b%d u%d', i, b.units);
-      if (b.units > 0) t.io.printf(' a%.2f s%.2f\n', b.angle, b.spread);
-      else t.io.printf('\n');
-    }
-  }
-
-  /* actually fire the shots */
-  Move.free = 0;
-  for (i = 0; i < NBANKS; i++) {
-    b = bank[i];
-    if (b.units <= 0) {
+/**
+ * Reads the units to fire, then has the computer share them over the banks, one bank per Klingon, nearest first.
+ *
+ * C: part of `phaser()` in phaser.c (automatic distribution of power).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param bank - The banks, filled in place.
+ * @returns The units left over once every bank holds what its Klingon needs, or null when no units were given (the C's return).
+ */
+async function banksAuto_aim(t: Trek, bank: Banks[]): Promise<number | null> {
+  const s: TrekState = t.s;
+  let flag: number = 1;
+  let extra: number = 0;
+  let hit: number;
+  t.io.printf('Phasers locked on target.  ');
+  while (flag) {
+    t.io.printf('%d units available\n', s.Ship.energy);
+    hit = await getintpar(t, 'Units to fire');
+    if (hit <= 0) return null;
+    if (hit > s.Ship.energy) {
+      t.io.printf('available energy exceeded.  ');
+      await skiptonl(t, 0);
       continue;
     }
-    t.io.printf('\nPhaser bank %d fires:\n', i);
-    n = Etc.nkling;
-    ki = 0;
-    for (j = 0; j < n; j++) {
-      if (b.units <= 0) break;
-      k = Etc.klingon[ki];
-      /*
-      ** The formula for hit is as follows:
-      **
-      **  zap = OMEGA * [(sigma + ALPHA) * (rho + BETA)]
-      **	/ (dist ** 2 + EPSILON)]
-      **	* [cos(delta * sigma) + GAMMA]
-      **	* hit
-      **
-      ** where sigma is the spread factor,
-      ** rho is a random number (0 -> 1),
-      ** GAMMA is a crud factor for angle (essentially
-      **	cruds up the spread factor),
-      ** delta is the difference in radians between the
-      **	angle you are shooting at and the actual
-      **	angle of the klingon,
-      ** ALPHA scales down the significance of sigma,
-      ** BETA scales down the significance of rho,
-      ** OMEGA is the magic number which makes everything
-      **	up to "* hit" between zero and one,
-      ** dist is the distance to the klingon
-      ** hit is the number of units in the bank, and
-      ** zap is the amount of the actual hit.
-      **
-      ** Everything up through dist squared should maximize
-      ** at 1.0, so that the distance factor is never
-      ** greater than one.  Conveniently, cos() is
-      ** never greater than one, but the same restric-
-      ** tion applies.
-      */
-      distfactor = BETA + franf(t.rnd);
-      distfactor *= ALPHA + b.spread;
-      distfactor *= OMEGA;
-      anglefactor = k.dist;
-      distfactor /= anglefactor * anglefactor + EPSILON;
-      distfactor *= b.units;
-      dx = Ship.sectx - k.x;
-      dy = k.y - Ship.secty;
-      anglefactor = Math.atan2(dy, dx) - b.angle;
-      anglefactor = Math.cos(anglefactor * b.spread + GAMMA);
-      if (anglefactor < 0.0) {
-        ki++;
-        continue;
-      }
-      hit = Math.trunc(anglefactor * distfactor + 0.5);
-      k.power -= hit;
-      t.io.printf('%d unit hit on Klingon', hit);
-      if (!damaged(t, SRSCAN)) t.io.printf(' at %d,%d', k.x, k.y);
-      t.io.printf('\n');
+    flag = 0;
+    s.Ship.energy -= hit;
+    extra = banks_share(t, bank, hit);
+  }
+  return extra;
+}
+
+/**
+ * Shares the units to fire over the banks: each bank aimed at one Klingon with the units it needs, the surplus topping up the banks left short.
+ *
+ * C: part of `phaser()` in phaser.c (automatic distribution of power, once the units are read).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param bank - The banks, filled in place.
+ * @param units - The units to fire.
+ * @returns The units left over (overkill), printed when there are any.
+ */
+function banks_share(t: Trek, bank: Banks[], units: number): number {
+  const s: TrekState = t.s;
+  const hitreqd: number[] = new Array<number>(NBANKS).fill(0);
+  let extra: number = units;
+  let hit: number;
+  let n: number = s.Etc.nkling;
+  if (n > NBANKS) n = NBANKS;
+  const tot: number = Math.trunc((n * (n + 1)) / 2);
+  for (let i: number = 0; i < n; i++) {
+    const k: Kling = s.Etc.klingon[i];
+    const b: Banks = bank[i];
+    let distfactor: number = k.dist;
+    let anglefactor: number = (ALPHA * BETA * OMEGA) / (distfactor * distfactor + EPSILON);
+    anglefactor *= GAMMA;
+    distfactor = k.power;
+    distfactor /= anglefactor;
+    hitreqd[i] = Math.trunc(distfactor + 0.5);
+    const dx: number = s.Ship.sectx - k.x;
+    const dy: number = k.y - s.Ship.secty;
+    b.angle = Math.atan2(dy, dx);
+    b.spread = 0.0;
+    b.units = Math.trunc(((n - i) / tot) * extra);
+    if (s.Trace) {
+      t.io.printf('b%d hr%d u%d df%.2f af%.2f\n', i, hitreqd[i], b.units, distfactor, anglefactor);
+    }
+    extra -= b.units;
+    hit = b.units - hitreqd[i];
+    if (hit > 0) {
+      extra += hit;
       b.units -= hit;
-      if (k.power <= 0) {
-        await killk(t, k.x, k.y);
-        continue;
-      }
-      ki++;
     }
   }
 
-  /* compute overkill */
-  for (i = 0; i < NBANKS; i++) extra += bank[i].units;
-  if (extra > 0) t.io.printf('\n%d units expended on empty space\n', extra);
+  /* give out any extra energy we might have around */
+  if (extra > 0) {
+    for (let i: number = 0; i < n; i++) {
+      const b: Banks = bank[i];
+      hit = hitreqd[i] - b.units;
+      if (hit <= 0) continue;
+      if (hit >= extra) {
+        b.units += extra;
+        extra = 0;
+        break;
+      }
+      b.units = hitreqd[i];
+      extra -= hit;
+    }
+    if (extra > 0) t.io.printf('%d units overkill\n', extra);
+  }
+  return extra;
+}
+
+/**
+ * Prints each bank's units, and the course and spread of those that will fire.
+ *
+ * C: part of `phaser()` in phaser.c (trace flag 30).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param bank - The banks.
+ */
+function banks_trace(t: Trek, bank: Banks[]): void {
+  for (let i: number = 0; i < NBANKS; i++) {
+    const b: Banks = bank[i];
+    t.io.printf('b%d u%d', i, b.units);
+    if (b.units > 0) t.io.printf(' a%.2f s%.2f\n', b.angle, b.spread);
+    else t.io.printf('\n');
+  }
+}
+
+/**
+ * Fires one bank's shot at one Klingon, which hits unless the Klingon is outside the spread.
+ *
+ * The hit is taken from the Klingon's power and from the bank's units; the
+ * caller kills a Klingon left with no power.
+ *
+ * C: part of `phaser()` in phaser.c (actually fire the shots).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param b - The bank firing.
+ * @param k - The Klingon fired at.
+ * @returns False when the Klingon is outside the spread and is not hit.
+ */
+function klingon_zap(t: Trek, b: Banks, k: Kling): boolean {
+  const s: TrekState = t.s;
+  /*
+  ** The formula for hit is as follows:
+  **
+  **  zap = OMEGA * [(sigma + ALPHA) * (rho + BETA)]
+  **	/ (dist ** 2 + EPSILON)]
+  **	* [cos(delta * sigma) + GAMMA]
+  **	* hit
+  **
+  ** where sigma is the spread factor,
+  ** rho is a random number (0 -> 1),
+  ** GAMMA is a crud factor for angle (essentially
+  **	cruds up the spread factor),
+  ** delta is the difference in radians between the
+  **	angle you are shooting at and the actual
+  **	angle of the klingon,
+  ** ALPHA scales down the significance of sigma,
+  ** BETA scales down the significance of rho,
+  ** OMEGA is the magic number which makes everything
+  **	up to "* hit" between zero and one,
+  ** dist is the distance to the klingon
+  ** hit is the number of units in the bank, and
+  ** zap is the amount of the actual hit.
+  **
+  ** Everything up through dist squared should maximize
+  ** at 1.0, so that the distance factor is never
+  ** greater than one.  Conveniently, cos() is
+  ** never greater than one, but the same restric-
+  ** tion applies.
+  */
+  let distfactor: number = BETA + franf(t.rnd);
+  distfactor *= ALPHA + b.spread;
+  distfactor *= OMEGA;
+  let anglefactor: number = k.dist;
+  distfactor /= anglefactor * anglefactor + EPSILON;
+  distfactor *= b.units;
+  const dx: number = s.Ship.sectx - k.x;
+  const dy: number = k.y - s.Ship.secty;
+  anglefactor = Math.atan2(dy, dx) - b.angle;
+  anglefactor = Math.cos(anglefactor * b.spread + GAMMA);
+  if (anglefactor < 0.0) return false;
+  const hit: number = Math.trunc(anglefactor * distfactor + 0.5);
+  k.power -= hit;
+  t.io.printf('%d unit hit on Klingon', hit);
+  if (!damaged(t, SRSCAN)) t.io.printf(' at %d,%d', k.x, k.y);
+  t.io.printf('\n');
+  b.units -= hit;
+  return true;
 }

@@ -103,24 +103,58 @@ async function stream_text(value: unknown): Promise<string> {
 }
 
 /**
- * The Resource Manager calls over the SDK.
+ * A job as Resource Manager answers it, as a plain record.
  *
- * @param options - The profile and the region.
- * @returns The calls.
+ * @param job - The SDK's job.
+ * @returns The record.
  */
-export function rmApi_make(options: RmApiOptions): RmApi {
-  const provider: common.ConfigFileAuthenticationDetailsProvider = new common.ConfigFileAuthenticationDetailsProvider(options.configFile, options.profile);
-  const client: resourcemanager.ResourceManagerClient = new resourcemanager.ResourceManagerClient({ authenticationDetailsProvider: provider });
-  client.regionId = options.region;
-  const job_convert = (job: resourcemanager.models.Job): RmJobRecord => ({
+function job_convert(job: resourcemanager.models.Job): RmJobRecord {
+  return {
     id: job.id ?? '',
     state: String(job.lifecycleState ?? 'UNKNOWN'),
     ...(job.failureDetails?.message !== undefined ? { failure: job.failureDetails.message } : {}),
-  });
-  const stack_convert = (stack: resourcemanager.models.Stack | resourcemanager.models.StackSummary): RmStackRecord => ({
+  };
+}
+
+/**
+ * A stack, or a summary of one, as a plain record; a summary carries no variables.
+ *
+ * @param stack - The SDK's stack or summary.
+ * @returns The record.
+ */
+function stack_convert(stack: resourcemanager.models.Stack | resourcemanager.models.StackSummary): RmStackRecord {
+  return {
     id: stack.id ?? '', displayName: stack.displayName ?? '', state: String(stack.lifecycleState ?? 'UNKNOWN'), compartmentId: stack.compartmentId ?? '',
     variables: 'variables' in stack ? { ...(stack.variables ?? {}) } : {},
-  });
+  };
+}
+
+/**
+ * What a job is asked to do, in Resource Manager's words.
+ *
+ * @param operation - The operation.
+ * @returns The job's operation details.
+ */
+function jobDetails_build(operation: RmOperation): resourcemanager.models.CreateJobDetails['jobOperationDetails'] {
+  return operation.kind === 'plan' ? { operation: 'PLAN' } as resourcemanager.models.CreatePlanJobOperationDetails
+    : operation.kind === 'apply' ? { operation: 'APPLY', executionPlanStrategy: 'FROM_PLAN_JOB_ID', executionPlanJobId: operation.planJobId } as resourcemanager.models.CreateApplyJobOperationDetails
+      : operation.kind === 'import' ? { operation: 'IMPORT_TF_STATE', tfStateBase64Encoded: operation.stateBase64 } as resourcemanager.models.CreateImportTfStateJobOperationDetails
+        : { operation: 'DESTROY', executionPlanStrategy: 'AUTO_APPROVED' } as resourcemanager.models.CreateDestroyJobOperationDetails;
+}
+
+/** The calls on stacks. */
+type RmStackCalls = Pick<RmApi, 'stack_create' | 'stack_update' | 'stack_get' | 'stacks_tagged' | 'stackResources_count' | 'stackOutputs_read' | 'stack_delete'>;
+
+/** The calls on jobs. */
+type RmJobCalls = Pick<RmApi, 'job_create' | 'job_get' | 'job_cancel' | 'jobLog_read' | 'jobPlan_read' | 'jobOutputs_read'>;
+
+/**
+ * The stack calls: made from a zip, updated, read, found by tag, their state read, removed.
+ *
+ * @param client - The region's Resource Manager client.
+ * @returns The calls.
+ */
+function rmStackCalls_make(client: resourcemanager.ResourceManagerClient): RmStackCalls {
   return {
     async stack_create(request) {
       const response = await client.createStack({
@@ -156,31 +190,6 @@ export function rmApi_make(options: RmApiOptions): RmApi {
       }
       return found;
     },
-    async job_create(stackId, operation, displayName) {
-      const details: resourcemanager.models.CreateJobDetails['jobOperationDetails'] =
-        operation.kind === 'plan' ? { operation: 'PLAN' } as resourcemanager.models.CreatePlanJobOperationDetails
-          : operation.kind === 'apply' ? { operation: 'APPLY', executionPlanStrategy: 'FROM_PLAN_JOB_ID', executionPlanJobId: operation.planJobId } as resourcemanager.models.CreateApplyJobOperationDetails
-            : operation.kind === 'import' ? { operation: 'IMPORT_TF_STATE', tfStateBase64Encoded: operation.stateBase64 } as resourcemanager.models.CreateImportTfStateJobOperationDetails
-              : { operation: 'DESTROY', executionPlanStrategy: 'AUTO_APPROVED' } as resourcemanager.models.CreateDestroyJobOperationDetails;
-      const response = await client.createJob({ createJobDetails: { stackId, displayName, jobOperationDetails: details } });
-      return job_convert(response.job);
-    },
-    async job_get(jobId) {
-      return job_convert((await client.getJob({ jobId })).job);
-    },
-    async job_cancel(jobId) {
-      await client.cancelJob({ jobId, isForced: false });
-    },
-    async jobLog_read(jobId) {
-      // The log as one text, not paged: the paged read answers `invalid pagination token` a few thousand lines in (a
-      // 79-resource destroy), on every poll, so nothing of the job was ever passed on.
-      const text: string = await stream_text((await client.getJobLogsContent({ jobId })).value);
-      return text.split('\n').filter((line: string): boolean => line !== '');
-    },
-    async jobPlan_read(jobId) {
-      const response = await client.getJobTfPlan({ jobId, tfPlanFormat: resourcemanager.requests.GetJobTfPlanRequest.TfPlanFormat.Json });
-      return JSON.parse(await stream_text(response.value)) as unknown;
-    },
     async stackResources_count(stackId) {
       const state = JSON.parse(await stream_text((await client.getStackTfState({ stackId })).value)) as { resources?: Array<{ mode?: string; instances?: unknown[] }> };
       return (state.resources ?? []).filter((resource): boolean => resource.mode !== 'data').reduce((sum: number, resource): number => sum + (resource.instances?.length ?? 1), 0);
@@ -200,6 +209,38 @@ export function rmApi_make(options: RmApiOptions): RmApi {
         if (!notFound(error)) throw error;
       }
     },
+  };
+}
+
+/**
+ * The job calls: made, read, cancelled, and what a job leaves (its log, its plan, its outputs).
+ *
+ * @param client - The region's Resource Manager client.
+ * @returns The calls.
+ */
+function rmJobCalls_make(client: resourcemanager.ResourceManagerClient): RmJobCalls {
+  return {
+    async job_create(stackId, operation, displayName) {
+      const details: resourcemanager.models.CreateJobDetails['jobOperationDetails'] = jobDetails_build(operation);
+      const response = await client.createJob({ createJobDetails: { stackId, displayName, jobOperationDetails: details } });
+      return job_convert(response.job);
+    },
+    async job_get(jobId) {
+      return job_convert((await client.getJob({ jobId })).job);
+    },
+    async job_cancel(jobId) {
+      await client.cancelJob({ jobId, isForced: false });
+    },
+    async jobLog_read(jobId) {
+      // The log as one text, not paged: the paged read answers `invalid pagination token` a few thousand lines in (a
+      // 79-resource destroy), on every poll, so nothing of the job was ever passed on.
+      const text: string = await stream_text((await client.getJobLogsContent({ jobId })).value);
+      return text.split('\n').filter((line: string): boolean => line !== '');
+    },
+    async jobPlan_read(jobId) {
+      const response = await client.getJobTfPlan({ jobId, tfPlanFormat: resourcemanager.requests.GetJobTfPlanRequest.TfPlanFormat.Json });
+      return JSON.parse(await stream_text(response.value)) as unknown;
+    },
     async jobOutputs_read(jobId) {
       const outputs: Record<string, string> = {};
       let page: string | undefined;
@@ -213,4 +254,17 @@ export function rmApi_make(options: RmApiOptions): RmApi {
       return outputs;
     },
   };
+}
+
+/**
+ * The Resource Manager calls over the SDK.
+ *
+ * @param options - The profile and the region.
+ * @returns The calls.
+ */
+export function rmApi_make(options: RmApiOptions): RmApi {
+  const provider: common.ConfigFileAuthenticationDetailsProvider = new common.ConfigFileAuthenticationDetailsProvider(options.configFile, options.profile);
+  const client: resourcemanager.ResourceManagerClient = new resourcemanager.ResourceManagerClient({ authenticationDetailsProvider: provider });
+  client.regionId = options.region;
+  return { ...rmStackCalls_make(client), ...rmJobCalls_make(client) };
 }
