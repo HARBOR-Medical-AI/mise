@@ -15,6 +15,7 @@
  *
  * @module
  */
+import { el } from './el.js';
 
 /** One view on the gutter. */
 export interface TakeoverView {
@@ -87,21 +88,6 @@ export interface TakeoverFrame {
 const SEATS: ReadonlyArray<string> = ['panel-3', 'panel-4', 'panel-5', 'panel-6'];
 
 /**
- * Makes an element with a class and optional text.
- *
- * @param tag - The tag.
- * @param className - The class attribute, whole.
- * @param text - Text content, when any.
- * @returns The element.
- */
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
-  const node: HTMLElementTagNameMap[K] = document.createElement(tag);
-  if (className !== '') node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-/**
  * A band of the frame: the page's five blocks, the head's (bar-1 to bar-5)
  * or the body's (bar-6 to bar-10).
  *
@@ -134,17 +120,14 @@ function strip_make(title: string, note: string): { strip: HTMLElement; title: H
 }
 
 /**
- * Builds the frame.
+ * The head row: the brand block (a press rolls the head away) and the seat on the gutter, the banner, the face and the band beside them.
  *
  * @param spec - What the screen asks for.
- * @param onView - Called with a view's key when its seat is pressed.
- * @param onLeave - Called when LEAVE is pressed.
- * @returns The frame.
+ * @param root - The frame's root, whose head is rolled away.
+ * @param headerAwaySet - Rolls the head away, or brings it back.
+ * @returns The row, the seat under the brand, the face.
  */
-export function takeoverFrame_build(spec: TakeoverSpec, onView: (key: string) => void, onLeave: () => void): TakeoverFrame {
-  const root: HTMLElement = el('section', `takeover ${spec.className}`);
-  root.id = spec.id;
-
+function frameHead_make(spec: TakeoverSpec, root: HTMLElement, headerAwaySet: (away: boolean) => void): { top: HTMLElement; seat: HTMLElement; face: HTMLElement } {
   // The head row: the brand block and the seat on the gutter, the banner, the
   // face and the band beside them.
   const gutterHead: HTMLElement = el('div', 'takeover-gutter-head');
@@ -152,13 +135,7 @@ export function takeoverFrame_build(spec: TakeoverSpec, onView: (key: string) =>
   brand.type = 'button';
   brand.setAttribute('aria-label', spec.brand.name);
   brand.title = 'press to roll the head away; the strip at the top, or Esc, brings it back';
-  // As the page's first panel: a press on the brand block rolls the head off the top, the stage flowing up to fill
-  // it. The page's panel selects a face first and departs on the second press; the takeover's head has one face.
-  const headerAway_set = (away: boolean): void => {
-    if (away) root.dataset['header'] = 'away';
-    else delete root.dataset['header'];
-  };
-  brand.addEventListener('click', (): void => headerAway_set(!(root.dataset['header'] === 'away')));
+  brand.addEventListener('click', (): void => headerAwaySet(!(root.dataset['header'] === 'away')));
   if (spec.brand.mark) {
     const mark: HTMLElement = el('span', 'brand-mark brand-mark-td');
     mark.setAttribute('aria-hidden', 'true');
@@ -174,27 +151,82 @@ export function takeoverFrame_build(spec: TakeoverSpec, onView: (key: string) =>
   head.append(el('div', 'banner', spec.banner), face, band_make(1, 'first-bar-panel'));
   const top: HTMLElement = el('div', 'takeover-top');
   top.append(gutterHead, head);
+  return { top, seat, face };
+}
 
-  // The body row: the views on the gutter, LEAVE closing it, the stage beside.
-  const gutter: HTMLElement = el('nav', 'takeover-gutter');
-  gutter.setAttribute('aria-label', spec.labels.views);
+/**
+ * The restore strips: the gutter's (the page's #gutter-restore, the only pointer target left once the gutter has
+ * carried its seats away) and the head's (the page's #header-restore, along the top edge).
+ *
+ * @param gutterAwaySet - Sends the gutter away, or brings it back.
+ * @param headerAwaySet - Rolls the head away, or brings it back.
+ * @returns The two strips.
+ */
+function frameRestores_make(gutterAwaySet: (away: boolean) => void, headerAwaySet: (away: boolean) => void): { restore: HTMLElement; headRestore: HTMLElement } {
   // The gutter's restore strip: the page's #gutter-restore, on this frame; the only pointer target left once the
   // gutter has carried its seats away.
   const restore: HTMLElement = el('div', 'takeover-gutter-restore');
   restore.setAttribute('role', 'button');
   restore.setAttribute('tabindex', '0');
   restore.title = 'restore gutter';
-  const gutterAway_set = (away: boolean): void => {
-    if (away) root.dataset['gutter'] = 'away';
-    else delete root.dataset['gutter'];
-  };
-  restore.addEventListener('click', (): void => gutterAway_set(false));
+  restore.addEventListener('click', (): void => gutterAwaySet(false));
   // The head's restore strip: the page's #header-restore, on this frame, along the top edge.
   const headRestore: HTMLElement = el('div', 'takeover-header-restore');
   headRestore.setAttribute('role', 'button');
   headRestore.setAttribute('tabindex', '0');
   headRestore.title = 'restore the head';
-  headRestore.addEventListener('click', (): void => headerAway_set(false));
+  headRestore.addEventListener('click', (): void => headerAwaySet(false));
+  return { restore, headRestore };
+}
+
+/**
+ * The body's elbow and stage: the band at the head of the column, and the page's own <main> holding the stage's strip, the body, the aside, the log's strip and the log.
+ *
+ * @param spec - What the screen asks for.
+ * @returns The main, and the stage's parts.
+ */
+function frameStage_make(spec: TakeoverSpec): { main: HTMLElement; over: { strip: HTMLElement; title: HTMLElement; note: HTMLElement }; body: HTMLElement; aside: HTMLElement; logStrip: { strip: HTMLElement; title: HTMLElement; note: HTMLElement }; log: HTMLElement } {
+  const main: HTMLElement = el('div', 'takeover-main');
+  const stage: HTMLElement = el('main', 'takeover-stage');
+  const over: { strip: HTMLElement; title: HTMLElement; note: HTMLElement } = strip_make(spec.stage.title, spec.stage.note);
+  const body: HTMLElement = el('div', 'takeover-body');
+  const aside: HTMLElement = el('div', 'takeover-aside');
+  const logStrip: { strip: HTMLElement; title: HTMLElement; note: HTMLElement } = strip_make(spec.log.title, spec.log.note);
+  const log: HTMLElement = el('section', 'takeover-log');
+  log.setAttribute('aria-label', spec.labels.log);
+  stage.append(over.strip, body, aside, logStrip.strip, log);
+  main.append(band_make(6, ''), stage);
+  return { main, over, body, aside, logStrip, log };
+}
+
+/**
+ * Builds the frame.
+ *
+ * @param spec - What the screen asks for.
+ * @param onView - Called with a view's key when its seat is pressed.
+ * @param onLeave - Called when LEAVE is pressed.
+ * @returns The frame.
+ */
+export function takeoverFrame_build(spec: TakeoverSpec, onView: (key: string) => void, onLeave: () => void): TakeoverFrame {
+  const root: HTMLElement = el('section', `takeover ${spec.className}`);
+  root.id = spec.id;
+
+  // As the page's first panel: a press on the brand block rolls the head off the top, the stage flowing up to fill
+  // it. The page's panel selects a face first and departs on the second press; the takeover's head has one face.
+  const headerAway_set = (away: boolean): void => {
+    if (away) root.dataset['header'] = 'away';
+    else delete root.dataset['header'];
+  };
+  const { top, seat, face } = frameHead_make(spec, root, headerAway_set);
+
+  // The body row: the views on the gutter, LEAVE closing it, the stage beside.
+  const gutter: HTMLElement = el('nav', 'takeover-gutter');
+  gutter.setAttribute('aria-label', spec.labels.views);
+  const gutterAway_set = (away: boolean): void => {
+    if (away) root.dataset['gutter'] = 'away';
+    else delete root.dataset['gutter'];
+  };
+  const { restore, headRestore } = frameRestores_make(gutterAway_set, headerAway_set);
   const seats: HTMLElement = el('div', '');
   const views: Map<string, HTMLButtonElement> = new Map();
   let shown: ReadonlyArray<TakeoverView> = spec.views;
@@ -234,16 +266,7 @@ export function takeoverFrame_build(spec: TakeoverSpec, onView: (key: string) =>
   // fillet under the band's left end, and the page's own <main> below it
   // (its padding is what keeps the fillet clear), holding the screen's
   // fields as panes, each under its strip.
-  const main: HTMLElement = el('div', 'takeover-main');
-  const stage: HTMLElement = el('main', 'takeover-stage');
-  const over: { strip: HTMLElement; title: HTMLElement; note: HTMLElement } = strip_make(spec.stage.title, spec.stage.note);
-  const body: HTMLElement = el('div', 'takeover-body');
-  const aside: HTMLElement = el('div', 'takeover-aside');
-  const logStrip: { strip: HTMLElement; title: HTMLElement; note: HTMLElement } = strip_make(spec.log.title, spec.log.note);
-  const log: HTMLElement = el('section', 'takeover-log');
-  log.setAttribute('aria-label', spec.labels.log);
-  stage.append(over.strip, body, aside, logStrip.strip, log);
-  main.append(band_make(6, ''), stage);
+  const { main, over, body, aside, logStrip, log } = frameStage_make(spec);
   const wrap: HTMLElement = el('div', 'takeover-wrap');
   wrap.append(gutter, main);
   root.append(top, wrap, restore, headRestore);

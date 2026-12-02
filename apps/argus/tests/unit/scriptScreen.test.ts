@@ -11,7 +11,8 @@
  * and the user lines gather under USERS where ADD appends and sends.
  */
 import { describe, it, expect } from '@jest/globals';
-import { ScriptScreen, type QuietAnswer, type ScriptHooks } from '../../src/features/script/screen.js';
+import type { QuietAnswer, ScriptHooks } from '../../src/features/script/hooks.js';
+import { ScriptScreen } from '../../src/features/script/screen.js';
 import { lineOption_get, type RunEnd } from '../../src/features/script/model.js';
 import { args_tokenize } from '../../../../packages/brasa/src/lib/parser.js';
 import { askAbout_read, AskKeeper, type LineInFlight } from '../../src/app/lineRun.js';
@@ -251,7 +252,8 @@ describe('the script screen', () => {
     const { screen, asked, hooks } = screen_make();
     await screen.open('/scripts/chrisproject/store.mise');
     await settle();
-    const kept = screen as unknown as { stepCost_ask: (line: string) => void };
+    // The price is the screen's pricing's to ask (features/script/pricing.ts).
+    const kept = (screen as unknown as { pricing: { stepCost_ask: (line: string) => void } }).pricing;
     const before: number = asked.length;
     kept.stepCost_ask("vm 'new' store --net chrisproject-services --disk 50");
     await new Promise((resolve) => { setTimeout(resolve, 160); });
@@ -1141,5 +1143,42 @@ describe('the script screen', () => {
     } finally {
       chrisRows = null;
     }
+  });
+  it('PULL leaves its receipt in the library; SAVE then marks the library to be read again, and LIBRARY reads it with the receipt kept', async () => {
+    const { screen, sent, asked } = screen_make();
+    await screen.open('');
+    await settle();
+    button_named(screen.root, 'PULL')?.click();
+    await settle();
+    expect(sent).toEqual(['scripts pull']);
+    const receipt = (): string => [...screen.root.querySelectorAll('.tdc-pair-label')].map((one) => one.textContent ?? '').find((one) => one.startsWith('PULLED · ')) ?? '';
+    expect(receipt()).toMatch(/^PULLED · \d\d:\d\d$/);
+    const pulledAt: string = receipt();
+    // A script opened and edited, then saved: the library knows it is behind.
+    button_named(screen.root, 'OPEN')?.click();
+    await settle();
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-1"]')?.click();
+    await settle();
+    const cidr: HTMLInputElement | null = screen.root.querySelector('#ss-cidr-1');
+    cidr!.value = '10.30.0.0/16';
+    cidr!.dispatchEvent(new Event('input'));
+    button_named(screen.root, 'SAVE')?.click();
+    await settle();
+    expect(screen.path_get()).toBe('/scripts/mine/store.mise');
+    asked.length = 0;
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="library"]')?.click();
+    await settle();
+    // LIBRARY reads the library again, once, since SAVE wrote into it; the PULL's receipt stands as it was.
+    expect(asked.filter((line: string): boolean => line === 'ls /scripts').length).toBe(1);
+    expect(receipt()).toBe(pulledAt);
+    // Shown again, the library is not read again: nothing changed it since.
+    asked.length = 0;
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-1"]')?.click();
+    await settle();
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="library"]')?.click();
+    await settle();
+    expect(asked.filter((line: string): boolean => line === 'ls /scripts').length).toBe(0);
+    screen.dispose();
+    screen.root.remove();
   });
 });

@@ -16,11 +16,13 @@
  * @module
  */
 import { capacityModelSchema, clustersModelSchema, manifestStatusModelSchema, MANIFEST_STATUS_MODEL_KIND, STRATUS_CAPACITY_MODEL_KIND, STRATUS_CLUSTERS_MODEL_KIND, type CapacityModel, type CapacityRow, type ClusterSummary, type ClustersModel, type ManifestStatusModel, STRATUS_VM_COST_MODEL_KIND, STRATUS_VM_STATUS_MODEL_KIND, vmCostModelSchema, vmStatusModelSchema, type VmCostModel, type VmCostRate, type VmCostRow, type VmStatusModel, type VmStatusRow, path_write } from '@fnndsc/menu';
-import { counts_words, lines_build, runningStep_find, scriptName_derive, states_count, steps_build, rates_sum } from '../../features/script/model.js';
+
+import type { TileContribution } from '../../app/dashboardTiles.js';
+import { answerModel_extract } from '../../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../calypso/client.js';
 import { TILE_ABOUT } from '../../features/launcher/about.js';
 import type { LauncherRow, LauncherTile } from '../../features/launcher/panel.js';
-import type { TileContribution } from '../../app/dashboardTiles.js';
+import { counts_words, lines_build, runningStep_find, scriptName_derive, states_count, steps_build, rates_sum } from '../../features/script/model.js';
 
 /** What the stratus tiles reach. */
 export interface StratusTileHooks {
@@ -70,16 +72,6 @@ function answer_awaitFor(pending: Promise<ExecuteOutcome>, graceMs: number): Pro
 
 /** The step states a tile draws as gone wrong. */
 const WRONG_STATES: ReadonlyArray<string> = ['expired', 'failed', 'error'];
-
-/** The model of a kind an answer carries, parsed; null when it carries none. */
-function model_extract<T>(answer: ExecuteOutcome, kind: string, parse: (data: unknown) => { success: boolean; data?: T }): T | null {
-  for (const envelope of answer.envelopes) {
-    if (envelope.model?.kind !== kind) continue;
-    const parsed = parse(envelope.model.data);
-    if (parsed.success && parsed.data !== undefined) return parsed.data;
-  }
-  return null;
-}
 
 /**
  * A zone as a tile has room for: the part after the cloud's prefix
@@ -149,9 +141,9 @@ interface VmSeen {
 async function vms_read(ask: (line: string) => Promise<ExecuteOutcome>): Promise<VmSeen[]> {
   let status: VmStatusModel | null = null;
   let cost: VmCostModel | null = null;
-  try { status = model_extract(await ask('vm status'), STRATUS_VM_STATUS_MODEL_KIND, (data) => vmStatusModelSchema.safeParse(data)); } catch { return []; }
+  try { status = answerModel_extract(await ask('vm status'), STRATUS_VM_STATUS_MODEL_KIND, (data) => vmStatusModelSchema.safeParse(data)); } catch { return []; }
   if (status === null) return [];
-  try { cost = model_extract(await ask('vm cost'), STRATUS_VM_COST_MODEL_KIND, (data) => vmCostModelSchema.safeParse(data)); } catch { cost = null; }
+  try { cost = answerModel_extract(await ask('vm cost'), STRATUS_VM_COST_MODEL_KIND, (data) => vmCostModelSchema.safeParse(data)); } catch { cost = null; }
   // What a VM bills is what runs of it, priced from what the tenancy answered; a daemon from before that prices the declaration.
   return status.vms.map((row: VmStatusRow): VmSeen => {
     const priced: VmCostRow | undefined = cost?.vms.find((each: VmCostRow): boolean => each.name === row.name);
@@ -202,7 +194,7 @@ async function scripts_read(ask: (line: string) => Promise<ExecuteOutcome>): Pro
       let running: string | null = null;
       let texts: string[] = [];
       try {
-        const status: ManifestStatusModel | null = model_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
+        const status: ManifestStatusModel | null = answerModel_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
         if (status !== null) {
           texts = status.lines.map((line): string => line.text);
           const lines = lines_build(texts.join('\n'), status.lines);
@@ -217,6 +209,138 @@ async function scripts_read(ask: (line: string) => Promise<ExecuteOutcome>): Pro
     }
   }
   return seen;
+}
+
+/**
+ * OPENSHIFT: the clusters, how many stand, gone, need a look, and what they cost an hour; a row opens the TD controller on its cluster.
+ *
+ * @param hooks - What the tiles reach.
+ * @param clusters - The clusters `cluster status` read.
+ * @returns The tile.
+ */
+function clustersTile_make(hooks: StratusTileHooks, clusters: ClusterSummary[]): LauncherTile {
+  const wrong = (cluster: ClusterSummary): boolean => cluster.steps.some((step): boolean => WRONG_STATES.includes(step.state));
+  const wrongCount: number = clusters.filter(wrong).length;
+  // What the clusters cost an hour together, at list price, when the daemon priced them.
+  const priced: ClusterSummary[] = clusters.filter((cluster: ClusterSummary): boolean => cluster.cost !== undefined && cluster.cost !== null);
+  const hourly: number = priced.reduce((sum: number, cluster: ClusterSummary): number => sum + (cluster.cost?.hourly ?? 0), 0);
+  // One with nothing left of it but its tag is counted apart: it is not a cluster anyone can use.
+  const goneCount: number = clusters.filter((cluster: ClusterSummary): boolean => cluster.condition === 'GONE').length;
+  const standing: number = clusters.length - goneCount;
+  return {
+    key: 'clusters', name: 'OPENSHIFT', hue: '--october-sunset', numeral: '',
+    figures: [
+      { text: standing === 0 ? 'NONE' : `${standing} CLUSTER${standing === 1 ? '' : 'S'}` },
+      ...(goneCount > 0 ? [{ text: `${goneCount} GONE` }] : []),
+      ...(wrongCount > 0 ? [{ text: `${wrongCount} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
+      ...(priced.length > 0 ? [{ text: `${money_text(hourly, priced[0]?.cost?.currency ?? 'USD')}/H` }] : []),
+    ],
+    rows: clusters.slice(0, 6).map((cluster: ClusterSummary): LauncherRow => ({
+      // The rate before the cluster's long name, so a narrow tile cuts the name, not the money.
+      text: `${cluster.name}  ${cluster.condition === 'GONE' ? 'GONE' : cluster.condition === 'TEARING DOWN' || cluster.condition === 'PARTLY TORN' ? cluster.condition : cluster.origin === 'found' ? `${cluster.condition ?? 'FOUND'} · NOT ADOPTED` : cluster.lastDone ?? 'NOTHING DONE'}${cluster.cost !== undefined && cluster.cost !== null ? `  ${money_text(cluster.cost.hourly, cluster.cost.currency)}/h` : ''}  ${cluster.cluster ?? ''}`.trimEnd(),
+      errored: wrong(cluster),
+      // A row is that cluster's line: the TD controller opens on it (docs/stratus.adoc, D13).
+      open: (): void => hooks.cluster_open(cluster.name),
+    })),
+    verb: 'OPEN THE CONTROLLER',
+    about: TILE_ABOUT['clusters'],
+    // The tile is the TD controller's door: `cluster`, on the cluster the controller chooses (docs/stratus.adoc, D13).
+    enter: (): void => hooks.cluster_open(''),
+  };
+}
+
+/**
+ * VIRTUAL MACHINES: the VMs `vm status` lists, how many built, what they bill; a row opens the VM controller on its machine.
+ *
+ * @param hooks - What the tiles reach.
+ * @param vms - The VMs read, each with its rate.
+ * @returns The tile.
+ */
+function vmsTile_make(hooks: StratusTileHooks, vms: VmSeen[]): LauncherTile {
+  // VIRTUAL MACHINES: what `vm status` lists (the VMs the tenancy runs, and those this session keeps), each with the ChRIS on it or its address and what it bills; a row opens the
+  // script that declares the VM, its VM BUILD seat the way in (docs/stratus.adoc, D16 and D17).
+  const billed: VmSeen[] = vms.filter((vm: VmSeen): boolean => vm.rate !== null && vm.row.state !== 'gone' && vm.row.state !== 'declared');
+  const vmHourly: VmCostRate | null = rates_sum(billed.map((vm: VmSeen): VmCostRate | null => vm.rate));
+  return {
+    key: 'vms', name: 'VIRTUAL MACHINES', hue: '--daybreak', numeral: '',
+    figures: [
+      { text: vms.length === 0 ? 'NONE' : `${vms.length} VM${vms.length === 1 ? '' : 'S'}` },
+      ...(vms.some((vm: VmSeen): boolean => vm.row.state === 'built') ? [{ text: `${vms.filter((vm: VmSeen): boolean => vm.row.state === 'built').length} BUILT` }] : []),
+      ...(vmHourly !== null ? [{ text: `${money_text(vmHourly.machineHour + vmHourly.dataHour, vmHourly.currency)}/H` }] : []),
+    ],
+    rows: vms.slice(0, 6).map((vm: VmSeen): LauncherRow => {
+      const where: string = vm.row.chris?.host ?? vm.row.address ?? (vm.row.spec === null ? '' : `${vm.row.spec.vcpu} vCPU · ${vm.row.spec.memory} GiB`);
+      const rate: string = vm.rate === null ? '' : `  ${money_text(vm.rate.machineHour + vm.rate.dataHour, vm.rate.currency)}/h`;
+      // A VM the tenancy runs that this session keeps no record of says so, and what the cloud says it is doing.
+      const state: string = vm.row.state === 'found' ? `FOUND · ${(vm.row.found?.state ?? 'unknown').toUpperCase()}` : vm.row.state.toUpperCase();
+      return {
+        text: `${vm.row.name}  ${state}  ${where}${rate}`.trimEnd(),
+        errored: false,
+        // A row is its machine's line: the VM controller opens on it (docs/stratus.adoc, D17 revised).
+        open: (): void => hooks.vm_open(vm.row.name),
+      };
+    }),
+    verb: 'OPEN THE VM CONTROLLER',
+    about: TILE_ABOUT['vms'],
+    // The tile is the controller's door: `vm`, on a new machine.
+    enter: (): void => hooks.vm_open(''),
+  };
+}
+
+/**
+ * SCRIPTS: the library, each script with where its lines stand; a row opens the script screen on it.
+ *
+ * @param hooks - What the tiles reach.
+ * @param scripts - The scripts read.
+ * @returns The tile.
+ */
+function scriptsTile_make(hooks: StratusTileHooks, scripts: ScriptSeen[]): LauncherTile {
+  // SCRIPTS: the library, each script with where its lines stand; the tile is the script screen's door (docs/stratus.adoc, D17).
+  return {
+    key: 'scripts', name: 'SCRIPTS', hue: '--harvestgold', numeral: '',
+    figures: [
+      { text: scripts.length === 0 ? 'NONE' : `${scripts.length} SCRIPT${scripts.length === 1 ? '' : 'S'}` },
+      ...(scripts.some((script: ScriptSeen): boolean => script.running !== null) ? [{ text: 'A STEP RUNS' }] : []),
+      ...(scripts.some((script: ScriptSeen): boolean => /CHANGED/.test(script.standing)) ? [{ text: 'CHANGED UNDER A BUILD', errored: true }] : []),
+    ],
+    rows: scripts.slice(0, 6).map((script: ScriptSeen): LauncherRow => ({
+      text: `${scriptName_derive(script.path)}  ${script.source.toUpperCase()}  ${script.standing}`,
+      errored: /CHANGED/.test(script.standing),
+      open: (): void => hooks.script_open(script.path),
+    })),
+    verb: 'OPEN THE LIBRARY',
+    about: TILE_ABOUT['scripts'],
+    enter: (): void => hooks.script_open(''),
+  };
+}
+
+/**
+ * CAPACITY: what the region has free by family, or that it is still being read; a row opens the CAPACITY pane on its family.
+ *
+ * @param hooks - What the tiles reach.
+ * @param capacityAnswer - What `capacity` answered within the grace, or null.
+ * @param capacityReading - Whether it is still being read.
+ * @returns The tile.
+ */
+function capacityTile_make(hooks: StratusTileHooks, capacityAnswer: ExecuteOutcome | null, capacityReading: boolean): LauncherTile {
+  const capacity: CapacityModel | null = capacityAnswer === null ? null : answerModel_extract(capacityAnswer, STRATUS_CAPACITY_MODEL_KIND, (data) => capacityModelSchema.safeParse(data));
+  return {
+    key: 'capacity', name: 'CAPACITY', hue: '--honey', numeral: '',
+    // Still reading: the region is walked limit by limit, and this paint did not wait; the next one shows it.
+    figures: capacity === null ? [{ text: capacityReading ? 'READING' : 'NOT READ' }] : [{ text: capacity.region.toUpperCase() }],
+    // With nothing read, the block still opens the pane, which asks again.
+    rows: capacity === null
+      ? [{ text: 'capacity', open: (): void => hooks.capacity_open('') }]
+      : capacity.rows.slice(0, 6).map((row: CapacityRow): LauncherRow => ({
+        text: capacityRow_text(row),
+        errored: row.available === 0,
+        // A row is its family's line: the CAPACITY pane opens on it (#1284).
+        open: (): void => hooks.capacity_open(row.family),
+      })),
+    verb: 'OPEN CAPACITY',
+    about: TILE_ABOUT['capacity'],
+    enter: (): void => hooks.capacity_open(''),
+  };
 }
 
 /**
@@ -252,104 +376,14 @@ export function stratusTiles_make(hooks: StratusTileHooks): () => Promise<TileCo
     ]);
     const capacityReading: boolean = capacityAnswer === null;
     if (capacityReading) repaintOwed = true;
-    const clustersModel: ClustersModel | null = model_extract(clustersAnswer, STRATUS_CLUSTERS_MODEL_KIND, (data) => clustersModelSchema.safeParse(data));
+    const clustersModel: ClustersModel | null = answerModel_extract(clustersAnswer, STRATUS_CLUSTERS_MODEL_KIND, (data) => clustersModelSchema.safeParse(data));
     const clusters: ClusterSummary[] = clustersModel?.clusters ?? [];
     if (clustersModel !== null) hooks.names_seen?.(clusters.map((cluster: ClusterSummary): string => cluster.name));
     hooks.vmNames_seen?.(vms.map((vm: VmSeen): string => vm.row.name));
-    const wrong = (cluster: ClusterSummary): boolean => cluster.steps.some((step): boolean => WRONG_STATES.includes(step.state));
-    const wrongCount: number = clusters.filter(wrong).length;
-    // What the clusters cost an hour together, at list price, when the daemon priced them.
-    const priced: ClusterSummary[] = clusters.filter((cluster: ClusterSummary): boolean => cluster.cost !== undefined && cluster.cost !== null);
-    const hourly: number = priced.reduce((sum: number, cluster: ClusterSummary): number => sum + (cluster.cost?.hourly ?? 0), 0);
-    // One with nothing left of it but its tag is counted apart: it is not a cluster anyone can use.
-    const goneCount: number = clusters.filter((cluster: ClusterSummary): boolean => cluster.condition === 'GONE').length;
-    const standing: number = clusters.length - goneCount;
-    const clustersTile: LauncherTile = {
-      key: 'clusters', name: 'OPENSHIFT', hue: '--october-sunset', numeral: '',
-      figures: [
-        { text: standing === 0 ? 'NONE' : `${standing} CLUSTER${standing === 1 ? '' : 'S'}` },
-        ...(goneCount > 0 ? [{ text: `${goneCount} GONE` }] : []),
-        ...(wrongCount > 0 ? [{ text: `${wrongCount} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
-        ...(priced.length > 0 ? [{ text: `${money_text(hourly, priced[0]?.cost?.currency ?? 'USD')}/H` }] : []),
-      ],
-      rows: clusters.slice(0, 6).map((cluster: ClusterSummary): LauncherRow => ({
-        // The rate before the cluster's long name, so a narrow tile cuts the name, not the money.
-        text: `${cluster.name}  ${cluster.condition === 'GONE' ? 'GONE' : cluster.condition === 'TEARING DOWN' || cluster.condition === 'PARTLY TORN' ? cluster.condition : cluster.origin === 'found' ? `${cluster.condition ?? 'FOUND'} · NOT ADOPTED` : cluster.lastDone ?? 'NOTHING DONE'}${cluster.cost !== undefined && cluster.cost !== null ? `  ${money_text(cluster.cost.hourly, cluster.cost.currency)}/h` : ''}  ${cluster.cluster ?? ''}`.trimEnd(),
-        errored: wrong(cluster),
-        // A row is that cluster's line: the TD controller opens on it (docs/stratus.adoc, D13).
-        open: (): void => hooks.cluster_open(cluster.name),
-      })),
-      verb: 'OPEN THE CONTROLLER',
-      about: TILE_ABOUT['clusters'],
-      // The tile is the TD controller's door: `cluster`, on the cluster the controller chooses (docs/stratus.adoc, D13).
-      enter: (): void => hooks.cluster_open(''),
-    };
-
-    // VIRTUAL MACHINES: what `vm status` lists (the VMs the tenancy runs, and those this session keeps), each with the ChRIS on it or its address and what it bills; a row opens the
-    // script that declares the VM, its VM BUILD seat the way in (docs/stratus.adoc, D16 and D17).
-    const billed: VmSeen[] = vms.filter((vm: VmSeen): boolean => vm.rate !== null && vm.row.state !== 'gone' && vm.row.state !== 'declared');
-    const vmHourly: VmCostRate | null = rates_sum(billed.map((vm: VmSeen): VmCostRate | null => vm.rate));
-    const vmsTile: LauncherTile = {
-      key: 'vms', name: 'VIRTUAL MACHINES', hue: '--daybreak', numeral: '',
-      figures: [
-        { text: vms.length === 0 ? 'NONE' : `${vms.length} VM${vms.length === 1 ? '' : 'S'}` },
-        ...(vms.some((vm: VmSeen): boolean => vm.row.state === 'built') ? [{ text: `${vms.filter((vm: VmSeen): boolean => vm.row.state === 'built').length} BUILT` }] : []),
-        ...(vmHourly !== null ? [{ text: `${money_text(vmHourly.machineHour + vmHourly.dataHour, vmHourly.currency)}/H` }] : []),
-      ],
-      rows: vms.slice(0, 6).map((vm: VmSeen): LauncherRow => {
-        const where: string = vm.row.chris?.host ?? vm.row.address ?? (vm.row.spec === null ? '' : `${vm.row.spec.vcpu} vCPU · ${vm.row.spec.memory} GiB`);
-        const rate: string = vm.rate === null ? '' : `  ${money_text(vm.rate.machineHour + vm.rate.dataHour, vm.rate.currency)}/h`;
-        // A VM the tenancy runs that this session keeps no record of says so, and what the cloud says it is doing.
-        const state: string = vm.row.state === 'found' ? `FOUND · ${(vm.row.found?.state ?? 'unknown').toUpperCase()}` : vm.row.state.toUpperCase();
-        return {
-          text: `${vm.row.name}  ${state}  ${where}${rate}`.trimEnd(),
-          errored: false,
-          // A row is its machine's line: the VM controller opens on it (docs/stratus.adoc, D17 revised).
-          open: (): void => hooks.vm_open(vm.row.name),
-        };
-      }),
-      verb: 'OPEN THE VM CONTROLLER',
-      about: TILE_ABOUT['vms'],
-      // The tile is the controller's door: `vm`, on a new machine.
-      enter: (): void => hooks.vm_open(''),
-    };
-
-    // SCRIPTS: the library, each script with where its lines stand; the tile is the script screen's door (docs/stratus.adoc, D17).
-    const scriptsTile: LauncherTile = {
-      key: 'scripts', name: 'SCRIPTS', hue: '--harvestgold', numeral: '',
-      figures: [
-        { text: scripts.length === 0 ? 'NONE' : `${scripts.length} SCRIPT${scripts.length === 1 ? '' : 'S'}` },
-        ...(scripts.some((script: ScriptSeen): boolean => script.running !== null) ? [{ text: 'A STEP RUNS' }] : []),
-        ...(scripts.some((script: ScriptSeen): boolean => /CHANGED/.test(script.standing)) ? [{ text: 'CHANGED UNDER A BUILD', errored: true }] : []),
-      ],
-      rows: scripts.slice(0, 6).map((script: ScriptSeen): LauncherRow => ({
-        text: `${scriptName_derive(script.path)}  ${script.source.toUpperCase()}  ${script.standing}`,
-        errored: /CHANGED/.test(script.standing),
-        open: (): void => hooks.script_open(script.path),
-      })),
-      verb: 'OPEN THE LIBRARY',
-      about: TILE_ABOUT['scripts'],
-      enter: (): void => hooks.script_open(''),
-    };
-
-    const capacity: CapacityModel | null = capacityAnswer === null ? null : model_extract(capacityAnswer, STRATUS_CAPACITY_MODEL_KIND, (data) => capacityModelSchema.safeParse(data));
-    const capacityTile: LauncherTile = {
-      key: 'capacity', name: 'CAPACITY', hue: '--honey', numeral: '',
-      // Still reading: the region is walked limit by limit, and this paint did not wait; the next one shows it.
-      figures: capacity === null ? [{ text: capacityReading ? 'READING' : 'NOT READ' }] : [{ text: capacity.region.toUpperCase() }],
-      // With nothing read, the block still opens the pane, which asks again.
-      rows: capacity === null
-        ? [{ text: 'capacity', open: (): void => hooks.capacity_open('') }]
-        : capacity.rows.slice(0, 6).map((row: CapacityRow): LauncherRow => ({
-          text: capacityRow_text(row),
-          errored: row.available === 0,
-          // A row is its family's line: the CAPACITY pane opens on it (#1284).
-          open: (): void => hooks.capacity_open(row.family),
-        })),
-      verb: 'OPEN CAPACITY',
-      about: TILE_ABOUT['capacity'],
-      enter: (): void => hooks.capacity_open(''),
-    };
+    const clustersTile: LauncherTile = clustersTile_make(hooks, clusters);
+    const vmsTile: LauncherTile = vmsTile_make(hooks, vms);
+    const scriptsTile: LauncherTile = scriptsTile_make(hooks, scripts);
+    const capacityTile: LauncherTile = capacityTile_make(hooks, capacityAnswer, capacityReading);
     return {
       lead: { tile: clustersTile, weight: clusters.length },
       afterFiles: [vmsTile, scriptsTile, capacityTile],

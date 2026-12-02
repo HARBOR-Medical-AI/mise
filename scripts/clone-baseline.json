@@ -1,7 +1,4 @@
 {
-  "apps/argus": {
-    "duplicated-tokens": 1654
-  },
   "packages/chili": {
     "duplicated-tokens": 1513
   }

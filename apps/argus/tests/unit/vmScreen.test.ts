@@ -14,7 +14,7 @@
  * written at its first act.
  */
 import { afterEach, describe, it, expect, jest } from '@jest/globals';
-import type { QuietAnswer, ScriptHooks } from '../../src/features/script/screen.js';
+import type { QuietAnswer, ScriptHooks } from '../../src/features/script/hooks.js';
 import { VmScreen } from '../../src/features/vm/screen.js';
 import { leverFloor_derive, serviceDraft_why, vmServices_change, vmServices_read } from '../../src/features/vm/model.js';
 import { chrisQuestion_plain } from '../../src/features/vm/run.js';
@@ -73,6 +73,7 @@ function answer_make(line: string, mine: string[]): QuietAnswer {
   if (line === 'chris status store') return envelope({ kind: 'stratus.chris.status', data: { chris: [{ vm: 'store', profile: 'minimal', compute: 'NERC', url: 'https://cube.chrisproject.org/api/v1/', host: 'cube.chrisproject.org', porter: 'porter.chrisproject.org', deployed: '2026-11-05T04:04:12.000Z', image: 'ghcr.io/fnndsc/cube:6.11.0', porterVersion: '0.9.10', berths: true, berthLimits: { cpus: 2, memoryGib: 4 },
     live: { at: '2026-11-05T06:00:00.000Z', cube: { url: 'https://cube.chrisproject.org/api/v1/', status: 200, admin: true }, porter: { url: 'https://porter.chrisproject.org/healthz', status: 200, sessions: 2, version: '0.9.10' }, accounts: ACCOUNTS, accountsWhy: null, groups: ['all_users', 'pacs_users'], ...BERTHS } }] } });
   if (line.startsWith('chris deploy store') && line.endsWith('--plan')) return envelope({ kind: 'stratus.chris.plan', data: { vm: 'store', changes: line.includes('cube2') ? ['host cube.chrisproject.org → cube2.chrisproject.org'] : [], restarts: ['porter (0.9.10 → 0.9.11): its open sessions end'], sessions: 2, asks: true } });
+  if (line === 'vm cost' && COST_ROWS !== null) return envelope({ kind: 'stratus.vm.cost', data: { vms: COST_ROWS } });
   if (line.startsWith('vm cost')) return envelope({ kind: 'stratus.vm.cost', data: { vms: [{ name: 'store', declared: true, spec: SPEC, cost: { machineHour: 0.052, dataHour: 0.003, currency: 'USD' }, changes: [], before: null }] } });
   return { envelopes: [{ rendered: '', status: 'ok' }] };
 }
@@ -96,6 +97,12 @@ const PASSWD_QUESTIONS: { restart: string; fresh: string; wording: string | null
 /** While set, no listing (a look for a machine's script) is answered until it resolves. */
 let lookupGate: Promise<void> | null = null;
 
+/** While set, a line run that starts with its word (`vm build`, `chris deploy`) does not end until the gate resolves. */
+let runGate: { word: string; gate: Promise<void> } | null = null;
+
+/** While set, `vm cost` answers these rows, each with what it runs and costs, in place of the one declared row. */
+let COST_ROWS: unknown[] | null = null;
+
 function screen_make(mine: string[] = []): { screen: VmScreen; sent: string[]; asked: string[]; fed: Array<string | null> } {
   WRITTEN.clear();
   const sent: string[] = [];
@@ -117,6 +124,7 @@ function screen_make(mine: string[] = []): { screen: VmScreen; sent: string[]; a
       }
       const save: RegExpMatchArray | null = line.match(/^touch --withContents='([\s\S]*)' '([^']+)'$/);
       if (save !== null) WRITTEN.set(save[2] as string, (save[1] as string).replace(/'\\''/g, "'"));
+      if (runGate !== null && line.startsWith(runGate.word)) await runGate.gate;
       return true;
     },
     ask: async (line: string): Promise<QuietAnswer> => {
@@ -1095,7 +1103,9 @@ describe('the VM controller', () => {
       const { screen, asked } = screen_make();
       await screen.vm_open('lone');
       await settle(12);
-      const inner = screen as unknown as { stepCost_ask: (line: string) => void; timers: ScreenTimers };
+      const held = screen as unknown as { pricing: { stepCost_ask: (line: string) => void }; timers: ScreenTimers };
+      // The price is the screen's pricing's to ask (features/script/pricing.ts); the clocks are the screen's.
+      const inner = { stepCost_ask: (line: string): void => { held.pricing.stepCost_ask(line); }, timers: held.timers };
       const costs = (): number => asked.filter((line: string): boolean => line.startsWith('vm cost')).length;
       costGate = new Promise<void>((resolve: () => void): void => { priced = resolve; });
       const before: number = costs();
@@ -1163,9 +1173,16 @@ describe('the VM controller', () => {
     await screen.vm_open('lone');
     await settle(12);
     /** What starts the screen's clocks, reached as the screen reaches them; and the one holder they are all in. */
-    const inner = screen as unknown as {
+    // The run's clock is the build's to set (features/vm/build.ts); the screen's clocks are the screen's.
+    const held = screen as unknown as {
       timers: ScreenTimers; answeredGoing: unknown;
-      runTick_set: (on: boolean) => void; answeredGoing_poll: () => void;
+      build: { runTick_set: (on: boolean) => void }; answeredGoing_poll: () => void;
+    };
+    const inner = {
+      get timers(): ScreenTimers { return held.timers; },
+      set answeredGoing(value: unknown) { held.answeredGoing = value; },
+      runTick_set: (on: boolean): void => { held.build.runTick_set(on); },
+      answeredGoing_poll: (): void => { held.answeredGoing_poll(); },
     };
     jest.useFakeTimers();
     try {
@@ -1410,5 +1427,131 @@ describe('the VM controller', () => {
     screen.dispose();
     screen.root.remove();
     STORE_RUNS = { at: '2026-11-05T04:48:00.000Z', vcpu: 2, memory: 8, disk: 50, data: 50 };
+  });
+  describe('pins held through the split by owner', () => {
+    const rate = (machineHour: number): { machineHour: number; dataHour: number; currency: string } => ({ machineHour, dataHour: 0, currency: 'USD' });
+    const costRow = (name: string, machineHour: number): unknown => ({ name, declared: true, spec: SPEC, cost: rate(machineHour), changes: [], before: null, runs: { at: '2026-11-05T04:48:00.000Z', rate: rate(machineHour) } });
+    const headCost = (root: HTMLElement): string => [...root.querySelectorAll('.tdc-header .tdc-head-section')].map((one) => one.textContent ?? '').find((one) => one.startsWith('COST')) ?? '';
+
+    it('the header prices the machine shown alone; the listing prices every machine, its COST column repainted once prices are read', async () => {
+      COST_ROWS = [costRow('store', 0.1), costRow('lone', 10)];
+      try {
+        const { screen } = screen_make();
+        await screen.vm_open('store');
+        await settle(12);
+        const shown: string = headCost(screen.root);
+        expect(shown).toContain('COST · LIST PRICE');
+        COST_ROWS = [costRow('store', 0.1)];
+        await screen.vm_open('store');
+        await settle(12);
+        // The machine shown is priced alone: another machine's rate never reaches its band.
+        expect(headCost(screen.root)).toBe(shown);
+        COST_ROWS = [costRow('store', 0.1), costRow('lone', 10)];
+        await screen.vm_open('');
+        await settle(4);
+        screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="machines"]')?.click();
+        await settle(12);
+        expect(headCost(screen.root)).toContain('COST · EVERY MACHINE · LIST PRICE');
+        expect(headCost(screen.root)).not.toBe(shown);
+        // MACHINES' COST column wears the prices read after the listing was drawn.
+        const costs: string[] = [...screen.root.querySelectorAll('.vm-machines-listing .listing-row .vm-cell-cost')].map((cell) => cell.textContent ?? '');
+        expect(costs.filter((one: string): boolean => one.endsWith('/MO')).length).toBe(2);
+        screen.dispose();
+        screen.root.remove();
+      } finally {
+        COST_ROWS = null;
+      }
+    });
+
+    it('BUILD on a machine keeps RUN and its plan; PROTECT and TEAR DOWN are TEARDOWN\'s alone', async () => {
+      const { screen } = screen_make();
+      await screen.vm_open('store');
+      await settle(12);
+      for (const key of ['line-3']) {
+        screen.root.querySelector<HTMLButtonElement>(`.takeover-gutter button[data-view="${key}"]`)?.click();
+        await settle(4);
+        const words: string[] = [...screen.root.querySelectorAll('.tdc-body button')].map((button) => (button.textContent ?? '').trim());
+        expect(words.some((word: string): boolean => /PROTECT|TEARDOWN/.test(word))).toBe(false);
+      }
+      screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="teardown"]')?.click();
+      await settle(4);
+      const teardown: string[] = [...screen.root.querySelectorAll('.tdc-body button')].map((button) => (button.textContent ?? '').trim());
+      expect(teardown.some((word: string): boolean => /PROTECT|TEARDOWN/.test(word))).toBe(true);
+      screen.dispose();
+      screen.root.remove();
+    });
+
+    it('a build run moves on its own question and its answer; a question of another line moves nothing of it', async () => {
+      let release: () => void = (): void => undefined;
+      runGate = { word: 'vm build store', gate: new Promise<void>((resolve) => { release = resolve; }) };
+      try {
+        const { screen } = screen_make();
+        await screen.vm_open('store');
+        await settle(12);
+        screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-3"]')?.click();
+        await settle(4);
+        const disk: HTMLInputElement = screen.root.querySelector('#ss-slider-disk') as HTMLInputElement;
+        disk.value = '180';
+        disk.dispatchEvent(new Event('input'));
+        screen.root.querySelector<HTMLButtonElement>('.vm-build')?.click();
+        await settle(12);
+        const word = (name: string): string => [...screen.root.querySelectorAll('.vm-run .vm-run-step')].find((step) => step.querySelector('.tdc-strip-name')?.textContent === name)?.querySelector('.tdc-strip-word')?.textContent ?? '';
+        const askName: string = [...screen.root.querySelectorAll('.vm-run .vm-run-step .tdc-strip-name')].map((one) => one.textContent ?? '').find((one) => /ASK/.test(one)) ?? '';
+        expect(askName).toBe('ASKS');
+        const before: string = word(askName);
+        // Another line's question moves nothing of the run.
+        const other: Promise<string | null> = screen.ask_take('another?', 'confirm', { mine: true, line: 'vm build lone', purpose: 'stratus.vm.build', subject: { vm: 'lone' } });
+        await settle(2);
+        expect(word(askName)).toBe(before);
+        button_named(screen.root, 'STOP')?.click();
+        await other;
+        // The run's own question: ASKING, then its answer moves it on.
+        const asked: Promise<string | null> = screen.ask_take('go on?', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+        await settle(2);
+        expect(word(askName)).toBe('ASKING');
+        const yes: HTMLButtonElement | undefined = [...screen.root.querySelectorAll<HTMLButtonElement>('.tdc-strip button')].find((button) => (button.textContent ?? '').trim() === 'CONTINUE');
+        expect(yes).toBeDefined();
+        yes?.click();
+        await asked;
+        await settle(2);
+        expect(word(askName)).toBe('ANSWERED YES');
+        release();
+        await settle(30);
+        expect(screen.root.querySelector('.vm-run-outcome')?.textContent).toBe('BUILT · BOOT DISK 50 → 180 GB');
+        screen.dispose();
+        screen.root.remove();
+      } finally {
+        runGate = null;
+      }
+    });
+    it('a deploy run moves on its own question and its answer: ASKS then DEPLOY under way', async () => {
+      let release: () => void = (): void => undefined;
+      runGate = { word: 'chris deploy store', gate: new Promise<void>((resolve) => { release = resolve; }) };
+      try {
+        const { screen } = screen_make();
+        await screen.vm_open('store');
+        await settle(12);
+        screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-5"]')?.click();
+        await settle(12);
+        button_named(screen.root, 'REPLAY')?.click();
+        await settle(4);
+        const word = (name: string): string => [...screen.root.querySelectorAll('.vm-run .vm-run-step')].find((step) => step.querySelector('.tdc-strip-name')?.textContent === name)?.querySelector('.tdc-strip-word')?.textContent ?? '';
+        expect([word('ASKS'), word('DEPLOY')]).toEqual(['WAITING', 'WAITING']);
+        const asked: Promise<string | null> = screen.ask_take('deploy?', 'confirm', { mine: true, line: 'chris deploy store --profile minimal --compute NERC --host cube.chrisproject.org', purpose: 'stratus.chris.deploy', subject: { vm: 'store' } });
+        await settle(2);
+        expect([word('ASKS'), word('DEPLOY')]).toEqual(['ASKING', 'WAITING']);
+        button_named(screen.root, 'CONTINUE')?.click();
+        await asked;
+        await settle(2);
+        expect([word('ASKS'), word('DEPLOY')]).toEqual(['ANSWERED YES', 'UNDER WAY']);
+        release();
+        await settle(30);
+        expect(screen.root.querySelector('.vm-run-outcome')?.textContent).toBe('REPLAYED · STORE\'S CHRIS');
+        screen.dispose();
+        screen.root.remove();
+      } finally {
+        runGate = null;
+      }
+    });
   });
 });

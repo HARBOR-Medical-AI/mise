@@ -10,7 +10,8 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc/menu';
-import { TdController, type ControllerHooks } from '../../src/features/controller/screen.js';
+import type { ControllerHooks } from '../../src/features/controller/hooks.js';
+import { TdController } from '../../src/features/controller/screen.js';
 
 const SPEC: ClusterSpecModel = {
   family: 'E5',

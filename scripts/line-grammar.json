@@ -30,7 +30,7 @@
   "apps/argus/src/features/pacs/panel.ts": [
     "base"
   ],
-  "apps/argus/src/features/script/screen.ts": [
+  "apps/argus/src/features/script/chrisSeat.ts": [
     "text"
   ],
   "apps/argus/src/features/universe/panel.ts": [
@@ -39,7 +39,9 @@
     "name"
   ],
   "apps/argus/src/features/vm/screen.ts": [
-    "this.vm",
+    "this.vm"
+  ],
+  "apps/argus/src/features/vm/teardown.ts": [
     "name"
   ]
 }
