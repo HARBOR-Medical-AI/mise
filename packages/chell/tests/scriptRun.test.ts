@@ -44,7 +44,7 @@ function engine_make(code: number, lines: string[]): BrasaEngine {
 describe('script_execute', () => {
   it('answers the status the script\'s play ended with, whatever settles after it', async () => {
     // A folder whose name a shell must quote: the play is given the file as it is named.
-    const folder: string = mkdtempSync(path.join(tmpdir(), "chell-script-it's "));
+    const folder: string = mkdtempSync(path.join(tmpdir(), "chell-script-it's a\nline "));
     const before: typeof process.exitCode = process.exitCode;
     try {
       const file: string = path.join(folder, 'flow.chell');
@@ -55,8 +55,9 @@ describe('script_execute', () => {
       expect((lines[0] as string).startsWith('play ')).toBe(true);
       // The operands, read back as a POSIX shell reads them, are exactly one: the file's own path.
       const operands: string = (lines[0] as string).slice('play '.length);
-      const read: string = execFileSync('sh', ['-c', `set -- ${operands}; printf '%s\\n' "$@"`], { encoding: 'utf8' });
-      expect(read.split('\n').slice(0, -1)).toEqual([file]);
+      // Each read back NUL-ended, so a newline in the path stays inside its operand.
+      const read: string = execFileSync('sh', ['-c', `set -- ${operands}; printf '%s\\0' "$@"`], { encoding: 'utf8' });
+      expect(read.split('\0').slice(0, -1)).toEqual([file]);
       expect(await script_execute(engine_make(2, lines), file)).toBe(2);
     } finally {
       process.exitCode = before;

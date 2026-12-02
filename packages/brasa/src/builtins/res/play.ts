@@ -596,11 +596,6 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         break;
       }
     }
-    // A STOP no line saw (a manifest with no lines, a dry run's last preview) still stops the play.
-    if (stoppedAt === null && declinedAt === null && commandCancellation_stopped()) {
-      sink_errLine(chalk.yellow(`play: stopped during ${String(parsed.manifest)}`));
-      stoppedAt = manifest.lines.at(-1)?.number ?? 0;
-    }
     if (manifest.answers !== null) answered = variable_get(manifest.answers);
     })));
   } finally {
@@ -613,6 +608,13 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         sink_errLine(chalk.yellow(`play: could not go back to ${cwdBefore} (${error instanceof Error ? error.message : String(error)}); the session stays in ${await session.getCWD()}`));
       }
     }
+  }
+
+  // A STOP no line saw (a manifest with no lines, a dry run's last preview, the place being given back)
+  // still stops the play, before it is said to have run.
+  if (stoppedAt === null && declinedAt === null && commandCancellation_stopped()) {
+    sink_errLine(chalk.yellow(`play: stopped during ${parsed.manifest}`));
+    stoppedAt = manifest.lines.at(-1)?.number ?? 0;
   }
 
   // A play that ran through leaves the session's status as it found it.
@@ -634,7 +636,11 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   }
   if (stoppedAt !== null) {
     exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} stopped at line ${stoppedAt} after ${ran} of ${manifest.lines.length} lines (${took})`)}\n`);
+    // With no line to name (a manifest of none), the play says it stopped before any command ran.
+    const where: string = manifest.lines.length === 0
+      ? 'stopped before any command ran'
+      : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
+    return envelope_error('', undefined, `${chalk.red(`play: ${parsed.manifest} ${where} (${took})`)}\n`);
   }
 
   const what: string = parsed.dryRun ? 'would play' : 'played';

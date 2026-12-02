@@ -138,6 +138,46 @@ describe('resources_getList', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  describe('a read a newer one replaced gives its own caller nothing', () => {
+    /** A fetch whose answers are given by hand, in any order; each call's params are kept. */
+    const deferred_make = (): { fetch: jest.Mock; answer: (at: number, value: ListResource | null) => void; asked: () => Array<Record<string, unknown>> } => {
+      const answers: Array<(value: ListResource | null) => void> = [];
+      const fetch = jest.fn((_params: Record<string, unknown>) => new Promise<ListResource | null>((resolve) => { answers.push(resolve); }));
+      return { fetch, answer: (at: number, value: ListResource | null): void => answers[at]?.(value), asked: () => fetch.mock.calls.map(([params]) => params) };
+    };
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+    it('a bounded query answered after a newer one has none of the newer one\'s rows', async () => {
+      const { fetch, answer } = deferred_make();
+      const resource: ChRISResource = new ChRISResource();
+      resource.binding_applyGet({}, fetch as never);
+      const alpha: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'alpha', limit: 5 });
+      const beta: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'beta', limit: 5 });
+      await settle();
+      answer(1, listResource_make([{ id: 2, name: 'beta' }]));
+      expect((await beta)?.tableData).toEqual([{ id: 2, name: 'beta' }]);
+      answer(0, listResource_make([{ id: 1, name: 'alpha' }]));
+      expect(await alpha).toBeNull();
+    });
+
+    it('a walk whose page a newer read replaced ends: it never reads that read\'s rows, nor asks for its own next page', async () => {
+      for (const walk of ['resources_getAll', 'resources_getWhole'] as const) {
+        const { fetch, answer, asked } = deferred_make();
+        const resource: ChRISResource = new ChRISResource();
+        resource.binding_applyGet({}, fetch as never);
+        const alpha: Promise<unknown> = resource[walk]({ name: 'alpha' });
+        alpha.catch((): void => undefined);
+        const beta: Promise<FilteredResourceData | null> = resource.resources_listAndFilterByOptions({ name: 'beta', limit: 5 });
+        await settle();
+        answer(1, listResource_make([{ id: 2, name: 'beta' }]));
+        await beta;
+        answer(0, listResource_make([{ id: 1, name: 'alpha' }], 'resources', true));
+        await expect(alpha).rejects.toThrow('a newer read of this resource replaced the page at offset 0');
+        expect(asked().filter((params) => params.name === 'alpha').map((params) => params.offset)).toEqual([0]);
+      }
+    });
+  });
+
   it('rethrows when CUBE does not answer', async () => {
     const fetch = jest.fn().mockRejectedValue(new Error('hard down'));
     const resource: ChRISResource = new ChRISResource();

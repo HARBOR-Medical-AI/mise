@@ -82,7 +82,7 @@
     "@typescript-eslint/no-unnecessary-type-parameters": 1,
     "@typescript-eslint/no-unused-vars": 50,
     "@typescript-eslint/require-await": 67,
-    "@typescript-eslint/restrict-template-expressions": 487,
+    "@typescript-eslint/restrict-template-expressions": 484,
     "@typescript-eslint/return-await": 2,
     "complexity": 66,
     "import/first": 49,

@@ -389,13 +389,25 @@ describe('play', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('fails a manifest with no lines when a STOP was taken while it was read', async () => {
+  it('fails a manifest with no lines when a STOP was taken while it was read, saying no command ran', async () => {
     stored = '# nothing to run';
     const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
     const envelope = await commandCancellation_run(async () => {
       commandCancellation_abort();
       return await builtin_play(['f.mise']);
     });
+    expect(envelope.status).toBe('error');
+    expect(envelope.renderedErr).toContain('f.mise stopped before any command ran');
+    expect(envelope.renderedErr).not.toContain('line 0');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('fails when a STOP is taken while the play gives the session its place back', async () => {
+    stored = 'cd /home/chris/elsewhere';
+    const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
+    mockSetCwd.mockImplementationOnce(async (place: string): Promise<void> => { commandCancellation_abort(); cwd = place; });
+    const envelope = await commandCancellation_run(() => builtin_play(['f.mise']));
+    expect(mockSetCwd).toHaveBeenCalled();
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
   });

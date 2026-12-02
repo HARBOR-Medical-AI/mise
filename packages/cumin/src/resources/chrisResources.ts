@@ -58,6 +58,14 @@ interface WalkSeen {
   reported: number;
 }
 
+/** One page asked of a resource: what it was asked with, and whether a newer read replaced it. */
+interface PageAsked {
+  /** The parameters asked with; null as `resources_getList` says. */
+  readonly asked: ListOptions | null;
+  /** Whether a newer read of the resource was asked before this one answered. */
+  readonly superseded: boolean;
+}
+
 /**
  * Base class for managing ChRIS resources.
  */
@@ -278,7 +286,8 @@ export class ChRISResource {
       // place; cleared, what is read below is this page's or nobody's.
       this._resourceCollection = null;
       try {
-        const asked: ListOptions | null = await this.resources_getList(pageOptions);
+        const { asked, superseded } = await this.page_ask(pageOptions);
+        if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
         if (!resource_isList(this.collection_read())) {
           // Nothing came, or something that is not a list. For the first
           // page that is how a collection with nothing in it answers. For a
@@ -446,7 +455,8 @@ export class ChRISResource {
       // A fetch that yields nothing leaves the last page's collection in
       // place; cleared, such a fetch is seen for what it is.
       this._resourceCollection = null;
-      const asked: ListOptions | null = await this.resources_getList({ ...options, limit: PAGE_SIZE, offset });
+      const { asked, superseded } = await this.page_ask({ ...options, limit: PAGE_SIZE, offset });
+      if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
       const page: ListResource | Resource | null = this.collection_read();
       if (!resource_isList(page)) {
         throw new Error(`${this._resourceName}: the answer at offset ${offset} is not a list`);
@@ -522,9 +532,9 @@ export class ChRISResource {
     if (options?.limit === undefined) {
       return await this.resources_getAll(options);
     }
-    const results: FilteredResourceData | null = this.resources_filterByFields(
-      await this.resourceFields_get(await this.resources_getList(options))
-    );
+    const { asked, superseded } = await this.page_ask(options);
+    if (superseded) return null;
+    const results: FilteredResourceData | null = this.resources_filterByFields(await this.resourceFields_get(asked));
     if (results && resource_isList(this._resourceCollection)) {
       const total: number = this._resourceCollection.totalCount;
       if (total >= 0) results.totalCount = total;
@@ -662,6 +672,23 @@ export class ChRISResource {
   }
 
   /**
+   * Asks for one page as {@link resources_getList} does, and says whether it
+   * is still the newest read of this resource once it has answered: what the
+   * resource holds is then the newer read's, never this one's.
+   *
+   * @param options - The page and search.
+   * @returns The parameters asked with (null as `resources_getList` says),
+   *   and whether a newer read replaced this one.
+   */
+  private async page_ask(options: Partial<ListOptions>): Promise<PageAsked> {
+    const answer: Promise<ListOptions | null> = this.resources_getList(options);
+    // resources_getList numbers its read before it first waits, so this is its number.
+    const mine: number = this._readSeq;
+    const asked: ListOptions | null = await answer;
+    return { asked, superseded: mine !== this._readSeq };
+  }
+
+  /**
    * Asks CUBE for one page of the collection, as the caller's parameters
    * name it, and keeps what came as the resource's collection and rows.
    *
@@ -674,7 +701,8 @@ export class ChRISResource {
    * @param options - The page and search, as CUBE's query parameters; no
    *   bound named asks for a page of {@link PAGE_SIZE}.
    * @param resourceMethod - The fetch to bind, when one is given.
-   * @returns The parameters asked with; null when the answer was not a list.
+   * @returns The parameters asked with; null when the answer was not a list,
+   *   or when a newer read of this resource was asked before it answered.
    * @throws {Error} What CUBE's answer was, when it refused or did not answer.
    *
    * @example
@@ -714,7 +742,8 @@ export class ChRISResource {
 
     if (!this.resourceMethod) return params;
     const resources: ListResource | Resource | null = await this.resourceMethod(pureparams);
-    if (mine !== this._readSeq) return params;
+    // A newer read was asked meanwhile: this one's caller gets nothing, never the newer one's rows.
+    if (mine !== this._readSeq) return null;
     if (resources == undefined || resources == null) {
       console.log(
         this._resourceName + " resource list returned 'undefined' or 'null'"
