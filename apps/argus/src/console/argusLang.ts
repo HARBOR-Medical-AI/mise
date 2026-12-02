@@ -550,70 +550,18 @@ function attachLines_compose(host: ArgusHost, reveal: boolean): string {
 }
 
 /**
- * Runs one argus-language line.
+ * The frame's own subjects that act on no one pane: VIEW, HEADER, CONSOLE, and a listing's SORT and FILTER.
  *
  * @param host - The surface bindings.
- * @param line - The raw line (already known to start with a reserved subject).
- * @param parsed - The line's words when the caller has split it already, so it is split once.
- * @returns The result text to print; null when the session owns the line.
+ * @param sentence - The sentence.
+ * @param subject - Its subject.
+ * @param words - Its words.
+ * @param verb - Its verb, lowered.
+ * @param arg - Its first argument, lowered.
+ * @param extension - The composition's language, when one is installed.
+ * @returns The result text; undefined when the subject is not one of these, or the verb is not theirs.
  */
-export async function argusLine_run(host: ArgusHost, line: string, parsed?: readonly string[]): Promise<string | null> {
-  const sentence: Sentence | null = parsed === undefined ? sentence_parse(line) : sentence_build(parsed);
-  if (sentence === null) return null;
-  const { subject, words } = sentence;
-  const verb: string = (words[0] ?? '').toLowerCase();
-  const arg: string = (words[1] ?? '').toLowerCase();
-
-  if (subject === 'argus') return verb === 'keys' ? keysHelp_text() : VERB_LINES.join('\n');
-
-  if (subject === 'back') {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    return 'back';
-  }
-
-  if (subject === 'trek') {
-    // The surface claims only a game: `trek --credits` and its kin answer at once in the session, as they always did.
-    if (!trekLine_isGame(['trek', ...words].join(' '))) return null;
-    return host.trek_open(['trek', ...words].join(' '));
-  }
-
-  if (subject === 'stratus' || subject === 'chris') {
-    // The switch between a person's sessions is the door's: the page asks
-    // the porter it came through, and follows (docs/stratus.adoc, D14).
-    if (subject === 'chris') return words.length === 0 ? await host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
-    const cloud: string = (words[0] ?? 'oci').toLowerCase();
-    if (cloud !== 'oci') return `stratus: ${cloud}: the only cloud is oci`;
-    const rest: string[] = words.slice(1).map((word: string): string => word.toLowerCase());
-    if (rest.length > 1) return 'stratus oci: takes one word, read or manage';
-    const said: string | undefined = rest[0];
-    if (said !== undefined && said !== 'read' && said !== 'manage') return `stratus oci: ${said}: unknown word (read looks only; manage may build, tear down and spend, after your password)`;
-    // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
-    const mode: boolean | null = host.manage_is();
-    if (mode !== null) {
-      if (said === 'manage') return mode ? 'stratus oci: MODE MANAGE already' : (await host.elevate_ask('stratus oci manage')) ? 'stratus oci: MODE MANAGE' : 'stratus oci manage: not raised; MODE READ';
-      return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
-    }
-    // Entered as READ: the first line that would act asks the password. `manage` enters MANAGE from the start, for a play nobody attends.
-    const entry: CloudEntry = said === 'manage' ? 'manage' : 'read';
-    return await host.session_switch('stratus', entry === 'manage');
-  }
-
-  if (subject === 'attach') {
-    // The surface holds what a second surface needs: this page reached the
-    // daemon by a URL that carries the attach token, so nothing is asked of
-    // the session to answer this — and nothing could be, since the daemon
-    // deliberately has no route that hands a token out.
-    return attachLines_compose(host, verb === '--reveal' || arg === '--reveal');
-  }
-
-  if (subject === 'dashboard' || subject === 'launcher') {
-    // DASHBOARD-04 on the gutter is the pointer's way in; this is the
-    // keyboard's. `launcher` still answers, since that is what the thing
-    // was called before it had a block of its own.
-    host.launcher_enter();
-    return 'dashboard';
-  }
-
+function frameSubject_run(host: ArgusHost, sentence: Sentence, subject: string, words: readonly string[], verb: string, arg: string, extension: LanguageExtension | null): string | undefined {
   if (subject === 'view') {
     const views: Record<string, { button: string; primary: string }> = { files: { button: 'gutter-files', primary: 'files' }, ...(extension?.views ?? {}) };
     const view: { button: string; primary: string } | undefined = views[verb];
@@ -690,25 +638,21 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
       return text === '' ? `${subject} filter off` : `${subject} filtered: ${text}`;
     }
   }
+  return undefined;
+}
 
-  // A composition's subject: its handler, given the pane once it is asked for.
-  if (extension !== null && !FRAME_SUBJECTS.has(subject)) {
-    const handled: Promise<string | null> | string | null | undefined = extension.run(host, sentence, (): string | null => target_resolve(host, sentence.target));
-    if (handled !== undefined) return handled;
-  }
-
-  if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
-  if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
-  if (subject === 'desktop') {
-    return desktop_handle(host, verb, words[1]);
-  }
-
-  // Everything below acts on a pane.
-  const paneId: string | null = target_resolve(host, sentence.target);
-  if (paneId === null) return `${subject}: no target pane (nothing focused?)`;
-
-
-
+/**
+ * The subjects that act on one pane, the target resolved: PANE and FILE.
+ *
+ * @param host - The surface bindings.
+ * @param subject - The sentence's subject.
+ * @param words - Its words.
+ * @param verb - Its verb, lowered.
+ * @param arg - Its first argument, lowered.
+ * @param paneId - The pane it acts on.
+ * @returns The result text; null when the session owns the line.
+ */
+function paneSubject_run(host: ArgusHost, subject: string, words: readonly string[], verb: string, arg: string, paneId: string): string | null {
   if (subject === 'pane') {
     if (verb === 'split') {
       if (!side_is(arg)) return 'pane split left|right|above|below';
@@ -794,8 +738,93 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
     }
     return 'file home|back|download|delete|sort|filter|follow|root|list|cards|preview';
   }
-
   return null;
+}
+
+/**
+ * Runs one argus-language line.
+ *
+ * @param host - The surface bindings.
+ * @param line - The raw line (already known to start with a reserved subject).
+ * @param parsed - The line's words when the caller has split it already, so it is split once.
+ * @returns The result text to print; null when the session owns the line.
+ */
+export async function argusLine_run(host: ArgusHost, line: string, parsed?: readonly string[]): Promise<string | null> {
+  const sentence: Sentence | null = parsed === undefined ? sentence_parse(line) : sentence_build(parsed);
+  if (sentence === null) return null;
+  const { subject, words } = sentence;
+  const verb: string = (words[0] ?? '').toLowerCase();
+  const arg: string = (words[1] ?? '').toLowerCase();
+
+  if (subject === 'argus') return verb === 'keys' ? keysHelp_text() : VERB_LINES.join('\n');
+
+  if (subject === 'back') {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return 'back';
+  }
+
+  if (subject === 'trek') {
+    // The surface claims only a game: `trek --credits` and its kin answer at once in the session, as they always did.
+    if (!trekLine_isGame(['trek', ...words].join(' '))) return null;
+    return host.trek_open(['trek', ...words].join(' '));
+  }
+
+  if (subject === 'stratus' || subject === 'chris') {
+    // The switch between a person's sessions is the door's: the page asks
+    // the porter it came through, and follows (docs/stratus.adoc, D14).
+    if (subject === 'chris') return words.length === 0 ? await host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
+    const cloud: string = (words[0] ?? 'oci').toLowerCase();
+    if (cloud !== 'oci') return `stratus: ${cloud}: the only cloud is oci`;
+    const rest: string[] = words.slice(1).map((word: string): string => word.toLowerCase());
+    if (rest.length > 1) return 'stratus oci: takes one word, read or manage';
+    const said: string | undefined = rest[0];
+    if (said !== undefined && said !== 'read' && said !== 'manage') return `stratus oci: ${said}: unknown word (read looks only; manage may build, tear down and spend, after your password)`;
+    // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
+    const mode: boolean | null = host.manage_is();
+    if (mode !== null) {
+      if (said === 'manage') return mode ? 'stratus oci: MODE MANAGE already' : (await host.elevate_ask('stratus oci manage')) ? 'stratus oci: MODE MANAGE' : 'stratus oci manage: not raised; MODE READ';
+      return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
+    }
+    // Entered as READ: the first line that would act asks the password. `manage` enters MANAGE from the start, for a play nobody attends.
+    const entry: CloudEntry = said === 'manage' ? 'manage' : 'read';
+    return await host.session_switch('stratus', entry === 'manage');
+  }
+
+  if (subject === 'attach') {
+    // The surface holds what a second surface needs: this page reached the
+    // daemon by a URL that carries the attach token, so nothing is asked of
+    // the session to answer this — and nothing could be, since the daemon
+    // deliberately has no route that hands a token out.
+    return attachLines_compose(host, verb === '--reveal' || arg === '--reveal');
+  }
+
+  if (subject === 'dashboard' || subject === 'launcher') {
+    // DASHBOARD-04 on the gutter is the pointer's way in; this is the
+    // keyboard's. `launcher` still answers, since that is what the thing
+    // was called before it had a block of its own.
+    host.launcher_enter();
+    return 'dashboard';
+  }
+
+  const framed: string | undefined = frameSubject_run(host, sentence, subject, words, verb, arg, extension);
+  if (framed !== undefined) return framed;
+
+  // A composition's subject: its handler, given the pane once it is asked for.
+  if (extension !== null && !FRAME_SUBJECTS.has(subject)) {
+    const handled: Promise<string | null> | string | null | undefined = extension.run(host, sentence, (): string | null => target_resolve(host, sentence.target));
+    if (handled !== undefined) return handled;
+  }
+
+  if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
+  if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
+  if (subject === 'desktop') {
+    return desktop_handle(host, verb, words[1]);
+  }
+
+  // Everything below acts on a pane.
+  const paneId: string | null = target_resolve(host, sentence.target);
+  if (paneId === null) return `${subject}: no target pane (nothing focused?)`;
+  return paneSubject_run(host, subject, words, verb, arg, paneId);
 }
 
 /**

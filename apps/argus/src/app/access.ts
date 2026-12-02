@@ -117,6 +117,48 @@ function holder_said(holder: FeedHolder): string {
 }
 
 /**
+ * A feed's holders as marks: one per user, group, or everyone, each with its × that asks before it stops sharing.
+ *
+ * @param holders - Who holds the feed.
+ * @param removePress - Called with a holder whose × is pressed.
+ * @returns The marks.
+ */
+function holderMarks_build(holders: FeedHolders, removePress: (holder: FeedHolder) => void): HTMLElement {
+  const marks: HTMLSpanElement = document.createElement('span');
+  marks.className = 'holder-marks';
+  const all: FeedHolder[] = [
+    ...holders.users.map((name: string): FeedHolder => ({ kind: 'user', name })),
+    ...holders.groups.map((name: string): FeedHolder => ({ kind: 'group', name })),
+    ...(holders.public ? [{ kind: 'public' } as FeedHolder] : []),
+  ];
+  if (all.length === 0) {
+    marks.textContent = 'SHARED WITH NOBODY';
+    return marks;
+  }
+  marks.append('SHARED WITH ');
+  for (const holder of all) {
+    const mark: HTMLSpanElement = document.createElement('span');
+    mark.className = `holder-mark holder-${holder.kind}`;
+    mark.title = holder_said(holder);
+    const name: HTMLSpanElement = document.createElement('span');
+    name.className = 'holder-mark-name';
+    name.textContent = holder_said(holder);
+    mark.append(name);
+    const remove: HTMLSpanElement = document.createElement('span');
+    remove.className = 'holder-mark-x';
+    remove.title = `stop sharing with ${holder_said(holder)} (asks first)`;
+    remove.textContent = '×';
+    remove.addEventListener('click', (event: MouseEvent): void => {
+      event.stopPropagation();
+      removePress(holder);
+    });
+    mark.append(remove);
+    marks.append(mark);
+  }
+  return marks;
+}
+
+/**
  * Wires the access verbs to a host.
  *
  * @param context - The console and the wire.
@@ -152,40 +194,7 @@ export function access_wire(context: Pick<HostContext, 'terminal' | 'client'>, h
     if (await lineVisible_run(context, holderLine_format(feedId, holder))) hooks.changed(feedId);
   };
 
-  const holders_build = (paneId: string, feedId: number, holders: FeedHolders): HTMLElement => {
-    const marks: HTMLSpanElement = document.createElement('span');
-    marks.className = 'holder-marks';
-    const all: FeedHolder[] = [
-      ...holders.users.map((name: string): FeedHolder => ({ kind: 'user', name })),
-      ...holders.groups.map((name: string): FeedHolder => ({ kind: 'group', name })),
-      ...(holders.public ? [{ kind: 'public' } as FeedHolder] : []),
-    ];
-    if (all.length === 0) {
-      marks.textContent = 'SHARED WITH NOBODY';
-      return marks;
-    }
-    marks.append('SHARED WITH ');
-    for (const holder of all) {
-      const mark: HTMLSpanElement = document.createElement('span');
-      mark.className = `holder-mark holder-${holder.kind}`;
-      mark.title = holder_said(holder);
-      const name: HTMLSpanElement = document.createElement('span');
-      name.className = 'holder-mark-name';
-      name.textContent = holder_said(holder);
-      mark.append(name);
-      const remove: HTMLSpanElement = document.createElement('span');
-      remove.className = 'holder-mark-x';
-      remove.title = `stop sharing with ${holder_said(holder)} (asks first)`;
-      remove.textContent = '×';
-      remove.addEventListener('click', (event: MouseEvent): void => {
-        event.stopPropagation();
-        void holder_remove(paneId, feedId, holder);
-      });
-      mark.append(remove);
-      marks.append(mark);
-    }
-    return marks;
-  };
+  const holders_build = (paneId: string, feedId: number, holders: FeedHolders): HTMLElement => holderMarks_build(holders, (holder: FeedHolder): void => { void holder_remove(paneId, feedId, holder); });
 
   const share_choose = async (paneId: string, feedId: number): Promise<void> => {
     for (;;) {

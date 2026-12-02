@@ -1,0 +1,89 @@
+{
+  "chrome": {
+    "did": [
+      "sound audio3",
+      "sound audio3",
+      "spawn f1 empty col false",
+      "sound audio3",
+      "sound audio3",
+      "move f1 right",
+      "follow_set f1 false",
+      "sound audio3",
+      "rooted_walk f1 ~",
+      "rooted_back f1",
+      "mkdir f1 /home/ada/here",
+      "refresh f1 /home/ada/here",
+      "leaf_close f1",
+      "orphans",
+      "sound audio3",
+      "line cd '/proc/jobs/feed_7/pl-dircopy_12/data'",
+      "sound audio3",
+      "process d2 {\"input\":\"/proc/jobs/feed_7/pl-dircopy_12/data\",\"feed\":7,\"node\":12}",
+      "sound audio3",
+      "line cd \"/proc/jobs/feed_7\"",
+      "sound audio3",
+      "overlay_back d2",
+      "sound audio3",
+      "detail_clear",
+      "sound audio3",
+      "refresh",
+      "sound audio3"
+    ],
+    "splitters": [
+      "false this pane moves right [keys 38M]",
+      "true this pane moves above [keys 39M]"
+    ],
+    "titles": [
+      "bind this browser to the session cwd (the console's browser)",
+      "unbind from the cwd: this browser keeps its own place",
+      " [keys 34]",
+      " [keys 28]",
+      " [keys 32]",
+      "",
+      " [keys 30]",
+      "new pane opens right [keys 38]",
+      "new pane opens above [keys 39]",
+      "zoom [keys 12]",
+      "close [keys 13]"
+    ],
+    "cwd": [
+      "FOLLOW CWD pacs-capsule drawer-cwdbind",
+      "ROOT HERE pacs-capsule drawer-cwdbind drawer-bind-selected"
+    ],
+    "labels": [
+      "CWD"
+    ],
+    "children": [
+      "ENTER NODE | move the session into the indicated node (its data directory)",
+      "PROCESS NODE | run an executable on the indicated node's output (a catalogue opens beside)",
+      "ENTER FEED | move the session into the feed on stage (or the one picked in the roster)",
+      "BACK | return to the previous listing inside the node",
+      "CLEAR DETAIL | dismiss the node facts (a click on empty space does too)",
+      "REFRESH | revisit the feed now (a watch keeps sampling it while it runs)"
+    ],
+    "mode": "split"
+  },
+  "overlay": {
+    "did": [
+      "list d1 /proc/jobs/feed_7/pl-dircopy_12/data",
+      "note dag: /proc/jobs/feed_7/pl-dircopy_12/data: a node is already open here — flew back out",
+      "flight_back",
+      "regard d1 /proc/jobs/feed_7/pl-dircopy_12/data/a.csv",
+      "regard d1 /proc/jobs/feed_7/pl-dircopy_12/data/b.bad",
+      "regard d1 /proc/jobs/feed_7/pl-dircopy_12/data/v.nii",
+      "image d1 /proc/jobs/feed_7/pl-dircopy_12/data/v.nii",
+      "note image: opened",
+      "list d1 /proc/jobs/feed_7/pl-dircopy_12/data/sub",
+      "shown files-content-view files-table-view - - -",
+      "flight_back",
+      "escape true false",
+      "escape false false",
+      "list d1 /proc/jobs/feed_7/pl-dircopy_12/data",
+      "flight_back",
+      "sound audio3",
+      "escape false false",
+      "list d1 /proc/jobs/feed_7/pl-dircopy_12/data"
+    ],
+    "markup": "<div class=\"node-overlay\" aria-label=\"inside /proc/jobs/feed_7/pl-dircopy_12/data\"><div class=\"files-body node-overlay-body\" style=\"--roster-frame-h: 0px; --mode-frame-top: 0px;\"><div class=\"mode-frame\"><button type=\"button\" class=\"strategy-pill node-overlay-exit\" title=\"leave the node (Esc)\">EXIT NODE</button><button class=\"files-back\">BACK</button><span class=\"listing-zone files-row-zone\" hidden=\"\"></span></div><div class=\"files-panel listing-framed\" style=\"--roster-cols: 5.2rem 2.4em minmax(12em, 1fr) 6em 6em 7em 10em;\"><div class=\"roster-order\"><div class=\"roster-caps\"><span></span><span></span><button class=\"roster-cap roster-active\" data-key=\"name\" title=\"sort by name (again to reverse)\"><span class=\"roster-cap-words\">NAME ▲</span><span class=\"roster-grip\" title=\"drag to size the column; press twice to give it back\" data-wired=\"1\"></span></button><button class=\"roster-cap\" data-key=\"type\" title=\"sort by type (again to reverse)\"><span class=\"roster-cap-words\">TYPE</span><span class=\"roster-grip\" title=\"drag to size the column; press twice to give it back\" data-wired=\"1\"></span></button><button class=\"roster-cap\" data-key=\"size\" title=\"sort by size (again to reverse)\"><span class=\"roster-cap-words\">SIZE</span><span class=\"roster-grip\" title=\"drag to size the column; press twice to give it back\" data-wired=\"1\"></span></button><button class=\"roster-cap\" data-key=\"date\" title=\"sort by date (again to reverse)\"><span class=\"roster-cap-words\">DATE</span><span class=\"roster-grip\" title=\"drag to size the column; press twice to give it back\" data-wired=\"1\"></span></button><button class=\"roster-cap\" data-key=\"owner\" title=\"sort by owner (again to reverse)\"><span class=\"roster-cap-words\">OWNER</span></button></div><div class=\"roster-filter\" hidden=\"\"><span class=\"roster-filter-glyph\">FILTER :</span><input class=\"roster-filter-input\" placeholder=\"text, or column:text (e.g. owner:<user> status:error)\" autocomplete=\"off\"></div></div><div class=\"listing-field holds-more\" data-more=\"wired\"><button type=\"button\" class=\"more-chip\" hidden=\"\"></button><section class=\"listing-block\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12/data\"><header class=\"files-path files-crumbs\"><button class=\"files-crumb\" data-path=\"/\" title=\"go to /\">/</button><button class=\"files-crumb\" data-path=\"/proc\" title=\"go to /proc\">proc</button>/<button class=\"files-crumb\" data-path=\"/proc/jobs\" title=\"go to /proc/jobs\">jobs</button>/<button class=\"files-crumb\" data-path=\"/proc/jobs/feed_7\" title=\"go to /proc/jobs/feed_7\">feed_7</button>/<button class=\"files-crumb\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12\" title=\"go to /proc/jobs/feed_7/pl-dircopy_12\">pl-dircopy_12</button>/<span class=\"files-crumb files-crumb-here\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12/data\">data</span><div class=\"link-line\" data-link=\"http://localhost/#/proc/jobs/feed_7/pl-dircopy_12/data\" title=\"a link that opens ARGUS at /proc/jobs/feed_7/pl-dircopy_12/data — press to copy\"><button type=\"button\" class=\"link-pill\">LINK</button><span class=\"link-address\">http://localhost/#/proc/jobs/feed_7/pl-dircopy_12/data</span></div></header><div class=\"listing-rows\"><div class=\"listing-row files-row files-type-dir files-lead-up listing-lead listing-activatable\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12\"><span class=\"listing-index\" data-address=\"/proc/jobs/feed_7/pl-dircopy_12\"></span><span class=\"files-control files-glyph files-glyph-dir files-capsule listing-control\"></span><span class=\"files-name\">EXIT NODE</span><span class=\"files-type\"></span><span class=\"files-size\"></span><span class=\"files-date\"></span><span class=\"files-owner\"></span></div><div class=\"listing-row files-row files-type-file listing-activatable\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12/data/a.csv\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12/data/a.csv\"><span class=\"listing-index\" data-address=\"/proc/jobs/feed_7/pl-dircopy_12/data/a.csv\">1</span><span class=\"files-control files-glyph files-glyph-file files-capsule listing-control\"></span><span class=\"files-name\">a.csv</span><span class=\"files-type\">file</span><span class=\"files-size\">1</span><span class=\"files-date\">2026-11-30</span><span class=\"files-owner\">ada</span></div><div class=\"listing-row files-row files-type-file listing-activatable\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12/data/b.bad\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12/data/b.bad\"><span class=\"listing-index\" data-address=\"/proc/jobs/feed_7/pl-dircopy_12/data/b.bad\">2</span><span class=\"files-control files-glyph files-glyph-file files-capsule listing-control\"></span><span class=\"files-name\">b.bad</span><span class=\"files-type\">file</span><span class=\"files-size\">1</span><span class=\"files-date\">2026-11-30</span><span class=\"files-owner\">ada</span></div><div class=\"listing-row files-row files-type-dir listing-activatable\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12/data/sub\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12/data/sub\"><span class=\"listing-index\" data-address=\"/proc/jobs/feed_7/pl-dircopy_12/data/sub\">3</span><span class=\"files-control files-glyph files-glyph-dir files-capsule listing-control\"></span><span class=\"files-name\">sub</span><span class=\"files-type\">dir</span><span class=\"files-size\"></span><span class=\"files-date\">2026-11-30</span><span class=\"files-owner\">ada</span></div><div class=\"listing-row files-row files-type-file listing-activatable\" data-key=\"/proc/jobs/feed_7/pl-dircopy_12/data/v.nii\" data-path=\"/proc/jobs/feed_7/pl-dircopy_12/data/v.nii\"><span class=\"listing-index\" data-address=\"/proc/jobs/feed_7/pl-dircopy_12/data/v.nii\">4</span><span class=\"files-control files-glyph files-glyph-file files-capsule listing-control\"></span><span class=\"files-name\">v.nii</span><span class=\"files-type\">file</span><span class=\"files-size\">1</span><span class=\"files-date\">2026-11-30</span><span class=\"files-owner\">ada</span></div></div></section></div></div></div></div>"
+  }
+}

@@ -152,39 +152,7 @@ export class IndexInstrument {
     const sweeping: boolean = warmup !== undefined && warmup.sweeping !== false;
 
     // The index row: what the index holds and whether anything ails it.
-    const holds: string = this.counts !== null
-      ? `${count_format(this.counts.jobs)} JOBS · ${count_format(this.counts.feeds)} FEEDS`
-      : '';
-    if (failures.length > 0) {
-      rows.push({
-        label: 'INDEX',
-        bar: null,
-        value: `${holds}${holds ? ' · ' : ''}FAILED: ${failures.map((f) => f.label.toUpperCase()).join(' ')}`,
-        title: failures.map((f) => `${f.label}: ${f.message}`).join('\n'),
-        degraded: true,
-      });
-    } else if (sweeping && warmup !== undefined) {
-      const state: string = (warmup.state ?? 'cold').toUpperCase();
-      rows.push({
-        label: 'INDEX',
-        bar: {
-          loaded: warmup.loaded,
-          total: warmup.total ?? 0,
-          state: warmup.state === 'failed' ? 'failed' : 'running',
-        },
-        value: `SWEEP ${count_format(warmup.loaded)} / ${warmup.total !== undefined ? count_format(warmup.total) : '?'} · ${state}`,
-        title: 'The global topology sweep: every plugin instance CUBE holds, walked page by page.',
-        degraded: warmup.state === 'failed',
-      });
-    } else {
-      rows.push({
-        label: 'INDEX',
-        bar: null,
-        value: holds ? `${holds} · CURRENT` : 'CURRENT',
-        title: 'Nothing is moving: the process index is whole and current.',
-        degraded: false,
-      });
-    }
+    rows.push(this.indexRow_compose(warmup, failures, sweeping));
 
     // The lab's pulse: what is running, what waits, what went wrong. The
     // errored figure is a press: it opens the roster filtered to those feeds.
@@ -204,6 +172,86 @@ export class IndexInstrument {
 
     // Every feed's topology walk in flight, earliest first, and the walks
     // that stopped while their failure is remembered.
+    for (const row of this.walkRows_compose(warmup)) rows.push(row);
+
+    // The roster's own walk: the delta, or the ten-minute full walk.
+    if (warmup?.roster !== undefined) {
+      rows.push({
+        label: 'ROSTER',
+        bar: null,
+        value: warmup.roster === 'full' ? 'FULL WALK · every feed the identity can see' : 'DELTA · feeds newer than the roster knows',
+        title: 'The roster is being brought up to date; the listing answered from the cache and refreshes when arrivals land.',
+        degraded: false,
+      });
+    }
+
+    // Roster arrivals: feeds the index gained in the last half minute.
+    const arrived: number[] = warmup?.arrived ?? [];
+    if (arrived.length > 0) {
+      rows.push({
+        label: 'ARRIVED',
+        bar: null,
+        value: arrived.length <= 3 ? arrived.map((id: number): string => `FEED ${id}`).join(' · ') : `${arrived.length} FEEDS`,
+        title: 'Feeds the roster gained: created here, or shared with this identity.',
+        degraded: false,
+      });
+    }
+    return rows;
+  }
+
+  /**
+   * The INDEX row: what the index holds, and whether anything ails it (failed, sweeping, or whole and current).
+   *
+   * @param warmup - The warmup the context carries.
+   * @param failures - The warmups that failed.
+   * @param sweeping - Whether the global sweep runs.
+   * @returns The row.
+   */
+  private indexRow_compose(warmup: PromptContext['procWarmup'], failures: NonNullable<PromptContext['warmupFailures']>, sweeping: boolean): IndexRow {
+    const holds: string = this.counts !== null
+      ? `${count_format(this.counts.jobs)} JOBS · ${count_format(this.counts.feeds)} FEEDS`
+      : '';
+    if (failures.length > 0) {
+      return {
+        label: 'INDEX',
+        bar: null,
+        value: `${holds}${holds ? ' · ' : ''}FAILED: ${failures.map((f) => f.label.toUpperCase()).join(' ')}`,
+        title: failures.map((f) => `${f.label}: ${f.message}`).join('\n'),
+        degraded: true,
+      };
+    } else if (sweeping && warmup !== undefined) {
+      const state: string = (warmup.state ?? 'cold').toUpperCase();
+      return {
+        label: 'INDEX',
+        bar: {
+          loaded: warmup.loaded,
+          total: warmup.total ?? 0,
+          state: warmup.state === 'failed' ? 'failed' : 'running',
+        },
+        value: `SWEEP ${count_format(warmup.loaded)} / ${warmup.total !== undefined ? count_format(warmup.total) : '?'} · ${state}`,
+        title: 'The global topology sweep: every plugin instance CUBE holds, walked page by page.',
+        degraded: warmup.state === 'failed',
+      };
+    } else {
+      return {
+        label: 'INDEX',
+        bar: null,
+        value: holds ? `${holds} · CURRENT` : 'CURRENT',
+        title: 'Nothing is moving: the process index is whole and current.',
+        degraded: false,
+      };
+    }
+  }
+
+  /**
+   * A row for every feed's topology walk in flight, earliest first, and for each walk that stopped while its failure is
+   * remembered; the ETA samples of walks no longer in flight are let go first.
+   *
+   * @param warmup - The warmup the context carries.
+   * @returns The rows.
+   */
+  private walkRows_compose(warmup: PromptContext['procWarmup']): IndexRow[] {
+    const rows: IndexRow[] = [];
     const walks = warmup?.feeds ?? (warmup?.feed !== undefined ? [warmup.feed] : []);
     for (const known of Array.from(this.walkSamples.keys())) {
       if (!walks.some((w): boolean => w.id === known)) this.walkSamples.delete(known);
@@ -228,29 +276,6 @@ export class IndexInstrument {
           degraded: false,
         });
       }
-    }
-
-    // The roster's own walk: the delta, or the ten-minute full walk.
-    if (warmup?.roster !== undefined) {
-      rows.push({
-        label: 'ROSTER',
-        bar: null,
-        value: warmup.roster === 'full' ? 'FULL WALK · every feed the identity can see' : 'DELTA · feeds newer than the roster knows',
-        title: 'The roster is being brought up to date; the listing answered from the cache and refreshes when arrivals land.',
-        degraded: false,
-      });
-    }
-
-    // Roster arrivals: feeds the index gained in the last half minute.
-    const arrived: number[] = warmup?.arrived ?? [];
-    if (arrived.length > 0) {
-      rows.push({
-        label: 'ARRIVED',
-        bar: null,
-        value: arrived.length <= 3 ? arrived.map((id: number): string => `FEED ${id}`).join(' · ') : `${arrived.length} FEEDS`,
-        title: 'Feeds the roster gained: created here, or shared with this identity.',
-        degraded: false,
-      });
     }
     return rows;
   }

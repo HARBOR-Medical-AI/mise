@@ -68,6 +68,153 @@ interface OverlayRecord {
 }
 
 /**
+ * A file pressed inside a node: an indication on the pane's own group, then an image beside the graph, a picture, a
+ * table, or text, unless a slaved viewer already shows it.
+ *
+ * @param context - The subjects and the console.
+ * @param hooks - The image open and the file reads.
+ * @param id - The pane.
+ * @param panel - The node's browser.
+ * @param path - The file.
+ */
+function nodeFile_show(context: Pick<HostContext, 'panels' | 'paneInstance_get' | 'subjects' | 'sound' | 'terminal'>, hooks: NodeOverlayHooks, id: string, panel: FilesPanel, path: string): void {
+  const { subjects } = context;
+  // A file click inside the node is an indication on the DAG pane's own
+  // group (the overlay shares its identity), feeding any slaved viewer.
+  subjects.regard_write(id, { address: path, modelKind: 'fs.file' });
+  if (subjects.groupHasViewer(id)) return;
+  // A run's own output is usually a volume, and a volume is an image:
+  // it opens beside the graph, joined to its group, exactly as it does
+  // from the browser. Reading it as text is what the kernel refuses.
+  if (hooks.imagery_is(path)) {
+    void hooks.image_open(id, path).then((line: string): void => context.terminal.line_note(line));
+    return;
+  }
+  if (extension_isImage(path)) {
+    panel.contentImage_show(path, hooks.vfsUrl_build(path));
+    return;
+  }
+  void hooks.fileText_fetch(path).then((read: FileText): void => {
+    if (!read.ok) {
+      panel.contentRefused_show(path, read.text);
+      return;
+    }
+    // A CSV is a table, and every table on this surface is a listing.
+    if (hooks.tableFile_is(path)) panel.contentTable_show(path, read.text);
+    else panel.content_show(path, read.text);
+  });
+}
+
+/** A node overlay's parts, as it is made. */
+interface OverlayParts {
+  /** The overlay itself. */
+  element: HTMLElement;
+  /** EXIT NODE, first on its frame. */
+  exit: HTMLButtonElement;
+  /** Where the node's browser goes. */
+  panelMount: HTMLElement;
+}
+
+/**
+ * The overlay's element: a files body like any other, its frame led by EXIT NODE.
+ *
+ * @param hooks - The body's stamp.
+ * @param vfsPath - The node's directory.
+ * @returns The element, its EXIT NODE, and the mount its browser goes in.
+ * @throws {Error} When the files body's template has no `.files-panel`.
+ */
+function overlay_make(hooks: NodeOverlayHooks, vfsPath: string): OverlayParts {
+  const element: HTMLElement = document.createElement('div');
+  element.className = 'node-overlay';
+  element.setAttribute('aria-label', `inside ${vfsPath}`);
+  // The node's browser is a files body like any other: the same frame
+  // (rule, elbow, spine, mode bar) and the same caps grid. It covers the
+  // pane's own frame, so one frame stands — a strip of its own above it
+  // left the pane's elbow hanging beside it, and the breadcrumb already
+  // says where inside the node the operator is.
+  const body: HTMLElement = hooks.filesBody_stamp();
+  body.classList.add('node-overlay-body');
+  // The way out is a control on the frame, first among the field's verbs
+  // and beside BACK: a phone has no Esc. It leaves the node, as its word
+  // says, from wherever inside it; Esc keeps its gentler first step back
+  // to the listing.
+  const exit: HTMLButtonElement = document.createElement('button');
+  exit.type = 'button';
+  exit.className = 'strategy-pill node-overlay-exit';
+  exit.title = 'leave the node (Esc)';
+  exit.textContent = 'EXIT NODE';
+  body.querySelector('.mode-frame')?.prepend(exit);
+  element.append(body);
+  const panelMount: HTMLElement | null = body.querySelector<HTMLElement>('.files-panel');
+  if (panelMount === null) throw new Error('pane template is missing .files-panel');
+  return { element, exit, panelMount };
+}
+
+/**
+ * The node's browser: a listing with the browser's own row verbs, an indication its regard on the pane's group.
+ *
+ * @param context - The subjects.
+ * @param hooks - The row verbs and the preview provider.
+ * @param id - The pane.
+ * @param panelMount - Where it goes.
+ * @param activate - What a row's activation does.
+ * @returns The browser.
+ */
+function overlayPanel_make(context: Pick<HostContext, 'panels' | 'paneInstance_get' | 'subjects' | 'sound' | 'terminal'>, hooks: NodeOverlayHooks, id: string, panelMount: HTMLElement, activate: (action: FileAction) => void): FilesPanel {
+  const { subjects } = context;
+  const panel: FilesPanel = new FilesPanel(panelMount, activate, hooks.previewProvider);
+  // A listing inside a node is a listing. Declaring no row verbs left the
+  // façade with nothing to hide behind an indication, so it kept its old
+  // bargain — one click activates — and the node's browser alone behaved
+  // unlike every other listing on the surface: a click walked into the
+  // row instead of indicating it, and the frame never opened. The verbs
+  // are the same ones the browser offers, computed by the same roster, so
+  // a node's own `data` is offered PROCESS here exactly as it is outside.
+  panel.rowVerbs_declare(
+    (entry: FsListingEntry, path: string) => hooks.rowVerbs_build(id, entry, path),
+    (_entry: FsListingEntry, path: string): void => {
+      // Indicating IS the regard, on the DAG pane's own group: the
+      // overlay shares its identity, so a slaved viewer follows.
+      subjects.regard_write(id, { address: path, modelKind: 'fs.file' });
+    },
+  );
+  return panel;
+}
+
+/** The scene a pane flies in: back out of a node, or into one. */
+interface Flier {
+  /** Flies back out, then calls on. */
+  flight_back: (onDone: () => void) => void;
+  /** Flies into a node; false when the graph has no such node. */
+  node_flyTo: (instanceID: number) => boolean;
+}
+
+/**
+ * Closes a pane's node overlay: the record let go, the camera flown back out, the element removed when it lands.
+ *
+ * @param records - The open overlays, by pane.
+ * @param flierFind - The scene a pane flies in.
+ * @param id - The pane.
+ * @param onDone - Called once it is closed (at once when none was open).
+ */
+function overlay_close(records: Map<string, OverlayRecord>, flierFind: (id: string) => Flier | undefined, id: string, onDone?: () => void): void {
+  const record: OverlayRecord | undefined = records.get(id);
+  if (record === undefined) {
+    onDone?.();
+    return;
+  }
+  records.delete(id);
+  record.element.classList.remove('node-overlay-open');
+  const finish = (): void => {
+    record.element.remove();
+    onDone?.();
+  };
+  const flier = flierFind(id);
+  if (flier !== undefined) flier.flight_back(finish);
+  else finish();
+}
+
+/**
  * Wires the node overlay to a host.
  *
  * @param context - The panels (the scene a pane flies in), the pane mounts, the subjects, the sound and the console.
@@ -75,29 +222,14 @@ interface OverlayRecord {
  * @returns The overlay verbs.
  */
 export function nodeOverlay_wire(context: Pick<HostContext, 'panels' | 'paneInstance_get' | 'subjects' | 'sound' | 'terminal'>, hooks: NodeOverlayHooks): NodeOverlay {
-  const { panels, paneInstance_get, subjects } = context;
+  const { panels, paneInstance_get } = context;
   const records: Map<string, OverlayRecord> = new Map();
 
   /** The scene a pane flies in: the DAG pane's or the universe's. */
-  const flier_find = (id: string): { flight_back: (onDone: () => void) => void; node_flyTo: (instanceID: number) => boolean } | undefined =>
+  const flier_find = (id: string): Flier | undefined =>
     panels.get('dag', id) ?? panels.get('universe', id);
 
-  const close = (id: string, onDone?: () => void): void => {
-    const record: OverlayRecord | undefined = records.get(id);
-    if (record === undefined) {
-      onDone?.();
-      return;
-    }
-    records.delete(id);
-    record.element.classList.remove('node-overlay-open');
-    const finish = (): void => {
-      record.element.remove();
-      onDone?.();
-    };
-    const flier = flier_find(id);
-    if (flier !== undefined) flier.flight_back(finish);
-    else finish();
-  };
+  const close = (...args: [id: string, onDone?: () => void]): void => { overlay_close(records, flier_find, ...args); };
 
   /** What a click on a row inside the node does: a walk, a hop, an exit, or a file shown. */
   const action_take = (id: string, vfsPath: string, panel: FilesPanel, history: string[], action: FileAction): void => {
@@ -131,30 +263,7 @@ export function nodeOverlay_wire(context: Pick<HostContext, 'panels' | 'paneInst
       hooks.rootedListing_show(id, panel, action.path);
       return;
     }
-    // A file click inside the node is an indication on the DAG pane's own
-    // group (the overlay shares its identity), feeding any slaved viewer.
-    subjects.regard_write(id, { address: action.path, modelKind: 'fs.file' });
-    if (subjects.groupHasViewer(id)) return;
-    // A run's own output is usually a volume, and a volume is an image:
-    // it opens beside the graph, joined to its group, exactly as it does
-    // from the browser. Reading it as text is what the kernel refuses.
-    if (hooks.imagery_is(action.path)) {
-      void hooks.image_open(id, action.path).then((line: string): void => context.terminal.line_note(line));
-      return;
-    }
-    if (extension_isImage(action.path)) {
-      panel.contentImage_show(action.path, hooks.vfsUrl_build(action.path));
-      return;
-    }
-    void hooks.fileText_fetch(action.path).then((read: FileText): void => {
-      if (!read.ok) {
-        panel.contentRefused_show(action.path, read.text);
-        return;
-      }
-      // A CSV is a table, and every table on this surface is a listing.
-      if (hooks.tableFile_is(action.path)) panel.contentTable_show(action.path, read.text);
-      else panel.content_show(action.path, read.text);
-    });
+    nodeFile_show(context, hooks, id, panel, action.path);
   };
 
   const open = (id: string, vfsPath: string): void => {
@@ -182,46 +291,9 @@ export function nodeOverlay_wire(context: Pick<HostContext, 'panels' | 'paneInst
       flier_find(id)?.flight_back((): void => undefined);
       return;
     }
-    const element: HTMLElement = document.createElement('div');
-    element.className = 'node-overlay';
-    element.setAttribute('aria-label', `inside ${vfsPath}`);
-    // The node's browser is a files body like any other: the same frame
-    // (rule, elbow, spine, mode bar) and the same caps grid. It covers the
-    // pane's own frame, so one frame stands — a strip of its own above it
-    // left the pane's elbow hanging beside it, and the breadcrumb already
-    // says where inside the node the operator is.
-    const body: HTMLElement = hooks.filesBody_stamp();
-    body.classList.add('node-overlay-body');
-    // The way out is a control on the frame, first among the field's verbs
-    // and beside BACK: a phone has no Esc. It leaves the node, as its word
-    // says, from wherever inside it; Esc keeps its gentler first step back
-    // to the listing.
-    const exit: HTMLButtonElement = document.createElement('button');
-    exit.type = 'button';
-    exit.className = 'strategy-pill node-overlay-exit';
-    exit.title = 'leave the node (Esc)';
-    exit.textContent = 'EXIT NODE';
-    body.querySelector('.mode-frame')?.prepend(exit);
-    element.append(body);
-    const panelMount: HTMLElement | null = body.querySelector<HTMLElement>('.files-panel');
-    if (panelMount === null) throw new Error('pane template is missing .files-panel');
+    const { element, exit, panelMount } = overlay_make(hooks, vfsPath);
     const history: string[] = [];
-    const panel: FilesPanel = new FilesPanel(panelMount, (action: FileAction): void => action_take(id, vfsPath, panel, history, action), hooks.previewProvider);
-    // A listing inside a node is a listing. Declaring no row verbs left the
-    // façade with nothing to hide behind an indication, so it kept its old
-    // bargain — one click activates — and the node's browser alone behaved
-    // unlike every other listing on the surface: a click walked into the
-    // row instead of indicating it, and the frame never opened. The verbs
-    // are the same ones the browser offers, computed by the same roster, so
-    // a node's own `data` is offered PROCESS here exactly as it is outside.
-    panel.rowVerbs_declare(
-      (entry: FsListingEntry, path: string) => hooks.rowVerbs_build(id, entry, path),
-      (_entry: FsListingEntry, path: string): void => {
-        // Indicating IS the regard, on the DAG pane's own group: the
-        // overlay shares its identity, so a slaved viewer follows.
-        subjects.regard_write(id, { address: path, modelKind: 'fs.file' });
-      },
-    );
+    const panel: FilesPanel = overlayPanel_make(context, hooks, id, panelMount, (action: FileAction): void => action_take(id, vfsPath, panel, history, action));
     records.set(id, { element, panel, history });
     panel.ceiling_set(vfsPath, 'EXIT NODE');
     exit.addEventListener('click', (): void => {
