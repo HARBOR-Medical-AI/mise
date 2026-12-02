@@ -31,7 +31,7 @@ import { settings_load } from '../config/settings.js';
 import { cli_parse, ChellCLIConfig } from './cli.js';
 import { bootFlags_compute, remoteRunArgs_derive, type BootFlags, type RemoteRunArgs } from './bootFlags.js';
 import { engine_create, stopOnError_set, type BrasaEngine } from '@fnndsc/brasa';
-import { sessionContext_get, sessionFromSaved_connect, sessionWithPassword_connect, sessionWithToken_connect, type SavedSessionResult, type SingleContext, type TokenSessionResult } from '@fnndsc/brasa';
+import { sessionContext_get, sessionFromSaved_connect, sessionWithToken_connect, type SavedSessionResult, type SingleContext, type TokenSessionResult } from '@fnndsc/brasa';
 import { stdinLine_read } from '../lib/stdinLine.js';
 import type { DaemonConsoleTarget } from './daemonConsole.js';
 import { surface_set } from '@fnndsc/brasa';
@@ -42,6 +42,7 @@ import { greeting_print } from './greeting.js';
 import { versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, type PackageInfo } from '@fnndsc/brasa';
 import { script_execute } from './scriptRun.js';
 import { queryCheckpoint_flush, queryCheckpoint_prime, startupWarmup_run, type StartupWarmupCache, type StartupWarmupFlags } from '@fnndsc/brasa';
+import { passwordLogin_run } from './passwordLogin.js';
 import { daemonSession_run } from './startupWarmup.js';
 
 /**
@@ -176,22 +177,7 @@ async function connectionFromArgs_open(
     return Ok(await sessionContext_get());
   }
 
-  spinner.start(`Establishing uplink to ${url}`);
-  try {
-    const context: SingleContext = await sessionWithPassword_connect(user, url, password);
-    spinner.stop();
-    if (config.mode !== 'execute' && config.mode !== 'script') {
-      console.log(chalk.green('[+] Connection established.'));
-    }
-    boot?.row_log('ok', 'Connect', `Connected to ${url}`);
-    return Ok(context);
-  } catch (error: unknown) {
-    spinner.stop();
-    const errorMessage: string = error instanceof Error ? error.message : String(error);
-    console.error(chalk.red(`[!] Connection failed: ${errorMessage}`));
-    boot?.row_log('fail', 'Connect', errorMessage);
-    return Err();
-  }
+  return passwordLogin_run(user, url, password, config.mode !== 'execute' && config.mode !== 'script', boot);
 }
 
 /**

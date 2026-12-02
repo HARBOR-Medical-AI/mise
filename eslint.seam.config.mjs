@@ -47,6 +47,10 @@ export default [
       'no-restricted-syntax': ['error', {
         selector: 'ImportExpression > Literal[value=/^@fnndsc\\/(chrisapi|cumin|salsa)(\\/|$)/]',
         message: KERNEL_MESSAGE,
+      }, {
+        // A type named through `import('…')`, which no import statement carries.
+        selector: 'TSImportType Literal[value=/^@fnndsc\\/(chrisapi|cumin|salsa)(\\/|$)/]',
+        message: KERNEL_MESSAGE,
       }],
     },
   },

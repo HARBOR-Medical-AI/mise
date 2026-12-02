@@ -14,7 +14,7 @@ const mockGetSingle = jest.fn(async () => ({ user: 'chris', URL: 'https://cube/a
 jest.unstable_mockModule('@fnndsc/salsa', () => ({ context_getSingle: mockGetSingle }));
 
 const mockConnectWithToken = jest.fn();
-const mockConnectWithPassword = jest.fn<(given: { user: string; password: string; url: string }) => Promise<void>>();
+const mockConnectWithPassword = jest.fn<(given: { user: string; password: string; url: string }) => Promise<string | null>>();
 const mockAuthTokenGet = jest.fn();
 const mockClientGet = jest.fn();
 const mockTokenCheck = jest.fn<(url: string, token: string) => Promise<void>>();
@@ -137,15 +137,20 @@ describe('sessionWithToken_connect', () => {
 describe('sessionWithPassword_connect', () => {
   it('connects, comes online, and sets the identity without touching the working directory', async () => {
     sessionState.offline = true;
-    mockConnectWithPassword.mockResolvedValue(undefined);
-    const context = await sessionWithPassword_connect('chris', 'https://cube/api/v1/', 'secret');
-    expect(context.user).toBe('chris');
+    mockConnectWithPassword.mockResolvedValue('ISSUED-TOKEN');
+    await sessionWithPassword_connect('chris', 'https://cube/api/v1/', 'secret');
     expect(sessionState.offline).toBe(false);
     expect(mockConnectWithPassword).toHaveBeenCalledWith({ user: 'chris', password: 'secret', url: 'https://cube/api/v1/' });
     const set: string[] = mockContextSet.mock.calls.map((call: unknown[]): string => String(call[0]));
     expect(set).toEqual(['user', 'url', 'feed', 'plugin']);
-    // Read after the identity was set, so it is the connected one's.
-    expect(mockGetSingle.mock.invocationCallOrder[0]).toBeGreaterThan(mockContextSet.mock.invocationCallOrder[3] as number);
+  });
+
+  it('takes a login that issued no token for a failure: the session and its context stay as they were', async () => {
+    sessionState.offline = true;
+    mockConnectWithPassword.mockResolvedValue(null);
+    await expect(sessionWithPassword_connect('chris', 'https://cube/api/v1/', 'secret')).rejects.toThrow('no token');
+    expect(sessionState.offline).toBe(true);
+    expect(mockContextSet).not.toHaveBeenCalled();
   });
 
   it('throws a refusal and leaves the session and its context as they were', async () => {

@@ -12,18 +12,15 @@ import { ThemeP10k } from './theme_p10k.js';
 import type { SessionPromptContext } from '@fnndsc/brasa';
 import type { PromptSegment } from '@fnndsc/menu';
 
-/**
- * Which optional p10k segments are enabled.
- *
- * @property pacs - Show PACS server segment (when a server is set in context).
- * @property time - Show current time (HH:MM).
- * @property duration - Show last command duration when ≥3s.
- * @property status - Show last exit code when non-zero.
- */
+/** Which optional p10k segments are enabled. */
 export interface P10kSegmentConfig {
+  /** Show the PACS server segment (when a server is set in context). */
   pacs: boolean;
+  /** Show the current time (HH:MM). */
   time: boolean;
+  /** Show the last command's duration when it took 3 s or more. */
   duration: boolean;
+  /** Show the last exit code when it is not zero. */
   status: boolean;
 }
 
