@@ -30,5 +30,5 @@ import { statfsSync, type StatsFs } from 'node:fs';
  */
 export function freeBytes_get(folder: string): number {
   const stats: StatsFs = statfsSync(folder);
-  return Number(stats.bavail) * Number(stats.bsize);
+  return stats.bavail * stats.bsize;
 }

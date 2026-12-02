@@ -3,11 +3,13 @@
  * one node; every placement the anchors decide, the refusal of anchors that
  * point two ways and both flags that settle it, an empty outgoing folder,
  * berth.json, the running-process question, a changed input said and
- * recorded, an attach that fails keeping the upload, and lastClosedAt.
+ * recorded, an attach that fails keeping the upload, lastClosedAt, and the
+ * files a close records as closed, which `berth clear` decides on.
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { basename, join, posix } from 'node:path';
 
@@ -23,6 +25,10 @@ const cubeCut: Map<string, string> = new Map();
 const uploaded: Map<string, string> = new Map();
 /** Local file names the fake upload fails on. */
 const uploadFailures: Set<string> = new Set();
+/** What happens in the berth once the fake upload has sent one top-level entry, by that entry's local path. */
+let uploadAfter: ((local: string) => void) | null = null;
+/** Whether the fake CUBE refuses to list the folders a close uploads to. */
+let berthListRefused: boolean = false;
 
 /**
  * Lists one folder of the fake CUBE as the dispatcher would.
@@ -58,12 +64,18 @@ function upload_fake(local: string, target: string): { transferredCount: number;
       for (const name of readdirSync(path)) walk(join(path, name), `${remote}/${name}`);
       return;
     }
-    if (uploadFailures.has(basename(path))) {
+    let content: string;
+    try {
+      if (uploadFailures.has(basename(path))) throw new Error('refused');
+      // The real uploader waits for ever on a FIFO; the double fails it unread.
+      if (!statSync(path).isFile()) throw new Error('not a regular file');
+      content = readFileSync(path, 'utf8');
+    } catch {
       failedCount += 1;
       return;
     }
-    const content: string = readFileSync(path, 'utf8');
     uploaded.set(remote, content);
+    cubeFiles.set(remote, Buffer.byteLength(content));
     transferredCount += 1;
     transferSize += Buffer.byteLength(content);
   };
@@ -71,7 +83,11 @@ function upload_fake(local: string, target: string): { transferredCount: number;
   return { transferredCount, transferSize, failedCount };
 }
 
-const mockUpload = jest.fn(async (local: string, target: string, _options: unknown) => upload_fake(local, target));
+const mockUpload = jest.fn(async (local: string, target: string, _options: unknown) => {
+  const sent: { transferredCount: number; transferSize: number; failedCount: number } = upload_fake(local, target);
+  uploadAfter?.(local);
+  return sent;
+});
 let instanceNext: number = 100;
 let feedNext: number = 20;
 const mockPluginRun = jest.fn(async (_selector: string, _parameters: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
@@ -100,6 +116,7 @@ jest.unstable_mockModule('../src/core/backend.js', () => ({ backendInstalled_get
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => ({
     list: async (folder: string) => {
+      if (berthListRefused && folder.startsWith('/home/alice/berth/')) return { ok: false };
       const cut: string | undefined = cubeCut.get(folder);
       if (cut !== undefined) errorStack.stack_push('error', cut);
       return cubeFolder_list(folder);
@@ -154,7 +171,7 @@ let cwdBefore: string;
  * @param standing - The anchors.
  */
 function anchors_stand(...standing: Array<typeof SUB01 | typeof WEIGHTS>): void {
-  berthState_write(anchors, { version: 1, anchors: standing, lastClosedAt: null });
+  berthState_write(anchors, { version: 1, anchors: standing, lastClosedAt: null, closed: [] });
 }
 
 /**
@@ -180,6 +197,8 @@ beforeEach(() => {
   dataLines.length = 0;
   uploaded.clear();
   uploadFailures.clear();
+  uploadAfter = null;
+  berthListRefused = false;
   cubeFiles.clear();
   cubeCut.clear();
   instanceNext = 100;
@@ -604,5 +623,304 @@ describe('berth close: when it cannot attach, and the last close', () => {
     const folders: string[] = mockUpload.mock.calls.map((call) => call[1] as string);
     expect(new Set(folders).size).toBe(2);
     expect(folders.every((folder: string): boolean => FOLDER.test(folder) && posix.dirname(folder) === '/home/alice/berth')).toBe(true);
+  });
+});
+
+describe('berth close, then berth clear: what the close returned', () => {
+  /**
+   * The SHA-256 of some text, as the state records it.
+   *
+   * @param text - The text.
+   * @returns The hash in hex.
+   */
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+  /**
+   * The names the state records as closed, in order.
+   *
+   * @returns The names.
+   */
+  const closedNames = (): string[] => (berthState_read(anchors).closed ?? []).map((file: { name: string }): string => file.name).sort();
+
+  /**
+   * Clears with the question answered no, and checks that nothing went.
+   *
+   * @param count - How many files the question names.
+   */
+  async function clear_decline(count: number): Promise<void> {
+    mockConfirm.mockResolvedValueOnce(false);
+    const declined = await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(`berth: clear: ${outgoing} holds ${count} ${count === 1 ? 'file' : 'files'} not yet closed; remove them and every anchor?`);
+    expect(strip(declined.rendered)).toBe('berth: clear: nothing removed\n');
+    expect(process.exitCode).toBe(1);
+    expect(berthState_read(anchors).anchors).toHaveLength(1);
+  }
+
+  it('an unchanged, fully uploaded folder clears with no question: each file and the record are closed', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    const record: string = readFileSync(join(outgoing, 'berth.json'), 'utf8');
+    const closed = [...(berthState_read(anchors).closed ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    expect(closed).toEqual([
+      { name: 'berth.json', size: Buffer.byteLength(record), sha256: sha(record) },
+      { name: 'notes.md', size: 5, sha256: sha('notes') },
+      { name: 'results/seg.nii', size: 7, sha256: sha('SEGMENT') },
+    ]);
+    expect(dataLines.some((line: string): boolean => line.includes('not recorded as closed'))).toBe(false);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(readdirSync(outgoing)).toEqual([]);
+  });
+
+  it('a file written during the upload is asked about; declined, it and every anchor stay', async () => {
+    anchors_stand(SUB01);
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'results') writeFileSync(join(outgoing, 'results', 'late.nii'), 'LATE');
+    };
+    await builtin_berth(['close']);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 2 of the 2 expected; 1 file appeared during the upload; 1 file not recorded as closed, so berth clear will ask about them`);
+    expect(closedNames()).toEqual(['berth.json', 'notes.md', 'results/seg.nii']);
+    await clear_decline(1);
+    expect(readFileSync(join(outgoing, 'results', 'late.nii'), 'utf8')).toBe('LATE');
+  });
+
+  it('a file changed during the upload, to bytes of the same size, is said as changed and asked about', async () => {
+    anchors_stand(SUB01);
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'notes.md') writeFileSync(join(outgoing, 'notes.md'), 'NOTES');
+    };
+    await builtin_berth(['close']);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 2 of the 2 expected; 1 file changed during the upload; 1 file not recorded as closed, so berth clear will ask about them`);
+    expect(closedNames()).toEqual(['berth.json', 'results/seg.nii']);
+    await clear_decline(1);
+    expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('NOTES');
+  });
+
+  it('a file deleted before its upload and put back after is not listed by CUBE, and is not closed', async () => {
+    anchors_stand(SUB01);
+    const aside: string = join(root, 'seg.aside');
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'notes.md') renameSync(join(outgoing, 'results', 'seg.nii'), aside);
+      if (basename(local) === 'results') renameSync(aside, join(outgoing, 'results', 'seg.nii'));
+    };
+    await builtin_berth(['close']);
+    expect(uploaded.has(`${folder_uploaded()}/results/seg.nii`)).toBe(false);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 1 of the 2 expected; 1 file not recorded as closed, so berth clear will ask about them`);
+    expect(closedNames()).toEqual(['berth.json', 'notes.md']);
+    await clear_decline(1);
+    expect(readFileSync(join(outgoing, 'results', 'seg.nii'), 'utf8')).toBe('SEGMENT');
+  });
+
+  it('a file replaced after the close with an older time, and a new file with an older time, are asked about', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    const yearAgo: Date = new Date(Date.now() - 365 * 24 * 3600 * 1000);
+    writeFileSync(join(outgoing, 'notes.md'), 'NOTEZ');
+    utimesSync(join(outgoing, 'notes.md'), yearAgo, yearAgo);
+    writeFileSync(join(outgoing, 'old.txt'), 'old');
+    utimesSync(join(outgoing, 'old.txt'), yearAgo, yearAgo);
+    await clear_decline(2);
+    expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('NOTEZ');
+    expect(readFileSync(join(outgoing, 'old.txt'), 'utf8')).toBe('old');
+  });
+
+  it('refuses a close whose outgoing folder holds a FIFO, naming it, before anything is written or uploaded', async () => {
+    anchors_stand(SUB01);
+    execFileSync('mkfifo', [join(outgoing, 'results', 'pipe')]);
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: an entry that cannot be uploaded (a FIFO, a socket or a device): ${join(outgoing, 'results', 'pipe')}; move or remove them first\n`);
+    expect(process.exitCode).toBe(1);
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(existsSync(join(outgoing, 'berth.json'))).toBe(false);
+    expect(berthState_read(anchors).lastClosedAt).toBeNull();
+  });
+
+  it('a clear consumes the receipt: the same name and bytes written after it are asked about until the next close', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(berthState_read(anchors).closed).toEqual([]);
+    writeFileSync(join(outgoing, 'notes.md'), 'notes');
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(`berth: clear: ${outgoing} holds 1 file not yet closed; remove them and every anchor?`);
+    expect(readFileSync(join(outgoing, 'notes.md'), 'utf8')).toBe('notes');
+  });
+
+  it('refuses a close whose record path is a FIFO, naming it, before anything is written or uploaded', async () => {
+    anchors_stand(SUB01);
+    execFileSync('mkfifo', [join(outgoing, 'berth.json')]);
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: ${join(outgoing, 'berth.json')} is not a regular file, and the close writes its record there; move or remove it first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a close whose work holds a folder it cannot look inside, its name escaped', async () => {
+    anchors_stand(SUB01);
+    mkdirSync(Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([0xfe])]));
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: a folder close cannot look inside (its name is not UTF-8 text, or it cannot be read): ${outgoing}/run-\\xfe; rename or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(existsSync(join(outgoing, 'berth.json'))).toBe(false);
+  });
+
+  it('refuses a FIFO behind a folder link at the top of the work, which the upload follows; its name escaped', async () => {
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(join(outside, 'deep'), { recursive: true });
+    execFileSync('mkfifo', [join(outside, 'deep', 'pipe')]);
+    symlinkSync(outside, Buffer.concat([Buffer.from(outgoing), Buffer.from('/data-'), Buffer.from([0xff])]));
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: an entry that cannot be uploaded (a FIFO, a socket or a device): ${outgoing}/data-\\xff/deep/pipe; move or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('a healthy folder link at the top of the work still closes', async () => {
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(join(outside, 'deep'), { recursive: true });
+    writeFileSync(join(outside, 'deep', 'w.bin'), 'W');
+    symlinkSync(outside, join(outgoing, 'data'));
+    expect((await builtin_berth(['close'])).status).toBe('ok');
+    expect(uploaded.has(`${folder_uploaded()}/data/deep/w.bin`)).toBe(true);
+  });
+
+  it('a file renamed during the upload is said as one to ask about, not two', async () => {
+    anchors_stand(SUB01);
+    rmSync(join(outgoing, 'results'), { recursive: true });
+    rmSync(join(outgoing, 'notes.md'));
+    writeFileSync(join(outgoing, 'a.txt'), 'A');
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'a.txt') renameSync(join(outgoing, 'a.txt'), join(outgoing, 'b.txt'));
+    };
+    await builtin_berth(['close']);
+    expect(dataLines).toContain(`berth: close: ${folder_uploaded()} lists 1 of the 1 expected; 1 file appeared during the upload; 1 file not recorded as closed, so berth clear will ask about them`);
+  });
+
+  it('a clear that cannot remove a file keeps its record, and retires the records of what it removed', async () => {
+    // As root every folder can be written.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    chmodSync(outgoing, 0o555);
+    const result = await builtin_berth(['clear']);
+    chmodSync(outgoing, 0o755);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'notes.md')} (EACCES)`);
+    expect(process.exitCode).toBe(1);
+    expect(result.status).toBe('ok');
+    expect(closedNames()).toEqual(['berth.json', 'notes.md']);
+    expect(existsSync(join(outgoing, 'results', 'seg.nii'))).toBe(false);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(readdirSync(outgoing)).toEqual([]);
+    expect(berthState_read(anchors).closed).toEqual([]);
+  });
+
+  it('a removal stopped part way retires the records of what went and keeps the record of what could not go', async () => {
+    // As root every folder can be searched.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    chmodSync(join(outgoing, 'results'), 0o444);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'results'), 0o755);
+    expect(result.status).toBe('ok');
+    expect(process.exitCode).toBe(1);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'results', 'seg.nii')} (EACCES)`);
+    expect(existsSync(join(outgoing, 'notes.md'))).toBe(false);
+    expect(closedNames()).toEqual(['results/seg.nii']);
+  });
+
+  it('refuses a close whose folder link at the top cannot be listed, naming it', async () => {
+    // As root every folder can be listed.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(outside);
+    symlinkSync(outside, join(outgoing, 'data'));
+    chmodSync(outside, 0o000);
+    const result = await builtin_berth(['close']);
+    chmodSync(outside, 0o755);
+    expect(strip(result.renderedErr)).toBe(`berth: close: a folder close cannot look inside (its name is not UTF-8 text, or it cannot be read): ${join(outgoing, 'data')}; rename or remove them first\n`);
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('an outgoing folder it cannot read after the upload closes nothing and leaves what clear will ask about unknown', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    uploadAfter = (local: string): void => {
+      if (basename(local) === 'results') chmodSync(outgoing, 0o000);
+    };
+    mockPluginRun.mockImplementationOnce(async () => {
+      chmodSync(outgoing, 0o755);
+      return { id: instanceNext++, plugin_name: 'pl-dsdircopy', feed_id: 5 };
+    });
+    expect((await builtin_berth(['close'])).status).toBe('ok');
+    expect(dataLines).toContain(`berth: close: cannot read ${outgoing} (EACCES) after the upload; nothing is recorded as closed, and what berth clear will ask about is not known`);
+    expect(dataLines.some((line: string): boolean => line.includes('nothing to ask about'))).toBe(false);
+    expect(closedNames()).toEqual(['berth.json']);
+  });
+
+  it('the record edited after the close is asked about', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    writeFileSync(join(outgoing, 'berth.json'), `${readFileSync(join(outgoing, 'berth.json'), 'utf8')} `);
+    await clear_decline(1);
+    expect(readFileSync(join(outgoing, 'berth.json'), 'utf8')).toMatch(/ $/);
+  });
+
+  it('an upload CUBE cannot list closes nothing but the record, and says the counts', async () => {
+    anchors_stand(SUB01);
+    berthListRefused = true;
+    expect((await builtin_berth(['close'])).status).toBe('ok');
+    const folder: string = folder_uploaded();
+    expect(dataLines).toContain(`berth: close: cannot list ${folder} to check the upload (cannot list ${folder}): 2 expected, none listed; 2 files not recorded as closed, so berth clear will ask about them`);
+    expect(closedNames()).toEqual(['berth.json']);
+    await clear_decline(2);
+  });
+
+  it('a close that does not attach, or whose upload fails, leaves the closed files as they were', async () => {
+    anchors_stand(SUB01);
+    await builtin_berth(['close']);
+    const first = berthState_read(anchors).closed;
+    writeFileSync(join(outgoing, 'again.txt'), 'again');
+    mockPluginRun.mockResolvedValueOnce(null);
+    await builtin_berth(['close']);
+    expect(strip(dataLines.join('\n'))).not.toContain('not recorded');
+    expect(berthState_read(anchors).closed).toEqual(first);
+    uploadFailures.add('again.txt');
+    await builtin_berth(['close']);
+    expect(berthState_read(anchors).closed).toEqual(first);
+  });
+
+  it('a file that cannot be read at the close fails the upload, and nothing is recorded closed', async () => {
+    // As root every file can be read.
+    if (process.getuid?.() === 0) return;
+    anchors_stand(SUB01);
+    chmodSync(join(outgoing, 'notes.md'), 0o000);
+    const result = await builtin_berth(['close']);
+    expect(strip(result.renderedErr)).toBe(`berth: close: 1 file did not reach ${folder_uploaded()}; nothing attached, and what did reach it stays there\n`);
+    expect(berthState_read(anchors).closed).toEqual([]);
+    chmodSync(join(outgoing, 'notes.md'), 0o644);
+    await clear_decline(3);
+  });
+
+  it('a link to a file is closed through it; a link to a folder never is, and clear removes the link, not the folder', async () => {
+    anchors_stand(SUB01);
+    const outside: string = join(root, 'outside');
+    mkdirSync(join(outside, 'dir'), { recursive: true });
+    writeFileSync(join(outside, 'w.bin'), 'WEIGHT');
+    writeFileSync(join(outside, 'dir', 'x.txt'), 'X');
+    symlinkSync(join(outside, 'w.bin'), join(outgoing, 'w.link'));
+    symlinkSync(join(outside, 'dir'), join(outgoing, 'd.link'));
+    await builtin_berth(['close']);
+    expect(closedNames()).toEqual(['berth.json', 'notes.md', 'results/seg.nii', 'w.link']);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(mockConfirm).toHaveBeenCalledWith(`berth: clear: ${outgoing} holds 1 file not yet closed; remove them and every anchor?`);
+    expect(readdirSync(outgoing)).toEqual([]);
+    expect(readFileSync(join(outside, 'dir', 'x.txt'), 'utf8')).toBe('X');
+    expect(readFileSync(join(outside, 'w.bin'), 'utf8')).toBe('WEIGHT');
   });
 });

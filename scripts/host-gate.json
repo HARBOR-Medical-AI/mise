@@ -4,7 +4,7 @@
       "fs": "OWN-STATE: Reads/writes only the berth's own /anchors folder named by MISE_BERTH_ANCHORS (berthPlaces_read, berthState.ts:136-142; null on a host so the verb refuses); file names under it go through fond wireName_place (berth.ts:235) and the anchor name through anchorName_check (:139)."
     },
     "packages/brasa/src/builtins/berth/berthClose.ts": {
-      "fs": "OWN-STATE: Read-only readdir/stat of the berth's own outgoing folder (places.outgoing from MISE_BERTH_OUTGOING) and the record it just wrote there."
+      "fs": "OWN-STATE: Read-only readdir/stat of the berth's own outgoing folder (places.outgoing from MISE_BERTH_OUTGOING) and the record it just wrote there; its regular files read whole to hash them, for the close and for clear."
     },
     "packages/brasa/src/builtins/berth/berthCube.ts": {
       "fs": "OWN-STATE: readdirSync of the berth's own outgoing folder (places.outgoing passed by close_run), then chili files_uploadWithProgress reads those entries; no session-supplied path."

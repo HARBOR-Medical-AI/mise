@@ -23,8 +23,8 @@ export type DiskRead = (target: string) => Promise<string>;
  * @returns The file's text.
  */
 async function disk_readText(target: string): Promise<string> {
-  const { readFile } = await import('node:fs/promises');
-  return await readFile(target, 'utf8');
+  const fsPromises: typeof import('node:fs/promises') = await import('node:fs/promises');
+  return await fsPromises.readFile(target, 'utf8');
 }
 
 /** A manifest's text and where it was read, or the words for why it was not. */

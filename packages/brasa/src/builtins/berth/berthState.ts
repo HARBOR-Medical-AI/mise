@@ -8,12 +8,14 @@
  * without them runs on a host, not in a berth. The state is one JSON file in
  * the anchors place, `.berth.json`: every anchor with its ChRIS path, its node
  * and feed (or none), the files downloaded with their sizes, when it was
- * anchored, and when the berth last closed. It is written whole, to a
- * temporary file renamed over the old one, so a reader never sees half of it.
+ * anchored, when the berth last closed, and every file the last close
+ * returned, by name, size and SHA-256, which `berth clear` decides on. It is
+ * written whole, to a temporary file renamed over the old one, so a reader
+ * never sees half of it.
  *
  * Key components:
  * - BerthPlaces: the anchors and outgoing folders of a berth.
- * - BerthState, BerthAnchor, AnchoredFile: the state file's shape.
+ * - BerthState, BerthAnchor, AnchoredFile, ClosedFile: the state file's shape.
  * - berthPlaces_read: the places from the environment, or null on a host.
  * - berthState_read / berthState_write: read and write the state file.
  * - berthState_update: read, change and write the state in one step.
@@ -103,11 +105,29 @@ export interface BerthAnchor {
 }
 
 /**
+ * One file of the outgoing folder the last close returned: CUBE listed it at
+ * that size, and its bytes did not change while it was uploaded.
+ *
+ * @example
+ * ```ts
+ * const file: ClosedFile = { name: 'results/seg.nii', size: 7, sha256: 'e3b0c442…' };
+ * ```
+ */
+export interface ClosedFile {
+  /** Its name relative to the outgoing folder, with `/` between parts. */
+  readonly name: string;
+  /** Its size in bytes. */
+  readonly size: number;
+  /** The SHA-256 of its bytes, in lowercase hex. */
+  readonly sha256: string;
+}
+
+/**
  * A berth's state, as the state file holds it.
  *
  * @example
  * ```ts
- * const state: BerthState = { version: 1, anchors: [], lastClosedAt: null };
+ * const state: BerthState = { version: 1, anchors: [], lastClosedAt: null, closed: [] };
  * ```
  */
 export interface BerthState {
@@ -117,6 +137,13 @@ export interface BerthState {
   readonly anchors: readonly BerthAnchor[];
   /** When the berth last closed; null when it never has. */
   readonly lastClosedAt: string | null;
+  /**
+   * Every file the last close that made its node returned; empty when the
+   * berth never closed, or the state was written by a release that kept no
+   * such list; null when the state file's list cannot be read. Only a file
+   * in it counts as closed.
+   */
+  readonly closed: readonly ClosedFile[] | null;
 }
 
 /** A state file that cannot be read as a berth's state. */
@@ -156,7 +183,7 @@ export function berthPlaces_read(env: NodeJS.ProcessEnv = process.env): BerthPla
  * @returns The empty state.
  */
 function berthState_empty(): BerthState {
-  return { version: BERTH_STATE_VERSION, anchors: [], lastClosedAt: null };
+  return { version: BERTH_STATE_VERSION, anchors: [], lastClosedAt: null, closed: [] };
 }
 
 /**
@@ -199,6 +226,37 @@ function berthAnchor_parse(raw: unknown, file: string): BerthAnchor {
   };
 }
 
+/** A SHA-256 in lowercase hex. */
+const SHA256_PATTERN: RegExp = /^[0-9a-f]{64}$/;
+
+/**
+ * Reads the list of files the last close returned from the state file's
+ * JSON. A list that cannot be read is no list, never an error: the berth's
+ * other verbs go on, and every file in the outgoing folder counts as not
+ * yet closed.
+ *
+ * @param raw - The parsed value.
+ * @returns The files; empty when there is no list; null when an entry wants a name, a size or a SHA-256, or a name comes twice.
+ */
+function closedFiles_parse(raw: unknown): readonly ClosedFile[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const files: ClosedFile[] = [];
+  const names: Set<string> = new Set<string>();
+  for (const one of raw as unknown[]) {
+    const entry: Record<string, unknown> = (typeof one === 'object' && one !== null ? one : {}) as Record<string, unknown>;
+    const name: unknown = entry['name'];
+    const size: unknown = entry['size'];
+    const sha256: unknown = entry['sha256'];
+    if (typeof name !== 'string' || name === '' || names.has(name)) return null;
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return null;
+    if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) return null;
+    names.add(name);
+    files.push({ name, size, sha256 });
+  }
+  return files;
+}
+
 /**
  * Reads a berth's state file.
  *
@@ -230,6 +288,7 @@ export function berthState_read(anchorsDir: string): BerthState {
     version: typeof raw['version'] === 'number' ? raw['version'] : BERTH_STATE_VERSION,
     anchors: (raw['anchors'] as unknown[]).map((one: unknown): BerthAnchor => berthAnchor_parse(one, file)),
     lastClosedAt: closed ?? null,
+    closed: closedFiles_parse(raw['closed']),
   };
 }
 
@@ -242,7 +301,7 @@ export function berthState_read(anchorsDir: string): BerthState {
  *
  * @example
  * ```ts
- * berthState_write('/anchors', { version: 1, anchors: [], lastClosedAt: '2026-11-13T12:00:00.000Z' });
+ * berthState_write('/anchors', { version: 1, anchors: [], lastClosedAt: '2026-11-13T12:00:00.000Z', closed: [] });
  * ```
  */
 export function berthState_write(anchorsDir: string, state: BerthState): void {

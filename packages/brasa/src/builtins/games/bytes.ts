@@ -70,7 +70,7 @@ export function hexdump_render(bytes: Buffer, base: number = 0): string {
     const chunk: Buffer = bytes.subarray(off, off + 16);
     const hex: string[] = [];
     for (let i: number = 0; i < 16; i += 2) {
-      const a: number | undefined = chunk[i]; const b: number | undefined = chunk[i + 1];
+      const a: number | undefined = chunk.at(i); const b: number | undefined = chunk.at(i + 1);
       hex.push(a === undefined ? '    ' : b === undefined ? `${a.toString(16).padStart(2, '0')}  ` : `${a.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`);
     }
     const text: string = [...chunk].map((b: number): string => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');

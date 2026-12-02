@@ -5,7 +5,9 @@
  * session on a host.
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { Readable } from 'node:stream';
@@ -545,11 +547,12 @@ describe('the state file', () => {
       version: 1,
       anchors: [{ name: 'weights', path: '/home/alice/uploads/weights', node: null, feed: null, files: [{ name: 'model.pt', size: 5 }], anchoredAt: expect.any(String) }],
       lastClosedAt: null,
+      closed: [],
     });
   });
 
   it('is written whole through a temporary file, and reads back as written', () => {
-    const state = { version: 1, anchors: [], lastClosedAt: '2026-11-13T12:00:00.000Z' };
+    const state = { version: 1, anchors: [], lastClosedAt: '2026-11-13T12:00:00.000Z', closed: [{ name: 'a/b.txt', size: 3, sha256: 'f'.repeat(64) }] };
     berthState_write(anchors, state);
     expect(readdirSync(anchors)).toEqual([BERTH_STATE_FILE]);
     expect(berthState_read(anchors)).toEqual(state);
@@ -559,7 +562,7 @@ describe('the state file', () => {
   });
 
   it('reads as empty when it is not there, and refuses one that is not a berth\'s state', async () => {
-    expect(berthState_read(anchors)).toEqual({ version: 1, anchors: [], lastClosedAt: null });
+    expect(berthState_read(anchors)).toEqual({ version: 1, anchors: [], lastClosedAt: null, closed: [] });
     writeFileSync(join(anchors, BERTH_STATE_FILE), '{ not json');
     expect(() => berthState_read(anchors)).toThrow(BerthStateError);
     writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ anchors: [{ name: 'x' }], lastClosedAt: null }));
@@ -570,6 +573,19 @@ describe('the state file', () => {
     expect(() => berthState_read(anchors)).toThrow('not a berth state');
     const listed = await builtin_berth([]);
     expect(strip(listed.renderedErr)).toContain(`berth: ${join(anchors, BERTH_STATE_FILE)}: not a berth state`);
+  });
+
+  it('reads a state with no closed list as none closed, and a list it cannot read as null, never refusing the berth', async () => {
+    writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ anchors: [], lastClosedAt: '2026-11-13T12:00:00.000Z' }));
+    expect(berthState_read(anchors).closed).toEqual([]);
+    const good = { name: 'a.txt', size: 3, sha256: 'a'.repeat(64) };
+    for (const closed of [[{ ...good, sha256: 'x' }], [{ name: 'a.txt', size: 3 }], [{ ...good, size: -1 }], [good, good], 'all']) {
+      writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ anchors: [], lastClosedAt: null, closed }));
+      expect(berthState_read(anchors).closed).toBeNull();
+    }
+    expect((await builtin_berth([])).status).toBe('ok');
+    expect((await builtin_berth(['anchor', '~/uploads/weights'])).status).toBe('ok');
+    expect(berthState_read(anchors).anchors).toHaveLength(1);
   });
 });
 
@@ -640,19 +656,184 @@ describe('berth clear', () => {
     expect(existsSync(join(anchors, 'weights'))).toBe(false);
   });
 
-  it('does not ask for files older than the last close, and asks for one changed after it', async () => {
+  /**
+   * The SHA-256 of some text, as the state records it.
+   *
+   * @param text - The text.
+   * @returns The hash in hex.
+   */
+  const sha = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex');
+
+  /**
+   * Records files as the last close's.
+   *
+   * @param files - Each file's name and text.
+   */
+  function closed_record(...files: Array<[string, string]>): void {
+    berthState_update(anchors, (state) => ({ ...state, lastClosedAt: '2026-11-02T00:00:00.000Z', closed: files.map(([name, text]) => ({ name, size: Buffer.byteLength(text), sha256: sha(text) })) }));
+  }
+
+  /** The question clear asks about some files. */
+  const asked = (count: number): string => `berth: clear: ${outgoing} holds ${count} ${count === 1 ? 'file' : 'files'} not yet closed; remove them and every anchor?`;
+
+  it('decides on the files the last close returned, by name, size and hash, never by time', async () => {
+    const later: Date = new Date('2030-01-01T00:00:00Z');
+    const earlier: Date = new Date('2000-01-01T00:00:00Z');
     writeFileSync(join(outgoing, 'old.txt'), 'old');
-    const before: Date = new Date('2026-11-01T00:00:00Z');
-    utimesSync(join(outgoing, 'old.txt'), before, before);
-    berthState_update(anchors, (state) => ({ ...state, lastClosedAt: '2026-11-02T00:00:00.000Z' }));
+    utimesSync(join(outgoing, 'old.txt'), later, later);
+    closed_record(['old.txt', 'old']);
     expect((await builtin_berth(['clear'])).status).toBe('ok');
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(readdirSync(outgoing)).toEqual([]);
     expect(berthState_read(anchors).lastClosedAt).toBe('2026-11-02T00:00:00.000Z');
 
+    writeFileSync(join(outgoing, 'old.txt'), 'OLD');
+    utimesSync(join(outgoing, 'old.txt'), earlier, earlier);
     writeFileSync(join(outgoing, 'new.txt'), 'new');
+    utimesSync(join(outgoing, 'new.txt'), earlier, earlier);
+    mockConfirm.mockResolvedValueOnce(false);
+    expect(strip((await builtin_berth(['clear'])).rendered)).toBe('berth: clear: nothing removed\n');
+    expect(mockConfirm).toHaveBeenCalledWith(asked(2));
+    expect(readFileSync(join(outgoing, 'old.txt'), 'utf8')).toBe('OLD');
+    expect(readFileSync(join(outgoing, 'new.txt'), 'utf8')).toBe('new');
+  });
+
+  it('asks about every file for a state an earlier release wrote, with a last close and no closed list', async () => {
+    const earlier: Date = new Date('2000-01-01T00:00:00Z');
+    for (const name of ['a.txt', 'b.txt']) {
+      writeFileSync(join(outgoing, name), name);
+      utimesSync(join(outgoing, name), earlier, earlier);
+    }
+    writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ version: 1, anchors: [], lastClosedAt: '2026-11-02T00:00:00.000Z' }));
+    mockConfirm.mockResolvedValueOnce(false);
     await builtin_berth(['clear']);
-    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(2));
+    expect(readdirSync(outgoing).sort()).toEqual(['a.txt', 'b.txt']);
+  });
+
+  it('says a closed list it cannot read, and asks about every file', async () => {
+    writeFileSync(join(outgoing, 'a.txt'), 'a');
+    const entry = { name: 'a.txt', size: 1, sha256: sha('a') };
+    writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ version: 1, anchors: [], lastClosedAt: null, closed: [entry, entry] }));
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(dataLines).toContain(`berth: clear: ${join(anchors, BERTH_STATE_FILE)} holds a list of closed files that cannot be read; every file in ${outgoing} counts as not yet closed`);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(1));
+    expect(existsSync(join(outgoing, 'a.txt'))).toBe(true);
+  });
+
+  it('removes only what it judged: what comes while it asks stays, and so does its folder', async () => {
+    mkdirSync(join(outgoing, 'results'));
+    writeFileSync(join(outgoing, 'results', 'seg.nii'), 'SEG');
+    mkdirSync(join(outgoing, 'empty', 'deeper'), { recursive: true });
+    mockConfirm.mockImplementationOnce(async (): Promise<boolean> => {
+      writeFileSync(join(outgoing, 'results', 'late.nii'), 'LATE');
+      writeFileSync(join(outgoing, 'top.txt'), 'TOP');
+      return true;
+    });
+    const result = await builtin_berth(['clear']);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 2 entries that came while clear ran\n`);
+    expect(readdirSync(outgoing).sort()).toEqual(['results', 'top.txt']);
+    expect(readdirSync(join(outgoing, 'results'))).toEqual(['late.nii']);
+  });
+
+  it('refuses a clear whose outgoing folder cannot be read, before any anchor or the state is touched', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    await builtin_berth(['anchor', '~/uploads/weights']);
+    const locked: string = join(root, 'locked');
+    mkdirSync(join(locked, 'outgoing'), { recursive: true });
+    writeFileSync(join(locked, 'outgoing', 'work.txt'), 'work');
+    chmodSync(locked, 0o000);
+    process.env['MISE_BERTH_OUTGOING'] = join(locked, 'outgoing');
+    const result = await builtin_berth(['clear']);
+    chmodSync(locked, 0o755);
+    expect(strip(result.renderedErr)).toBe(`berth: clear: cannot read ${join(locked, 'outgoing')} (EACCES)\n`);
+    expect(process.exitCode).toBe(1);
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(existsSync(join(anchors, 'weights'))).toBe(true);
+    expect(berthState_read(anchors).anchors).toHaveLength(1);
+    expect(readFileSync(join(locked, 'outgoing', 'work.txt'), 'utf8')).toBe('work');
+  });
+
+  it('never removes a folder it cannot look inside, and says it kept it and why, each name told apart by its bytes', async () => {
+    for (const last of [0xfe, 0xff]) {
+      const odd: Buffer = Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([last])]);
+      mkdirSync(odd);
+      for (const name of ['a', 'b', 'c']) writeFileSync(Buffer.concat([odd, Buffer.from(`/${name}.txt`)]), name);
+    }
+    writeFileSync(join(outgoing, 'loose.txt'), 'loose');
+    const result = await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(1));
+    for (const last of [0xfe, 0xff]) expect(readdirSync(Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([last])]))).toHaveLength(3);
+    expect(existsSync(join(outgoing, 'loose.txt'))).toBe(false);
+    for (const shown of ['fe', 'ff']) {
+      expect(dataLines).toContain(`berth: clear: kept ${outgoing}/run-\\x${shown}: a folder clear cannot look inside (its name is not UTF-8 text); remove it yourself`);
+    }
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 2 entries\n`);
+  });
+
+  it('says a folder it could not prune as not removed, with exit status 1, never as one that came while it ran', async () => {
+    // As root every folder can be written.
+    if (process.getuid?.() === 0) return;
+    mkdirSync(join(outgoing, 'a', 'b'), { recursive: true });
+    writeFileSync(join(outgoing, 'a', 'b', 'f.txt'), 'f');
+    chmodSync(join(outgoing, 'a'), 0o555);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'a'), 0o755);
+    expect(existsSync(join(outgoing, 'a', 'b', 'f.txt'))).toBe(false);
+    expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'a', 'b')} (EACCES)`);
+    expect(process.exitCode).toBe(1);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+  });
+
+  it('never removes a folder it cannot read', async () => {
+    // As root every folder can be read.
+    if (process.getuid?.() === 0) return;
+    mkdirSync(join(outgoing, 'locked'));
+    writeFileSync(join(outgoing, 'locked', 'held.txt'), 'held');
+    chmodSync(join(outgoing, 'locked'), 0o000);
+    const result = await builtin_berth(['clear']);
+    chmodSync(join(outgoing, 'locked'), 0o755);
+    expect(readFileSync(join(outgoing, 'locked', 'held.txt'), 'utf8')).toBe('held');
+    expect(dataLines).toContain(`berth: clear: kept ${join(outgoing, 'locked')}: a folder clear cannot look inside (it cannot be read); remove it yourself`);
+    expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 1 entry\n`);
+  });
+
+  it('asks about a FIFO, never opening it, and keeps it when declined', async () => {
+    execFileSync('mkfifo', [join(outgoing, 'pipe')]);
+    closed_record(['pipe', '']);
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(1));
+    expect(lstatSync(join(outgoing, 'pipe')).isFIFO()).toBe(true);
+  });
+
+  it('asks about a file it cannot read, though the close returned it', async () => {
+    // As root every file can be read.
+    if (process.getuid?.() === 0) return;
+    writeFileSync(join(outgoing, 'secret.txt'), 'secret');
+    closed_record(['secret.txt', 'secret']);
+    chmodSync(join(outgoing, 'secret.txt'), 0o000);
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(1));
+    chmodSync(join(outgoing, 'secret.txt'), 0o644);
+    expect(readFileSync(join(outgoing, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  it('never takes a name that is not UTF-8 text for a closed one: two such names are asked about, and removed by their bytes', async () => {
+    const top: Buffer = Buffer.from(outgoing);
+    for (const last of [0xff, 0xfe]) {
+      writeFileSync(Buffer.concat([top, Buffer.from('/scan-'), Buffer.from([last])]), 'SCAN');
+    }
+    closed_record([Buffer.from([0x73, 0x63, 0x61, 0x6e, 0x2d, 0xff]).toString('utf8'), 'SCAN']);
+    mockConfirm.mockResolvedValueOnce(false);
+    await builtin_berth(['clear']);
+    expect(mockConfirm).toHaveBeenCalledWith(asked(2));
+    expect(readdirSync(top, { encoding: 'buffer' })).toHaveLength(2);
+    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect(readdirSync(top, { encoding: 'buffer' })).toHaveLength(0);
   });
 
   it('takes no words', async () => {
