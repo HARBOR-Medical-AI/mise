@@ -376,12 +376,13 @@ export class ListCache {
    * @param path - The path to cache.
    * @param data - The data to cache.
    * @param options - Optional TTL and dirty flag.
+   * @returns Whether the listing was kept: false when it was refused as another identity's, or as overtaken by an invalidation.
    */
-  cache_set<T = unknown>(path: string, data: T, options?: CacheOptions): void {
+  cache_set<T = unknown>(path: string, data: T, options?: CacheOptions): boolean {
     // A listing fetched as another user, or by work begun under an identity since replaced, is its caller's
     // to use and is not kept: it is not what the identity now connected would be shown.
-    if (!identityCache_usable()) return;
-    if (options?.since !== undefined && this.stamp_isStale(path, options.since)) return;
+    if (!identityCache_usable()) return false;
+    if (options?.since !== undefined && this.stamp_isStale(path, options.since)) return false;
     // LRU: If exists, delete and re-add (moves to end)
     if (this.cache.has(path)) {
       this.cache.delete(path);
@@ -399,6 +400,7 @@ export class ListCache {
     // LRU eviction if over limit
     this.evict_lru();
     this.change_emit();
+    return true;
   }
 
   /**

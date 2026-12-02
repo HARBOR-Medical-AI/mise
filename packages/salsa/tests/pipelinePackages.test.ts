@@ -5,7 +5,7 @@
  *
  * Each test loads the store afresh, with a fresh identity epoch: before any
  * change of identity, who is connected is the saved login the connection
- * read at startup.
+ * was initialised with (`savedLogin_name`).
  */
 import { existsSync, mkdtempSync, writeFileSync } from 'fs';
 import { readFile } from 'fs/promises';
@@ -16,9 +16,7 @@ const context_getSingle = jest.fn(async () => ({ user: 'mallory', URL: 'http://e
 const pipelines_list = jest.fn();
 const pipeline_get = jest.fn();
 const client_get = jest.fn(async () => ({}));
-const authToken_get = jest.fn(async (): Promise<string | null> => 'token');
-const chrisURL_get = jest.fn(async (): Promise<string | null> => URL);
-const connectionConfig: { userContextDir: string } = { userContextDir: '/config/chris' };
+const savedLogin_name = jest.fn(async (): Promise<string | null> => CHRIS);
 const pipelineManifestForPipeline_get = jest.fn();
 
 jest.mock('../src/context/index', () => ({ context_getSingle }));
@@ -27,7 +25,7 @@ jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
   pipelines_list,
   pipeline_get,
-  chrisConnection: { client_get, authToken_get, chrisURL_get, get config() { return connectionConfig; } },
+  chrisConnection: { client_get, savedLogin_name },
 }));
 
 type Store = typeof import('../src/pipelines/packages');
@@ -90,9 +88,7 @@ function hold_make(): { held: Promise<void>; release: () => void } {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  authToken_get.mockResolvedValue('token');
-  chrisURL_get.mockResolvedValue(URL);
-  connectionConfig.userContextDir = '/config/chris';
+  savedLogin_name.mockResolvedValue(CHRIS);
   pipelines_list.mockResolvedValue({ ok: true, value: [] });
   pipeline_get.mockResolvedValue({});
   pipelineManifestForPipeline_get.mockImplementation(async (record: { id: number; name: string }) => (
@@ -168,7 +164,7 @@ describe('the store is keyed by who is authenticated', () => {
   });
 
   it('restores nothing and saves nothing on a cold start with no saved token', async () => {
-    authToken_get.mockResolvedValue(null);
+    savedLogin_name.mockResolvedValue(null);
     file_write(CHRIS, [package_make(7, 'brainy')]);
     pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 8, name: 'newcomer' }] });
     await store.pipelinePackages_sweep(root);
@@ -176,11 +172,20 @@ describe('the store is keyed by who is authenticated', () => {
     expect(pipelines_list).not.toHaveBeenCalled();
   });
 
+  it('asks again for the saved login after a cold lookup found nobody', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    savedLogin_name.mockResolvedValueOnce(null);
+    await store.pipelinePackages_restore(root);
+    expect(store.pipelinePackages_all()).toEqual([]);
+    await store.pipelinePackages_restore(root);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(savedLogin_name).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps its key for the epoch when another process moves the saved login', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     await store.pipelinePackages_restore(root);
-    connectionConfig.userContextDir = '/config/mallory';
-    chrisURL_get.mockResolvedValue('http://elsewhere.test/api/v1/');
+    savedLogin_name.mockResolvedValue('mallory@http://elsewhere.test/api/v1/');
     pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 8, name: 'newcomer' }] });
     await store.pipelinePackages_sweep(root);
     expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
@@ -252,6 +257,33 @@ describe('an identity with no file of its own', () => {
   });
 });
 
+describe('a rebuild in place of a missing file', () => {
+  it('is asked again by the next read when the registry could not be read, and recovers', async () => {
+    pipelines_list.mockResolvedValueOnce({ ok: false });
+    pipelines_list.mockResolvedValueOnce({ ok: true, value: [{ id: 7, name: 'brainy' }] });
+    await store.pipelinePackages_restore(root);
+    expect(store.pipelinePackages_all()).toEqual([]);
+    await store.pipelinePackages_restore(root);
+    expect(store.pipelinePackages_all().map((p) => p.id)).toEqual([7]);
+    expect(pipelines_list).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not asked again when the registry was read and is empty', async () => {
+    await store.pipelinePackages_restore(root);
+    await store.pipelinePackages_restore(root);
+    expect(store.pipelinePackages_all()).toEqual([]);
+    expect(pipelines_list).toHaveBeenCalledTimes(1);
+    expect(await savedIds_read(CHRIS)).toEqual([]);
+  });
+
+  it('is the one pass of a cold sweep: the registry is asked once', async () => {
+    pipelines_list.mockResolvedValue({ ok: true, value: [{ id: 7, name: 'brainy' }] });
+    await store.pipelinePackages_sweep(root);
+    expect(pipelines_list).toHaveBeenCalledTimes(1);
+    expect(await savedIds_read(CHRIS)).toEqual([7]);
+  });
+});
+
 describe('fills begun before a change of identity', () => {
   it('keeps nothing of a sweep whose manifest is held across the change', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
@@ -275,7 +307,7 @@ describe('fills begun before a change of identity', () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     file_write(BOB, [package_make(8, 'bobs')]);
     const { held, release } = hold_make();
-    authToken_get.mockImplementationOnce(async () => { await held; return 'token'; });
+    savedLogin_name.mockImplementationOnce(async () => { await held; return CHRIS; });
     const restoring: Promise<void> = store.pipelinePackages_restore(root);
     cumin.identityEpoch_raise(BOB);
     const bobs: Promise<void> = store.pipelinePackages_restore(root);

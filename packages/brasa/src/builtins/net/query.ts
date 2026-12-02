@@ -9,7 +9,6 @@
  * @module
  */
 
-import { identityChange_listen } from '@fnndsc/cumin/identity-epoch';
 import chalk from 'chalk';
 import { chrisContext, Context, pacsQuery_get, pacsQuery_resultDecode, pacsQueries_create, pacsServers_list, PACSQueryCreateData, PACSQueryDecodedResult, PACSQueryRecord, listCache_get, queryIndex_get, seriesStorage_resolveMany, type SeriesStorageFilter } from '@fnndsc/cumin';
 import { queryFolderName_build, answer_standIn, criteria_standIn } from '@fnndsc/salsa';
@@ -322,27 +321,18 @@ async function askingIdentity_get(): Promise<string> {
 }
 
 /**
- * What each way of naming a server resolves to. Server identifiers do not
- * change under a session, and this is on the path of every query.
- */
-const pacsIdentifiers: Map<string, string> = new Map();
-
-// What a name resolves to is one CUBE's answer to one identity: after a change of identity it is asked again.
-identityChange_listen((): void => { pacsIdentifiers.clear(); });
-
-/**
  * Resolves whatever names a PACS server into its canonical identifier.
  *
  * The context may hold a numeric id, a `--pacsserver` may be either, and
  * CUBE files a query under the identifier. The index is keyed on what CUBE
- * stores, so both the write and the lookup have to speak that.
+ * stores, so both the write and the lookup have to speak that. Asked
+ * afresh each time, of the server list cumin keeps for the client asking:
+ * what a name resolves to is that CUBE's answer to that identity.
  *
  * @param pacsserver - An id or an identifier.
  * @returns The identifier, or the input unchanged when it cannot be resolved.
  */
 export async function pacsIdentifier_resolve(pacsserver: string): Promise<string> {
-  const remembered: string | undefined = pacsIdentifiers.get(pacsserver);
-  if (remembered !== undefined) return remembered;
   const servers = await pacsServers_list();
   // Best effort by design: this only decides what a lookup is filed under,
   // so an unreachable or unhelpful CUBE must never fail the query itself.
@@ -352,7 +342,6 @@ export async function pacsIdentifier_resolve(pacsserver: string): Promise<string
     if (server.identifier === pacsserver) { resolved = pacsserver; break; }
     if (String(server.id) === pacsserver && server.identifier) { resolved = server.identifier; break; }
   }
-  pacsIdentifiers.set(pacsserver, resolved);
   return resolved;
 }
 

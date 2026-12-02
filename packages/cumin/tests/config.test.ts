@@ -111,6 +111,7 @@ describe('ConnectionConfig — init() branches', () => {
     expect(conn.userContextDir).toBe(userDir);
     expect(conn.userChRISContextDir).toBe(urlDir);
     expect(conn.tokenFilepath).toBe(path.join(urlDir, conn.tokenFile));
+    expect(conn.loginSaved).toEqual({ user, url });
   });
 
   it('stops at the user dir when a last user exists but no URL', async () => {
@@ -122,6 +123,8 @@ describe('ConnectionConfig — init() branches', () => {
     expect(conn.userContextDir).toBe(path.join(CONFIG_DIR, 'bob'));
     // chrisURL absent -> userChRISContextDir left from prior; assert URL path unset here
     expect(conn.chrisURLfilepath).toBe(path.join(CONFIG_DIR, 'bob', 'chrisurl.txt'));
+    // No CUBE was saved for the user: no saved login is named.
+    expect(conn.loginSaved).toBeNull();
   });
 });
 

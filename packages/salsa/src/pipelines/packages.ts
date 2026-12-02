@@ -21,14 +21,13 @@
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
-import { basename, dirname, join } from 'path';
+import { dirname, join } from 'path';
 import {
   chrisConnection,
   identityCache_usable,
   identityChange_listen,
   identityEpoch_get,
   identityName_get,
-  identityName_spell,
   pipelines_list,
   pipeline_get,
   type PipelineHandle,
@@ -56,16 +55,13 @@ interface StoreHolding {
   /** The identity epoch it was restored under. */
   readonly epoch: number;
   /** The restore under way for it, which a second caller waits for. */
-  readonly restoring: Promise<void>;
+  restoring: Promise<void>;
+  /** A sweep made in place of a missing file, not yet taken by a sweep as its own pass. */
+  rebuildUnclaimed: boolean;
 }
 
-/** Who is connected, as found for one identity epoch. */
-interface FixedKey {
-  /** The identity epoch it was found for. */
-  readonly epoch: number;
-  /** The identity's name, or null when nobody is authenticated. */
-  readonly key: Promise<string | null>;
-}
+/** How a pass over the registry ended: done, refused or unreachable, or overtaken by a change of identity. */
+type SweepOutcome = 'swept' | 'failed' | 'stale';
 
 /** The CUBE client a sweep fetches with. */
 type SweepClient = NonNullable<Awaited<ReturnType<typeof chrisConnection.client_get>>>;
@@ -91,14 +87,14 @@ const packages: Map<number, PipelinePackage> = new Map();
 /** Whose packages the store holds, or null when it holds nobody's. */
 let held: StoreHolding | null = null;
 
-/** Who is connected, found once per identity epoch: what the store is keyed by for that epoch. */
-let fixedKey: FixedKey | null = null;
+/** Who the saved login is, before any change of identity: found once someone is found. */
+let coldKey: Promise<string | null> | null = null;
 
 // The store is one identity's: at a change of identity it is emptied, and who is connected is found again.
 identityChange_listen((): void => {
   packages.clear();
   held = null;
-  fixedKey = null;
+  coldKey = null;
 });
 
 /** Returns the default directory for persistent pipeline-package files. */
@@ -120,36 +116,40 @@ export function pipelinePackagesPath_get(identity: string, root: string = packag
 }
 
 /**
- * Who the connection is authenticated as. After a change of identity it
- * is the name that change was made with; before any, it is the saved login
- * the connection read at startup: the user whose folder the configuration
- * opened and the CUBE saved there, and only when a token was found. Never
- * the selected context, which outlives a logout and may name a user whose
- * login was held for the session only, or been moved by another process.
+ * The saved login the connection was initialised with, or null when it
+ * cannot be told (none, no usable token, or a connection that cannot say).
  *
- * @returns `user@url`, or null when nobody is authenticated.
+ * @returns `user@url`, or null.
  */
-async function storeKey_resolve(): Promise<string | null> {
-  if (identityEpoch_get() > 0) return identityName_get();
+async function savedLogin_lookup(): Promise<string | null> {
   try {
-    const token: string | null = await chrisConnection.authToken_get();
-    const url: string | null = await chrisConnection.chrisURL_get();
-    const folder: string = chrisConnection.config?.userContextDir ?? '';
-    return token !== null && url !== null && folder !== '' ? identityName_spell(basename(folder), url) : null;
+    return await chrisConnection.savedLogin_name();
   } catch {
     return null;
   }
 }
 
 /**
- * The store key for the current identity epoch, found once per epoch.
+ * Who the connection is authenticated as: what the store is keyed by.
+ * After a change of identity it is the name that change was published
+ * with, and null at once after a logout. Before any, it is the saved login
+ * the connection was initialised with, while a usable token of its own is
+ * held: found once, and kept only when someone was found, so a lookup that
+ * found nobody is made again by the next read. Never the selected context,
+ * which outlives a logout, may name a user whose login was held for the
+ * session only, and may be moved by another process.
  *
- * @returns The identity's name, or null when nobody is authenticated.
+ * @returns `user@url`, or null when nobody is authenticated.
  */
 function storeKey_get(): Promise<string | null> {
-  const epoch: number = identityEpoch_get();
-  if (fixedKey === null || fixedKey.epoch !== epoch) fixedKey = { epoch, key: storeKey_resolve() };
-  return fixedKey.key;
+  if (identityEpoch_get() > 0) return Promise.resolve(identityName_get());
+  if (coldKey !== null) return coldKey;
+  const lookup: Promise<string | null> = savedLogin_lookup();
+  coldKey = lookup;
+  void lookup.then((key: string | null): void => {
+    if (key === null && coldKey === lookup) coldKey = null;
+  });
+  return lookup;
 }
 
 /**
@@ -204,44 +204,64 @@ async function packagesFile_read(key: string, root: string): Promise<PipelinePac
 }
 
 /**
+ * Restores the store for the identity connected, once per identity, and
+ * waits for a restore of it already under way.
+ *
+ * @param root - Store directory.
+ * @returns The holding the store is now, or null when the work may not have one or the restore failed.
+ */
+async function store_restore(root: string): Promise<StoreHolding | null> {
+  const began: number = identityEpoch_get();
+  if (!work_current(began)) return null;
+  const key: string | null = await storeKey_get();
+  // The identity changed while who is connected was being found: nothing of this is taken.
+  if (!work_current(began) || key === null) return null;
+  let holding: StoreHolding | null = held;
+  if (holding === null || holding.key !== key || holding.epoch !== began) {
+    packages.clear();
+    const made: StoreHolding = { key, epoch: began, restoring: Promise.resolve(), rebuildUnclaimed: false };
+    held = made;
+    made.restoring = packagesStore_fill(made, root);
+    holding = made;
+  }
+  await holding.restoring;
+  return held === holding ? holding : null;
+}
+
+/**
  * Restores the store from its durable file for the identity connected,
  * once per identity. An identity with no file of its own (a first run, or
  * one whose store was kept under the CUBE alone before) is swept once in
- * its place, so a listing shows the registry rather than nothing.
+ * its place, so a listing shows the registry rather than nothing; a sweep
+ * that could not reach the registry is asked again by the next read.
  *
  * @param root - Store directory override (tests).
  */
 export async function pipelinePackages_restore(root: string = packagesRoot_get()): Promise<void> {
-  const began: number = identityEpoch_get();
-  if (!work_current(began)) return;
-  const key: string | null = await storeKey_get();
-  // The identity changed while who is connected was being found: nothing of this is taken.
-  if (!work_current(began) || key === null) return;
-  if (held !== null && held.key === key && held.epoch === began) {
-    await held.restoring;
-    return;
-  }
-  packages.clear();
-  const restoring: Promise<void> = packagesStore_fill(key, root, began);
-  held = { key, epoch: began, restoring };
-  await restoring;
+  await store_restore(root);
 }
 
 /**
  * Fills the store for an identity from its file, or by one sweep when it has none.
  *
- * @param key - The identity.
+ * @param holding - Whose store, as of which epoch.
  * @param root - Store directory.
- * @param began - The identity epoch the restore was begun under.
  */
-async function packagesStore_fill(key: string, root: string, began: number): Promise<void> {
-  const entries: PipelinePackage[] | null = await packagesFile_read(key, root);
-  if (!store_holds(key, began)) return;
-  if (entries === null) {
-    await packages_sweep(key, root, began).catch((): void => { /* the next sweep tries again */ });
+async function packagesStore_fill(holding: StoreHolding, root: string): Promise<void> {
+  const entries: PipelinePackage[] | null = await packagesFile_read(holding.key, root);
+  if (!store_holds(holding.key, holding.epoch)) return;
+  if (entries !== null) {
+    for (const entry of entries) packages.set(entry.id, entry);
     return;
   }
-  for (const entry of entries) packages.set(entry.id, entry);
+  const outcome: SweepOutcome = await packages_sweep(holding.key, root, holding.epoch, true)
+    .catch((): SweepOutcome => 'failed');
+  if (outcome === 'swept') holding.rebuildUnclaimed = true;
+  // A registry that could not be read is not an empty one: nothing is held, and the next read asks again.
+  if (outcome === 'failed' && held === holding) {
+    held = null;
+    packages.clear();
+  }
 }
 
 /**
@@ -297,38 +317,47 @@ async function package_fetch(client: SweepClient, record: PipelineRecord): Promi
  * @param key - The identity the store holds.
  * @param root - Store directory.
  * @param began - The identity epoch the sweep was begun under.
+ * @param whole - Whether the store has no file yet: it is written even when nothing was added.
+ * @returns How the pass ended.
  */
-async function packages_sweep(key: string, root: string, began: number): Promise<void> {
+async function packages_sweep(key: string, root: string, began: number, whole: boolean): Promise<SweepOutcome> {
   const listed: Result<PipelineRecord[]> = await pipelines_list();
-  if (!listed.ok || !store_holds(key, began)) return;
+  if (!store_holds(key, began)) return 'stale';
+  if (!listed.ok) return 'failed';
   const client: SweepClient | null = await chrisConnection.client_get();
-  if (!client) return;
+  if (!client) return 'failed';
 
   let added: boolean = false;
   for (const record of listed.value) {
     if (packages.has(record.id)) continue;
     const entry: PipelinePackage | null = await package_fetch(client, record);
-    if (!store_holds(key, began)) return;
+    if (!store_holds(key, began)) return 'stale';
     if (entry === null) continue;
     packages.set(record.id, entry);
     added = true;
   }
-  if (added && store_holds(key, began)) await packages_save(key, root);
+  if ((added || whole) && store_holds(key, began)) {
+    await packages_save(key, root).catch((): void => { /* held in memory; the next pass that adds writes it */ });
+  }
+  return 'swept';
 }
 
 /**
  * The warm-up tail: lists the registry and fetches manifests only for
  * pipelines the store has never seen, then saves. Sequential awaits are the
- * throttle; per-pipeline failures are skipped and retried next sweep.
+ * throttle; per-pipeline failures are skipped and retried next sweep. A
+ * sweep its own restore just made, for a missing file, is this pass.
  *
  * @param root - Store directory override (tests).
  */
 export async function pipelinePackages_sweep(root: string = packagesRoot_get()): Promise<void> {
-  const began: number = identityEpoch_get();
-  await pipelinePackages_restore(root);
-  const key: string | null = held?.key ?? null;
-  if (key === null || !store_holds(key, began)) return;
-  await packages_sweep(key, root, began);
+  const holding: StoreHolding | null = await store_restore(root);
+  if (holding === null) return;
+  if (holding.rebuildUnclaimed) {
+    holding.rebuildUnclaimed = false;
+    return;
+  }
+  await packages_sweep(holding.key, root, holding.epoch, false);
 }
 
 /**

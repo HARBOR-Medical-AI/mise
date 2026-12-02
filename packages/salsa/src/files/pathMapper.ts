@@ -167,7 +167,7 @@ export class PathMapper {
     const exactMatch: string | null = this.cache_get(normalizedPath);
     if (exactMatch !== null) {
       this.stats.hits++;
-      this.blind_note(normalizedPath);
+      this.blind_note(normalizedPath, began);
       return Ok(exactMatch);
     }
 
@@ -182,7 +182,7 @@ export class PathMapper {
       began
     );
 
-    this.blind_note(normalizedPath);
+    this.blind_note(normalizedPath, began);
     if (!resolvedPhysical.ok) {
       this.stats.misses++;
       return Err();
@@ -285,7 +285,7 @@ export class PathMapper {
         : `${logicalCurrent}/${part}`;
 
       try {
-        const linkTarget: string | null = await this.link_checkAndResolve(candidatePhysical, candidateLogical);
+        const linkTarget: string | null = await this.link_checkAndResolve(candidatePhysical, candidateLogical, began);
 
         if (linkTarget) {
           // It's a link! Jump to target
@@ -328,9 +328,10 @@ export class PathMapper {
    *
    * @param candidatePhysical - The physical path to check.
    * @param candidateLogical - The logical path (used for cache lookup).
+   * @param began - The identity epoch the resolution was begun under.
    * @returns The link target if it's a link, null otherwise.
    */
-  private async link_checkAndResolve(candidatePhysical: string, candidateLogical: string): Promise<string | null> {
+  private async link_checkAndResolve(candidatePhysical: string, candidateLogical: string, began: number): Promise<string | null> {
     // 1. Fast Path: Check ListCache using logical path
     // If we have the parent directory cached, we can check if the item is a link there.
     const logicalParent: string = path.dirname(candidateLogical);
@@ -380,11 +381,13 @@ export class PathMapper {
       refused = true;
     }
     const said: StackMessage[] = errorStack.checkpoint_drain(probeMark);
+    // What a probe could not read is the session's identity's diagnosis only when the walk is its current work.
+    const noted: boolean = this.walk_current(began);
     if (refused || (linksResult === null && said.some((message: StackMessage): boolean => message.type === 'error'))) {
-      this.blind.set(candidateLogical, parentDir);
+      if (noted) this.blind.set(candidateLogical, parentDir);
       return null;
     }
-    this.blind.delete(candidateLogical);
+    if (noted) this.blind.delete(candidateLogical);
 
     if (linksResult && linksResult.tableData) {
       for (const linkRaw of linksResult.tableData) {
@@ -414,8 +417,10 @@ export class PathMapper {
    * seeing their links.
    *
    * @param logicalPath - The path just resolved.
+   * @param began - The identity epoch the resolution was begun under.
    */
-  private blind_note(logicalPath: string): void {
+  private blind_note(logicalPath: string, began: number): void {
+    if (!this.walk_current(began)) return;
     for (const [walked, parent] of this.blind) {
       if (logicalPath === walked || logicalPath.startsWith(walked + '/')) {
         this.blindSeen.add(parent);
@@ -428,9 +433,13 @@ export class PathMapper {
    * last call, emptied by the call. A command whose answer failed reports
    * them: a link in one of them, had it been seen, would have led elsewhere.
    *
+   * Work done as another user, or begun under an identity since replaced,
+   * is told none and empties nothing: they are the session's identity's.
+   *
    * @returns The parents, in the order first met.
    */
   blindParents_take(): string[] {
+    if (!identityCache_usable()) return [];
     const parents: string[] = [...this.blindSeen];
     this.blindSeen.clear();
     return parents;
@@ -474,12 +483,24 @@ export class PathMapper {
    * @param began - The identity epoch the resolution was begun under.
    */
   private cache_set(logicalPath: string, physicalPath: string, began: number): void {
-    if (!identityCache_usable() || identityEpoch_get() !== began) return;
+    if (!this.walk_current(began)) return;
     this.cache.set(logicalPath, {
       physicalPath,
       timestamp: Date.now(),
       ttl: this.defaultTTL
     });
+  }
+
+  /**
+   * Whether a resolution may still change what the session's identity is
+   * told: it is not another user's work, and the identity has not changed
+   * since it began.
+   *
+   * @param began - The identity epoch the resolution was begun under.
+   * @returns True while the resolution is the session's current work.
+   */
+  private walk_current(began: number): boolean {
+    return identityCache_usable() && identityEpoch_get() === began;
   }
 
   /**

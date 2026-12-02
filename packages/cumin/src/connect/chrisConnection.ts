@@ -14,7 +14,7 @@ import { folderLookup_memoize } from '../filebrowser/folderMemo';
 import { requestLedger_start } from '../net/requestLedger';
 import { Client, authToken_get as adapterAuthToken_get, client_create, token_verify, TOKEN_CHECK_TIMEOUT_MS } from "../chrisapi/adapter.js";
 import { loginFailure_diagnose, loginFailure_lines, url_probe, type LoginFailure } from "./loginFailure.js";
-import { ConnectionConfig, config_init, connectionConfig } from "../config/config.js";
+import { ConnectionConfig, config_init, connectionConfig, type SavedLogin } from "../config/config.js";
 import {
   chrisContextURL_parse,
   SingleContext,
@@ -105,12 +105,20 @@ function response_has(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { response?: unknown }).response !== undefined;
 }
 
+/** The saved login a connection was initialised with, and the file its token is read from. */
+interface SavedLoginHeld extends SavedLogin {
+  /** The token file of that login. */
+  readonly tokenFile: string;
+}
+
 /**
  * Manages the connection and authentication with a ChRIS CUBE.
  */
 export class ChRISConnection {
   private authToken: string | null = null;
   private tokenFile!: string;
+  /** The saved login the connection was initialised with, and the file its token is read from; null when none was saved. */
+  private savedLogin: SavedLoginHeld | null = null;
   private user: string | null = null;
   private chrisURL: string | null = null;
   private client: Client | null = null;
@@ -166,6 +174,28 @@ export class ChRISConnection {
     this._config = config;
     this.storageProvider = storageProvider;
     this.tokenFile = this._config.tokenFilepath;
+    const saved: SavedLogin | null = config.loginSaved ?? null;
+    this.savedLogin = saved === null ? null : { user: saved.user, url: saved.url, tokenFile: this.tokenFile };
+  }
+
+  /**
+   * The name of the saved login this connection was initialised with, while
+   * a usable token read from that login's own file is held: who the session
+   * is authenticated as before any change of identity. Taken when the
+   * connection was initialised, so a context moved since (by this process or
+   * another) does not move it.
+   *
+   * @returns `user@url`, or null when no saved login holds a usable token.
+   *
+   * @example
+   * const owner: string | null = await chrisConnection.savedLogin_name();
+   */
+  async savedLogin_name(): Promise<string | null> {
+    const saved: SavedLoginHeld | null = this.savedLogin;
+    if (saved === null) return null;
+    const token: string | null = await this.authToken_get();
+    if (!token || this.tokenFile !== saved.tokenFile) return null;
+    return identityName_spell(saved.user, saved.url);
   }
 
   /**

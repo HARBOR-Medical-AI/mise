@@ -10,7 +10,7 @@ import { backendInstalled_get, type BackendFilesystem, type ListingCache } from 
 /** A cache that keeps nothing: every listing is read afresh. */
 const NO_CACHE: ListingCache = {
   cache_get: (): null => null,
-  cache_set: (): void => undefined,
+  cache_set: (): boolean => false,
 };
 
 /** The core's own dispatcher, for a backend with no filesystem: its mounts, and nothing beneath them. */

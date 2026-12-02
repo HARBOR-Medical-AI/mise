@@ -13,8 +13,11 @@ jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: 
 
 interface CacheEntry { data: unknown; fresh: boolean }
 const cacheStore: Map<string, CacheEntry> = new Map();
-const mockCacheSet = jest.fn((key: string, data: unknown) => { cacheStore.set(key, { data, fresh: true }); });
-const mockCacheInvalidate = jest.fn((key: string) => { cacheStore.delete(key); });
+/** Invalidations so far, as cumin's cache counts them for a fill's `since`. */
+let invalidations: number = 0;
+const mockCacheSet = jest.fn((key: string, data: unknown, _options?: { since?: number }): boolean => { cacheStore.set(key, { data, fresh: true }); return true; });
+const mockCacheInvalidate = jest.fn((key: string) => { invalidations += 1; cacheStore.delete(key); });
+const mockStampTake = jest.fn((): number | undefined => undefined);
 const mockStackPush = jest.fn();
 const mockCheckpointDrain = jest.fn((_mark: number): unknown[] => []);
 const mockStackSearch = jest.fn<(needle: string) => string[]>(() => []);
@@ -31,6 +34,7 @@ cuminMock_install(() => ({
     cache_get: (key: string): CacheEntry | undefined => cacheStore.get(key),
     cache_set: mockCacheSet,
     cache_invalidate: mockCacheInvalidate,
+    stamp_take: () => mockStampTake(),
   }),
   Ok: <T>(value: T) => ({ ok: true as const, value }),
   Err: () => ({ ok: false as const }),
@@ -301,30 +305,66 @@ describe('VFS.list rendering and refresh', () => {
     }
   });
 
-  it('announces nothing of a revalidation that comes back after the identity changed', async () => {
+  it('announces nothing of a revalidation, begun outside any scope, that comes back after the identity changed', async () => {
     const { ambient_listen } = await import('../src/core/ambient.js');
     const epoch = await import('@fnndsc/cumin/identity-epoch');
     const backend = await import('../src/core/backend.js');
     const before = backend.backendInstalled_get();
     if (before === null) throw new Error('no backend installed');
-    // As the ChRIS backend says it: work is the session's own while its identity is the one connected.
-    backend.backend_install({ ...before, work_current: epoch.identityCache_usable });
+    // As the ChRIS backend runs work, and as cumin's cache keeps a fill: only from the session's current work.
+    backend.backend_install({
+      ...before,
+      work_run: <T>(work: () => Promise<T>, apart?: boolean): Promise<T> => (apart === true ? epoch.identityScope_fork(work) : epoch.identityScope_turn(work)),
+    });
+    mockCacheSet.mockImplementation((key: string, data: unknown): boolean => {
+      if (!epoch.identityCache_usable()) return false;
+      cacheStore.set(key, { data, fresh: true });
+      return true;
+    });
     const events: unknown[] = [];
     const stop = ambient_listen((event) => { events.push(event); });
     try {
       cacheStore.set('/home/chris', { data: [item('old')], fresh: false });
       let release: (value: unknown) => void = () => undefined;
       mockDispatcherList.mockReturnValueOnce(new Promise((resolve: (value: unknown) => void) => { release = resolve; }));
-      const envelope = await epoch.identityScope_run(() => new VFS().list());
+      const envelope = await new VFS().list();
       expect(envelope.rendered).toContain('(cached, refreshing...)');
       epoch.identityEpoch_raise('b@http://cube.test/api/v1/');
       release(ok([item('theirs')]));
       for (let i = 0; i < 5; i++) await new Promise((r: (v: unknown) => void) => setImmediate(r));
       expect(events).toEqual([]);
-      expect(mockCacheSet).not.toHaveBeenCalled();
+      expect(cacheStore.get('/home/chris')?.data).toEqual([item('old')]);
     } finally {
       stop();
       backend.backend_install(before);
+      mockCacheSet.mockImplementation((key: string, data: unknown): boolean => { cacheStore.set(key, { data, fresh: true }); return true; });
+    }
+  });
+
+  it('announces nothing fresh when the folder was invalidated while the revalidation was out', async () => {
+    const { ambient_listen } = await import('../src/core/ambient.js');
+    // As cumin's cache refuses a fill overtaken by an invalidation of its folder.
+    mockStampTake.mockImplementation((): number => invalidations);
+    mockCacheSet.mockImplementation((key: string, data: unknown, options?: { since?: number }): boolean => {
+      if (options?.since !== undefined && options.since < invalidations) return false;
+      cacheStore.set(key, { data, fresh: true });
+      return true;
+    });
+    const events: unknown[] = [];
+    const stop = ambient_listen((event) => { events.push(event); });
+    try {
+      cacheStore.set('/home/chris', { data: [item('old')], fresh: false });
+      let release: (value: unknown) => void = () => undefined;
+      mockDispatcherList.mockReturnValueOnce(new Promise((resolve: (value: unknown) => void) => { release = resolve; }));
+      await new VFS().list();
+      mockCacheInvalidate('/home/chris');
+      release(ok([item('before-the-rm')]));
+      for (let i = 0; i < 5; i++) await new Promise((r: (v: unknown) => void) => setImmediate(r));
+      expect(events).toEqual([]);
+    } finally {
+      stop();
+      mockStampTake.mockImplementation((): undefined => undefined);
+      mockCacheSet.mockImplementation((key: string, data: unknown): boolean => { cacheStore.set(key, { data, fresh: true }); return true; });
     }
   });
 

@@ -14,7 +14,7 @@ import chalk from 'chalk';
 
 import { folderListing_keep, folderListing_read, type FolderListing } from './folderListing.js';
 import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
-import { backendInstalled_get, type KeptListing, type ListingCache } from '../../core/backend.js';
+import { backendInstalled_get, type Backend, type KeptListing, type ListingCache } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 import { listingCache_get, listingCache_holds, vfsDispatcher_get } from '../../core/filesystem.js';
 import { itemType_isContainer, listingLook_get } from '../../core/itemKinds.js';
@@ -64,29 +64,33 @@ export class VFS {
    * result as an ambient `fs.listing` envelope, so every surface showing
    * that path repaints. One fetch per path at a time, on an error stack of
    * its own. A read that could not reach the whole folder replaces nothing
-   * and announces nothing: the stale listing stands. Nor does a read made by
-   * work that is no longer the session's own (begun before the identity
-   * changed, or done as another user): it is not what the surfaces' identity
-   * would be shown.
+   * and announces nothing: the stale listing stands. The read is a piece of
+   * the backend's work of its own, begun under the session as it is at
+   * launch, and is announced only when the cache kept it: a read overtaken
+   * by a change in the folder or by a change of who is connected, or done
+   * as another user, is not the folder the surfaces' identity now sees.
    *
    * @param effectivePath - The absolute path to refresh.
    */
   private listing_revalidate(effectivePath: string): Promise<void> {
     const inflight: Promise<void> | undefined = this.revalidating.get(effectivePath);
     if (inflight) return inflight;
-    const run: Promise<void> = errorStack.scope_run(async (): Promise<void> => {
+    const listing_refresh = async (): Promise<void> => {
       // A change while this read is out (an rm, an upload) makes what it
       // brings back the folder as it was: the cache does not keep it.
       const since: number | undefined = listingCache_get().stamp_take?.();
       const fetched: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), {});
       if (!fetched.ok || fetched.value.unread !== null) return;
-      if (backendInstalled_get()?.work_current?.() === false) return;
       const items: ListingItem[] = fetched.value.items;
-      folderListing_keep(listingCache_get(), effectivePath, items, since);
+      if (!folderListing_keep(listingCache_get(), effectivePath, items, since)) return;
       ambient_publish({
         kind: 'envelope',
         envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items, fresh: true }] } },
       });
+    };
+    const work_mark: Backend['work_run'] = backendInstalled_get()?.work_run;
+    const run: Promise<void> = errorStack.scope_run(async (): Promise<void> => {
+      await (work_mark === undefined ? listing_refresh() : work_mark(listing_refresh, true));
     })
       .catch((): void => { /* the stale listing stands until the next visit */ })
       .finally((): void => { this.revalidating.delete(effectivePath); });

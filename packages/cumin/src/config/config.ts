@@ -44,6 +44,19 @@ export interface SessionConfigOptions {
 }
 
 /**
+ * A login the saved context names: a user on a CUBE.
+ *
+ * @example
+ * const saved: SavedLogin = { user: 'chris', url: 'https://cube.example/api/v1/' };
+ */
+export interface SavedLogin {
+  /** The CUBE user name. */
+  readonly user: string;
+  /** The CUBE address. */
+  readonly url: string;
+}
+
+/**
  * Manages configuration for connecting to a ChRIS instance.
  * Handles storage of user credentials, URLs, and context directories.
  */
@@ -66,6 +79,8 @@ export class ConnectionConfig {
   public tokenFilepath: string;
   public readonly currentDirectory: string;
   public debug: boolean = false;
+  /** The user and CUBE the saved context named when the configuration was first read, or null when it named none. */
+  public loginSaved: SavedLogin | null = null;
 
   private constructor(
     options: ConnectionConfigOptions = {},
@@ -112,6 +127,7 @@ export class ConnectionConfig {
    */
   public async init(): Promise<void> {
     await this.dir_ensureExists(this.configDir);
+    this.loginSaved = null;
     const lastUser: string | null = await this.lastUser_load();
     if (!lastUser) {
       return;
@@ -127,6 +143,7 @@ export class ConnectionConfig {
       this.uri_convertToDir(lastURL)
     );
     this.tokenFilepath = path.join(this.userChRISContextDir, this.tokenFile);
+    this.loginSaved = { user: lastUser, url: lastURL };
   }
 
   /**

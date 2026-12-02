@@ -733,6 +733,60 @@ describe('a surface read or write is a piece of the backend\'s work', () => {
   });
 });
 
+/** What of salsa's built dispatcher the PACS route below reaches. */
+interface SalsaDispatcher {
+  readBinary(path: string): Promise<unknown>;
+  pacs: { queryResult_fetch(id: number): Promise<unknown> };
+}
+
+describe('a PACS decode held through the production read route', () => {
+  it.each([
+    ['file_read', (path: string): Promise<unknown> => file_read(path)],
+    ['file_stream', (path: string): Promise<unknown> => file_stream(path)],
+  ])('%s keeps no decode in the PACS provider\'s cache once the identity changes while it is out', async (_name, request): Promise<void> => {
+    const epoch = await import('@fnndsc/cumin/identity-epoch');
+    const backend = await import('../src/core/backend.js');
+    const { chrisFiles } = await import('../src/chris/files.js');
+    // salsa's own PACS provider and decode, as built: the provider's cache is the one under test.
+    const salsaDist: string = new URL('../../salsa/dist/', import.meta.url).pathname;
+    const dispatcherModule = (await import(`${salsaDist}vfs/dispatcher.js`)) as { default: { vfsDispatcher: SalsaDispatcher } };
+    const decodeModule = (await import(`${salsaDist}pacs/index.js`)) as { default: { pacsQuery_resultDecode: (id: number) => Promise<unknown> } };
+    const dispatcher: SalsaDispatcher = dispatcherModule.default.vfsDispatcher;
+    // Whatever an earlier case left in the provider's cache was another identity's.
+    epoch.identityEpoch_raise('a@http://cube.test/api/v1/');
+    let release: () => void = (): void => undefined;
+    const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+    const decoded = { ok: true, value: { json: { studies: [] } } };
+    const decode = jest.spyOn(decodeModule.default, 'pacsQuery_resultDecode')
+      .mockImplementationOnce(async (): Promise<unknown> => { await held; return decoded; })
+      .mockImplementation(async (): Promise<unknown> => decoded);
+    const before = backend.backendInstalled_get();
+    backend.backend_install({
+      id: 'chris',
+      session: {} as never,
+      work_run: <T>(work: () => Promise<T>, apart?: boolean): Promise<T> => (apart === true ? epoch.identityScope_fork(work) : epoch.identityScope_turn(work)),
+      files: chrisFiles,
+    });
+    mockIsVirtual.mockReturnValue(true);
+    mockReadBinary.mockImplementation((path: string): Promise<unknown> => dispatcher.readBinary(path));
+    try {
+      const asked: Promise<unknown> = request('/net/pacs/queries/q_qid:12/Study_S1/Series_SE1/file.dcm').catch((): null => null);
+      await new Promise((resolve) => setImmediate(resolve));
+      epoch.identityEpoch_raise('b@http://cube.test/api/v1/');
+      release();
+      await asked;
+      expect(decode).toHaveBeenCalledTimes(1);
+      await dispatcher.pacs.queryResult_fetch(12);
+      expect(decode).toHaveBeenCalledTimes(2);
+    } finally {
+      decode.mockRestore();
+      mockIsVirtual.mockImplementation((path: string): boolean => path.startsWith('/proc/'));
+      mockReadBinary.mockReset();
+      if (before !== null) backend.backend_install(before);
+    }
+  });
+});
+
 const { variable_get, variable_unset } = await import('../src/core/variables.js');
 
 describe('an assignment line', () => {

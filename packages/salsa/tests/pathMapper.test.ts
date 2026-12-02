@@ -772,6 +772,39 @@ describe('PathMapper', () => {
       expect(mockFilesListAll.mock.calls.length).toBeGreaterThan(asked);
     });
 
+    it('tells the new identity of no parent a probe held across the change could not read', async () => {
+      let release: () => void = (): void => undefined;
+      const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+      mockFilesListAll.mockImplementation(async (...given: unknown[]) => {
+        if (given[2] === '/home/owner') {
+          await held;
+          throw new Error('403');
+        }
+        return links_answer(...given);
+      });
+      const walk = logicalPath_resolve('/home/owner/feeds');
+      identityEpoch_raise('b@http://cube.test/api/v1/');
+      release();
+      await walk;
+      expect(pathMapper_get().blindParents_take()).toEqual([]);
+    });
+
+    it('leaves the session no unreadable parent from work done as another user, and tells that work none', async () => {
+      mockFilesListAll.mockImplementation(async (...given: unknown[]) => {
+        if (given[2] === '/home/owner') throw new Error('403');
+        return links_answer(...given);
+      });
+      const told: string[] = await identityElevated_run({}, async () => {
+        await mapper.logicalPath_resolve('/home/owner/feeds');
+        return mapper.blindParents_take();
+      });
+      expect(told).toEqual([]);
+      expect(mapper.blindParents_take()).toEqual([]);
+      await mapper.logicalPath_resolve('/home/owner/feeds');
+      expect(identityElevated_run({}, () => mapper.blindParents_take())).toEqual([]);
+      expect(mapper.blindParents_take()).toEqual(['/home/owner']);
+    });
+
     it('keeps nothing of a call made outside any scope when the identity changes during it', async () => {
       let release: () => void = (): void => undefined;
       const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
