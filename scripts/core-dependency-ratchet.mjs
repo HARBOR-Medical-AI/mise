@@ -9,7 +9,9 @@
  * packages; this counts those files against the committed baseline. More than
  * the baseline is a regression and fails. Fewer also fails, with the
  * instruction to lower the baseline in the same change, so the ratchet clicks
- * down and an improvement cannot silently erode. Type-only imports count too:
+ * down and an improvement cannot silently erode. The baseline is
+ * `ceilings.core-dependency` in `scripts/ratchet-baseline.json`, and may not
+ * be higher than it was at the change's base. Type-only imports count too:
  * a type has a neutral home (menu, fond) or it belongs to the backend. An
  * import of `chris/` counts as well, so moving a file into the backend lowers
  * the count only when the core stops reaching for it. The package entry
@@ -22,9 +24,16 @@
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ceilingHeld_read } from './lib/ratchetBase.mjs';
 
-/** The committed count. Lower it whenever the real count drops. */
-const BASELINE = 0;
+/** The ceiling, from `scripts/ratchet-baseline.json` (`ceilings`), held to the base's; a fault per way it is not. */
+const held = ceilingHeld_read('core-dependency', fileURLToPath(new URL('..', import.meta.url)));
+const BASELINE = held.ceiling;
+if (held.risen.length > 0) {
+  for (const line of held.risen) console.error(`core-dependency-ratchet: ${line}`);
+  process.exit(1);
+}
 
 /** An import, re-export or dynamic import naming a ChRIS package. */
 const PATTERN = /(?:from|import)\s*\(?\s*['"]@fnndsc\/(?:cumin|salsa|chili)(?:\/[^'"]*)?['"]/;
@@ -70,7 +79,7 @@ if (offenders.length > BASELINE) {
 }
 if (offenders.length < BASELINE) {
   console.error(`core-dependency-ratchet: count fell to ${offenders.length} (baseline ${BASELINE}) — good.`);
-  console.error(`Lower BASELINE in scripts/core-dependency-ratchet.mjs to ${offenders.length} in this change.`);
+  console.error(`Lower "core-dependency" in scripts/ratchet-baseline.json ("ceilings") to ${offenders.length} in this change.`);
   process.exit(1);
 }
 console.log(`core-dependency-ratchet: ${offenders.length} brasa core files import a ChRIS package or chris/, at baseline.`);

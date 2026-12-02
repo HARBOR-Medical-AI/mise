@@ -19,5 +19,133 @@
   "chili": {
     "files": 34,
     "sites": 82
+  },
+  "ceilings": {
+    "core-dependency": 0,
+    "expression-grammars": 6,
+    "store-path-route": 0,
+    "wire-escapes": 0
+  },
+  "coverageThreshold": {
+    "apps/porter": {
+      "global": {
+        "statements": 80,
+        "branches": 65,
+        "functions": 80,
+        "lines": 80
+      }
+    },
+    "packages/brasa": {
+      "global": {
+        "statements": 90,
+        "branches": 79,
+        "functions": 92,
+        "lines": 91
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/calypso": {
+      "global": {
+        "statements": 90,
+        "branches": 75,
+        "functions": 90,
+        "lines": 90
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/chell": {
+      "global": {
+        "statements": 88,
+        "branches": 75,
+        "functions": 88,
+        "lines": 88
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/chili": {
+      "global": {
+        "statements": 91,
+        "branches": 77,
+        "functions": 93,
+        "lines": 92
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/cumin": {
+      "global": {
+        "statements": 88,
+        "branches": 76,
+        "functions": 93,
+        "lines": 89
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/fond": {
+      "global": {
+        "statements": 92,
+        "branches": 79,
+        "functions": 92,
+        "lines": 91
+      }
+    },
+    "packages/menu": {
+      "global": {
+        "statements": 85,
+        "branches": 70,
+        "functions": 85,
+        "lines": 85
+      }
+    },
+    "packages/orrery": {
+      "global": {
+        "statements": 85,
+        "branches": 65,
+        "functions": 85,
+        "lines": 85
+      }
+    },
+    "packages/salsa": {
+      "global": {
+        "statements": 92,
+        "branches": 80,
+        "functions": 94,
+        "lines": 94
+      },
+      "./src/**/*.ts": {
+        "statements": 60,
+        "lines": 60
+      }
+    },
+    "packages/stratus": {
+      "global": {
+        "statements": 85,
+        "branches": 70,
+        "functions": 85,
+        "lines": 85
+      }
+    },
+    "packages/trek": {
+      "global": {
+        "statements": 85,
+        "branches": 70,
+        "functions": 85,
+        "lines": 85
+      }
+    }
   }
 }

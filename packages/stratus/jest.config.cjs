@@ -1,3 +1,5 @@
+const { coverageThreshold_read } = require('../../scripts/lib/coverageThreshold.cjs');
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -26,7 +28,6 @@ module.exports = {
   ],
   coveragePathIgnorePatterns: ['/node_modules/', '/dist/'],
   coverageProvider: 'babel',
-  coverageThreshold: {
-    global: { statements: 85, branches: 70, functions: 85, lines: 85 },
-  },
+  // The floors are in scripts/ratchet-baseline.json, held to the base by scripts/coverage-thresholds.mjs: they rise, never fall.
+  coverageThreshold: coverageThreshold_read('packages/stratus'),
 };

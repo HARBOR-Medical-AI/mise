@@ -1,0 +1,11 @@
+# The nightly smoke's schedule (mise-smoke.service). Installed beside it (see there).
+[Unit]
+Description=mise nightly smoke at 03:15
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

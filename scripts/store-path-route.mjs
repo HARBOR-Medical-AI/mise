@@ -63,6 +63,8 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ceilingHeld_read } from './lib/ratchetBase.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 
@@ -116,8 +118,13 @@ const HOOK_MODULE = 'packages/brasa/src/chris/mounts.ts';
  */
 const UNROUTED = [];
 
-/** The committed count of `UNROUTED`. Lower it whenever a call is routed. */
-const BASELINE = 0;
+/**
+ * The committed count of `UNROUTED`: `ceilings.store-path-route` in
+ * `scripts/ratchet-baseline.json`, no higher than at the change's base. Lower
+ * it whenever a call is routed.
+ */
+const held = ceilingHeld_read('store-path-route', fileURLToPath(new URL('..', import.meta.url)));
+const BASELINE = held.ceiling;
 
 /**
  * Every TypeScript source under a folder, tests and builds left out.
@@ -457,8 +464,9 @@ if (hook === undefined || !/pathResolver_register\([\s\S]{0,200}?storePath_resol
 const allowed = new Set(UNROUTED.map((entry) => entry.split(' ')[0]));
 const unroutedKeys = new Set(unrouted.map((call) => call.key));
 for (const call of unrouted) if (!allowed.has(call.key)) problems.push(call.text);
-for (const key of allowed) if (!unroutedKeys.has(key)) problems.push(`${key}: listed in UNROUTED but routed now; remove it and lower BASELINE`);
-if (UNROUTED.length !== BASELINE) problems.push(`UNROUTED holds ${UNROUTED.length}, BASELINE says ${BASELINE}; they move together`);
+for (const key of allowed) if (!unroutedKeys.has(key)) problems.push(`${key}: listed in UNROUTED but routed now; remove it and lower its ceiling in scripts/ratchet-baseline.json`);
+if (UNROUTED.length !== BASELINE) problems.push(`UNROUTED holds ${UNROUTED.length}, its ceiling in scripts/ratchet-baseline.json says ${BASELINE}; they move together`);
+problems.push(...held.risen);
 if (routedCalls === 0) problems.push('found no routed store call anywhere — has the source moved?');
 
 if (process.argv.includes('--list')) console.log(listed.join('\n'));

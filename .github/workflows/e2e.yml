@@ -8,8 +8,7 @@ on:
   schedule:
     - cron: '17 6 * * *'
 
-# Two runs must not race on the fixed PACS fixture: absence at the start of a
-# retrieve is what grants the run ownership of the materialized folder.
+# Two runs must not race on the same CUBE account's files.
 concurrency:
   group: mise-live-cube-e2e
   cancel-in-progress: false
@@ -22,14 +21,6 @@ jobs:
       CUBE_URL: ${{ secrets.CUBE_URL }}
       CUBE_USER: ${{ secrets.CUBE_USER }}
       CUBE_PASSWORD: ${{ secrets.CUBE_PASSWORD }}
-      # Admin credentials come from FNNDSC organization-level secrets
-      # (documented at chrisproject.org/docs/plugins/github_actions): they
-      # are the cube.chrisproject.org admin, matching CUBE_URL's instance.
-      CUBE_ADMIN_USER: ${{ secrets.CHRISPROJECT_USERNAME }}
-      CUBE_ADMIN_PASSWORD: ${{ secrets.CHRISPROJECT_PASSWORD }}
-      # Pins the pl-dcm2niix version exemplar 03 runs; the newest build on
-      # a CUBE is not always the working one (repo variable, not a secret).
-      CUBE_DCM2NIIX_VERSION: ${{ vars.CUBE_DCM2NIIX_VERSION }}
     steps:
       # Missing credentials FAIL the run. This job once skipped green when
       # unconfigured, which read as six weeks of passing nightlies while the
@@ -52,9 +43,10 @@ jobs:
           npm ci
           npm run build
           npm run exemplars:build --workspace @fnndsc/chell
-      # Exemplars 03, 04, 09, 11 and 12 need PACS fixtures; they self-skip
-      # with exit 2 when those are not configured, so a CUBE without a PACS
-      # (e.g. the public instance) still runs the rest.
+      # Every exemplar run here must pass: none may skip. The PACS exemplars
+      # (03, 04, 09, 11, 12) need a designated test study (CUBE_TEST_ACCESSION)
+      # and admin cleanup on a CUBE with a PACS, which this public instance is
+      # not; they are run by hand against one (exemplars/README.md).
       - name: TS exemplars
         working-directory: packages/chell
         run: |
@@ -64,14 +56,9 @@ jobs:
           node exemplars/ts/dist/standalone/intent_fsRoundtrip.js
           node exemplars/ts/dist/standalone/chell_vocabulary.js
           node exemplars/ts/dist/standalone/chell_typed.js
-          node exemplars/ts/dist/03_feedDcm2niix.js || [ $? -eq 2 ]
-          node exemplars/ts/dist/04_pacsQR.js || [ $? -eq 2 ]
           node exemplars/ts/dist/05_calypsoDaemon.js
           node exemplars/ts/dist/06_wireRoundtrip.js
-          node exemplars/ts/dist/09_pacsReplay.js || [ $? -eq 2 ]
           node exemplars/ts/dist/10_pluginModel.js
-          node exemplars/ts/dist/11_pacsCohort.js || [ $? -eq 2 ]
-          node exemplars/ts/dist/12_ask.js || [ $? -eq 2 ]
           node exemplars/ts/dist/13_browserVerbs.js
       # Residue-free chell scripts only: 20 pulls PACS files that need
       # admin cleanup outside chell, so it stays a manual exemplar.

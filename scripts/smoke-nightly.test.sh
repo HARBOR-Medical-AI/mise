@@ -85,6 +85,14 @@ cat > "$BIN/runner-timed-out" <<'EOF'
 printf '  ok    a scenario\n'
 exit 124
 EOF
+cat > "$BIN/runner-empty" <<'EOF'
+#!/usr/bin/env bash
+printf '\n0s in 0 scenario(s) — slowest: \n\n0 ok, 0 failed\n'
+EOF
+cat > "$BIN/runner-skips" <<'EOF'
+#!/usr/bin/env bash
+printf 'bin-pipeline\n  ok    a row was drawn\n  skipped: no pipeline rows\nconsole-asks: skipped, the transcript'"'"'s own\ndag\n  skip  edge flare (no overflowing listing)\n  ok    a check that names skip and passed\n\n2 ok, 0 failed\n'
+EOF
 chmod +x "$BIN"/*
 : > "$WORK/porter.env"
 
@@ -142,6 +150,9 @@ stages_green() { stage desk runner-green; stage tablet runner-green; }
 stage_red() { stage desk runner-green; stage tablet runner-red; }
 stage_crashed() { stage desk runner-crashed; }
 stage_timed_out() { stage desk runner-timed-out; }
+stage_empty() { stage tablet runner-empty; }
+stage_skips() { stage desk runner-skips; }
+door_no_porter() { PORTER_BIN="$WORK/no-porter-here" door_step; }
 door_green() { door_step; }
 door_login_fails() { DOOR_FAILS=login door_step; }
 door_logout_fails() { DOOR_FAILS=logout door_step; }
@@ -155,7 +166,7 @@ upgrade_red() { SMOKE_UPGRADE="$BIN/upgrade-red" upgrade_step; }
 all_green() { stage desk runner-green; door_step; SMOKE_UPGRADE="$BIN/upgrade-ok" upgrade_step; }
 one_red_among_green() { stage desk runner-green; DOOR_FAILS=status door_step; SMOKE_UPGRADE="$BIN/upgrade-ok" upgrade_step; }
 
-for body in stages_green stage_red stage_crashed stage_timed_out door_green door_login_fails door_logout_fails door_mint_fails door_e_goes_on door_e_crashes door_probe_fails door_porter_is_old upgrade_green upgrade_red all_green one_red_among_green; do
+for body in stages_green stage_red stage_crashed stage_timed_out stage_empty stage_skips door_no_porter door_green door_login_fails door_logout_fails door_mint_fails door_e_goes_on door_e_crashes door_probe_fails door_porter_is_old upgrade_green upgrade_red all_green one_red_among_green; do
   case_run "$body" "$body"
 done
 
@@ -164,6 +175,10 @@ expect stages_green 0 has 'desk  3 ok, 0 failed' has 'tablet  3 ok, 0 failed'
 expect stage_red 1 has 'tablet  1 ok, 1 failed: the other scenario' has '  FAIL  the other scenario' has 'desk  3 ok, 0 failed'
 expect stage_crashed 1 has 'desk  no summary (crashed?)'
 expect stage_timed_out 1 has 'desk  no summary (crashed?)'
+# A lane that matched no scenario ran nothing, and that is a red, not a green of nothing.
+expect stage_empty 1 has 'tablet  0 ok, 0 failed: no scenario ran (the lane matched nothing)'
+# Every skip is a ledger line, named under its scenario; a passing check that only names a skip is not one.
+expect stage_skips 0 has 'desk  skip  bin-pipeline: skipped: no pipeline rows' has "desk  skip  console-asks: skipped, the transcript's own" has 'desk  skip  dag: skip  edge flare (no overflowing listing)' lacks 'a check that names skip'
 echo "the door"
 expect door_green 0 has 'door  ok (mint, login by token, status, chell -c, -e, logout)'
 expect_calls door_green 'mint login status pwd stops-at-first-error logout'
@@ -179,12 +194,52 @@ expect door_e_crashes 1 has 'door  FAIL' lacks 'door  ok'
 expect door_probe_fails 1 has 'door  FAIL (the porter could not list its door tokens, exit 1' lacks 'skipped'
 expect_calls door_probe_fails ''
 expect door_porter_is_old 0 has 'door  skipped: the installed porter has no door tokens yet' lacks 'door  FAIL'
+# No porter on this host: the door is skipped, and the skip is a ledger line.
+expect door_no_porter 0 has 'door  skipped: no porter here to knock on' lacks 'door  ok'
 echo "the upgrade"
 expect upgrade_green 0
 expect upgrade_red 1
 echo "the whole run"
 expect all_green 0 has 'door  ok' has 'desk  3 ok, 0 failed'
 expect one_red_among_green 1 has 'door  FAIL' has 'desk  3 ok, 0 failed'
+
+# The checkout a nightly runs: only one of its own, detached at origin/main and unchanged. The repositories
+# are made here, under the test's own folder: an origin with two commits on main, and clones of it.
+echo "the checkout"
+git_quiet() { git -c user.name=nightly-test -c user.email=nightly-test@localhost -c init.defaultBranch=main -c advice.detachedHead=false "$@" > /dev/null 2>&1; }
+ORIGIN="$WORK/checkout/origin"
+mkdir -p "$ORIGIN" "$WORK/checkout/none"
+git_quiet -C "$ORIGIN" init
+echo one > "$ORIGIN/file.txt"; git_quiet -C "$ORIGIN" add file.txt; git_quiet -C "$ORIGIN" commit -m one
+echo two > "$ORIGIN/file.txt"; git_quiet -C "$ORIGIN" commit -am two
+clone_make() { # name, then what to do in the clone after detaching it at origin/main
+  local dir="$WORK/checkout/$1"
+  git_quiet clone "$ORIGIN" "$dir"
+  git_quiet -C "$dir" checkout --detach origin/main
+  case "$2" in
+    branch) git_quiet -C "$dir" checkout main ;;
+    behind) git_quiet -C "$dir" checkout --detach origin/main~1 ;;
+    changed) echo three > "$dir/file.txt" ;;
+    added) echo new > "$dir/new.txt" ;;
+  esac
+  echo "$dir"
+}
+expect_checkout() { # label, folder, ok|refused, words the refusal must hold
+  local label=$1 dir=$2 wanted=$3 words=${4:-} said status verdict=ok
+  cases=$((cases + 1))
+  said=$(SMOKE_NIGHTLY_SOURCED=1 SMOKE_STATE="$WORK/checkout/state" bash -c '. "$1/smoke-nightly.sh"; checkout_check "$2"' _ "$HERE" "$dir")
+  status=$?
+  if [ "$wanted" = ok ] && [ "$status" -ne 0 ]; then verdict="refused: $said"; fi
+  if [ "$wanted" = refused ] && [ "$status" -eq 0 ]; then verdict="not refused"; fi
+  if [ "$wanted" = refused ] && [ -n "$words" ] && [[ "$said" != *"$words"* ]]; then verdict="the refusal lacks '$words': $said"; fi
+  if [ "$verdict" = ok ]; then echo "  ok    $label"; else echo "  FAIL  $label: $verdict"; failed_cases=$((failed_cases + 1)); fi
+}
+expect_checkout 'a clean checkout detached at origin/main runs' "$(clone_make clean '')" ok
+expect_checkout 'a checkout on a branch, even main, is refused' "$(clone_make branch branch)" refused 'is on a branch (main)'
+expect_checkout 'a checkout behind origin/main is refused' "$(clone_make behind behind)" refused 'not origin/main'
+expect_checkout 'a checkout with a changed file is refused' "$(clone_make changed changed)" refused 'has changes'
+expect_checkout 'a checkout with a file added is refused' "$(clone_make added added)" refused 'has changes'
+expect_checkout 'a folder that is no checkout is refused' "$WORK/checkout/none" refused 'is not a git checkout'
 
 echo
 echo "$((cases - failed_cases)) ok, $failed_cases failed (state left in $WORK)"

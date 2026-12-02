@@ -18,6 +18,14 @@
  * - The modularity config reaches the sources the style guide's reaches,
  *   and `.mts` and `.cts` beside them, and leaves out only files it names,
  *   each there and with a reason.
+ * - A count ratchet's ceiling (`ceilings`) and a jest coverage threshold
+ *   (`coverageThreshold`) in the baseline file, run by their own scripts in
+ *   a repository made here: one raised (a ceiling) or lowered (a threshold)
+ *   against the base fails, and a jest configuration that writes its own
+ *   thresholds fails.
+ * - Every test file is one its workspace's jest runs
+ *   (`scripts/test-roots.mjs`): over trees made here, and over this
+ *   repository as it stands.
  *
  * Run via `npm run test:ratchets`. Everything it makes is under one folder
  * per run, in the runner's temporary folder (`RUNNER_TEMP`, which a CI
@@ -826,5 +834,72 @@ for (const lint of lints) {
   expect_that('the repository as it stands passes the host gate', realGate.status === 0, `${realGate.stdout}${realGate.stderr}`.slice(-400));
 }
 
-console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the host gate, the packed entry points, and the reach of the test, seam and modularity lints all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
+// The ceilings of the count ratchets (`ceilings` in the baseline file), and the jest coverage thresholds
+// (`coverageThreshold`), each held to the base: run by their own scripts in a repository made here, whose base
+// holds an expression grammar ceiling of 1 and a threshold of 80.
+{
+  const tree = folder_make('held');
+  const gitHeld = (...args) => execFileSync('git', ['-c', 'user.email=ratchet@example.invalid', '-c', 'user.name=ratchet', '-c', 'commit.gpgsign=false', ...args], { cwd: tree, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  gitHeld('init', '-q', '-b', 'main');
+  for (const file of ['expression-grammars.mjs', 'coverage-thresholds.mjs', 'lib/ratchetBase.mjs', 'lib/coverageThreshold.cjs']) file_put(join(tree, 'scripts', file), readFileSync(join(here, file), 'utf8'));
+  file_put(join(tree, 'packages/alpha/src/find.ts'), "export const find = { grammar: 'expression' };\n");
+  file_put(join(tree, 'packages/alpha/jest.config.cjs'), "const { coverageThreshold_read } = require('../../scripts/lib/coverageThreshold.cjs');\nmodule.exports = { coverageThreshold: coverageThreshold_read('packages/alpha') };\n");
+  const held = (ceiling, threshold) => ({ ceilings: { 'expression-grammars': ceiling }, coverageThreshold: { 'packages/alpha': { global: { lines: threshold } } } });
+  file_put(join(tree, BASELINE), JSON.stringify(held(1, 80)));
+  gitHeld('add', '-A');
+  gitHeld('commit', '-q', '-m', 'the base');
+  const baseSha = gitHeld('rev-parse', 'HEAD');
+  /** Runs one of the tree's scripts against the base, with the baseline file as given. */
+  const held_run = (script, baseline) => {
+    file_put(join(tree, BASELINE), JSON.stringify(baseline));
+    const ran = spawnSync(process.execPath, [join(tree, 'scripts', script)], { cwd: tree, encoding: 'utf8', env: { PATH: process.env.PATH, RATCHET_BASE: baseSha } });
+    return { status: ran.status, said: `${ran.stdout}${ran.stderr}` };
+  };
+  const atCeiling = held_run('expression-grammars.mjs', held(1, 80));
+  expect_that('a count at its held ceiling passes', atCeiling.status === 0, atCeiling.said);
+  file_put(join(tree, 'packages/alpha/src/calc.ts'), "export const calc = { grammar: 'expression' };\n");
+  const raisedBeside = held_run('expression-grammars.mjs', held(2, 80));
+  expect_that('a ceiling raised beside the count it admits fails against the base', raisedBeside.status === 1 && raisedBeside.said.includes('expression-grammars is 2 here and was 1 at the base'), raisedBeside.said);
+  const notRaised = held_run('expression-grammars.mjs', held(1, 80));
+  expect_that('a count over its ceiling fails', notRaised.status === 1 && notRaised.said.includes('baseline is 1'), notRaised.said);
+  const unheld = held_run('expression-grammars.mjs', { ceilings: {}, coverageThreshold: held(1, 80).coverageThreshold });
+  expect_that('a ratchet whose ceiling is not in the file fails', unheld.status !== 0 && unheld.said.includes('has no ceiling for expression-grammars'), unheld.said);
+  const thresholdsLevel = held_run('coverage-thresholds.mjs', held(1, 80));
+  expect_that('thresholds as the base\'s pass', thresholdsLevel.status === 0, thresholdsLevel.said);
+  const thresholdsRaised = held_run('coverage-thresholds.mjs', held(1, 85));
+  expect_that('a threshold raised passes', thresholdsRaised.status === 0, thresholdsRaised.said);
+  const thresholdsLowered = held_run('coverage-thresholds.mjs', held(1, 70));
+  expect_that('a threshold lowered fails against the base', thresholdsLowered.status === 1 && thresholdsLowered.said.includes('lowered from 80 to 70'), thresholdsLowered.said);
+  const thresholdsDropped = held_run('coverage-thresholds.mjs', { ceilings: { 'expression-grammars': 1 }, coverageThreshold: { 'packages/alpha': { global: {} } } });
+  expect_that('a threshold dropped fails against the base', thresholdsDropped.status === 1 && thresholdsDropped.said.includes('was removed'), thresholdsDropped.said);
+  file_put(join(tree, 'packages/alpha/jest.config.cjs'), "module.exports = { coverageThreshold: { global: { lines: 10 } } };\n");
+  const byHand = held_run('coverage-thresholds.mjs', held(1, 80));
+  expect_that('a jest configuration that writes its own thresholds fails', byHand.status === 1 && byHand.said.includes('packages/alpha: its jest configuration enforces {"global":{"lines":10}}'), byHand.said);
+}
+
+// Every test file is one its workspace's jest runs: a file under no jest root, and one in a workspace with no jest, fail.
+{
+  /** Makes a tree, a git repository with the repository's installed tools, holding a workspace whose jest's root is tests/ and the given files; runs the check over it. */
+  const roots_run = (files) => {
+    const tree = folder_make('test-roots');
+    execFileSync('git', ['init', '-q'], { cwd: tree });
+    symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'), 'dir');
+    file_put(join(tree, 'packages/alpha/package.json'), '{ "name": "alpha", "private": true }');
+    file_put(join(tree, 'packages/alpha/jest.config.cjs'), "module.exports = { roots: ['<rootDir>/tests'], testEnvironment: 'node' };\n");
+    file_put(join(tree, 'packages/alpha/tests/reached.test.js'), CLEAN_TEST);
+    for (const [path, text] of files) file_put(join(tree, path), text);
+    const ran = spawnSync(process.execPath, [join(here, 'test-roots.mjs'), tree], { encoding: 'utf8' });
+    return { status: ran.status, said: `${ran.stdout}${ran.stderr}` };
+  };
+  const reached = roots_run([]);
+  expect_that('test files every one of which a jest root reaches pass', reached.status === 0 && reached.said.includes('all 1 test files'), reached.said);
+  const orphan = roots_run([['packages/alpha/test/orphan.test.ts', CLEAN_TEST]]);
+  expect_that('a test file no jest root reaches fails', orphan.status === 1 && orphan.said.includes('packages/alpha/test/orphan.test.ts: no root of packages/alpha'), orphan.said);
+  const nojest = roots_run([['apps/beta/package.json', '{ "name": "beta", "private": true }'], ['apps/beta/tests/lonely.spec.ts', CLEAN_TEST]]);
+  expect_that('a test file in a workspace with no jest fails', nojest.status === 1 && nojest.said.includes('apps/beta/tests/lonely.spec.ts: apps/beta has no jest configuration'), nojest.said);
+  const real = spawnSync(process.execPath, [join(here, 'test-roots.mjs')], { encoding: 'utf8' });
+  expect_that('every test file in the repository as it stands is run by its jest', real.status === 0, `${real.stdout}${real.stderr}`.slice(-600));
+}
+
+console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the held ceilings and coverage thresholds, the host gate, the packed entry points, and the reach of the test, seam and modularity lints and of the jest roots all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);
