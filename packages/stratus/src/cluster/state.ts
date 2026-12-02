@@ -5,12 +5,26 @@
  * whole, mode 600) and `auth/` (the secrets the build fetched, mode 600,
  * never served). The tree's `clusters/<name>/` is a view of that folder.
  *
+ * Key components:
+ * - ClusterRecord: what `state.json` holds.
+ * - ClusterStore: the clusters this daemon builds, their records, specs and secrets.
+ * - clustersRoot_derive, clustersRoot_settle: where they are kept.
+ *
+ * Typical usage:
+ * ```ts
+ * const store: ClusterStore = new ClusterStore(clustersRoot_derive());
+ * const record: ClusterRecord | null = store.record_read('harbor');
+ * ```
+ *
+ * Dependencies: the host's file system; the kept folders (`kept/specStore.ts`).
+ *
  * @module
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
+import { file_writeAtomic, KeptFolders } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';
@@ -114,39 +128,13 @@ export const CLUSTER_TAG: string = 'mise-cluster';
 /** A cluster name is a DNS label: lower-case letters, digits and hyphens, at most 54. */
 export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
 
-/**
- * Writes a file whole or not at all, readable by its owner only.
- *
- * @param file - Where.
- * @param text - What.
- */
-function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
-  fs.renameSync(temporary, file);
-}
-
 /** The clusters this daemon builds, on its host. */
-export class ClusterStore {
+export class ClusterStore extends KeptFolders<ClusterRecord> {
   /**
    * @param root - The folder the clusters live in.
    */
-  constructor(readonly root: string) {}
-
-  /**
-   * A cluster's folder.
-   *
-   * @param name - The cluster.
-   * @returns Its folder.
-   */
-  folder_derive(name: string): string {
-    return path.join(this.root, name);
-  }
-
-  /** The names of the clusters kept, sorted. */
-  names_list(): string[] {
-    if (!fs.existsSync(this.root)) return [];
-    return fs.readdirSync(this.root).filter((name: string): boolean => fs.existsSync(path.join(this.root, name, 'state.json'))).sort();
+  constructor(root: string) {
+    super(root, (): string => 'cluster');
   }
 
   /**
@@ -165,43 +153,6 @@ export class ClusterStore {
   }
 
   /**
-   * A cluster's state.
-   *
-   * @param name - The cluster.
-   * @returns Its record, or null when none is kept.
-   */
-  record_read(name: string): ClusterRecord | null {
-    const file: string = path.join(this.folder_derive(name), 'state.json');
-    if (!fs.existsSync(file)) return null;
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as ClusterRecord;
-  }
-
-  /**
-   * Saves a cluster's state.
-   *
-   * @param record - Its record.
-   */
-  record_write(record: ClusterRecord): void {
-    file_writeAtomic(path.join(this.folder_derive(record.name), 'state.json'), `${JSON.stringify(record, null, 2)}\n`);
-  }
-
-  /**
-   * Changes a cluster's state and saves it.
-   *
-   * @param name - The cluster.
-   * @param change - What to change.
-   * @returns The record as saved.
-   * @throws Error - When none is kept.
-   */
-  record_update(name: string, change: (record: ClusterRecord) => void): ClusterRecord {
-    const record: ClusterRecord | null = this.record_read(name);
-    if (record === null) throw new Error(`${name}: no such cluster`);
-    change(record);
-    this.record_write(record);
-    return record;
-  }
-
-  /**
    * A cluster's spec, as written and as read.
    *
    * @param name - The cluster.
@@ -213,29 +164,6 @@ export class ClusterStore {
     const text: string = fs.readFileSync(file, 'utf-8');
     const parsed = specYaml_parse(text);
     return 'spec' in parsed ? { text, spec: parsed.spec } : { text, spec: null, error: parsed.error };
-  }
-
-  /**
-   * Writes one of the cluster's own files (`plan.json`), whole.
-   *
-   * @param name - The cluster.
-   * @param file - The file's name in the cluster's folder.
-   * @param text - Its content.
-   */
-  file_write(name: string, file: string, text: string): void {
-    file_writeAtomic(path.join(this.folder_derive(name), file), text);
-  }
-
-  /**
-   * Reads one of the cluster's own files.
-   *
-   * @param name - The cluster.
-   * @param file - The file's name in the cluster's folder.
-   * @returns Its content, or null when it is not there.
-   */
-  file_read(name: string, file: string): string | null {
-    const where: string = path.join(this.folder_derive(name), file);
-    return fs.existsSync(where) ? fs.readFileSync(where, 'utf-8') : null;
   }
 
   /**

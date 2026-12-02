@@ -17,6 +17,8 @@ import * as loadbalancer from 'oci-loadbalancer';
 import * as objectstorage from 'oci-objectstorage';
 import * as resourcesearch from 'oci-resourcesearch';
 
+import { Clients } from './clients.js';
+
 /** Tags as OCI keeps them on every resource. */
 export interface OciTags {
   readonly freeformTags: Readonly<Record<string, string>>;
@@ -235,64 +237,20 @@ async function body_read(value: Readable | ReadableStream): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-/** The service clients, one per service and region. */
-class Clients {
-  private readonly made: Map<string, { regionId: string }> = new Map();
-
-  constructor(private readonly provider: common.AuthenticationDetailsProvider) {}
-
-  /** The client for a service in a region, made on first use. */
-  private client_resolve<T extends { regionId: string }>(service: string, region: string, make: (provider: common.AuthenticationDetailsProvider) => T): T {
-    const key: string = `${service}/${region}`;
-    const found: { regionId: string } | undefined = this.made.get(key);
-    if (found !== undefined) return found as T;
-    const client: T = make(this.provider);
-    client.regionId = region;
-    this.made.set(key, client);
-    return client;
-  }
-
-  compute(region: string): core.ComputeClient {
-    return this.client_resolve('compute', region, (provider) => new core.ComputeClient({ authenticationDetailsProvider: provider }));
-  }
-
-  network(region: string): core.VirtualNetworkClient {
-    return this.client_resolve('network', region, (provider) => new core.VirtualNetworkClient({ authenticationDetailsProvider: provider }));
-  }
-
-  storage(region: string): core.BlockstorageClient {
-    return this.client_resolve('storage', region, (provider) => new core.BlockstorageClient({ authenticationDetailsProvider: provider }));
-  }
-
-  balancer(region: string): loadbalancer.LoadBalancerClient {
-    return this.client_resolve('balancer', region, (provider) => new loadbalancer.LoadBalancerClient({ authenticationDetailsProvider: provider }));
-  }
-
-  objects(region: string): objectstorage.ObjectStorageClient {
-    return this.client_resolve('objects', region, (provider) => new objectstorage.ObjectStorageClient({ authenticationDetailsProvider: provider }));
-  }
-
-  dns(region: string): dns.DnsClient {
-    return this.client_resolve('dns', region, (provider) => new dns.DnsClient({ authenticationDetailsProvider: provider }));
-  }
-
-  search(region: string): resourcesearch.ResourceSearchClient {
-    return this.client_resolve('search', region, (provider) => new resourcesearch.ResourceSearchClient({ authenticationDetailsProvider: provider }));
-  }
-}
+/** The Compute calls: instances, their VNIC and volume attachments, images, as the driver asks them. */
+type ComputeCalls = Pick<OciResourceApi, 'instances_list' | 'vnicAttachments_list' | 'image_get' | 'volumeAttachments_list' | 'bootVolumeAttachments_list'>;
 
 /**
- * The resource calls over the SDK.
+ * The Compute calls: instances, their VNIC and volume attachments, images.
  *
- * @param provider - The credential the clients sign with.
+ * @param clients - The clients, one per service and region.
  * @returns The calls.
  */
-export function ociResourceApi_make(provider: common.AuthenticationDetailsProvider): OciResourceApi {
-  const clients: Clients = new Clients(provider);
+function computeCalls_make(clients: Clients): ComputeCalls {
   return {
     async instances_list(region: string, compartmentId: string): Promise<OciInstanceRecord[]> {
       const items: core.models.Instance[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListInstancesResponse = await clients.compute(region).listInstances({ compartmentId, ...page_arg(page) });
+        const answer: core.responses.ListInstancesResponse = await clients.compute_get(region).listInstances({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((instance: core.models.Instance): OciInstanceRecord => ({
@@ -304,24 +262,56 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
     },
     async vnicAttachments_list(region: string, compartmentId: string): Promise<OciVnicAttachmentRecord[]> {
       const items: core.models.VnicAttachment[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListVnicAttachmentsResponse = await clients.compute(region).listVnicAttachments({ compartmentId, ...page_arg(page) });
+        const answer: core.responses.ListVnicAttachmentsResponse = await clients.compute_get(region).listVnicAttachments({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((attachment: core.models.VnicAttachment): OciVnicAttachmentRecord => ({
         instanceId: attachment.instanceId, vnicId: attachment.vnicId ?? '', lifecycleState: String(attachment.lifecycleState),
       }));
     },
-    async vnic_get(region: string, vnicId: string): Promise<OciVnicRecord> {
-      const answer: core.responses.GetVnicResponse = await clients.network(region).getVnic({ vnicId });
-      return { privateIp: answer.vnic.privateIp ?? null, publicIp: answer.vnic.publicIp ?? null, nsgIds: answer.vnic.nsgIds ?? [] };
-    },
     async image_get(region: string, imageId: string): Promise<OciImageRecord> {
-      const answer: core.responses.GetImageResponse = await clients.compute(region).getImage({ imageId });
+      const answer: core.responses.GetImageResponse = await clients.compute_get(region).getImage({ imageId });
       return { operatingSystem: answer.image.operatingSystem, operatingSystemVersion: answer.image.operatingSystemVersion };
+    },
+    async volumeAttachments_list(region: string, compartmentId: string): Promise<OciAttachmentRecord[]> {
+      const items: core.models.VolumeAttachment[] = await pages_drain(async (page) => {
+        const answer: core.responses.ListVolumeAttachmentsResponse = await clients.compute_get(region).listVolumeAttachments({ compartmentId, ...page_arg(page) });
+        return { items: answer.items, next: answer.opcNextPage };
+      });
+      return items.map((attachment: core.models.VolumeAttachment): OciAttachmentRecord => ({
+        volumeId: attachment.volumeId, instanceId: attachment.instanceId, lifecycleState: String(attachment.lifecycleState),
+      }));
+    },
+    async bootVolumeAttachments_list(region: string, compartmentId: string, availabilityDomain: string): Promise<OciAttachmentRecord[]> {
+      const items: core.models.BootVolumeAttachment[] = await pages_drain(async (page) => {
+        const answer: core.responses.ListBootVolumeAttachmentsResponse = await clients.compute_get(region).listBootVolumeAttachments({ compartmentId, availabilityDomain, ...page_arg(page) });
+        return { items: answer.items, next: answer.opcNextPage };
+      });
+      return items.map((attachment: core.models.BootVolumeAttachment): OciAttachmentRecord => ({
+        volumeId: attachment.bootVolumeId, instanceId: attachment.instanceId, lifecycleState: String(attachment.lifecycleState),
+      }));
+    },
+  };
+}
+
+/** The Virtual Network calls: VNICs, VCNs, subnets, network security groups and their ingress, as the driver asks them. */
+type NetworkCalls = Pick<OciResourceApi, 'vnic_get' | 'nsgIngress_list' | 'vcns_list' | 'subnets_list' | 'nsgs_list'>;
+
+/**
+ * The Virtual Network calls: VNICs, VCNs, subnets, network security groups and their ingress.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function networkCalls_make(clients: Clients): NetworkCalls {
+  return {
+    async vnic_get(region: string, vnicId: string): Promise<OciVnicRecord> {
+      const answer: core.responses.GetVnicResponse = await clients.network_get(region).getVnic({ vnicId });
+      return { privateIp: answer.vnic.privateIp ?? null, publicIp: answer.vnic.publicIp ?? null, nsgIds: answer.vnic.nsgIds ?? [] };
     },
     async nsgIngress_list(region: string, nsgId: string): Promise<OciIngressRecord[]> {
       const items: core.models.SecurityRule[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListNetworkSecurityGroupSecurityRulesResponse = await clients.network(region).listNetworkSecurityGroupSecurityRules({
+        const answer: core.responses.ListNetworkSecurityGroupSecurityRulesResponse = await clients.network_get(region).listNetworkSecurityGroupSecurityRules({
           networkSecurityGroupId: nsgId, direction: core.requests.ListNetworkSecurityGroupSecurityRulesRequest.Direction.Ingress, ...page_arg(page),
         });
         return { items: answer.items, next: answer.opcNextPage };
@@ -331,37 +321,79 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
         return { source: rule.source ?? '', protocol: rule.protocol, ports: range === undefined ? null : { min: range.min, max: range.max } };
       });
     },
-    async backupPolicy_read(region: string, volumeId: string): Promise<OciBackupPolicyRecord | null> {
-      const assigned: core.responses.GetVolumeBackupPolicyAssetAssignmentResponse = await clients.storage(region).getVolumeBackupPolicyAssetAssignment({ assetId: volumeId });
-      const policyId: string | undefined = assigned.items[0]?.policyId;
-      if (policyId === undefined) return null;
-      const policy: core.responses.GetVolumeBackupPolicyResponse = await clients.storage(region).getVolumeBackupPolicy({ policyId });
-      return { name: policy.volumeBackupPolicy.displayName, periods: policy.volumeBackupPolicy.schedules.map((schedule: core.models.VolumeBackupSchedule): string => String(schedule.period)) };
-    },
     async vcns_list(region: string, compartmentId: string): Promise<OciVcnRecord[]> {
       const items: core.models.Vcn[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListVcnsResponse = await clients.network(region).listVcns({ compartmentId, ...page_arg(page) });
+        const answer: core.responses.ListVcnsResponse = await clients.network_get(region).listVcns({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((vcn: core.models.Vcn): OciVcnRecord => ({ ...resourceRecord_convert(vcn), cidrBlocks: vcn.cidrBlocks ?? (vcn.cidrBlock !== undefined ? [vcn.cidrBlock] : []) }));
     },
     async subnets_list(region: string, compartmentId: string): Promise<OciVcnMemberRecord[]> {
       const items: core.models.Subnet[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListSubnetsResponse = await clients.network(region).listSubnets({ compartmentId, ...page_arg(page) });
+        const answer: core.responses.ListSubnetsResponse = await clients.network_get(region).listSubnets({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((subnet: core.models.Subnet): OciVcnMemberRecord => ({ ...resourceRecord_convert(subnet), vcnId: subnet.vcnId }));
     },
     async nsgs_list(region: string, compartmentId: string): Promise<OciVcnMemberRecord[]> {
       const items: core.models.NetworkSecurityGroup[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListNetworkSecurityGroupsResponse = await clients.network(region).listNetworkSecurityGroups({ compartmentId, ...page_arg(page) });
+        const answer: core.responses.ListNetworkSecurityGroupsResponse = await clients.network_get(region).listNetworkSecurityGroups({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((group: core.models.NetworkSecurityGroup): OciVcnMemberRecord => ({ ...resourceRecord_convert(group), vcnId: group.vcnId }));
     },
+  };
+}
+
+/** The Block Storage calls: volumes, boot volumes, a volume's backup policy, as the driver asks them. */
+type StorageCalls = Pick<OciResourceApi, 'backupPolicy_read' | 'volumes_list' | 'bootVolumes_list'>;
+
+/**
+ * The Block Storage calls: volumes, boot volumes, a volume's backup policy.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function storageCalls_make(clients: Clients): StorageCalls {
+  return {
+    async backupPolicy_read(region: string, volumeId: string): Promise<OciBackupPolicyRecord | null> {
+      const assigned: core.responses.GetVolumeBackupPolicyAssetAssignmentResponse = await clients.storage_get(region).getVolumeBackupPolicyAssetAssignment({ assetId: volumeId });
+      const policyId: string | undefined = assigned.items[0]?.policyId;
+      if (policyId === undefined) return null;
+      const policy: core.responses.GetVolumeBackupPolicyResponse = await clients.storage_get(region).getVolumeBackupPolicy({ policyId });
+      return { name: policy.volumeBackupPolicy.displayName, periods: policy.volumeBackupPolicy.schedules.map((schedule: core.models.VolumeBackupSchedule): string => String(schedule.period)) };
+    },
+    async volumes_list(region: string, compartmentId: string): Promise<OciVolumeRecord[]> {
+      const items: core.models.Volume[] = await pages_drain(async (page) => {
+        const answer: core.responses.ListVolumesResponse = await clients.storage_get(region).listVolumes({ compartmentId, ...page_arg(page) });
+        return { items: answer.items, next: answer.opcNextPage };
+      });
+      return items.map((volume: core.models.Volume): OciVolumeRecord => ({ ...resourceRecord_convert(volume), sizeInGBs: volume.sizeInGBs ?? 0, availabilityDomain: volume.availabilityDomain ?? '', ...(volume.vpusPerGB !== undefined ? { vpusPerGB: volume.vpusPerGB } : {}) }));
+    },
+    async bootVolumes_list(region: string, compartmentId: string, availabilityDomain: string): Promise<OciVolumeRecord[]> {
+      const items: core.models.BootVolume[] = await pages_drain(async (page) => {
+        const answer: core.responses.ListBootVolumesResponse = await clients.storage_get(region).listBootVolumes({ compartmentId, availabilityDomain, ...page_arg(page) });
+        return { items: answer.items, next: answer.opcNextPage };
+      });
+      return items.map((volume: core.models.BootVolume): OciVolumeRecord => ({ ...resourceRecord_convert(volume), sizeInGBs: volume.sizeInGBs ?? 0, availabilityDomain: volume.availabilityDomain ?? '', ...(volume.vpusPerGB !== undefined ? { vpusPerGB: volume.vpusPerGB } : {}) }));
+    },
+  };
+}
+
+/** The Load Balancing calls, as the driver asks them. */
+type BalancerCalls = Pick<OciResourceApi, 'loadBalancers_list'>;
+
+/**
+ * The Load Balancing calls.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function balancerCalls_make(clients: Clients): BalancerCalls {
+  return {
     async loadBalancers_list(region: string, compartmentId: string): Promise<OciLoadBalancerRecord[]> {
       const items: loadbalancer.models.LoadBalancer[] = await pages_drain(async (page) => {
-        const answer: loadbalancer.responses.ListLoadBalancersResponse = await clients.balancer(region).listLoadBalancers({ compartmentId, ...page_arg(page) });
+        const answer: loadbalancer.responses.ListLoadBalancersResponse = await clients.balancer_get(region).listLoadBalancers({ compartmentId, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((balancer: loadbalancer.models.LoadBalancer): OciLoadBalancerRecord => ({
@@ -371,51 +403,33 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
         ...(balancer.shapeDetails?.minimumBandwidthInMbps !== undefined ? { minimumMbps: balancer.shapeDetails.minimumBandwidthInMbps } : {}),
       }));
     },
-    async volumes_list(region: string, compartmentId: string): Promise<OciVolumeRecord[]> {
-      const items: core.models.Volume[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListVolumesResponse = await clients.storage(region).listVolumes({ compartmentId, ...page_arg(page) });
-        return { items: answer.items, next: answer.opcNextPage };
-      });
-      return items.map((volume: core.models.Volume): OciVolumeRecord => ({ ...resourceRecord_convert(volume), sizeInGBs: volume.sizeInGBs ?? 0, availabilityDomain: volume.availabilityDomain ?? '', ...(volume.vpusPerGB !== undefined ? { vpusPerGB: volume.vpusPerGB } : {}) }));
-    },
-    async bootVolumes_list(region: string, compartmentId: string, availabilityDomain: string): Promise<OciVolumeRecord[]> {
-      const items: core.models.BootVolume[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListBootVolumesResponse = await clients.storage(region).listBootVolumes({ compartmentId, availabilityDomain, ...page_arg(page) });
-        return { items: answer.items, next: answer.opcNextPage };
-      });
-      return items.map((volume: core.models.BootVolume): OciVolumeRecord => ({ ...resourceRecord_convert(volume), sizeInGBs: volume.sizeInGBs ?? 0, availabilityDomain: volume.availabilityDomain ?? '', ...(volume.vpusPerGB !== undefined ? { vpusPerGB: volume.vpusPerGB } : {}) }));
-    },
-    async volumeAttachments_list(region: string, compartmentId: string): Promise<OciAttachmentRecord[]> {
-      const items: core.models.VolumeAttachment[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListVolumeAttachmentsResponse = await clients.compute(region).listVolumeAttachments({ compartmentId, ...page_arg(page) });
-        return { items: answer.items, next: answer.opcNextPage };
-      });
-      return items.map((attachment: core.models.VolumeAttachment): OciAttachmentRecord => ({
-        volumeId: attachment.volumeId, instanceId: attachment.instanceId, lifecycleState: String(attachment.lifecycleState),
-      }));
-    },
-    async bootVolumeAttachments_list(region: string, compartmentId: string, availabilityDomain: string): Promise<OciAttachmentRecord[]> {
-      const items: core.models.BootVolumeAttachment[] = await pages_drain(async (page) => {
-        const answer: core.responses.ListBootVolumeAttachmentsResponse = await clients.compute(region).listBootVolumeAttachments({ compartmentId, availabilityDomain, ...page_arg(page) });
-        return { items: answer.items, next: answer.opcNextPage };
-      });
-      return items.map((attachment: core.models.BootVolumeAttachment): OciAttachmentRecord => ({
-        volumeId: attachment.bootVolumeId, instanceId: attachment.instanceId, lifecycleState: String(attachment.lifecycleState),
-      }));
-    },
+  };
+}
+
+/** The Object Storage calls: the namespace, buckets, objects, links, as the driver asks them. */
+type ObjectStoreCalls = Pick<OciResourceApi, 'namespace_get' | 'buckets_list' | 'objects_list' | 'pars_list' | 'object_get'>;
+
+/**
+ * The Object Storage calls: the namespace, buckets, objects, links.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function objectStoreCalls_make(clients: Clients): ObjectStoreCalls {
+  return {
     async namespace_get(region: string): Promise<string> {
-      const answer: objectstorage.responses.GetNamespaceResponse = await clients.objects(region).getNamespace({});
+      const answer: objectstorage.responses.GetNamespaceResponse = await clients.objects_get(region).getNamespace({});
       return answer.value;
     },
     async buckets_list(region: string, namespace: string, compartmentId: string): Promise<OciResourceRecord[]> {
       const summaries: objectstorage.models.BucketSummary[] = await pages_drain(async (page) => {
-        const answer: objectstorage.responses.ListBucketsResponse = await clients.objects(region).listBuckets({ namespaceName: namespace, compartmentId, fields: [objectstorage.requests.ListBucketsRequest.Fields.Tags], ...page_arg(page) });
+        const answer: objectstorage.responses.ListBucketsResponse = await clients.objects_get(region).listBuckets({ namespaceName: namespace, compartmentId, fields: [objectstorage.requests.ListBucketsRequest.Fields.Tags], ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       // A summary carries no id; the bucket itself does.
       const buckets: OciResourceRecord[] = [];
       for (const summary of summaries) {
-        const answer: objectstorage.responses.GetBucketResponse = await clients.objects(region).getBucket({ namespaceName: namespace, bucketName: summary.name });
+        const answer: objectstorage.responses.GetBucketResponse = await clients.objects_get(region).getBucket({ namespaceName: namespace, bucketName: summary.name });
         const bucket: objectstorage.models.Bucket = answer.bucket;
         buckets.push({ ...resourceRecord_convert({ ...bucket, id: bucket.id ?? `${namespace}/${bucket.name}`, displayName: bucket.name, lifecycleState: 'ACTIVE' }), raw: bucket });
       }
@@ -423,7 +437,7 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
     },
     async objects_list(region: string, namespace: string, bucket: string): Promise<OciObjectRecord[]> {
       const items: objectstorage.models.ObjectSummary[] = await pages_drain(async (page) => {
-        const answer: objectstorage.responses.ListObjectsResponse = await clients.objects(region).listObjects({
+        const answer: objectstorage.responses.ListObjectsResponse = await clients.objects_get(region).listObjects({
           namespaceName: namespace, bucketName: bucket, fields: 'name,size,timeModified', ...(page !== undefined ? { start: page } : {}),
         });
         return { items: answer.listObjects.objects, next: answer.listObjects.nextStartWith };
@@ -432,7 +446,7 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
     },
     async pars_list(region: string, namespace: string, bucket: string): Promise<OciParRecord[]> {
       const items: objectstorage.models.PreauthenticatedRequestSummary[] = await pages_drain(async (page) => {
-        const answer: objectstorage.responses.ListPreauthenticatedRequestsResponse = await clients.objects(region).listPreauthenticatedRequests({ namespaceName: namespace, bucketName: bucket, ...page_arg(page) });
+        const answer: objectstorage.responses.ListPreauthenticatedRequestsResponse = await clients.objects_get(region).listPreauthenticatedRequests({ namespaceName: namespace, bucketName: bucket, ...page_arg(page) });
         return { items: answer.items, next: answer.opcNextPage };
       });
       return items.map((par: objectstorage.models.PreauthenticatedRequestSummary): OciParRecord => ({
@@ -440,14 +454,28 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
       }));
     },
     async object_get(region: string, namespace: string, bucket: string, object: string): Promise<Buffer> {
-      const answer: objectstorage.responses.GetObjectResponse = await clients.objects(region).getObject({ namespaceName: namespace, bucketName: bucket, objectName: object });
+      const answer: objectstorage.responses.GetObjectResponse = await clients.objects_get(region).getObject({ namespaceName: namespace, bucketName: bucket, objectName: object });
       return body_read(answer.value);
     },
+  };
+}
+
+/** The DNS calls: zones and their records, as the driver asks them. */
+type ZoneRecordCalls = Pick<OciResourceApi, 'zones_list' | 'zoneRecords_list'>;
+
+/**
+ * The DNS calls: zones and their records.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function zoneRecordCalls_make(clients: Clients): ZoneRecordCalls {
+  return {
     async zones_list(region: string, compartmentId: string): Promise<OciResourceRecord[]> {
       const zones: OciResourceRecord[] = [];
       for (const scope of [dns.models.Scope.Global, dns.models.Scope.Private]) {
         const items: dns.models.ZoneSummary[] = await pages_drain(async (page) => {
-          const answer: dns.responses.ListZonesResponse = await clients.dns(region).listZones({ compartmentId, scope, ...page_arg(page) });
+          const answer: dns.responses.ListZonesResponse = await clients.dns_get(region).listZones({ compartmentId, scope, ...page_arg(page) });
           return { items: answer.items, next: answer.opcNextPage };
         });
         zones.push(...items.map((zone: dns.models.ZoneSummary): OciResourceRecord => resourceRecord_convert({ ...zone, displayName: zone.name })));
@@ -456,19 +484,52 @@ export function ociResourceApi_make(provider: common.AuthenticationDetailsProvid
     },
     async zoneRecords_list(region: string, zoneId: string): Promise<OciDnsRecord[]> {
       const items: dns.models.Record[] = await pages_drain(async (page) => {
-        const answer: dns.responses.GetZoneRecordsResponse = await clients.dns(region).getZoneRecords({ zoneNameOrId: zoneId, ...page_arg(page) });
+        const answer: dns.responses.GetZoneRecordsResponse = await clients.dns_get(region).getZoneRecords({ zoneNameOrId: zoneId, ...page_arg(page) });
         return { items: answer.recordCollection.items, next: answer.opcNextPage };
       });
       return items.map((record: dns.models.Record): OciDnsRecord => ({ domain: record.domain ?? '', rtype: record.rtype ?? '', ttl: record.ttl ?? 0, rdata: record.rdata ?? '' }));
     },
+  };
+}
+
+/** The Resource Search call, as the driver asks them. */
+type SearchCalls = Pick<OciResourceApi, 'search_list'>;
+
+/**
+ * The Resource Search call.
+ *
+ * @param clients - The clients, one per service and region.
+ * @returns The calls.
+ */
+function searchCalls_make(clients: Clients): SearchCalls {
+  return {
     async search_list(region: string, query: string): Promise<OciSearchRecord[]> {
       const items: resourcesearch.models.ResourceSummary[] = await pages_drain(async (page) => {
-        const answer: resourcesearch.responses.SearchResourcesResponse = await clients.search(region).searchResources({
+        const answer: resourcesearch.responses.SearchResourcesResponse = await clients.search_get(region).searchResources({
           searchDetails: { type: 'Structured', query } as resourcesearch.models.StructuredSearchDetails, limit: 1000, ...page_arg(page),
         });
         return { items: answer.resourceSummaryCollection.items ?? [], next: answer.opcNextPage };
       });
       return items.map((item: resourcesearch.models.ResourceSummary): OciSearchRecord => ({ resourceType: item.resourceType, lifecycleState: item.lifecycleState ?? '', identifier: item.identifier, displayName: item.displayName ?? '', compartmentId: item.compartmentId, freeformTags: { ...(item.freeformTags ?? {}) } }));
     },
+  };
+}
+
+/**
+ * The resource calls over the SDK.
+ *
+ * @param provider - The credential the clients sign with.
+ * @returns The calls.
+ */
+export function ociResourceApi_make(provider: common.AuthenticationDetailsProvider): OciResourceApi {
+  const clients: Clients = new Clients(provider);
+  return {
+    ...computeCalls_make(clients),
+    ...networkCalls_make(clients),
+    ...storageCalls_make(clients),
+    ...balancerCalls_make(clients),
+    ...objectStoreCalls_make(clients),
+    ...zoneRecordCalls_make(clients),
+    ...searchCalls_make(clients),
   };
 }

@@ -281,16 +281,12 @@ const PORTER_DOCKERFILE: string = [
 ].join('\n');
 
 /**
- * The compose file for a profile.
+ * The services CUBE runs on: its database, cache and bus, its files'
+ * permissions, its migrations, the API, its workers and scheduler, and pfcon.
  *
- * @param profile - The profile.
- * @param target - The host and porter's name; porter runs when it has one.
- * @returns `compose.yml`.
+ * @returns The services, by name.
  */
-export function compose_render(profile: ChrisProfile, target: ChrisTarget | null = null): string {
-  const porter: boolean = target !== null && target.host !== null && target.porter !== undefined && target.porter !== null;
-  const berths: boolean = berths_has(target);
-  const porterBuild = { build: { context: '.', dockerfile_inline: PORTER_DOCKERFILE }, image: PORTER_IMAGE };
+function cubeServices_build(): Record<string, unknown> {
   const cube = (command: string[] | null, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     image: CHRIS_IMAGES.cube,
     ...(command !== null ? { command } : {}),
@@ -300,7 +296,7 @@ export function compose_render(profile: ChrisProfile, target: ChrisTarget | null
     depends_on: { migrate: { condition: 'service_completed_successfully' }, dragonfly: { condition: 'service_started' }, nats: { condition: 'service_started' } },
     ...extra,
   });
-  const all: Record<string, unknown> = {
+  return {
     db: {
       image: CHRIS_IMAGES.postgres,
       env_file: ['cube.env'],
@@ -334,6 +330,21 @@ export function compose_render(profile: ChrisProfile, target: ChrisTarget | null
       restart: 'unless-stopped',
       depends_on: { 'files-fix': { condition: 'service_completed_successfully' } },
     },
+  };
+}
+
+/**
+ * The services at the door: Caddy, porter and the berth launcher. The
+ * compose file lists porter and the launcher only when they run.
+ *
+ * @param target - The host and porter's name.
+ * @param porter - Whether porter runs.
+ * @param berths - Whether porter starts berths.
+ * @returns The services, by name.
+ */
+function doorServices_build(target: ChrisTarget | null, porter: boolean, berths: boolean): Record<string, unknown> {
+  const porterBuild = { build: { context: '.', dockerfile_inline: PORTER_DOCKERFILE }, image: PORTER_IMAGE };
+  return {
     caddy: {
       image: CHRIS_IMAGES.caddy,
       ports: ['80:80', '443:443'],
@@ -362,6 +373,19 @@ export function compose_render(profile: ChrisProfile, target: ChrisTarget | null
       healthcheck: { test: ['CMD', 'test', '-S', BERTH_SOCKET], interval: '5s', timeout: '3s', retries: 12, start_period: '10s' },
     },
   };
+}
+
+/**
+ * The compose file for a profile.
+ *
+ * @param profile - The profile.
+ * @param target - The host and porter's name; porter runs when it has one.
+ * @returns `compose.yml`.
+ */
+export function compose_render(profile: ChrisProfile, target: ChrisTarget | null = null): string {
+  const porter: boolean = target !== null && target.host !== null && target.porter !== undefined && target.porter !== null;
+  const berths: boolean = berths_has(target);
+  const all: Record<string, unknown> = { ...cubeServices_build(), ...doorServices_build(target, porter, berths) };
   const names: string[] = [...profile.services, ...(porter ? ['porter'] : []), ...(berths ? ['berth-launcher'] : [])];
   const services: Record<string, unknown> = Object.fromEntries(names.map((name: string): [string, unknown] => {
     const service: unknown = all[name];

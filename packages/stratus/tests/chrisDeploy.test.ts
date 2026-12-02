@@ -7,7 +7,7 @@
  * `chris passwd`, the admin's kept on the host, in cube.env and in CUBE together.
  */
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
@@ -708,6 +708,105 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
       expect((await chris_run(context, ['status'])).model).toMatchObject({ data: { chris: [{ vm: 'store', berths: true, berthLimits: null }] } });
       vms.record_update('store', (record): void => { if (record.chris !== undefined) record.chris.berthLimits = { cpus: 2, memoryGib: 4 }; });
       expect((await chris_run(context, ['status'])).model).toMatchObject({ data: { chris: [{ berths: true, berthLimits: { cpus: 2, memoryGib: 4 } }] } });
+    });
+  });
+
+  describe('the deploy\'s whole sequence, line by line', () => {
+    const keyed: ChrisSecrets = { ...SECRETS, porterSecret: 'porter-s', launcherSecret: 'launcher-s' };
+    const request = (over: Partial<DeployRequest> = {}): DeployRequest => ({ vm: 'store', profile: CHRIS_PROFILES['minimal'] as ChrisProfile, compute: 'store', host: 'cube.example.org', porter: 'porter.example.org', berths: true, secrets: keyed, ...over });
+    /** Everything the run did, in order: each read of its deps, each store record read or written, each builder call, each VM line, each log line, each outside ask. */
+    let events: string[] = [];
+    /** The store, its record reads and writes said in the events. */
+    const storeTraced = (): VmStore => new Proxy(vms, {
+      get: (held: VmStore, key: string | symbol): unknown => {
+        const value: unknown = Reflect.get(held, key, held);
+        if (key !== 'record_read' && key !== 'record_update') return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(held) : value;
+        return (name: string, ...rest: unknown[]): unknown => { events.push(`store.${key}(${name})`); return (value as (...args: unknown[]) => unknown).apply(held, [name, ...rest]); };
+      },
+    });
+    /** The builder, its tag and keep said in the events, read and called. */
+    const builderTraced = (failTag: boolean): DeployDeps['builder'] => new Proxy(context.builder, {
+      get: (held: DeployDeps['builder'], key: string | symbol): unknown => {
+        const value: unknown = Reflect.get(held, key, held);
+        if (key !== 'instance_tag' && key !== 'keep_write') return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(held) : value;
+        events.push(`builder.${key}`);
+        return async (...args: unknown[]): Promise<unknown> => {
+          // What is kept holds a fresh key and the times it was declared: its region and name say which.
+          const asked: { region?: string; name?: string } = args[0] as { region?: string; name?: string };
+          events.push(`builder.${key}(${JSON.stringify(key === 'keep_write' ? { region: asked.region, name: asked.name } : args[0])})`);
+          if (key === 'instance_tag' && failTag) throw new Error('the cloud refused the tag');
+          return (value as (...inner: unknown[]) => Promise<unknown>).apply(held, args);
+        };
+      },
+    });
+    /** The deps, every read said in the events, the VM's lines answered by `answer` first when it answers. */
+    const deps = (answer: (line: string) => RemoteAnswer | null = (): null => null, options: { failTag?: boolean; resolve?: (host: string) => string[]; status?: (url: string) => number | null } = {}): DeployDeps => {
+      const made: DeployDeps = {
+        store: storeTraced(), nets: context.nets, builder: builderTraced(options.failTag === true),
+        resolve: async (host: string): Promise<string[]> => { events.push(`resolve(${host})`); return (options.resolve ?? ((): string[] => ['203.0.113.10']))(host); },
+        status_get: async (url: string): Promise<number | null> => { events.push(`status_get(${url})`); return (options.status ?? ((): number => 200))(url); },
+        remote_open: async (name: string): Promise<VmRemote> => {
+          events.push(`remote_open(${name})`);
+          return { run: async (line: string, input?: string): Promise<RemoteAnswer> => { events.push(`$ ${line}`); const own: RemoteAnswer | null = answer(line); if (own === null) return vm.run(line, input); vm.lines.push(line); return own; } };
+        },
+        tickMs: 0,
+      };
+      return new Proxy(made, { get: (held: DeployDeps, key: string | symbol): unknown => { events.push(`deps.${String(key)}`); return Reflect.get(held, key, held); } });
+    };
+    /** The job, its log lines said in the events. */
+    const job = (): JobContext => ({ signal: new AbortController().signal, data: {}, progress_set: (): void => undefined, log_write: (line: string): void => { events.push(`log: ${line}`); }, data_set: (): void => undefined });
+    /** Each run's events and what it threw, as the deploy did them when it was one function (tests/fixtures/deploy). */
+    const GOLDEN: Record<string, { events: string[]; thrown: string | null }> = JSON.parse(readFileSync(join(process.cwd(), 'tests', 'fixtures', 'deploy', 'sequences.json'), 'utf-8')) as Record<string, { events: string[]; thrown: string | null }>;
+    /** Runs a deploy; its events, and what it threw. */
+    const deploy = async (asked: DeployRequest, made: DeployDeps): Promise<{ events: string[]; thrown: string | null }> => {
+      events = [];
+      let thrown: string | null = null;
+      try {
+        await chrisDeployRun_make(asked, made)(job());
+      } catch (error: unknown) {
+        thrown = error instanceof Error ? error.message : String(error);
+      }
+      return { events, thrown };
+    };
+
+    it('a plain deploy: no host, no porter', async () => {
+      const run = await deploy(request({ host: null, porter: null, berths: false }), deps());
+      expect(run).toStrictEqual(GOLDEN['plain']);
+      expect(run.thrown).toBeNull();
+    });
+
+    it('porter with berths, then a limits change', async () => {
+      await deploy(request(), deps());
+      const run = await deploy(request({ berthLimits: { cpus: 2, memoryGib: 4 } }), deps());
+      expect(run).toStrictEqual(GOLDEN['limits']);
+      expect(run.thrown).toBeNull();
+    });
+
+    it('berths turned off', async () => {
+      await deploy(request(), deps());
+      const run = await deploy(request({ berths: false }), deps());
+      expect(run).toStrictEqual(GOLDEN['off']);
+      expect(run.thrown).toBeNull();
+    });
+
+    it('stops where each wait or check fails, saying why; a tag the cloud refuses is said and the deploy goes on', async () => {
+      const cases: Array<[string, DeployRequest, DeployDeps]> = [
+        ['cloudInit', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.startsWith('test -f') ? { code: 1, stdout: '', stderr: '' } : null))],
+        ['cubeDown', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.includes('-o /dev/null') ? { code: 0, stdout: '502', stderr: '' } : line.includes('compose ps -a') ? { code: 0, stdout: 'chris exited Exited (1)\ndb running Up\n', stderr: '' } : null))],
+        ['homeFails', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.includes('python -c') ? { code: 1, stdout: '', stderr: 'Traceback\nboom\n' } : null))],
+        ['homeUnsaid', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.includes('python -c') ? { code: 0, stdout: 'nothing\n', stderr: '' } : null))],
+        ['computeAsk', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.includes('computeresources/search/') ? { code: 0, stdout: '{}\n401', stderr: '' } : null))],
+        ['computeRefused', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.includes('chris-admin/api/v1/computeresources/') ? { code: 0, stdout: '{"detail":"no"}\n400', stderr: '' } : null))],
+        ['adminUnseen', request({ host: null, porter: null, berths: false }), deps((line: string) => (line.endsWith('http://127.0.0.1:8000/api/v1/') && line.includes('-K') ? { code: 0, stdout: '{}\n200', stderr: '' } : null))],
+        ['tagThrows', request({ host: null, porter: null, berths: false }), deps(undefined, { failTag: true })],
+        ['hostUnresolved', request({ porter: null, berths: false }), deps(undefined, { resolve: (): string[] => [] })],
+        ['hostInsecure', request({ porter: null, berths: false }), deps(undefined, { status: (): number => 502 })],
+        ['porterUnresolved', request({ berths: false }), deps(undefined, { resolve: (host: string): string[] => (host === 'porter.example.org' ? [] : ['203.0.113.10']) })],
+        ['porterDoor', request({ berths: false }), deps(undefined, { status: (url: string): number => (url.endsWith('/login') ? 502 : 200) })],
+      ];
+      for (const [name, asked, made] of cases) expect({ [name]: await deploy(asked, made) }).toStrictEqual({ [name]: GOLDEN[name] });
+      expect(GOLDEN['tagThrows']?.events).toContain('log: the instance was not tagged with what runs on it (the cloud refused the tag): a session reading the tenancy will not know it is ChRIS');
+      expect(GOLDEN['cubeDown']?.thrown).toBe('CUBE did not answer on 127.0.0.1:8000 in ten minutes; services: chris exited Exited (1); db running Up');
     });
   });
 

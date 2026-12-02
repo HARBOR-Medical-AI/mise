@@ -96,7 +96,7 @@ export async function dowarp(t: Trek, fl: number): Promise<void> {
  * @param d - The distance, in quadrants.
  */
 export async function warp(t: Trek, fl: number, c: number, d: number): Promise<void> {
-  const { Ship, Param, Move, Game }: TrekState = t.s;
+  const { Ship, Param, Move }: TrekState = t.s;
   let percent: number;
 
   if (Ship.cond === DOCKED) {
@@ -151,6 +151,20 @@ export async function warp(t: Trek, fl: number, c: number, d: number): Promise<v
 
   /* test for bizarre events */
   if (Ship.warp <= 9.0) return;
+  await warpNine_exceed(t, dist);
+}
+
+/**
+ * Moving faster than warp nine: the crew's senses distort, and unless equilibrium returns, a time portal opens or the
+ * ship is damaged to destruction or near it.
+ *
+ * C: part of `warp()` in warp.c (test for bizarre events).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param dist - The distance actually moved, in quadrants.
+ */
+async function warpNine_exceed(t: Trek, dist: number): Promise<void> {
+  const s: TrekState = t.s;
   t.io.printf('\n\n  ___ Speed exceeding warp nine ___\n\n');
   await t.io.sleep(2);
   t.io.printf("Ship's safety systems malfunction\n");
@@ -163,32 +177,9 @@ export async function warp(t: Trek, fl: number, c: number, d: number): Promise<v
   }
 
   /* select a bizzare thing to happen to us */
-  percent = ranf(t.rnd, 100);
+  const percent: number = ranf(t.rnd, 100);
   if (percent < 70) {
-    /* time warp */
-    if (percent < 35 || !Game.snap) {
-      /* positive time warp */
-      time = (Ship.warp - 8.0) * dist * (franf(t.rnd) + 1.0);
-      t.s.Now.date += time;
-      t.io.printf('Positive time portal entered -- ' +
-        'it is now Stardate %.2f\n',
-      t.s.Now.date);
-      for (let i: number = 0; i < MAXEVENTS; i++) {
-        percent = t.s.Event[i].evcode;
-        if (percent === E_FIXDV || percent === E_LRTB) t.s.Event[i].date += time;
-      }
-      return;
-    }
-
-    /* s/he got lucky: a negative time portal */
-    time = t.s.Now.date;
-    t.s.Etc.snapshot = snapshot_take(t.s);
-    t.io.printf('Negative time portal entered -- ' +
-      'it is now Stardate %.2f\n',
-    t.s.Now.date);
-    for (let i: number = 0; i < MAXEVENTS; i++) {
-      if (t.s.Event[i].evcode === E_FIXDV) reschedule(t, i, t.s.Event[i].date - time);
-    }
+    timePortal_enter(t, percent, dist);
     return;
   }
 
@@ -197,7 +188,46 @@ export async function warp(t: Trek, fl: number, c: number, d: number): Promise<v
   t.io.printf('Equilibrium restored -- ' +
     'extreme damage occurred to ship systems\n');
   for (let i: number = 0; i < NDEV; i++) {
-    await damage(t, i, (3.0 * (franf(t.rnd) + franf(t.rnd)) + 1.0) * Param.damfac[i]);
+    await damage(t, i, (3.0 * (franf(t.rnd) + franf(t.rnd)) + 1.0) * s.Param.damfac[i]);
   }
-  Ship.shldup = 0;
+  s.Ship.shldup = 0;
+}
+
+/**
+ * Enters a time portal: forward, the date and the pending repairs and tractor beams move on together; backward (with
+ * a snapshot taken), the repairs keep their time left.
+ *
+ * C: part of `warp()` in warp.c (time warp).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param percent - The bizarre event drawn, 0 .. 69: under 35, or with no snapshot taken, a positive time warp.
+ * @param dist - The distance actually moved, in quadrants.
+ */
+function timePortal_enter(t: Trek, percent: number, dist: number): void {
+  const s: TrekState = t.s;
+  let time: number;
+  /* time warp */
+  if (percent < 35 || !s.Game.snap) {
+    /* positive time warp */
+    time = (s.Ship.warp - 8.0) * dist * (franf(t.rnd) + 1.0);
+    s.Now.date += time;
+    t.io.printf('Positive time portal entered -- ' +
+      'it is now Stardate %.2f\n',
+    s.Now.date);
+    for (let i: number = 0; i < MAXEVENTS; i++) {
+      const evcode: number = s.Event[i].evcode;
+      if (evcode === E_FIXDV || evcode === E_LRTB) s.Event[i].date += time;
+    }
+    return;
+  }
+
+  /* s/he got lucky: a negative time portal */
+  time = s.Now.date;
+  s.Etc.snapshot = snapshot_take(s);
+  t.io.printf('Negative time portal entered -- ' +
+    'it is now Stardate %.2f\n',
+  s.Now.date);
+  for (let i: number = 0; i < MAXEVENTS; i++) {
+    if (s.Event[i].evcode === E_FIXDV) reschedule(t, i, s.Event[i].date - time);
+  }
 }

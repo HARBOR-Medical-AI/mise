@@ -47,6 +47,14 @@ import { nova } from './nova.js';
 import { franf, ranf } from './rand.js';
 import type { TrekState } from './state.js';
 
+/** The course asked for, and the burst's spread. */
+interface Burst {
+  /** The course, 0 .. 360 degrees. */
+  course: number;
+  /** The burst angle, 1 .. 15 degrees; 0 for a single torpedo. */
+  burst: number;
+}
+
 /**
  * Fires one photon torpedo, or a burst of three.
  *
@@ -73,19 +81,7 @@ import type { TrekState } from './state.js';
  * @param _v - The command table's value (unused).
  */
 export async function torped(t: Trek, _v: number): Promise<void> {
-  const { Ship, Etc, Sect, Game, Move }: TrekState = t.s;
-  let ix: number;
-  let iy: number;
-  let x: number;
-  let y: number;
-  let dx: number;
-  let dy: number;
-  let angle: number;
-  let course: number;
-  let course2: number;
-  let k: number;
-  let bigger: number;
-  let burst: number;
+  const { Ship, Move }: TrekState = t.s;
   let n: number;
 
   if (Ship.cloaked) {
@@ -99,18 +95,47 @@ export async function torped(t: Trek, _v: number): Promise<void> {
   }
 
   /* get the course */
-  course = await getintpar(t, 'Torpedo course');
-  if (course < 0 || course > 360) return;
-  burst = -1;
+  const aim: Burst | null = await burst_ask(t);
+  if (aim === null) return;
+  let course: number = aim.course;
+  const burst: number = aim.burst;
+  n = -1;
+  if (burst) {
+    n = 1;
+    course -= burst;
+  }
+  for (; n && n <= 3; n++) {
+    await torpedo_fly(t, course, n);
+    if (damaged(t, TORPED) || t.s.Quad[Ship.quadx][Ship.quady].stars < 0) break;
+    course += burst;
+  }
+  Move.free = 0;
+}
+
+/**
+ * Reads the torpedo course, and whether to fire a burst and at what angle.
+ *
+ * A burst needs three torpedoes; a digit after the course is taken as the burst angle.
+ *
+ * C: part of `torped()` in torped.c (get the course).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @returns The course and the burst angle (0 for one torpedo), or null when the course or the angle is refused (the C's return).
+ */
+async function burst_ask(t: Trek): Promise<Burst | null> {
+  const s: TrekState = t.s;
+  const course: number = await getintpar(t, 'Torpedo course');
+  if (course < 0 || course > 360) return null;
+  let burst: number = -1;
 
   /* need at least three torpedoes for a burst */
-  if (Ship.torped < 3) {
+  if (s.Ship.torped < 3) {
     t.io.printf('No-burst mode selected\n');
     burst = 0;
   } else {
     /* see if the user wants one */
     if (!(await testnl(t))) {
-      k = await t.io.getchar();
+      const k: number = await t.io.getchar();
       t.io.ungetc(k);
       if (k >= 48 && k <= 57) burst = 1;
     }
@@ -120,89 +145,111 @@ export async function torped(t: Trek, _v: number): Promise<void> {
   }
   if (burst) {
     burst = await getintpar(t, 'burst angle');
-    if (burst <= 0) return;
+    if (burst <= 0) return null;
     if (burst > 15) {
       t.io.printf('Maximum burst angle is 15 degrees\n');
-      return;
+      return null;
     }
   }
+  return { course, burst };
+}
+
+/**
+ * Fires one torpedo on a randomly crudded course and follows its track until it leaves the quadrant or hits something.
+ *
+ * C: part of `torped()` in torped.c (one torpedo of the loop).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param course - The course aimed at, degrees.
+ * @param n - The torpedo's number in a burst (1 .. 3), or -1 for a single torpedo.
+ */
+async function torpedo_fly(t: Trek, course: number, n: number): Promise<void> {
+  const s: TrekState = t.s;
+  let ix: number;
+  let iy: number;
   const sectsize: number = NSECTS;
-  n = -1;
-  if (burst) {
-    n = 1;
-    course -= burst;
-  }
-  for (; n && n <= 3; n++) {
-    /* select a nice random course */
-    course2 = course + (await randcourse(t, n));
-    /* convert to radians */
-    angle = course2 * 0.0174532925;
-    dx = -Math.cos(angle);
-    dy = Math.sin(angle);
-    bigger = Math.abs(dx);
-    x = Math.abs(dy);
-    if (x > bigger) bigger = x;
-    dx /= bigger;
-    dy /= bigger;
-    x = Ship.sectx + 0.5;
-    y = Ship.secty + 0.5;
-    if (Ship.cond !== DOCKED) Ship.torped -= 1;
-    t.io.printf('Torpedo track');
-    if (n > 0) t.io.printf(', torpedo number %d', n);
-    t.io.printf(':\n%6.1f\t%4.1f\n', x, y);
-    while (true) {
-      ix = Math.trunc((x += dx));
-      iy = Math.trunc((y += dy));
-      if (x < 0.0 || x >= sectsize || y < 0.0 || y >= sectsize) {
-        t.io.printf('Torpedo missed\n');
-        break;
-      }
-      t.io.printf('%6.1f\t%4.1f\n', x, y);
-      switch (Sect[ix][iy]) {
-        case EMPTY:
-          continue;
-
-        case HOLE:
-          t.io.printf('Torpedo disappears into a black hole\n');
-          break;
-
-        case KLINGON:
-          for (k = 0; k < Etc.nkling; k++) {
-            if (Etc.klingon[k].x !== ix || Etc.klingon[k].y !== iy) continue;
-            Etc.klingon[k].power -= 500 + ranf(t.rnd, 501);
-            if (Etc.klingon[k].power > 0) {
-              t.io.printf('*** Hit on Klingon at %d,%d: extensive damages\n', ix, iy);
-              break;
-            }
-            await killk(t, ix, iy);
-            break;
-          }
-          break;
-
-        case STAR:
-          await nova(t, ix, iy);
-          break;
-
-        case INHABIT:
-          await kills(t, ix, iy, -1);
-          break;
-
-        case BASE:
-          await killb(t, Ship.quadx, Ship.quady);
-          Game.killb += 1;
-          break;
-
-        default:
-          t.io.printf('Unknown object %c at %d,%d destroyed\n', Sect[ix][iy], ix, iy);
-          Sect[ix][iy] = EMPTY;
-          break;
-      }
+  /* select a nice random course */
+  const course2: number = course + (await randcourse(t, n));
+  /* convert to radians */
+  const angle: number = course2 * 0.0174532925;
+  let dx: number = -Math.cos(angle);
+  let dy: number = Math.sin(angle);
+  let bigger: number = Math.abs(dx);
+  let x: number = Math.abs(dy);
+  if (x > bigger) bigger = x;
+  dx /= bigger;
+  dy /= bigger;
+  x = s.Ship.sectx + 0.5;
+  let y: number = s.Ship.secty + 0.5;
+  if (s.Ship.cond !== DOCKED) s.Ship.torped -= 1;
+  t.io.printf('Torpedo track');
+  if (n > 0) t.io.printf(', torpedo number %d', n);
+  t.io.printf(':\n%6.1f\t%4.1f\n', x, y);
+  while (true) {
+    ix = Math.trunc((x += dx));
+    iy = Math.trunc((y += dy));
+    if (x < 0.0 || x >= sectsize || y < 0.0 || y >= sectsize) {
+      t.io.printf('Torpedo missed\n');
       break;
     }
-    if (damaged(t, TORPED) || t.s.Quad[Ship.quadx][Ship.quady].stars < 0) break;
-    course += burst;
+    t.io.printf('%6.1f\t%4.1f\n', x, y);
+    switch (s.Sect[ix][iy]) {
+      case EMPTY:
+        continue;
+
+      case HOLE:
+        t.io.printf('Torpedo disappears into a black hole\n');
+        break;
+
+      case KLINGON:
+        if (torpedoHit_resolve(t, ix, iy)) await killk(t, ix, iy);
+        break;
+
+      case STAR:
+        await nova(t, ix, iy);
+        break;
+
+      case INHABIT:
+        await kills(t, ix, iy, -1);
+        break;
+
+      case BASE:
+        await killb(t, s.Ship.quadx, s.Ship.quady);
+        s.Game.killb += 1;
+        break;
+
+      default:
+        t.io.printf('Unknown object %c at %d,%d destroyed\n', s.Sect[ix][iy], ix, iy);
+        s.Sect[ix][iy] = EMPTY;
+        break;
+    }
+    break;
   }
-  Move.free = 0;
+}
+
+/**
+ * Resolves a torpedo's hit on the Klingon at a sector: it loses 500 to 1000 units of power, and is reported damaged
+ * while it has power left.
+ *
+ * C: part of `torped()` in torped.c (case KLINGON).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param ix - The sector row hit.
+ * @param iy - The sector column hit.
+ * @returns True when the Klingon has no power left, for the caller to kill it.
+ */
+function torpedoHit_resolve(t: Trek, ix: number, iy: number): boolean {
+  const s: TrekState = t.s;
+  for (let k: number = 0; k < s.Etc.nkling; k++) {
+    if (s.Etc.klingon[k].x !== ix || s.Etc.klingon[k].y !== iy) continue;
+    s.Etc.klingon[k].power -= 500 + ranf(t.rnd, 501);
+    if (s.Etc.klingon[k].power > 0) {
+      t.io.printf('*** Hit on Klingon at %d,%d: extensive damages\n', ix, iy);
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**

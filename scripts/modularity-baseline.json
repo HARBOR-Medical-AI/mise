@@ -5,12 +5,5 @@
   },
   "packages/chili": {
     "max-lines-per-function": 3
-  },
-  "packages/stratus": {
-    "max-lines": 1,
-    "max-lines-per-function": 10
-  },
-  "packages/trek": {
-    "max-lines-per-function": 9
   }
 }

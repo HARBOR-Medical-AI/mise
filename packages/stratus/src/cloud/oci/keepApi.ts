@@ -76,6 +76,266 @@ const HTTP_CONFLICTS: ReadonlyArray<number> = [409, 412];
 /** Waits a while. */
 const pause_default = (ms: number): Promise<void> => new Promise((resolve): void => { setTimeout(resolve, ms); });
 
+/** What the keep's calls run over: its clients, the tenancy's root and how a wait is made, each read once when the calls are made. */
+interface KeepWire {
+  /** The credential, for the vault's key management client made at the vault's endpoint. */
+  readonly provider: common.ConfigFileAuthenticationDetailsProvider;
+  readonly vaults: keymanagement.KmsVaultClient;
+  readonly secretsOf: vault.VaultsClient;
+  readonly bundles: secrets.SecretsClient;
+  /** The tenancy's root compartment, where the vault lives. */
+  readonly root: string;
+  /** How a wait is made. */
+  readonly pause_wait: (ms: number) => Promise<void>;
+}
+
+/**
+ * The vault, active, or null; one still being made is waited on.
+ *
+ * @param wire - The keep's clients.
+ * @returns The vault.
+ */
+async function vault_find(wire: KeepWire): Promise<keymanagement.models.VaultSummary | null> {
+  const { vaults, root, pause_wait } = wire;
+  for (let tries: number = 0; tries < 60; tries += 1) {
+    const found: keymanagement.models.VaultSummary[] = (await pages_drain((page: string | undefined) => vaults.listVaults({ compartmentId: root, page })))
+      .filter((one): boolean => one.displayName === KEEP_VAULT && (one.lifecycleState === 'ACTIVE' || one.lifecycleState === 'CREATING'));
+    const active: keymanagement.models.VaultSummary | undefined = found.find((one): boolean => one.lifecycleState === 'ACTIVE');
+    if (active !== undefined) return active;
+    if (found.length === 0) return null;
+    await pause_wait(5000);
+  }
+  throw new Error(`the vault ${KEEP_VAULT} is still being made after five minutes`);
+}
+
+/**
+ * The vault's key management, at the vault's own endpoint.
+ *
+ * @param wire - The keep's clients.
+ * @param found - The vault.
+ * @returns The client.
+ */
+function keysClient_make(wire: KeepWire, found: keymanagement.models.VaultSummary): keymanagement.KmsManagementClient {
+  const client: keymanagement.KmsManagementClient = new keymanagement.KmsManagementClient({ authenticationDetailsProvider: wire.provider });
+  client.endpoint = found.managementEndpoint;
+  return client;
+}
+
+/**
+ * The vault's key, enabled, made when missing and waited on.
+ *
+ * @param wire - The keep's clients.
+ * @param found - The vault.
+ * @param log - Where what is made is said.
+ * @returns The key's id.
+ */
+async function key_ensure(wire: KeepWire, found: keymanagement.models.VaultSummary, log: (line: string) => void): Promise<string> {
+  const { root, pause_wait } = wire;
+  const keys: keymanagement.KmsManagementClient = keysClient_make(wire, found);
+  for (let tries: number = 0; tries < 60; tries += 1) {
+    const all: keymanagement.models.KeySummary[] = (await pages_drain((page: string | undefined) => keys.listKeys({ compartmentId: root, page }))).filter((one): boolean => one.displayName === KEEP_VAULT);
+    const enabled: keymanagement.models.KeySummary | undefined = all.find((one): boolean => one.lifecycleState === 'ENABLED');
+    if (enabled !== undefined) return enabled.id;
+    if (!all.some((one): boolean => one.lifecycleState === 'CREATING' || one.lifecycleState === 'ENABLING')) {
+      log(`the vault ${KEEP_VAULT}: making its key`);
+      await keys.createKey({ createKeyDetails: { compartmentId: root, displayName: KEEP_VAULT, freeformTags: KEEP_TAGS, keyShape: { algorithm: keymanagement.models.KeyShape.Algorithm.Aes, length: 32 }, protectionMode: keymanagement.models.CreateKeyDetails.ProtectionMode.Software } });
+    }
+    await pause_wait(5000);
+  }
+  throw new Error(`the vault ${KEEP_VAULT}'s key is still being made after five minutes`);
+}
+
+/**
+ * The vault, made when missing.
+ *
+ * @param wire - The keep's clients.
+ * @param log - Where what is made is said.
+ * @returns The vault.
+ */
+async function vault_ensure(wire: KeepWire, log: (line: string) => void): Promise<keymanagement.models.VaultSummary> {
+  const { vaults, root } = wire;
+  const found: keymanagement.models.VaultSummary | null = await vault_find(wire);
+  if (found !== null) return found;
+  log(`the tenancy keeps no vault ${KEEP_VAULT} in this region: making it (a virtual vault, free; made once and kept)`);
+  await vaults.createVault({ createVaultDetails: { compartmentId: root, displayName: KEEP_VAULT, freeformTags: KEEP_TAGS, vaultType: keymanagement.models.CreateVaultDetails.VaultType.Default } });
+  const made: keymanagement.models.VaultSummary | null = await vault_find(wire);
+  if (made === null) throw new Error(`the vault ${KEEP_VAULT} was asked for and is not there`);
+  return made;
+}
+
+/**
+ * A call retried while the cloud answers it with a 5xx, as a vault or key just made does for a while.
+ *
+ * @param wire - The keep's clients.
+ * @param call - The call.
+ * @returns Its answer.
+ */
+async function settled_call<T>(wire: KeepWire, call: () => Promise<T>): Promise<T> {
+  const { pause_wait } = wire;
+  for (let tries: number = 1; ; tries += 1) {
+    try {
+      return await call();
+    } catch (error: unknown) {
+      const status: number | undefined = (error as { statusCode?: number }).statusCode;
+      if (status === undefined || status < 500 || tries >= 12) throw error;
+      await pause_wait(10_000);
+    }
+  }
+}
+
+/**
+ * A secret of a name in the vault, in any state but deleted, or null.
+ *
+ * @param wire - The keep's clients.
+ * @param vaultId - The vault.
+ * @param name - The secret's name.
+ * @returns The secret.
+ */
+async function secret_find(wire: KeepWire, vaultId: string, name: string): Promise<vault.models.SecretSummary | null> {
+  const { secretsOf, root } = wire;
+  const all: vault.models.SecretSummary[] = await pages_drain((page: string | undefined) => secretsOf.listSecrets({ compartmentId: root, vaultId, name, page }));
+  return all.find((one): boolean => one.secretName === name && one.lifecycleState !== 'DELETED') ?? null;
+}
+
+/**
+ * Waits a secret out of its passing states, and answers its tag as it then stands: what a write is bound to.
+ *
+ * @param wire - The keep's clients.
+ * @param secretId - The secret.
+ * @returns Its tag.
+ */
+async function secret_settle(wire: KeepWire, secretId: string): Promise<string | undefined> {
+  const { secretsOf, pause_wait } = wire;
+  for (let tries: number = 0; tries < 60; tries += 1) {
+    const answer = await secretsOf.getSecret({ secretId });
+    const state: string = answer.secret.lifecycleState;
+    if (state === 'ACTIVE') return answer.etag;
+    if (state === 'FAILED') throw new Error('the cloud failed the secret');
+    await pause_wait(2000);
+  }
+  throw new Error('the secret is not active after two minutes');
+}
+
+/**
+ * What a kept secret holds now, with the tag it stands at; unread, it is left as it is.
+ *
+ * @param wire - The keep's clients.
+ * @param found - The vault.
+ * @param kept - The secret.
+ * @param name - The secret's name.
+ * @returns Its tag and its content.
+ * @throws {KeepFault} When it cannot be read, or the cloud answers no content.
+ */
+async function secretHeld_read(wire: KeepWire, found: keymanagement.models.VaultSummary, kept: vault.models.SecretSummary, name: string): Promise<{ tag: string | undefined; held: string }> {
+  const { bundles } = wire;
+  const tag: string | undefined = await secret_settle(wire, kept.id);
+  let held: string | undefined;
+  try {
+    held = content_decode(await bundles.getSecretBundleByName({ secretName: name, vaultId: found.id }));
+  } catch (error: unknown) {
+    // Writing unread is how the thirty are spent on a vault that answers no reads.
+    const why: string = error instanceof KeepFault ? error.message : errorStatus_describe(error);
+    throw new KeepFault(`the secret ${name} is kept and could not be read (${why}), so it was left as it is`);
+  }
+  if (held === undefined) throw new KeepFault(`the secret ${name} is kept and the cloud answered no content for it, so it was left as it is`);
+  return { tag, held };
+}
+
+/**
+ * A secret's content, or null when the vault or the secret is not there.
+ *
+ * @param wire - The keep's clients.
+ * @param name - The secret's name.
+ * @returns Its content.
+ */
+async function secret_read(wire: KeepWire, name: string): Promise<string | null> {
+  const { bundles } = wire;
+  const found: keymanagement.models.VaultSummary | null = await vault_find(wire);
+  if (found === null) return null;
+  try {
+    return content_decode(await bundles.getSecretBundleByName({ secretName: name, vaultId: found.id })) ?? null;
+  } catch (error: unknown) {
+    // A secret scheduled for deletion answers as not there, as a deleted one does.
+    if (notFound(error) || (error as { statusCode?: number }).statusCode === 409) return null;
+    throw error;
+  }
+}
+
+/**
+ * Writes a secret's content: a new version when it differs, else a new secret; the vault and its key made first when missing.
+ *
+ * @param wire - The keep's clients.
+ * @param name - The secret's name.
+ * @param content - What it is to hold.
+ * @param log - Where what is made is said.
+ */
+async function secret_write(wire: KeepWire, name: string, content: string, log: (line: string) => void): Promise<void> {
+  const { secretsOf, root, pause_wait } = wire;
+  const found: keymanagement.models.VaultSummary = await vault_ensure(wire, log);
+  const keyId: string = await key_ensure(wire, found, log);
+  const body: vault.models.Base64SecretContentDetails = { contentType: vault.models.Base64SecretContentDetails.contentType, content: Buffer.from(content, 'utf-8').toString('base64') };
+  const kept: vault.models.SecretSummary | null = await secret_find(wire, found.id, name);
+  if (kept === null) {
+    const made = await settled_call(wire, () => secretsOf.createSecret({ createSecretDetails: { compartmentId: root, vaultId: found.id, keyId, secretName: name, freeformTags: KEEP_TAGS, secretContent: body } }));
+    await secret_settle(wire, made.secret.id);
+    return;
+  }
+  if (kept.lifecycleState === 'PENDING_DELETION') await secretsOf.cancelSecretDeletion({ secretId: kept.id });
+  // Every update makes a version and the cloud holds thirty at once, so
+  // a write of what the secret already holds is not made. Each try
+  // reads the secret's tag and then its content, compares, and writes
+  // bound to that tag (`ifMatch`): the cloud refuses the write if the
+  // secret changed since. After a refusal like that, or an answer that
+  // does not say whether the write was made (a 5xx, no answer), the
+  // secret is read again before anything else: a write that did land
+  // then compares equal, and no second version is made of it.
+  let last: string = 'no status';
+  for (let tries: number = 1; tries <= WRITE_TRIES; tries += 1) {
+    const now: { tag: string | undefined; held: string } = await secretHeld_read(wire, found, kept, name);
+    if (now.held === content) return;
+    // Without a tag the write would be bound to nothing, and the cloud
+    // would take it whatever the secret had become.
+    if (typeof now.tag !== 'string' || now.tag.trim() === '') {
+      throw new KeepFault(`the secret ${name} is kept and the cloud gave no version tag for it, so it was left as it is`);
+    }
+    try {
+      await secretsOf.updateSecret({ secretId: kept.id, ifMatch: now.tag, updateSecretDetails: { secretContent: body } });
+    } catch (error: unknown) {
+      const status: number | undefined = (error as { statusCode?: number }).statusCode;
+      const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
+      const unsure: boolean = status === undefined || status >= 500;
+      last = errorStatus_describe(error);
+      if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
+      if (unsure && tries < WRITE_TRIES) await pause_wait(10_000);
+      continue;
+    }
+    await secret_settle(wire, kept.id);
+    return;
+  }
+  // The last write's fate is not known either. One more look, and no
+  // more writes: if it landed, the secret holds what was to be kept.
+  if ((await secretHeld_read(wire, found, kept, name)).held === content) return;
+  throw new KeepFault(`the secret ${name} could not be written (${last}, after ${WRITE_TRIES} tries)`);
+}
+
+/**
+ * Schedules a secret's deletion; one not there is no error.
+ *
+ * @param wire - The keep's clients.
+ * @param name - The secret's name.
+ * @returns Whether it was there.
+ */
+async function secret_drop(wire: KeepWire, name: string): Promise<boolean> {
+  const { secretsOf } = wire;
+  const found: keymanagement.models.VaultSummary | null = await vault_find(wire);
+  if (found === null) return false;
+  const kept: vault.models.SecretSummary | null = await secret_find(wire, found.id, name);
+  if (kept === null || kept.lifecycleState === 'PENDING_DELETION') return false;
+  const when: Date = new Date(Date.now() + DROP_DAYS * 24 * 3_600_000 + 60_000);
+  await secretsOf.scheduleSecretDeletion({ secretId: kept.id, scheduleSecretDeletionDetails: { timeOfDeletion: when } });
+  return true;
+}
+
 /**
  * The keep's calls over the SDK.
  *
@@ -90,168 +350,11 @@ export function ociKeepApi_make(options: OciKeepApiOptions): OciKeepApi {
   const bundles: secrets.SecretsClient = regional(new secrets.SecretsClient({ authenticationDetailsProvider: provider }));
   const root: string = provider.getTenantId();
   const pause: (ms: number) => Promise<void> = options.pause ?? pause_default;
-
-  /** The vault, active, or null; one still being made is waited on. */
-  const vault_find = async (): Promise<keymanagement.models.VaultSummary | null> => {
-    for (let tries: number = 0; tries < 60; tries += 1) {
-      const found: keymanagement.models.VaultSummary[] = (await pages_drain((page: string | undefined) => vaults.listVaults({ compartmentId: root, page })))
-        .filter((one): boolean => one.displayName === KEEP_VAULT && (one.lifecycleState === 'ACTIVE' || one.lifecycleState === 'CREATING'));
-      const active: keymanagement.models.VaultSummary | undefined = found.find((one): boolean => one.lifecycleState === 'ACTIVE');
-      if (active !== undefined) return active;
-      if (found.length === 0) return null;
-      await pause(5000);
-    }
-    throw new Error(`the vault ${KEEP_VAULT} is still being made after five minutes`);
-  };
-
-  /** The vault's key management, at the vault's own endpoint. */
-  const keysClient_make = (found: keymanagement.models.VaultSummary): keymanagement.KmsManagementClient => {
-    const client: keymanagement.KmsManagementClient = new keymanagement.KmsManagementClient({ authenticationDetailsProvider: provider });
-    client.endpoint = found.managementEndpoint;
-    return client;
-  };
-
-  /** The vault's key, enabled, made when missing and waited on. */
-  const key_ensure = async (found: keymanagement.models.VaultSummary, log: (line: string) => void): Promise<string> => {
-    const keys: keymanagement.KmsManagementClient = keysClient_make(found);
-    for (let tries: number = 0; tries < 60; tries += 1) {
-      const all: keymanagement.models.KeySummary[] = (await pages_drain((page: string | undefined) => keys.listKeys({ compartmentId: root, page }))).filter((one): boolean => one.displayName === KEEP_VAULT);
-      const enabled: keymanagement.models.KeySummary | undefined = all.find((one): boolean => one.lifecycleState === 'ENABLED');
-      if (enabled !== undefined) return enabled.id;
-      if (!all.some((one): boolean => one.lifecycleState === 'CREATING' || one.lifecycleState === 'ENABLING')) {
-        log(`the vault ${KEEP_VAULT}: making its key`);
-        await keys.createKey({ createKeyDetails: { compartmentId: root, displayName: KEEP_VAULT, freeformTags: KEEP_TAGS, keyShape: { algorithm: keymanagement.models.KeyShape.Algorithm.Aes, length: 32 }, protectionMode: keymanagement.models.CreateKeyDetails.ProtectionMode.Software } });
-      }
-      await pause(5000);
-    }
-    throw new Error(`the vault ${KEEP_VAULT}'s key is still being made after five minutes`);
-  };
-
-  /** The vault, made when missing. */
-  const vault_ensure = async (log: (line: string) => void): Promise<keymanagement.models.VaultSummary> => {
-    const found: keymanagement.models.VaultSummary | null = await vault_find();
-    if (found !== null) return found;
-    log(`the tenancy keeps no vault ${KEEP_VAULT} in this region: making it (a virtual vault, free; made once and kept)`);
-    await vaults.createVault({ createVaultDetails: { compartmentId: root, displayName: KEEP_VAULT, freeformTags: KEEP_TAGS, vaultType: keymanagement.models.CreateVaultDetails.VaultType.Default } });
-    const made: keymanagement.models.VaultSummary | null = await vault_find();
-    if (made === null) throw new Error(`the vault ${KEEP_VAULT} was asked for and is not there`);
-    return made;
-  };
-
-  /** A call retried while the cloud answers it with a 5xx, as a vault or key just made does for a while. */
-  const settled_call = async <T>(call: () => Promise<T>): Promise<T> => {
-    for (let tries: number = 1; ; tries += 1) {
-      try {
-        return await call();
-      } catch (error: unknown) {
-        const status: number | undefined = (error as { statusCode?: number }).statusCode;
-        if (status === undefined || status < 500 || tries >= 12) throw error;
-        await pause(10_000);
-      }
-    }
-  };
-
-  /** A secret of a name in the vault, in any state but deleted, or null. */
-  const secret_find = async (vaultId: string, name: string): Promise<vault.models.SecretSummary | null> => {
-    const all: vault.models.SecretSummary[] = await pages_drain((page: string | undefined) => secretsOf.listSecrets({ compartmentId: root, vaultId, name, page }));
-    return all.find((one): boolean => one.secretName === name && one.lifecycleState !== 'DELETED') ?? null;
-  };
-
-  /** Waits a secret out of its passing states, and answers its tag as it then stands: what a write is bound to. */
-  const secret_settle = async (secretId: string): Promise<string | undefined> => {
-    for (let tries: number = 0; tries < 60; tries += 1) {
-      const answer = await secretsOf.getSecret({ secretId });
-      const state: string = answer.secret.lifecycleState;
-      if (state === 'ACTIVE') return answer.etag;
-      if (state === 'FAILED') throw new Error('the cloud failed the secret');
-      await pause(2000);
-    }
-    throw new Error('the secret is not active after two minutes');
-  };
-
+  const wire: KeepWire = { provider, vaults, secretsOf, bundles, root, pause_wait: pause };
+  // Each call answers the module function's own promise: no tick is added between the caller and the wire.
   return {
-    async secret_read(name: string): Promise<string | null> {
-      const found: keymanagement.models.VaultSummary | null = await vault_find();
-      if (found === null) return null;
-      try {
-        return content_decode(await bundles.getSecretBundleByName({ secretName: name, vaultId: found.id })) ?? null;
-      } catch (error: unknown) {
-        // A secret scheduled for deletion answers as not there, as a deleted one does.
-        if (notFound(error) || (error as { statusCode?: number }).statusCode === 409) return null;
-        throw error;
-      }
-    },
-
-    async secret_write(name: string, content: string, log: (line: string) => void): Promise<void> {
-      const found: keymanagement.models.VaultSummary = await vault_ensure(log);
-      const keyId: string = await key_ensure(found, log);
-      const body: vault.models.Base64SecretContentDetails = { contentType: vault.models.Base64SecretContentDetails.contentType, content: Buffer.from(content, 'utf-8').toString('base64') };
-      const kept: vault.models.SecretSummary | null = await secret_find(found.id, name);
-      if (kept === null) {
-        const made = await settled_call(() => secretsOf.createSecret({ createSecretDetails: { compartmentId: root, vaultId: found.id, keyId, secretName: name, freeformTags: KEEP_TAGS, secretContent: body } }));
-        await secret_settle(made.secret.id);
-        return;
-      }
-      if (kept.lifecycleState === 'PENDING_DELETION') await secretsOf.cancelSecretDeletion({ secretId: kept.id });
-      // Every update makes a version and the cloud holds thirty at once, so
-      // a write of what the secret already holds is not made. Each try
-      // reads the secret's tag and then its content, compares, and writes
-      // bound to that tag (`ifMatch`): the cloud refuses the write if the
-      // secret changed since. After a refusal like that, or an answer that
-      // does not say whether the write was made (a 5xx, no answer), the
-      // secret is read again before anything else: a write that did land
-      // then compares equal, and no second version is made of it.
-      /** What the secret holds now, with the tag it stands at; unread, it is left as it is. */
-      const held_read = async (): Promise<{ tag: string | undefined; held: string }> => {
-        const tag: string | undefined = await secret_settle(kept.id);
-        let held: string | undefined;
-        try {
-          held = content_decode(await bundles.getSecretBundleByName({ secretName: name, vaultId: found.id }));
-        } catch (error: unknown) {
-          // Writing unread is how the thirty are spent on a vault that answers no reads.
-          const why: string = error instanceof KeepFault ? error.message : errorStatus_describe(error);
-          throw new KeepFault(`the secret ${name} is kept and could not be read (${why}), so it was left as it is`);
-        }
-        if (held === undefined) throw new KeepFault(`the secret ${name} is kept and the cloud answered no content for it, so it was left as it is`);
-        return { tag, held };
-      };
-      let last: string = 'no status';
-      for (let tries: number = 1; tries <= WRITE_TRIES; tries += 1) {
-        const now: { tag: string | undefined; held: string } = await held_read();
-        if (now.held === content) return;
-        // Without a tag the write would be bound to nothing, and the cloud
-        // would take it whatever the secret had become.
-        if (typeof now.tag !== 'string' || now.tag.trim() === '') {
-          throw new KeepFault(`the secret ${name} is kept and the cloud gave no version tag for it, so it was left as it is`);
-        }
-        try {
-          await secretsOf.updateSecret({ secretId: kept.id, ifMatch: now.tag, updateSecretDetails: { secretContent: body } });
-        } catch (error: unknown) {
-          const status: number | undefined = (error as { statusCode?: number }).statusCode;
-          const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
-          const unsure: boolean = status === undefined || status >= 500;
-          last = errorStatus_describe(error);
-          if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
-          if (unsure && tries < WRITE_TRIES) await pause(10_000);
-          continue;
-        }
-        await secret_settle(kept.id);
-        return;
-      }
-      // The last write's fate is not known either. One more look, and no
-      // more writes: if it landed, the secret holds what was to be kept.
-      if ((await held_read()).held === content) return;
-      throw new KeepFault(`the secret ${name} could not be written (${last}, after ${WRITE_TRIES} tries)`);
-    },
-
-    async secret_drop(name: string): Promise<boolean> {
-      const found: keymanagement.models.VaultSummary | null = await vault_find();
-      if (found === null) return false;
-      const kept: vault.models.SecretSummary | null = await secret_find(found.id, name);
-      if (kept === null || kept.lifecycleState === 'PENDING_DELETION') return false;
-      const when: Date = new Date(Date.now() + DROP_DAYS * 24 * 3_600_000 + 60_000);
-      await secretsOf.scheduleSecretDeletion({ secretId: kept.id, scheduleSecretDeletionDetails: { timeOfDeletion: when } });
-      return true;
-    },
+    secret_read: (name: string): Promise<string | null> => secret_read(wire, name),
+    secret_write: (name: string, content: string, log: (line: string) => void): Promise<void> => secret_write(wire, name, content, log),
+    secret_drop: (name: string): Promise<boolean> => secret_drop(wire, name),
   };
 }

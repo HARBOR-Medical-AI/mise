@@ -2,12 +2,16 @@
  * @file The backend descriptor a session over a cloud runs with.
  */
 import { describe, it, expect } from '@jest/globals';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { stratusBackend_make } from '../src/backend.js';
 import { ClusterStore } from '../src/cluster/state.js';
+import { ScriptLibrary } from '../src/scripts/library.js';
+import { FileReadRefusal, type JobRecord } from '@fnndsc/brasa/core';
+import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
+import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { STRATUS_ITEM_KINDS, stratusName_colorize, CONTAINER_TYPES, stateTone_paint } from '../src/vfs/look.js';
 import { commandHolds_get, envelopeHandler_get } from '@fnndsc/brasa/core';
 import { harborCheckout_make } from './support/harborCheckout.js';
@@ -43,6 +47,47 @@ describe('stratusBackend_make', () => {
     });
     await made.backend.session.cwd_save('/net/oci/fnndsc/harbor-oci');
     expect(await made.backend.prompt!({ lastExitCode: 1, lastCommandDurationMs: 42 })).toMatchObject({ cwd: '/net/oci/fnndsc/harbor-oci', lastExitCode: 1, lastCommandDurationMs: 42 });
+  });
+
+  it('reads a file\'s bytes, refuses a missing one as 404 and any other failure as 403, and refuses a write in the mount\'s own words', async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), 'stratus-backend-'));
+    const library = new ScriptLibrary(configDir, path.join(configDir, 'state', 'scripts'));
+    const mine: string = library.mine_derive();
+    mkdirSync(mine, { recursive: true });
+    writeFileSync(path.join(mine, 'there.mise'), 'net new n\n');
+    mkdirSync(path.join(mine, 'folder'));
+    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store: new ClusterStore(path.join(configDir, 'clusters')), library });
+    const files = made.backend.files!;
+    expect((await files.read('/scripts/mine/there.mise')).toString()).toBe('net new n\n');
+    /** How a read was refused: its class, status and words. */
+    const refusal = async (at: string): Promise<unknown> => files.read(at).then((): null => null, (error: unknown): unknown => (error instanceof FileReadRefusal ? { refusal: true, status: error.status, message: error.message } : error));
+    expect(await refusal('/scripts/mine/gone.mise')).toStrictEqual({ refusal: true, status: 404, message: 'cannot read /scripts/mine/gone.mise: ENOENT' });
+    expect(await refusal('/scripts/mine/folder')).toStrictEqual({ refusal: true, status: 403, message: 'cannot read /scripts/mine/folder: EISDIR' });
+    if (process.getuid?.() !== 0) {
+      chmodSync(path.join(mine, 'there.mise'), 0o000);
+      expect(await refusal('/scripts/mine/there.mise')).toStrictEqual({ refusal: true, status: 403, message: 'cannot read /scripts/mine/there.mise: /scripts/mine/there.mise: permission denied on the session\'s host' });
+      chmodSync(path.join(mine, 'there.mise'), 0o600);
+    }
+    await files.write!('/scripts/mine/written.mise', Buffer.from('vm new v\n'));
+    expect((await files.read('/scripts/mine/written.mise')).toString()).toBe('vm new v\n');
+    await made.backend.session.init();
+    await expect(files.write!('/net/oci/fnndsc/clusters/x.mise', Buffer.from('x'))).rejects.toThrow('cannot write /net/oci/fnndsc/clusters/x.mise: the substrate is read-only here: a cluster changes through cluster');
+  });
+
+  it('resumes a cluster\'s build only over a cloud with its build half and an installer, and only for a record naming its cluster', () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), 'stratus-backend-'));
+    const store = new ClusterStore(path.join(configDir, 'clusters'));
+    const library = new ScriptLibrary(configDir, path.join(configDir, 'state', 'scripts'));
+    const world = new FakeBuildWorld(0);
+    const record = (data: Record<string, unknown>): JobRecord => ({ data } as unknown as JobRecord);
+    const building = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world), installer: new FakeInstaller(world) });
+    const resume = building.backend.jobs?.[0]?.resume;
+    expect(building.backend.jobs?.[0]?.id).toBe(STEPS_SOURCE);
+    expect(typeof resume?.(record({ cluster: 'c' }))).toBe('function');
+    expect(typeof resume?.(record({ cluster: 'c', through: 'install' }))).toBe('function');
+    expect(resume?.(record({}))).toBeNull();
+    const reading = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world) });
+    expect(reading.backend.jobs?.[0]?.resume?.(record({ cluster: 'c' }))).toBeNull();
   });
 
   it('prompts as disconnected when the credential does not work', async () => {

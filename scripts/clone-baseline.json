@@ -4,8 +4,5 @@
   },
   "packages/chili": {
     "duplicated-tokens": 1513
-  },
-  "packages/stratus": {
-    "duplicated-tokens": 300
   }
 }

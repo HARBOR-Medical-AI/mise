@@ -719,14 +719,6 @@
     "count": 1,
     "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
   },
-  "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.renameSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
-  },
-  "packages/stratus/src/cluster/state.ts::file_writeAtomic::fs.writeFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
-  },
   "packages/stratus/src/cluster/state.ts::secret_write::fs.mkdirSync": {
     "count": 1,
     "reason": "OWN-STATE: Cluster store under $XDG_STATE_HOME/stratus/clusters/<name>/ (names match CLUSTER_NAME); includes the one-time domains->clusters rename."
