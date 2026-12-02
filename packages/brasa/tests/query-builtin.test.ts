@@ -105,6 +105,17 @@ const studyPayload = [{
   ],
 }];
 
+describe('what a PACS server name resolves to', () => {
+  it('is the server list\'s answer to whoever asks, a sudo first and the session after', async () => {
+    const { pacsIdentifier_resolve } = await import('../src/builtins/net/query.js');
+    const { identityElevated_run } = await import('@fnndsc/cumin/identity-epoch');
+    mockServersList.mockResolvedValueOnce(ok([{ id: 41, identifier: 'THEIRS' }]));
+    expect(await identityElevated_run({}, () => pacsIdentifier_resolve('41'))).toBe('THEIRS');
+    mockServersList.mockResolvedValueOnce(ok([{ id: 41, identifier: 'OURS' }]));
+    expect(await pacsIdentifier_resolve('41')).toBe('OURS');
+  });
+});
+
 describe('pacsQuery_createAndWait', () => {
   it('rejects an invalid query expression', async () => {
     expect(await pacsQuery_createAndWait('nocolon', 'T', 'PACSDCM')).toBeNull();

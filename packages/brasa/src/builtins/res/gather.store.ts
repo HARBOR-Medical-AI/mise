@@ -27,6 +27,7 @@ import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.
 import { files_touch as chefs_touch_cmd } from '@fnndsc/chili/commands/fs/touch.js';
 import { listCache_get, seriesStorage_resolveMany } from '@fnndsc/cumin';
 import type { ListCache, SeriesStorageFilter, SeriesStorageState } from '@fnndsc/cumin';
+import { identityCache_usable, identityChange_listen, identityEpoch_get } from '@fnndsc/cumin/identity-epoch';
 import { errorStack, type Result } from '@fnndsc/fond';
 import type { EnvelopeModel, ListingItem } from '@fnndsc/menu';
 import { fileContent_get, files_path_isDirectory } from '@fnndsc/salsa';
@@ -187,7 +188,9 @@ export async function cohort_read(): Promise<GatherState> {
 /**
  * The cohort folders this process has made or written into: asking CUBE to
  * make one that is there costs a round trip on every gather verb, which an
- * operator waits through before the band redraws.
+ * operator waits through before the band redraws. They are the session's
+ * identity's: work done as another user (`sudo`), or begun under an identity
+ * since replaced, neither trusts nor adds to them.
  */
 const cohortDirsKnown: Set<string> = new Set();
 
@@ -195,6 +198,9 @@ const cohortDirsKnown: Set<string> = new Set();
 export function cohortDirs_forget(): void {
   cohortDirsKnown.clear();
 }
+
+// A folder made is one identity's, on one CUBE: after a change of identity the next write makes its own.
+identityChange_listen(cohortDirs_forget);
 
 /**
  * Writes the cohort back, and tells the listing cache the folder changed.
@@ -215,9 +221,10 @@ export async function cohort_write(state: GatherState): Promise<void> {
   const directory: string = await storePath_resolve(COHORT_DIR);
   const target: string = await storePath_resolve(COHORT_FILE);
   const contents: string = JSON.stringify(state);
-  if (!cohortDirsKnown.has(directory)) {
+  const began: number = identityEpoch_get();
+  if (!identityCache_usable() || !cohortDirsKnown.has(directory)) {
     await chefs_mkdir_cmd(directory);
-    cohortDirsKnown.add(directory);
+    if (identityCache_usable() && identityEpoch_get() === began) cohortDirsKnown.add(directory);
   }
   if (!await chefs_touch_cmd(target, { withContents: contents })) {
     const mark: number = errorStack.checkpoint_mark();

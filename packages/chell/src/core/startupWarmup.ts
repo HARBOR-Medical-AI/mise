@@ -65,6 +65,8 @@ import {
   vfsDispatcher,
   type ProcTopologyStatus,
   procDataFacts_start,
+  pipelinePackages_restore,
+  pipelinePackages_sweep,
 } from '@fnndsc/salsa';
 import { BOOT_TAG_WIDTH, type BootStatus } from '../lib/bootsequence.js';
 
@@ -669,6 +671,9 @@ async function startupWarmup_walk(
             // the checkpoint does not yet know it for.
             void procDataFacts_start();
           });
+          // Nor does its package sweep: an identity with no whole package store of its own is swept beside the walk, never holding it.
+          void pipelinePackages_restore().then((whole: boolean): Promise<void> | undefined => (whole ? undefined : pipelinePackages_sweep()))
+            .catch((error: unknown): void => { reporter?.log('fail', 'Packages', `Sweep failed: ${error instanceof Error ? error.message : String(error)}`); });
         } else {
           const index: Promise<number[]> = coldIndex ?? Promise.resolve([]);
           topologySweep = index.then((): Promise<void> => procTopology_warmup());

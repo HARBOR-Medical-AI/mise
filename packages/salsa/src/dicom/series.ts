@@ -10,11 +10,14 @@
  * deferred to it.
  *
  * Headers read once are kept, keyed by path, so a tag listing that follows
- * a scroll costs nothing on the second visit.
+ * a scroll costs nothing on the second visit. They are what one identity
+ * was able to read: emptied when the identity changes, and neither read
+ * nor kept by work done as another user (`sudo`) or begun under an
+ * identity since replaced.
  *
  * @module
  */
-import { Ok, Err, errorStack, type Result } from '@fnndsc/cumin';
+import { Ok, Err, errorStack, identityCache_usable, identityChange_listen, identityEpoch_get, type Result } from '@fnndsc/cumin';
 import { vfsDispatcher } from '../vfs/dispatcher.js';
 import type { VFSItem } from '../vfs/provider.js';
 import { fileContent_getBinary, fileContent_getBinaryStream } from '../files/index.js';
@@ -95,12 +98,15 @@ const headerCache: Map<string, DicomTagSet> = new Map<string, DicomTagSet>();
  * @returns The tag set, or an error when the file could not be read or parsed.
  */
 export async function dicomHeader_get(path: string, io: DicomFolderIO = dicomFolderIO_default): Promise<Result<DicomTagSet>> {
-  const cached: DicomTagSet | undefined = headerCache.get(path);
+  const began: number = identityEpoch_get();
+  const cached: DicomTagSet | undefined = identityCache_usable() ? headerCache.get(path) : undefined;
   if (cached !== undefined) return Ok(cached);
   const bytes: Result<Buffer> = await io.readBinary(path);
   if (!bytes.ok) return Err();
   const parsed: Result<DicomTagSet> = dicomTags_read(bytes.value);
   if (!parsed.ok) return Err();
+  // Kept only for the identity the read was made as, while it is still the one connected.
+  if (!identityCache_usable() || began !== identityEpoch_get()) return parsed;
   if (headerCache.size >= HEADER_CACHE_LIMIT) {
     const oldest: string | undefined = headerCache.keys().next().value;
     if (oldest !== undefined) headerCache.delete(oldest);
@@ -151,6 +157,9 @@ export async function dicomHeaderPrefix_get(path: string): Promise<Result<DicomT
 export function dicomHeaderCache_clear(): void {
   headerCache.clear();
 }
+
+// A header is what one identity could read: at a change of identity every one goes.
+identityChange_listen((): void => { headerCache.clear(); });
 
 /**
  * Lists a folder's DICOM files in stack order.

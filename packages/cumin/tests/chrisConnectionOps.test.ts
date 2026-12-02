@@ -1031,6 +1031,48 @@ describe('connection_logout', () => {
   });
 });
 
+describe('the saved login a connection was initialised with', () => {
+  /** A configuration that read chris's saved login at startup. */
+  const savedConfig_make = (): ConnectionConfig => ({
+    tokenFilepath: '/cfg/chris/token',
+    userContextDir: '/cfg/chris',
+    loginSaved: { user: 'chris', url: 'https://cube/api/v1/' },
+    context_set: jest.fn(async () => undefined),
+    chrisURL_load: jest.fn(async () => 'https://cube/api/v1/'),
+  } as unknown as ConnectionConfig);
+
+  it('stays the one read at startup when the context is moved before the first lookup', async () => {
+    const config: ConnectionConfig = savedConfig_make();
+    const conn: ChRISConnection = new ChRISConnection(config, storage_make({ files: { '/cfg/chris/token': 'TOKEN' } }));
+    // Another process names someone else, and the configuration is read again before anything asks.
+    config.loginSaved = { user: 'mallory', url: 'https://elsewhere/api/v1/' };
+    config.userContextDir = '/cfg/mallory';
+    expect(await conn.savedLogin_name()).toBe('chris@https://cube/api/v1/');
+  });
+
+  it('is nobody while no usable token of its own is held', async () => {
+    const blank: ChRISConnection = new ChRISConnection(savedConfig_make(), storage_make({ files: { '/cfg/chris/token': '' } }));
+    expect(await blank.savedLogin_name()).toBeNull();
+    const missing: ChRISConnection = new ChRISConnection(savedConfig_make(), storage_make({ files: {} }));
+    expect(await missing.savedLogin_name()).toBeNull();
+  });
+
+  it('names the CUBE its first client is made for, whatever another process has saved since', async () => {
+    const config: ConnectionConfig = savedConfig_make();
+    // Another process has since saved another CUBE where this login's address is kept.
+    (config.chrisURL_load as unknown as jest.Mock).mockResolvedValue('https://elsewhere/api/v1/');
+    const conn: ChRISConnection = new ChRISConnection(config, storage_make({ files: { '/cfg/chris/token': 'TOKEN' } }));
+    mockClientCreate.mockImplementation((url: string, token: string): object => ({ url, token }));
+    expect(await conn.client_get()).toEqual({ url: 'https://cube/api/v1/', token: 'TOKEN' });
+    expect(await conn.savedLogin_name()).toBe('chris@https://cube/api/v1/');
+  });
+
+  it('is nobody when no login was saved', async () => {
+    const conn: ChRISConnection = new ChRISConnection(config_make(), storage_make({ files: { '/cfg/token': 'TOKEN' } }));
+    expect(await conn.savedLogin_name()).toBeNull();
+  });
+});
+
 describe('chrisConnection_init', () => {
   it('initializes the global connection with the storage provider', async () => {
     const conn: ChRISConnection = await chrisConnection_init(storage_make({ files: {} }));

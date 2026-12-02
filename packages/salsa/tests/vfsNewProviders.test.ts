@@ -17,7 +17,7 @@ const PACKAGE_FIXTURE = {
   manifest: { pipelineID: 7, name: 'brainy', rootIDs: [1], nodes: [] },
 };
 jest.mock('../src/pipelines/packages', () => ({
-  pipelinePackages_restore: async (): Promise<void> => undefined,
+  pipelinePackages_restore: async (): Promise<boolean> => true,
   pipelinePackages_all: () => [PACKAGE_FIXTURE],
   pipelinePackage_find: (name: string) => (name === 'brainy' ? PACKAGE_FIXTURE : null),
 }));

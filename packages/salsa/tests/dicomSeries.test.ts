@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import dcmjs from 'dcmjs';
-import { errorStack, type Result } from '@fnndsc/cumin';
+import { errorStack, identityElevated_run, identityEpoch_raise, identityScope_run, type Result } from '@fnndsc/cumin';
 import type { VFSItem } from '../src/vfs/provider';
 import {
   dicomSeries_summarize,
@@ -174,6 +174,47 @@ describe('dicomHeader_get', () => {
     for (let i = 0; i < 4097; i++) await dicomHeader_get(`/big/${i}.dcm`, io);
     await dicomHeader_get('/big/0.dcm', io);
     expect(io.reads.filter((path: string): boolean => path === '/big/0.dcm')).toHaveLength(2);
+  });
+
+  it('reads the bytes again after the identity changes', async () => {
+    const files: Map<string, Buffer> = fixtureSeries_write('/c', 1);
+    const io = io_over(files);
+    const path: string = [...files.keys()][0];
+    await dicomHeader_get(path, io);
+    identityEpoch_raise('b@http://cube.test/api/v1/');
+    await dicomHeader_get(path, io);
+    expect(io.reads).toEqual([path, path]);
+  });
+
+  it('neither reads nor fills the cache for work done as another user', async () => {
+    const files: Map<string, Buffer> = fixtureSeries_write('/c', 2);
+    const io = io_over(files);
+    const [first, second] = [...files.keys()];
+    await dicomHeader_get(first, io);
+    await identityElevated_run({}, () => dicomHeader_get(first, io));
+    await identityElevated_run({}, () => dicomHeader_get(second, io));
+    await dicomHeader_get(second, io);
+    expect(io.reads).toEqual([first, first, second, second]);
+  });
+
+  it.each([
+    ['in a scope', (work: () => Promise<unknown>): Promise<unknown> => identityScope_run(work)],
+    ['outside any scope', (work: () => Promise<unknown>): Promise<unknown> => work()],
+  ])('keeps nothing of a read in flight across a change of identity (%s)', async (_label, run) => {
+    const files: Map<string, Buffer> = fixtureSeries_write('/c', 1);
+    const io = io_over(files);
+    const path: string = [...files.keys()][0];
+    let release: () => void = (): void => undefined;
+    const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+    const readBinary = io.readBinary;
+    io.readBinary = async (p: string): Promise<Result<Buffer>> => { await held; return readBinary(p); };
+    const reading: Promise<unknown> = run(() => dicomHeader_get(path, io));
+    identityEpoch_raise('b@http://cube.test/api/v1/');
+    release();
+    await reading;
+    io.readBinary = readBinary;
+    await dicomHeader_get(path, io);
+    expect(io.reads).toEqual([path, path]);
   });
 });
 

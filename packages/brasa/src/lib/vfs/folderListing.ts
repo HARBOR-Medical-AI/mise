@@ -83,6 +83,7 @@ export async function folderListing_read(physicalPath: string, options?: Listing
  * @param physicalPath - The folder listed.
  * @param items - Its rows, read whole.
  * @param since - The cache's stamp taken before the read; undefined when the cache keeps none.
+ * @returns Whether the cache kept the rows.
  *
  * @example
  * ```ts
@@ -91,7 +92,7 @@ export async function folderListing_read(physicalPath: string, options?: Listing
  * if (listed.ok && listed.value.unread === null) folderListing_keep(cache, '/home/ada', listed.value.items, since);
  * ```
  */
-export function folderListing_keep(cache: ListingCache, physicalPath: string, items: ListingItem[], since: number | undefined): void {
-  if (since === undefined) cache.cache_set(physicalPath, items);
-  else cache.cache_set(physicalPath, items, { since });
+export function folderListing_keep(cache: ListingCache, physicalPath: string, items: ListingItem[], since: number | undefined): boolean {
+  if (since === undefined) return cache.cache_set(physicalPath, items);
+  return cache.cache_set(physicalPath, items, { since });
 }

@@ -10,6 +10,11 @@
  *
  * This eliminates redundant tree walking and API calls for paths with common prefixes.
  *
+ * What a link leads to is what one identity is shown: the mappings are the
+ * session's identity's, emptied when it changes, and neither read nor kept
+ * by work done as another user (`sudo`) or begun under an identity since
+ * replaced.
+ *
  * It is CUBE's own mechanics (a `.chrislink` is a file CUBE lists among a
  * folder's links), so it lives with the file reads. The kernel asks it
  * through one door: the ChRIS backend's link walk, which brasa's
@@ -18,7 +23,7 @@
  * @module
  */
 
-import { Result, Ok, Err, errorStack, type StackMessage } from '@fnndsc/cumin';
+import { Result, Ok, Err, errorStack, identityCache_usable, identityChange_listen, identityEpoch_get, type StackMessage } from '@fnndsc/cumin';
 import { files_listAll } from './index.js';
 import * as path from 'path';
 import { listCache_get } from '@fnndsc/cumin';
@@ -155,11 +160,14 @@ export class PathMapper {
       ? logicalPath
       : `/${logicalPath}`;
 
+    // The identity this walk is begun under: what it finds is kept only while that is still who is connected.
+    const began: number = identityEpoch_get();
+
     // 3. Check exact cache hit
     const exactMatch: string | null = this.cache_get(normalizedPath);
     if (exactMatch !== null) {
       this.stats.hits++;
-      this.blind_note(normalizedPath);
+      this.blind_note(normalizedPath, began);
       return Ok(exactMatch);
     }
 
@@ -170,17 +178,18 @@ export class PathMapper {
     const resolvedPhysical: Result<string> = await this.suffix_resolve(
       prefixMatch.suffix,
       prefixMatch.prefixPhysical,
-      prefixMatch.prefixLogical
+      prefixMatch.prefixLogical,
+      began
     );
 
-    this.blind_note(normalizedPath);
+    this.blind_note(normalizedPath, began);
     if (!resolvedPhysical.ok) {
       this.stats.misses++;
       return Err();
     }
 
     // 6. Cache the full resolution
-    this.cache_set(normalizedPath, resolvedPhysical.value);
+    this.cache_set(normalizedPath, resolvedPhysical.value, began);
     this.stats.misses++;
 
     return Ok(resolvedPhysical.value);
@@ -247,12 +256,14 @@ export class PathMapper {
    * @param suffix - The path suffix to resolve (e.g., 'feed_4/files').
    * @param physicalBase - The physical base path to build upon.
    * @param logicalBase - The logical base path (for caching intermediate results).
+   * @param began - The identity epoch the resolution was begun under.
    * @returns Result containing the resolved physical path.
    */
   private async suffix_resolve(
     suffix: string,
     physicalBase: string,
-    logicalBase: string
+    logicalBase: string,
+    began: number
   ): Promise<Result<string>> {
     if (!suffix || suffix.length === 0) {
       return Ok(physicalBase);
@@ -274,7 +285,7 @@ export class PathMapper {
         : `${logicalCurrent}/${part}`;
 
       try {
-        const linkTarget: string | null = await this.link_checkAndResolve(candidatePhysical, candidateLogical);
+        const linkTarget: string | null = await this.link_checkAndResolve(candidatePhysical, candidateLogical, began);
 
         if (linkTarget) {
           // It's a link! Jump to target
@@ -282,14 +293,14 @@ export class PathMapper {
           logicalCurrent = candidateLogical;
 
           // Cache this intermediate mapping
-          this.cache_set(candidateLogical, linkTarget);
+          this.cache_set(candidateLogical, linkTarget, began);
         } else {
           // Not a link, continue building path
           physicalCurrent = candidatePhysical;
           logicalCurrent = candidateLogical;
 
           // Cache this intermediate mapping
-          this.cache_set(candidateLogical, candidatePhysical);
+          this.cache_set(candidateLogical, candidatePhysical, began);
         }
       } catch (error: unknown) {
         // Link resolution failed - log warning but continue
@@ -301,7 +312,7 @@ export class PathMapper {
         // Assume it's not a link and continue
         physicalCurrent = candidatePhysical;
         logicalCurrent = candidateLogical;
-        this.cache_set(candidateLogical, candidatePhysical);
+        this.cache_set(candidateLogical, candidatePhysical, began);
       }
     }
 
@@ -317,9 +328,10 @@ export class PathMapper {
    *
    * @param candidatePhysical - The physical path to check.
    * @param candidateLogical - The logical path (used for cache lookup).
+   * @param began - The identity epoch the resolution was begun under.
    * @returns The link target if it's a link, null otherwise.
    */
-  private async link_checkAndResolve(candidatePhysical: string, candidateLogical: string): Promise<string | null> {
+  private async link_checkAndResolve(candidatePhysical: string, candidateLogical: string, began: number): Promise<string | null> {
     // 1. Fast Path: Check ListCache using logical path
     // If we have the parent directory cached, we can check if the item is a link there.
     const logicalParent: string = path.dirname(candidateLogical);
@@ -369,11 +381,13 @@ export class PathMapper {
       refused = true;
     }
     const said: StackMessage[] = errorStack.checkpoint_drain(probeMark);
+    // What a probe could not read is the session's identity's diagnosis only when the walk is its current work.
+    const noted: boolean = this.walk_current(began);
     if (refused || (linksResult === null && said.some((message: StackMessage): boolean => message.type === 'error'))) {
-      this.blind.set(candidateLogical, parentDir);
+      if (noted) this.blind.set(candidateLogical, parentDir);
       return null;
     }
-    this.blind.delete(candidateLogical);
+    if (noted) this.blind.delete(candidateLogical);
 
     if (linksResult && linksResult.tableData) {
       for (const linkRaw of linksResult.tableData) {
@@ -403,8 +417,10 @@ export class PathMapper {
    * seeing their links.
    *
    * @param logicalPath - The path just resolved.
+   * @param began - The identity epoch the resolution was begun under.
    */
-  private blind_note(logicalPath: string): void {
+  private blind_note(logicalPath: string, began: number): void {
+    if (!this.walk_current(began)) return;
     for (const [walked, parent] of this.blind) {
       if (logicalPath === walked || logicalPath.startsWith(walked + '/')) {
         this.blindSeen.add(parent);
@@ -417,9 +433,13 @@ export class PathMapper {
    * last call, emptied by the call. A command whose answer failed reports
    * them: a link in one of them, had it been seen, would have led elsewhere.
    *
+   * Work done as another user, or begun under an identity since replaced,
+   * is told none and empties nothing: they are the session's identity's.
+   *
    * @returns The parents, in the order first met.
    */
   blindParents_take(): string[] {
+    if (!identityCache_usable()) return [];
     const parents: string[] = [...this.blindSeen];
     this.blindSeen.clear();
     return parents;
@@ -432,6 +452,8 @@ export class PathMapper {
    * @returns The cached physical path, or null if not cached or expired.
    */
   private cache_get(logicalPath: string): string | null {
+    // Work done as another user, or begun under an identity since replaced, walks CUBE itself.
+    if (!identityCache_usable()) return null;
     const cached: CachedMapping | undefined = this.cache.get(logicalPath);
 
     if (!cached) {
@@ -453,20 +475,32 @@ export class PathMapper {
   /**
    * Caches a logical-to-physical path mapping.
    *
+   * Kept only from the session's own identity's work, and only when the
+   * identity has not changed since the resolution began.
+   *
    * @param logicalPath - The logical path.
    * @param physicalPath - The corresponding physical path.
-   * @param ttl - Optional TTL in milliseconds (defaults to 30s).
+   * @param began - The identity epoch the resolution was begun under.
    */
-  private cache_set(
-    logicalPath: string,
-    physicalPath: string,
-    ttl: number = this.defaultTTL
-  ): void {
+  private cache_set(logicalPath: string, physicalPath: string, began: number): void {
+    if (!this.walk_current(began)) return;
     this.cache.set(logicalPath, {
       physicalPath,
       timestamp: Date.now(),
-      ttl
+      ttl: this.defaultTTL
     });
+  }
+
+  /**
+   * Whether a resolution may still change what the session's identity is
+   * told: it is not another user's work, and the identity has not changed
+   * since it began.
+   *
+   * @param began - The identity epoch the resolution was begun under.
+   * @returns True while the resolution is the session's current work.
+   */
+  private walk_current(began: number): boolean {
+    return identityCache_usable() && identityEpoch_get() === began;
   }
 
   /**
@@ -568,3 +602,6 @@ export async function logicalPath_resolve(logicalPath: string): Promise<Result<s
 export function linkCache_clear(): void {
   pathMapper_get().cache_clear();
 }
+
+// Where a link leads is what one identity is shown: at a change of identity every mapping goes.
+identityChange_listen((): void => { linkCache_clear(); });

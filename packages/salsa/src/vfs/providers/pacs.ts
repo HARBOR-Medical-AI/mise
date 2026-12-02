@@ -7,7 +7,7 @@
  */
 
 import { errno_words, vfs_fail, vfs_failFromStack, vfs_ok, vfsOutcome_convertFromResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
-import { Result, Ok, Err, errorStack, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, seriesStorage_resolveMany, type QueryIndex, type SeriesStorageFilter, type QueryIndexEntry, type SeriesStorageState, type StackMessage, type Client } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, identityCache_usable, identityEpoch_get, chrisConnection, chrisContext, Context, PACSQueryDecodedResult, PACSServer, seriesStorage_resolve, runtimeOutput_data, runtimeOutput_err, queryIndex_get, queryIndex_sweep, seriesStorage_resolveMany, type QueryIndex, type SeriesStorageFilter, type QueryIndexEntry, type SeriesStorageState, type StackMessage, type Client } from "@fnndsc/cumin";
 
 import { files_copyTree } from "../../files/copy.js";
 import { copyFolder_prove, copyFolder_settle, type FolderSettled } from "../../files/copyFolder.js";
@@ -485,8 +485,17 @@ export class PacsVfsProvider implements VFSProvider {
    * next access. The cache is size-bounded so a long-lived daemon does not
    * grow it monotonically; eviction is oldest-inserted-first, which for
    * monotonically increasing query ids approximates least-recently-created.
+   *
+   * A query id names a query on one CUBE, as one identity asked it: the
+   * cache holds what the identity connected at {@link queryCacheEpoch}
+   * was answered, and is emptied the first time it is used under another.
+   * Work done as another user (`sudo`), or begun under an identity since
+   * replaced, neither reads it nor fills it.
    */
   private _queryCache: Map<number, PACSQueryDecodedResult> = new Map<number, PACSQueryDecodedResult>();
+
+  /** The identity epoch the query cache's entries were fetched under. */
+  private queryCacheEpoch: number = identityEpoch_get();
 
   /** Upper bound on cached decoded query results. */
   private static readonly QUERY_CACHE_MAX: number = 100;
@@ -502,7 +511,8 @@ export class PacsVfsProvider implements VFSProvider {
    * @returns Promise resolving to the decoded PACS query result, or null if fetch fails.
    */
   public async queryResult_fetch(queryId: number): Promise<PACSQueryDecodedResult | null> {
-    const cached: PACSQueryDecodedResult | undefined = this._queryCache.get(queryId);
+    const began: number = identityEpoch_get();
+    const cached: PACSQueryDecodedResult | undefined = this.queryCache_follow()?.get(queryId);
     if (cached) {
       return cached;
     }
@@ -515,14 +525,31 @@ export class PacsVfsProvider implements VFSProvider {
     // Cache settled results only: a decode without a structured payload may
     // be a still-running query whose payload arrives later, and caching it
     // would pin the empty view for the life of the process.
-    if (decodedResult.value.json !== undefined && decodedResult.value.json !== null) {
-      if (this._queryCache.size >= PacsVfsProvider.QUERY_CACHE_MAX) {
-        const oldest: number | undefined = this._queryCache.keys().next().value;
-        if (oldest !== undefined) this._queryCache.delete(oldest);
+    // And only when the identity it was asked as is still the one connected.
+    const cache: Map<number, PACSQueryDecodedResult> | null = began === identityEpoch_get() ? this.queryCache_follow() : null;
+    if (cache !== null && decodedResult.value.json !== undefined && decodedResult.value.json !== null) {
+      if (cache.size >= PacsVfsProvider.QUERY_CACHE_MAX) {
+        const oldest: number | undefined = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
       }
-      this._queryCache.set(queryId, decodedResult.value);
+      cache.set(queryId, decodedResult.value);
     }
     return decodedResult.value;
+  }
+
+  /**
+   * The query cache as the work now running may use it: emptied first when
+   * the identity has changed since it was filled.
+   *
+   * @returns The cache, or null for work done as another user or begun under an identity since replaced.
+   */
+  private queryCache_follow(): Map<number, PACSQueryDecodedResult> | null {
+    if (!identityCache_usable()) return null;
+    if (this.queryCacheEpoch !== identityEpoch_get()) {
+      this._queryCache.clear();
+      this.queryCacheEpoch = identityEpoch_get();
+    }
+    return this._queryCache;
   }
 
   /**

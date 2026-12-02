@@ -14,6 +14,8 @@ import { ListResource } from '@fnndsc/chrisapi';
 import { chrisConnection } from '../src/connect/chrisConnection';
 import {
   pipelines_list,
+  pipelineRegistry_read,
+  PipelineRegistryRead,
   pipeline_resolve,
   pipeline_createWorkflow,
   PipelineRecord,
@@ -29,7 +31,7 @@ const mockClientGet: jest.Mock = chrisConnection.client_get as unknown as jest.M
  * Builds a collection+json list response on ListResource.prototype so the
  * spine's instanceof narrowing accepts it.
  */
-function listResource_make(rows: Array<Record<string, unknown>>): ListResource {
+function listResource_make(rows: Array<Record<string, unknown>>, counted: number = rows.length): ListResource {
   const list: ListResource = Object.create(ListResource.prototype) as ListResource;
   // Own value properties shadow the prototype's getter-only accessors.
   Object.defineProperties(list, {
@@ -44,7 +46,7 @@ function listResource_make(rows: Array<Record<string, unknown>>): ListResource {
     },
     // Each served item carries its row, as chrisapi's do.
     getItems: { value: (): unknown[] => rows.map((row: Record<string, unknown>) => ({ data: row })), configurable: true },
-    totalCount: { value: rows.length },
+    totalCount: { value: counted },
     hasNext: { value: false },
   });
   return list;
@@ -88,6 +90,32 @@ describe('pipelines_list', () => {
     });
     expect((await pipelines_list()).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('502'));
+  });
+});
+
+describe('pipelineRegistry_read', () => {
+  /** What the registry read says, or null when it failed. */
+  async function read_take(): Promise<PipelineRegistryRead | null> {
+    const read: Result<PipelineRegistryRead> = await pipelineRegistry_read();
+    return read.ok ? read.value : null;
+  }
+
+  it('says a registry that came whole is whole, empty or not', async () => {
+    mockClientGet.mockResolvedValue({ getPipelines: jest.fn(async () => listResource_make([{ id: 1, name: 'Brain' }])) });
+    expect(await read_take()).toMatchObject({ whole: true, records: [{ id: 1, name: 'Brain' }] });
+    mockClientGet.mockResolvedValue({ getPipelines: jest.fn(async () => listResource_make([])) });
+    expect(await read_take()).toEqual({ whole: true, records: [] });
+  });
+
+  it('says a first page that came as nothing is not the whole registry', async () => {
+    mockClientGet.mockResolvedValue({ getPipelines: jest.fn(async () => null) });
+    expect(await read_take()).toEqual({ whole: false, records: [] });
+  });
+
+  it('says a registry the server counts more of than it sent is not whole', async () => {
+    const short: ListResource = listResource_make([{ id: 1, name: 'Brain' }], 3);
+    mockClientGet.mockResolvedValue({ getPipelines: jest.fn(async () => short) });
+    expect(await read_take()).toMatchObject({ whole: false, records: [{ id: 1 }] });
   });
 });
 

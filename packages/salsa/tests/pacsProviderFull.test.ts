@@ -40,7 +40,7 @@ jest.mock('../src/files/copy', () => ({ ...jest.requireActual('../src/files/copy
 jest.mock('../src/files/copyFolder', () => ({ ...jest.requireActual('../src/files/copyFolder'), copyFolder_prove: mockFolderProved, copyFolder_settle: mockFolderProved }));
 jest.mock('../src/vfs/providers/pacs_content', () => mockContent);
 
-import { Ok, Err, errorStack, queryIndex_get } from '@fnndsc/cumin';
+import { Ok, Err, errorStack, identityElevated_run, identityEpoch_raise, identityScope_run, queryIndex_get } from '@fnndsc/cumin';
 import { PacsVfsProvider } from '../src/vfs/providers/pacs';
 
 let provider: PacsVfsProvider;
@@ -281,5 +281,41 @@ describe('pacsServer_resolve fallback', () => {
     // firing fails -> series copy fails -> overall false, but server WAS resolved
     expect((await provider.cp('/net/pacs/query_qid:5/Study_S1_Head/Series_SE1_Axial', '/dest', {} as never)).ok).toBe(false);
     expect(mockPacs.pacsServers_list).toHaveBeenCalled();
+  });
+});
+
+describe('the decoded-query cache follows the identity', () => {
+  it('decodes a query again after the identity changes', async () => {
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(DECODED));
+    await provider.queryResult_fetch(12);
+    identityEpoch_raise('b@http://other.test/api/v1/');
+    await provider.queryResult_fetch(12);
+    expect(mockPacs.pacsQuery_resultDecode).toHaveBeenCalledTimes(2);
+  });
+
+  it('neither reads nor fills the cache for work done as another user', async () => {
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(DECODED));
+    await provider.queryResult_fetch(12);
+    await identityElevated_run({}, () => provider.queryResult_fetch(12));
+    await identityElevated_run({}, () => provider.queryResult_fetch(13));
+    expect(mockPacs.pacsQuery_resultDecode).toHaveBeenCalledTimes(3);
+    await provider.queryResult_fetch(13);
+    expect(mockPacs.pacsQuery_resultDecode).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    ['in a scope', (work: () => Promise<unknown>): Promise<unknown> => identityScope_run(work)],
+    ['outside any scope', (work: () => Promise<unknown>): Promise<unknown> => work()],
+  ])('keeps nothing of a decode in flight across a change of identity (%s)', async (_label, run) => {
+    let release: () => void = (): void => undefined;
+    const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+    mockPacs.pacsQuery_resultDecode.mockImplementationOnce(async () => { await held; return Ok(DECODED); });
+    const fetching: Promise<unknown> = run(() => provider.queryResult_fetch(12));
+    identityEpoch_raise('b@http://other.test/api/v1/');
+    release();
+    await fetching;
+    mockPacs.pacsQuery_resultDecode.mockResolvedValue(Ok(DECODED));
+    await provider.queryResult_fetch(12);
+    expect(mockPacs.pacsQuery_resultDecode).toHaveBeenCalledTimes(2);
   });
 });

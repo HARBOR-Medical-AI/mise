@@ -200,8 +200,8 @@ export interface KeptListing<T> {
 export interface ListingCache {
   /** A kept listing and whether it is current, or null when none is kept. */
   cache_get<T = unknown>(path: string): KeptListing<T> | null;
-  /** Keeps a listing; with `since`, only when nothing invalidated its folder after that stamp. */
-  cache_set<T = unknown>(path: string, data: T, options?: { since?: number }): void;
+  /** Keeps a listing; with `since`, only when nothing invalidated its folder after that stamp. Says whether it was kept. */
+  cache_set<T = unknown>(path: string, data: T, options?: { since?: number }): boolean;
   /** A stamp to take before fetching a listing, handed back to `cache_set` as `since`. */
   stamp_take?(): number;
   /** Forgets one folder's listing: something in it changed. */

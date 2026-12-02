@@ -14,7 +14,7 @@
 
 import { PathMapper, pathMapper_get, logicalPath_resolve, linkCache_clear } from '../src/files/pathMapper';
 import { files_listAll } from '../src/files/index';
-import { Ok, Err, errorStack } from '@fnndsc/cumin';
+import { Ok, Err, errorStack, identityElevated_run, identityEpoch_raise, identityScope_run } from '@fnndsc/cumin';
 
 // Mock the store's link listing
 jest.mock('../src/files/index');
@@ -707,6 +707,115 @@ describe('PathMapper', () => {
       await logicalPath_resolve('/home/user/files');
       expect(pathMapper_get().stats_get().size).toBeGreaterThan(0);
       linkCache_clear();
+      expect(pathMapper_get().stats_get().size).toBe(0);
+    });
+  });
+
+  describe('identity', () => {
+    /** Where `/home/user/public` leads for whoever CUBE is answering now. */
+    let publicTarget: string = '/SHARED';
+
+    /** CUBE's links answer: `/home/user` holds one link, every other folder none. */
+    function links_answer(...given: unknown[]): Promise<Awaited<ReturnType<typeof files_listAll>>> {
+      const parent: unknown = given[2];
+      const tableData: Array<Record<string, string>> = parent === '/home/user'
+        ? [{ fname: '/home/user/public.chrislink', path: publicTarget }]
+        : [];
+      return Promise.resolve({ tableData, selectedFields: [] });
+    }
+
+    beforeEach(() => {
+      publicTarget = '/SHARED';
+      mockFilesListAll.mockImplementation(links_answer);
+    });
+
+    it('asks CUBE again after the identity changes, and follows the new answer', async () => {
+      const first = await mapper.logicalPath_resolve('/home/user/public/data');
+      expect(first).toEqual(Ok('/SHARED/data'));
+      publicTarget = '/PUBLIC';
+      identityEpoch_raise('b@http://cube.test/api/v1/');
+      expect(mapper.stats_get().size).toBe(0);
+      const asked: number = mockFilesListAll.mock.calls.length;
+      const second = await mapper.logicalPath_resolve('/home/user/public/data');
+      expect(second).toEqual(Ok('/PUBLIC/data'));
+      expect(mockFilesListAll.mock.calls.length).toBeGreaterThan(asked);
+    });
+
+    it('neither reads nor leaves a mapping for work done as another user', async () => {
+      await mapper.logicalPath_resolve('/home/user/public/data');
+      const kept: number = mapper.stats_get().size;
+      publicTarget = '/PUBLIC';
+      const asked: number = mockFilesListAll.mock.calls.length;
+      const elevated = await identityElevated_run({}, () => mapper.logicalPath_resolve('/home/user/public/data'));
+      expect(elevated).toEqual(Ok('/PUBLIC/data'));
+      expect(mockFilesListAll.mock.calls.length).toBeGreaterThan(asked);
+      expect(mapper.stats_get().size).toBe(kept);
+      const own = await mapper.logicalPath_resolve('/home/user/public/data');
+      expect(own).toEqual(Ok('/SHARED/data'));
+    });
+
+    it('keeps nothing of a walk begun before the identity changed', async () => {
+      let release: () => void = (): void => undefined;
+      const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+      mockFilesListAll.mockImplementationOnce(async (...given: unknown[]) => {
+        await held;
+        return links_answer(...given);
+      });
+      const walk = identityScope_run(() => mapper.logicalPath_resolve('/home/user/public/data'));
+      identityEpoch_raise('b@http://cube.test/api/v1/');
+      release();
+      expect(await walk).toEqual(Ok('/SHARED/data'));
+      expect(mapper.stats_get().size).toBe(0);
+      publicTarget = '/PUBLIC';
+      const asked: number = mockFilesListAll.mock.calls.length;
+      expect(await mapper.logicalPath_resolve('/home/user/public/data')).toEqual(Ok('/PUBLIC/data'));
+      expect(mockFilesListAll.mock.calls.length).toBeGreaterThan(asked);
+    });
+
+    it('tells the new identity of no parent a probe held across the change could not read', async () => {
+      let release: () => void = (): void => undefined;
+      const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+      mockFilesListAll.mockImplementation(async (...given: unknown[]) => {
+        if (given[2] === '/home/owner') {
+          await held;
+          throw new Error('403');
+        }
+        return links_answer(...given);
+      });
+      const walk = logicalPath_resolve('/home/owner/feeds');
+      identityEpoch_raise('b@http://cube.test/api/v1/');
+      release();
+      await walk;
+      expect(pathMapper_get().blindParents_take()).toEqual([]);
+    });
+
+    it('leaves the session no unreadable parent from work done as another user, and tells that work none', async () => {
+      mockFilesListAll.mockImplementation(async (...given: unknown[]) => {
+        if (given[2] === '/home/owner') throw new Error('403');
+        return links_answer(...given);
+      });
+      const told: string[] = await identityElevated_run({}, async () => {
+        await mapper.logicalPath_resolve('/home/owner/feeds');
+        return mapper.blindParents_take();
+      });
+      expect(told).toEqual([]);
+      expect(mapper.blindParents_take()).toEqual([]);
+      await mapper.logicalPath_resolve('/home/owner/feeds');
+      expect(identityElevated_run({}, () => mapper.blindParents_take())).toEqual([]);
+      expect(mapper.blindParents_take()).toEqual(['/home/owner']);
+    });
+
+    it('keeps nothing of a call made outside any scope when the identity changes during it', async () => {
+      let release: () => void = (): void => undefined;
+      const held: Promise<void> = new Promise<void>((resolve: () => void): void => { release = resolve; });
+      mockFilesListAll.mockImplementationOnce(async (...given: unknown[]) => {
+        await held;
+        return links_answer(...given);
+      });
+      const walk = logicalPath_resolve('/home/user/public/data');
+      identityEpoch_raise('b@http://cube.test/api/v1/');
+      release();
+      await walk;
       expect(pathMapper_get().stats_get().size).toBe(0);
     });
   });
