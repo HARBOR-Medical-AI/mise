@@ -92,6 +92,7 @@ describe('the PACS pane with ANON ON', () => {
   let sent: Array<{ line: string; shown: string; settle: (envelopes: ReadonlyArray<WireEnvelope>) => void }>;
   let notes: string[];
   let runs: string[];
+  let pulls: Array<{ line: string; shown: string }>;
   /** CUBE's list of servers, as the strip takes it. */
   const servers_load = (...identifiers: string[]): void => {
     panel.envelope_observe({ status: 'ok', rendered: '', model: { kind: 'pacs.servers', data: { servers: identifiers.map((identifier: string, index: number) => ({ id: index + 1, identifier, active: true })) } } } as WireEnvelope);
@@ -118,13 +119,14 @@ describe('the PACS pane with ANON ON', () => {
     sent = [];
     notes = [];
     runs = [];
+    pulls = [];
     const root: HTMLElement | null = document.getElementById('pacs-workspace');
     if (root === null) throw new Error('the page has no PACS workspace');
     panel = new PacsPanel(root, {
       command_run: (line: string): void => { runs.push(line); },
       command_show: (): void => undefined,
       query_submit: (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => new Promise((resolve) => { sent.push({ line, shown, settle: resolve }); }),
-      pull_run: async () => [],
+      pull_run: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => { pulls.push({ line, shown }); return []; },
       note: (text: string): void => { notes.push(text); },
       workspace_close: (): void => undefined,
       image_open: (): void => undefined,
@@ -280,6 +282,28 @@ describe('the PACS pane with ANON ON', () => {
     sent[3]?.settle([answer_make(8)]);
     await settle();
     expect(wrote.hidden).toBe(true);
+  });
+
+  it('follows a pull by the real UID its row acts on, and names the series only by its stand-in', async () => {
+    const real: string = '1.2.840.99999.1.987650001';
+    const token: string = '‹uid deadbeef›';
+    const qpath: string = '/net/pacs/queries/PatientID:MRN-TEST-0001_qid:6_chris';
+    const study = { studyUID: '‹uid 11111111›', vfsPath: `${qpath}/Study_9.9_Brain`, description: '‹withheld›', patientName: 'ASHDOWN^ALDEN', patientId: 'a1b2c3d4', date: '', modalities: 'MR', accession: '',
+      series: [{ seriesUID: token, description: '‹withheld›', modality: 'MR', vfsPath: `${qpath}/Study_9.9_Brain/Series_${real}_T1` }] };
+    query_press();
+    sent[0]?.settle([{ status: 'ok', rendered: '', model: { kind: 'pacs.query', data: { ...model_make(6), studies: [study] } } } as WireEnvelope]);
+    await settle();
+    const held = (panel as unknown as { model: PacsQueryModel }).model.studies[0]?.series[0];
+    (panel as unknown as { seriesPull_press: (series: unknown) => void }).seriesPull_press(held);
+    expect(pulls[0]?.shown).toBe('pull ‹anonymised series› &');
+    expect(pulls[0]?.line).toContain(real);
+    panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p1', itemId: real, phase: 'watching', unit: 'files', status: 'error', reason: `CUBE refused ${qpath}` } as never);
+    const said: string = notes.join('\n');
+    expect(said).toContain(token);
+    expect(said).not.toMatch(/MRN-TEST-|1\.2\.840\.99999/);
+    panel.progress_observe({ type: 'progress', operation: 'pull', kind: 'retrieve', id: 'p2', itemId: real, phase: 'watching', unit: 'files', status: 'done', current: 5, total: 5, path: '/home/chris/SERVICES/PACS/x' } as never);
+    expect((panel as unknown as { model: PacsQueryModel }).model.studies[0]?.series[0]?.pulled).toBe(true);
+    expect(document.getElementById('pacs-workspace')?.textContent ?? '').not.toContain(real);
   });
 
   it('says ANON is in force when it asks a kept ordinary question under it', () => {

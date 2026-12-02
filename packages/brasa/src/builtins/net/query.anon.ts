@@ -177,8 +177,8 @@ function text_withhold(text: string): string {
   return text === '' ? '' : TEXT_WITHHELD;
 }
 
-/** A server named in an answer that is no server CUBE lists, as shown. */
-export const SERVER_WITHHELD: string = '‹server›';
+/** How many hex characters a withheld server's stand-in carries: enough to keep two apart. */
+const SERVER_TOKEN_CHARS: number = 6;
 
 /** A timestamp as mise writes one: ISO 8601, to the second, with its zone. */
 const TIMESTAMP: RegExp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -196,14 +196,16 @@ function uid_show(uid: string): string {
 }
 
 /**
- * A server as an answer shows it: only one CUBE lists.
+ * A server as an answer shows it: one CUBE lists by its name; any other by
+ * a stand-in of its own, so two such servers stay two and a patient's row
+ * still joins its own studies.
  *
  * @param server - The server the answer names.
  * @param servers - The servers CUBE lists.
- * @returns It, or the fixed label.
+ * @returns It, or its stand-in.
  */
 function server_show(server: string, servers: ReadonlySet<string>): string {
-  return servers.has(server) ? server : SERVER_WITHHELD;
+  return servers.has(server) ? server : `‹server ${token_derive(server, SERVER_TOKEN_CHARS)}›`;
 }
 
 /**

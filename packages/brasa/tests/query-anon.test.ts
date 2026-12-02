@@ -503,6 +503,17 @@ describe('values an answer shows under --anon, read whole and strictly', () => {
     expect(said_read(answered)).not.toContain('987654321001');
   });
 
+  it('keeps two servers CUBE does not list apart, so each patient row joins only its own studies', async () => {
+    pacs_stub(null);
+    const plain = await builtin_query(['--patients', REAL_ONE, '--pacsserver', 'ORTHANC,OTHER', '--csv']) as unknown as Answered;
+    const answered = await builtin_query(['--patients', REAL_ONE, '--pacsserver', 'ORTHANC,OTHER', '--anon', '--csv']) as unknown as Answered;
+    const rows = (text: string): number => text.trim().split('\n').length;
+    expect(rows(answered.rendered)).toBe(rows(plain.rendered));
+    const servers: unknown[] = (answered.model?.data?.patients ?? []).map((patient) => patient.server);
+    expect(new Set(servers).size).toBe(2);
+    expect(said_read(answered)).not.toMatch(/ORTHANC|OTHER/);
+  });
+
   it('names no server CUBE does not list, on the model, its rows or the CSV', async () => {
     pacs_stub(null);
     for (const words of [[`PatientID:${REAL_ONE}`, '--pacsserver', REAL_TWO], ['--patients', `${REAL_ONE},MRN-TEST-0003`, '--pacsserver', `PACSDCM,${REAL_TWO}`, '--csv']]) {

@@ -72,7 +72,7 @@ export interface PacsPanelHandlers {
    * as the session's job notice, which the host hands to
    * {@link PacsPanel.jobEnd_observe}.
    */
-  pull_run: (line: string) => Promise<ReadonlyArray<WireEnvelope>>;
+  pull_run: (line: string, shown: string) => Promise<ReadonlyArray<WireEnvelope>>;
   /**
    * Says something in the transcript that is not a command: what a set act
    * did, member by member. A readout on the frame would be wiped by the
@@ -541,6 +541,22 @@ function patients_areAbsolute(query: PaneQuery): boolean {
   return named.startsWith('/') && !named.includes('~') && !named.split('/').includes('..');
 }
 
+/** A pull's console line as shown while ANON is on: it names no series. */
+const PULL_LINE_HIDDEN: string = 'pull ‹anonymised series› &';
+
+/** The series folder of a PACS answer's path: `Series_<UID>_<description>`. */
+const SERIES_FOLDER: RegExp = /\/Series_([^_/]+)_[^/]*$/;
+
+/**
+ * A series' real UID, read from the path its row acts on.
+ *
+ * @param vfsPath - The series' path, when it has one.
+ * @returns The UID, or null when the path names none.
+ */
+function seriesUid_read(vfsPath: string | undefined): string | null {
+  return vfsPath === undefined ? null : (SERIES_FOLDER.exec(vfsPath)?.[1] ?? null);
+}
+
 /** A question or an export this pane sent and owns the answer of. */
 interface Submission {
   /** What it was sent for. */
@@ -882,6 +898,12 @@ export class PacsPanel {
   private answeredServer: string = '';
   /** The export whose end the pane will say; null when none is out. */
   private exportId: number | null = null;
+  /**
+   * Each series' real UID, read from the path a row acts on, to the stand-in
+   * a screen-safe answer drew for it. The pane keys its series by the real
+   * UID (pull progress names it), and says the stand-in.
+   */
+  private readonly uidsShown: Map<string, string> = new Map();
   /** Whether the answer on stage came from a stored query. */
   /**
    * True while the pane stands in for what an answer says about a person.
@@ -2170,7 +2192,7 @@ export class PacsPanel {
     const state: BadgeState = { status };
     if (message.current !== undefined) state.current = message.current;
     if (message.total !== undefined) state.total = message.total;
-    if (message.reason !== undefined) state.reason = message.reason;
+    if (message.reason !== undefined) state.reason = this.reason_screen(message.reason);
     const followed: Set<string> = this.pullSeries.get(message.id) ?? new Set();
     followed.add(message.itemId);
     this.pullSeries.set(message.id, followed);
@@ -2222,13 +2244,7 @@ export class PacsPanel {
     if (state.reason === undefined || state.status === 'done' || badge_checkIsInFlight(state)) return;
     const held: BadgeState | undefined = this.badgeStates.get(seriesUID);
     if (held !== undefined && held.status === state.status && held.reason === state.reason) return;
-    let described: string = seriesUID;
-    for (const study of this.model?.studies ?? []) {
-      for (const series of study.series) {
-        if (series.seriesUID === seriesUID && series.description !== '') described = series.description;
-      }
-    }
-    this.handlers.note(`pull: ${described}: ${badgeText_compose(state)}, ${state.reason}`);
+    this.handlers.note(`pull: ${this.series_describe(seriesUID)}: ${badgeText_compose(state)}, ${state.reason}`);
   }
 
   /**
@@ -2363,7 +2379,8 @@ export class PacsPanel {
     for (const seriesUID of seriesUIDs) this.badgeState_set(seriesUID, { status: 'queued' });
     const press: PullPress = { line: jobletLine_derive(line), seriesUIDs: new Set(seriesUIDs) };
     this.pullPresses.push(press);
-    void this.handlers.pull_run(line).then(
+    // Under ANON the console says a series was asked for, never its path.
+    void this.handlers.pull_run(line, this.private_is() ? PULL_LINE_HIDDEN : line).then(
       (envelopes: ReadonlyArray<WireEnvelope>): void => {
         const refused: WireEnvelope | undefined = envelopes.find((envelope: WireEnvelope): boolean => envelope.status === 'error');
         if (refused === undefined) return;
@@ -2405,18 +2422,71 @@ export class PacsPanel {
    * @param reason - Why its series ended: the pull's own error when it had one.
    */
   private press_end(press: PullPress, reason: string): void {
+    const shown: string = this.reason_screen(reason);
     const at: number = this.pullPresses.indexOf(press);
     if (at < 0) return;
     this.pullPresses.splice(at, 1);
     for (const seriesUID of press.seriesUIDs) {
       if (this.pullPresses.some((open: PullPress): boolean => open.seriesUIDs.has(seriesUID))) continue;
       const held: BadgeState | undefined = this.badgeStates.get(seriesUID);
-      const settled: BadgeState | null = held === undefined ? null : badgeState_settle(held, reason);
+      const settled: BadgeState | null = held === undefined ? null : badgeState_settle(held, shown);
       if (settled === null) continue;
       this.end_note(seriesUID, settled);
       this.badgeState_set(seriesUID, settled);
     }
     this.shownPull_render();
+  }
+
+  /**
+   * Whether what the pane says is screen-safe: the pill is on, or the answer
+   * on stage was asked with `--anon`.
+   *
+   * @returns True when it is.
+   */
+  private private_is(): boolean {
+    return this.anon || this.answered?.options.has('anon') === true;
+  }
+
+  /**
+   * A reason a pull gave, as the pane says it: under ANON, fixed words, for
+   * a reason may quote the path or the UID it was about.
+   *
+   * @param reason - The reason.
+   * @returns It, or the fixed words.
+   */
+  private reason_screen(reason: string): string {
+    return this.private_is() ? 'the reason is withheld under ANON' : reason;
+  }
+
+  /**
+   * A series as the pane's notes name it: under ANON by its stand-in, else by
+   * its description when it has one.
+   *
+   * @param seriesUID - The series' real UID.
+   * @returns Its name.
+   */
+  private series_describe(seriesUID: string): string {
+    if (this.private_is()) return this.uidsShown.get(seriesUID) ?? 'a series';
+    const found: PacsSeries | undefined = this.series_find(seriesUID);
+    return found !== undefined && found.description !== '' ? found.description : seriesUID;
+  }
+
+  /**
+   * Keys an answer's series by their real UIDs, read from the paths its rows
+   * act on, keeping each stand-in it drew to say. An answer that drew real
+   * UIDs is left as it is.
+   *
+   * @param model - The answer, as the pane will hold it.
+   */
+  private uidsReal_take(model: PacsQueryModel): void {
+    for (const study of model.studies) {
+      for (const series of study.series) {
+        const real: string | null = seriesUid_read(series.vfsPath);
+        if (real === null || real === series.seriesUID) continue;
+        this.uidsShown.set(real, series.seriesUID);
+        series.seriesUID = real;
+      }
+    }
   }
 
   /**
@@ -2432,6 +2502,7 @@ export class PacsPanel {
    */
   private results_render(model: PacsQueryModel, owned: OwnedAnswer | null): void {
     const sameQuery: boolean = this.model !== null && this.model.queryId === model.queryId;
+    this.uidsReal_take(model);
     // Bound to the question that produced THIS answer, never inherited
     // through a query id another line reused.
     this.answerOwner_set(owned);

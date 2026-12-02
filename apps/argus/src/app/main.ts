@@ -1558,12 +1558,15 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
     // start notice (`[1] pull … &`) or its refusal is said in the console as
     // a shell says it, and handed back to the pane, which holds the press
     // until the joblet's end.
-    pull_run: async (line: string): Promise<ReadonlyArray<WireEnvelope>> => {
-      terminal.line_echo(line, true);
+    pull_run: async (line: string, shown: string): Promise<ReadonlyArray<WireEnvelope>> => {
+      // Under ANON the pane hands a fixed line: echoed as that, kept out of
+      // the history, and the start notice (which names the path) not said.
+      const screened: boolean = shown !== line;
+      terminal.line_echo(shown, !screened);
       const outcome: ExecuteOutcome = await client.line_execute(line, { silent: true, operator: true });
       for (const envelope of outcome.envelopes) {
         const said: string = `${envelope.rendered}${envelope.renderedErr ?? ''}`.trim();
-        if (said !== '') terminal.line_note(said);
+        if (said !== '' && !screened) terminal.line_note(said);
         pacsPanel.envelope_observe(envelope);
       }
       return outcome.envelopes;
