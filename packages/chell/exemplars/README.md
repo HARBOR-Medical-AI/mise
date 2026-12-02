@@ -9,7 +9,7 @@ to end. They are simultaneously:
   sandwich, at two altitudes: the TypeScript API (`ts/`) and the chell CLI
   (`chell/`).
 
-They are **not** part of `npm test`. Two need no CUBE and run on every pull request (`06_wireRoundtrip` and `standalone/session_wire`, in `.github/workflows/ci.yml`); `.github/workflows/e2e.yml` runs the TS exemplars that need no PACS, and scripts 10 and 30, against the live CUBE every day at 06:17 UTC and on demand.
+They are **not** part of `npm test`. Two need no CUBE and run on every pull request (`06_wireRoundtrip` and `standalone/session_wire`, in `.github/workflows/ci.yml`); `.github/workflows/e2e.yml` runs a named subset against the live CUBE every day at 06:17 UTC and on demand: TS exemplars 01, 02, 05, 06, 10 and 13, the standalone `intent_connect`, `intent_fsRoundtrip`, `chell_vocabulary` and `chell_typed`, and chell scripts 10 and 30. It leaves out the PACS exemplars (03, 04, 09, 11, 12 and script 20), 07_listingInvalidation, 08_sharedFeedArrival, 14_tokenLogin, 15_accountSwitch and script 31, which run by hand.
 
 ## The invariant
 
@@ -36,7 +36,7 @@ override the file, which is how CI injects its secrets.
 | `CUBE_USER` / `CUBE_PASSWORD` | yes | regular test user |
 | `CUBE_ADMIN_USER` / `CUBE_ADMIN_PASSWORD` | for 03/04 | admin, PACS-folder cleanup only |
 | `CUBE_PACS` | no (default `PACSDCM`) | PACS server identifier |
-| `CUBE_TEST_ACCESSION` | for 03, 04, 09, 11, 12 | designated test study on YOUR instance |
+| `CUBE_TEST_ACCESSION` | for 03, 04, 09, 11, 12 and script 20 | designated test study on YOUR instance |
 | `CUBE_TEST_SERIESDESC` | scripts | a small series' description in that study |
 | `CUBE_DCM2NIIX_VERSION` | no | pin when the newest build is broken |
 

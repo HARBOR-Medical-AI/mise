@@ -111,14 +111,14 @@ The argument for the design is **[docs/mise.adoc](docs/mise.adoc)**; the tour is
 
 ## Install
 
-**From npm.** Node.js 22 or later (CI runs 22 and 24; `bsd-trek`, beneath chell and argus, requires 22). One package brings the stack beneath it.
+**From npm.** Node.js 22.13 or later (CI runs 22 and 24; `dcmjs`, beneath salsa, requires 22.13, and `bsd-trek`, beneath chell and argus, requires 22). One package brings the stack beneath it.
 
 ```bash
 npm install -g @fnndsc/chell      # the terminal, with calypso and argus beneath it
 npm install -g @fnndsc/porter     # the login page, with all of the above beneath it
 ```
 
-**From a built binary**, no Node.js. Every push to `main` builds `chell` for `linux-x64`, `linux-arm64`, `macos-x64` and `macos-arm64`, with a `SHA256SUMS` file, as the `chell-binaries` artifact of that run of the Binaries workflow. A GitHub Release carries them only when it is tagged `chell-v*`; the npm releases are tagged `@fnndsc/chell@X.Y.Z` and carry none.
+**From a built binary**, no Node.js. Every push to `main` builds `chell` for `linux-x64`, `linux-arm64`, `macos-x64` and `macos-arm64`, with a `SHA256SUMS` file, as the `chell-binaries` artifact of that run of the Binaries workflow. A GitHub Release carries them only when a `chell-v*` Git tag is pushed by hand; an npm version of chell (`@fnndsc/chell@5.20.13`) is no Git tag and carries none.
 
 ```bash
 run=$(gh run list --repo HARBOR-Medical-AI/mise --workflow binaries.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
@@ -225,7 +225,7 @@ mise/
 
 **Develop.** `make prep`, edit, `npm run build -w @fnndsc/<package>`, `make run`; the layers above pick the change up through the workspace link. The dev loop, the branch-to-main flow through `make`, the style guide each package enforces and the test layers are in **[docs/gettingStarted.adoc](docs/gettingStarted.adoc)**.
 
-**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it, and the changed packages go to npm in topological order, each with its own version and `<name>@X.Y.Z` tag (`@fnndsc/chell@5.20.13`).
+**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it and starts FNNDSC/chrisproject.org's publisher (`publish-mise.yml`), which runs `changeset publish`: the changed packages go to npm in topological order, each at its own version (`@fnndsc/chell@5.20.13` on npm). The publish pushes no Git tag; the only release tags in the repository are the hand-pushed `chell-v*` ones that attach binaries.
 
 ---
 
