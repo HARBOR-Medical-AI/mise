@@ -485,8 +485,9 @@ export async function remote_run(
   attach?: RemoteAttach,
   options: RemoteRunOptions = {},
 ): Promise<void> {
-  const berth: Berth = await remoteBerth_resolve(identity, attach);
+  // The headers are read with the address, as the run begins: the berth is the one they were given for.
   const headers: Record<string, string> = attach?.headers ?? {};
+  const berth: Berth = await remoteBerth_resolve(identity, attach);
   const close: RemoteClose = { intentional: false, closing: null };
   const engine: RemoteEngine = await remoteEngine_connect(berth, headers, commandToExecute !== undefined, options, close);
   // Said once, plainly: nothing this session asks is checked against the line or put to the person.

@@ -362,5 +362,5 @@ export function queryIndexCheckpoint_watch(
   delayMs: number = 2000,
   floorMs: number = QUERY_INDEX_CHECKPOINT_FLOOR_MS,
 ): () => void {
-  return checkpointWatch_start(queryIndex_get(), (): Promise<void> => queryIndexCheckpoint_save(identity, root), delayMs, floorMs);
+  return checkpointWatch_start(queryIndex_get, (): Promise<void> => queryIndexCheckpoint_save(identity, root), delayMs, floorMs);
 }

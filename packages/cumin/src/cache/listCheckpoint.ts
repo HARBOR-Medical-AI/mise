@@ -164,5 +164,5 @@ export function listCheckpoint_watch(
   delayMs: number = 2000,
   floorMs: number = LIST_CHECKPOINT_FLOOR_MS,
 ): () => void {
-  return checkpointWatch_start(listCache_get(), (): Promise<void> => listCheckpoint_save(identity, root), delayMs, floorMs);
+  return checkpointWatch_start(listCache_get, (): Promise<void> => listCheckpoint_save(identity, root), delayMs, floorMs);
 }

@@ -347,7 +347,7 @@
     "jsdoc/require-returns": 47,
     "jsdoc/require-returns-check": 2,
     "local/file-overview-sections": 176,
-    "max-depth": 5
+    "max-depth": 4
   },
   "packages/stratus": {
     "@typescript-eslint/explicit-function-return-type": 52,

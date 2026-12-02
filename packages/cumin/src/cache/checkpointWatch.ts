@@ -13,7 +13,7 @@
  *
  * Typical usage:
  * ```ts
- * const watch_stop: () => void = checkpointWatch_start(listCache_get(), (): Promise<void> => listCheckpoint_save(identity, root), 2000, 10_000);
+ * const watch_stop: () => void = checkpointWatch_start(listCache_get, (): Promise<void> => listCheckpoint_save(identity, root), 2000, 10_000);
  * ```
  *
  * Dependencies: the identity epoch (`connect/identityEpoch`). The save it is
@@ -46,7 +46,8 @@ export interface CheckpointSource {
  * outlived a change of identity (its restore came back after someone else
  * connected) watches nothing, and writes nothing under its name.
  *
- * @param source - The cache whose changes are written.
+ * @param cacheRead - Reads the cache whose changes are written; read only once the work may write it, so
+ *   work that may not (elevated, or begun under another identity) makes no cache and no listener.
  * @param save - Writes the checkpoint.
  * @param delayMs - Debounce interval in milliseconds.
  * @param floorMs - Minimum spacing between two writes.
@@ -54,18 +55,18 @@ export interface CheckpointSource {
  *
  * @example
  * ```ts
- * const watch_stop: () => void = checkpointWatch_start(queryIndex_get(), (): Promise<void> => queryIndexCheckpoint_save(identity, root), 2000, 10_000);
+ * const watch_stop: () => void = checkpointWatch_start(queryIndex_get, (): Promise<void> => queryIndexCheckpoint_save(identity, root), 2000, 10_000);
  * watch_stop();
  * ```
  */
-export function checkpointWatch_start(source: CheckpointSource, save: () => Promise<void>, delayMs: number, floorMs: number): () => void {
+export function checkpointWatch_start(cacheRead: () => CheckpointSource, save: () => Promise<void>, delayMs: number, floorMs: number): () => void {
   if (!identityCache_usable()) return (): void => undefined;
   let timer: NodeJS.Timeout | null = null;
   let lastWrite: number = 0;
   // The identity this watcher writes for is the one connected when it was started. Once another has
   // connected, what the cache holds is the other's: nothing more is written under this name.
   const began: number = identityEpoch_get();
-  const listener_remove: () => void = source.changeListener_add((): void => {
+  const listener_remove: () => void = cacheRead().changeListener_add((): void => {
     if (timer || identityEpoch_get() !== began) return;
     const wait: number = Math.max(delayMs, lastWrite + floorMs - Date.now());
     timer = setTimeout((): void => {

@@ -196,6 +196,13 @@ describe('the intro panels', () => {
     spy.mockRestore();
     return lines;
   };
+  it('draws a hole in a panel\'s rows as no row', () => {
+    const holed = { header: [, ...panels.header], local: [, ...panels.local], chris: panels.chris } as unknown as typeof panels;
+    const lines: string[] = printed(() => { bootsequence_printIntroPanelsStacked(['ab'], holed, false, true); });
+    expect(lines).toEqual(printed(() => { bootsequence_printIntroPanelsStacked(['ab'], panels, false, true); }));
+    expect(lines.some((line: string): boolean => line.includes('undefined'))).toBe(false);
+  });
+
   it('stacks three panels of one width beside the logo, framed in ASCII', () => {
     expect(printed(() => { bootsequence_printIntroPanels(['ab'], panels, false, true); })).toEqual([
       "  ChELL neofetch ------------------------",

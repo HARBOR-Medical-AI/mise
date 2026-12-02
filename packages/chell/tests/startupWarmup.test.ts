@@ -867,6 +867,25 @@ describe('daemonSession_run', () => {
     expect(mockDataGet).not.toHaveBeenCalled();
   });
 
+  it('says every skipped step before it first waits, on an offline session with nothing to prefetch', async () => {
+    mockSession.offline = true;
+    const report = jest.fn();
+    const warming: Promise<unknown> = startupWarmup_run({
+      plugins: false,
+      feeds: false,
+      publicFeeds: false,
+      jobs: false,
+    }, 'rudolph', false, { log: report });
+    expect(report.mock.calls.map((call: unknown[]): string => `${String(call[1])}: ${String(call[2])}`)).toEqual([
+      'Plugins: Offline mode',
+      'Pipelines: Offline mode',
+      'Groups: Offline mode',
+      'Feeds: Offline mode',
+      'Jobs: Offline mode',
+    ]);
+    await warming;
+  });
+
   it('keeps asynchronous topology settlement out of the interactive logger', async () => {
     const statusLog_mock = jest.fn<StartupWarmupReporter['log']>();
 

@@ -5,7 +5,7 @@
  */
 
 import { ChRISPlugin, plugin_registerDirect, Result, runtimeOutput_data } from '@fnndsc/cumin';
-import { adminToken_fetch } from './adminToken.js';
+import { adminCreds_complete, adminToken_fetch } from './adminToken.js';
 import { AdminCredentials } from './store_import.js';
 
 /**
@@ -43,7 +43,8 @@ export async function plugin_registerWithAdmin(
   adminCreds?: AdminCredentials
 ): Promise<PluginRegistrationResponse | null> {
   const chrisPlugin: ChRISPlugin = new ChRISPlugin();
-  const adminToken: string | undefined = await adminToken_fetch(chrisPlugin, adminCreds);
+  // Only credentials with both parts are traded for a token; without them the registration is asked for at once.
+  const adminToken: string | undefined = adminCreds_complete(adminCreds) ? await adminToken_fetch(chrisPlugin, adminCreds) : undefined;
 
   const result: Record<string, unknown> | null = await chrisPlugin.plugin_registerWithAdmin(
     pluginData,

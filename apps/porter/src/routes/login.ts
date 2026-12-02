@@ -108,8 +108,8 @@ interface LoginAnswered {
   readonly answer: unknown;
 }
 
-/** What admitting a login came to. */
-type LoginAdmission = LoginAdmitted | LoginAnswered;
+/** Goes on with a login once it is admitted; called in the same turn as the check that admitted it. */
+type LoginProceed = (who: LoginAdmitted) => Promise<unknown>;
 
 /** The two counts of failed password logins. */
 interface LoginCounts {
@@ -189,31 +189,33 @@ async function login_refuse(ask: LoginAsk, status: number, reason: string): Prom
 }
 
 /**
- * Admits a login by door token: one change of the store, read afresh.
+ * Admits a login by door token: one change of the store, read afresh. Who came in goes on at once, in the
+ * same turn as the store's answer, so the login's first look at a boot under way follows the check directly.
  *
  * @param door - The door's context.
  * @param ask - The login's ask.
  * @param bearer - The token presented.
- * @returns Who came in, or the refusal.
+ * @param proceed - Goes on with the login admitted.
+ * @returns The login's answer, or the refusal.
  */
-async function loginBearer_admit(door: DoorContext, ask: LoginAsk, bearer: string): Promise<LoginAdmission> {
+async function loginBearer_admit(door: DoorContext, ask: LoginAsk, bearer: string, proceed: LoginProceed): Promise<unknown> {
   const { config, options } = door;
-  if (!token_looksLike(bearer)) return { admitted: false, answer: login_refuse(ask, 401, 'that is not a door token') };
+  if (!token_looksLike(bearer)) return login_refuse(ask, 401, 'that is not a door token');
   // One change of the store, read afresh: found by its hash, alive, for the identity this door serves, its use noted.
   const checked: TokenCheck = await door.tokens.login_authorize(bearer, (user: string): string => identity_normalise(user, config.cubeUrl));
   if (!checked.ok) {
     if (checked.why === 'expired') {
       options.log?.(`refused ${checked.record.user}'s door token "${checked.record.name}": it expired on ${checked.record.expires.slice(0, 10)}`);
-      return { admitted: false, answer: login_refuse(ask, 401, `the door token "${checked.record.name}" expired on ${checked.record.expires.slice(0, 10)}; run chell auth login`) };
+      return login_refuse(ask, 401, `the door token "${checked.record.name}" expired on ${checked.record.expires.slice(0, 10)}; run chell auth login`);
     }
     if (checked.why === 'foreign') {
       options.log?.(`refused ${checked.record.user}'s door token "${checked.record.name}": it was minted for ${checked.record.identity}, not this door's CUBE`);
-      return { admitted: false, answer: login_refuse(ask, 401, `the door token "${checked.record.name}" was minted for another CUBE than this door's (${config.cubeUrl}); run chell auth login`) };
+      return login_refuse(ask, 401, `the door token "${checked.record.name}" was minted for another CUBE than this door's (${config.cubeUrl}); run chell auth login`);
     }
     options.log?.('refused a door token nobody holds (revoked, or never minted here)');
-    return { admitted: false, answer: login_refuse(ask, 401, 'the door does not know that token (revoked, or minted elsewhere); run chell auth login') };
+    return login_refuse(ask, 401, 'the door does not know that token (revoked, or minted elsewhere); run chell auth login');
   }
-  return { admitted: true, username: checked.record.user, cubeToken: null, byToken: checked.record, wanted: {} };
+  return proceed({ admitted: true, username: checked.record.user, cubeToken: null, byToken: checked.record, wanted: {} });
 }
 
 /**
@@ -278,27 +280,29 @@ function loginTry_tell(counts: LoginCounts, taken: LoginTry, failed: boolean): v
 }
 
 /**
- * Admits a login by password: from the door's own page only, counted, and checked by CUBE.
+ * Admits a login by password: from the door's own page only, counted, and checked by CUBE. Who came in goes
+ * on at once, in the same turn as CUBE's answer, as a login by token does.
  *
  * @param door - The door's context.
  * @param counts - The failure counts.
  * @param ask - The login's ask.
  * @param passwordMint - How a password becomes a CUBE token.
- * @returns Who came in, or the refusal.
+ * @param proceed - Goes on with the login admitted.
+ * @returns The login's answer, or the refusal.
  */
-async function loginPassword_admit(door: DoorContext, counts: LoginCounts, ask: LoginAsk, passwordMint: PasswordMint): Promise<LoginAdmission> {
+async function loginPassword_admit(door: DoorContext, counts: LoginCounts, ask: LoginAsk, passwordMint: PasswordMint, proceed: LoginProceed): Promise<unknown> {
   const { request, reply } = ask;
   // A password is taken only from the door's own page. Asked here, in the route the router matched and
   // on the branch that reads a password, so no spelling of the address goes round it.
-  if (await door.elsewhere_refuse(request, reply)) return { admitted: false, answer: reply };
+  if (await door.elsewhere_refuse(request, reply)) return reply;
   const parsed = loginSchema.safeParse(request.body);
   if (!parsed.success) {
-    return { admitted: false, answer: login_refuse(ask, 400, 'a username and a password are required') };
+    return login_refuse(ask, 400, 'a username and a password are required');
   }
   const username: string = parsed.data.username;
   const wanted: LoginWanted = { ...(parsed.data.tokenName === undefined ? {} : { tokenName: parsed.data.tokenName }), ...(parsed.data.code === undefined ? {} : { code: parsed.data.code }) };
   const taken: LoginTry | LoginAnswered = loginTry_take(door, counts, ask, username);
-  if ('admitted' in taken) return taken;
+  if ('admitted' in taken) return taken.answer;
   const minted: TokenMint = await passwordMint(door.config.cubeUrl, username, parsed.data.password).catch((error: unknown): never => {
     loginTry_tell(counts, taken, false);
     throw error;
@@ -306,10 +310,10 @@ async function loginPassword_admit(door: DoorContext, counts: LoginCounts, ask: 
   if (minted.token === null) {
     // CUBE down, unreachable or answering nonsense gave no verdict on the password: nobody is held for it.
     loginTry_tell(counts, taken, minted.why === 'rejected');
-    return { admitted: false, answer: login_refuse(ask, 401, minted.reason) };
+    return login_refuse(ask, 401, minted.reason);
   }
   loginTry_tell(counts, taken, false);
-  return { admitted: true, username, cubeToken: minted.token, byToken: null, wanted };
+  return proceed({ admitted: true, username, cubeToken: minted.token, byToken: null, wanted });
 }
 
 /**
@@ -697,6 +701,32 @@ async function loginRounds_run(door: DoorContext, commit: LoginCommit): Promise<
 }
 
 /**
+ * Goes on with an admitted login: a device code's authorisation, or the session, with a named token minted
+ * beside it when one was asked for. Nothing is awaited before the first look at a boot under way unless a
+ * token is minted.
+ *
+ * @param door - The door's context.
+ * @param ask - The login's ask.
+ * @param who - Who came in.
+ * @returns The login's answer.
+ */
+async function loginAdmitted_run(door: DoorContext, ask: LoginAsk, who: LoginAdmitted): Promise<unknown> {
+  // A token's identity is the record's own, whole: never rebuilt from its username.
+  const identity: string = who.byToken !== null ? who.byToken.identity : identity_normalise(who.username, door.config.cubeUrl);
+  if (who.wanted.code !== undefined) return loginDevice_authorise(door, ask, who, identity, who.wanted.code);
+  // A password login asking for a token beside its session.
+  const commit: LoginCommit = new LoginCommit(door, ask, who, identity);
+  if (who.wanted.tokenName !== undefined) await commit.renewal_mint();
+  if (who.byToken !== null) door.options.log?.(`${who.username} came through by door token "${who.byToken.name}"`);
+  try {
+    return await loginRounds_run(door, commit);
+  } finally {
+    // A login that did not succeed (a throw from any step) leaves the standing token as it was; a throw is answered after this.
+    await commit.renewal_undo();
+  }
+}
+
+/**
  * Registers `POST /login`.
  *
  * @param app - The application.
@@ -719,23 +749,10 @@ export function loginRoute_register(app: FastifyInstance, door: DoorContext): vo
 
   app.post('/login', async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
     const ask: LoginAsk = loginAsk_read(request, reply);
+    const login_proceed: LoginProceed = (who: LoginAdmitted): Promise<unknown> => loginAdmitted_run(door, ask, who);
     // A script's way in: a door token minted for a human login earlier.
     // Checked before any body, so a token never travels beside a password.
     const bearer: string | null = bearer_extract(request);
-    const admission: LoginAdmission = bearer !== null ? await loginBearer_admit(door, ask, bearer) : await loginPassword_admit(door, counts, ask, password_mint);
-    if (!admission.admitted) return admission.answer;
-    // A token's identity is the record's own, whole: never rebuilt from its username.
-    const identity: string = admission.byToken !== null ? admission.byToken.identity : identity_normalise(admission.username, door.config.cubeUrl);
-    if (admission.wanted.code !== undefined) return loginDevice_authorise(door, ask, admission, identity, admission.wanted.code);
-    // A password login asking for a token beside its session.
-    const commit: LoginCommit = new LoginCommit(door, ask, admission, identity);
-    await commit.renewal_mint();
-    if (admission.byToken !== null) options.log?.(`${admission.username} came through by door token "${admission.byToken.name}"`);
-    try {
-      return await loginRounds_run(door, commit);
-    } finally {
-      // A login that did not succeed (a throw from any step) leaves the standing token as it was; a throw is answered after this.
-      await commit.renewal_undo();
-    }
+    return bearer !== null ? loginBearer_admit(door, ask, bearer, login_proceed) : loginPassword_admit(door, counts, ask, password_mint, login_proceed);
   });
 }

@@ -393,12 +393,10 @@ export async function startupWarmup_run(
  * the collection drags its compressed result — and cheap to keep, so it is
  * restored rather than swept again). Each is then watched and written.
  *
- * @param user - Authenticated username, when there is one.
  * @param reporter - Host status logger, or null.
- * @returns The identity whose checkpoints were restored, or null when none was.
+ * @returns The identity whose checkpoints were restored, or null when the session names none.
  */
-async function checkpoints_restore(user: string | undefined, reporter: StartupWarmupReporter | null): Promise<string | null> {
-  if (session.offline || !user) return null;
+async function checkpoints_restore(reporter: StartupWarmupReporter | null): Promise<string | null> {
   const identity: string | null = await sessionIdentity_name();
   if (identity === null) return null;
   flushIdentity = identity;
@@ -431,22 +429,11 @@ async function checkpoints_restore(user: string | undefined, reporter: StartupWa
  * Prefetches `/bin` for completions, a step that blocks boot: its plugin and
  * pipeline counts, or its failure, which gates.
  *
- * @param flags - Resource caches selected by the host's boot flags.
  * @param interactive - Whether progress may use an interactive spinner.
  * @param reporter - Host status logger, or null.
  * @param result - The warm-up's counts and failures; written.
  */
-async function pluginsStep_run(flags: StartupWarmupFlags, interactive: boolean, reporter: StartupWarmupReporter | null, result: StartupWarmupCache): Promise<void> {
-  if (session.offline) {
-    reporter?.log('skip', 'Plugins', 'Offline mode');
-    reporter?.log('skip', 'Pipelines', 'Offline mode');
-    return;
-  }
-  if (!flags.plugins) {
-    reporter?.log('skip', 'Plugins', 'Prefetch disabled');
-    reporter?.log('skip', 'Pipelines', 'Prefetch disabled');
-    return;
-  }
+async function pluginsStep_run(interactive: boolean, reporter: StartupWarmupReporter | null, result: StartupWarmupCache): Promise<void> {
   const pluginsResult: PrefetchResult = await startupPrefetch_retry(
     'Plugins',
     'Prefetching /bin for completions',
@@ -721,7 +708,6 @@ function topologySweep_follow(checkpoint: ProcCheckpointRestoreResult | null, co
  * of feeds outlasted the door's wait and never booted. A /proc read that
  * arrives first joins the walk. The topology then follows behind the prompt.
  *
- * @param flags - Resource caches selected by the host's boot flags.
  * @param user - Authenticated username, when there is one.
  * @param interactive - Whether progress may use an interactive spinner.
  * @param reporter - Host status logger, or null.
@@ -729,17 +715,12 @@ function topologySweep_follow(checkpoint: ProcCheckpointRestoreResult | null, co
  * @param result - The warm-up's failures; written.
  */
 async function jobsStep_run(
-  flags: StartupWarmupFlags,
   user: string | undefined,
   interactive: boolean,
   reporter: StartupWarmupReporter | null,
   reportSettlement: boolean,
   result: StartupWarmupCache,
 ): Promise<void> {
-  if (session.offline || !flags.jobs) {
-    reporter?.log('skip', 'Jobs', session.offline ? 'Offline mode' : 'Prefetch disabled');
-    return;
-  }
   let checkpoint: ProcCheckpointRestoreResult | null = null;
   if (reportSettlement && user) {
     const identity: string | null = await sessionIdentity_name();
@@ -815,11 +796,23 @@ async function startupWarmup_walk(
     shared: '/SHARED',
     public: '/PUBLIC',
   });
-  const checkpointIdentity: string | null = await checkpoints_restore(user, reporter);
-  await pluginsStep_run(flags, interactive, reporter, result);
+  // A step with nothing to do says so at once: the warm-up waits only on work, so an offline session's
+  // skipped rows are all said before the warm-up first waits.
+  const checkpointIdentity: string | null = !session.offline && user ? await checkpoints_restore(reporter) : null;
+  if (!session.offline && flags.plugins) {
+    await pluginsStep_run(interactive, reporter, result);
+  } else {
+    const why: string = session.offline ? 'Offline mode' : 'Prefetch disabled';
+    reporter?.log('skip', 'Plugins', why);
+    reporter?.log('skip', 'Pipelines', why);
+  }
   groupsStep_defer(reporter, reportSettlement, result);
   feedSteps_defer(flags, user, reporter, reportSettlement, checkpointIdentity, result);
-  await jobsStep_run(flags, user, interactive, reporter, reportSettlement, result);
+  if (!session.offline && flags.jobs) {
+    await jobsStep_run(user, interactive, reporter, reportSettlement, result);
+  } else {
+    reporter?.log('skip', 'Jobs', session.offline ? 'Offline mode' : 'Prefetch disabled');
+  }
   return result;
 }
 

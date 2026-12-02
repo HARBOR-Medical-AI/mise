@@ -211,7 +211,8 @@ async function doorStores_load(options: PorterAppOptions): Promise<DoorStores> {
   if (tokens.legacyNote !== null) options.log?.(tokens.legacyNote);
   if (tokens.skipped.length > 0) options.log?.(`the door's token store holds ${String(tokens.skipped.length)} record(s) of the wrong shape, left out: ${tokens.skipped.join(', ')}`);
   const codes: DeviceCodes = options.codes ?? new DeviceCodes(options.now);
-  const drops: RenewalDrops = new RenewalDrops(tokens, codes, options.log);
+  // The log is called on the options, as every other line of the door's is: a log that is a method keeps its receiver.
+  const drops: RenewalDrops = new RenewalDrops(tokens, codes, (line: string): void => { options.log?.(line); });
   const origins: DoorOrigins = config.origins ?? doorOrigins_resolve(undefined, config.port);
   return { options, config, host, installed, registry, creds, tokens, grants, codes, drops, origins };
 }

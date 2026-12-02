@@ -294,11 +294,13 @@ function box_render3Col_withMin(
   // Stretch col2 to absorb any extra width
   const c2Width: number = c2NatWidth + (innerWidth - naturalInner);
 
-  const body: string[] = rows.map((item: BootInfoItem3): string => {
+  // Row by row as given; a hole in the rows is no row.
+  const body: string[] = [];
+  rows.forEach((item: BootInfoItem3): void => {
     const c1: string = useColor ? chalk.yellow(item.app.padEnd(c1Width)) : item.app.padEnd(c1Width);
     const c2: string = useColor ? chalk.white(item.name.padEnd(c2Width)) : item.name.padEnd(c2Width);
     const c3: string = useColor ? chalk.gray(item.version.padStart(c3Width)) : item.version.padStart(c3Width);
-    return `${c1}  ${c2}  ${c3}`;
+    body.push(`${c1}  ${c2}  ${c3}`);
   });
   return boxFrame_wrap(title, body, innerWidth, useColor, useAscii);
 }
@@ -309,14 +311,16 @@ function box_render_withMin(title: string, rows: BootInfoItem[], useColor: boole
   const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, text_visibleLength(item.value)), 0);
   const innerWidth: number = Math.max(maxLabel + maxValue + 3, title.length + 2, minInner);
 
-  const body: string[] = rows.map((item: BootInfoItem): string => {
+  // Row by row as given; a hole in the rows is no row.
+  const body: string[] = [];
+  rows.forEach((item: BootInfoItem): void => {
     const rawContent: string = `${item.label.padEnd(maxLabel)} ${item.value}`;
     const visLen: number = text_visibleLength(rawContent);
     const padCount: number = Math.max(0, innerWidth - visLen);
 
     const label: string = useColor ? chalk.yellow(item.label.padEnd(maxLabel)) : item.label.padEnd(maxLabel);
     const value: string = useColor ? chalk.white(item.value) : item.value;
-    return `${label} ${value}${' '.repeat(padCount)}`;
+    body.push(`${label} ${value}${' '.repeat(padCount)}`);
   });
   return boxFrame_wrap(title, body, innerWidth, useColor, useAscii);
 }

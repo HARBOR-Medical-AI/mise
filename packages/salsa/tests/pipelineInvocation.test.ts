@@ -387,6 +387,11 @@ describe('parameter-file structural assertions', () => {
     expect(prep({ plugin_tree: { tree: ['not-a-node'] } }).ok).toBe(false);
   });
 
+  it('refuses a hole in the tree, or in a node\'s parameters, as no entry at all', () => {
+    expect(prep({ plugin_tree: { tree: [, { piping_id: 1 }] } }).ok).toBe(false);
+    expect(prep({ plugin_tree: { tree: [{ piping_id: 1, plugin_parameter_defaults: [,] }] } }).ok).toBe(false);
+  });
+
   it('rejects an unknown piping id and an unknown title selector', () => {
     expect(prep({ plugin_tree: { tree: [{ piping_id: 99 }] } }).ok).toBe(false);
     expect(prep({ plugin_tree: { tree: [{ title: 'ghost' }] } }).ok).toBe(false);

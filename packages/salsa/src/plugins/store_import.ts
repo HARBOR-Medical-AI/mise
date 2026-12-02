@@ -11,7 +11,7 @@
 
 import { ChRISPlugin, Result, Ok, Err, errorStack, runtimeOutput_err } from '@fnndsc/cumin';
 
-import { adminToken_fetch } from './adminToken.js';
+import { adminCreds_complete, adminToken_fetch } from './adminToken.js';
 
 /** A HATEOAS-style collection link (relation + URL). */
 interface CollectionLink {
@@ -110,7 +110,8 @@ export async function plugin_importFromStore(
     }
   });
 
-  const adminToken: string | undefined = await adminToken_fetch(chrisPlugin, adminCreds);
+  // Only credentials with both parts are traded for a token; without them the registration is asked for at once.
+  const adminToken: string | undefined = adminCreds_complete(adminCreds) ? await adminToken_fetch(chrisPlugin, adminCreds) : undefined;
 
   const registeredPlugin: Record<string, unknown> | null = await chrisPlugin.plugin_registerWithAdmin(
     sanitizedData,

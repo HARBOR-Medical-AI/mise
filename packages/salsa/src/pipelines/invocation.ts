@@ -360,7 +360,11 @@ function fileNode_apply(rawNode: unknown, manifest: PipelineManifest, preparedBy
   const defaults: unknown = rawNode.plugin_parameter_defaults;
   if (defaults === undefined) return true;
   if (!Array.isArray(defaults)) return false;
-  return defaults.every((rawParameter: unknown): boolean => fileParameter_apply(rawParameter, source, prepared, seen));
+  // Every entry, holes included: a hole is no parameter, and is refused.
+  for (const rawParameter of defaults) {
+    if (!fileParameter_apply(rawParameter, source, prepared, seen)) return false;
+  }
+  return true;
 }
 
 /**
@@ -380,7 +384,11 @@ function parameterFile_apply(parameterFile: unknown, manifest: PipelineManifest,
   const tree: unknown = record_is(pluginTree) ? pluginTree.tree : undefined;
   if (!Array.isArray(tree)) return refusal_say('Parameter file must contain plugin_tree.tree.');
   const fileBindingsSeen: Set<string> = new Set();
-  return tree.every((rawNode: unknown): boolean => fileNode_apply(rawNode, manifest, preparedByID, fileBindingsSeen));
+  // Every node, holes included: a hole is no mapping, and is refused.
+  for (const rawNode of tree) {
+    if (!fileNode_apply(rawNode, manifest, preparedByID, fileBindingsSeen)) return false;
+  }
+  return true;
 }
 
 /**
