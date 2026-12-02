@@ -425,11 +425,11 @@ POST /api/v1/userfiles/  (fname = /home/<user>/audits/one.csv, already present)
 → 500 Internal server error
 ----
 
-The error arrives as a thrown axios rejection, not a failed Result, so a client that does not wrap the call loses the process — under a daemon, that is every attached surface. Ours now wraps it.
+The error arrives as a thrown axios rejection, not a failed Result, so a client that does not wrap the call loses the process — under a daemon, that is every attached surface. mise wraps it.
 
-Deleting first does not immediately help: deletion is asynchronous. A file deleted and then written in the same breath answers 500 again, because the path still resolves when the upload lands. `salsa`'s `folderByPath_delete` already documents the same behaviour for folders and polls for disappearance; files need the same treatment, which mise now does — remove, wait for the path to stop resolving, then write.
+Deleting first does not immediately help: deletion is asynchronous. A file deleted and then written in the same breath answers 500 again, because the path still resolves when the upload lands. `salsa`'s `folderByPath_delete` documents the same behaviour for folders and polls for disappearance.
 
-The two together turn "overwrite this file" from one call into: list the folder, find the id, delete it, poll until it is gone, upload. Five round trips for a replace, and a client that skips any of them either crashes or silently loses the file it was replacing.
+So mise never deletes first. A rewrite (`salsa`'s `file_replace`, `packages/salsa/src/files/replace.ts`) uploads the new content beside the old under a staging name, moves the old file aside, moves the new one onto the name, and only then deletes the old one, each step by id after CUBE has said where that id is. When a move's outcome cannot be resolved, both copies stay and the error names their paths. The last step is cleanup: when the delete of the old file is refused, or its reply is lost, the rewrite still succeeds, with a warning that the old content may be left at its aside name. "Overwrite this file" is one call on a filesystem and here is a proof, an upload, two moves and a delete, and a client that deletes first and uploads second can lose the file it was replacing.
 
 === Required interface semantics
 
@@ -442,7 +442,7 @@ The first is the more valuable: it makes "put this here" one call and removes th
 
 === ChELL policy today
 
-`--csv-to` refuses to overwrite unless the operator says `--force`. With it, the file is removed, its disappearance is waited out, and the write is confirmed by listing afterwards — a write reported without confirmation was seen to leave nothing behind. Every step is reported: `made <folder>`, `replaced the table that was there`, `✓ wrote <path>`.
+`--csv-to` refuses to overwrite unless the operator says `--force`. With it, the table is written by the staged replacement above (`file_place` with `existing: 'replace'`, `packages/brasa/src/builtins/net/query.csv.ts`): the old table is removed only after the new one is at the name, and a cleanup that could not remove it is said as a warning naming where it was left. Every step is reported: `made <folder>`, `replaced the table that was there`, `✓ wrote <path>`.
 
 == Confirmed gap: a file row the API cannot serve poisons every listing it appears in
 

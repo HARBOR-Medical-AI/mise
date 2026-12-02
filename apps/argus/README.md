@@ -45,12 +45,12 @@ The chrome is borrowed fiction; the design under it is not. [docs/aegis.adoc](do
 
 ### On TheLCARS.com
 
-ARGUS grew inside that template and no longer uses any of it. The frame is written from ARGUS's own canon. The typeface is **Antonio**, vendored here under the SIL Open Font License; it is the Antonio Project's, and the template only carried a copy. The four sounds are synthesised by `scripts/sounds_make.mjs`.
+ARGUS grew inside that template and no longer uses any of it. The frame is written from ARGUS's own canon. The typeface is **Antonio**, vendored here under the SIL Open Font License; it is the Antonio Project's, and the template only carried a copy. The four sounds are the LCARS beeps (`public/sounds/*.mp3`), kept in this repository by the operator's decision, with the right to redistribute them recorded; `scripts/sounds_make.mjs` synthesises the `.wav` stand-ins a page plays only if an `.mp3` is missing.
 
 The attribution stays, and should: the footer credits the template as the inspiration it was. Full reasoning, including the trade-dress question, is in [the mise-level ARGUS design](../../docs/argus.adoc).
 
 ## Structure and boundaries
 
-See [docs/architecture.adoc](docs/architecture.adoc) for the approved structure and [the mise-level ARGUS design](../../docs/argus.adoc) for its place in the wider system, including the LCARS licensing position (the genuine Lower Decks theme is materialized per machine from the author's own download, never redistributed from this repository). The forward design for local IDE, filesystem, terminal, and workspace capabilities is recorded in [docs/operator-companion.adoc](docs/operator-companion.adoc). The surface's design language is [docs/aegis.adoc](docs/aegis.adoc) (AEGIS: the laws, machine-checked), and the component reference beneath it is [docs/components.adoc](docs/components.adoc), one section per thing a pane declares into.
+See [docs/architecture.adoc](docs/architecture.adoc) for the approved structure and [the mise-level ARGUS design](../../docs/argus.adoc) for its place in the wider system, including the LCARS licensing position (the four LCARS beeps are kept in this repository by the operator's decision, with the right to redistribute them recorded). The forward design for local IDE, filesystem, terminal, and workspace capabilities is recorded in [docs/operator-companion.adoc](docs/operator-companion.adoc). The surface's design language is [docs/aegis.adoc](docs/aegis.adoc) (AEGIS: the laws, machine-checked), and the component reference beneath it is [docs/components.adoc](docs/components.adoc), one section per thing a pane declares into.
 
 This package is published as `@fnndsc/argus` and rides the monorepo's install, build, and CI; `calypso` serves its built bundle. Browser code imports only `@fnndsc/calypso/protocol`, the published wire contract; the execution stack stays out of the bundle by rule.

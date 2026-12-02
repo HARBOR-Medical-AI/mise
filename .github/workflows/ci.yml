@@ -21,8 +21,8 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - run: npm install -g npm@11.19.0
@@ -43,10 +43,10 @@ jobs:
       RATCHET_BASE: ${{ inputs.base }}
     steps:
       # The whole history: a ratchet reads its baseline at the change's base, which must be here to be read.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -81,7 +81,7 @@ jobs:
       # machine, and a fall is only found by reading it file by file.
       - name: Keep the argus coverage summary
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: argus-coverage-node${{ matrix.node }}
           path: apps/argus/coverage/coverage-summary.json
@@ -98,7 +98,7 @@ jobs:
         working-directory: packages/chell
       - name: Upload coverage to Codecov
         if: matrix.node == 24
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
         # Coverage is reported, never a gate: an outage at Codecov (its
         # uploader failing a TLS handshake, 2026-10-05) must not block a
         # release. fail_ci_if_error does not catch the action itself crashing.
