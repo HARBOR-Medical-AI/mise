@@ -8,11 +8,13 @@
  * spawn and placement verbs and a quiet line to the session.
  */
 import { SESSION_NOTES_MODEL_KIND, sessionNotesSchema, type SessionNotes } from '@fnndsc/menu';
+
+import type { HelpPaneHooks } from './helpPane.js';
+import type { HostContext } from './hostContext.js';
+import { paneInstance_dispose, type PaneInstance, type PanelKinds } from './panes.js';
+import { answerModel_extract } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { NotesPanel } from '../features/notes/panel.js';
-import type { HostContext } from './hostContext.js';
-import type { HelpPaneHooks } from './helpPane.js';
-import { paneInstance_dispose, type PaneInstance } from './panes.js';
 
 /** What the NOTES pane asks of the host beyond the HELP pane's set. */
 export interface NotesPaneHooks extends HelpPaneHooks {
@@ -32,12 +34,37 @@ export interface NotesPaneModule {
 
 /** The `session.notes` model an outcome carries, or null. */
 export function notesModel_extract(outcome: ExecuteOutcome): SessionNotes | null {
-  for (const envelope of outcome.envelopes) {
-    if (envelope.model?.kind !== SESSION_NOTES_MODEL_KIND) continue;
-    const parsed = sessionNotesSchema.safeParse(envelope.model.data);
-    if (parsed.success) return parsed.data;
-  }
-  return null;
+  return answerModel_extract(outcome, SESSION_NOTES_MODEL_KIND, (data: unknown) => sessionNotesSchema.safeParse(data));
+}
+
+/**
+ * A pane over one quiet line's model (NOTES, CAPACITY): its panel kept in the roster under its id, its
+ * instance leaving the roster and its link group when it is disposed.
+ *
+ * @param context - The panels and the subjects.
+ * @param kind - The pane's kind.
+ * @param id - The pane's id.
+ * @param mount - Its mount, stamped from its template.
+ * @param panel - Its panel, made over the mount.
+ * @returns The pane instance.
+ *
+ * @example
+ * ```ts
+ * return quietPane_adopt(context, 'notes', id, mount, new NotesPanel(mount, { ask }));
+ * ```
+ */
+export function quietPane_adopt<K extends 'notes' | 'capacity'>(context: Pick<HostContext, 'panels' | 'subjects'>, kind: K, id: string, mount: HTMLElement, panel: PanelKinds[K]): PaneInstance {
+  const { panels, subjects } = context;
+  panels.set(kind, id, panel);
+  return {
+    id,
+    kind,
+    mount,
+    dispose: (): void => {
+      panels.delete(id);
+      subjects.pane_leave(id);
+    },
+  };
 }
 
 /**
@@ -48,21 +75,12 @@ export function notesModel_extract(outcome: ExecuteOutcome): SessionNotes | null
  * @returns The NOTES pane verbs.
  */
 export function notesPane_wire(context: Pick<HostContext, 'layout' | 'panels' | 'subjects'>, hooks: NotesPaneHooks): NotesPaneModule {
-  const { layout, panels, subjects } = context;
+  const { layout, panels } = context;
   const ask = async (line: string): Promise<SessionNotes | null> => notesModel_extract(await hooks.ask(line));
 
   const instance_build = (id: string): PaneInstance => {
     const mount: HTMLElement = hooks.template_stamp('tpl-pane-notes');
-    panels.set('notes', id, new NotesPanel(mount, { ask }));
-    return {
-      id,
-      kind: 'notes',
-      mount,
-      dispose: (): void => {
-        panels.delete(id);
-        subjects.pane_leave(id);
-      },
-    };
+    return quietPane_adopt(context, 'notes', id, mount, new NotesPanel(mount, { ask }));
   };
 
   const fill = (id: string): void => {

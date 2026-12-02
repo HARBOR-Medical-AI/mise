@@ -671,9 +671,14 @@ LINT_CHECKS['a-change-is-a-loop'] = () => {
       else if (!smoke.includes(scenario)) fail(law, `ledger row '${id}' names a smoke scenario not in smoke.mjs: "${scenario}"`);
     }
   }
-  const screens = ['apps/argus/src/features/script/screen.ts', 'apps/argus/src/features/vm/screen.ts', 'apps/argus/src/features/controller/screen.ts'];
+  // The takeover screens and the owners each holds (its seats, its runs, its commits), wherever a control now lives.
+  const screens = ['script', 'vm', 'controller'].flatMap((folder) => readdirSync(`apps/argus/src/features/${folder}`)
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => `apps/argus/src/features/${folder}/${name}`));
   const maker = /\b(?:linePill_make|runRow_make|declareRow_make)\(/;
-  const definition = /^\s*(?:protected|private|public)\s+(?:async\s+)?(?:linePill_make|runRow_make|declareRow_make)\(/;
+  // A maker's definition, or a face's delegation to it (`linePill_make: (…): HTMLButtonElement => screen.linePill_make(…)`):
+  // neither makes a control; each place that calls it does, and carries the mark.
+  const definition = /^\s*(?:(?:protected|private|public)\s+(?:async\s+)?(?:linePill_make|runRow_make|declareRow_make)\(|(?:linePill_make|runRow_make|declareRow_make): \([^)]*\)[^=]*=> screen\.(?:linePill_make|runRow_make|declareRow_make)\()/;
   const byHand = /el\('button',[^;]*(?:'(?:KILL|COMMIT|SAVE)'|tdc-pill-(?:bill|destroy))/;
   const marked = new Set();
   for (const path of screens) {

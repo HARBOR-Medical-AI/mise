@@ -9,11 +9,13 @@
  * spawn and placement verbs and a quiet line to the session.
  */
 import { STRATUS_CAPACITY_MODEL_KIND, capacityModelSchema, type CapacityModel } from '@fnndsc/menu';
+
+import type { HostContext } from './hostContext.js';
+import { quietPane_adopt, type NotesPaneHooks } from './notesPane.js';
+import { paneInstance_dispose, type PaneInstance } from './panes.js';
+import { answerModel_extract } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { CapacityPanel } from '../features/capacity/panel.js';
-import type { HostContext } from './hostContext.js';
-import type { NotesPaneHooks } from './notesPane.js';
-import { paneInstance_dispose, type PaneInstance } from './panes.js';
 
 /** The CAPACITY pane verbs a wired host has. */
 export interface CapacityPaneModule {
@@ -25,12 +27,7 @@ export interface CapacityPaneModule {
 
 /** The `stratus.capacity` model an outcome carries, or null. */
 export function capacityModel_extract(outcome: ExecuteOutcome): CapacityModel | null {
-  for (const envelope of outcome.envelopes) {
-    if (envelope.model?.kind !== STRATUS_CAPACITY_MODEL_KIND) continue;
-    const parsed = capacityModelSchema.safeParse(envelope.model.data);
-    if (parsed.success) return parsed.data;
-  }
-  return null;
+  return answerModel_extract(outcome, STRATUS_CAPACITY_MODEL_KIND, (data: unknown) => capacityModelSchema.safeParse(data));
 }
 
 /**
@@ -41,21 +38,12 @@ export function capacityModel_extract(outcome: ExecuteOutcome): CapacityModel | 
  * @returns The CAPACITY pane verbs.
  */
 export function capacityPane_wire(context: Pick<HostContext, 'layout' | 'panels' | 'subjects'>, hooks: NotesPaneHooks): CapacityPaneModule {
-  const { layout, panels, subjects } = context;
+  const { layout, panels } = context;
   const ask = async (line: string): Promise<CapacityModel | null> => capacityModel_extract(await hooks.ask(line));
 
   const instance_build = (id: string): PaneInstance => {
     const mount: HTMLElement = hooks.template_stamp('tpl-pane-capacity');
-    panels.set('capacity', id, new CapacityPanel(mount, { ask }));
-    return {
-      id,
-      kind: 'capacity',
-      mount,
-      dispose: (): void => {
-        panels.delete(id);
-        subjects.pane_leave(id);
-      },
-    };
+    return quietPane_adopt(context, 'capacity', id, mount, new CapacityPanel(mount, { ask }));
   };
 
   const fill = (id: string, family: string): void => {

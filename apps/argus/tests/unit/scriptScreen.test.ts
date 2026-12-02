@@ -11,7 +11,8 @@
  * and the user lines gather under USERS where ADD appends and sends.
  */
 import { describe, it, expect } from '@jest/globals';
-import { ScriptScreen, type QuietAnswer, type ScriptHooks } from '../../src/features/script/screen.js';
+import type { QuietAnswer, ScriptHooks } from '../../src/features/script/hooks.js';
+import { ScriptScreen } from '../../src/features/script/screen.js';
 import { lineOption_get, type RunEnd } from '../../src/features/script/model.js';
 import { args_tokenize } from '../../../../packages/brasa/src/lib/parser.js';
 import { askAbout_read, AskKeeper, type LineInFlight } from '../../src/app/lineRun.js';
@@ -62,7 +63,7 @@ function answer_make(line: string, states: string[]): QuietAnswer {
 }
 
 /** A screen over hooks that record the lines sent and asked; with `held`, a sent line holds the lane until `release` is called; a line starting with one of `refused` ends in an error. */
-function screen_make(states: string[] = ['done', 'done', 'done', 'done', 'ready'], held: boolean = false, manage: boolean | null = true, elevate: ((line: string) => Promise<boolean>) | null = null, refused: string[] = []): { screen: ScriptScreen; sent: string[]; asked: string[]; hooks: ScriptHooks; release: () => void } {
+function screen_make(states: string[] = ['done', 'done', 'done', 'done', 'ready'], held: boolean = false, manage: boolean | null = true, elevate: ((line: string) => Promise<boolean>) | null = null, refused: string[] = [], make: (hooks: ScriptHooks) => ScriptScreen = (hooks: ScriptHooks): ScriptScreen => new ScriptScreen(hooks)): { screen: ScriptScreen; sent: string[]; asked: string[]; hooks: ScriptHooks; release: () => void } {
   const sent: string[] = [];
   const asked: string[] = [];
   let releases: Array<() => void> = [];
@@ -79,7 +80,7 @@ function screen_make(states: string[] = ['done', 'done', 'done', 'done', 'ready'
     elevate_ask: elevate,
     voice: { pill: (): void => undefined, cue: (): void => undefined },
   };
-  const screen: ScriptScreen = new ScriptScreen(hooks);
+  const screen: ScriptScreen = make(hooks);
   document.body.append(screen.root);
   screen.screen_show();
   return { screen, sent, asked, hooks, release: (): void => { const pending: Array<() => void> = releases; releases = []; for (const resolve of pending) resolve(); } };
@@ -251,7 +252,8 @@ describe('the script screen', () => {
     const { screen, asked, hooks } = screen_make();
     await screen.open('/scripts/chrisproject/store.mise');
     await settle();
-    const kept = screen as unknown as { stepCost_ask: (line: string) => void };
+    // The price is the screen's pricing's to ask (features/script/pricing.ts).
+    const kept = (screen as unknown as { pricing: { stepCost_ask: (line: string) => void } }).pricing;
     const before: number = asked.length;
     kept.stepCost_ask("vm 'new' store --net chrisproject-services --disk 50");
     await new Promise((resolve) => { setTimeout(resolve, 160); });
@@ -1141,5 +1143,94 @@ describe('the script screen', () => {
     } finally {
       chrisRows = null;
     }
+  });
+  it('PULL leaves its receipt in the library; SAVE then marks the library to be read again, and LIBRARY reads it with the receipt kept', async () => {
+    const { screen, sent, asked } = screen_make();
+    await screen.open('');
+    await settle();
+    button_named(screen.root, 'PULL')?.click();
+    await settle();
+    expect(sent).toEqual(['scripts pull']);
+    const receipt = (): string => [...screen.root.querySelectorAll('.tdc-pair-label')].map((one) => one.textContent ?? '').find((one) => one.startsWith('PULLED · ')) ?? '';
+    expect(receipt()).toMatch(/^PULLED · \d\d:\d\d$/);
+    const pulledAt: string = receipt();
+    // A script opened and edited, then saved: the library knows it is behind.
+    button_named(screen.root, 'OPEN')?.click();
+    await settle();
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-1"]')?.click();
+    await settle();
+    const cidr: HTMLInputElement | null = screen.root.querySelector('#ss-cidr-1');
+    cidr!.value = '10.30.0.0/16';
+    cidr!.dispatchEvent(new Event('input'));
+    button_named(screen.root, 'SAVE')?.click();
+    await settle();
+    expect(screen.path_get()).toBe('/scripts/mine/store.mise');
+    asked.length = 0;
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="library"]')?.click();
+    await settle();
+    // LIBRARY reads the library again, once, since SAVE wrote into it; the PULL's receipt stands as it was.
+    expect(asked.filter((line: string): boolean => line === 'ls /scripts').length).toBe(1);
+    expect(receipt()).toBe(pulledAt);
+    // Shown again, the library is not read again: nothing changed it since.
+    asked.length = 0;
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-1"]')?.click();
+    await settle();
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="library"]')?.click();
+    await settle();
+    expect(asked.filter((line: string): boolean => line === 'ls /scripts').length).toBe(0);
+    screen.dispose();
+    screen.root.remove();
+  });
+  it('a pill sends its line with the two arguments it was given, as the screen always did: nothing is added on the way', async () => {
+    const counts: number[] = [];
+    /** A screen that counts what its line_send is handed. */
+    class Counting extends ScriptScreen {
+      public override line_send(...args: Parameters<ScriptScreen['line_send']>): Promise<boolean> {
+        counts.push(args.length);
+        return super.line_send(...args);
+      }
+    }
+    const { screen, sent } = screen_make(undefined, false, true, null, [], (hooks: ScriptHooks): ScriptScreen => new Counting(hooks));
+    await screen.open('/scripts/chrisproject/store.mise');
+    await settle();
+    screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-1"]')?.click();
+    await settle();
+    button_named(screen.root, 'DECLARE')?.click();
+    await settle();
+    expect(sent).toEqual(['net new chrisproject-services --cidr 10.20.0.0/16']);
+    expect(counts[0]).toBe(2);
+    screen.dispose();
+    screen.root.remove();
+  });
+
+  it('a PULL\'s receipt takes its time before it reads what the PULL said, as it always did', async () => {
+    const events: string[] = [];
+    let recording: boolean = false;
+    const iso = Date.prototype.toISOString;
+    const trim = String.prototype.trim;
+    const { screen, hooks } = screen_make();
+    const run = hooks.run;
+    hooks.run = async (line: string): Promise<boolean | RunEnd> => {
+      if (line === 'scripts pull') { screen.output_take('Already up to date.\nfetched 2 sources\n'); }
+      const ended = await run(line);
+      if (line === 'scripts pull') recording = true;
+      return ended;
+    };
+    Date.prototype.toISOString = function (this: Date): string { if (recording) events.push('time'); return iso.call(this); };
+    String.prototype.trim = function (this: string): string { if (recording) events.push('trim'); return trim.call(this); };
+    try {
+      await screen.open('');
+      await settle();
+      button_named(screen.root, 'PULL')?.click();
+      await settle();
+    } finally {
+      Date.prototype.toISOString = iso;
+      String.prototype.trim = trim;
+      recording = false;
+    }
+    // The line's own end is read first (its why, trimmed); then the receipt's time; then what it said, a line at a time.
+    expect(events.slice(0, 2)).toEqual(['trim', 'time']);
+    screen.dispose();
+    screen.root.remove();
   });
 });

@@ -1,0 +1,263 @@
+/**
+ * @file The CHRIS seat of the VM controller (docs/stratus.adoc, D17 revised; a-change-is-a-loop): the deploy line beside what runs of the machine's ChRIS, what a replay re-checks or a change does as `--plan` says, RUN, REPLAY or CHANGE, and the deploy drawn as one run (`chrisRun`) whose question and answer it moves itself. Built and held by the controller; reached through its face.
+ *
+ * Key components:
+ * `ChrisDeploy`: CHRIS's body, the deploy as one run.
+ *
+ * Typical usage:
+ * ```ts
+ * const box: HTMLElement = this.deploy.chris_make(step);
+ * ```
+ *
+ * Dependencies: the controller's face (`VmFace`).
+ *
+ * @module
+ */
+import { type ChrisPlanModel, type ChrisStatusRow, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+
+import type { VmFace } from './face.js';
+import type { HeldAccount } from './model.js';
+import { READ_HELD_SHORT, duration_text } from './parts.js';
+import { answer_isYes, lineOption_get, type ScriptLine, type ScriptStep, type AskAbout } from '../script/model.js';
+import { el } from '../takeover/el.js';
+import { pairs_make, section_make } from '../takeover/sections.js';
+
+/**
+ * The VM controller's CHRIS seat: the deploy line beside what runs, what a replay or a change does, and the deploy as one run.
+ *
+ * @example
+ * ```ts
+ * private readonly deploy: ChrisDeploy = new ChrisDeploy(this.vmFace);
+ * ```
+ */
+export class ChrisDeploy {
+  /**
+   * Makes the owner over its screen.
+   *
+   * @param face - What it reads of the screen and does on it.
+   */
+  constructor(private readonly face: VmFace) {}
+
+  /** A deploy in flight on CHRIS, or the one that just ended, drawn as one run. */
+  public chrisRun: { vm: string; label: string; since: number; ask: 'waiting' | 'going' | 'yes' | 'no' | 'skipped'; deploy: 'waiting' | 'going' | 'done' | 'not done'; outcome: { tone: 'done' | 'declined' | 'failed'; words: string; at: string } | null } | null = null;
+
+  /**
+   * CHRIS, one pane (the operator, 2026-11-07): each part of the ChRIS as the
+   * line declares it beside what runs, the line's fields, RUN saying what a
+   * replay does, then its accounts, each with its host access (the berth
+   * porter reads for them: shown, never a control yet).
+   *
+   * @example
+   * ```ts
+   * if (step.kind === 'chris deploy') return [this.deploy.chris_make(step)];
+   * ```
+   */
+  public chris_make(step: ScriptStep): HTMLElement {
+    const line: ScriptLine = step.lines[0] as ScriptLine;
+    const chris: ChrisStatusRow | null = this.face.chrisRow_get(this.face.vm);
+    const live = chris?.live ?? null;
+    const holds: string | null = this.face.settings.berthsHold_get(line.text, this.face.settings.settingRuns_get(chris), chris?.profile ?? lineOption_get(line.text, '--profile') ?? 'minimal', false);
+    const pane: HTMLElement = section_make('THE CHRIS', 'ss-col-wide vm-chris', `${live === null ? (chris === null ? 'NONE DEPLOYED' : 'NOT READ') : `READ FROM IT ${live.at.slice(11, 16)} UTC`}${holds === null ? '' : ` · ${holds.toUpperCase()}`}`);
+    const running: HTMLElement | null = this.face.runningNote_make(step);
+    if (this.chrisRun !== null && this.chrisRun.vm === this.face.vm) pane.append(this.chrisRun_make(this.chrisRun));
+    else if (running !== null) pane.append(running);
+    const declared = (word: string, fallback: string): string => lineOption_get(line.text, word) ?? fallback;
+    if (chris !== null) {
+      const cube: string = live === null ? 'not read' : live.cube.status === null ? 'does not answer' : `answers ${live.cube.status}${live.cube.admin === true ? ' · chris signs in' : live.cube.admin === false ? ' · chris does not sign in' : ''}`;
+      const porter: string = chris.porter === null ? 'none deployed' : live?.porter == null ? 'not read' : live.porter.status === null ? 'does not answer' : `answers ${live.porter.status}${live.porter.version !== null ? ` · ${live.porter.version}` : ''}${live.porter.sessions !== null ? ` · ${live.porter.sessions} open` : ''}`;
+      pane.append(pairs_make([
+        ['CUBE ANSWERS', `${chris.url} · ${cube}`], ['THE DOOR', porter],
+        ...(chris.image !== null ? [['IMAGE', `${chris.image}${chris.porterVersion !== null ? ` · porter ${chris.porterVersion}` : ''}`] as [string, string]] : []),
+        ['DEPLOYED', `${chris.deployed.slice(0, 16).replace('T', ' ')} UTC (the last deploy kept)`],
+      ]));
+    } else if (this.face.chrisAbsent_read(this.face.vm) !== null) {
+      pane.append(pairs_make([['CUBE', `none deployed on ${this.face.vm}`], ['THE DOOR', 'no porter deployed']]));
+    }
+    const chosen: string = declared('--profile', 'minimal');
+    const profiles: HTMLElement = el('div', 'vm-chris-profiles');
+    const profileHead: HTMLElement = el('div', 'vm-chris-profiles-head');
+    profileHead.append(el('span', 'tdc-pair-label', 'PROFILE'));
+    profiles.append(profileHead, this.face.settings.profileListing_make(line, chosen));
+    // Each field with what runs beside it, as SPEC's levers: the line and the ChRIS read together, never twice.
+    const runs = (node: HTMLElement, has: string | null): HTMLElement => { if (chris !== null) node.append(el('span', 'ss-field-runs', `RUNS ${(has ?? 'none').toUpperCase()}`)); return node; };
+    runs(profileHead, chris?.profile ?? null);
+    pane.append(
+      profiles,
+      this.face.settings.settingListing_make(line, this.face.settings.settingRuns_get(chris)),
+    );
+    // The offer is spent once pressed: while the deploy runs only its run speaks; after it the offer returns.
+    const ours: boolean = this.chrisRun !== null && this.chrisRun.vm === this.face.vm;
+    // Nothing differs from what runs: no change block; the replay is one quiet line on the deploy line, still asking before it restarts.
+    if (!this.face.chrisSeat.chrisPlans.has(line.text)) this.face.chrisSeat.chrisPlan_ask(line.text);
+    const plan: ChrisPlanModel | null | undefined = this.face.chrisSeat.chrisPlans.get(line.text);
+    const quiet: boolean = plan != null && plan.first !== true && plan.changes.length === 0;
+    const offered: boolean = !ours || this.chrisRun?.outcome != null;
+    if (offered && !quiet) pane.append(this.chrisChange_make(step, line));
+    // THE SCRIPT after the change it carries, as on SPEC and SERVICES; the accounts, their own block, after it.
+    const script: HTMLElement = el('div', 'vm-size-lines');
+    script.append(el('span', 'tdc-section-title', `THE SCRIPT · ${this.face.path === '' ? 'NOT WRITTEN YET' : this.face.path}`), this.face.rows.lineBoxNumbered_make(line));
+    if (offered && quiet && plan != null) script.append(this.chrisReplay_make(step, line, plan));
+    pane.append(script);
+    const users: ScriptStep | undefined = this.face.steps.find((each: ScriptStep): boolean => each.kind === 'users');
+    const accounts: HTMLElement = el('div', 'vm-chris-users');
+    accounts.append(el('span', 'tdc-section-title', 'ITS USERS'));
+    if (live?.accounts != null) {
+      accounts.append(...this.face.accounts.accounts_make(step, live.accounts.map((one): HeldAccount => ({ username: one.username, email: one.email, id: one.id ?? null, groups: one.groups ?? [] })), live.groups ?? null, users, live.berths ?? null, live.berths == null ? (live.berthsWhy ?? 'the stratus daemon here does not read them') : null, live.berthsOff === true));
+    } else if (chris !== null) {
+      accounts.append(el('p', 'tdc-prose tdc-quiet', `CUBE's accounts were not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}.`));
+    }
+    pane.append(accounts);
+    return pane;
+  }
+
+  /**
+   * What a deploy line would do, as one change block (the SPEC pattern): the
+   * act in large words, what it means, and the button naming the act, read
+   * from `chris deploy … --plan`.
+   */
+  private chrisChange_make(step: ScriptStep, line: ScriptLine): HTMLElement {
+    if (!this.face.chrisSeat.chrisPlans.has(line.text)) this.face.chrisSeat.chrisPlan_ask(line.text);
+    const plan: ChrisPlanModel | null | undefined = this.face.chrisSeat.chrisPlans.get(line.text);
+    const box: HTMLElement = el('div', 'vm-change vm-chris-change');
+    // A READ session that cannot raise is told why there is no RUN: a button that cannot be pressed is not drawn.
+    const held: boolean = this.face.hold_derive(line.text) === 'held';
+    if (plan === null || plan === undefined) {
+      // Not read yet (or the plan could not be asked): RUN still asks before it acts, and says so.
+      if (held) {
+        box.append(el('p', 'tdc-prose tdc-quiet vm-commit-says', READ_HELD_SHORT));
+        return box;
+      }
+      box.append(el('p', 'tdc-prose tdc-quiet', 'what a deploy would do is not read yet: RUN asks with all of it before anything changes'));
+      // loop: ss-chris-deploy
+      const asking: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-bill ss-run vm-build vm-chris-run', 'RUN · asks before it acts');
+      asking.type = 'button';
+      asking.dataset['line'] = String(line.number);
+      asking.disabled = this.face.busy !== null;
+      asking.addEventListener('click', (): void => { this.face.hooks.voice.pill('RUN'); void this.chrisRun_send(step, line, 'RUN · asks before it acts', true); });
+      box.append(asking);
+      return box;
+    }
+    const restarts: string = plan.restarts.map((one: string): string => one.split(/[:(]/)[0]?.trim() ?? one).join(' and ');
+    const act: { word: string; label: string; quiet: boolean } = plan.first === true ? { word: 'A FIRST DEPLOY', label: 'DEPLOY · puts CUBE up', quiet: false }
+      : plan.changes.length > 0 ? { word: plan.changes.join(', '), label: `CHANGE · ${plan.changes.join(', ')}`, quiet: false }
+        : plan.restarts.length > 0 ? { word: `REPLAY · RESTARTS ${restarts}`, label: `REPLAY · restarts ${restarts}`, quiet: false }
+          : { word: 'NOTHING CHANGES', label: 'REPLAY · checks again, restarts nothing', quiet: true };
+    // One line a change, as SPEC lists its own: what is put up or changed, then what restarts.
+    const means: HTMLElement = el('div', 'vm-change-lines');
+    if (plan.first === true) for (const change of plan.changes) means.append(el('span', 'vm-change-line', change.replace(/^a first deploy: /, '')));
+    else for (const change of plan.changes) means.append(el('span', 'vm-change-line', change));
+    for (const restart of plan.restarts) means.append(el('span', 'vm-change-line ss-would-reboot', `restarts ${restart}`));
+    if (plan.sessions !== null && plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'))) means.append(el('span', `tdc-prose${plan.sessions > 0 ? ' ss-would-reboot' : ' tdc-quiet'}`, plan.sessions === 0 ? 'no porter session is open now' : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`));
+    if (act.quiet) means.append(el('span', 'vm-change-line', 'nothing changes: what runs is what this line deploys'));
+    box.append(means);
+    if (held) {
+      box.append(el('p', 'tdc-prose tdc-quiet vm-commit-says', READ_HELD_SHORT));
+      return box;
+    }
+    // loop: ss-chris-deploy
+    const run: HTMLButtonElement = el('button', `tdc-pill ${act.quiet ? 'tdc-pill-quiet' : 'tdc-pill-bill'} ss-run vm-build vm-chris-run`, act.label);
+    run.type = 'button';
+    run.dataset['line'] = String(line.number);
+    run.disabled = this.face.busy !== null;
+    run.addEventListener('click', (): void => { this.face.hooks.voice.pill(act.label.split(' · ')[0] ?? 'RUN'); void this.chrisRun_send(step, line, act.label, plan.asks); });
+    box.append(run, el('span', 'tdc-prose tdc-quiet vm-commit-says', act.quiet ? 'checks again what is there; nothing restarts' : 'asks with all of it before anything restarts'));
+    return box;
+  }
+
+  /**
+   * The replay when nothing differs from what runs (the operator,
+   * 2026-11-07): one quiet line under the deploy line, what a replay does in
+   * a few words and a small REPLAY beside it, which still asks before it
+   * restarts anything; no change block.
+   *
+   * @param step - The seat.
+   * @param line - The deploy line.
+   * @param plan - What the deploy would do.
+   * @returns The line.
+   */
+  private chrisReplay_make(step: ScriptStep, line: ScriptLine, plan: ChrisPlanModel): HTMLElement {
+    const restarts: string = plan.restarts.map((one: string): string => one.split(/[:(]/)[0]?.trim() ?? one).join(' and ');
+    const sessions: string = plan.sessions !== null && plan.sessions > 0 && plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter')) ? `; ${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}` : '';
+    const row: HTMLElement = el('div', 'vm-replay-quiet');
+    row.append(el('span', 'tdc-prose tdc-quiet', `nothing changes · a replay re-checks${restarts === '' ? ', restarting nothing' : ` and restarts ${restarts}`}${sessions}`));
+    if (this.face.hold_derive(line.text) === 'held') return row;
+    // loop: ss-chris-deploy
+    const replay: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet ss-run vm-chris-run vm-replay-small', 'REPLAY');
+    replay.type = 'button';
+    replay.dataset['line'] = String(line.number);
+    replay.disabled = this.face.busy !== null;
+    replay.title = restarts === '' ? 'checks again; restarts nothing' : `asks before it restarts ${restarts}`;
+    replay.addEventListener('click', (): void => { this.face.hooks.voice.pill('REPLAY'); void this.chrisRun_send(step, line, restarts === '' ? 'REPLAY · checks again' : `REPLAY · restarts ${restarts}`, plan.asks); });
+    row.append(replay);
+    return row;
+  }
+
+  /**
+   * RUN on CHRIS: the run drawn from the press (the password first when the
+   * session must be raised), the deploy line sent, its end the run's outcome.
+   *
+   * @param step - The seat.
+   * @param line - The deploy line.
+   * @param label - What the button said, the run's name.
+   * @param asks - Whether the deploy asks before it acts, as its plan says.
+   */
+  private async chrisRun_send(step: ScriptStep, line: ScriptLine, label: string, asks: boolean): Promise<void> {
+    if (this.face.hold_derive(line.text) === 'asks' && this.face.hooks.elevate_ask !== null && !(await this.face.hooks.elevate_ask(line.text))) return;
+    this.chrisRun = { vm: this.face.vm, label, since: Date.now(), ask: asks ? 'waiting' : 'skipped', deploy: asks ? 'waiting' : 'going', outcome: null };
+    this.face.screen_draw();
+    const ok: boolean = await this.face.line_send(line.text, step.key);
+    if (this.chrisRun === null) return;
+    const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === line.text;
+    const why: string = (this.face.refusal?.why ?? '').split(/(?=chris deploy: )/).at(-1)?.replace(/^chris deploy: /, '').trim() ?? '';
+    const tone: 'done' | 'declined' | 'failed' = !ok ? 'failed' : declined ? 'declined' : 'done';
+    this.chrisRun = {
+      ...this.chrisRun,
+      deploy: tone === 'done' ? 'done' : 'not done',
+      ask: this.chrisRun.ask === 'going' ? (declined ? 'no' : 'yes') : this.chrisRun.ask,
+      outcome: { tone, words: tone === 'done' ? ({ DEPLOY: 'DEPLOYED', REPLAY: 'REPLAYED', CHANGE: 'CHANGED' }[label.split(' · ')[0] ?? ''] ?? 'DONE') + ` · ${this.face.vm.toUpperCase()}'S CHRIS` : tone === 'declined' ? 'STOPPED BEFORE THE DEPLOY · NOTHING CHANGED' : `FAILED · ${why || 'the session refused it'}`, at: new Date().toISOString() },
+    };
+    if (!ok && !this.face.logOpen) this.face.logOpen_set(true);
+    this.face.screen_draw();
+  }
+
+  /** The deploy as one run: its question and the deploy, each with its state, the outcome large when it ends. */
+  private chrisRun_make(run: NonNullable<ChrisDeploy['chrisRun']>): HTMLElement {
+    const box: HTMLElement = el('div', `vm-run vm-run-${run.outcome === null ? 'going' : run.outcome.tone}`);
+    const head: HTMLElement = el('div', 'vm-run-head');
+    head.append(el('span', 'tdc-section-title', `THE DEPLOY · ${run.label.toUpperCase()}`), el('span', 'vm-run-time', run.outcome === null ? `SINCE ${new Date(run.since).toISOString().slice(11, 16)} UTC` : `ENDED ${run.outcome.at.slice(11, 16)} UTC · TOOK ${duration_text(Date.parse(run.outcome.at) - run.since)}`));
+    const strip: HTMLElement = el('div', 'vm-run-strip');
+    const block = (name: string, tone: string, word: string): HTMLElement => { const one: HTMLElement = el('div', `tdc-strip-step vm-run-step ${tone}`); one.append(el('span', 'tdc-strip-name', name), el('span', 'tdc-strip-word', word)); return one; };
+    const askWord: Record<string, [string, string]> = { waiting: ['vm-step-waiting', 'WAITING'], going: ['tdc-step-asking', 'ASKING'], yes: ['tdc-step-done', 'ANSWERED YES'], no: ['tdc-step-skipped', 'ANSWERED NO'], skipped: ['tdc-step-skipped', 'NOT NEEDED'] };
+    const deployWord: Record<string, [string, string]> = { waiting: ['vm-step-waiting', 'WAITING'], going: ['tdc-step-going', 'UNDER WAY'], done: ['tdc-step-done', 'DONE'], 'not done': ['tdc-step-skipped', 'NOT DONE'] };
+    const [askTone, askText] = askWord[run.ask] as [string, string];
+    const [deployTone, deployText] = deployWord[run.deploy] as [string, string];
+    strip.append(block('ASKS', askTone, askText), block('DEPLOY', deployTone, deployText));
+    box.append(head, strip);
+    if (run.outcome !== null) box.append(el('div', 'vm-run-outcome', run.outcome.words));
+    return box;
+  }
+
+  /**
+   * The deploy run's own question moves it: ASKING, then its answer.
+   *
+   * @param about - Whose line raised the question, and what it is for and about.
+   * @param asked - The answer, when it comes.
+   *
+   * @example
+   * ```ts
+   * this.deploy.deployAsk_follow(about, asked);
+   * ```
+   */
+  public deployAsk_follow(about: AskAbout, asked: Promise<string | null>): void {
+    if (this.chrisRun !== null && this.chrisRun.outcome === null && about.mine && about.purpose === STRATUS_PROMPT_PURPOSES.chrisDeploy && about.subject['vm'] === this.chrisRun.vm) {
+      this.chrisRun = { ...this.chrisRun, ask: 'going' };
+      this.face.screen_draw();
+      void asked.then((value: string | null): void => {
+        if (this.chrisRun === null || this.chrisRun.outcome !== null) return;
+        const yes: boolean = answer_isYes(value);
+        this.chrisRun = { ...this.chrisRun, ask: yes ? 'yes' : 'no', deploy: yes ? 'going' : this.chrisRun.deploy };
+        this.face.screen_draw();
+      });
+    }
+  }
+}

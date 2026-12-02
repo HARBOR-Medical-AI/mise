@@ -1,0 +1,210 @@
+/**
+ * @file OVERVIEW, CLUSTER and CHRIS on the TD controller (docs/stratus.adoc, D13): a cluster's spec and class, its resources, what PLAN and SPEND last said, and the commits each view offers. Built and held by the controller; reached through its face.
+ *
+ * Key components:
+ * `TdSections`: OVERVIEW, CLUSTER and CHRIS.
+ *
+ * Typical usage:
+ * ```ts
+ * const nodes: HTMLElement[] = this.sections.overview_make(cluster);
+ * ```
+ *
+ * Dependencies: the controller's face (`TdFace`).
+ *
+ * @module
+ */
+import type { ClusterSpecModel, ClusterSummary } from '@fnndsc/menu';
+
+import type { TdFace } from './face.js';
+import { CHRIS_STEPS, classBadge_render, LINES, stepLooks_build, verifyWords_render, type StepLook } from './model.js';
+import { el } from '../takeover/el.js';
+import { pairs_make, section_make } from '../takeover/sections.js';
+
+/**
+ * The TD controller's OVERVIEW, CLUSTER and CHRIS: what a cluster is, what it holds, and the commits each offers.
+ *
+ * @example
+ * ```ts
+ * private readonly sections: TdSections = new TdSections(this.face);
+ * ```
+ */
+export class TdSections {
+  /**
+   * Makes the owner over its screen.
+   *
+   * @param face - What it reads of the screen and does on it.
+   */
+  constructor(private readonly face: TdFace) {}
+
+  public overview_make(cluster: ClusterSummary): HTMLElement[] {
+    const spec: HTMLElement = section_make('SPEC · THE CLUSTER', 'tdc-col-spec');
+    // What the cluster is comes first; for one found in the tenancy, that is what the cloud said of it.
+    spec.append(this.classNote_make(cluster), ...this.spec_make(cluster.spec, cluster.origin === 'found'), el('span', 'tdc-section-title tdc-gap', 'SPEC · CHRIS ON IT'), this.chrisSpec_make(cluster.spec));
+
+    const counted: string = cluster.resourcesAt != null ? ` · THE TENANCY COUNTED ${cluster.resourcesAt.slice(11, 16)} UTC` : '';
+    const steps: HTMLElement = section_make(cluster.origin === 'found' ? 'STEPS · AS FAR AS THE CLOUD ATTESTS THEM' : 'STEPS · THE MACHINE, THEN CHRIS', 'tdc-col-steps', `PRESS A STEP · BUILD OPENS ON IT${counted}`);
+    const grid: HTMLElement = el('div', 'tdc-step-grid');
+    for (const look of stepLooks_build(cluster)) {
+      const cell: HTMLButtonElement = el('button', `tdc-step tdc-step-${look.tone}${look.billFrom ? ' tdc-step-billfrom' : ''}${look.unheld ? ' tdc-step-unheld' : ''}`);
+      cell.type = 'button';
+      cell.setAttribute('aria-label', `${look.name}, ${look.word}${look.held !== null ? `, ${look.held}` : ''}`);
+      cell.title = look.note;
+      // The record's word, and beside it what the tenancy holds of what the step makes (a-change-is-a-loop, clause 1).
+      cell.append(el('span', 'tdc-step-n', look.n), el('span', 'tdc-step-name', look.name), el('span', 'tdc-step-note', look.note), el('span', 'tdc-step-word', look.word));
+      if (look.held !== null) cell.append(el('span', 'tdc-step-held', look.held));
+      cell.addEventListener('click', (): void => { this.face.hooks.voice.pill(look.name); this.face.view_show('build'); });
+      grid.append(cell);
+    }
+    steps.append(grid, el('div', 'tdc-billing-line', `BILLING STARTS AT ${(cluster.billingStep ?? 'infra-apply').toUpperCase()} · EVERY STEP AFTER IT RUNS ON PAID MACHINES`));
+    const commands: HTMLElement = el('div', 'tdc-commands');
+    commands.append(el('span', 'tdc-commands-label', 'CLUSTER'),
+      // loop: td-plan
+      this.face.linePill_make('PLAN', LINES.plan(cluster.name), 'plain', this.face.runRefusal_get(cluster) ?? cluster.refused?.['plan']),
+      // loop: td-verify
+      this.face.linePill_make('VERIFY', LINES.verify(cluster.name), 'plain', this.face.runRefusal_get(cluster) ?? cluster.refused?.['verify']),
+      // loop: td-spend
+      this.face.linePill_make('SPEND', LINES.spend(cluster.name)),
+      el('span', 'tdc-flex'),
+      // loop: td-build
+      this.face.linePill_make('BUILD', LINES.build(cluster.name), 'bill', this.face.runRefusal_get(cluster) ?? cluster.refused?.['build']));
+    steps.append(commands);
+    // PLAN writes a plan job in the tenancy's Resource Manager and nothing else: said beside it, and its answer after.
+    steps.append(el('p', 'tdc-prose tdc-quiet', 'PLAN makes a plan job in the tenancy\'s Resource Manager: nothing is built, changed or billed. VERIFY and SPEND only read.'));
+    if (this.face.planned !== null && this.face.planned.cluster === cluster.name && cluster.condition !== 'GONE') {
+      const box: HTMLElement = el('div', 'tdc-note tdc-note-found tdc-note-planned');
+      box.append(el('span', 'tdc-note-title', `PLANNED · ${this.face.planned.at.slice(11, 16)}`), ...this.face.planned.said.map((one: string): HTMLElement => el('span', 'tdc-mono', one)));
+      steps.append(box);
+    }
+    // What SPEND answered, with when, beside SPEND.
+    if (this.face.spent !== null && this.face.spent.cluster === cluster.name && cluster.condition !== 'GONE') {
+      const box: HTMLElement = el('div', 'tdc-note tdc-note-found tdc-note-spent');
+      box.append(el('span', 'tdc-note-title', `SPEND · READ ${this.face.spent.at.slice(11, 16)}`), ...this.face.spent.said.map((one: string): HTMLElement => el('span', 'tdc-mono', one)));
+      steps.append(box);
+    }
+
+    const glance: HTMLElement = section_make('THE CLUSTER AT A GLANCE', 'tdc-col-glance');
+    const verify: string = cluster.verify === null || cluster.verify === undefined ? this.verifyUnkept_render(cluster)
+      : `${cluster.condition === 'GONE' ? 'BEFORE ITS TEARDOWN: ' : ''}${verifyWords_render(cluster.verify.checks)} · ${(cluster.verify.at ?? '').slice(0, 19).replace('T', ' ')}`;
+    glance.append(pairs_make([['ADDRESS', cluster.cluster ?? '?'], ['VERIFY', verify], ['RUNNING', cluster.running === null || cluster.running === undefined ? 'nothing' : cluster.running.step ?? 'between steps']]));
+    glance.append(el('span', 'tdc-section-title tdc-gap', 'IN ITS COMPARTMENT'));
+    glance.append(this.resources_make(cluster));
+    glance.append(el('p', 'tdc-prose tdc-quiet', 'Nodes per zone and projects come with the cluster in the tree (cluster/).'));
+    return [spec, steps, glance];
+  }
+
+  private spec_make(spec: ClusterSpecModel | null | undefined, found: boolean = false): HTMLElement[] {
+    if (spec === null || spec === undefined) return [el('p', 'tdc-prose', found ? 'No spec here: ADOPT reads the spec its stack says.' : 'No spec kept: a cluster read from a checkout says its spec in its own files (cat spec.yaml).')];
+    const pool = (one: ClusterSpecModel['controlPlane']): string => `${one.count} × ${one.vcpu} vCPU · ${one.ramGib} GiB · ${one.bootGib} GiB ${one.bootTier.toUpperCase()}`;
+    return [
+      pairs_make([['FAMILY', spec.family], ['CONTROL PLANE', pool(spec.controlPlane)], ['WORKERS', spec.workers.count === 0 ? '0 · COMPACT, PLANE SCHEDULABLE' : pool(spec.workers)]]),
+    ];
+  }
+
+  private chrisSpec_make(spec: ClusterSpecModel | null | undefined): HTMLElement {
+    if (spec === null || spec === undefined) return el('p', 'tdc-prose', '—');
+    return pairs_make([['DATA', `${spec.chris.dataGib} GiB · GROWS, NEVER SHRINKS`], ['DATABASE · QUEUE', `${spec.chris.databaseGib} GiB · ${spec.chris.queueGib} GiB · FIXED`]]);
+  }
+
+  private classNote_make(cluster: ClusterSummary): HTMLElement {
+    const note: HTMLElement = el('div', `tdc-note tdc-note-${cluster.origin ?? 'built'}`);
+    const badge: string = classBadge_render(cluster);
+    note.append(el('span', 'tdc-note-title', badge));
+    if (cluster.origin === 'adopted') {
+      note.append(el('span', 'tdc-prose', 'Adopted: planned against, never built on. Its steps are what the cloud attested; what it did not stays UNKNOWN until VERIFY.'));
+      // The next step, on the panel: the credentials the cloud does not keep are copied here by hand.
+      note.append(el('span', 'tdc-prose tdc-quiet', `NEXT: copy its kubeconfig and CUBE token into ${cluster.folder != null ? `${cluster.folder}/auth/` : 'its auth/ folder on this host'} (the cloud does not keep them); VERIFY then reads it.`));
+      note.append(el('span', 'tdc-prose tdc-quiet', `build refused: ${cluster.refused?.['build'] ?? 'adopted'}`));
+    } else if (cluster.origin === 'found' && cluster.condition === 'GONE') {
+      // Nothing of it is left in the tenancy but what carries its tag: its stack and its compartment (docs/stratus.adoc, D15).
+      note.append(el('span', 'tdc-prose', `Torn down, or never built: nothing of it lives, and its stack holds nothing. What is left carries its tag: ${this.face.teardown.leftovers_words(cluster)}. REMOVE WHAT IS LEFT takes those away, after the name typed back; no adoption first.`));
+      // loop: td-teardown
+      note.append(this.face.linePill_make('REMOVE WHAT IS LEFT', LINES.teardown(cluster.name), 'destroy', cluster.refused?.['teardown']));
+    } else if (cluster.origin === 'found') {
+      // Found in the tenancy by its tag and read from the cloud: address, spec and condition shown; acting on it waits on ADOPT (docs/stratus.adoc, D15).
+      note.append(el('span', 'tdc-prose', 'Found in the tenancy by its tag. What is shown is what the cloud says of it: its address and spec from its stack, its condition from what lives in its compartment. ADOPT keeps it here: it writes this host\'s record only, builds and bills nothing. Adopted, PLAN plans against it, VERIFY checks it once its kubeconfig is copied here, and TEAR DOWN may remove it behind its lock; an adopted cluster is never built on.'));
+      // loop: td-adopt
+      note.append(this.face.linePill_make('ADOPT', LINES.adopt(cluster.name), 'plain', cluster.refused?.['adopt']));
+    } else if (cluster.origin === 'checkout') {
+      note.append(el('span', 'tdc-prose', 'Read from a harbor-oci checkout. Adopting it keeps it here: cluster adopt <name> --from <checkout>.'));
+    } else if (cluster.gone !== null && cluster.gone !== undefined) {
+      note.append(el('span', 'tdc-prose', `Torn down ${cluster.gone.slice(0, 16).replace('T', ' ')}. Its spec and its record are kept.`));
+    } else {
+      note.append(el('span', 'tdc-prose', cluster.protected !== false ? 'Built by this daemon, and protected: teardown is refused until the lock is lifted, as a line of its own.' : 'Built by this daemon. The lock is off: teardown may run, and still asks for the name typed back.'));
+    }
+    return note;
+  }
+
+  private resources_make(cluster: ClusterSummary): HTMLElement {
+    if (cluster.resources === null) return el('p', 'tdc-prose tdc-quiet', 'not counted');
+    const rows: Array<[string, string]> = Object.entries(cluster.resources).filter(([, count]): boolean => count > 0).map(([kind, count]): [string, string] => [kind.toUpperCase(), String(count)]);
+    // What the tenancy holds in its compartment, counted from the cloud, with when (a-change-is-a-loop, clause 1).
+    const read: string = cluster.resourcesAt == null ? 'counted in the tenancy' : `counted in the tenancy ${cluster.resourcesAt.slice(11, 16)} UTC`;
+    // The TD controller's bare box has always worn an empty class attribute: kept, so its markup is unchanged.
+    const box: HTMLElement = Object.assign(el('div', ''), { className: '' });
+    box.append(rows.length === 0 ? el('p', 'tdc-prose', 'nothing live') : pairs_make(rows, 'tdc-pairs-narrow'), el('p', 'tdc-prose tdc-quiet', read));
+    return box;
+  }
+
+  public cluster_make(cluster: ClusterSummary): HTMLElement[] {
+    const checks: HTMLElement = section_make('VERIFY · TEN CHECKS', 'tdc-col-wide', cluster.verify?.at ? `LAST RUN ${cluster.verify.at.slice(0, 19).replace('T', ' ')} UTC` : 'NOT RUN HERE');
+    if (cluster.verify === null || cluster.verify === undefined) {
+      checks.append(el('p', 'tdc-prose', `${this.verifyUnkept_render(cluster)}. VERIFY runs the checks through the cluster's kubeconfig, which stays on the host, and keeps them.`));
+    } else {
+      const grid: HTMLElement = el('div', 'tdc-checks');
+      for (const check of cluster.verify.checks) {
+        const tone: string = check.ok === true ? 'pass' : check.ok === false ? 'fail' : 'skip';
+        grid.append(el('span', `tdc-check-mark tdc-check-${tone}`, check.ok === true ? '✓' : check.ok === false ? '✗' : '–'), el('span', 'tdc-check-name', check.name), el('span', 'tdc-check-detail', check.detail), el('span', `tdc-check-how${check.how === 'writes' ? ' tdc-bill' : ''}`, check.how.toUpperCase()));
+      }
+      checks.append(grid);
+    }
+    const note: HTMLElement = el('div', 'tdc-note tdc-note-bill');
+    note.append(el('span', 'tdc-note-title', 'ONE CHECK WRITES'), el('span', 'tdc-prose', 'The block-volume probe makes a claim and a pod, writes, reads back and removes both: it runs only under the tasks tier; without it verify says so and runs the other nine.'));
+    const commands: HTMLElement = el('div', 'tdc-commands');
+    // loop: td-verify
+    commands.append(this.face.linePill_make('VERIFY', LINES.verify(cluster.name), 'plain', cluster.refused?.['verify']));
+    checks.append(note, commands);
+    const side: HTMLElement = section_make('IN ITS COMPARTMENT', 'tdc-col-side');
+    side.append(this.resources_make(cluster), el('span', 'tdc-section-title tdc-gap', 'ACCESS'), pairs_make([['KUBECONFIG', 'ON THE HOST · NEVER SHOWN HERE'], ['KUBEADMIN', 'ON THE HOST · NEVER SHOWN HERE']]), el('p', 'tdc-prose tdc-quiet', 'Nodes per zone and the cluster\'s projects come with the cluster in the tree (cluster/).'));
+    return [checks, side];
+  }
+
+  public chris_make(cluster: ClusterSummary): HTMLElement[] {
+    const storage: HTMLElement = section_make('STORAGE · THE SPEC\'S CHRIS HALF', 'tdc-col-spec');
+    storage.append(this.chrisSpec_make(cluster.spec), el('p', 'tdc-prose tdc-bill', 'DATA grows with a new spec and a plan; it never shrinks. DATABASE and QUEUE are fixed from the first deploy.'));
+    const steps: HTMLElement = section_make('THE APPLICATION\'S STEPS', 'tdc-col-steps');
+    const looks: StepLook[] = stepLooks_build(cluster).filter((look: StepLook): boolean => CHRIS_STEPS.includes(look.name));
+    for (const look of looks) {
+      const row: HTMLElement = el('div', `tdc-chris-step tdc-step-${look.tone}`);
+      const head: HTMLElement = el('div', 'tdc-chris-step-head');
+      head.append(el('span', 'tdc-chris-step-name', look.name.toUpperCase()), el('span', 'tdc-chris-step-word', look.word));
+      row.append(head, el('span', 'tdc-prose', look.note === '' ? '—' : look.note));
+      steps.append(row);
+    }
+    const commands: HTMLElement = el('div', 'tdc-commands');
+    const smoke: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', 'SMOKE AGAIN · LATER');
+    smoke.type = 'button';
+    smoke.disabled = true;
+    smoke.title = 'the build runs the smoke journey once, as its last step; running it again is a line of its own, not written yet';
+    commands.append(smoke);
+    steps.append(commands);
+    const cube: HTMLElement = section_make('THE CUBE', 'tdc-col-glance');
+    const attach: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', 'ATTACH · LATER');
+    attach.type = 'button';
+    attach.disabled = true;
+    attach.title = 'cluster attach starts the cluster session; it comes after the ChRIS steps';
+    cube.append(pairs_make([['SIGN-IN', 'THE TRUSTED DOMAIN\'S OWN'], ['CUBE', cluster.steps.some((step): boolean => step.name === 'chris-deploy' && step.state === 'done') ? `cube.apps.${cluster.cluster ?? ''}` : 'NOT DEPLOYED']]),
+      el('p', 'tdc-prose', 'ATTACH starts the cluster session: a second daemon on the ChRIS backend, signed in through the cluster\'s own sign-in. This session never holds the CUBE token; that one never holds a cloud key.'), attach);
+    return [storage, steps, cube];
+  }
+
+  /**
+   * What verify says when no checks are kept: the step's own line, or that it has not run.
+   *
+   * @param cluster - The cluster.
+   * @returns The words.
+   */
+  private verifyUnkept_render(cluster: ClusterSummary): string {
+    const step = cluster.steps.find((one): boolean => one.name === 'verify');
+    return step !== undefined && step.state !== 'not done' ? `${(step.evidence ?? step.state).toUpperCase()} · CHECKS NOT KEPT` : 'NOT RUN';
+  }
+}

@@ -52,18 +52,15 @@ import {
 /**
  * One group of rows on stage: a listed directory, a query's answer, a
  * study's series. A flat listing passes one.
- *
- * @property key - Names the block, so a repaint can tell blocks apart.
- * @property header - What heads the block, when something does.
- * @property lead - Rows drawn before the ordered rows and outside the
- *   order: never sorted, filtered, counted, selected or given verbs. A
- *   browser's `..` is one.
- * @property rows - The rows the order governs.
  */
 export interface ListingBlock<T> {
+  /** Names the block, so a repaint can tell blocks apart. */
   key: string;
+  /** What heads the block, when something does. */
   header?: HTMLElement;
+  /** Rows drawn before the ordered rows and outside the order: never sorted, filtered, counted, selected or given verbs. A browser's `..` is one. */
   lead?: ReadonlyArray<T>;
+  /** The rows the order governs. */
   rows: ReadonlyArray<T>;
 }
 
@@ -75,13 +72,11 @@ export interface ListingBlock<T> {
  * and `<prefix>-select`. The façade finds them itself from the root, so
  * the pane writes no lookups. The row zone is not found this way: it is
  * declared (`rowZone`), because declaring it changes the grid.
- *
- * @property root - The element the chrome lives under (the pane, or a
- *   stamped body that carries its own frame).
- * @property prefix - The pane's block prefix (`files`, `runs`, `pacs`).
  */
 export interface ListingChrome {
+  /** The element the chrome lives under (the pane, or a stamped body that carries its own frame). */
   root: HTMLElement;
+  /** The pane's block prefix (`files`, `runs`, `pacs`). */
   prefix: string;
 }
 
@@ -90,16 +85,15 @@ export interface ListingChrome {
  *
  * Typed rather than positional: a list of strings would be one more thing
  * whose order two sides have to agree on.
- *
- * @property filter - The order's own summary (`FILTERED n/m`), or empty.
- * @property selecting - Whether SELECT is on.
- * @property selected - How many rows are selected.
- * @property shown - How many of those are on stage under the filter.
  */
 export interface ListingStateParts {
+  /** The order's own summary (`FILTERED n/m`), or empty. */
   filter: string;
+  /** Whether SELECT is on. */
   selecting: boolean;
+  /** How many rows are selected. */
   selected: number;
+  /** How many of those are on stage under the filter. */
   shown: number;
   /** Columns standing aside because the pane is too narrow for them all. */
   shed?: number;
@@ -113,17 +107,13 @@ export interface ListingStateParts {
  * row is indicated. On a listing that declares a row zone the verbs leave
  * the row for the frame and no track is minted, so `width` is not read.
  * A listing that declares no actions keeps its single click.
- *
- * @property width - The track's CSS grid track (`21em`). Required unless
- *   the listing routes its verbs to a row zone.
- * @property of - The verbs for one row. A row offered none keeps its
- *   single click: there is nothing to indicate before acting on it.
- * @property always - Draw every row's verbs at once rather than on
- *   indication; the click then activates, as with no actions at all.
  */
 export interface ListingActions<T> {
+  /** The track's CSS grid track (`21em`). Required unless the listing routes its verbs to a row zone. */
   width?: string;
+  /** The verbs for one row. A row offered none keeps its single click: there is nothing to indicate before acting on it. */
   of: (row: T) => ReadonlyArray<ListingAction<T>>;
+  /** Draw every row's verbs at once rather than on indication; the click then activates, as with no actions at all. */
   always?: boolean;
 }
 
@@ -131,12 +121,11 @@ export interface ListingActions<T> {
  * A pane's own row-level concerns: state that marks a row rather than a
  * column (a refused read, an arrival), and anything else it wants on the
  * element.
- *
- * @property className - Extra classes for the row element.
- * @property decorate - Runs on the built row: title, dataset, whatever.
  */
 export interface ListingRowBuild<T> {
+  /** Extra classes for the row element. */
   className?: (row: T) => string;
+  /** Runs on the built row: title, dataset, whatever. */
   decorate?: (element: HTMLElement, row: T) => void;
   /**
    * Extra classes for the GROUP a row heads when the level has a child:
@@ -147,11 +136,9 @@ export interface ListingRowBuild<T> {
 
 /**
  * What a selection may be told to do.
- *
- * @property verbs - The verbs for the current selection, as key/row pairs
- *   in selection order.
  */
 export interface ListingSelection<T> {
+  /** The verbs for the current selection, as key/row pairs in selection order. */
   verbs: (rows: ReadonlyArray<[string, T]>) => ReadonlyArray<ListingAction<void>>;
 }
 
@@ -188,31 +175,11 @@ export function listingChild_declare<T, C>(
 
 /**
  * What every level of a listing declares: the shape of its rows.
- *
- * @property traits - The columns, in cap order; each carries its track.
- * @property key - A row's identity, the string everything else is keyed by.
- * @property actions - The row verbs, when there are any.
- * @property activate - What activating a row does. With a child level the
- *   row also folds open or closed.
- * @property activatable - Whether a row answers a click at all; absent
- *   means every row does.
- * @property indicated - Told when a row is indicated (a regard write).
- * @property row - The pane's own row-level concerns.
- * @property defaultSort - The initial sort, when the level has a natural one.
- * @property child - The level beneath this one, if any.
- * @property control - The key of the trait whose cell is the row's
- *   CONTROL: the thing that activates it — folds it, on a level with a
- *   child; enters or opens it, on one that replaces the listing.
- *   Navigating and selecting are two intents and must not share a
- *   gesture: a press in this cell activates the row and nothing else — no
- *   indication, no verbs, the field stays lit — while a press anywhere
- *   else on the row indicates it and does not activate. The cell wears
- *   `.listing-control` so it can be drawn as the capsule it is (OPEN,
- *   CLOSE, UP, HERE). Absent, a folding row's click folds and indicates
- *   at once, and a replacing row keeps click-indicates, double-click-goes.
  */
 export interface ListingLevel<T> {
+  /** The columns, in cap order; each carries its track. */
   traits: ReadonlyArray<ListingTrait<T>>;
+  /** A row's identity, the string everything else is keyed by. */
   key: (row: T) => string;
   /**
    * What the KERNEL calls this row — a path, an id — when it is a row the
@@ -227,11 +194,17 @@ export interface ListingLevel<T> {
    * default: a row nothing can name must not wear a number.
    */
   address?: (row: T) => string | undefined;
+  /** The row verbs, when there are any. */
   actions?: ListingActions<T>;
+  /** What activating a row does. With a child level the row also folds open or closed. */
   activate?: (row: T) => void;
+  /** Whether a row answers a click at all; absent means every row does. */
   activatable?: (row: T) => boolean;
+  /** Told when a row is indicated (a regard write). */
   indicated?: (row: T) => void;
+  /** The pane's own row-level concerns. */
   row?: ListingRowBuild<T>;
+  /** The initial sort, when the level has a natural one. */
   defaultSort?: { key: string; dir: 'asc' | 'desc' };
   /**
    * Filter terms that are not columns: `key:text` keeps the rows whose value
@@ -239,48 +212,30 @@ export interface ListingLevel<T> {
    * `tag:`, whose tags are marks beside the title rather than a column).
    */
   terms?: ReadonlyArray<RosterTerm<T>>;
+  /** The level beneath this one, if any. */
   child?: ListingChild<T>;
+  /** The key of the trait whose cell is the row's CONTROL: the thing that activates it — folds it, on a level with a child; enters or opens it, on one that replaces the listing. Navigating and selecting are two intents and must not share a gesture: a press in this cell activates the row and nothing else — no indication, no verbs, the field stays lit — while a press anywhere else on the row indicates it and does not activate. The cell wears `.listing-control` so it can be drawn as the capsule it is (OPEN, CLOSE, UP, HERE). Absent, a folding row's click folds and indicates at once, and a replacing row keeps click-indicates, double-click-goes. */
   control?: string;
 }
 
 /**
  * The root level, plus what only the root has: where it mounts, what
  * chrome it binds, whether it selects, how its state line reads.
- *
- * @property mount - The listing region: the frame seats at its head, the
- *   field opens beneath.
- * @property gridHost - Where `--roster-cols` is written. Defaults to the
- *   mount; a pane whose form stands on the same grid outside the mount
- *   names an ancestor of both.
- * @property chrome - The pane's chrome, when it has any to bind.
- * @property caps - Where the caps row lives: once in the frame (`root`),
- *   or minted afresh at the head of every block (`each`).
- * @property rowZone - The frame's row zone, where a row's verbs live.
- *   A listing whose mount stands in a framed field (a `.mode-frame`
- *   beside it) gets one MINTED there by the façade and need declare
- *   nothing; this names one explicitly for a mount framed some other way.
- *   With a zone no level mints an action track — a row keeps its columns
- *   and the expanse grows into the freed width — and the indicated row's
- *   verbs are drawn in the zone, one beneath another as the frame's other
- *   blocks are, with the readout under them; a selection's verbs ride the
- *   same zone. Verbs arriving in the zone open the frame it stands on; the
- *   last of them leaving retracts it, unless the operator has since
- *   pressed something else on the frame; and the frame retracting (Esc,
- *   the strip, a touch on the field) un-indicates the row, so an
- *   indicated row and an open frame are one state. A listing with no
- *   frame at all keeps the in-row track. A listing that selects must have
- *   a zone: a selection's verbs have nowhere else to go.
- * @property selection - Declared when the listing can select.
- * @property state - Composes the state line from the façade's parts; a
- *   pane prepends its own words here. Null leaves the span untouched.
  */
 export interface ListingDeclaration<T> extends ListingLevel<T> {
+  /** The listing region: the frame seats at its head, the field opens beneath. */
   mount: HTMLElement;
+  /** Where `--roster-cols` is written. Defaults to the mount; a pane whose form stands on the same grid outside the mount names an ancestor of both. */
   gridHost?: HTMLElement;
+  /** The pane's chrome, when it has any to bind. */
   chrome?: ListingChrome;
+  /** Where the caps row lives: once in the frame (`root`), or minted afresh at the head of every block (`each`). */
   caps?: 'root' | 'each';
+  /** The frame's row zone, where a row's verbs live. A listing whose mount stands in a framed field (a `.mode-frame` beside it) gets one MINTED there by the façade and need declare nothing; this names one explicitly for a mount framed some other way. With a zone no level mints an action track — a row keeps its columns and the expanse grows into the freed width — and the indicated row's verbs are drawn in the zone, one beneath another as the frame's other blocks are, with the readout under them; a selection's verbs ride the same zone. Verbs arriving in the zone open the frame it stands on; the last of them leaving retracts it, unless the operator has since pressed something else on the frame; and the frame retracting (Esc, the strip, a touch on the field) un-indicates the row, so an indicated row and an open frame are one state. A listing with no frame at all keeps the in-row track. A listing that selects must have a zone: a selection's verbs have nowhere else to go. */
   rowZone?: HTMLElement;
+  /** Declared when the listing can select. */
   selection?: ListingSelection<T>;
+  /** Composes the state line from the façade's parts; a pane prepends its own words here. Null leaves the span untouched. */
   state?: (parts: ListingStateParts) => string | null;
   /**
    * What the field says when blocks were set but hold no rows: an answer
@@ -367,18 +322,15 @@ interface LevelHost {
 
 /**
  * The one indication a listing holds, whichever level holds it.
- *
- * @property level - The level holding it, as an identity.
- * @property key - The indicated row's key at that level.
- * @property drop - Stands the row down quietly: class off, cell emptied,
- *   no callbacks and no zone change — the claim that replaces it draws.
- * @property restore - Indicates the same row again without telling the
- *   pane, after a repaint or a stage change; false when the row has left.
  */
 interface IndicationClaim {
+  /** The level holding it, as an identity. */
   level: object;
+  /** The indicated row's key at that level. */
   key: string;
+  /** Stands the row down quietly: class off, cell emptied, no callbacks and no zone change — the claim that replaces it draws. */
   drop: () => void;
+  /** Indicates the same row again without telling the pane, after a repaint or a stage change; false when the row has left. */
   restore: () => boolean;
 }
 
