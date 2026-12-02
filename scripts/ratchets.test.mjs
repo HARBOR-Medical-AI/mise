@@ -15,6 +15,9 @@
  *   and `npm run lint:seam` are run, as `package.json` writes them, in a
  *   tree made here with a violation planted under each folder the command
  *   is meant to reach, in `apps/` and `packages/`, `test` and `tests`.
+ * - The modularity config reaches the sources the style guide's reaches,
+ *   and `.mts` and `.cts` beside them, and leaves out only files it names,
+ *   each there and with a reason.
  *
  * Run via `npm run test:ratchets`. Everything it makes is under one folder
  * per run, in the runner's temporary folder (`RUNNER_TEMP`, which a CI
@@ -24,7 +27,7 @@
  * @module
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -195,6 +198,18 @@ for (const lint of lints) {
     const one = lint_run([...cleanFiles, [path, lint.text]]);
     expect_that(`npm run ${lint.script} fails on a violation in ${path}`, one.status !== 0 && one.said.includes(path) && one.said.includes(lint.rule), one.said.slice(0, 400));
   }
+}
+
+// The modularity checks reach what the style guide's lint reaches, and leave out only named files, each with a reason.
+{
+  const styleGuide = (await import(join(repo, 'eslint.config.mjs'))).default;
+  const modularity = await import(join(repo, 'eslint.modularity.config.mjs'));
+  const styleFiles = styleGuide.find((block) => block.files?.includes('packages/*/src/**/*.ts'))?.files;
+  const modularityFiles = modularity.default.map((block) => block.files).filter((files) => files !== undefined);
+  expect_that('the modularity config reaches the style guide\'s sources, and .mts and .cts beside them', styleFiles !== undefined && modularityFiles.length === 1 && JSON.stringify(modularityFiles[0]) === JSON.stringify(styleFiles.map((pattern) => pattern.replace(/\*\.ts$/, '*.{ts,mts,cts}'))), `${JSON.stringify(styleFiles)} ${JSON.stringify(modularityFiles)}`);
+  const unexplained = modularity.MODULARITY_EXCLUDED.filter((one) => typeof one.reason !== 'string' || one.reason.length < 10 || !existsSync(join(repo, one.file)));
+  expect_that('every file the modularity checks leave out is there and says why', unexplained.length === 0, JSON.stringify(unexplained));
+  expect_that('the modularity config ignores exactly the files it names', JSON.stringify(modularity.default[0].ignores) === JSON.stringify(modularity.MODULARITY_EXCLUDED.map((one) => one.file)), JSON.stringify(modularity.default[0].ignores));
 }
 
 // The coverage ratchet, over trees made here: a summary as jest writes it, and floors beside it.
@@ -811,5 +826,5 @@ for (const lint of lints) {
   expect_that('the repository as it stands passes the host gate', realGate.status === 0, `${realGate.stdout}${realGate.stderr}`.slice(-400));
 }
 
-console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the host gate, the packed entry points, and the reach of the test and seam lints all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
+console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the host gate, the packed entry points, and the reach of the test, seam and modularity lints all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);

@@ -13,6 +13,18 @@
  *   file ESLint cannot read fails; a workspace whose sources give ESLint
  *   no file fails; no baseline fails; a second `--bootstrap` is refused;
  *   and a ceiling raised beside its count fails against the base.
+ * - The modularity checks, run as `npm run lint:modularity` runs them
+ *   (another config, another baseline, every finding listed), over a
+ *   second tree: blank lines and comments are not counted; a first
+ *   baseline of their own; every over-limit function and file listed with
+ *   its size on a pass; a function grown, and one put in place of one
+ *   taken out, both at a flat count, listed as touched by the change; a
+ *   function that grew past the limit from inside, its first line not
+ *   touched, put first when the rule rises; a raised ceiling refused
+ *   against the base; a fall that names the command that lowers it; no
+ *   offender hidden by a comment that turns a rule off, by being an IIFE,
+ *   or by being in `.mts` or `.cts`; and the style guide's run, beside it,
+ *   writing nothing of theirs.
  *
  * Run via `npm run test:lint`. What it makes is under one folder per run
  * in the runner's temporary folder (`RUNNER_TEMP`) or the system's, named
@@ -79,7 +91,7 @@ for (const [what, text, words] of [
 const run = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'lint-ratchet-test-'));
 const tree = join(run, 'tree');
 mkdirSync(join(tree, 'scripts', 'lib'), { recursive: true });
-for (const file of ['eslint-ratchet.mjs', 'lib/eslintCounts.mjs', 'lib/ratchetBase.mjs']) copyFileSync(join(here, file), join(tree, 'scripts', file));
+for (const file of ['eslint-ratchet.mjs', 'lib/eslintCounts.mjs', 'lib/ratchetBase.mjs', 'lib/ratchetWrite.mjs']) copyFileSync(join(here, file), join(tree, 'scripts', file));
 copyFileSync(join(repo, 'eslint.config.mjs'), join(tree, 'eslint.config.mjs'));
 // The repository's own installed tools, so ESLint, its plugins and TypeScript are the ones the repository uses.
 symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'), 'dir');
@@ -305,6 +317,95 @@ git('add', '-A');
 file_put(join(tree, 'packages/gamma/src/readme.txt'), 'no source here\n');
 const emptyWorkspace = ratchet_run(withBaseline);
 expect_that('a workspace whose sources yield no file to ESLint fails', emptyWorkspace.status === 1 && emptyWorkspace.said.includes('packages/gamma: its sources yielded no file to ESLint'), emptyWorkspace.said);
+
+// ---- The modularity checks: another config and another baseline, every finding listed, over a tree of their own.
+const mtree = join(run, 'modularity');
+mkdirSync(join(mtree, 'scripts', 'lib'), { recursive: true });
+for (const file of ['eslint-ratchet.mjs', 'lib/eslintCounts.mjs', 'lib/ratchetBase.mjs', 'lib/ratchetWrite.mjs']) copyFileSync(join(here, file), join(mtree, 'scripts', file));
+for (const config of ['eslint.config.mjs', 'eslint.modularity.config.mjs']) copyFileSync(join(repo, config), join(mtree, config));
+symlinkSync(join(repo, 'node_modules'), join(mtree, 'node_modules'), 'dir');
+const repoScripts = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts;
+file_put(join(mtree, 'package.json'), JSON.stringify({ name: 'modularity-test-tree', private: true, type: 'module', scripts: { lint: repoScripts.lint, 'lint:modularity': repoScripts['lint:modularity'] } }));
+file_put(join(mtree, '.gitignore'), 'node_modules\n');
+file_put(join(mtree, 'packages/alpha/tsconfig.json'), TSCONFIG);
+file_put(join(mtree, 'apps/beta/tsconfig.json'), TSCONFIG);
+/** A function of `lines` counted lines (its first and last included), `padding` blank and comment lines among them besides. */
+const function_make = (name, lines, padding = 0) => `export function ${name}(): number {\n  let total: number = 0;\n${Array.from({ length: lines - 4 }, (_unused, at) => `  total += ${at};`).join('\n')}\n${'\n  // not counted\n'.repeat(padding)}  return total;\n}\n`;
+file_put(join(mtree, 'packages/alpha/src/long.ts'), `${function_make('tooLong', 81)}${function_make('atLimit', 80, 30)}`);
+/** A file of `lines` counted lines, with blank lines and comments besides. */
+const file_make = (lines) => `${Array.from({ length: lines }, (_unused, at) => `export const c${at}: number = ${at};\n\n// not counted`).join('\n')}\n`;
+file_put(join(mtree, 'apps/beta/src/big.ts'), file_make(801));
+file_put(join(mtree, 'apps/beta/src/limit.ts'), file_make(800));
+const mgit = (...args) => execFileSync('git', args, { cwd: mtree, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+mgit('init', '-q', '-b', 'main');
+for (const [key, value] of [['user.email', 'ratchet@example.invalid'], ['user.name', 'ratchet'], ['commit.gpgsign', 'false']]) mgit('config', key, value);
+const mcommit = (message) => { mgit('add', '-A'); mgit('commit', '-q', '-m', message); return mgit('rev-parse', 'HEAD'); };
+const mNoBaseline = mcommit('a tree with long functions and files, and no baseline');
+/** Runs an npm script in the modularity tree with a base named. */
+function modularity_run(base, script, ...flags) {
+  const ran = spawnSync('npm', ['run', '-s', script, '--', ...flags], { cwd: mtree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, RATCHET_BASE: base } });
+  return { status: ran.status, said: `${ran.stdout}${ran.stderr}` };
+}
+const MBASELINE = join(mtree, 'scripts/modularity-baseline.json');
+const mNone = modularity_run(mNoBaseline, 'lint:modularity');
+expect_that('with no modularity baseline the check fails, naming that baseline', mNone.status === 1 && mNone.said.includes('scripts/modularity-baseline.json does not exist'), mNone.said);
+const mFirst = modularity_run(mNoBaseline, 'lint:modularity', '--bootstrap');
+const mWritten = existsSync(MBASELINE) ? readFileSync(MBASELINE, 'utf8') : '';
+expect_that('--bootstrap writes the modularity baseline: one function and one file over, the padded ones at their limits not counted',
+  mFirst.status === 0 && mWritten === baseline_write({ 'packages/alpha': { 'max-lines-per-function': 1 }, 'apps/beta': { 'max-lines': 1 } }), `${mFirst.said} ${mWritten}`);
+// The style guide's run beside it: its own baseline, none of these rules, the modularity baseline untouched.
+const styleFirst = modularity_run(mNoBaseline, 'lint', '--bootstrap');
+const styleWritten = existsSync(join(mtree, 'scripts/eslint-baseline.json')) ? readFileSync(join(mtree, 'scripts/eslint-baseline.json'), 'utf8') : '';
+expect_that('the style guide\'s run writes its own baseline, with no size rule in it, and leaves the modularity baseline as it was',
+  styleFirst.status === 0 && styleWritten !== '' && !styleWritten.includes('max-lines') && readFileSync(MBASELINE, 'utf8') === mWritten, `${styleFirst.said} ${styleWritten}`);
+const mWithBaseline = mcommit('the first baselines');
+const mPass = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('at its ceilings it passes, listing the function and the file with their sizes',
+  mPass.status === 0 && mPass.said.includes("packages/alpha/src/long.ts:1-81 Function 'tooLong' has too many lines (81). Maximum allowed is 80.") && /apps\/beta\/src\/big\.ts:\d+-\d+ File has too many lines \(801\)/.test(mPass.said) && mPass.said.includes('none touched by this change; all (1)') && !mPass.said.includes('atLimit') && !mPass.said.includes('limit.ts'), mPass.said);
+// Grown by five lines, at a flat count: listed, with its new size, as touched by the change.
+const LONG = readFileSync(join(mtree, 'packages/alpha/src/long.ts'), 'utf8');
+file_put(join(mtree, 'packages/alpha/src/long.ts'), LONG.replace('  total += 10;\n', '  total += 10;\n  total += 10;\n  total += 10;\n  total += 10;\n  total += 10;\n  total += 10;\n'));
+const mGrown = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a function grown at a flat count passes, listed with its size as touched by the change',
+  mGrown.status === 0 && /touched by this change \(1\):\n\s+packages\/alpha\/src\/long\.ts:1-86 Function 'tooLong' has too many lines \(86\)/.test(mGrown.said), mGrown.said);
+// One taken out and another put in, at a flat count: the new one is listed as touched.
+file_put(join(mtree, 'packages/alpha/src/long.ts'), `${function_make('tooLong', 40)}${function_make('atLimit', 80, 30)}`);
+file_put(join(mtree, 'packages/alpha/src/other.ts'), function_make('newcomer', 95));
+const mSwapped = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a new function in place of one taken out, at a flat count, passes, listed as touched by the change',
+  mSwapped.status === 0 && /touched by this change \(1\):\n\s+packages\/alpha\/src\/other\.ts:1-95 Function 'newcomer' has too many lines \(95\)/.test(mSwapped.said) && !mSwapped.said.includes("'tooLong'"), mSwapped.said);
+mgit('checkout', '-q', '--', '.');
+renameSync(join(mtree, 'packages/alpha/src/other.ts'), join(run, 'modularity-other.ts'));
+// A function grown past the limit from inside, its first line untouched: put first when the rule rises.
+const insideAt = LONG.lastIndexOf('  total += 70;\n');
+file_put(join(mtree, 'packages/alpha/src/long.ts'), `${LONG.slice(0, insideAt)}  total += 69;\n${LONG.slice(insideAt)}`);
+const mInside = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a function grown past the limit from inside fails and is put first, though its first line is not touched',
+  mInside.status === 1 && /packages\/alpha: 2 findings of max-lines-per-function, its ceiling is 1\. On lines this change added or changed \(1\):\n\s+packages\/alpha\/src\/long\.ts:82:\d+ Function 'atLimit'/.test(mInside.said), mInside.said);
+// Its ceiling raised beside it: the base says no.
+writeFileSync(MBASELINE, baseline_write({ 'packages/alpha': { 'max-lines-per-function': 2 }, 'apps/beta': { 'max-lines': 1 } }));
+const mRaised = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a modularity ceiling raised beside its count fails against the base', mRaised.status === 1 && mRaised.said.includes('packages/alpha: the ceiling of max-lines-per-function is 2 here and was 1 at the base'), mRaised.said);
+writeFileSync(MBASELINE, mWritten);
+mgit('checkout', '-q', '--', '.');
+// The file brought under the limit: the fall names the command that lowers this baseline.
+file_put(join(mtree, 'apps/beta/src/big.ts'), file_make(700));
+const mFallen = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a fall names the modularity baseline and the command that lowers it',
+  mFallen.status === 1 && mFallen.said.includes('apps/beta: max-lines fell to 0 (ceiling 1)') && mFallen.said.includes('Lower it in scripts/modularity-baseline.json') && mFallen.said.includes('--config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --lower'), mFallen.said);
+mgit('checkout', '-q', '--', '.');
+// Nothing hides an offender: a comment that turns a rule off, a function called where it is written, a source
+// in .mts or .cts. Each is counted, and the comments the config ignores are neither findings nor faults.
+file_put(join(mtree, 'packages/alpha/src/hidden.ts'), `// eslint-disable-next-line max-lines-per-function\n${function_make('hidden', 90)}export const fromIife: number = (() => {\n  let total: number = 0;\n${Array.from({ length: 82 }, (_unused, at) => `  total += ${at};`).join('\n')}\n  return total;\n})();\n`);
+file_put(join(mtree, 'apps/beta/src/module.mts'), function_make('moduleLong', 85));
+file_put(join(mtree, 'apps/beta/src/common.cts'), `/* eslint-disable max-lines */\n${file_make(801)}`);
+const mHidden = modularity_run(mWithBaseline, 'lint:modularity');
+expect_that('a disabling comment, an IIFE, and sources in .mts and .cts hide no offender',
+  mHidden.status === 1 && mHidden.said.includes('packages/alpha: 3 findings of max-lines-per-function, its ceiling is 1') && mHidden.said.includes("packages/alpha/src/hidden.ts:2-91 Function 'hidden' has too many lines (90)")
+  && /packages\/alpha\/src\/hidden\.ts:92-177 Arrow function has too many lines \(86\)/.test(mHidden.said) && mHidden.said.includes('apps/beta: 1 findings of max-lines-per-function, its ceiling is 0') && mHidden.said.includes("apps/beta/src/module.mts:1-85 Function 'moduleLong' has too many lines (85)")
+  && mHidden.said.includes('apps/beta: 2 findings of max-lines, its ceiling is 1') && /apps\/beta\/src\/common\.cts:\d+-\d+ File has too many lines \(801\)/.test(mHidden.said) && !mHidden.said.includes('noInlineConfig'), mHidden.said);
+for (const made of ['packages/alpha/src/hidden.ts', 'apps/beta/src/module.mts', 'apps/beta/src/common.cts']) renameSync(join(mtree, made), join(run, `modularity-${made.split('/').pop()}`));
+expect_that('with those taken out it passes again', modularity_run(mWithBaseline, 'lint:modularity').status === 0);
 
 console.log(failed === 0 ? `lint ratchet: its judging, and the ratchet over a made tree, hold (made in ${run})` : `lint ratchet test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);

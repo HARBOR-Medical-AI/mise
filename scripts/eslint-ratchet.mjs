@@ -35,9 +35,28 @@
  * written whole or not at all. `--root <folder>` lints another tree.
  *
  * When a rule rises, every finding of that rule in that workspace is
- * printed, by file and line, none left out: those on lines the change
- * added or changed first, since the new one is likeliest there, then the
- * rest, since a change can make a finding on a line nobody touched.
+ * printed, by file and line, none left out: those whose span (a finding's
+ * first line to its last) holds a line the change added or changed first,
+ * since the new one is likeliest there, then the rest, since a change can
+ * make a finding on a line nobody touched.
+ *
+ * `--config <file>` lints with another ESLint config than
+ * `eslint.config.mjs`, and `--baseline <file>` holds the findings to
+ * another baseline than `scripts/eslint-baseline.json` (both from the
+ * root). The modularity checks run this way (`npm run lint:modularity`):
+ * `eslint.modularity.config.mjs`, `scripts/modularity-baseline.json`.
+ * `--sites` prints every finding on every run, pass or fail, per
+ * workspace and largest first (by the size a message gives in
+ * parentheses), those touched by the change first: so a function that
+ * grew, or a new one in place of one taken out, shows while the count
+ * stays where it was. `--extensions <list>` names the extensions of the
+ * sources linted (`ts` unless named; the modularity checks take `ts,mts,cts`).
+ * A config that allows no inline comment (`noInlineConfig`, as the
+ * modularity config does) has ESLint say of each that it had no effect;
+ * that is meant, and is neither a finding nor a fault.
+ * `--concurrency <n|off|auto>` is ESLint's
+ * (default `auto`): the modularity checks need no type information and
+ * run quickest with `off`.
  *
  * One run at a time writes the baseline: `--lower` and `--bootstrap`
  * claim it before they read it, and a run that finds it claimed writes
@@ -47,16 +66,13 @@
  * @module
  */
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { base_resolve, fileAtCommit_read } from './lib/ratchetBase.mjs';
 import { baseline_read, baseline_write, ceilings_lower, ceilings_risen, counts_judge, DIRECTIVE_RULE } from './lib/eslintCounts.mjs';
-
-/** The baseline file, from the repository's root. */
-const BASELINE_FILE = 'scripts/eslint-baseline.json';
+import { baseline_put, changed_read, span_touched, writer_claim } from './lib/ratchetWrite.mjs';
 
 const args = process.argv.slice(2);
 /** Takes a flag out of the arguments. */
@@ -76,7 +92,20 @@ const root = resolve(option_take('--root') ?? fileURLToPath(new URL('..', import
 const only = option_take('--only');
 const bootstrap = flag_take('--bootstrap');
 const lower = flag_take('--lower');
+const sites = flag_take('--sites');
+const configFile = option_take('--config');
+/** The extensions of the sources linted, `ts` unless named (`--extensions ts,mts,cts`). */
+const extensions = (option_take('--extensions') ?? 'ts').split(',').filter((extension) => extension !== '');
+/** ESLint's `concurrency`: a number, `off` or `auto` (the default); a config without type information runs best with `off`. */
+const concurrencyGiven = option_take('--concurrency') ?? 'auto';
+const concurrency = /^[0-9]+$/.test(concurrencyGiven) ? Number(concurrencyGiven) : concurrencyGiven;
+/** The baseline file, from the repository's root. */
+const BASELINE_FILE = option_take('--baseline') ?? 'scripts/eslint-baseline.json';
 const baselinePath = join(root, BASELINE_FILE);
+/** The command that lowers this baseline's ceilings, for the words. */
+const LOWER_COMMAND = configFile === undefined && BASELINE_FILE === 'scripts/eslint-baseline.json'
+  ? 'npm run lint -- --lower'
+  : `node scripts/eslint-ratchet.mjs${configFile === undefined ? '' : ` --config ${configFile}`} --baseline ${BASELINE_FILE} --lower`;
 
 /**
  * The workspaces with sources: every folder under `packages/` and `apps/` that has a `src`.
@@ -99,14 +128,14 @@ const workspaces = workspaces_list().filter((workspace) => only === undefined ||
 const faults = [];
 if (workspaces.length === 0) faults.push(only === undefined ? `no workspace with a src folder under ${root}: nothing was linted` : `no workspace ${only} with a src folder`);
 
-const eslint = new ESLint({ cwd: root, concurrency: 'auto', errorOnUnmatchedPattern: false });
+const eslint = new ESLint({ cwd: root, concurrency, errorOnUnmatchedPattern: false, ...(configFile === undefined ? {} : { overrideConfigFile: join(root, configFile) }) });
 /** Counts per workspace and rule. */
 const counts = {};
-/** Findings per workspace and rule: the file (from the root), the line, the column and the message's first line. */
+/** Findings per workspace and rule: the file (from the root), the first and last line, the column and the message's first line. */
 const findings = {};
 let files = 0;
 for (const workspace of workspaces) {
-  const results = await eslint.lintFiles([`${workspace}/src/**/*.ts`]);
+  const results = await eslint.lintFiles(extensions.map((extension) => `${workspace}/src/**/*.${extension}`));
   // A workspace whose sources gave ESLint nothing has not been checked.
   if (results.length === 0) faults.push(`${workspace}: its sources yielded no file to ESLint: the workspace was not linted`);
   files += results.length;
@@ -117,6 +146,8 @@ for (const workspace of workspaces) {
         faults.push(`${file}:${message.line ?? 0}: ESLint could not read it: ${message.message}`);
         continue;
       }
+      // A config that allows no inline comment says of each one that it had no effect: so it is meant.
+      if (message.ruleId === null && /has no effect because you have 'noInlineConfig' setting/.test(message.message)) continue;
       // A message with no rule is a comment that disables a rule nothing broke; with the config's own
       // warning about a file it does not cover it is a fault of the patterns, said as one.
       if (message.ruleId === null && !/disable directive/i.test(message.message)) {
@@ -126,7 +157,7 @@ for (const workspace of workspaces) {
       const rule = message.ruleId ?? DIRECTIVE_RULE;
       counts[workspace] ??= {};
       counts[workspace][rule] = (counts[workspace][rule] ?? 0) + 1;
-      ((findings[workspace] ??= {})[rule] ??= []).push({ file, line: message.line, column: message.column, message: message.message.split('\n')[0] });
+      ((findings[workspace] ??= {})[rule] ??= []).push({ file, line: message.line, endLine: message.endLine ?? message.line, column: message.column, message: message.message.split('\n')[0] });
     }
   }
 }
@@ -150,62 +181,9 @@ try {
 }
 const baseSaid = base === null ? '' : ` (base: ${base.how}, ${base.sha.slice(0, 8)})`;
 
-/**
- * Writes the baseline whole or not at all: to a file beside it, then moved into its place.
- *
- * @param {Record<string, Record<string, number>>} next - The ceilings to write.
- */
-function baseline_put(next) {
-  // A scratch file of this process's own: no other writer's is ever moved into place by this one.
-  const beside = `${baselinePath}.writing.${process.pid}`;
-  writeFileSync(beside, baseline_write(next));
-  renameSync(beside, baselinePath);
-}
-
-/**
- * Claims the baseline for writing, for the rest of this process: one writer at a time reads it, works out
- * what to write and writes it, so two runs lowering different workspaces cannot each write over the other's
- * change.
- *
- * The claim is a file beside the baseline that holds the claimant's process id. It is made whole or not at
- * all: written under a name of this process's own, then linked to the claim's name, which fails if the
- * claim is there. So a claim is never seen empty or half-written, and there is no moment in which two runs
- * each believe they made it. A claim that is there is never taken over, by anyone: a run that finds one
- * writes nothing. If its holder is still running, it says to run again; if not (a run that was killed), it
- * says so and names the file to remove, which is a person's to do after looking. The claim is let go when
- * this process ends, and only if it is still this process's.
- *
- * @returns {string | null} Null when the claim is this process's; otherwise why not.
- */
-function writer_claim() {
-  const claim = `${baselinePath}.lock`;
-  const mine = `${claim}.${process.pid}`;
-  try {
-    writeFileSync(mine, String(process.pid));
-    try {
-      linkSync(mine, claim);
-    } finally {
-      unlinkSync(mine);
-    }
-  } catch (error) {
-    if (error.code !== 'EEXIST') return `the baseline could not be claimed for writing: ${error.message}`;
-    let said = '';
-    try { said = readFileSync(claim, 'utf8').trim(); } catch { /* gone again already: the next run will find it free */ }
-    const holder = /^[0-9]+$/.test(said) ? Number(said) : null;
-    let running = false;
-    if (holder !== null) { try { process.kill(holder, 0); running = true; } catch (probe) { running = probe.code === 'EPERM'; } }
-    if (running) return `another run is writing ${BASELINE_FILE} (process ${holder}): nothing was written by this one; run it again`;
-    return `${BASELINE_FILE}.lock is there and nothing was written: it was left by a run that is no longer running${holder === null ? '' : ` (process ${holder})`}. Look that no ratchet is running, remove that file, and run again`;
-  }
-  process.on('exit', () => {
-    // Let go only of a claim that is still this process's.
-    try { if (readFileSync(claim, 'utf8').trim() === String(process.pid)) unlinkSync(claim); } catch { /* already gone */ }
-  });
-  return null;
-}
 // A mode that writes claims the baseline before it reads it: what it merges into is then what it writes over.
 if (bootstrap || lower) {
-  const refused = writer_claim();
+  const refused = writer_claim(baselinePath, BASELINE_FILE);
   if (refused !== null) {
     console.error(`eslint-ratchet: ${refused}`);
     process.exit(1);
@@ -224,7 +202,7 @@ if (bootstrap) {
     console.error(`eslint-ratchet: no baseline written: ${refusals.join('; ')}`);
     process.exit(1);
   }
-  baseline_put(counts);
+  baseline_put(baselinePath, baseline_write(counts));
   console.log(`eslint-ratchet: wrote ${BASELINE_FILE}: ${total} findings over ${workspaces.length} workspaces (${files} files, ${seconds} s).`);
   process.exit(0);
 }
@@ -266,43 +244,14 @@ if (lower) {
     console.error(`eslint-ratchet: nothing lowered: ${over.join('; ')}${baseSaid}`);
     process.exit(1);
   }
-  baseline_put(next);
+  baseline_put(baselinePath, baseline_write(next));
   console.log(`eslint-ratchet: lowered ${fallen.length} ceiling(s) in ${BASELINE_FILE}; none raised.`);
   process.exit(0);
 }
 
-/**
- * The lines this change added or changed in the files it touched, so that a rule that rose can be shown
- * with its likeliest new findings first. Each file is asked about by itself, so no path is ever read out
- * of git's printing of one.
- *
- * @returns {Map<string, { all: boolean, lines: Set<number> }> | null} For each file that differs from the base, its added and changed lines (`all` for a file git does not track yet); null when the base is not known.
- */
-function changed_read() {
-  if (base === null) return null;
-  const run = (gitArgs) => execFileSync('git', gitArgs, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
-  const changed = new Map();
-  try {
-    for (const path of run(['ls-files', '--others', '--exclude-standard', '-z']).split('\0')) if (path !== '') changed.set(path, { all: true, lines: new Set() });
-    for (const path of run(['diff', '--name-only', '-z', '--diff-filter=d', base.sha, '--']).split('\0')) {
-      if (path === '' || changed.has(path)) continue;
-      const lines = new Set();
-      // No context lines: each hunk's header names exactly the lines that are new in this tree.
-      for (const line of run(['diff', '--unified=0', '--no-color', '--no-ext-diff', base.sha, '--', path]).split('\n')) {
-        const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-        if (hunk === null) continue;
-        const first = Number(hunk[1]);
-        const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-        for (let at = first; at < first + count; at++) lines.add(at);
-      }
-      changed.set(path, { all: false, lines });
-    }
-  } catch {
-    return null;
-  }
-  return changed;
-}
-const changed = risen.length === 0 ? null : changed_read();
+const changed = risen.length === 0 && !sites ? null : changed_read(base, root);
+/** Whether a finding's span holds a line this change added or changed. */
+const finding_touched = (finding) => span_touched(changed, finding.file, finding.line, finding.endLine);
 for (const one of risen) {
   const found = findings[one.workspace]?.[one.rule] ?? [];
   // A finding on a line this change added or changed is the likeliest new one, and comes first. It is not
@@ -311,8 +260,7 @@ for (const one of risen) {
   const onChanged = [];
   const others = [];
   for (const finding of found) {
-    const lines = changed?.get(finding.file);
-    if (lines !== undefined && (lines.all || lines.lines.has(finding.line))) onChanged.push(finding);
+    if (finding_touched(finding)) onChanged.push(finding);
     else others.push(finding);
   }
   const list = (some) => some.map((finding) => `      ${finding.file}:${finding.line}:${finding.column} ${finding.message}`).join('\n');
@@ -322,7 +270,25 @@ for (const one of risen) {
   faults.push(`${one.workspace}: ${one.count} findings of ${one.rule}, its ceiling is ${one.ceiling}. ${parts.join('\n    ')}`);
 }
 for (const one of fallen) {
-  faults.push(`${one.workspace}: ${one.rule} fell to ${one.count} (ceiling ${one.ceiling}) — good. Lower it in ${BASELINE_FILE} as part of this change (npm run lint -- --lower), so the improvement locks in.`);
+  faults.push(`${one.workspace}: ${one.rule} fell to ${one.count} (ceiling ${one.ceiling}) — good. Lower it in ${BASELINE_FILE} as part of this change (${LOWER_COMMAND}), so the improvement locks in.`);
+}
+
+if (sites) {
+  // Every finding, pass or fail: a grown function, or a new one in place of one taken out, leaves the count
+  // where it was, and shows here, among those touched by the change, with its size.
+  /** The size a message gives in parentheses (`has too many lines (123)`); zero when it gives none. */
+  const size_read = (finding) => Number(/\((\d+)\)/.exec(finding.message)?.[1] ?? 0);
+  const list = (some) => some.map((finding) => `      ${finding.file}:${finding.line}-${finding.endLine} ${finding.message}`);
+  const out = [];
+  for (const workspace of Object.keys(findings).sort()) {
+    const all = Object.values(findings[workspace]).flat().sort((one, other) => size_read(other) - size_read(one) || one.file.localeCompare(other.file) || one.line - other.line);
+    const touched = all.filter(finding_touched);
+    const rest = all.filter((finding) => !finding_touched(finding));
+    out.push(`  ${workspace} (${all.length}):`);
+    if (touched.length > 0) out.push(`    touched by this change (${touched.length}):`, ...list(touched));
+    if (rest.length > 0) out.push(`    ${touched.length > 0 ? 'the rest' : changed === null ? 'the base is not known, so none can be put first; all' : 'none touched by this change; all'} (${rest.length}):`, ...list(rest));
+  }
+  console.log(out.length === 0 ? 'eslint-ratchet: no finding anywhere.' : `eslint-ratchet: every finding, per workspace, largest first:\n${out.join('\n')}`);
 }
 
 if (faults.length > 0) {
