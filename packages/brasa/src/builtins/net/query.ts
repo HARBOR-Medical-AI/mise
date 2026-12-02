@@ -488,19 +488,31 @@ function criteria_format(criteria: Record<string, string>): string {
  *
  * Substituted in the DECODED payload, which is what the model, the table,
  * the CSV and the console line are all built from — so one substitution
- * reaches every one of them and none of them has to know.
+ * reaches every one of them and none of them has to know. The QUESTION is
+ * stood in for too: a cohort's patient rows are built from what was asked,
+ * not from what came back, and a question that could not be asked carries
+ * a reason that may spell the record number it was asking after.
  *
  * @param answer - What came back.
  * @returns The same answer, saying nothing identifying.
  */
 function answer_stoodIn(answer: QueryAnswer): QueryAnswer {
-  if (answer.result === null) return answer;
+  const asked: QueryAsk = answer.ask;
+  const ask: QueryAsk = {
+    ...asked,
+    criteria: criteria_standIn(asked.criteria),
+    ...(asked.patientId === undefined
+      ? {}
+      : { patientId: criteria_standIn({ [PATIENT_KEY]: asked.patientId })[PATIENT_KEY] ?? '' }),
+  };
   return {
     ...answer,
-    result: {
+    ask,
+    result: answer.result === null ? null : {
       ...answer.result,
       decoded: { ...answer.result.decoded, json: answer_standIn(answer.result.decoded.json) },
     },
+    ...(answer.error === undefined ? {} : { error: expression_standIn(answer.error, [asked]) }),
   };
 }
 
@@ -1112,7 +1124,10 @@ export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
       : queryTerms_parse(queryExpr));
   if (terms === null) {
     exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`query: Invalid expression: "${queryExpr}". Use Key:Value pairs (e.g. PatientID:1234) or JSON.`)}\n`);
+    // A line that would not parse cannot be stood in for value by value, so
+    // under --anon it is not echoed at all: it may still carry a record number.
+    const echoed: string = anon ? '' : `: "${queryExpr}"`;
+    return envelope_error('', undefined, `${chalk.red(`query: Invalid expression${echoed}. Use Key:Value pairs (e.g. PatientID:1234) or JSON.`)}\n`);
   }
 
   // Resolve the PACS servers. Several is a QUERY across them; one is the
@@ -1227,6 +1242,9 @@ export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
   // necessarily what was typed: `--patients 1234` names a patient without
   // an expression to carry it.
   const askExpr: string = criteria_format(criteria);
+  // What the operator typed, said in the same tokens the rows carry — on
+  // the spinner as on the answer, since both are read off the same screen.
+  const shownExpr: string = anon ? criteria_format(criteria_standIn(criteria)) : askExpr;
 
   let result: QueryCreateResult | null = null;
   let answeredAt: string | null = null;
@@ -1240,7 +1258,7 @@ export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
   }
 
   if (result === null) {
-    spinner.start(`Querying PACS for ${askExpr}...`, true);
+    spinner.start(`Querying PACS for ${shownExpr}...`, true);
     result = await pacsQuery_createAndWait(
       askExpr,
       title,
@@ -1254,10 +1272,12 @@ export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
     let errOut: string = '';
     const errs = errorStack.stack_getAll?.() ?? [];
     if (errs.length) {
-      // Carry the stack directly: in -c/-f mode nothing else will.
+      // Carry the stack directly: in -c/-f mode nothing else will. A reason
+      // may quote the question, record number and all, so it is said in
+      // the tokens the rest of the answer would have carried.
       errs.forEach((err: unknown) => {
         const msg: string = typeof err === 'string' ? err : ((err as { message?: string }).message ?? String(err));
-        errOut += `${chalk.red(msg)}\n`;
+        errOut += `${chalk.red(anon ? expression_standIn(msg, asks) : msg)}\n`;
       });
     } else {
       errOut += `${chalk.red('query: Failed — check connection and PACS server context.')}\n`;
@@ -1276,9 +1296,6 @@ export async function queryLine_run(args: QueryLine): Promise<CommandEnvelope> {
   if (anon) {
     result = { ...result, decoded: { ...result.decoded, json: answer_standIn(result.decoded.json) } };
   }
-  // What the operator typed, said in the same tokens the rows carry.
-  const shownExpr: string = anon ? criteria_format(criteria_standIn(criteria)) : askExpr;
-
   let renderedResult: string | null = null;
 
 
