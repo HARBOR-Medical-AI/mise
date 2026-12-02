@@ -278,15 +278,6 @@ class ErrorStack {
 export const errorStack: ErrorStack = ErrorStack.instance_get({ functionNamePadWidth: 40 });
 
 /**
- * Reconfigures the error stack with new options.
- *
- * @param options - The new configuration options.
- */
-export function errorStack_configure(options: ErrorStackOptions): void {
-  ErrorStack.instance_get(options);
-}
-
-/**
  * Get all messages of a specific type from the global error stack.
  *
  * @param type - The message type to filter by.

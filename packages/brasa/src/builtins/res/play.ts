@@ -554,9 +554,10 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
       // resolves its references the way it resolves every other line's.
       sink_dataLine(chalk.cyan(`▸ ${line.text}`));
 
-      // A line failed when it refused or set the exit status. The status is
-      // cleared before each line, so one an earlier command left set (before
-      // the play, or by a line that passed) is never this line's.
+      // A line failed when its exit status says so: a refusal sets it, and
+      // `a || b` ends with `b`'s. The status is cleared before each line, so
+      // one an earlier command left set (before the play, or by a line that
+      // passed) is never this line's.
       exitCode_set(0);
       const envelopes: CommandEnvelope[] = await line_execute(line.text);
       ran += 1;
@@ -566,9 +567,7 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
         declinedAt = line.number;
         break;
       }
-      const refused: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error')
-        || exitCode_read() !== 0;
-      if (refused) {
+      if (exitCode_read() !== 0) {
         // A workflow whose first half failed has a second half that is
         // noise: the play stops where the trouble is.
         sink_errLine(chalk.red(`✗ ${parsed.manifest}:${line.number} refused — stopping.`));

@@ -275,11 +275,11 @@ async function joblet_run(joblet: Joblet, context: JobContext, cwd: string): Pro
     if (envelope.renderedErr) sink.err_write(envelope.renderedErr.endsWith('\n') ? envelope.renderedErr : `${envelope.renderedErr}\n`);
   }
   sink.flush();
-  const failed: boolean = exit !== 0 || envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error');
-  if (!failed) return;
-  context.data_set('exit', exit === 0 ? 1 : exit);
+  // The line's status says whether it failed: `a || b` whose `a` failed and `b` did not is done.
+  if (exit === 0) return;
+  context.data_set('exit', exit);
   const lastErr: string = envelopes.map((envelope: CommandEnvelope): string => ansi_strip(envelope.renderedErr ?? '')).join('').trim().split('\n').pop() ?? '';
-  throw new Error(lastErr !== '' ? lastErr : `exit ${exit === 0 ? 1 : exit}`);
+  throw new Error(lastErr !== '' ? lastErr : `exit ${exit}`);
 }
 
 /**

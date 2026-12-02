@@ -96,7 +96,7 @@ describe('a transfer is carried by the client of whoever is connected when it is
     mockClientCreate.mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValueOnce(firstAgain);
     const connect = async (user: string, token: string): Promise<void> => {
       mockAuthToken.mockResolvedValue(token);
-      expect(await chrisConnection.connection_connect({ user, password: 'pw', debug: false, url: 'https://cube/api/v1/' })).toBe(token);
+      expect(await chrisConnection.connection_connect({ user, password: 'pw', url: 'https://cube/api/v1/' })).toBe(token);
     };
 
     await connect('first', 'FIRST');

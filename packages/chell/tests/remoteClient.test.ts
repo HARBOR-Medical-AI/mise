@@ -257,6 +257,8 @@ describe('remote_run', () => {
   it('with -e, runs a one-shot a segment at a time and stops at the first error; without it, the kernel takes the whole line', async () => {
     surfaceLineExecute_mock.mockImplementation(async (_engine: unknown, line: string): Promise<CommandEnvelope[]> =>
       [{ status: line.startsWith('cd nowhere') ? 'error' : 'ok', rendered: `${line}\n` }]);
+    // The engine's status for each segment: taken before it and after it; `cd nowhere` ends 1.
+    exitTake_mock.mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(1);
     await remote_run(berth.identity, 'pwd; cd nowhere; rm -r "a;b"', undefined, { stopOnError: true });
     expect(surfaceLineExecute_mock.mock.calls.map((call: unknown[]) => call[1])).toEqual(['pwd', 'cd nowhere']);
     expect(process.exitCode).toBe(1);
@@ -276,10 +278,15 @@ describe('remote_run', () => {
     exitTake_mock.mockReturnValueOnce(0).mockReturnValueOnce(2);
     await remote_run(berth.identity, 'cd "a');
     expect(process.exitCode).toBe(2);
-    // An error envelope with no status sent is still a failure.
+    // The status is the line's, as the engine took it: an error envelope the daemon sent no status for is
+    // read as 1 there, and `cd nowhere || pwd`, which answered an error and ended 0, exits 0.
     surfaceLineExecute_mock.mockResolvedValue([{ status: 'error', rendered: '' }]);
+    exitTake_mock.mockReturnValueOnce(0).mockReturnValueOnce(1);
     await remote_run(berth.identity, 'cd nowhere');
     expect(process.exitCode).toBe(1);
+    surfaceLineExecute_mock.mockResolvedValue([{ status: 'error', rendered: '' }, { status: 'ok', rendered: '/home/chris\n' }]);
+    await remote_run(berth.identity, 'cd nowhere || pwd');
+    expect(process.exitCode).toBe(0);
   });
 
   it('with -e, stops at a segment that ends with a status other than 0 though it answered ok', async () => {
@@ -316,6 +323,7 @@ describe('remote_run', () => {
   it('returns failure status and still closes when an envelope reports error', async () => {
     const envelopes: CommandEnvelope[] = [{ status: 'error', rendered: 'failed\n' }];
     surfaceLineExecute_mock.mockResolvedValue(envelopes);
+    exitTake_mock.mockReturnValueOnce(0).mockReturnValueOnce(1);
 
     await remote_run(berth.identity, 'bad-command');
 

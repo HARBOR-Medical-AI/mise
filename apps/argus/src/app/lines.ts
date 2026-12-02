@@ -7,6 +7,7 @@
  *
  * @module
  */
+import { outcome_succeeded } from './lineRun.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { HostContext } from './hostContext.js';
 
@@ -28,5 +29,5 @@ export async function lineVisible_run(context: Pick<HostContext, 'terminal' | 'c
     return false;
   }
   terminal.outcome_write(outcome);
-  return outcome.envelopes.length > 0 && outcome.envelopes.every((envelope): boolean => envelope.status === 'ok');
+  return outcome.envelopes.length > 0 && outcome_succeeded(outcome);
 }

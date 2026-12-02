@@ -5,7 +5,6 @@
 let mockClientGet: jest.Mock;
 let mockRegisterWithAdmin: jest.Mock;
 let mockExistsInCube: jest.Mock;
-let mockGetComputeResources: jest.Mock;
 let mockGetAuthToken: jest.Mock;
 let mockRegisterDirect: jest.Mock;
 let mockStackPush: jest.Mock;
@@ -17,7 +16,6 @@ jest.mock('@fnndsc/cumin', () => ({
     client_get(): Promise<unknown> { return mockClientGet(); }
     plugin_registerWithAdmin(...args: unknown[]): Promise<unknown> { return mockRegisterWithAdmin(...args); }
     plugin_existsInCube(...args: unknown[]): Promise<unknown> { return mockExistsInCube(...args); }
-    plugin_getComputeResources(...args: unknown[]): Promise<unknown> { return mockGetComputeResources(...args); }
   },
   Client: class {
     static getAuthToken(...args: unknown[]): Promise<unknown> { return mockGetAuthToken(...args); }
@@ -32,9 +30,9 @@ import {
   plugin_register,
   plugin_registerWithAdmin,
   plugin_checkExists,
-  plugin_assignToComputeResources,
   PluginRegistrationData,
 } from '../src/plugins/plugin_register';
+import * as pluginRegistration from '../src/plugins/plugin_register';
 
 const descriptor: PluginRegistrationData = { name: 'pl-new', dock_image: 'org/pl-new' };
 
@@ -43,7 +41,6 @@ beforeEach(() => {
   mockClientGet = jest.fn();
   mockRegisterWithAdmin = jest.fn();
   mockExistsInCube = jest.fn();
-  mockGetComputeResources = jest.fn();
   mockGetAuthToken = jest.fn();
   mockRegisterDirect = jest.fn();
   mockStackPush = jest.fn();
@@ -109,23 +106,8 @@ describe('plugin_checkExists', () => {
   });
 });
 
-describe('plugin_assignToComputeResources', () => {
-  it('reports success when the plugin already has the resources', async () => {
-    mockGetComputeResources.mockResolvedValue(['host', 'gpu']);
-    expect(await plugin_assignToComputeResources(1, ['host'])).toBe(true);
-    expect(mockRuntimeOutputData).toHaveBeenCalledWith(expect.stringContaining('already assigned'));
-  });
-
-  it('logs the additional resources and warns about the manual step', async () => {
-    mockGetComputeResources.mockResolvedValue(['host']);
-    expect(await plugin_assignToComputeResources(1, ['gpu'])).toBe(true);
-    expect(mockRuntimeOutputData).toHaveBeenCalledWith(expect.stringContaining('Adding plugin to compute resources: gpu'));
-    expect(mockStackPush).toHaveBeenCalledWith('warning', expect.stringContaining('not fully implemented'));
-  });
-
-  it('returns false when the lookup throws', async () => {
-    mockGetComputeResources.mockRejectedValue(new Error('down'));
-    expect(await plugin_assignToComputeResources(1, ['gpu'])).toBe(false);
-    expect(mockStackPush).toHaveBeenCalledWith('error', expect.stringContaining('down'));
+describe('compute resource assignment', () => {
+  it('is not offered: salsa has no assignment it could write, so none can be claimed', () => {
+    expect('plugin_assignToComputeResources' in pluginRegistration).toBe(false);
   });
 });

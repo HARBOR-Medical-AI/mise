@@ -144,7 +144,7 @@ describe('connection_connect', () => {
     const conn: ChRISConnection = connection_make(store);
     mockAuthToken.mockResolvedValue('TOKEN');
     const token: string | null = await conn.connection_connect({
-      user: 'chris', password: 'pw', debug: false, url: 'https://cube/api/v1/',
+      user: 'chris', password: 'pw', url: 'https://cube/api/v1/',
     });
     expect(token).toBe('TOKEN');
     expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'pw');
@@ -159,14 +159,14 @@ describe('connection_connect', () => {
     const storage = (conn as unknown as { storageProvider: IStorageProvider & { writePrivate?: (path: string, data: string) => Promise<void> } }).storageProvider;
     storage.writePrivate = async (path: string, data: string): Promise<void> => { privately.push(path); store.files[path] = data; };
     mockAuthToken.mockResolvedValue('TOKEN-SECRET');
-    await conn.connection_connect({ user: 'chris', password: 'pw', debug: false, url: 'https://cube/api/v1/' });
+    await conn.connection_connect({ user: 'chris', password: 'pw', url: 'https://cube/api/v1/' });
     expect(privately).toEqual(['/cfg/token']);
     expect(storage.write).not.toHaveBeenCalledWith('/cfg/token', expect.anything());
     storage.writePrivate = async (): Promise<void> => { throw new Error('disk full'); };
     const said: string[] = [];
     const spy = jest.spyOn(console, 'error').mockImplementation((...parts: unknown[]): void => { said.push(parts.map(String).join(' ')); });
     try {
-      await conn.connection_connect({ user: 'chris', password: 'pw', debug: false, url: 'https://cube/api/v1/' });
+      await conn.connection_connect({ user: 'chris', password: 'pw', url: 'https://cube/api/v1/' });
     } finally {
       spy.mockRestore();
     }
@@ -177,7 +177,7 @@ describe('connection_connect', () => {
     const log = jest.spyOn(console, 'log').mockImplementation((...parts: unknown[]): void => { told.push(parts.map(String).join(' ')); });
     const quiet = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
     try {
-      await conn.connection_connect({ user: 'chris', password: 'pw', debug: false, url: 'https://cube/api/v1/' });
+      await conn.connection_connect({ user: 'chris', password: 'pw', url: 'https://cube/api/v1/' });
     } finally {
       log.mockRestore();
       quiet.mockRestore();
@@ -190,50 +190,47 @@ describe('connection_connect', () => {
     const conn: ChRISConnection = connection_make({ files: {} });
     mockAuthToken.mockResolvedValue(null);
     expect(await conn.connection_connect({
-      user: 'chris', password: 'pw', debug: false, url: 'https://cube/api/v1/',
+      user: 'chris', password: 'pw', url: 'https://cube/api/v1/',
     })).toBeNull();
   });
 
-  it('rethrows auth errors in debug mode', async () => {
+  it('a refused login rejects with what failed, and the process lives: nothing exits it', async () => {
     const conn: ChRISConnection = connection_make({ files: {} });
-    mockAuthToken.mockRejectedValue(new Error('bad credentials'));
-    await expect(conn.connection_connect({
-      user: 'chris', password: 'wrong', debug: true, url: 'https://cube/api/v1/',
-    })).rejects.toThrow('bad credentials');
-  });
-
-  it('exits the process on auth errors outside debug mode', async () => {
-    const conn: ChRISConnection = connection_make({ files: {} });
-    mockAuthToken.mockRejectedValue(new Error('bad credentials'));
+    mockAuthToken.mockRejectedValue(Object.assign(new Error('bad credentials'), { response: { status: 400 } }));
     const exitSpy: jest.SpyInstance = jest.spyOn(process, 'exit')
       .mockImplementation((() => { throw new Error('EXIT'); }) as never);
-    await expect(conn.connection_connect({
-      user: 'chris', password: 'wrong', debug: false, url: 'https://cube/api/v1/',
-    })).rejects.toThrow('EXIT');
-    expect(exitSpy).toHaveBeenCalledWith(1);
-    exitSpy.mockRestore();
+    try {
+      await expect(conn.connection_connect({
+        user: 'chris', password: 'wrong', url: 'https://cube/api/v1/',
+      })).rejects.toThrow(/refused the login \(HTTP 400\)/);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(said()).not.toContain('Exiting');
+    } finally {
+      exitSpy.mockRestore();
+    }
   });
 });
 
 describe('a failed login says what failed (#965)', () => {
-  const login = async (conn: ChRISConnection): Promise<void> => {
-    const exitSpy: jest.SpyInstance = jest.spyOn(process, 'exit').mockImplementation((() => { throw new Error('EXIT'); }) as never);
-    await expect(conn.connection_connect({ user: 'chris', password: 'pw', debug: false, url: 'https://cube.example.org/api/v1/' })).rejects.toThrow('EXIT');
-    exitSpy.mockRestore();
+  /** The words a login that fails rejects with. */
+  const login = async (conn: ChRISConnection): Promise<string> => {
+    let message: string = '';
+    await conn.connection_connect({ user: 'chris', password: 'pw', url: 'https://cube.example.org/api/v1/' })
+      .then((): void => { throw new Error('the login did not reject'); }, (error: Error): void => { message = error.message; });
+    return message;
   };
 
   it('an untrusted certificate names the certificate and NODE_EXTRA_CA_CERTS, never the credentials', async () => {
     mockAuthToken.mockRejectedValue(noResponse());
-    await login(connection_make({ files: {} }, 'SELF_SIGNED_CERT_IN_CHAIN'));
-    expect(said()).toMatch(/TLS certificate of cube\.example\.org is not trusted \(SELF_SIGNED_CERT_IN_CHAIN\)/);
-    expect(said()).toContain('NODE_EXTRA_CA_CERTS');
-    expect(said()).not.toMatch(/password|credentials|NODE_TLS_REJECT_UNAUTHORIZED/);
+    const message: string = await login(connection_make({ files: {} }, 'SELF_SIGNED_CERT_IN_CHAIN'));
+    expect(message).toMatch(/TLS certificate of cube\.example\.org is not trusted \(SELF_SIGNED_CERT_IN_CHAIN\)/);
+    expect(message).toContain('NODE_EXTRA_CA_CERTS');
+    expect(message).not.toMatch(/password|credentials|NODE_TLS_REJECT_UNAUTHORIZED/);
   });
 
   it('an unreachable CUBE says it could not be reached', async () => {
     mockAuthToken.mockRejectedValue(noResponse());
-    await login(connection_make({ files: {} }, 'ENOTFOUND'));
-    expect(said()).toMatch(/Could not reach https:\/\/cube\.example\.org\/api\/v1\/ \(ENOTFOUND\)/);
+    expect(await login(connection_make({ files: {} }, 'ENOTFOUND'))).toMatch(/Could not reach https:\/\/cube\.example\.org\/api\/v1\/ \(ENOTFOUND\)/);
   });
 
   it('CUBE refusing the credentials still blames the credentials, without asking the network', async () => {
@@ -241,15 +238,13 @@ describe('a failed login says what failed (#965)', () => {
     const conn: ChRISConnection = connection_make({ files: {} });
     const probe: jest.Mock = jest.fn(async () => null);
     conn.loginProbe = probe;
-    await login(conn);
-    expect(said()).toMatch(/refused the login \(HTTP 400\): the username or password is not right/);
+    expect(await login(conn)).toMatch(/refused the login \(HTTP 400\): the username or password is not right/);
     expect(probe).not.toHaveBeenCalled();
   });
 
   it('anything else prints the error itself', async () => {
     mockAuthToken.mockRejectedValue(new Error('CUBE is in maintenance'));
-    await login(connection_make({ files: {} }, null));
-    expect(said()).toContain('Could not log in to https://cube.example.org/api/v1/: CUBE is in maintenance');
+    expect(await login(connection_make({ files: {} }, null))).toContain('Could not log in to https://cube.example.org/api/v1/: CUBE is in maintenance');
   });
 
   it('a token login that meets a certificate problem says so instead of "refused the token"', async () => {
@@ -446,7 +441,7 @@ describe('who is connected', () => {
     expect(await conn.client_get()).toBe(first);
     const before: number = identityEpoch_get();
     mockAuthToken.mockResolvedValue('SECOND');
-    await conn.connection_connect({ user: 'other', password: 'pw', debug: false, url: 'https://cube/api/v1/' });
+    await conn.connection_connect({ user: 'other', password: 'pw', url: 'https://cube/api/v1/' });
     expect(identityEpoch_get()).toBe(before + 1);
     expect(await conn.client_get()).toBe(second);
     expect(mockClientCreate).toHaveBeenLastCalledWith('https://cube/api/v1/', 'SECOND');
@@ -546,7 +541,7 @@ describe('a change of who is connected is one step', () => {
     const exchanged = gate_make<string>();
     mockAuthToken.mockReturnValue(exchanged.wait);
     const before: number = identityEpoch_get();
-    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://other/api/v1/' });
+    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', url: 'https://other/api/v1/' });
     await Promise.resolve(); await Promise.resolve();
     // CUBE has not answered: nothing has changed. The user, the CUBE, the client and the epoch are the first's.
     expect(await conn.user_get()).toBe('first');
@@ -571,7 +566,7 @@ describe('a change of who is connected is one step', () => {
     expect(await conn.client_get()).toBe(first);
     const before: number = identityEpoch_get();
     mockAuthToken.mockRejectedValue(Object.assign(new Error('Unauthorized'), { response: { status: 401 } }));
-    await expect(conn.connection_connect({ user: 'second', password: 'wrong', debug: true, url: 'https://other/api/v1/' })).rejects.toThrow('Unauthorized');
+    await expect(conn.connection_connect({ user: 'second', password: 'wrong', url: 'https://other/api/v1/' })).rejects.toThrow(/refused the login \(HTTP 401\)/);
     expect(await conn.user_get()).toBe('first');
     expect(await conn.chrisURL_get()).toBe('https://cube/api/v1/');
     expect(await conn.client_get()).toBe(first);
@@ -614,7 +609,7 @@ describe('a change of who is connected is one step', () => {
     conn.loginProbe = async (): Promise<string | null> => null;
     mockClientCreate.mockImplementation((_url: string, token: string): object => ({ of: token }));
     mockAuthToken.mockResolvedValue('SECOND');
-    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', url: 'https://cube/api/v1/' });
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     // A logout is asked for while the login is still writing.
     const logout: Promise<void> = conn.connection_logout();
@@ -637,7 +632,7 @@ describe('a change of who is connected is one step', () => {
     const answer = gate_make<string>();
     mockAuthToken.mockImplementation((): Promise<string> => answer.wait);
     const before: number = identityEpoch_get();
-    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', url: 'https://cube/api/v1/' });
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     // CUBE has not answered: the first is still who is connected, and can be read.
     expect(await conn.client_get()).toEqual({ of: 'FIRST' });
@@ -661,9 +656,9 @@ describe('a change of who is connected is one step', () => {
     mockClientCreate.mockImplementation((_url: string, token: string): object => ({ of: token }));
     const slow = gate_make<string>();
     mockAuthToken.mockImplementationOnce((): Promise<string> => slow.wait).mockResolvedValueOnce('LATER');
-    const earlier: Promise<string | null> = conn.connection_connect({ user: 'earlier', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    const earlier: Promise<string | null> = conn.connection_connect({ user: 'earlier', password: 'pw', url: 'https://cube/api/v1/' });
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    expect(await conn.connection_connect({ user: 'later', password: 'pw', debug: true, url: 'https://cube/api/v1/' })).toBe('LATER');
+    expect(await conn.connection_connect({ user: 'later', password: 'pw', url: 'https://cube/api/v1/' })).toBe('LATER');
     slow.open('EARLIER');
     expect(await earlier).toBeNull();
     expect(await conn.user_get()).toBe('later');
@@ -703,7 +698,7 @@ describe('a change of who is connected is one step', () => {
     const store: FakeStore = { files: {} };
     const conn: ChRISConnection = connection_make(store);
     mockAuthToken.mockResolvedValue('SECOND');
-    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    const login: Promise<string | null> = conn.connection_connect({ user: 'second', password: 'pw', url: 'https://cube/api/v1/' });
     const logout: Promise<void> = conn.connection_logout();
     expect(await login).toBeNull();
     await logout;
@@ -716,11 +711,11 @@ describe('a change of who is connected is one step', () => {
     mockClientCreate.mockImplementation((_url: string, token: string): object => ({ of: token }));
     const refusal = gate_make<string>();
     mockAuthToken.mockImplementationOnce((): Promise<string> => refusal.wait).mockResolvedValueOnce('LATER');
-    const earlier: Promise<string | null> = conn.connection_connect({ user: 'earlier', password: 'wrong', debug: true, url: 'https://cube/api/v1/' });
+    const earlier: Promise<string | null> = conn.connection_connect({ user: 'earlier', password: 'wrong', url: 'https://cube/api/v1/' });
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
-    expect(await conn.connection_connect({ user: 'later', password: 'pw', debug: true, url: 'https://cube/api/v1/' })).toBe('LATER');
+    expect(await conn.connection_connect({ user: 'later', password: 'pw', url: 'https://cube/api/v1/' })).toBe('LATER');
     refusal.fail(new Error('CUBE answered 401'));
-    // With `debug` a refusal is thrown; this one is nobody's any more.
+    // A refusal is thrown; this one is nobody's any more.
     expect(await earlier).toBeNull();
     expect(await conn.user_get()).toBe('later');
     expect(await conn.client_get()).toEqual({ of: 'LATER' });
@@ -745,7 +740,7 @@ describe('a change of who is connected is one step', () => {
     expect(await conn.client_refresh()).toBeNull();
     // Signing in makes the saved token readable again.
     mockAuthToken.mockResolvedValue('OTHER');
-    await conn.connection_connect({ user: 'other', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    await conn.connection_connect({ user: 'other', password: 'pw', url: 'https://cube/api/v1/' });
     expect(await conn.authToken_get(true)).toBe('OTHER');
   });
 
@@ -820,7 +815,7 @@ describe('a change of who is connected is one step', () => {
     const said = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
     if (kind === 'password') {
       mockAuthToken.mockResolvedValue('SECOND');
-      expect(await conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://cube/api/v1/' })).toBe('SECOND');
+      expect(await conn.connection_connect({ user: 'second', password: 'pw', url: 'https://cube/api/v1/' })).toBe('SECOND');
     } else {
       mockTokenVerify.mockResolvedValue(undefined);
       expect((await conn.connection_connectWithToken({ user: 'second', url: 'https://cube/api/v1/', token: 'SECOND' })).connected).toBe(true);
@@ -904,7 +899,7 @@ describe('a change of who is connected is one step', () => {
     mockContextSet.mockResolvedValue(true);
     mockAuthToken.mockResolvedValue('FRESH');
     const said = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
-    expect(await conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://cube/api/v1/' })).toBe('FRESH');
+    expect(await conn.connection_connect({ user: 'second', password: 'pw', url: 'https://cube/api/v1/' })).toBe('FRESH');
     said.mockRestore();
     await conn.connection_logout();
     // Storage recovers, and the second's context is named again.
@@ -942,7 +937,7 @@ describe('a change of who is connected is one step', () => {
     expect(await conn.authToken_get(true)).toBeNull();
     // Signing in writes a token over it: that one is read.
     mockAuthToken.mockResolvedValue('AGAIN');
-    await conn.connection_connect({ user: 'first', password: 'pw', debug: true, url: 'https://cube/api/v1/' });
+    await conn.connection_connect({ user: 'first', password: 'pw', url: 'https://cube/api/v1/' });
     expect(await conn.authToken_get(true)).toBe('AGAIN');
   });
 
@@ -956,7 +951,7 @@ describe('a change of who is connected is one step', () => {
     const reading: Promise<string | null> = conn.chrisURL_get();
     await Promise.resolve();
     mockAuthToken.mockResolvedValue('SECOND');
-    await conn.connection_connect({ user: 'second', password: 'pw', debug: true, url: 'https://other/api/v1/' });
+    await conn.connection_connect({ user: 'second', password: 'pw', url: 'https://other/api/v1/' });
     loaded.open('https://saved/api/v1/');
     // The read comes back with the address saved before: the one connected to stands.
     expect(await reading).toBe('https://other/api/v1/');

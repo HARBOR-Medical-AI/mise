@@ -7,5 +7,5 @@
  *
  * @module
  */
-export { errorStack, errorStack_configure, errorStack_getAllOfType } from '@fnndsc/fond';
+export { errorStack, errorStack_getAllOfType } from '@fnndsc/fond';
 export type { StackMessage } from '@fnndsc/fond';

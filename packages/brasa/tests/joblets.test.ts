@@ -115,6 +115,15 @@ describe('a joblet', () => {
     expect(jobletCurrent_get()).toBeNull();
   });
 
+  it('is done when its line ended 0, though a command in it failed first (`a || b`)', async () => {
+    fake = async (_line: string, options: { ended?: (code: number) => void }): Promise<CommandEnvelope[]> => {
+      options.ended?.(0);
+      return [{ status: 'error', rendered: '', renderedErr: 'cd: /nope: no such folder\n' }, { status: 'ok', rendered: '' }];
+    };
+    await joblet_start('cd /nope || pwd');
+    expect((await ended(1)).state).toBe('done');
+  });
+
   it('fails with its exit status and its last error line', async () => {
     fake = async (_line: string, options: { ended?: (code: number) => void }): Promise<CommandEnvelope[]> => {
       options.ended?.(2);

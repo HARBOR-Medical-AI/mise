@@ -210,8 +210,9 @@ interface LineRun {
 }
 
 /**
- * Runs one segment and reads the status it ended with: the daemon's, or 1
- * for an error envelope it named no status for.
+ * Runs one segment and reads the status it ended with: the daemon's, which
+ * is the line's own (`false || pwd` ends 0), or what the envelopes say when
+ * the daemon named none.
  *
  * @param engine - The attached engine.
  * @param segment - The line.
@@ -220,9 +221,7 @@ interface LineRun {
 async function segment_run(engine: RemoteEngine, segment: string): Promise<LineRun> {
   engine.exitCode_take();
   const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, segment);
-  const said: number = engine.exitCode_take();
-  const failed: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error');
-  return { envelopes, exitCode: said !== 0 ? said : (failed ? 1 : 0) };
+  return { envelopes, exitCode: engine.exitCode_take() };
 }
 
 /** Runs a line segment by segment, stopping at the first that fails (an error envelope or a status other than 0). */

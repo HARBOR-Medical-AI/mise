@@ -162,7 +162,6 @@ export async function cube_connect(env: CubeEnv): Promise<string> {
     user: env.user,
     password: env.password,
     url: env.url,
-    debug: true,
   });
   if (!token) {
     throw new Error('CUBE authentication failed');

@@ -83,12 +83,10 @@ export async function assignment_execute(assignment: Assignment, line: string, r
   }
 
   const tee: TeeSink = new TeeSink(sink_get());
-  const exitBefore: number = exitCode_read();
+  // The capture's status is its own: one an earlier command left set is never its failure.
+  exitCode_set(0);
   const envelopes: CommandEnvelope[] = await sinkScope_run(tee, (): Promise<CommandEnvelope[]> => run(assignment.capture));
-  const exitAfter: number = exitCode_read();
-  const failed: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error')
-    || (exitAfter !== 0 && exitAfter !== exitBefore);
-  if (failed) {
+  if (exitCode_read() !== 0) {
     return [...envelopes, ...assignment_refuse(`${name}=$(…): the command failed; ${name} is unchanged`)];
   }
 

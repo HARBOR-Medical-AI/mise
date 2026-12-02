@@ -5,7 +5,7 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import type { ExecuteOutcome } from '../../src/calypso/client.js';
 import type { VmStepEvent } from '@fnndsc/menu';
-import { askAbout_read, AskKeeper, askOwner_find, flight_owns, runEnd_read, type LineInFlight, type LineOwner } from '../../src/app/lineRun.js';
+import { askAbout_read, AskKeeper, askOwner_find, flight_owns, outcome_succeeded, runEnd_read, type LineInFlight, type LineOwner } from '../../src/app/lineRun.js';
 import { buildRun_start, buildRun_step, type BuildRun } from '../../src/features/vm/run.js';
 
 /** An outcome of the given envelopes. */
@@ -38,6 +38,14 @@ describe('how a line ended, by its exit status and its errors', () => {
     expect(runEnd_read({ envelopes: [{ status: 'ok', rendered: '' }], liveChannels: new Set(), exitCode: 0 }).ok).toBe(true);
     expect(runEnd_read({ envelopes: [{ status: 'ok', rendered: '' }], liveChannels: new Set() }).ok).toBe(true);
     expect(runEnd_read({ envelopes: [{ status: 'error', rendered: '' }], liveChannels: new Set() })).toEqual({ ok: false, declined: false, why: ['the session refused it, and gave no reason'] });
+  });
+
+  it('a line that answered an error and ended 0 (`cd /nope || pwd`) is done: the status is the line\'s', () => {
+    const recovered: ExecuteOutcome = { envelopes: [{ status: 'error', rendered: '', renderedErr: 'cd: /nope: no such folder\n' }, { status: 'ok', rendered: '/home/chris\n' }], liveChannels: new Set(), exitCode: 0 };
+    expect(runEnd_read(recovered)).toEqual({ ok: true, declined: false, why: [] });
+    expect(outcome_succeeded(recovered)).toBe(true);
+    // No status said (an older daemon): the answers decide, every one ok.
+    expect(outcome_succeeded({ ...recovered, exitCode: undefined })).toBe(false);
   });
 
   it('the reason is the errors an answer carries, before what it said on its error channel, and never what it printed', () => {

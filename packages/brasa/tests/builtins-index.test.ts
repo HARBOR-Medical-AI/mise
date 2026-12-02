@@ -287,7 +287,6 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   feeds_list: jest.fn().mockResolvedValue(null),
   feed_create: jest.fn().mockResolvedValue(null),
   pluginInstances_list: jest.fn().mockResolvedValue(null),
-  plugin_assignToComputeResources: jest.fn(),
   plugin_checkExists: jest.fn(),
   plugin_importFromStore: jest.fn(),
   plugin_registerWithAdmin: jest.fn(),

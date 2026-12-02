@@ -19,7 +19,6 @@ import {
   type Shape,
 } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
-import { connectionConfig } from "../config/config.js";
 import { errorStack } from "../error/errorStack.js";
 
 export type { Dictionary, FilteredResourceData, Item, ListOptions, ResourceFieldsPerItem, ResourcesByFields, SimpleRecord, WholeWalk } from "./resourceShapes.js";
@@ -232,8 +231,7 @@ export class ChRISResource {
   }
 
   /**
-   * How many rows the server sent on the page last fetched, before any
-   * filter applied on this side.
+   * How many rows the server sent on the page last fetched.
    *
    * @returns The count, or null when the page is not a list that says.
    */
@@ -247,12 +245,11 @@ export class ChRISResource {
   /**
    * Lists *all* resources by automatically handling pagination.
    *
-   * The walk is steered by what the server sent, never by what was kept of
-   * it. When the server refuses a query, the fetch is made again without
-   * the filters and they are applied here, so a full page of a hundred may
-   * keep three rows, or none: the page was still full, and the next one is
-   * read. Each step moves on by the number of rows received, since a
-   * server may send fewer than were asked for and still have more.
+   * The walk is steered by what the server sent. Its search is the
+   * server's on every page: a query the server refuses fails the walk
+   * (see {@link resources_getList}). Each step moves on by the number of
+   * rows received, since a server may send fewer than were asked for and
+   * still have more.
    *
    * @param options - Filtering options. Limit and offset will be managed internally.
    * @returns Every matching resource, or null when there is none. When the
@@ -657,46 +654,27 @@ export class ChRISResource {
     return null;
   }
 
-  options_simplify(options: ListOptions): ListOptions {
-    const params: ListOptions = {
-      limit: options?.limit ?? 20,
-      offset: options?.offset ?? 0,
-    };
-    return params;
-  }
-
-  private filtering_applyAdditional(originalParams: ListOptions): Item[] | null {
-    if (!this._resourceArrayItems || this._resourceArrayItems.length === 0) {
-      return null;
-    }
-
-    const filteredItems: Item[] = this._resourceArrayItems.filter((item) => {
-      return Object.entries(originalParams).every(([paramKey, paramValue]) => {
-        // Skip non-search related parameters
-        if (["limit", "offset"].includes(paramKey)) {
-          return true;
-        }
-
-        const dataItem: { name: string; value: unknown } | undefined = item.data.find((d) => d.name === paramKey);
-        if (!dataItem) {
-          return false; // If the field is not found, it doesn't match the filter
-        }
-
-        const itemValue: string = String(dataItem.value).toLowerCase();
-        const searchValue: string = String(paramValue).toLowerCase();
-
-        // Perform exact match for 'id', partial match for other fields
-        if (paramKey === "id") {
-          return itemValue === searchValue;
-        } else {
-          return itemValue.includes(searchValue);
-        }
-      });
-    });
-
-    return filteredItems.length > 0 ? filteredItems : null;
-  }
-
+  /**
+   * Asks CUBE for one page of the collection, as the caller's parameters
+   * name it, and keeps what came as the resource's collection and rows.
+   *
+   * The search is CUBE's to answer: a query it refuses is refused here
+   * (thrown), never asked again without its search and redone on one page
+   * by a guess at what the fields mean. Nothing of an earlier question
+   * stays readable meanwhile: the collection and rows are cleared before
+   * anything is asked, so a refusal leaves none, never the last query's.
+   *
+   * @param options - The page and search, as CUBE's query parameters; no
+   *   bound named asks for a page of {@link PAGE_SIZE}.
+   * @param resourceMethod - The fetch to bind, when one is given.
+   * @returns The parameters asked with; null when the answer was not a list.
+   * @throws {Error} What CUBE's answer was, when it refused or did not answer.
+   *
+   * @example
+   * ```ts
+   * await resource.resources_getList({ name: 'pl-dircopy', limit: 10 });
+   * ```
+   */
   async resources_getList(
     options?: Partial<ListOptions>,
     resourceMethod?: (params: ListOptions) => Promise<ListResource | Resource>
@@ -713,32 +691,17 @@ export class ChRISResource {
     };
     // Remove the "fields" otherwise some list resource ops break
     const { fields, ...pureparams }: ListOptions = params;
-    let simplifiedParams: ListOptions = pureparams;
     if (resourceMethod) {
       this.resourceMethod = resourceMethod;
     }
-    
+    this._resourceCollection = null;
+    this._resourceArray = null;
+    this._resourceArrayItems = null;
+
     await this.lazyBinding_resolve();
 
     if (!this.resourceMethod) return params;
-    let resources: ListResource | Resource | null = null;
-    try {
-      resources = await this.resourceMethod(pureparams);
-    } catch (error: unknown) {
-      if (connectionConfig && connectionConfig.debug) {
-        console.error(`Error fetching ${this._resourceName}:`, error);
-      }
-      // Attempt simplified params as fallback
-      try {
-        simplifiedParams = this.options_simplify(pureparams);
-        resources = await this.resourceMethod(simplifiedParams);
-      } catch (retryError: unknown) {
-        if (connectionConfig && connectionConfig.debug) {
-          console.error(`Retry failed for ${this._resourceName}:`, retryError);
-        }
-        throw retryError; // Re-throw the error if retry fails
-      }
-    }
+    const resources: ListResource | Resource | null = await this.resourceMethod(pureparams);
     if (resources == undefined || resources == null) {
       console.log(
         this._resourceName + " resource list returned 'undefined' or 'null'"
@@ -753,14 +716,6 @@ export class ChRISResource {
     this._resourceArray = this._resourceCollection?.getItems() as ItemResource[] | null;
     this._resourceArrayItems =
       this.resourceItems_buildFromCollection(resources);
-    if (Object.keys(pureparams).length > Object.keys(simplifiedParams).length) {
-      const filteredItems: Item[] | null = this.filtering_applyAdditional(pureparams);
-      if (filteredItems === null) {
-        console.log("Warning: No items match the search criteria.");
-      }
-      this._resourceArrayItems = filteredItems;
-    }
-
     return params;
   }
 }

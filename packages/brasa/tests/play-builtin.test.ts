@@ -103,7 +103,12 @@ jest.unstable_mockModule('../src/core/engine.js', () => ({
     if (capture !== null) variables.set(capture[1] as string, { answer: { source: capture[2] as string, kind: 'run.scheduled', rows: [], data: { instanceId: 4813 } }, readOnly: false });
     // A line whose question was answered no: taken, and marked declined.
     if (line === 'declined') return [{ status: 'ok', rendered: '', model: { kind: 'line.declined', data: {} } } as { status: string; rendered: string }];
-    return [{ status: refuseAt !== null && line.includes(refuseAt) ? 'error' : 'ok', rendered: '' }];
+    // A list whose first command failed and whose second recovered: an error answered, status 0, as the session ends it.
+    if (line.includes(' || ')) return [{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }];
+    // A refusal sets the line's status, as the session's every refusal does.
+    const refused: boolean = refuseAt !== null && line.includes(refuseAt);
+    if (refused) (await import('../src/core/handlerRun.js')).exitCode_set(1);
+    return [{ status: refused ? 'error' : 'ok', rendered: '' }];
   },
 }));
 
@@ -339,6 +344,13 @@ describe('play', () => {
     const envelope = await builtin_play(['f.mise']);
     expect(ran).toEqual(['pwd', 'ls']);
     expect(output.some((line: string): boolean => line.includes('▸ pwd'))).toBe(true);
+    expect(envelope.status).toBe('ok');
+  });
+
+  it('goes on past a line `a || b` whose a failed and b recovered: the line ended 0', async () => {
+    stored = ['cd /nope || pwd', 'ls'].join('\n');
+    const envelope = await builtin_play(['f.mise']);
+    expect(ran).toEqual(['cd /nope || pwd', 'ls']);
     expect(envelope.status).toBe('ok');
   });
 

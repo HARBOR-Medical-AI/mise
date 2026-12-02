@@ -7,6 +7,7 @@
  * reads the words a line printed.
  *
  * Key components:
+ * - outcome_succeeded: whether a line succeeded, by its exit status.
  * - runEnd_read: an outcome's envelopes as a RunEnd.
  * - askAbout_read: a question as an AskAbout, against the line in flight.
  * - flight_owns: whether an event is of the line in flight.
@@ -44,10 +45,29 @@ export interface LineInFlight {
 }
 
 /**
- * Reads how a line ended from what it returned: refused when any answer is
- * an error or its exit status is not zero, declined when an answer carries
- * the `line.declined` model, and what the session said was wrong from the
- * error answers themselves.
+ * Whether a line succeeded: by its exit status where the daemon says it (a
+ * line may end badly with no error answer, or well after one: `false || pwd`
+ * ends 0); from a daemon that says no status, by its answers, every one ok.
+ *
+ * @param outcome - What the line returned.
+ * @returns True when it succeeded.
+ *
+ * @example
+ * ```ts
+ * outcome_succeeded({ envelopes: [{ status: 'error', rendered: '' }, { status: 'ok', rendered: '' }], liveChannels: new Set(), exitCode: 0 }); // true
+ * ```
+ */
+export function outcome_succeeded(outcome: ExecuteOutcome): boolean {
+  if (outcome.exitCode !== undefined) return outcome.exitCode === 0;
+  return outcome.envelopes.every((envelope): boolean => envelope.status === 'ok');
+}
+
+/**
+ * Reads how a line ended from what it returned: refused when its exit status
+ * is not zero (`false || pwd` answered an error and ended 0, so it is not),
+ * or, from a daemon that says no status, when any answer is an error;
+ * declined when an answer carries the `line.declined` model; and what the
+ * session said was wrong from the error answers themselves.
  *
  * @param outcome - What the line returned.
  * @returns How it ended.
@@ -59,12 +79,10 @@ export interface LineInFlight {
  */
 export function runEnd_read(outcome: ExecuteOutcome): RunEnd {
   const refused = outcome.envelopes.filter((envelope): boolean => envelope.status === 'error');
-  // Refused by an error answer, or by the line's own exit status where the daemon says it (a line may end
-  // badly with no error answer); a daemon that says no status is read by its answers alone.
-  const ok: boolean = refused.length === 0 && (outcome.exitCode ?? 0) === 0;
+  const ok: boolean = outcome_succeeded(outcome);
   // Why, in the session's own words for it: the errors an answer carries, or what it said on its error
   // channel, colour removed. Never what the line happened to print on the way.
-  const why: string[] = refused.flatMap((envelope): string[] => (envelope.errors !== undefined && envelope.errors.length > 0
+  const why: string[] = ok ? [] : refused.flatMap((envelope): string[] => (envelope.errors !== undefined && envelope.errors.length > 0
     ? envelope.errors.map((error): string => error.message)
     : (envelope.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n'))).map((line: string): string => line.trim()).filter((line: string): boolean => line !== '');
   if (!ok && why.length === 0) why.push(outcome.exitCode !== undefined && outcome.exitCode !== 0 ? `the line ended with status ${String(outcome.exitCode)}, and the session gave no reason` : 'the session refused it, and gave no reason');

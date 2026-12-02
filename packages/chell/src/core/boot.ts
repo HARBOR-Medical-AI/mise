@@ -209,7 +209,7 @@ async function connectionFromArgs_open(
 
   spinner.start(`Establishing uplink to ${url}`);
   try {
-    await session.connection.connection_connect({ user: user!, password, url, debug: false });
+    await session.connection.connection_connect({ user: user!, password, url });
     session.offline = false;
     await chrisContext.current_set(Context.ChRISuser, user!);
     await chrisContext.current_set(Context.ChRISURL, url);
@@ -660,17 +660,18 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
     // which a previous run already paid to build and which decides whether
     // a scripted PACS question troubles the PACS at all.
     await queryCheckpoint_prime(currentContext.user ?? undefined);
-    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute);
+    // The run exits with its line's status, as `$?` holds it: the engine's
+    // word for the line (`false || pwd` ends 0), heard as the line ends.
+    let lineExit: number = 0;
+    const lineExit_hear: (code: number) => void = (code: number): void => { lineExit = code; };
+    const envelopes: CommandEnvelope[] = await surfaceLine_execute(engine, config.commandToExecute, { ended: lineExit_hear });
     // `chell -c cmatrix` on a terminal plays it, as the shell would.
     const show: GameShow | null = gameShow_find(envelopes);
     if (show !== null && gameTerminal_is()) await game_play(show);
-    // An error envelope means the command failed, whether or not the builtin
-    // set an exit code itself; scripts must never see failure exit 0.
-    const anyError: boolean = envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error');
     // What this run learned about prior PACS queries outlives it: the
     // checkpoint's debounced writer never fires in a process this short.
     await queryCheckpoint_flush();
-    process.exit(process.exitCode || (anyError ? 1 : 0));
+    process.exit(lineExit);
   }
 
   // --- Script Mode ---

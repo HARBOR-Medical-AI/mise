@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   }
 
   const connection: ChRISConnection = await chrisConnection_init(new NodeStorageProvider());
-  if (!(await connection.connection_connect({ url, user, password, debug: false }))) {
+  if (!(await connection.connection_connect({ url, user, password }))) {
     console.error('Authentication failed.');
     process.exit(1);
   }
