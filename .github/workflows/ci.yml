@@ -172,3 +172,12 @@ jobs:
       # The findings do not depend on the node that runs ESLint: counted once, on one leg of the matrix.
       - if: matrix.node == 24
         run: npm run lint
+      # The modularity checks: no function over 80 lines and no file over 800 (blank lines and comments not
+      # counted), each workspace's count held to a ceiling that only falls, every one over listed with its size
+      # (eslint.modularity.config.mjs, scripts/modularity-baseline.json); and duplicated code, by tokens, each
+      # workspace's duplicated tokens held the same way (scripts/clone-check.mjs, scripts/clone-baseline.json).
+      - run: npm run test:clones
+      - if: matrix.node == 24
+        run: npm run lint:modularity
+      - if: matrix.node == 24
+        run: npm run lint:clones
