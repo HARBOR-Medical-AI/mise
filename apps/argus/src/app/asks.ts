@@ -15,7 +15,7 @@ import type { LayoutNode } from './layout.js';
 import { paneInstance_dispose, type PaneInstance, type PaneKind } from './panes.js';
 import type { SurfaceAsk } from '../calypso/client.js';
 import type { ArgusTerminal } from '../console/terminal.js';
-import { paneAsk_abandon, paneAsk_open, type PaneAskRequest } from '../features/ask/paneAsk.js';
+import { paneAsk_open, type PaneAskRequest } from '../features/ask/paneAsk.js';
 import type { FilesPanel } from '../features/files/panel.js';
 import { raiseBar_make } from '../features/takeover/raise.js';
 
@@ -26,33 +26,44 @@ import { raiseBar_make } from '../features/takeover/raise.js';
  * answers first wins and the other closes; the console's transcript
  * records the answer either way (a secret masked). When the console is
  * already asking something of its own, the pane alone asks and the
- * console notes it.
+ * console notes it. Withdrawn by its asker, it closes its own bar and frees
+ * the console's line when it holds it; no other question is touched.
  *
  * @param terminal - The console.
  * @param mount - Where the question stands.
  * @param request - The question.
- * @returns The answer, or null when abandoned.
+ * @param withdrawn - Aborted when its asker no longer wants the answer.
+ * @returns The answer, or null when abandoned or withdrawn.
  */
-export async function question_stand(terminal: ArgusTerminal, mount: HTMLElement, request: PaneAskRequest): Promise<string | null> {
+export async function question_stand(terminal: ArgusTerminal, mount: HTMLElement, request: PaneAskRequest, withdrawn?: AbortSignal): Promise<string | null> {
+  const bar: AbortController = new AbortController();
+  withdrawn?.addEventListener('abort', (): void => { bar.abort(); }, { once: true });
   if (terminal.ask_isOpen()) {
     const noted: (answer: string | null) => void = terminal.ask_note(request.message);
-    const answer: string | null = await paneAsk_open(mount, request);
+    const answer: string | null = await paneAsk_open(mount, request, bar.signal);
     noted(request.kind === 'secret' && answer !== null ? '••••••' : answer);
     return answer;
   }
-  const onPane: Promise<{ from: 'pane'; answer: string | null }> = paneAsk_open(mount, request).then((answer: string | null) => ({ from: 'pane' as const, answer }));
+  let consoleHeld: boolean = true;
+  const console_free = (answer: string | null): void => {
+    if (!consoleHeld) return;
+    consoleHeld = false;
+    terminal.ask_settle(answer);
+  };
+  withdrawn?.addEventListener('abort', (): void => { console_free(null); }, { once: true });
+  const onPane: Promise<{ from: 'pane'; answer: string | null }> = paneAsk_open(mount, request, bar.signal).then((answer: string | null) => ({ from: 'pane' as const, answer }));
   const onConsole: Promise<{ from: 'console'; answer: string | null }> = terminal.ask_open({
     message: request.message,
     // The console has no pills: a choice is typed there, by name.
     kind: request.kind === 'choose' ? 'text' : request.kind,
     focus: false,
     ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
-  }).then((answer: string | null) => ({ from: 'console' as const, answer }));
+  }).then((answer: string | null) => { consoleHeld = false; return { from: 'console' as const, answer }; });
   const first = await Promise.race([onPane, onConsole]);
-  // The other place closes: the pane's bar goes, or the console records the
-  // pane's answer and frees its line. The loser's own resolution is ignored.
-  if (first.from === 'console') paneAsk_abandon();
-  else terminal.ask_settle(first.answer);
+  // The other place closes: this question's own bar goes, or the console
+  // records the pane's answer and frees its line. The loser's own resolution is ignored.
+  if (first.from === 'console') bar.abort();
+  else console_free(first.answer);
   return first.answer;
 }
 
@@ -291,38 +302,47 @@ export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'pane
   return { errandHost_find, errand_open, errand_abandon, verbLine_run, askingPane_take, askOnPane_await };
 }
 
-/** A question sheet standing, and how it is settled as cancelled when another takes its place. */
+/** A sheet standing, and how it is settled as cancelled when another takes its place. */
 interface StandingSheet {
   /** The sheet. */
   readonly sheet: HTMLElement;
-  /** Settles its question as cancelled, its own clean-up run first. */
+  /** Settles it as cancelled, its own clean-up run first. */
   readonly sheet_cancel: () => void;
 }
 
-/** The one question sheet standing over the stage, if one is. */
+/** A sheet stood over the stage: the element, and how it was settled. */
+export interface StageSheet {
+  /** The sheet, filled and on the page. */
+  readonly sheet: HTMLElement;
+  /** The answer it settled with; null when it was closed or displaced. */
+  readonly answer: Promise<string | null>;
+}
+
+/** The one sheet standing over the stage, if one is. */
 let standing: StandingSheet | null = null;
 
 /**
- * Stands a question sheet over the stage. One standing before it is settled
- * as cancelled (its own clean-up run) and removed; this one settles once,
- * whichever comes first: its answer or its displacement.
+ * Stands a sheet over the stage (a question, the share sheet, a received
+ * view). One standing before it is settled as cancelled (its own clean-up
+ * run) and removed; this one settles once, whichever comes first: its answer
+ * or its displacement.
  *
- * @param className - The sheet's own class beside `share-sheet question-sheet`.
+ * @param className - The sheet's own classes beside `share-sheet`.
  * @param fill - Fills the sheet and answers through `settle`; returns what to undo if it is displaced.
- * @returns The answer; null when it was displaced.
+ * @returns The sheet, and its answer (null when it was closed or displaced).
  *
  * @example
  * ```ts
- * await questionSheet_stand('raise-sheet', (sheet, settle) => { sheet.append(bar); return (): void => undefined; });
+ * const { answer } = stageSheet_stand('question-sheet raise-sheet', (sheet, settle) => { sheet.append(bar); return (): void => undefined; });
  * ```
  */
-export function questionSheet_stand(className: string, fill: (sheet: HTMLElement, settle: (value: string | null) => void) => () => void): Promise<string | null> {
+export function stageSheet_stand(className: string, fill: (sheet: HTMLElement, settle: (value: string | null) => void) => () => void): StageSheet {
   standing?.sheet_cancel();
   const sheet: HTMLElement = document.createElement('div');
-  sheet.className = `share-sheet question-sheet ${className}`.trim();
+  sheet.className = `share-sheet ${className}`.trim();
   sheet.setAttribute('role', 'dialog');
   document.body.appendChild(sheet);
-  return new Promise((resolve: (value: string | null) => void): void => {
+  const answer: Promise<string | null> = new Promise((resolve: (value: string | null) => void): void => {
     let settled: boolean = false;
     let displaced_undo: () => void = (): void => undefined;
     const sheet_settle = (value: string | null): void => {
@@ -335,6 +355,7 @@ export function questionSheet_stand(className: string, fill: (sheet: HTMLElement
     standing = { sheet, sheet_cancel: (): void => { displaced_undo(); sheet_settle(null); } };
     displaced_undo = fill(sheet, sheet_settle);
   });
+  return { sheet, answer };
 }
 
 /**
@@ -351,15 +372,16 @@ export function questionSheet_stand(className: string, fill: (sheet: HTMLElement
  * ```
  */
 export function sessionSheet_ask(terminal: ArgusTerminal, request: PaneAskRequest): Promise<string | null> {
-  return questionSheet_stand('', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+  return stageSheet_stand('question-sheet', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
     const head: HTMLElement = document.createElement('div');
     head.className = 'share-head';
     head.textContent = 'THE SESSION ASKS';
     sheet.appendChild(head);
-    void question_stand(terminal, sheet, request).then(settle);
-    // Displaced: its bar is abandoned, which frees the console's line too.
-    return (): void => { paneAsk_abandon(); };
-  });
+    const withdrawn: AbortController = new AbortController();
+    void question_stand(terminal, sheet, request, withdrawn.signal).then(settle);
+    // Displaced: its own question is withdrawn (its bar, and the console's line when it holds it); no other is touched.
+    return (): void => { withdrawn.abort(); };
+  }).answer;
 }
 
 /**
@@ -374,8 +396,8 @@ export function sessionSheet_ask(terminal: ArgusTerminal, request: PaneAskReques
  * ```
  */
 export function raiseSheet_ask(line: string): Promise<string | null> {
-  return questionSheet_stand('raise-sheet', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+  return stageSheet_stand('question-sheet raise-sheet', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
     sheet.appendChild(raiseBar_make(line, settle, (): void => undefined, (): void => undefined));
     return (): void => undefined;
-  });
+  }).answer;
 }

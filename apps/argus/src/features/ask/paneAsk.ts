@@ -169,10 +169,11 @@ function askBar_make(request: PaneAskRequest): AskBar {
  *
  * @param pane - The pane root the question belongs to.
  * @param request - The question.
+ * @param withdrawn - Aborted when its asker no longer wants the answer: this bar alone is abandoned.
  * @returns The answer, `'y'` or `'n'` for a confirm, null when abandoned.
  */
-export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest): Promise<string | null> {
-  if (pane.querySelector(':scope > .ask-bar') !== null) return Promise.resolve(null);
+export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest, withdrawn?: AbortSignal): Promise<string | null> {
+  if (withdrawn?.aborted === true || pane.querySelector(':scope > .ask-bar') !== null) return Promise.resolve(null);
 
   const { bar, field, yes, no, commit, abandon } = askBar_make(request);
 
@@ -196,6 +197,7 @@ export function paneAsk_open(pane: HTMLElement, request: PaneAskRequest): Promis
     };
     const close = (): void => settle(null);
     open.push(close);
+    withdrawn?.addEventListener('abort', close, { once: true });
 
     const typed = (): void => {
       const wanted: string = field.value.trim();

@@ -17,6 +17,7 @@ import type { ScriptFace } from './face.js';
 import type { OpenAsk } from './hooks.js';
 import { askEffect_derive, askForm_derive, type AskEffect } from './model.js';
 import { el } from '../takeover/el.js';
+import { raiseBar_make } from '../takeover/raise.js';
 
 /**
  * The script screen's strip, where the engine's question stands, and the errand pane a secret is asked in.
@@ -113,7 +114,9 @@ export class ScreenStrip {
   }
 
   /**
-   * The errand pane's own make: a secret asked in the pane, as the script screen draws it.
+   * The errand pane's own make: a secret asked in the pane, as the script screen draws it. The
+   * question this page asked to raise the session (`about.raise`) is the door instead, in the
+   * page's own words (takeover/raise.ts).
    *
    * @param ask - The question standing.
    * @returns The pane.
@@ -124,6 +127,7 @@ export class ScreenStrip {
    * ```
    */
   public errandPlain_make(ask: OpenAsk): HTMLElement {
+    if (ask.about.raise !== null) return raiseBar_make(ask.about.raise, ask.answer, (label: string): void => { this.face.hooks.voice.pill(label); }, (text: string): void => { this.face.log_add(text, 'answer'); });
     const bar: HTMLElement = el('div', 'errand-bar ss-errand');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'A hidden word is asked');

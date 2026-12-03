@@ -7,7 +7,8 @@
  * settles exactly once; the console's line is freed with it.
  */
 import { describe, it, expect } from '@jest/globals';
-import { raiseSheet_ask, sessionSheet_ask } from '../../src/app/asks.js';
+import { question_stand, raiseSheet_ask, sessionSheet_ask } from '../../src/app/asks.js';
+import { shareSheet_open, viewSheet_ask } from '../../src/app/shareView.js';
 import type { ArgusTerminal } from '../../src/console/terminal.js';
 
 /** A transcript whose question stands until it is settled; it counts what was open. */
@@ -83,5 +84,54 @@ describe('the question sheet', () => {
     await flush();
     expect(door).toEqual(['pw']);
     expect(session).toEqual([null]);
+  });
+
+  it('a displaced session sheet cancels only its own question: a pane\'s question survives, the console line is freed', async () => {
+    const { terminal, open } = terminal_make();
+    const session: Array<string | null> = [];
+    const onPane: Array<string | null> = [];
+    const door: Array<string | null> = [];
+    const pane: HTMLElement = document.createElement('div');
+    document.body.appendChild(pane);
+    settlements_track(sessionSheet_ask(terminal, { kind: 'text', message: 'Name?' }), session);
+    await flush();
+    settlements_track(question_stand(terminal, pane, { kind: 'text', message: 'Title?' }), onPane);
+    await flush();
+    settlements_track(raiseSheet_ask('stratus oci manage'), door);
+    await flush();
+    expect(session).toEqual([null]);
+    expect(open()).toBe(false);
+    expect(onPane).toEqual([]);
+    expect(pane.querySelector('.ask-bar')).not.toBeNull();
+    (pane.querySelector('.ask-bar-field') as HTMLInputElement).value = 'mine';
+    (pane.querySelector('.ask-bar-commit') as HTMLButtonElement).click();
+    await flush();
+    expect(onPane).toEqual(['mine']);
+    door_answer('pw');
+    await flush();
+    expect(door).toEqual(['pw']);
+    pane.remove();
+  });
+
+  it('a received view displacing the door settles the door; dismissing the view leaves no sheet', async () => {
+    const door: Array<string | null> = [];
+    settlements_track(raiseSheet_ask('stratus oci manage'), door);
+    const viewed: Promise<boolean> = viewSheet_ask(['view runs'], new Map(), 'a link');
+    await flush();
+    expect(door).toEqual([null]);
+    ([...document.querySelectorAll('.view-ask button')].find((button) => button.textContent === 'NOT NOW') as HTMLButtonElement).click();
+    await expect(viewed).resolves.toBe(false);
+    expect(document.querySelectorAll('.share-sheet')).toHaveLength(0);
+  });
+
+  it('the share sheet displacing the door settles the door', async () => {
+    const door: Array<string | null> = [];
+    settlements_track(raiseSheet_ask('stratus oci manage'), door);
+    const sheet: HTMLElement = shareSheet_open('desktop clear', { writeText: async (): Promise<void> => undefined });
+    await flush();
+    expect(door).toEqual([null]);
+    expect(document.querySelectorAll('.share-sheet')).toHaveLength(1);
+    (sheet.querySelector('.share-close') as HTMLButtonElement).click();
+    expect(document.querySelectorAll('.share-sheet')).toHaveLength(0);
   });
 });

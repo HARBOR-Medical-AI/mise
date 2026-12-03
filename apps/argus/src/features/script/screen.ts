@@ -40,7 +40,6 @@ import { HOURS_PER_MONTH } from '../controller/model.js';
 import { saveLine_compose } from '../edit/line.js';
 import { el } from '../takeover/el.js';
 import { takeoverFrame_build, type TakeoverFrame, type TakeoverView } from '../takeover/frame.js';
-import { raiseBar_make } from '../takeover/raise.js';
 import { section_make, pairs_make, headSection_make, empty_make } from '../takeover/sections.js';
 import { modePill_make, readHold_derive, type ReadHold } from '../takeover/tier.js';
 
@@ -1088,8 +1087,7 @@ export class ScriptScreen {
    * @returns The bar.
    */
   protected errand_make(ask: OpenAsk): HTMLElement {
-    if (ask.about.raise === null) return this.strip.errandPlain_make(ask);
-    return raiseBar_make(ask.about.raise, ask.answer, (label: string): void => { this.hooks.voice.pill(label); }, (text: string): void => { this.log_add(text, 'answer'); });
+    return this.strip.errandPlain_make(ask);
   }
 
   /** How a line that would act is drawn in this session: asked, held, or standing. */

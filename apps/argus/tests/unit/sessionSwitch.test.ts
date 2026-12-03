@@ -102,6 +102,52 @@ describe('the stratus and chris verbs', () => {
     }
   });
 
+  it('a colleague\'s view refused inside a relayed desktop fails the replay: the next line never runs, the wire answer is an error', async () => {
+    const entered: string[] = [];
+    const host = {
+      ...host_make([]),
+      manage_is: (): boolean | null => false,
+      viewModes_hold: (): void => undefined,
+      identity_get: (): string => 'alice@cube',
+      session_run: async (): Promise<{ ok: boolean; text: string }> => ({ ok: true, text: 'stratus oci manage\n' }),
+      launcher_enter: (): void => { entered.push('launcher'); },
+    } as unknown as ArgusHost;
+    window.localStorage.setItem('argus.desktop.visit', 'desktop load /home/bob/v.desk\nlauncher\n');
+    try {
+      const load: ArgusLineRun = argusLineRun_make('relayed');
+      const answered: Promise<string | null> = argusLine_run(host, 'desktop load visit', undefined, load);
+      for (let i: number = 0; i < 10; i++) await Promise.resolve();
+      ([...document.querySelectorAll<HTMLButtonElement>('.view-ask button')].find((one: HTMLButtonElement): boolean => one.textContent === 'NOT NOW') as HTMLButtonElement).click();
+      const said: string = (await answered) ?? '';
+      expect(said).toContain('was refused');
+      expect(entered).toEqual([]);
+      expect(relayedAnswer_make(said, load).status).toBe('error');
+    } finally {
+      window.localStorage.removeItem('argus.desktop.visit');
+    }
+  });
+
+  it('a MANAGE door cancelled in a desktop replayed here stops the replay before its next line', async () => {
+    const entered: string[] = [];
+    const host = {
+      ...host_make([]),
+      manage_is: (): boolean | null => false,
+      elevate_ask: async (): Promise<boolean> => false,
+      viewModes_hold: (): void => undefined,
+      launcher_enter: (): void => { entered.push('launcher'); },
+    } as unknown as ArgusHost;
+    window.localStorage.setItem('argus.desktop.door', 'stratus oci manage\nlauncher\n');
+    try {
+      const load: ArgusLineRun = argusLineRun_make('here');
+      const said: string = (await argusLine_run(host, 'desktop load door', undefined, load)) ?? '';
+      expect(said).toContain('stopped here: stratus oci manage: not raised');
+      expect(entered).toEqual([]);
+      expect(load.failed).toBe(true);
+    } finally {
+      window.localStorage.removeItem('argus.desktop.door');
+    }
+  });
+
   it('refuses another cloud, an unknown word, two words, and words after chris, by name', async () => {
     const asked: Array<{ to: string; spend: boolean }> = [];
     expect(await argusLine_run(host_make(asked), 'stratus aws')).toBe('stratus: aws: the only cloud is oci');

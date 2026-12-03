@@ -813,6 +813,22 @@ export function argusLineRun_make(origin: LineOrigin): ArgusLineRun {
 export const RELAYED_MANAGE_REFUSAL: string = 'stratus oci manage: refused: a line from elsewhere on the session never asks your password on this page; say it in this page\'s console, or press the control here';
 
 /**
+ * `stratus oci manage` in the cloud session: asks the password once and raises it.
+ *
+ * @param host - The surface.
+ * @param mode - Whether the session is MANAGE already.
+ * @param run - The run the line is part of; a cancelled door fails it.
+ * @returns What happened.
+ */
+async function manageMode_raise(host: ArgusHost, mode: boolean, run: ArgusLineRun): Promise<string> {
+  if (mode) return 'stratus oci: MODE MANAGE already';
+  if (await host.elevate_ask('stratus oci manage')) return 'stratus oci: MODE MANAGE';
+  // The door cancelled is an operation that failed: a replay stops here, as a refusal does.
+  run.failed = true;
+  return 'stratus oci manage: not raised; MODE READ';
+}
+
+/**
  * Runs one argus-language line.
  *
  * @param host - The surface bindings.
@@ -861,7 +877,7 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
     // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
     const mode: boolean | null = host.manage_is();
     if (mode !== null) {
-      if (said === 'manage') return mode ? 'stratus oci: MODE MANAGE already' : (await host.elevate_ask('stratus oci manage')) ? 'stratus oci: MODE MANAGE' : 'stratus oci manage: not raised; MODE READ';
+      if (said === 'manage') return await manageMode_raise(host, mode, run);
       return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
     }
     // Entered as READ: the first line that would act asks the password. `manage` enters MANAGE from the start, for a play nobody attends.
@@ -1045,7 +1061,8 @@ export async function viewScript_run(host: ArgusHost, script: string, received: 
   if (lines.length === 0) return 'the view holds no lines';
   if (received !== null) {
     const declined: string | null = await viewReceived_approve(lines, parsed, received);
-    if (declined !== null) return declined;
+    // A view refused or not run fails the run it is part of: the replay that loaded it stops there.
+    if (declined !== null) { run.failed = true; return declined; }
     host.viewModes_hold(true);
   }
   replayPanes = [];
