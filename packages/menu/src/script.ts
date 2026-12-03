@@ -9,6 +9,8 @@
  */
 import { z } from 'zod';
 
+import { line_split } from './line.js';
+
 /** The model kind `play --status` carries. */
 export const MANIFEST_STATUS_MODEL_KIND = 'manifest.status' as const;
 
@@ -202,13 +204,176 @@ export type VmStepEvent = z.infer<typeof vmStepEventSchema>;
 export const STRATUS_PROMPT_PURPOSES = {
   /** `vm build`: go on to the apply, with its cost. Subject: `vm`. */
   vmBuild: 'stratus.vm.build',
+  /** `vm build` of what the host sets on a machine that stands (its firewall, public SSH): nothing bills. Subject: `vm`. */
+  vmBuildHost: 'stratus.vm.build.host',
   /** `chris deploy`: deploy as planned. Subject: `vm`. */
   chrisDeploy: 'stratus.chris.deploy',
   /** `chris passwd`: an account's new password, and the same again. Subject: `vm`, `account`. */
   chrisPasswordNew: 'stratus.chris.password.new',
   /** `chris passwd` for the admin: CUBE restarts to take it. Subject: `vm`, `account`. */
   chrisPasswordRestart: 'stratus.chris.password.restart',
+  /** `vm teardown --all`: the VM whole, its data with it; its name typed back. Subject: `vm`. */
+  vmTeardown: 'stratus.vm.teardown',
+  /** `vm teardown`: the machine and boot disk, its data kept. Subject: `vm`. */
+  vmTeardownMachine: 'stratus.vm.teardown.machine',
+  /** `net build`: apply the network's plan (nothing a network is made of bills). Subject: `network`. */
+  netBuild: 'stratus.net.build',
+  /** `net teardown`: the network removed; its name typed back. Subject: `network`. */
+  netTeardown: 'stratus.net.teardown',
+  /** `cluster build`, first: make the free things a build makes before anything bills. Subject: `cluster`. */
+  clusterBuildPrepare: 'stratus.cluster.build.prepare',
+  /** `cluster build`, again: resume a build whose billing was accepted, what stands billing on. Subject: `cluster`. */
+  clusterBuildResume: 'stratus.cluster.build.resume',
+  /** `cluster build`, at the first step that bills: billing starts. Subject: `cluster`. */
+  clusterBuildBill: 'stratus.cluster.build.bill',
+  /** `cluster teardown`: what the cluster built destroyed; its name typed back. Subject: `cluster`. */
+  clusterTeardown: 'stratus.cluster.teardown',
 } as const;
+
+/** A purpose a stratus question names. */
+export type StratusPromptPurpose = typeof STRATUS_PROMPT_PURPOSES[keyof typeof STRATUS_PROMPT_PURPOSES];
+
+/**
+ * What answering a stratus question yes does, for a surface that colours its
+ * controls by it: destroys what cannot be had back, starts or keeps billing,
+ * or acts otherwise; and, for a question answered by typing a name back, the
+ * subject key that holds the name.
+ *
+ * @example
+ * ```ts
+ * const teardown: StratusPrompt = { effect: 'destroys', typed: 'vm' };
+ * ```
+ */
+export interface StratusPrompt {
+  /** What a yes does. */
+  readonly effect: 'destroys' | 'bills' | 'acts';
+  /** The subject key whose value is typed back to go on; absent for a yes-or-no or a secret. */
+  readonly typed?: 'vm' | 'network' | 'cluster';
+}
+
+/** Every stratus question by its purpose: what a yes does, and the name typed back to give it. */
+export const STRATUS_PROMPTS: Readonly<Record<StratusPromptPurpose, StratusPrompt>> = {
+  [STRATUS_PROMPT_PURPOSES.vmBuild]: { effect: 'bills' },
+  [STRATUS_PROMPT_PURPOSES.vmBuildHost]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.chrisDeploy]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.chrisPasswordNew]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.chrisPasswordRestart]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.vmTeardown]: { effect: 'destroys', typed: 'vm' },
+  [STRATUS_PROMPT_PURPOSES.vmTeardownMachine]: { effect: 'destroys' },
+  [STRATUS_PROMPT_PURPOSES.netBuild]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.netTeardown]: { effect: 'destroys', typed: 'network' },
+  [STRATUS_PROMPT_PURPOSES.clusterBuildPrepare]: { effect: 'acts' },
+  [STRATUS_PROMPT_PURPOSES.clusterBuildResume]: { effect: 'bills' },
+  [STRATUS_PROMPT_PURPOSES.clusterBuildBill]: { effect: 'bills' },
+  [STRATUS_PROMPT_PURPOSES.clusterTeardown]: { effect: 'destroys', typed: 'cluster' },
+};
+
+/** What the engine's own file questions are for, beside stratus's: `rm -i` asking before it removes. */
+export const FS_PROMPT_PURPOSES = {
+  /** `rm -i`: remove a path, or a list of them, that cannot be had back. Subject: `path` (or the count). */
+  remove: 'fs.rm',
+} as const;
+
+/** A purpose a file question names. */
+export type FsPromptPurpose = typeof FS_PROMPT_PURPOSES[keyof typeof FS_PROMPT_PURPOSES];
+
+/** Every question a surface colours by what its yes does, stratus's and the engine's file questions. */
+const PROMPT_EFFECTS: Readonly<Record<StratusPromptPurpose | FsPromptPurpose, StratusPrompt>> = {
+  ...STRATUS_PROMPTS,
+  [FS_PROMPT_PURPOSES.remove]: { effect: 'destroys' },
+};
+
+/**
+ * What a yes to a question does, and the name typed back, by the purpose it
+ * carries; null for a purpose no table names.
+ *
+ * @param purpose - The purpose a question carries; null when it carries none.
+ * @returns What a yes does and the name typed back, or null.
+ *
+ * @example
+ * ```ts
+ * promptEffect_get('stratus.vm.teardown'); // { effect: 'destroys', typed: 'vm' }
+ * promptEffect_get('fs.rm');               // { effect: 'destroys' }
+ * promptEffect_get('argus.raise');         // null
+ * ```
+ */
+export function promptEffect_get(purpose: string | null): StratusPrompt | null {
+  if (purpose === null || !Object.prototype.hasOwnProperty.call(PROMPT_EFFECTS, purpose)) return null;
+  return PROMPT_EFFECTS[purpose as StratusPromptPurpose | FsPromptPurpose];
+}
+
+/**
+ * The stratus lines that act outside this host, and so need MANAGE: each
+ * verb that refuses in a READ session, and those the operator chose to raise
+ * for though they keep a READ answer on this host (`vm new`, `vm protect`,
+ * `cluster protect`, `cluster adopt`, `play`). The engine's refusals and a
+ * surface's held controls read this one list.
+ */
+export const STRATUS_ACTING_VERBS = [
+  'cluster build', 'cluster adopt', 'cluster teardown', 'cluster protect',
+  'net build', 'net teardown',
+  'vm build', 'vm keep', 'vm teardown', 'vm new', 'vm protect',
+  'chris deploy', 'chris user add', 'chris user mod', 'chris passwd', 'chris plugin sync',
+  'play',
+] as const;
+
+/** A stratus line that acts outside this host. */
+export type StratusActingVerb = typeof STRATUS_ACTING_VERBS[number];
+
+/**
+ * The forms of an acting verb the engine answers at any tier, before it asks
+ * for MANAGE: they only read. `chris deploy --plan` says what a deploy would
+ * do; `play --status` reads where a script's lines stand, and `play --dry-run`
+ * shows the lines a script would run, running none.
+ */
+export const STRATUS_READ_FORMS: Readonly<Partial<Record<StratusActingVerb, ReadonlyArray<string>>>> = {
+  'chris deploy': ['--plan'],
+  'play': ['--status', '--dry-run'],
+};
+
+/**
+ * The acting verb a line runs, read from its words as the engine splits them
+ * (`line_split`: quotes removed, `'vm' build` is `vm build`), or null for a
+ * line that runs none or does not split.
+ *
+ * @param line - The line.
+ * @returns The verb, or null.
+ *
+ * @example
+ * ```ts
+ * stratusActingVerb_find('"vm" build store'); // 'vm build'
+ * stratusActingVerb_find('vm builder');       // null
+ * ```
+ */
+export function stratusActingVerb_find(line: string): StratusActingVerb | null {
+  const words: string[] | null = line_split(line.trim());
+  if (words === null) return null;
+  return STRATUS_ACTING_VERBS.find((verb: StratusActingVerb): boolean => verb.split(' ').every((word: string, index: number): boolean => words[index] === word)) ?? null;
+}
+
+/**
+ * Whether a line acts outside this host, and so needs MANAGE: it runs one of
+ * the acting verbs, and not in a form the engine answers at any tier
+ * (`STRATUS_READ_FORMS`). A line that does not split is not run, so it acts
+ * on nothing.
+ *
+ * @param line - The line.
+ * @returns True when it acts.
+ *
+ * @example
+ * ```ts
+ * stratusLine_acts('vm build store');                   // true
+ * stratusLine_acts('chris deploy store --plan');        // false
+ * stratusLine_acts('vm status');                        // false
+ * ```
+ */
+export function stratusLine_acts(line: string): boolean {
+  const verb: StratusActingVerb | null = stratusActingVerb_find(line);
+  if (verb === null) return false;
+  const words: string[] = line_split(line.trim()) ?? [];
+  const reads: ReadonlyArray<string> = STRATUS_READ_FORMS[verb] ?? [];
+  return !words.some((word: string): boolean => reads.some((flag: string): boolean => word === flag || word.startsWith(`${flag}=`)));
+}
 
 /** The states a VM stands in, as `vm status` words them: a kept VM's, or `found` for one the tenancy runs that this session keeps no record of. */
 export const VM_STATES = ['declared', 'data only', 'data kept', 'built', 'gone', 'found'] as const;

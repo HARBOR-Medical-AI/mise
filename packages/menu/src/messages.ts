@@ -701,20 +701,13 @@ export const PROMPT_KINDS = ['text', 'secret', 'confirm', 'path'] as const;
 
 export const promptKindSchema = z.enum(PROMPT_KINDS).catch('text');
 
-/**
- * What a location ask needs beyond its wording.
- *
- * @property anchor - Where browsing starts. A fact the kernel knows (the
- *   session's own cwd), never a directory invented for the occasion.
- * @property wantsDirectory - True when a directory is the answer; false
- *   when a file is, in which case `suggest` names it.
- * @property suggest - A basename to offer, so committing on a directory
- *   composes a complete path and renaming is one gesture rather than
- *   typing the whole thing.
- */
+/** What a location ask needs beyond its wording. */
 export const promptPathSchema = z.object({
+  /** Where browsing starts. A fact the kernel knows (the session's own cwd), never a directory invented for the occasion. */
   anchor: z.string().optional(),
+  /** True when a directory is the answer; false when a file is, in which case `suggest` names it. */
   wantsDirectory: z.boolean(),
+  /** A basename to offer, so committing on a directory composes a complete path and renaming is one gesture rather than typing the whole thing. */
   suggest: z.string().optional(),
 });
 

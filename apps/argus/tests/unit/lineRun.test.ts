@@ -62,7 +62,7 @@ describe('whose a question is', () => {
 
   it('is the screen\'s own when the line that raised it is the one in flight, by the id the client gave it', () => {
     expect(askAbout_read({ message: 'reworded entirely', kind: 'confirm', executeId: 'argus-7', purpose: 'stratus.vm.build', subject: { vm: 'store' } }, flight))
-      .toEqual({ mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+      .toEqual({ mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
   });
 
   it('is not, for another line on the same surface, however alike its words, purpose and subject', () => {
@@ -73,7 +73,7 @@ describe('whose a question is', () => {
 
   it('is not, when no line is in flight, or the daemon did not say which line asked', () => {
     expect(askAbout_read({ message: 'm', kind: 'secret', executeId: 'argus-7' }, null).mine).toBe(false);
-    expect(askAbout_read({ message: 'vm build store: Continue? [y/N]', kind: 'confirm' }, flight)).toEqual({ mine: false, line: null, purpose: null, subject: {} });
+    expect(askAbout_read({ message: 'vm build store: Continue? [y/N]', kind: 'confirm' }, flight)).toEqual({ mine: false, line: null, purpose: null, subject: {}, raise: null });
   });
 });
 
@@ -157,7 +157,7 @@ describe('a question kept while its screen is away', () => {
     // By then its line had ended and the same line was sent again, under a new id: a stale question, nobody's own,
     // though its purpose, its subject and its line's words are the very same.
     const stale = askAbout_read(second?.request ?? request, { id: 'argus-15', line: 'chris passwd jennings --on store' });
-    expect(stale).toEqual({ mine: false, line: null, purpose: 'stratus.chris.password.new', subject: { vm: 'store', account: 'jennings' } });
+    expect(stale).toEqual({ mine: false, line: null, purpose: 'stratus.chris.password.new', subject: { vm: 'store', account: 'jennings' }, raise: null });
   });
 
   it('a question answered is forgotten; one the keeper never saw is kept as the screen showed it', () => {

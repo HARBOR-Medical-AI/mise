@@ -17,19 +17,24 @@
 /** Bytes above which the page hands the save back to the browser. */
 export const DOWNLOAD_BLOB_MAX_BYTES: number = 256 * 1024 * 1024;
 
-/**
- * How a download ended.
- *
- * @property ok - Whether the file reached the browser's save.
- * @property name - The name it was saved under.
- * @property bytes - Its size, when known.
- * @property streamed - True when the browser fetched it itself (too large to
- *   hold in the page).
- * @property reason - Why it was refused.
- */
+/** How a download ended: saved, or refused. */
 export type DownloadOutcome =
-  | { ok: true; name: string; bytes: number | null; streamed: boolean }
-  | { ok: false; reason: string };
+  | {
+    /** The file reached the browser's save. */
+    ok: true;
+    /** The name it was saved under. */
+    name: string;
+    /** Its size, when known. */
+    bytes: number | null;
+    /** True when the browser fetched it itself (too large to hold in the page). */
+    streamed: boolean;
+  }
+  | {
+    /** The file did not reach the browser's save. */
+    ok: false;
+    /** Why it was refused. */
+    reason: string;
+  };
 
 /**
  * The name a download is saved under: the attachment header's UTF-8

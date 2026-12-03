@@ -422,11 +422,11 @@ describe('the script screen', () => {
     await settle();
     expect(kept.busy?.line).toBe('vm build store');
     // Another line's question (a console line's, say), though it speaks of the same build: not this line's.
-    void screen.ask_take('vm build store: Continue? [y/N]', 'confirm', { mine: false, line: null, purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+    void screen.ask_take('vm build store: Continue? [y/N]', 'confirm', { mine: false, line: null, purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
     await settle();
     expect(kept.askLine).toBeNull();
     // The screen's own, as its host says: its line.
-    void screen.ask_take('reworded entirely', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+    void screen.ask_take('reworded entirely', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
     await settle();
     expect(kept.askLine).toBe('vm build store');
     release();
@@ -489,11 +489,68 @@ describe('the script screen', () => {
     screen.root.remove();
   });
 
+  it('the door is the page\'s own raise alone: a session\'s secret, alike in words and purpose, is the plain errand', async () => {
+    const { screen } = screen_make();
+    await screen.open('/scripts/chrisproject/store.mise');
+    await settle();
+    const session: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'vm build store' }, raise: null });
+    expect(screen.root.querySelector('.vm-raise')).toBeNull();
+    const plain: HTMLElement = screen.root.querySelector('.ss-body > .errand-bar') as HTMLElement;
+    expect(plain.querySelector('.errand-caption')?.textContent).toBe('MANAGE · your password, for: vm build store · type it here');
+    (plain.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(plain, 'SEND')?.click();
+    expect(await session).toBe('dummy');
+    const own: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'vm build store' }, raise: 'vm build store' });
+    const door: HTMLElement = screen.root.querySelector('.vm-raise') as HTMLElement;
+    expect(door.querySelector('.vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO VM BUILD STORE');
+    expect(door.textContent).not.toContain('type it here');
+    (door.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(door, 'CONTINUE')?.click();
+    expect(await own).toBe('dummy');
+    screen.dispose();
+    screen.root.remove();
+  });
+
+  it('the strip reads what a question does from its purpose, never its words: the name field, its colour, its pill', async () => {
+    const { screen } = screen_make();
+    await screen.open('/scripts/chrisproject/store.mise');
+    await settle();
+    const strip: HTMLElement = screen.root.querySelector('.tdc-strip') as HTMLElement;
+    // A teardown reworded entirely still asks the subject's name, in the destroying tone.
+    const named: Promise<string | null> = screen.ask_take('Say it again, please.', 'text', { mine: false, line: null, purpose: 'stratus.vm.teardown', subject: { vm: 'store' }, raise: null });
+    expect(strip.dataset['tone']).toBe('destroy');
+    expect(strip.querySelector('.tdc-pair-label')?.textContent).toBe('NAME');
+    expect((strip.querySelector('.tdc-strip-input') as HTMLInputElement).placeholder).toBe('store');
+    expect(button_named(strip, 'DESTROY')?.disabled).toBe(true);
+    button_named(strip, 'STOP')?.click();
+    expect(await named).toBe('');
+    // A question naming nothing, though its words say "type its name", "destroy" and "$1 an hour", is plain text in the plain tone.
+    const unnamed: Promise<string | null> = screen.ask_take('Destroy it for $1 an hour? Type its name to go on:', 'text');
+    expect(strip.dataset['tone']).toBe('plain');
+    expect(strip.querySelector('.tdc-pair-label')?.textContent).toBe('ANSWER');
+    expect(button_named(strip, 'SEND')).toBeDefined();
+    button_named(strip, 'STOP')?.click();
+    expect(await unnamed).toBe('');
+    // rm -i's question is a removal by its purpose: the destroying tone and control, as before it was typed.
+    const removal: Promise<string | null> = screen.ask_take("rm: remove 'notes.txt'? (y/n): ", 'confirm', { mine: false, line: null, purpose: 'fs.rm', subject: { path: 'notes.txt' }, raise: null });
+    expect(strip.dataset['tone']).toBe('destroy');
+    expect(button_named(strip, 'CONTINUE')?.className).toContain('tdc-pill-destroy');
+    button_named(strip, 'STOP')?.click();
+    expect(await removal).toBe('n');
+    // A network built bills nothing, though its words say "bills": the plain tone.
+    const net: Promise<string | null> = screen.ask_take('net build scratch: 6 to create. Nothing a network is made of bills. Continue? [y/N]', 'confirm', { mine: false, line: null, purpose: 'stratus.net.build', subject: { network: 'scratch' }, raise: null });
+    expect(strip.dataset['tone']).toBe('plain');
+    button_named(strip, 'STOP')?.click();
+    expect(await net).toBe('n');
+    screen.dispose();
+    screen.root.remove();
+  });
+
   it('the engine\'s question stands on the strip: CONTINUE sends y, a hidden word is typed unseen', async () => {
     const { screen } = screen_make();
     await screen.open('/scripts/chrisproject/store.mise');
     await settle();
-    const answered: Promise<string | null> = screen.ask_take('store: build it at $0.052 an hour? [y/N] ', 'confirm');
+    const answered: Promise<string | null> = screen.ask_take('store: build it at $0.052 an hour? [y/N] ', 'confirm', { mine: false, line: null, purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
     expect(screen.asking_is()).toBe(true);
     const strip: HTMLElement | null = screen.root.querySelector('.tdc-strip');
     expect(strip?.hidden).toBe(false);
@@ -653,7 +710,7 @@ describe('the script screen', () => {
       await settle();
       screen.root.querySelector<HTMLButtonElement>('.takeover-gutter button[data-view="line-2"]')?.click();
       // The line is one sent before the screen was left: its host still holds it in flight, and says so.
-      void screen.ask_take('vm build store: its data stands; the machine plan 3 to create. It bills: $0.052 an hour. Continue? [y/N]', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+      void screen.ask_take('vm build store: its data stands; the machine plan 3 to create. It bills: $0.052 an hour. Continue? [y/N]', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
       await settle();
       button_named(screen.root, 'CONTINUE')?.click();
       await settle();
@@ -739,9 +796,9 @@ describe('the script screen', () => {
       return seen;
     };
     // The same line, still in flight: the question is its own, over its line.
-    expect(await leave_return({ id: 'argus-7', line: 'vm build store' })).toEqual({ about: { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } }, askLine: 'vm build store' });
+    expect(await leave_return({ id: 'argus-7', line: 'vm build store' })).toEqual({ about: { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null }, askLine: 'vm build store' });
     // The line ended while the screen was away and was sent again: the same words, a new id. The kept question is that one's no more.
-    expect(await leave_return({ id: 'argus-12', line: 'vm build store' })).toEqual({ about: { mine: false, line: null, purpose: 'stratus.vm.build', subject: { vm: 'store' } }, askLine: null });
+    expect(await leave_return({ id: 'argus-12', line: 'vm build store' })).toEqual({ about: { mine: false, line: null, purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null }, askLine: null });
     // Nothing in flight on return: nobody's.
     expect(await leave_return(null)).toMatchObject({ about: { mine: false, line: null }, askLine: null });
   });

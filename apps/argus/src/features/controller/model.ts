@@ -11,7 +11,7 @@
  *
  * @module
  */
-import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary, PromptKind } from '@fnndsc/menu';
+import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc/menu';
 
 /** The views the gutter offers, in its order. */
 export type ControllerView = 'overview' | 'size' | 'build' | 'cluster' | 'chris' | 'teardown';
@@ -462,16 +462,6 @@ export const LINES = {
   size: (family?: string): string => family === undefined ? 'cluster size' : `cluster size --family ${family}`,
   tenant: (name: string): string => `play ~/tenant.mise --param NAME=${name}`,
 } as const;
-
-/**
- * How the engine's question is answered on the strip: by pills, or by a typed word.
- *
- * @param kind - What kind of value answers the question, as the engine says.
- * @returns `yes-no` for a question that wants a yes or a no, `typed` for anything else.
- */
-export function askForm_derive(kind: PromptKind): 'yes-no' | 'typed' {
-  return kind === 'confirm' ? 'yes-no' : 'typed';
-}
 
 /**
  * Which cluster a line opens the controller on, when it is the controller's.

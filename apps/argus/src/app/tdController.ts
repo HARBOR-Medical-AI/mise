@@ -31,7 +31,7 @@ import { clusterSizeModelSchema, clustersModelSchema, clusterSummarySchema, STRA
   type ClusterSizeModel, type ClusterSummary, word_write } from '@fnndsc/menu';
 
 import type { HostContext } from './hostContext.js';
-import { outcome_succeeded } from './lineRun.js';
+import { askAbout_read, outcome_succeeded } from './lineRun.js';
 import { narrowAnswer_join, narrowFailure_join, narrowSaid_compose, takeover_release, takeoverEscape_install } from './screenHost.js';
 import { answerModel_extract } from '../calypso/answerModel.js';
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
@@ -220,7 +220,8 @@ export function tdController_wire(context: TdHostContext, names_seen: (names: st
     open,
     active_is: (): boolean => host.controller !== null,
     running_is: (): boolean => host.controller !== null && host.lineRunning,
-    ask: (request: SurfaceAsk): Promise<string | null> => host.controller === null ? Promise.resolve(null) : host.controller.ask_take(request.message, request.kind),
+    // What the question is for and about goes with it to the strip: its purpose colours YES · BILL and names the name typed back.
+    ask: (request: SurfaceAsk): Promise<string | null> => host.controller === null ? Promise.resolve(null) : host.controller.ask_take(request.message, request.kind, askAbout_read(request, null)),
     output_take: (chunk: string): void => { host.controller?.output_take(chunk); },
     mode_refresh: (): void => { host.controller?.mode_refresh(); },
     event_take: (kind: string, data: unknown): void => {

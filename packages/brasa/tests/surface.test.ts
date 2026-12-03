@@ -9,8 +9,10 @@ import {
   capability_require,
   CapabilityError,
   HeadlessSurface,
+  type PromptRequest,
   type Surface,
 } from '../src/core/surface.js';
+import { repl_question } from '../src/core/question.js';
 
 /** A surface with all capabilities, recording the prompts it received. */
 function fullSurface_create(): Surface & { prompts: string[] } {
@@ -99,5 +101,19 @@ describe('an installed surface', () => {
     const answer: string = await surface_get().prompt({ message: 'Name?' });
     expect(answer).toBe('answer');
     expect(surface.prompts).toEqual(['Name?']);
+  });
+});
+
+describe('a question asked through the surface', () => {
+  it('carries what it is for and about, a text question as a yes-or-no does; and nothing when it names nothing', async () => {
+    const requests: PromptRequest[] = [];
+    const surface: Surface = { ...fullSurface_create(), prompt: async (request: PromptRequest): Promise<string> => { requests.push(request); return 'store'; } };
+    surface_set(surface);
+    expect(await repl_question('Type the VM\'s name to go on:', { purpose: 'stratus.vm.teardown', subject: { vm: 'store' } })).toBe('store');
+    expect(await repl_question('Name?')).toBe('store');
+    expect(requests).toEqual([
+      { message: 'Type the VM\'s name to go on:', purpose: 'stratus.vm.teardown', subject: { vm: 'store' } },
+      { message: 'Name?' },
+    ]);
   });
 });

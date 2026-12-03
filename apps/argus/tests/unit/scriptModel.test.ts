@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import type { VmLimitsModel } from '@fnndsc/menu';
-import { buildWould_derive, ports_word, askForm_derive, costLine_derive, counts_words, duration_words, line_parse, line_render, lineOption_get, lineOption_set, lines_build, memoryRange_derive, rate_words, rates_sum, runningStep_find, scriptName_derive, scriptSource_derive, stepBuildLine_get, stepKind_derive, stepKind_isTask, stepLabel_derive, steps_build, states_count, userLine_build, vmLevers_read, vmSliders_build, words_split, workingCopy_derive, script_render, type ScriptStep } from '../../src/features/script/model.js';
+import { ASK_UNNAMED, askEffect_derive, buildWould_derive, ports_word, askForm_derive, costLine_derive, counts_words, duration_words, line_parse, line_render, lineOption_get, lineOption_set, lines_build, memoryRange_derive, rate_words, rates_sum, runningStep_find, scriptName_derive, scriptSource_derive, stepBuildLine_get, stepKind_derive, stepKind_isTask, stepLabel_derive, steps_build, states_count, userLine_build, vmLevers_read, vmSliders_build, words_split, workingCopy_derive, script_render, type AskAbout, type ScriptStep } from '../../src/features/script/model.js';
 import { args_tokenize } from '../../../../packages/brasa/src/lib/parser.js';
 
 const STORE: string = [
@@ -124,12 +124,20 @@ describe('the script screen model', () => {
     expect(userLine_build('jennings', 'j@example.org', '~/p', 'store')).toBe('chris user add jennings --email j@example.org --password-file ~/p --on store');
   });
 
-  it('reads the form of a question and says a duration', () => {
-    // A yes-or-no is one by its kind, whatever it says; words that look like one, with another kind, are not.
-    expect(askForm_derive('store: build it at this price', 'confirm')).toBe('yes-no');
-    expect(askForm_derive('store: build it, $0.052 an hour? [y/N] ', 'text')).toBe('text');
-    expect(askForm_derive('teardown --all removes the data too; type the name to go on: ', 'text')).toBe('name');
-    expect(askForm_derive('admin password for chris (empty: generate one): ', 'text')).toBe('text');
+  it('reads the form of a question by its kind and purpose, never its words, and says a duration', () => {
+    const about = (purpose: string | null, subject: Record<string, string> = {}): AskAbout => ({ mine: true, line: null, purpose, subject, raise: null });
+    // A yes-or-no is one by its kind, whatever it is for.
+    expect(askForm_derive(about('stratus.vm.build', { vm: 'store' }), 'confirm')).toBe('yes-no');
+    // A name typed back is asked by a purpose that asks one, with its subject's name.
+    expect(askForm_derive(about('stratus.vm.teardown', { vm: 'store' }), 'text')).toBe('name');
+    expect(askForm_derive(about('stratus.net.teardown', { network: 'scratch' }), 'text')).toBe('name');
+    expect(askForm_derive(about('stratus.cluster.teardown', { cluster: 'quay' }), 'text')).toBe('name');
+    expect(askEffect_derive(about('stratus.vm.teardown', { vm: 'store' }))).toEqual({ effect: 'destroys', name: 'store' });
+    // Words that say "type the name" ask no name without a purpose that does; a purpose with its subject missing asks none either.
+    expect(askForm_derive(ASK_UNNAMED, 'text')).toBe('text');
+    expect(askForm_derive(about(null), 'text')).toBe('text');
+    expect(askForm_derive(about('stratus.vm.teardown'), 'text')).toBe('text');
+    expect(askEffect_derive(about('argus.raise', { line: 'vm build store' }))).toEqual({ effect: null, name: null });
     expect(duration_words(4000)).toBe('4 s');
     expect(duration_words(200_000)).toBe('3 m 20 s');
     expect(duration_words(3_720_000)).toBe('1 h 02 m');

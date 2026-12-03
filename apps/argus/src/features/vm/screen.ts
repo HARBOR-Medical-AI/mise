@@ -37,7 +37,7 @@ import { VmTeardown } from './teardown.js';
 import type { Listed, ParsedModel } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH } from '../controller/model.js';
 import { saveLine_compose } from '../edit/line.js';
-import type { OpenAsk, QuietAnswer, ScriptHooks, VmRunsRead, ChrisAbsence } from '../script/hooks.js';
+import type { QuietAnswer, ScriptHooks, VmRunsRead, ChrisAbsence } from '../script/hooks.js';
 import { ASK_UNNAMED, line_parse, lines_build, rate_words, runningStep_find, script_render, steps_build, workingCopy_derive, type BuildWould, type ScriptLine, type ScriptStep, type AskAbout } from '../script/model.js';
 import { ScriptScreen } from '../script/screen.js';
 import { el } from '../takeover/el.js';
@@ -861,7 +861,8 @@ export class VmScreen extends ScriptScreen {
     super.strip_draw();
     // Which question it is, is what the command named it; its sentence is then set out in the screen's words
     // (a wording the screen does not know is shown as it came).
-    const build: BuildQuestion | null = this.ask?.about.purpose === STRATUS_PROMPT_PURPOSES.vmBuild ? buildQuestion_plain(this.ask.message) : null;
+    const buildPurpose: boolean = this.ask?.about.purpose === STRATUS_PROMPT_PURPOSES.vmBuild || this.ask?.about.purpose === STRATUS_PROMPT_PURPOSES.vmBuildHost;
+    const build: BuildQuestion | null = buildPurpose && this.ask !== null ? buildQuestion_plain(this.ask.message) : null;
     const deploy: BuildQuestion | null = this.ask?.about.purpose === STRATUS_PROMPT_PURPOSES.chrisDeploy ? chrisQuestion_plain(this.ask.message) : null;
     const plain: BuildQuestion | null = build ?? deploy;
     if (plain === null) return;
@@ -1006,43 +1007,6 @@ export class VmScreen extends ScriptScreen {
     if (this.followedLast?.task === task && Date.now() - this.followedLast.at < 10_000) return;
     this.followedLast = { task, at: Date.now() };
     this.running_follow();
-  }
-
-  /**
-   * The password asked to raise a READ session, in plain words: what it is
-   * for, that it is checked where the operator logged in and kept nowhere,
-   * and a field wide enough to type in.
-   */
-  protected override errand_make(ask: OpenAsk): HTMLElement {
-    const raise: RegExpMatchArray | null = ask.message.match(/^MANAGE · your password, for: (.+?) · /);
-    if (raise === null) return super.errand_make(ask);
-    const line: string = raise[1] as string;
-    const bar: HTMLElement = el('div', 'errand-bar ss-errand vm-raise');
-    bar.setAttribute('role', 'group');
-    bar.setAttribute('aria-label', 'Your password, to act');
-    const words: HTMLElement = el('div', 'vm-raise-words');
-    words.append(el('span', 'vm-raise-title', `YOUR PASSWORD, TO ${line.split(' ').slice(0, 2).join(' ').toUpperCase()} ${line_parse(line).subject?.toUpperCase() ?? ''}`.trim()),
-      el('span', 'tdc-prose', 'This session can only read. Your password lets it act until you leave: it is checked where you logged in, sent once, and kept nowhere.'));
-    const field: HTMLInputElement = el('input', 'vm-raise-input ss-errand-input');
-    field.id = 'ss-errand-input';
-    field.type = 'password';
-    field.autocomplete = 'current-password';
-    field.spellcheck = false;
-    field.placeholder = 'your password';
-    field.setAttribute('aria-label', 'Your password');
-    const go: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain errand-commit vm-raise-go', 'CONTINUE');
-    go.type = 'button';
-    const cancel: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet ss-errand-stop', 'CANCEL');
-    cancel.type = 'button';
-    const answer = (): void => { const value: string = field.value; field.value = ''; this.hooks.voice.pill('CONTINUE'); this.log_add('(hidden)', 'answer'); ask.answer(value); };
-    go.addEventListener('click', answer);
-    field.addEventListener('keydown', (event: KeyboardEvent): void => { if (event.key === 'Enter') answer(); });
-    cancel.addEventListener('click', (): void => { field.value = ''; this.hooks.voice.pill('CANCEL'); this.log_add('(declined)', 'answer'); ask.answer(''); });
-    const row: HTMLElement = el('div', 'vm-raise-row');
-    row.append(field, go, cancel);
-    bar.append(words, row);
-    queueMicrotask((): void => field.focus());
-    return bar;
   }
 
 }

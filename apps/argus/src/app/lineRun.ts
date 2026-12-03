@@ -10,6 +10,8 @@
  * - outcome_succeeded: whether a line succeeded, by its exit status.
  * - runEnd_read: an outcome's envelopes as a RunEnd.
  * - askAbout_read: a question as an AskAbout, against the line in flight.
+ * - raiseAsk_make: the question this page asks to raise a READ session, marked here as its own.
+ * - consoleRaise_ask: that question asked as the door on the console, when no takeover stands.
  * - flight_owns: whether an event is of the line in flight.
  * - askOwner_find: the screen whose line raised a question.
  * - AskKeeper: a screen's questions kept as they arrived, through its leaving and returning.
@@ -26,7 +28,10 @@
 
 import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
+import { raiseSheet_ask } from './asks.js';
+import type { ConsoleModeControl } from './consoleMode.js';
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
+import type { ArgusTerminal } from '../console/terminal.js';
 import type { AskAbout, RunEnd } from '../features/script/model.js';
 
 /**
@@ -158,7 +163,40 @@ export function flight_owns(flight: LineInFlight | null, id: string): boolean {
  */
 export function askAbout_read(request: SurfaceAsk, flight: LineInFlight | null): AskAbout {
   const mine: boolean = request.executeId !== undefined && flight_owns(flight, request.executeId);
-  return { mine, line: mine && flight !== null ? flight.line : null, purpose: request.purpose ?? null, subject: request.subject ?? {} };
+  return { mine, line: mine && flight !== null ? flight.line : null, purpose: request.purpose ?? null, subject: request.subject ?? {}, raise: RAISE_ASKS.get(request) ?? null };
+}
+
+/** The purpose this page's own raise question names, for a reader of the log; it authorizes nothing (a session may name it too). */
+export const ARGUS_RAISE_PURPOSE: string = 'argus.raise';
+
+/**
+ * The questions this page itself asked to raise a READ session, each to the
+ * line it raises for. The mark is held here, by the question object, and so
+ * travels with it while it is held for a screen away and stands again; a
+ * question that arrived from the session is never in it, whatever its words,
+ * purpose or subject say.
+ */
+const RAISE_ASKS: WeakMap<SurfaceAsk, string> = new WeakMap();
+
+/**
+ * Makes the question that asks the person's password to raise a READ session
+ * for a line, marked as this page's own: only such a question is drawn as the
+ * door (`AskAbout.raise`).
+ *
+ * @param line - The line the session is raised for.
+ * @param message - The question's words.
+ * @returns The question, to route as any other.
+ *
+ * @example
+ * ```ts
+ * const request: SurfaceAsk = raiseAsk_make('vm build store', 'MANAGE · your password, for: vm build store · …');
+ * askAbout_read(request, null).raise; // 'vm build store'
+ * ```
+ */
+export function raiseAsk_make(line: string, message: string): SurfaceAsk {
+  const request: SurfaceAsk = { message, kind: 'secret', purpose: ARGUS_RAISE_PURPOSE, subject: { line } };
+  RAISE_ASKS.set(request, line);
+  return request;
 }
 
 /**
@@ -301,4 +339,45 @@ export class AskKeeper {
     if (one !== null) this.standing = one.request;
     return one;
   }
+}
+
+/**
+ * What the console's raise needs of the host.
+ *
+ * @example
+ * ```ts
+ * const host: ConsoleRaiseHost = { consoleMode, consoleClosedSet, terminal };
+ * ```
+ */
+export interface ConsoleRaiseHost {
+  /** Which console the page shows; null before it is wired. */
+  readonly consoleMode: ConsoleModeControl | null;
+  /** Opens or closes the console drawer; null before it is wired. */
+  readonly consoleClosedSet: ((closed: boolean) => void) | null;
+  /** The transcript. */
+  readonly terminal: Pick<ArgusTerminal, 'ask_open'>;
+}
+
+/**
+ * Asks the person's password to raise the session, as the door, when no
+ * takeover stands, on the console the page shows: its drawer opened (a
+ * closed drawer is a door nobody sees), then a sheet over the stage for
+ * the terminal console (whose transcript is hidden), or the transcript's
+ * door line. Never a plain hidden question.
+ *
+ * @param host - The console and its drawer.
+ * @param line - The line the session is raised for.
+ * @param message - The question's words, for the transcript's record only.
+ * @returns The password; `''` or null when none was given.
+ *
+ * @example
+ * ```ts
+ * await consoleRaise_ask({ consoleMode, consoleClosedSet, terminal }, 'vm build store', message);
+ * ```
+ */
+export function consoleRaise_ask(host: ConsoleRaiseHost, line: string, message: string): Promise<string | null> {
+  // A closed drawer is a door nobody sees: it is opened first.
+  host.consoleClosedSet?.(false);
+  if (host.consoleMode !== null && host.consoleMode.terminal_is()) return raiseSheet_ask(line);
+  return host.terminal.ask_open({ message, kind: 'secret', focus: true, raise: line });
 }

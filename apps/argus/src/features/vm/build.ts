@@ -561,7 +561,7 @@ export class VmBuild {
    * ```
    */
   public buildAsk_follow(about: AskAbout, asked: Promise<string | null>): void {
-    if (this.run !== null && this.run.outcome === null && about.mine && about.purpose === STRATUS_PROMPT_PURPOSES.vmBuild && about.subject['vm'] === this.run.vm) {
+    if (this.run !== null && this.run.outcome === null && about.mine && (about.purpose === STRATUS_PROMPT_PURPOSES.vmBuild || about.purpose === STRATUS_PROMPT_PURPOSES.vmBuildHost) && about.subject['vm'] === this.run.vm) {
       this.run = buildRun_ask(this.run);
       this.run_redraw();
       void asked.then((value: string | null): void => {

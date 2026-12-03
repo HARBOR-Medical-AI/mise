@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type JobContext, type LineStatusProvider, type PromptRequest } from '@fnndsc/brasa/core';
+import { TIER_REFUSAL } from '../src/tier.js';
 import { LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 import { textChunkings_list } from '@fnndsc/menu/ansi';
 import type { CloudDriver, CloudPrice, ResourceCounts, ServicePrices } from '../src/cloud/driver.js';
@@ -73,6 +74,12 @@ describe('chris plugin sync, by the chell porter runs beside CUBE', () => {
     surface.asked = [];
   });
   afterEach(() => { runner_install(null); surface_set(new HeadlessSurface()); rmSync(root, { recursive: true, force: true }); });
+
+  it('in READ refuses through the one tier refusal, before the plan is read or anything asked', async () => {
+    (surface.capabilities as { tasks?: boolean }).tasks = false;
+    expect((await chris_run(context, ['plugin', 'sync', '--on', 'store'])).renderedErr).toBe(`chris plugin sync: ${TIER_REFUSAL}\n`);
+    expect(surface.asked).toEqual([]);
+  });
 
   it('reads the plan on the VM, asks with its counts, and a NO registers nothing', async () => {
     surface.answers = ['n'];

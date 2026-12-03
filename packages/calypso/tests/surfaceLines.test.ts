@@ -141,6 +141,20 @@ describe('lines in a surface\'s own language', () => {
     expect(ran).toEqual(['file open x']);
   });
 
+  it('a line the browser answers as a failure (a relayed MANAGE refused) reaches the chell that typed it as a failure', async () => {
+    const browser = await client_attach(port(), { claims: [{ subject: 'stratus' }] });
+    browser.ws.on('message', (d) => {
+      const m = JSON.parse(d.toString()) as Record<string, unknown>;
+      if (m.type === 'surfaceLine') browser.ws.send(JSON.stringify({ type: 'surfaceLineResult', lineId: m.lineId, rendered: 'stratus oci manage: refused', status: 'error' }));
+    });
+    const chell = await client_attach(port(), { shellCommands: true });
+    sockets.push(browser.ws, chell.ws);
+    await new Promise((r) => setTimeout(r, 50));
+    chell.ws.send(JSON.stringify({ type: 'execute', id: '1', line: 'stratus oci manage' }));
+    const refused = await chell.next((m) => m.type === 'result' && m.id === '1');
+    expect(refused.envelopes).toEqual([{ status: 'error', rendered: '', renderedErr: 'stratus oci manage: refused\n' }]);
+  });
+
   it('a browser that cannot run the line says why, and claims can change after attach', async () => {
     const browser = await client_attach(port(), {});
     browser.ws.on('message', (d) => {

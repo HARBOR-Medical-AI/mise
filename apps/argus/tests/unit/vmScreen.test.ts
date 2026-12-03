@@ -19,6 +19,8 @@ import { VmScreen } from '../../src/features/vm/screen.js';
 import { leverFloor_derive, serviceDraft_why, vmServices_change, vmServices_read } from '../../src/features/vm/model.js';
 import { chrisQuestion_plain } from '../../src/features/vm/run.js';
 import type { AskAbout } from '../../src/features/script/model.js';
+import { ARGUS_RAISE_PURPOSE, askAbout_read, raiseAsk_make } from '../../src/app/lineRun.js';
+import type { SurfaceAsk } from '../../src/calypso/client.js';
 import type { ScreenTimers } from '../../src/features/script/timers.js';
 
 const STORE_TEXT: string = [
@@ -117,7 +119,7 @@ function screen_make(mine: string[] = [], make: (hooks: ScriptHooks) => VmScreen
       if (passwd !== null && screen !== null) {
         const name: string = passwd[1] as string;
         // Each question is the line's own (the host knows it by the id it gave the line), and is named by the engine for what it is.
-        const about = (purpose: string): AskAbout => ({ mine: true, line, purpose, subject: { vm: passwd[2] as string, account: name } });
+        const about = (purpose: string): AskAbout => ({ mine: true, line, purpose, subject: { vm: passwd[2] as string, account: name }, raise: null });
         if (name === 'chris') fed.push(await screen.ask_take(`chris passwd: chris on ${passwd[2]}: CUBE at https://cube.chrisproject.org/api/v1/ starts again to take the new password, and is down for a minute or so. Continue? [y/N]`, 'confirm', about(PASSWD_QUESTIONS.restart)));
         fed.push(await screen.ask_take(PASSWD_QUESTIONS.wording ?? `${name}'s new password (empty: generate one):`, 'secret', PASSWD_QUESTIONS.about?.(line, name, passwd[2] as string) ?? about(PASSWD_QUESTIONS.fresh)));
         fed.push(await screen.ask_take(`${name}'s new password, again:`, 'secret', PASSWD_QUESTIONS.about?.(line, name, passwd[2] as string) ?? about(PASSWD_QUESTIONS.fresh)));
@@ -235,7 +237,7 @@ describe('the VM controller', () => {
     const { screen } = screen_make();
     await screen.vm_open('store');
     await settle();
-    const answered: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · this session was entered as READ; your password, checked at the door you logged in by, makes it MANAGE until you leave it (it crosses once, kept nowhere); NO, or nothing, keeps READ', 'secret');
+    const answered: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · this session was entered as READ; your password, checked at the door you logged in by, makes it MANAGE until you leave it (it crosses once, kept nowhere); NO, or nothing, keeps READ', 'secret', askAbout_read(raiseAsk_make('vm build store', 'MANAGE · your password, for: vm build store · this session was entered as READ; your password, checked at the door you logged in by, makes it MANAGE until you leave it (it crosses once, kept nowhere); NO, or nothing, keeps READ'), null));
     await settle();
     const bar: HTMLElement = screen.root.querySelector('.vm-raise') as HTMLElement;
     expect(bar.querySelector('.vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO VM BUILD STORE');
@@ -251,11 +253,35 @@ describe('the VM controller', () => {
     screen.root.remove();
   });
 
+  it('the door is drawn only for the question this page asked to raise: the session\'s own, alike in words and purpose, is a plain hidden question', async () => {
+    const { screen } = screen_make();
+    await screen.vm_open('store');
+    await settle();
+    // The session's question, worded and named as the raise is, with the line in its subject: a plain errand, no door.
+    const session: SurfaceAsk = { message: 'MANAGE · your password, for: vm build store · this session was entered as READ; your password, checked at the door you logged in by, makes it MANAGE until you leave it (it crosses once, kept nowhere); NO, or nothing, keeps READ', kind: 'secret', purpose: ARGUS_RAISE_PURPOSE, subject: { line: 'vm build store' } };
+    const fromSession: Promise<string | null> = screen.ask_take(session.message, session.kind, askAbout_read(session, null));
+    await settle();
+    expect(screen.root.querySelector('.vm-raise')).toBeNull();
+    const plain: HTMLElement = screen.root.querySelector('.ss-body > .errand-bar') as HTMLElement;
+    expect(plain.querySelector('.errand-caption')?.textContent).toBe(session.message);
+    (plain.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(plain, 'SEND')?.click();
+    await expect(fromSession).resolves.toBe('dummy');
+    // This page's own, reworded entirely: the door, for the line it was marked with.
+    const own: Promise<string | null> = screen.ask_take('reworded', 'secret', askAbout_read(raiseAsk_make('vm build store', 'reworded'), null));
+    await settle();
+    expect(screen.root.querySelector('.vm-raise .vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO VM BUILD STORE');
+    button_named(screen.root.querySelector('.vm-raise') as HTMLElement, 'CANCEL')?.click();
+    await expect(own).resolves.toBe('');
+    screen.dispose();
+    screen.root.remove();
+  });
+
   it('a question is shown once, on the strip; the log carries its answer; the machines listing wears no index pill', async () => {
     const { screen } = screen_make();
     await screen.vm_open('store');
     await settle();
-    const answered: Promise<string | null> = screen.ask_take('vm build store: boot disk 100 → 150 GB. Grown online, no reboot. $39.95 → $42.08 a month. A NO builds nothing. Continue? [y/N]', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+    const answered: Promise<string | null> = screen.ask_take('vm build store: boot disk 100 → 150 GB. Grown online, no reboot. $39.95 → $42.08 a month. A NO builds nothing. Continue? [y/N]', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
     await settle();
     // On the screen the question is the act's, plain; its buttons say what each answer does.
     const strip: HTMLElement = screen.root.querySelector('.tdc-strip') as HTMLElement;
@@ -907,11 +933,11 @@ describe('the VM controller', () => {
     });
 
     it.each([
-      ['the same account on another machine', (line: string, account: string): AskAbout => ({ mine: true, line, purpose: 'stratus.chris.password.new', subject: { vm: 'web', account } })],
-      ['another account on this machine', (line: string, _account: string, vm: string): AskAbout => ({ mine: true, line, purpose: 'stratus.chris.password.new', subject: { vm, account: 'chris' } })],
-      ['another line on this surface', (_line: string, account: string, vm: string): AskAbout => ({ mine: false, line: null, purpose: 'stratus.chris.password.new', subject: { vm, account } })],
-      ['a question the engine did not name, in the old words', (line: string): AskAbout => ({ mine: true, line, purpose: null, subject: {} })],
-      ['a question named for something else', (line: string, account: string, vm: string): AskAbout => ({ mine: true, line, purpose: 'stratus.vm.build', subject: { vm, account } })],
+      ['the same account on another machine', (line: string, account: string): AskAbout => ({ mine: true, line, purpose: 'stratus.chris.password.new', subject: { vm: 'web', account }, raise: null })],
+      ['another account on this machine', (line: string, _account: string, vm: string): AskAbout => ({ mine: true, line, purpose: 'stratus.chris.password.new', subject: { vm, account: 'chris' }, raise: null })],
+      ['another line on this surface', (_line: string, account: string, vm: string): AskAbout => ({ mine: false, line: null, purpose: 'stratus.chris.password.new', subject: { vm, account }, raise: null })],
+      ['a question the engine did not name, in the old words', (line: string): AskAbout => ({ mine: true, line, purpose: null, subject: {}, raise: null })],
+      ['a question named for something else', (line: string, account: string, vm: string): AskAbout => ({ mine: true, line, purpose: 'stratus.vm.build', subject: { vm, account }, raise: null })],
     ] as const)('a hidden question that is %s is not answered from the row: it stands for the operator, and the password goes nowhere', async (_what: string, about: (line: string, account: string, vm: string) => AskAbout) => {
       PASSWD_QUESTIONS.about = about;
       const { fed, screen } = await password_set();
@@ -1500,13 +1526,13 @@ describe('the VM controller', () => {
         expect(askName).toBe('ASKS');
         const before: string = word(askName);
         // Another line's question moves nothing of the run.
-        const other: Promise<string | null> = screen.ask_take('another?', 'confirm', { mine: true, line: 'vm build lone', purpose: 'stratus.vm.build', subject: { vm: 'lone' } });
+        const other: Promise<string | null> = screen.ask_take('another?', 'confirm', { mine: true, line: 'vm build lone', purpose: 'stratus.vm.build', subject: { vm: 'lone' }, raise: null });
         await settle(2);
         expect(word(askName)).toBe(before);
         button_named(screen.root, 'STOP')?.click();
         await other;
         // The run's own question: ASKING, then its answer moves it on.
-        const asked: Promise<string | null> = screen.ask_take('go on?', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } });
+        const asked: Promise<string | null> = screen.ask_take('go on?', 'confirm', { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null });
         await settle(2);
         expect(word(askName)).toBe('ASKING');
         const yes: HTMLButtonElement | undefined = [...screen.root.querySelectorAll<HTMLButtonElement>('.tdc-strip button')].find((button) => (button.textContent ?? '').trim() === 'CONTINUE');
@@ -1537,7 +1563,7 @@ describe('the VM controller', () => {
         await settle(4);
         const word = (name: string): string => [...screen.root.querySelectorAll('.vm-run .vm-run-step')].find((step) => step.querySelector('.tdc-strip-name')?.textContent === name)?.querySelector('.tdc-strip-word')?.textContent ?? '';
         expect([word('ASKS'), word('DEPLOY')]).toEqual(['WAITING', 'WAITING']);
-        const asked: Promise<string | null> = screen.ask_take('deploy?', 'confirm', { mine: true, line: 'chris deploy store --profile minimal --compute NERC --host cube.chrisproject.org', purpose: 'stratus.chris.deploy', subject: { vm: 'store' } });
+        const asked: Promise<string | null> = screen.ask_take('deploy?', 'confirm', { mine: true, line: 'chris deploy store --profile minimal --compute NERC --host cube.chrisproject.org', purpose: 'stratus.chris.deploy', subject: { vm: 'store' }, raise: null });
         await settle(2);
         expect([word('ASKS'), word('DEPLOY')]).toEqual(['ASKING', 'WAITING']);
         button_named(screen.root, 'CONTINUE')?.click();

@@ -6,8 +6,8 @@
  */
 import { readFileSync } from 'node:fs';
 import chalk from 'chalk';
-import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import { repl_question, sink_dataLine, surface_get } from '@fnndsc/brasa/core';
+import { envelope_error, envelope_ok, STRATUS_PROMPT_PURPOSES, type CommandEnvelope } from '@fnndsc/menu';
+import { repl_question, sink_dataLine } from '@fnndsc/brasa/core';
 import type { HarborCluster } from '../checkout/harborOci.js';
 import { foundClusters_describe, foundRecord_make } from '../cluster/found.js';
 import { clusterLock_refresh } from '../cluster/keep.js';
@@ -19,7 +19,7 @@ import { HOURS_PER_MONTH, money_words, spend_read } from '../cluster/spend.js';
 import { clusterVolumes_read, teardownRun_make } from '../cluster/teardown.js';
 import { clusterState_show, job_runFollowed, type BuildCommandContext } from './build.js';
 import { verifyReach_default } from './verify.js';
-import { TIER_REFUSAL } from '../tier.js';
+import { tierRefusal_get } from '../tier.js';
 
 /**
  * `cluster teardown <name>`.
@@ -51,7 +51,8 @@ export async function clusterTeardown_run(context: BuildCommandContext, name: st
     }
     if (found === undefined) return torn !== undefined ? alreadyGone() : envelope_error('', undefined, `cluster teardown: ${name}: no such cluster\n`);
     if (found.found?.condition !== 'GONE') return envelope_error('', undefined, `cluster teardown: ${name}: found in the tenancy, not adopted: cluster adopt ${name} first\n`);
-    if (surface_get().capabilities.tasks !== true) return envelope_error('', undefined, `cluster teardown: ${name}: Operation not permitted: ${TIER_REFUSAL}\n`);
+    const refused: CommandEnvelope | null = tierRefusal_get('cluster teardown', name);
+    if (refused !== null) return refused;
     // The record now carries only what the tenancy still holds (its stack, its compartment): what an earlier pass removed is not asked for again.
     const leftover: ClusterRecord = foundRecord_make(found, new Date().toISOString(), false);
     if (record === null) context.store.create(leftover, found.found.spec ?? SPEC_DEFAULT);
@@ -64,7 +65,8 @@ export async function clusterTeardown_run(context: BuildCommandContext, name: st
   if (record.gone !== undefined) return envelope_ok(`${name}: already torn down (${record.gone.slice(0, 16)})\n`);
   // The lock as the tenancy keeps it now: one set since on another host stops the teardown here.
   if ((await clusterLock_refresh(builder, context.store, name)).protected !== false) return envelope_error('', undefined, `cluster teardown: ${name}: Operation not permitted: protected (cluster protect ${name} off lifts it, as its own line)\n`);
-  if (surface_get().capabilities.tasks !== true) return envelope_error('', undefined, `cluster teardown: ${name}: Operation not permitted: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('cluster teardown', name);
+  if (refused !== null) return refused;
   const stackRef: string | undefined = record.ids['stackRef'];
   const inStack: number | null = stackRef !== undefined && builder.stackResources_count !== undefined ? await builder.stackResources_count({ region: record.region, stackRef }) : null;
   // A teardown that stopped part way runs again from the first step not done:
@@ -114,7 +116,7 @@ export async function clusterTeardown_run(context: BuildCommandContext, name: st
     }
   }
   const goes: string = `the stack's ${inStack ?? '?'} resources, ${volumeIds.length} volume${volumeIds.length === 1 ? '' : 's'} it made for its claims, its DNS records, its image and its compartment`;
-  const answer: string = (await repl_question(`Destroy what ${name} built: ${goes}? Its data goes with it and cannot be had back; ${stops}. Type the cluster's name to go on:`)).trim();
+  const answer: string = (await repl_question(`Destroy what ${name} built: ${goes}? Its data goes with it and cannot be had back; ${stops}. Type the cluster's name to go on:`, { purpose: STRATUS_PROMPT_PURPOSES.clusterTeardown, subject: { cluster: name } })).trim();
   if (answer !== name) return envelope_ok(`${chalk.gray(`not torn down: '${answer}' is not ${name}`)}\n`);
   // The cluster's state is shown as the task starts (TEARING DOWN, with the task to follow), as each step begins and
   // ends, and as it ends (GONE), so a surface watching redraws without asking; the task's own lines stream to whoever follows.

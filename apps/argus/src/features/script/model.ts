@@ -16,7 +16,7 @@
  * @module
  */
 import type { LineStandingModel, LineState, VmCostRate, VmLimitsModel, VmSpecModel } from '@fnndsc/menu';
-import { arg_quote, line_split, line_tokens, type PromptKind, path_write, word_write, home_path } from '@fnndsc/menu';
+import { arg_quote, line_split, line_tokens, type PromptKind, path_write, word_write, home_path, promptEffect_get, type StratusPrompt } from '@fnndsc/menu';
 
 /** A line of the script, with what `play --status` said of it. */
 export interface ScriptLine {
@@ -720,7 +720,7 @@ export function userLine_build(name: string, email: string, passwordFile: string
  *
  * @example
  * ```typescript
- * const about: AskAbout = { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' } };
+ * const about: AskAbout = { mine: true, line: 'vm build store', purpose: 'stratus.vm.build', subject: { vm: 'store' }, raise: null };
  * ```
  */
 export interface AskAbout {
@@ -732,10 +732,16 @@ export interface AskAbout {
   readonly purpose: string | null;
   /** What it is about, by name (`vm`, `account`). */
   readonly subject: Readonly<Record<string, string>>;
+  /**
+   * The line this page itself asked the person's password to raise the
+   * session for (app/lineRun.ts `raiseAsk_make`); null for every question the
+   * session asked, whatever its words or purpose. Only a raise is drawn as the door.
+   */
+  readonly raise: string | null;
 }
 
 /** A question nothing is known of but its words: nobody's line, for nothing named. */
-export const ASK_UNNAMED: AskAbout = { mine: false, line: null, purpose: null, subject: {} };
+export const ASK_UNNAMED: AskAbout = { mine: false, line: null, purpose: null, subject: {}, raise: null };
 
 /**
  * How a line a screen ran came to its end, as the session answered it: by
@@ -775,18 +781,58 @@ export function answer_isYes(value: string | null): boolean {
 }
 
 /**
- * The form an engine's question takes. A yes-or-no is one by its kind; a
- * name typed back is still told by the question's words (no command names
- * that yet), and changes only the field offered, never what is sent.
+ * What answering a question yes does, and the name typed back to give it, as
+ * its purpose says (`STRATUS_PROMPTS`), never its words: a question that
+ * names no stratus purpose does nothing the screen knows of, and asks no name.
  *
- * @param message - The question.
+ * @example
+ * ```typescript
+ * askEffect_derive({ mine: true, line: 'vm teardown store --all', purpose: 'stratus.vm.teardown', subject: { vm: 'store' }, raise: null });
+ * // { effect: 'destroys', name: 'store' }
+ * ```
+ */
+export interface AskEffect {
+  /** What a yes does; null when the question names no stratus purpose. */
+  readonly effect: StratusPrompt['effect'] | null;
+  /** The name typed back to go on; null when none is asked. */
+  readonly name: string | null;
+}
+
+/**
+ * Reads what answering a question does, from what it is for and about.
+ *
+ * @param about - What the question is for and about.
+ * @returns Its effect and the name typed back.
+ *
+ * @example
+ * ```typescript
+ * askEffect_derive(ASK_UNNAMED); // { effect: null, name: null }
+ * ```
+ */
+export function askEffect_derive(about: AskAbout): AskEffect {
+  const prompt: StratusPrompt | null = promptEffect_get(about.purpose);
+  if (prompt === null) return { effect: null, name: null };
+  return { effect: prompt.effect, name: prompt.typed === undefined ? null : about.subject[prompt.typed] ?? null };
+}
+
+/**
+ * The form an engine's question takes: a yes-or-no by its kind; a name typed
+ * back when its purpose asks one and its subject names it; text otherwise.
+ * Never told by its words; it changes only the field offered, never what is sent.
+ *
+ * @param about - What the question is for and about.
  * @param kind - What kind of value answers it.
  * @returns Yes or no, a name typed back, or text.
+ *
+ * @example
+ * ```typescript
+ * askForm_derive({ mine: true, line: null, purpose: 'stratus.net.teardown', subject: { network: 'scratch' }, raise: null }, 'text'); // 'name'
+ * askForm_derive(ASK_UNNAMED, 'text'); // 'text', whatever its words say
+ * ```
  */
-export function askForm_derive(message: string, kind: PromptKind): 'yes-no' | 'name' | 'text' {
+export function askForm_derive(about: AskAbout, kind: PromptKind): 'yes-no' | 'name' | 'text' {
   if (kind === 'confirm') return 'yes-no';
-  if (/type (the|its) name|name typed back|type .* to go on/i.test(message)) return 'name';
-  return 'text';
+  return askEffect_derive(about).name !== null ? 'name' : 'text';
 }
 
 /**

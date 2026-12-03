@@ -15,8 +15,9 @@
  */
 import type { ScriptFace } from './face.js';
 import type { OpenAsk } from './hooks.js';
-import { askForm_derive } from './model.js';
+import { askEffect_derive, askForm_derive, type AskEffect } from './model.js';
 import { el } from '../takeover/el.js';
+import { raiseBar_make } from '../takeover/raise.js';
 
 /**
  * The script screen's strip, where the engine's question stands, and the errand pane a secret is asked in.
@@ -49,9 +50,11 @@ export class ScreenStrip {
     strip.hidden = this.face.ask === null || this.face.ask.kind === 'secret';
     if (this.face.ask === null || this.face.ask.kind === 'secret') return;
     const ask: OpenAsk = this.face.ask;
-    const form = askForm_derive(ask.message, ask.kind);
-    const destroying: boolean = /teardown|destroy|remove/i.test(ask.message) || form === 'name';
-    const billing: boolean = /an hour|a month|\$|bill/i.test(ask.message);
+    // What a yes does, and the name typed back, are the question's purpose's (STRATUS_PROMPTS), never its words.
+    const form = askForm_derive(ask.about, ask.kind);
+    const effect: AskEffect = askEffect_derive(ask.about);
+    const destroying: boolean = effect.effect === 'destroys';
+    const billing: boolean = effect.effect === 'bills';
     strip.dataset['tone'] = destroying ? 'destroy' : billing ? 'bill' : 'plain';
     const words: HTMLElement = el('div', 'tdc-strip-words');
     words.append(el('span', 'tdc-strip-title', 'THE ENGINE ASKS'), el('span', 'tdc-strip-text', ask.message));
@@ -72,6 +75,7 @@ export class ScreenStrip {
     input.type = ask.kind === 'secret' ? 'password' : 'text';
     input.autocomplete = 'off';
     input.spellcheck = false;
+    if (form === 'name') input.placeholder = effect.name ?? '';
     const label: HTMLElement = el('label', 'tdc-pair-label', form === 'name' ? 'NAME' : ask.kind === 'secret' ? 'HIDDEN' : 'ANSWER');
     label.setAttribute('for', input.id);
     // loop: confirm
@@ -110,7 +114,9 @@ export class ScreenStrip {
   }
 
   /**
-   * The errand pane's own make: a secret asked in the pane, as the script screen draws it.
+   * The errand pane's own make: a secret asked in the pane, as the script screen draws it. The
+   * question this page asked to raise the session (`about.raise`) is the door instead, in the
+   * page's own words (takeover/raise.ts).
    *
    * @param ask - The question standing.
    * @returns The pane.
@@ -121,6 +127,7 @@ export class ScreenStrip {
    * ```
    */
   public errandPlain_make(ask: OpenAsk): HTMLElement {
+    if (ask.about.raise !== null) return raiseBar_make(ask.about.raise, ask.answer, (label: string): void => { this.face.hooks.voice.pill(label); }, (text: string): void => { this.face.log_add(text, 'answer'); });
     const bar: HTMLElement = el('div', 'errand-bar ss-errand');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'A hidden word is asked');

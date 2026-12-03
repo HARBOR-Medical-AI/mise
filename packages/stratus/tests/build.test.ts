@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type CommandEnvelope, type JobRecord, type PromptRequest } from '@fnndsc/brasa/core';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
+import { TIER_REFUSAL } from '../src/tier.js';
 import type { BuildCall, CloudBuilder, InfraPlan, PreflightCheck, TeardownStep } from '../src/cloud/builder.js';
 import { planCounts_alter, plan_count, planCounts_words, teardownStep_run } from '../src/cloud/builder.js';
 import { teardownRun_make } from '../src/cluster/teardown.js';
@@ -37,12 +38,15 @@ const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[
 class GrantedSurface extends HeadlessSurface {
   answers: string[] = [];
   asked: string[] = [];
+  /** What each question was for and about, in order. */
+  about: Array<{ purpose?: string; subject?: Record<string, string> }> = [];
   constructor(tasks: boolean) {
     super();
     (this.capabilities as { tasks?: boolean }).tasks = tasks;
   }
   override async prompt(request: PromptRequest): Promise<string> {
     this.asked.push(request.message);
+    this.about.push({ ...(request.purpose !== undefined ? { purpose: request.purpose } : {}), ...(request.subject !== undefined ? { subject: request.subject } : {}) });
     return this.answers.shift() ?? 'n';
   }
 }
@@ -369,6 +373,7 @@ describe('building a cluster over the fakes', () => {
     // The resume past billing asks first, naming what is left, the rate and the account the seed makes; NO changes nothing.
     surface.answers = ['n'];
     expect((await cluster_run(context, ['build', 'trial'])).model).toMatchObject({ kind: 'line.declined' });
+    expect(surface.about.at(-1)).toEqual({ purpose: 'stratus.cluster.build.resume', subject: { cluster: 'trial' } });
     expect(surface.asked.at(-1)).toMatch(/^cluster build trial: resumes at postinstall, 5 steps left \(postinstall, verify, chris-deploy, chris-seed, smoke\); what stands bills on at .+\. chris-seed makes the test user on its ChRIS\. A NO changes nothing\. Continue\? \[y\/N\]$/);
     expect(await read('cluster build trial')).toBe('ready (next: postinstall)');
     surface.answers = ['y'];
@@ -425,6 +430,7 @@ describe('building a cluster over the fakes', () => {
     surface.answers = ['n'];
     const untouched: CommandEnvelope = await cluster_run(context, ['build', 'trial']);
     expect(plain(untouched.rendered)).toBe('stopped before anything was made; its spec stays written on this host (cluster build trial asks again)\n');
+    expect(surface.about[0]).toEqual({ purpose: 'stratus.cluster.build.prepare', subject: { cluster: 'trial' } });
     expect(surface.asked[0]).toMatch(/^cluster build trial: before anything bills it makes the compartment clusters\/trial, the cluster and its infra-env at Red Hat, a discovery ISO with a public link valid seven days, and the infra plan; then it asks again before infra-apply, which starts billing at \$0\.6\d an hour \(compute and memory \(24 vCPU, 72 GiB\), the boot and ChRIS volumes, and 3 load balancers\)\. Already written: its spec, on this host \(cluster new\); a NO keeps it and makes nothing else\. Continue\? \[y\/N\]$/);
     expect(sink.text_get()).not.toContain('compartment: started');
     expect(store.record_read('trial')?.buildAccepted).toBeUndefined();
@@ -432,6 +438,7 @@ describe('building a cluster over the fakes', () => {
     surface.answers = ['y', 'n'];
     const declined: CommandEnvelope = await cluster_run(context, ['build', 'trial']);
     expect(plain(declined.rendered)).toBe('stopped before infra-apply; nothing bills (cluster build trial asks again)\n');
+    expect(surface.about.at(-1)).toEqual({ purpose: 'stratus.cluster.build.bill', subject: { cluster: 'trial' } });
     expect(surface.asked.at(-1)).toMatch(/^infra-apply creates 17 resources\. Billing starts at \$0\.6\d an hour \(compute and memory \(24 vCPU, 72 GiB\), the boot and ChRIS volumes, and 3 load balancers\)\. Continue\? \[y\/N\]$/);
     expect(sink.text_get()).toContain('infra-plan: done');
     // Asked once: the build goes on to billing's question alone.
@@ -500,6 +507,55 @@ describe('building a cluster over the fakes', () => {
     expect((await cluster_run({ ...context, build: { ...context.build!, region: (): null => null } }, ['size'])).renderedErr).toBe('cluster size: not connected\n');
   });
 
+  it('a first build in READ is refused before anything is asked or written, here or in the tenancy', async () => {
+    const world: FakeBuildWorld = new FakeBuildWorld(0);
+    const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
+    const keeps: string[] = [];
+    const keep_write = builder.keep_write.bind(builder);
+    builder.keep_write = async (...args: Parameters<FakeCloudBuilder['keep_write']>): ReturnType<FakeCloudBuilder['keep_write']> => { keeps.push(args[0].name); return keep_write(...args); };
+    const here: ClusterCommandContext = { ...context, build: { ...context.build!, builder } };
+    record_new('fresh');
+    const before: string = JSON.stringify(store.record_read('fresh'));
+    const read: GrantedSurface = new GrantedSurface(false);
+    read.answers = ['y', 'y', 'y'];
+    surface_set(read);
+    expect((await cluster_run(here, ['build', 'fresh'])).renderedErr).toBe(`cluster build: ${TIER_REFUSAL}\n`);
+    expect(read.asked).toEqual([]);
+    expect(JSON.stringify(store.record_read('fresh'))).toBe(before);
+    expect(store.record_read('fresh')?.buildAccepted).toBeUndefined();
+    expect(keeps).toEqual([]);
+    expect(world.kept.size).toBe(0);
+  });
+
+  it('in READ a build already running is only watched: no account asked or kept, no billing recorded, nothing started', async () => {
+    record_new('fresh');
+    // A build started from MANAGE elsewhere, running, that will stop at the billing boundary.
+    let release: () => void = (): void => undefined;
+    const held: Promise<void> = new Promise((resolve) => { release = resolve; });
+    runner.job_start(STEPS_SOURCE, 'fresh-build', 'build fresh', async (job): Promise<void> => { await held; job.data_set('stoppedBefore', 'infra-apply'); }, { cluster: 'fresh' });
+    const kept: string[] = [];
+    const updates: string[] = [];
+    const starts: string[] = [];
+    const account = { path: '/nowhere/service-account.env', present: (): boolean => false, keep: (id: string): void => { kept.push(id); } };
+    const update = store.record_update.bind(store);
+    store.record_update = ((name: string, change: (record: ClusterRecord) => void): void => { updates.push(name); update(name, change); }) as typeof store.record_update;
+    const start = runner.job_start.bind(runner);
+    runner.job_start = ((...args: Parameters<JobRunner['job_start']>): ReturnType<JobRunner['job_start']> => { starts.push(args[1]); return start(...args); }) as typeof runner.job_start;
+    const read: GrantedSurface = new GrantedSurface(false);
+    read.answers = ['client-id', 'client-secret', 'y', 'y'];
+    surface_set(read);
+    const here: ClusterCommandContext = { ...context, build: { ...context.build!, account } };
+    const watched: Promise<{ rendered: string; renderedErr?: string }> = cluster_run(here, ['build', 'fresh']);
+    release();
+    const answer = await watched;
+    expect(plain(answer.rendered)).toContain('fresh: the build stopped before infra-apply; going on asks MANAGE');
+    expect(read.asked).toEqual([]);
+    expect(kept).toEqual([]);
+    expect(updates).toEqual([]);
+    expect(starts).toEqual([]);
+    expect(store.record_read('fresh')?.billingAccepted).toBeUndefined();
+  });
+
   it('cluster build stops where asked, and refuses what it cannot do', async () => {
     record_new('trial');
     surface.answers = ['y'];
@@ -508,7 +564,7 @@ describe('building a cluster over the fakes', () => {
     expect((await cluster_run(context, ['build', 'trial', '--colour'])).renderedErr).toContain("unrecognized option '--colour'");
     expect((await cluster_run(context, ['build', 'a', 'b'])).renderedErr).toContain("unexpected operand 'b'; usage: cluster build");
     surface_set(new GrantedSurface(false));
-    expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toContain('starting a task needs the tasks tier');
+    expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toBe(`cluster build: ${TIER_REFUSAL}\n`);
     const unbuildable: ClusterCommandContext = { ...context, build: { ...context.build!, deps: null } };
     expect((await cluster_run(unbuildable, ['build', 'trial'])).renderedErr).toContain('build steps are not written yet');
     runner_install(null);

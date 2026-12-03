@@ -1080,6 +1080,8 @@ export class ScriptScreen {
    * The errand's own bar, as a `path` ask borrows it beside a pane: the
    * question as its caption, one field, the verb that commits. The field is
    * hidden and emptied as it is read; the step never shows or keeps the word.
+   * The question this page asked to raise the session (`about.raise`) is the
+   * door instead, in the page's own words (takeover/raise.ts).
    *
    * @param ask - The hidden word asked.
    * @returns The bar.

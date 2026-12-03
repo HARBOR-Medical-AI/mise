@@ -37,11 +37,11 @@ import { vmsFound_read, vmTakeover_run, type FoundVm } from '../vm/found.js';
 import { VM_KEYLESS, vmKey_held, vmKeyless_is, vmKept_read, vmKept_write, vmLock_adopt } from '../vm/keep.js';
 import { lock_read, lock_where, lockKept_is } from '../kept/lock.js';
 import { cost_words, planFile_derive, VM_JOBS, vmApplyRun_make, vmNet_read, vmPlanRun_make, vmTeardownRun_make, type VmCost, type VmDeps, type VmPart } from '../vm/build.js';
-import { job_runFollowed, tasks_granted } from './build.js';
+import { job_runFollowed } from './build.js';
 import { flags_map } from './declared.js';
 import { STEPS_SOURCE } from '../cluster/steps.js';
 import { VM_GROW_JOB, vmGrowRun_make, vmPlan_judge, type VmPlanJudged } from '../vm/resize.js';
-import { TIER_REFUSAL } from '../tier.js';
+import { tasks_granted, tierRefusal_get } from '../tier.js';
 import { shWord_write } from '../vm/quoting.js';
 import { vmCache_reconcile, vmStands_refresh, type VmTenancyContext } from '../vm/truth.js';
 import { cost_line, cost_read, costChange_words, vmCost_run } from './vmCost.js';
@@ -703,7 +703,7 @@ async function buildNothing_answer(context: VmCommandContext, deps: VmDeps, name
   // The tenancy matches the spec declared: the build is done for it, so its line stops reading changed.
   if (context.store.record_read(name)?.built !== undefined) built_mark(context, name, spec);
   if (hostOwed.length > 0) {
-    const yes: boolean = await repl_confirm(`vm build ${name}: ${hostOwed.join('; ')}.${sshOpens} Nothing bills. A NO changes nothing on the machine. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.vmBuild, subject: { vm: name } });
+    const yes: boolean = await repl_confirm(`vm build ${name}: ${hostOwed.join('; ')}.${sshOpens} Nothing bills. A NO changes nothing on the machine. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.vmBuildHost, subject: { vm: name } });
     if (!yes) return envelope_ok(`${chalk.gray(`stopped before setting the machine up; nothing changed on it (vm build ${name} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
   }
   if (owed !== undefined || hostOwed.length > 0) return await grow_run(context, deps, name, owed, owed !== undefined ? `${name}: the plan reads nothing to do; growing the filesystems a build left ungrown\n` : '', spec);
@@ -832,7 +832,8 @@ async function vmBuild_plan(context: VmCommandContext, named: string | undefined
   const need = await vm_needOrTake(context, named, 'build');
   if ('error' in need) return envelope_error('', undefined, `${need.error}\n`);
   if (vmKeyless_is(context.store, need.record)) return envelope_error(need.said, undefined, `vm build: ${need.name}: ${VM_KEYLESS}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `vm build: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('vm build');
+  if (refused !== null) return refused;
   const deps = deps_make(context);
   if ('error' in deps) return envelope_error('', undefined, `vm build: ${deps.error}\n`);
   if (context.builder?.keep_write !== undefined) await buildDeclaration_keep(context, need, unkept);
@@ -952,7 +953,8 @@ async function vmShell_run(context: VmCommandContext, named: string | undefined)
 async function vmKeep_run(context: VmCommandContext, named: string): Promise<CommandEnvelope> {
   const need = vm_need(context, named, 'keep');
   if ('error' in need) return envelope_error('', undefined, `${need.error}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `vm keep: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('vm keep');
+  if (refused !== null) return refused;
   if (context.builder?.keep_write === undefined) return envelope_error('', undefined, 'vm keep: this cloud keeps nothing in the tenancy\n');
   if (!vmKey_held(context.store, need.name)) return envelope_error('', undefined, `vm keep: ${need.name}: this host holds no SSH key for it: ${VM_KEYLESS}\n`);
   const lines: string[] = [];
@@ -1037,16 +1039,17 @@ async function vmTeardown_run(context: VmCommandContext, named: string, all: boo
   if (need.said !== '') sink_dataLine(need.said.trimEnd());
   if (record.machineStackRef === undefined && (!all || record.dataStackRef === undefined)) return envelope_ok(`${name}: nothing of it ${all ? 'is built' : 'but its kept data is built (vm teardown --all takes that)'}\n`);
   if ((await lock_refresh(context, name)).protected === true) return envelope_error('', undefined, `vm teardown: ${name}: protected (vm protect ${name} off)\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `vm teardown: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('vm teardown');
+  if (refused !== null) return refused;
   const deps = deps_make(context);
   if ('error' in deps) return envelope_error('', undefined, `vm teardown: ${deps.error}\n`);
   const cost: VmCost | null = await cost_read(context, spec);
   if (all) {
-    const answer: string = (await repl_question(`Remove the VM ${name} whole: its machine, its data volume and backups, and its address ${record.dataOutputs?.['public_ip'] ?? ''}? The data cannot be had back. Type the VM's name to go on:`)).trim();
+    const answer: string = (await repl_question(`Remove the VM ${name} whole: its machine, its data volume and backups, and its address ${record.dataOutputs?.['public_ip'] ?? ''}? The data cannot be had back. Type the VM's name to go on:`, { purpose: STRATUS_PROMPT_PURPOSES.vmTeardown, subject: { vm: name } })).trim();
     if (answer !== name) return envelope_ok(`${chalk.gray(`${answer === '' ? 'nothing typed' : `${answer} is not ${name}`}: nothing removed`)}\n`);
   } else {
     const kept: string = cost === null ? '' : ` (${cost_words(cost.dataHour, cost.currency)})`;
-    const yes: boolean = await repl_confirm(`vm teardown ${name}: remove its machine and boot disk; keep its data volume, backups and address ${record.dataOutputs?.['public_ip'] ?? ''}${kept}. Continue? [y/N]`);
+    const yes: boolean = await repl_confirm(`vm teardown ${name}: remove its machine and boot disk; keep its data volume, backups and address ${record.dataOutputs?.['public_ip'] ?? ''}${kept}. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.vmTeardownMachine, subject: { vm: name } });
     if (!yes) return envelope_ok(`${chalk.gray('nothing removed')}\n`);
   }
   // The VM's row is shown as each step begins and ends, so a screen watching draws the teardown going and gone.

@@ -18,10 +18,16 @@ import { surface_get, type PromptKind, type PromptPath } from './surface.js';
  * Asks a question through the active surface.
  *
  * @param prompt - The question string to display.
+ * @param about - What the question is for and about, for a surface that knows it (a name typed back names it here).
  * @returns The trimmed user answer.
+ *
+ * @example
+ * ```ts
+ * await repl_question('Type the VM\'s name to go on:', { purpose: 'stratus.vm.teardown', subject: { vm: 'store' } });
+ * ```
  */
-export function repl_question(prompt: string): Promise<string> {
-  return surface_get().prompt({ message: prompt });
+export function repl_question(prompt: string, about?: QuestionAbout): Promise<string> {
+  return surface_get().prompt({ message: prompt, ...about });
 }
 
 /**

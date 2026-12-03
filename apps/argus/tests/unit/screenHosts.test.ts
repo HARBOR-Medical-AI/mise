@@ -38,7 +38,7 @@ class FakeScreen {
   draft_offer(draft: { path: string }): void { did.push(`offered ${draft.path}`); }
   dispose(): void { did.push('dispose'); }
   frame_restore(): boolean { return false; }
-  ask_take(message: string): Promise<string | null> { did.push(`ask ${message}`); return Promise.resolve('y'); }
+  ask_take(message: string, _kind?: string, about?: { raise: string | null }): Promise<string | null> { did.push(`ask ${message}${about?.raise == null ? '' : ` · door for ${about.raise}`}`); return Promise.resolve('y'); }
   output_take(): void { /* nothing drawn */ }
   taskEnded_take(): void { /* nothing drawn */ }
   mode_refresh(): void { /* nothing drawn */ }
@@ -53,6 +53,7 @@ jest.unstable_mockModule('../../src/features/script/screen.js', () => ({ ScriptS
 jest.unstable_mockModule('../../src/lcars/synth.js', () => ({ synthVoice: { preload: (): void => undefined, cue_play: (): void => undefined, pill_play: (): void => undefined } }));
 
 const { vmController_wire } = await import('../../src/app/vmController.js');
+const { ARGUS_RAISE_PURPOSE, raiseAsk_make } = await import('../../src/app/lineRun.js');
 const { scriptScreen_wire } = await import('../../src/app/scriptScreen.js');
 const { tdController_wire, CONTROLLER_MIN_WIDTH } = await import('../../src/app/tdController.js');
 
@@ -139,6 +140,33 @@ describe('the screens\' hosts', () => {
     draftHeld = { path: '/scripts/mine/store.mise', text: 'x', read: 'y', edits: 1 };
     escape_press();
     expect(notes.at(-1)).toBe('vm: /scripts/mine/store.mise: an edit not saved, kept: they stand again when it opens, until SAVE');
+  });
+
+  it('only the question this page asked to raise is the door, held or standing; the session\'s own, alike in words and purpose, never is', async () => {
+    width_set(CONTROLLER_MIN_WIDTH);
+    const words: string = 'MANAGE · your password, for: vm build store · keeps READ';
+    const vm = vmController_wire(context_make({ envelopes: [] } as never), () => undefined);
+    // Asked while the screen is away, both are held; the session's is restored first, as a plain question.
+    const session: Promise<string | null> = vm.ask({ message: words, kind: 'secret', purpose: ARGUS_RAISE_PURPOSE, subject: { line: 'vm build store' } });
+    await vm.open('store');
+    openRelease();
+    await settle();
+    expect(await session).toBe('y');
+    expect(did).toContain(`ask ${words}`);
+    expect(did.some((entry: string): boolean => entry.includes('door for'))).toBe(false);
+    // This page's own, standing: the door.
+    expect(await vm.ask(raiseAsk_make('vm build store', words))).toBe('y');
+    expect(did.at(-1)).toBe(`ask ${words} · door for vm build store`);
+    // Left, its own is held, and stands again as the door when the screen opens: the mark travels with the question.
+    escape_press();
+    did.length = 0;
+    const held: Promise<string | null> = vm.ask(raiseAsk_make('vm build store', words));
+    expect(did).toEqual([]);
+    await vm.open('store');
+    openRelease();
+    await settle();
+    expect(await held).toBe('y');
+    expect(did).toContain(`ask ${words} · door for vm build store`);
   });
 
   it('a question asked while the screen is away waits for it and stands once it opens; the line in flight is the screen\'s own', async () => {

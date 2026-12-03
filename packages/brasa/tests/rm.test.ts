@@ -163,7 +163,7 @@ describe('rm -I', () => {
     mockConfirm.mockResolvedValue(true);
     await rm_run({ recursive: false, force: false, interactive: false, once: true, paths: ['a', 'b', 'c'] });
     expect(mockConfirm).toHaveBeenCalledTimes(1);
-    expect(mockConfirm).toHaveBeenCalledWith('rm: remove 3 items? (y/n): ');
+    expect(mockConfirm).toHaveBeenCalledWith('rm: remove 3 items? (y/n): ', { purpose: 'fs.rm', subject: { path: '3 items' } });
     expect(await home_names()).toEqual(['d', 'docs', 'empty', 'only.txt']);
   });
 
@@ -177,7 +177,13 @@ describe('rm -I', () => {
   it('names the one thing when the list is one long', async () => {
     mockConfirm.mockResolvedValue(true);
     await rm_run({ recursive: false, force: false, interactive: false, once: true, paths: ['only.txt'] });
-    expect(mockConfirm).toHaveBeenCalledWith("rm: remove 'only.txt'? (y/n): ");
+    expect(mockConfirm).toHaveBeenCalledWith("rm: remove 'only.txt'? (y/n): ", { purpose: 'fs.rm', subject: { path: 'only.txt' } });
+  });
+
+  it('rm -i asks each path as a removal, by its purpose, so a surface draws it as destroying', async () => {
+    mockConfirm.mockResolvedValue(false);
+    await rm_run({ recursive: false, force: false, interactive: true, once: false, paths: ['only.txt'] });
+    expect(mockConfirm).toHaveBeenCalledWith("rm: remove 'only.txt'? (y/n): ", { purpose: 'fs.rm', subject: { path: 'only.txt' } });
   });
 });
 

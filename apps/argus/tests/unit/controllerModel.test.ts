@@ -6,7 +6,7 @@
 import { describe, it, expect } from '@jest/globals';
 import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc/menu';
 import {
-  askForm_derive, classBadge_render, conditionWhy_derive, controllerLine_parse, duration_text, nameRefusal_derive, newLine_build, noteShort_format, planWords_render,
+  classBadge_render, conditionWhy_derive, controllerLine_parse, duration_text, nameRefusal_derive, newLine_build, noteShort_format, planWords_render,
   since_build, sizeCost_compute, sizeFit_compute, stepLooks_build, summary_merge, verifyWords_render, zoneShort_format,
 } from '../../src/features/controller/model.js';
 
@@ -153,9 +153,6 @@ describe('the TD controller model', () => {
     expect(controllerLine_parse('cluster status', ['quay'])).toBeNull();
     expect(controllerLine_parse('cluster plan quay', ['quay'])).toBeNull();
     expect(controllerLine_parse('ls', ['quay'])).toBeNull();
-    expect(askForm_derive('confirm')).toBe('yes-no');
-    expect(askForm_derive('text')).toBe('typed');
-    expect(askForm_derive('secret')).toBe('typed');
     expect(duration_text(42_000)).toBe('42s');
     expect(duration_text(12 * 60_000)).toBe('12m');
     expect(duration_text(190 * 60_000)).toBe('3h 10m');

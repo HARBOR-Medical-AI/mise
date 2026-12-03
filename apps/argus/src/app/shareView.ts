@@ -12,6 +12,8 @@
  * @module
  */
 import { script_commands } from '@fnndsc/menu';
+
+import { stageSheet_stand } from './asks.js';
 import { more_wire } from '../features/roster/more.js';
 
 /**
@@ -50,10 +52,22 @@ const SHARE_ANNOUNCE_MS: number = 2500;
  * @returns The sheet.
  */
 export function shareSheet_open(script: string, clipboard: Pick<Clipboard, 'writeText'> | undefined = navigator.clipboard): HTMLElement {
-  document.querySelector('.share-sheet')?.remove();
-  const sheet: HTMLElement = document.createElement('div');
-  sheet.className = 'share-sheet';
-  sheet.setAttribute('role', 'dialog');
+  // The one sheet over the stage: a question standing is settled as cancelled, never left waiting.
+  return stageSheet_stand('', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+    shareSheet_fill(sheet, script, clipboard, (): void => settle(null));
+    return (): void => undefined;
+  }).sheet;
+}
+
+/**
+ * Fills the share sheet: the script, COPY, COPY LINK and CLOSE.
+ *
+ * @param sheet - The sheet, on the page.
+ * @param script - The view's script.
+ * @param clipboard - The clipboard.
+ * @param sheet_close - Closes the sheet.
+ */
+function shareSheet_fill(sheet: HTMLElement, script: string, clipboard: Pick<Clipboard, 'writeText'> | undefined, sheet_close: () => void): void {
   sheet.setAttribute('aria-label', 'share this view');
   const head: HTMLElement = document.createElement('div');
   head.className = 'share-head';
@@ -77,7 +91,6 @@ export function shareSheet_open(script: string, clipboard: Pick<Clipboard, 'writ
   pills.className = 'share-pills';
   pills.append(linkCopy, copy, close);
   sheet.append(head, text, pills);
-  document.body.appendChild(sheet);
   // A long script scrolls in its box and says it holds more; the chip
   // stands on the sheet, never inside the lines it would be copied with.
   more_wire(text, { mount: sheet });
@@ -118,13 +131,12 @@ export function shareSheet_open(script: string, clipboard: Pick<Clipboard, 'writ
       window.setTimeout((): void => { linkCopy.textContent = 'COPY LINK'; }, SHARE_ANNOUNCE_MS);
     });
   });
-  close.addEventListener('click', (): void => sheet.remove());
+  close.addEventListener('click', sheet_close);
   sheet.addEventListener('keydown', (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') sheet.remove();
+    if (event.key === 'Escape') sheet_close();
   });
   void copy_run();
   close.focus();
-  return sheet;
 }
 
 /** The fragment a view link carries its script under. */
@@ -169,10 +181,23 @@ export function viewLink_parse(hash: string): string | null {
  * @returns True when the operator chose RUN.
  */
 export function viewSheet_ask(lines: ReadonlyArray<string>, refusals: ReadonlyMap<number, string>, from: string): Promise<boolean> {
-  document.querySelector('.share-sheet')?.remove();
-  const sheet: HTMLElement = document.createElement('div');
-  sheet.className = 'share-sheet view-ask';
-  sheet.setAttribute('role', 'dialog');
+  // The one sheet over the stage: a question standing is settled as cancelled, never left waiting; displaced, this one is NOT NOW.
+  return stageSheet_stand('view-ask', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+    viewSheet_fill(sheet, lines, refusals, from, (run: boolean): void => settle(run ? 'run' : null));
+    return (): void => undefined;
+  }).answer.then((answer: string | null): boolean => answer === 'run');
+}
+
+/**
+ * Fills a received view's sheet: its lines, each refused one marked, RUN and NOT NOW.
+ *
+ * @param sheet - The sheet, on the page.
+ * @param lines - The view's lines.
+ * @param refusals - Why each refused line is refused, by line index.
+ * @param from - Where it came from, for the heading.
+ * @param answer - Says whether the operator chose RUN.
+ */
+function viewSheet_fill(sheet: HTMLElement, lines: ReadonlyArray<string>, refusals: ReadonlyMap<number, string>, from: string, answer: (run: boolean) => void): void {
   const head: HTMLElement = document.createElement('div');
   head.className = 'share-head';
   head.textContent = refusals.size > 0
@@ -203,13 +228,9 @@ export function viewSheet_ask(lines: ReadonlyArray<string>, refusals: ReadonlyMa
   pills.className = 'share-pills';
   pills.append(run, cancel);
   sheet.append(head, text, pills);
-  document.body.appendChild(sheet);
   more_wire(text, { mount: sheet });
+  run.addEventListener('click', (): void => answer(true));
+  cancel.addEventListener('click', (): void => answer(false));
+  sheet.addEventListener('keydown', (event: KeyboardEvent): void => { if (event.key === 'Escape') answer(false); });
   (refusals.size > 0 ? cancel : run).focus();
-  return new Promise((resolve: (run: boolean) => void): void => {
-    const settle = (answer: boolean): void => { sheet.remove(); resolve(answer); };
-    run.addEventListener('click', (): void => settle(true));
-    cancel.addEventListener('click', (): void => settle(false));
-    sheet.addEventListener('keydown', (event: KeyboardEvent): void => { if (event.key === 'Escape') settle(false); });
-  });
 }

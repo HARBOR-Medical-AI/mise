@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { BufferSink, HeadlessSurface, JobRunner, runner_get, runner_install, sink_set, surface_set, type JobContext, type PromptRequest } from '@fnndsc/brasa/core';
+import { TIER_REFUSAL } from '../src/tier.js';
 import type { CloudDriver, CloudPrice, ResourceCounts, ServicePrices } from '../src/cloud/driver.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { FakeBuildWorld, FakeCloudBuilder } from '../src/cloud/fake/builder.js';
@@ -958,9 +959,14 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     expect(PASSWD_JOBS.passwd('store')).toBe('chris-store-passwd');
   });
 
-  it('needs the tasks tier', async () => {
+  it('needs the tasks tier: deploying, adding or changing an account and setting a password each refuse through the one tier refusal', async () => {
+    surface.answers = ['y', 'admin-password'];
+    await chris_run(context, ['deploy', 'store', '--profile', 'minimal']);
     surface_set(new HeadlessSurface());
-    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toContain('entered as READ, so nothing outside this host changes');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toBe(`chris deploy: ${TIER_REFUSAL}\n`);
+    expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org'])).renderedErr).toBe(`chris user add: ${TIER_REFUSAL}\n`);
+    expect((await chris_run(context, ['user', 'mod', 'jorge', '--email', 'jorge@example.org'])).renderedErr).toBe(`chris user mod: ${TIER_REFUSAL}\n`);
+    expect((await chris_run(context, ['passwd', 'jorge'])).renderedErr).toBe(`chris passwd: ${TIER_REFUSAL}\n`);
   });
 });
 
