@@ -82,7 +82,7 @@ const CHECKS = [
   { line: 'nosuch', ok: false, has: ['command not found: nosuch'] },
 ];
 
-const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, '');
+const { ansi_strip: strip } = await import('@fnndsc/menu');
 let failed = 0;
 /** Runs lines and says how each answered against what it should. */
 async function checks_run(checks) {

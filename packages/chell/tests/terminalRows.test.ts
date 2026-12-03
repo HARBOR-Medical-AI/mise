@@ -4,6 +4,7 @@
  * @module
  */
 import { describe, expect, it } from '@jest/globals';
+import { byteChunkings_list, textChunkings_list } from '@fnndsc/menu/ansi';
 import { RowCounter, streamRows_track, type RowStream } from '../src/lib/terminalRows.js';
 
 describe('RowCounter', () => {
@@ -42,6 +43,44 @@ describe('RowCounter', () => {
   it('ignores escapes, which occupy no columns', () => {
     const counter = new RowCounter({ columns: 80 });
     expect(counter.count(`\x1b[32m${'x'.repeat(70)}\x1b[0m\n`)).toBe(1);
+  });
+
+  it('reads the same however the writes cut the text: escapes, wraps, returns, save and restore', () => {
+    const text: string = `ab\x1b[32mcdef\x1b[0mgh\rxy\x1b7\x1b[1A${'z'.repeat(9)}\x1b8\nq\x1b]0;title\x07rs${'w'.repeat(8)}\n\x1b[sv\x1b[u`;
+    const whole = new RowCounter({ columns: 4 });
+    whole.count(text);
+    // abcd wraps to efgh; \r goes back to column 0 of that row; the 9 z's are undone by the restore; the last save and restore net to nothing.
+    expect([whole.rows_get(), whole.column_get()]).toEqual([5, 0]);
+    for (const chunks of textChunkings_list(text, 11)) {
+      const counter = new RowCounter({ columns: 4 });
+      for (const chunk of chunks) counter.count(chunk);
+      expect([counter.rows_get(), counter.column_get()]).toEqual([5, 0]);
+    }
+    const accented: string = `é${text}é`;
+    const wholeAccented = new RowCounter({ columns: 4 });
+    wholeAccented.count(accented);
+    for (const chunks of byteChunkings_list(new TextEncoder().encode(accented), 12)) {
+      const counter = new RowCounter({ columns: 4 });
+      for (const chunk of chunks) counter.count(chunk);
+      expect([counter.rows_get(), counter.column_get()]).toEqual([wholeAccented.rows_get(), wholeAccented.column_get()]);
+    }
+  });
+
+  it('a save and a restore cut across writes still net to nothing (Codex r2 #7)', () => {
+    const counter = new RowCounter({ columns: 80 });
+    counter.count('a');
+    counter.count('\x1b[');
+    counter.count('sxyz\x1b');
+    counter.count('[u');
+    expect(counter.column_get()).toBe(1);
+  });
+
+  it('a reset forgets a sequence a write left open', () => {
+    const counter = new RowCounter({ columns: 80 });
+    counter.count('\x1b[');
+    counter.reset();
+    counter.count('READY');
+    expect(counter.column_get()).toBe(5);
   });
 });
 

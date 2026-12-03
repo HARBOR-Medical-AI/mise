@@ -11,12 +11,12 @@
  * @module
  */
 
+import { ansi_width, procPromptState_get, type ProcPromptState, type PromptSegment } from '@fnndsc/menu';
 import chalk from 'chalk';
-import { procPromptState_get, type ProcPromptState, type PromptSegment } from '@fnndsc/menu';
+
 import type { PromptContext, PromptTheme } from './index.js';
 import { PROMPT_PALETTE, statusColor_get, type HexColor } from './palette.js';
 import {
-  ansi_visibleLength,
   homePath_abbreviate,
   path_truncate,
   procProgress_format,
@@ -57,7 +57,7 @@ export class ThemeDefault implements PromptTheme {
 
     // Compute fixed visible length: modePrefix + user + '@' + uri + ':' + '$ '
     const fixedVisible: number =
-      ansi_visibleLength(modePrefix) +
+      ansi_width(modePrefix) +
       ctx.user.length +
       1 + // '@'
       ctx.uri.length +

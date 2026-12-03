@@ -13,8 +13,9 @@
  * @module
  */
 
+import { ansi_width, procPromptState_get, type ProcPromptState, type PromptSegment, type PromptSegmentTone } from '@fnndsc/menu';
 import chalk from 'chalk';
-import { procPromptState_get, type ProcPromptState, type PromptSegment, type PromptSegmentTone } from '@fnndsc/menu';
+
 import type { PromptContext, PromptTheme } from './index.js';
 import {
   PROMPT_PALETTE,
@@ -23,7 +24,6 @@ import {
   type PromptColorPair,
 } from './palette.js';
 import {
-  ansi_visibleLength,
   homePath_abbreviate,
   path_truncate,
   text_truncateLeft,
@@ -346,7 +346,7 @@ function procSegments_build(ctx: PromptContext): SegmentSpec[] {
  */
 function overhead_measure(specs: ReadonlyArray<SegmentSpec>): number {
   const rendered: string = specs.map((segment: SegmentSpec): string => segment_render(segment.text, segment.color)).join('');
-  return ansi_visibleLength(rendered) + specs.length;
+  return ansi_width(rendered) + specs.length;
 }
 
 /**

@@ -12,7 +12,7 @@
  * asks, the cohort and the /bin view as hooks; the module keeps each
  * browser's binding and history, the preview provider and the readers.
  */
-import { DAG_MODEL_KINDS, EDIT_CONFIRM_BYTES, path_isEditable, pipelineDiagramModelSchema, type PipelineDiagramNode, path_quote, arg_quote } from '@fnndsc/menu';
+import { ansi_strip, DAG_MODEL_KINDS, EDIT_CONFIRM_BYTES, path_isEditable, pipelineDiagramModelSchema, type PipelineDiagramNode, path_quote, arg_quote } from '@fnndsc/menu';
 
 import type { CatalogueBinding } from './desktop.js';
 import type { HostContext } from './hostContext.js';
@@ -20,7 +20,6 @@ import { outcome_succeeded } from './lineRun.js';
 import { link_compose } from './link.js';
 import type { FileText } from './nodeOverlay.js';
 import type { PaneInstance } from './panes.js';
-import { ansi_strip } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskRequest } from '../features/ask/paneAsk.js';
 import { editAsk_render, editLine_compose } from '../features/edit/line.js';

@@ -13,7 +13,7 @@
     "lint": "node scripts/eslint-ratchet.mjs",
     "test:lint": "node scripts/eslint-ratchet.test.mjs",
     "lint:tests": "eslint --config eslint.tests.config.mjs \"packages/*/{test,tests}/**/*.{ts,js}\" \"apps/*/{test,tests}/**/*.{ts,js}\"",
-    "lint:seam": "eslint --config eslint.seam.config.mjs \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\"",
+    "lint:seam": "eslint --config eslint.seam.config.mjs \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\" && eslint --no-inline-config --config eslint.escapes.config.mjs \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\" \"packages/*/scripts/**/*.mjs\" \"apps/*/scripts/**/*.mjs\"",
     "lint:casts": "node scripts/cast-ratchet.mjs",
     "lint:coverage-thresholds": "node scripts/coverage-thresholds.mjs",
     "test:ratchets": "node scripts/ratchets.test.mjs",

@@ -11,12 +11,22 @@
  * is free again. Ctrl-C in the terminal does the same; the pill is for when
  * the keyboard is not getting through, or the console is closed.
  *
+ * Key components:
+ * - consoleStop_wire: stands the pill while something runs and sends the stop.
+ *
+ * Typical usage:
+ * ```ts
+ * consoleStop_wire(client, (): string | null => terminalId);
+ * ```
+ *
+ * Dependencies: the session client; menu's terminal state mark (which states run).
+ *
  * @module
  */
+import { terminalState_isRunning } from '@fnndsc/menu';
+
 import type { ArgusClient } from '../calypso/client.js';
 
-/** The terminal states during which something runs. */
-const RUNNING: ReadonlySet<string> = new Set(['busy', 'asking', 'playing']);
 
 /**
  * Wires the STOP pill.
@@ -31,7 +41,7 @@ export function consoleStop_wire(client: ArgusClient, terminalId: () => string |
   const show = (): void => {
     const terminal: boolean = console_.classList.contains('console-terminal');
     const running: boolean = terminal
-      ? RUNNING.has(console_.dataset['terminalState'] ?? '')
+      ? terminalState_isRunning(console_.dataset['terminalState'] ?? '')
       : console_.dataset['busy'] === 'true';
     pill.hidden = !running;
   };

@@ -13,9 +13,8 @@
  *
  * @module
  */
-import type { PacsSeries, WireEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type PacsSeries, type WireEnvelope } from '@fnndsc/menu';
 
-import { ansi_strip } from './answer.js';
 import { type BadgeState, badge_checkIsInFlight, badgeText_compose, badge_checkIsFault, badgeState_settle, badgeElement_register, badgeStateLast, badge_paint, badgeElements_paint, progress_deriveFromState } from './badge.js';
 import type { PacsFace } from './face.js';
 import { JOBLETS_SOURCE, type JobEnd, jobEnd_parse, pullEndReason_derive, jobletLine_derive, pullLine_compose, type PullPress, PULL_LINE_HIDDEN } from './pullEnd.js';

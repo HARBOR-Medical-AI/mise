@@ -13,7 +13,7 @@
  *
  * @module
  */
-import type { WireEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type WireEnvelope } from '@fnndsc/menu';
 
 import { binView_wire } from './binView.js';
 import { browser_wire } from './browser.js';
@@ -452,10 +452,9 @@ export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catal
       panel.run_show(data.feedId);
       return;
     }
-    const refusal: string = outcome.envelopes
+    const refusal: string = ansi_strip(outcome.envelopes
       .map((envelope: WireEnvelope): string => envelope.renderedErr ?? '')
-      .join(' ')
-      .replace(/\x1b\[[0-9;]*m/g, '')
+      .join(' '))
       .trim()
       .split('\n')[0] ?? '';
     const indicated: string | null = panel.indicated_get();

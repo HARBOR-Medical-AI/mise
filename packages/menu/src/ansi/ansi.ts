@@ -12,10 +12,30 @@
  * text content is entity-escaped before markup is added.
  *
  * It lives in the wire package, beside the brain, because a browser has to
- * load it and it touches nothing but strings.
+ * load it and it touches nothing but strings. It is also the `@fnndsc/menu/ansi`
+ * subpath's front: the escape grammar (`grammar.ts`), its plain-text faces
+ * (`plain.ts`), the chunkings streaming readers are tested with, and the
+ * terminal state mark are re-exported from here. Every sequence is read by
+ * the one grammar: this module holds no pattern of its own.
+ *
+ * Key components:
+ * - ansi_renderHtml: a whole text as HTML span runs.
+ * - ansiTokens_renderHtml, AnsiStyle: tokens rendered from a style a caller carries across lines.
+ * - html_escape: text made safe for markup.
+ * - CONSOLE_PALETTE, ANSI_PALETTE: the colours.
+ *
+ * Typical usage:
+ * ```ts
+ * block.innerHTML = ansi_renderHtml(envelope.rendered);
+ * ```
+ *
+ * Dependencies: `grammar.ts` and `plain.ts`.
  *
  * @module
  */
+
+import type { AnsiToken } from './grammar.js';
+import { ansi_tokenize } from './plain.js';
 
 /** The 16 base ANSI colors, warmed slightly toward the LCARS palette. */
 const BASE_COLORS: string[] = [
@@ -201,17 +221,76 @@ export function html_escape(text: string): string {
 }
 
 /**
- * Matches one ANSI escape sequence (CSI, OSC, or lone ESC forms).
+ * A display style SGR sequences build up: what a run of words is drawn in.
+ * Carried from one rendering to the next by a caller that draws a stream a
+ * line at a time, so a colour set on one line goes on into the next, as it
+ * does on a terminal.
  *
- * The CSI branch follows ECMA-48: parameter bytes `0x30-0x3F` (digits and
- * `;:?<=>`), optional intermediate bytes `0x20-0x2F`, one final byte
- * `0x40-0x7E`. The private-parameter forms matter here because a spinner
- * brackets its frames with `\x1b[?25l`/`\x1b[?25h`; a pattern accepting only
- * `[0-9;:]` fails to match those and spills `[?25l` into the transcript as
- * literal text.
+ * @example
+ * ```ts
+ * const style: AnsiStyle = ansiStyle_make();
+ * ```
  */
-const ANSI_PATTERN: RegExp =
-  /\x1b(?:\[([0-?]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+export type AnsiStyle = SgrState;
+
+/**
+ * A style with no attributes.
+ *
+ * @returns The style.
+ *
+ * @example
+ * ```ts
+ * const style: AnsiStyle = ansiStyle_make();
+ * ```
+ */
+export function ansiStyle_make(): AnsiStyle {
+  return state_initial();
+}
+
+/**
+ * A copy of a style, for rendering from it without changing it.
+ *
+ * @param style - The style.
+ * @returns The copy.
+ *
+ * @example
+ * ```ts
+ * const from: AnsiStyle = ansiStyle_copy(lineStart);
+ * ```
+ */
+export function ansiStyle_copy(style: AnsiStyle): AnsiStyle {
+  return { ...style };
+}
+
+/**
+ * Renders tokens as HTML span runs, from a style the SGR tokens change as
+ * they pass: words become styled, escaped spans; every other control is
+ * dropped (the transcript is a document, not a screen buffer); carriage
+ * returns are dropped too, a rewind being the caller's to honour.
+ *
+ * @param tokens - The tokens, in order.
+ * @param style - The style the first word is drawn in; left as the last token leaves it.
+ * @returns HTML markup safe to insert into a transcript.
+ *
+ * @example
+ * ```ts
+ * ansiTokens_renderHtml(ansi_tokenize('\x1b[32mok'), ansiStyle_make()); // '<span style="color:#33cc66">ok</span>'
+ * ```
+ */
+export function ansiTokens_renderHtml(tokens: ReadonlyArray<AnsiToken>, style: AnsiStyle): string {
+  let html: string = '';
+  for (const token of tokens) {
+    if (token.kind === 'sgr') {
+      sgr_apply(style, token.params);
+    } else if (token.kind === 'text') {
+      const escaped: string = html_escape(token.text.replace(/\r/g, ''));
+      if (escaped === '') continue;
+      const css: string = state_renderStyle(style);
+      html += css.length > 0 ? `<span style="${css}">${escaped}</span>` : escaped;
+    }
+  }
+  return html;
+}
 
 /**
  * Converts ANSI-decorated text to HTML span runs.
@@ -219,41 +298,25 @@ const ANSI_PATTERN: RegExp =
  * SGR sequences (`...m`) become styled spans; every other escape sequence
  * is dropped. Newlines are preserved for `white-space: pre-wrap` layout.
  *
- * This function renders one line's worth of text and holds no cursor state,
- * so carriage returns mean nothing at this layer and are stripped. Honouring
- * a `\r` rewind belongs to the caller that owns the transcript (see
- * `ArgusTerminal.output_write`), which alone knows what the current line is.
+ * This function renders one text from a plain style and holds no cursor
+ * state, so carriage returns mean nothing at this layer and are stripped.
+ * Honouring a `\r` rewind belongs to the caller that owns the transcript
+ * (see `ArgusTerminal.output_write`), which alone knows what the current
+ * line is.
  *
  * @param text - The ANSI-decorated text.
  * @returns HTML markup safe to insert into the transcript.
+ *
+ * @example
+ * ```ts
+ * ansi_renderHtml('\x1b[32m[ OK ]\x1b[39m Connect'); // '<span style="color:#33cc66">[ OK ]</span> Connect'
+ * ```
  */
 export function ansi_renderHtml(text: string): string {
-  const state: SgrState = state_initial();
-  let html: string = '';
-  let lastIndex: number = 0;
-
-  const emit = (chunk: string): void => {
-    if (chunk.length === 0) {
-      return;
-    }
-    const style: string = state_renderStyle(state);
-    const escaped: string = html_escape(chunk.replace(/\r/g, ''));
-    html += style.length > 0 ? `<span style="${style}">${escaped}</span>` : escaped;
-  };
-
-  ANSI_PATTERN.lastIndex = 0;
-  let match: RegExpExecArray | null = ANSI_PATTERN.exec(text);
-  while (match !== null) {
-    emit(text.slice(lastIndex, match.index));
-    lastIndex = match.index + match[0].length;
-    if (match[2] === 'm') {
-      const params: number[] = (match[1] ?? '')
-        .split(/[;:]/)
-        .map((part: string): number => (part.length > 0 ? Number(part) : 0));
-      sgr_apply(state, params);
-    }
-    match = ANSI_PATTERN.exec(text);
-  }
-  emit(text.slice(lastIndex));
-  return html;
+  return ansiTokens_renderHtml(ansi_tokenize(text), state_initial());
 }
+
+export * from './grammar.js';
+export * from './plain.js';
+export * from './chunkings.js';
+export * from './terminalState.js';

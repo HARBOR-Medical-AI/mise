@@ -12,6 +12,8 @@ export default {
   moduleNameMapper: {
     '^(\\.{1,2}/.*)\\.js$': '$1',
     '^chalk$': '<rootDir>/__mocks__/chalk.js',
+    // menu ships ESM only; this CommonJS run reads its sources (the escape grammar's ansi_width).
+    '^@fnndsc/menu$': '<rootDir>/../menu/src/index.ts',
   },
   // Excluded from coverage: barrels (re-exports) and the CLI entry point.
   // screen.ts is kept — its table formatting is assertable.

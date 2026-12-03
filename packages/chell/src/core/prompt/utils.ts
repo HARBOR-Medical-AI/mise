@@ -4,16 +4,6 @@
  */
 
 /**
- * Returns the visible (non-ANSI) length of a string.
- *
- * @param s - String possibly containing ANSI escape codes.
- * @returns Number of visible columns.
- */
-export function ansi_visibleLength(s: string): number {
-  return s.replace(/\x1b\[[0-9;]*m/g, '').length;
-}
-
-/**
  * Replaces the authenticated user's home-directory prefix with `~`.
  *
  * Other users' home directories and similarly prefixed usernames remain

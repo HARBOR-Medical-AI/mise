@@ -16,9 +16,11 @@
  *
  * @module
  */
+import type { TerminalState } from '@fnndsc/menu';
+
 import type { ArgusClient } from '../calypso/client.js';
 import type { ArgusTerminal } from '../console/terminal.js';
-import { TerminalScreen, type TerminalState } from '../console/terminalScreen.js';
+import { TerminalScreen } from '../console/terminalScreen.js';
 import { question_stand } from './asks.js';
 import type { PaneAskRequest } from '../features/ask/paneAsk.js';
 

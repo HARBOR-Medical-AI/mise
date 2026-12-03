@@ -17,6 +17,7 @@
  *
  * @module
  */
+import { AnsiPlainStream } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { logo_frameRender, logoColumns_count, logoRows_count } from '@fnndsc/brasa/core';
 
@@ -48,8 +49,8 @@ export interface FaceOptions {
   telemetry_get?: () => FaceTelemetry;
 }
 
-/** Strips ANSI escapes for width math and log-strip storage. */
-const ESCAPE_PATTERN: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+/** The stream a hijacked write came from. */
+export type FaceChannel = 'out' | 'err';
 
 /** Log lines kept for the drop-to-text flush. */
 const RING_CAPACITY: number = 400;
@@ -64,6 +65,14 @@ const AMBIENT_STRIDE: number = 3;
 /** How long an attach/detach flare quickens the pulse. */
 const FLARE_MS: number = 1500;
 
+/** One hijacked stream's text on its way to the ring. */
+interface ChannelText {
+  /** The stream read through menu's escape grammar. */
+  readonly plain: AnsiPlainStream;
+  /** Its part-line, waiting for its newline. */
+  pending: string;
+}
+
 /**
  * A bounded line buffer for output arriving while the face owns the screen.
  *
@@ -74,8 +83,12 @@ const FLARE_MS: number = 1500;
  */
 export class FaceLogRing {
   private lines: string[] = [];
-  private pending: string = '';
   private unflushed: number = 0;
+  /** Each hijacked stream read as its own text: a sequence cut across its writes is read whole. */
+  private readonly streams: Record<FaceChannel, ChannelText> = {
+    out: { plain: new AnsiPlainStream(), pending: '' },
+    err: { plain: new AnsiPlainStream(), pending: '' },
+  };
 
   /**
    * Absorbs one raw write, splitting it into stripped, stored lines.
@@ -84,12 +97,14 @@ export class FaceLogRing {
    * discards what preceded it on the line rather than appending, so a
    * thousand frames stay one line, not one enormous one.
    *
-   * @param chunk - The text a hijacked stdout/stderr write carried.
+   * @param chunk - The text (or UTF-8 bytes) a hijacked write carried.
+   * @param channel - Which stream wrote it.
    */
-  public push(chunk: string): void {
-    const text: string = this.pending + chunk.replace(ESCAPE_PATTERN, '');
+  public push(chunk: string | Uint8Array, channel: FaceChannel = 'out'): void {
+    const stream: ChannelText = this.streams[channel];
+    const text: string = stream.pending + (typeof chunk === 'string' ? stream.plain.chunk_push(chunk) : stream.plain.bytes_push(chunk));
     const parts: string[] = text.split('\n');
-    this.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
+    stream.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
     for (const part of parts) {
       const line: string = part.split('\r').pop() ?? '';
       this.lines.push(line);
@@ -282,13 +297,12 @@ export function face_isActive(): boolean {
 function writes_hijack(): void {
   if (state === null) return;
   const active: FaceState = state;
-  const capture = ((chunk: string | Uint8Array): boolean => {
-    const text: string = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-    active.ring.push(text);
+  const capture = (channel: FaceChannel): typeof process.stdout.write => (chunk: string | Uint8Array): boolean => {
+    active.ring.push(chunk, channel);
     return true;
-  }) as typeof process.stdout.write;
-  process.stdout.write = capture;
-  process.stderr.write = capture as typeof process.stderr.write;
+  };
+  process.stdout.write = capture('out');
+  process.stderr.write = capture('err');
 }
 
 /** Restores the terminal's own writes. */

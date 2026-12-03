@@ -11,7 +11,7 @@
  *
  * @module
  */
-import type { WireEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type WireEnvelope } from '@fnndsc/menu';
 
 /**
  * Whether the envelope carries a listing to draw.
@@ -34,7 +34,7 @@ export function listing_isAnswered(envelope: WireEnvelope): boolean {
  * @returns The refusal's words, on one line.
  */
 export function refusalWords_extract(envelope: WireEnvelope): string {
-  const said: string = (envelope.renderedErr ?? envelope.rendered ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+  const said: string = ansi_strip(envelope.renderedErr ?? envelope.rendered ?? '').split('\n')
     .map((line: string): string => line.trim()).filter((line: string): boolean => line.length > 0).join(' · ');
   const drained: string = [...((envelope as { errors?: Array<{ type?: string; message?: string }> }).errors ?? [])]
     .reverse().find((error) => error.type === 'error')?.message?.replace(/^\[[^\]]*\]\s*\|\s*/, '') ?? '';

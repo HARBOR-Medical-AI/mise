@@ -17,6 +17,7 @@
  *
  * @module
  */
+import { AnsiPlainStream } from '@fnndsc/menu';
 import type { TrekState, XY } from 'bsd-trek/host';
 
 import { pill_make } from './controls.js';
@@ -105,6 +106,8 @@ export class TrekBridge {
   private trackPrinting: boolean = false;
   /** Text the engine printed without a newline yet. */
   private partial: string = '';
+  /** The engine's output read as one stream: a colour code cut across two writes is read whole, never as words. */
+  private readonly plain: AnsiPlainStream = new AnsiPlainStream();
   /** A long-range cell owed a bloom at the next draw: a quadrant a Klingon fled to, or one Starfleet reported. */
   private lrsBloom: { at: XY; hostile: boolean } | null = null;
   private readonly parts: {
@@ -900,8 +903,8 @@ export class TrekBridge {
    * @param text - The text.
    */
   private text_take(text: string): void {
-    // the engine's colour codes and its bell (the C rings it on a hit) are not words
-    const clean: string = text.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x07/g, '');
+    // the engine's escapes (menu's grammar) and its bell (the C rings it on a hit) are not words
+    const clean: string = this.plain.chunk_push(text).replace(/\x07/g, '');
     if (this.computerRunning) this.parts.computerView.answer_take(clean);
     const pieces: string[] = (this.partial + clean).split('\n');
     this.partial = pieces.pop() ?? '';

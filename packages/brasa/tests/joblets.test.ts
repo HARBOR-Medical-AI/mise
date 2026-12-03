@@ -90,6 +90,24 @@ describe('a joblet', () => {
     expect(holds).toEqual(['take []', 'give']);
   });
 
+  it('logs each channel as one stream: an escape or a character cut across writes is read whole, the channels apart', async () => {
+    const accented: Buffer = Buffer.from('café\n', 'utf-8');
+    fake = async (): Promise<CommandEnvelope[]> => {
+      const sink = (await import('../src/core/sink.js')).sink_get();
+      sink.data_write('\x1b[3');
+      sink.err_write('warn\x1b]8;;https://x');
+      sink.data_write('2mOK\x1b[0m\n');
+      sink.err_write('\x07ing\n');
+      sink.data_write(accented.subarray(0, 4));
+      sink.data_write(accented.subarray(4));
+      sink.data_write('tail\x1b[');
+      return [];
+    };
+    await joblet_start('look x');
+    expect((await ended(1)).state).toBe('done');
+    expect(runner_get()!.log_read(JOBLETS_SOURCE_ID, '1')?.replace(/^\S+ /gm, '')).toBe('OK\nwarning\ncafé\ntail\n');
+  });
+
   it('hands a model it answered with to its surface, and its progress too', async () => {
     fake = async (): Promise<CommandEnvelope[]> => {
       (await import('../src/core/sink.js')).sink_get().progress_write({ operation: 'pull', phase: 'watching', itemId: '1.2', status: 'done', current: 3, total: 3 } as never);

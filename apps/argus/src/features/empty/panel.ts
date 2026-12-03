@@ -11,10 +11,9 @@
  *
  * @module
  */
-import type { WireEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type WireEnvelope } from '@fnndsc/menu';
 
 import type { PaneKind } from '../../app/panes.js';
-import { ansi_strip } from '../../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../calypso/client.js';
 import { more_wire } from '../roster/more.js';
 

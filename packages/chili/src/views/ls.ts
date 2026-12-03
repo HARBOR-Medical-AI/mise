@@ -12,6 +12,7 @@
  *
  * @module
  */
+import { ansi_width } from '@fnndsc/menu';
 import chalk from 'chalk';
 import {
   grid_render as listingGrid_render,
@@ -68,6 +69,7 @@ export const CHRIS_ITEM_KINDS: ReadonlyArray<ItemKindLook> = [
 export const chrisListingLook: ListingLook = {
   kinds: [...LISTING_CORE_KINDS, ...CHRIS_ITEM_KINDS],
   name_colorize: (name: string, type: string): string => fileSystemItem_colorize(name, type),
+  name_width: (coloured: string): number => ansi_width(coloured),
 };
 
 /**

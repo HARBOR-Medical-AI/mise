@@ -16,12 +16,12 @@
  *
  * @module
  */
+import { ANSI_PALETTE, TERMINAL_STATE_OSC, terminalState_parse, type TerminalState } from '@fnndsc/menu/ansi';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
-import { ANSI_PALETTE } from '@fnndsc/menu/ansi';
 
 /** What the screen asks of the session's wire. */
 export interface TerminalWire {
@@ -31,23 +31,6 @@ export interface TerminalWire {
   input: (terminalId: string, data: string) => void;
   /** Tells it its size. */
   resize: (terminalId: string, cols: number, rows: number) => void;
-}
-
-/** What the terminal's chell marks it is doing (OSC 6677; chell `lineDiscipline.ts`). */
-export type TerminalState = 'idle' | 'busy' | 'asking' | 'playing';
-
-/** The operating-system command chell marks its state with. */
-const STATE_OSC: number = 6677;
-
-/**
- * Reads a state mark's payload.
- *
- * @param payload - What followed the OSC number (`state=idle`).
- * @returns The state, or null when the mark says nothing known.
- */
-export function terminalState_parse(payload: string): TerminalState | null {
-  const match: RegExpExecArray | null = /^state=(idle|busy|asking|playing)$/.exec(payload.trim());
-  return match === null ? null : (match[1] as TerminalState);
 }
 
 /** Where the tab keeps its terminal's id. */
@@ -155,7 +138,7 @@ export class TerminalScreen {
     this.term.onData((data: string): void => this.keys_send(data));
     this.term.onLineFeed((): void => { this.feeds++; });
     // The chell's own marks: at its prompt, running, or asking. Never drawn.
-    this.term.parser.registerOscHandler(STATE_OSC, (payload: string): boolean => {
+    this.term.parser.registerOscHandler(TERMINAL_STATE_OSC, (payload: string): boolean => {
       const marked: TerminalState | null = terminalState_parse(payload);
       if (marked !== null) this.state(marked);
       return true;

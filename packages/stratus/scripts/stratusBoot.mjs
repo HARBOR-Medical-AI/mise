@@ -79,7 +79,7 @@ const CHECKS = [
   { line: 'nosuch', ok: false, has: ['command not found: nosuch'] },
 ];
 
-const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, '');
+const { ansi_strip: strip } = await import('@fnndsc/menu');
 let failed = 0;
 for (const check of CHECKS) {
   const envelopes = await engine.line_execute(check.line);

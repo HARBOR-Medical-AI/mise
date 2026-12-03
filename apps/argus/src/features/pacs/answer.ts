@@ -51,22 +51,6 @@ export const FORM_TERMS: ReadonlyArray<{ id: string; term: string }> = [
 ];
 
 /**
- * A line's text without its colour codes.
- *
- * @param text - Text as the kernel printed it.
- * @returns The text alone.
- *
- * @example
- * ```ts
- * const said: string = ansi_strip(`${refused.renderedErr ?? ''}${refused.rendered}`).trim();
- * ```
- */
-export function ansi_strip(text: string): string {
-   
-  return text.replace(/\x1b\[[0-9;]*m/g, '');
-}
-
-/**
  * The first PACS answer among what a line came back with.
  *
  * @param envelopes - What it came back with.

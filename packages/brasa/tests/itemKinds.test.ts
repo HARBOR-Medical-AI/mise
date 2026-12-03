@@ -28,6 +28,7 @@ describe('itemType_isContainer', () => {
       listingLook: {
         kinds: [...LISTING_CORE_KINDS, { type: 'compartment', mark: 'c', container: true }, { type: 'shape', mark: 's' }],
         name_colorize: (name: string): string => name,
+        name_width: (coloured: string): number => coloured.length,
       },
     });
     expect(itemType_isContainer('compartment')).toBe(true);

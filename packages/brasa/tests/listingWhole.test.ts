@@ -95,7 +95,7 @@ jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
 (await import('../src/core/backend.js')).backend_install({
   id: 'test',
   session: { home_get: async (): Promise<string> => '/home/ada' } as never,
-  listingLook: { kinds: [...LISTING_CORE_KINDS, { type: 'region', mark: 'r', container: true }], name_colorize: (name: string): string => name },
+  listingLook: { kinds: [...LISTING_CORE_KINDS, { type: 'region', mark: 'r', container: true }], name_colorize: (name: string): string => name, name_width: (coloured: string): number => coloured.length },
 } as never);
 const { VFS } = await import('../src/lib/vfs/vfs.js');
 const { wildcard_expand } = await import('../src/lib/wildcard.js');

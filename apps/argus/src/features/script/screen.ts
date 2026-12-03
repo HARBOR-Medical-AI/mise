@@ -18,7 +18,7 @@
  *
  * @module
  */
-import { manifestStatusModelSchema, MANIFEST_STATUS_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, chrisStatusModelSchema, type ChrisStatusRow, type LineState, type PromptKind, type VmCostRate, type VmStatusRow, arg_quote, path_write } from '@fnndsc/menu';
+import { AnsiPlainStream, manifestStatusModelSchema, MANIFEST_STATUS_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, chrisStatusModelSchema, type ChrisStatusRow, type LineState, type PromptKind, type VmCostRate, type VmStatusRow, arg_quote, path_write } from '@fnndsc/menu';
 
 import { ChrisSeat } from './chrisSeat.js';
 import { ScriptEdits } from './edits.js';
@@ -35,7 +35,7 @@ import { ScreenStrip } from './strip.js';
 import { ScreenTimers } from './timers.js';
 import { UsersSeat } from './usersSeat.js';
 import { VmSeat } from './vmSeat.js';
-import { answerListings_extract, answerModel_extract, answerText_extract, plain_extract, type Listed } from '../../calypso/answerModel.js';
+import { answerListings_extract, answerModel_extract, answerText_extract, type Listed } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH } from '../controller/model.js';
 import { saveLine_compose } from '../edit/line.js';
 import { el } from '../takeover/el.js';
@@ -175,6 +175,8 @@ export class ScriptScreen {
   protected busy: LineBusy | null = null;
   protected ask: OpenAsk | null = null;
   protected partial: string = '';
+  /** The running line's output read as one stream: an escape cut across two chunks is read whole, never as words. */
+  protected readonly plain: AnsiPlainStream = new AnsiPlainStream();
   /** What each step's lines printed, for its body. */
   protected readonly stepLogs: Map<string, string[]> = new Map();
   /** Which line printed each seat's output, and when. */
@@ -476,7 +478,7 @@ export class ScriptScreen {
    * @param chunk - The text.
    */
   public output_take(chunk: string): void {
-    const text: string = this.partial + plain_extract(chunk);
+    const text: string = this.partial + this.plain.chunk_push(chunk).replace(/\r/g, '');
     const lines: string[] = text.split('\n');
     this.partial = lines.pop() ?? '';
     for (const one of lines) this.log_add(one, 'out');
@@ -834,6 +836,7 @@ export class ScriptScreen {
       // The session's own reason is the refusal's why, on the seat, not only in the log.
       this.busyOut.push(said);
     } finally {
+      this.partial += this.plain.stream_end().replace(/\r/g, '');
       if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
       this.busy = null;
       // A refusal is said where its control stands, with why, and stays there until that seat sends again (a-change-is-a-loop, clauses 5 and 6).

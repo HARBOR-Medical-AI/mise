@@ -3,12 +3,14 @@
  */
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { ansi_strip } from '@fnndsc/menu';
+import { textChunkings_list } from '@fnndsc/menu/ansi';
 import {
-  ansi_strip,
   StdoutSink,
   BufferSink,
   CaptureSink,
   PipeCaptureSink,
+  TeeSink,
   sink_get,
   sink_set,
   sink_dataLine,
@@ -295,16 +297,34 @@ describe('sinkScope_run', () => {
   });
 });
 
-describe('ansi_strip', () => {
-  it('removes SGR color sequences', () => {
-    expect(ansi_strip('\x1b[32mgreen\x1b[0m plain')).toBe('green plain');
+describe('the pipe and tee boundary reads text as one stream', () => {
+  const text: string = '\x1b[32mgreen\x1b[0m plain \x1b]8;;https://x\x07link\x1b]8;;\x07 \x1b[K\x1b[2Jtext\x1b[1;31mred\x1bPq#0~\x1b\\é\n';
+
+  it('a pipe keeps the words whole however the writes cut the text', () => {
+    for (const chunks of textChunkings_list(text, 3)) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      for (const chunk of chunks) pipe.data_write(chunk);
+      expect(pipe.buffer_get().toString('utf-8')).toBe(ansi_strip(text));
+      expect(pipe.buffer_get().toString('utf-8')).toBe('green plain link textredé\n');
+    }
   });
 
-  it('removes cursor and erase sequences', () => {
-    expect(ansi_strip('\x1b[K\x1b[2Jtext\x1b[1;31mred')).toBe('textred');
+  it('a tee keeps the same words and hands the live sink every write as it came', () => {
+    for (const chunks of textChunkings_list(text, 4)) {
+      const live: BufferSink = new BufferSink();
+      const tee: TeeSink = new TeeSink(live);
+      for (const chunk of chunks) tee.data_write(chunk);
+      expect(tee.text_get()).toBe('green plain link textredé\n');
+      expect(live.text_get()).toBe(text);
+    }
   });
 
-  it('leaves plain text untouched', () => {
-    expect(ansi_strip('just text\n')).toBe('just text\n');
+  it('a binary write ends the text before it: an open sequence is dropped, the bytes kept exactly', () => {
+    const pipe: PipeCaptureSink = new PipeCaptureSink();
+    const binary: Buffer = Buffer.from([0x1b, 0x5b, 0x33, 0x32, 0x6d, 0x00, 0xff]);
+    pipe.data_write('ok\x1b[3');
+    pipe.data_write(binary);
+    pipe.data_write('2mafter');
+    expect([...pipe.buffer_get()]).toEqual([...Buffer.from('ok'), ...binary, ...Buffer.from('2mafter')]);
   });
 });

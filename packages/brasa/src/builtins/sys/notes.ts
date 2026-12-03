@@ -16,7 +16,7 @@
 import { createRequire } from 'node:module';
 import * as fs from 'node:fs';
 import path from 'node:path';
-import { SESSION_NOTES_MODEL_KIND, type NotesChange, type NotesEntry, type NotesRelease, type SessionNotes, CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import { ansi_strip, SESSION_NOTES_MODEL_KIND, type NotesChange, type NotesEntry, type NotesRelease, type SessionNotes, CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { command_declare, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
@@ -248,5 +248,5 @@ export async function notes_run(options: NotesOptions, loader: NotesLoader): Pro
 export function news_text(loader: NotesLoader = notes_load): string {
   const gathered = notes_gather(loader);
   const ask: NotesAsk = { since: gathered.releases.length, all: false, long: false };
-  return notes_render(notes_select(gathered.releases, ask), ask).replace(/\x1b\[[0-9;]*m/g, '');
+  return ansi_strip(notes_render(notes_select(gathered.releases, ask), ask));
 }
