@@ -741,6 +741,37 @@ function paneSubject_run(host: ArgusHost, subject: string, words: readonly strin
   return null;
 }
 
+/**
+ * A relayed line's answer, as the session carries it back to the shell that typed it.
+ *
+ * @example
+ * ```ts
+ * const answer: RelayedAnswer = { rendered: 'stratus oci: MODE READ', status: 'ok' };
+ * ```
+ */
+export interface RelayedAnswer {
+  /** What the line answered. */
+  rendered: string;
+  /** Whether the shell reads it as an answer or a failure. */
+  status: 'ok' | 'error';
+}
+
+/**
+ * A relayed line's answer as the shell that typed it reads it: a refusal of
+ * MANAGE is a failure there, never an ordinary answer.
+ *
+ * @param answer - What the line answered here.
+ * @returns The answer, with its status.
+ *
+ * @example
+ * ```ts
+ * relayedAnswer_make(RELAYED_MANAGE_REFUSAL).status; // 'error'
+ * ```
+ */
+export function relayedAnswer_make(answer: string): RelayedAnswer {
+  return { rendered: answer, status: answer === RELAYED_MANAGE_REFUSAL ? 'error' : 'ok' };
+}
+
 /** Where a line run on this page came from: typed or pressed here, or relayed from a shell elsewhere on the session. */
 export type LineOrigin = 'here' | 'relayed';
 
@@ -832,7 +863,8 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
   if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
   if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
   if (subject === 'desktop') {
-    return desktop_handle(host, verb, words[1]);
+    // A desktop's lines run with the origin of the line that loaded it: a relayed load never opens the door here.
+    return desktop_handle(host, verb, words[1], origin);
   }
 
   // Everything below acts on a pane.
@@ -939,6 +971,31 @@ function viewAnswer_failed(answer: string): boolean {
 }
 
 /**
+ * A received view passed through the allow-list and asked of the operator.
+ *
+ * @param lines - The view's lines.
+ * @param parsed - Each line's words; null for one with a quote left open.
+ * @param received - Where it came from.
+ * @returns Why it does not run; null when the operator ran it.
+ *
+ * @example
+ * ```ts
+ * const declined: string | null = await viewReceived_approve(lines, parsed, 'a link');
+ * ```
+ */
+async function viewReceived_approve(lines: readonly string[], parsed: ReadonlyArray<string[] | null>, received: string): Promise<string | null> {
+  const refusals: Map<number, string> = new Map();
+  lines.forEach((_line: string, index: number): void => {
+    const words: string[] | null = parsed[index] ?? null;
+    const refused: string | null = words === null ? 'a quote is left open' : viewWords_refusal(words);
+    if (refused !== null) refusals.set(index, refused);
+  });
+  const run: boolean = await viewSheet_ask(lines, refusals, received);
+  if (refusals.size > 0) return `a view from ${received} was refused: ${[...refusals.values()][0] ?? ''}`;
+  return run ? null : `a view from ${received} was not run`;
+}
+
+/**
  * Runs a view's lines in order, stopping at the first that cannot be done
  * and saying why. A received view first passes the allow-list and asks the
  * operator, and its display modes hold for the visit only.
@@ -946,21 +1003,15 @@ function viewAnswer_failed(answer: string): boolean {
  * @param host - The surface.
  * @param script - The view.
  * @param received - From a link or a colleague's file: where from; null for the operator's own.
+ * @param origin - Where the line that ran the view came from: each of its lines runs with it (relayed stays relayed).
  * @returns What ran, or why it stopped.
  */
-export async function viewScript_run(host: ArgusHost, script: string, received: string | null): Promise<string> {
+export async function viewScript_run(host: ArgusHost, script: string, received: string | null, origin: LineOrigin = 'here'): Promise<string> {
   const { lines, parsed } = viewLines_read(script);
   if (lines.length === 0) return 'the view holds no lines';
   if (received !== null) {
-    const refusals: Map<number, string> = new Map();
-    lines.forEach((_line: string, index: number): void => {
-      const words: string[] | null = parsed[index] ?? null;
-      const refused: string | null = words === null ? 'a quote is left open' : viewWords_refusal(words);
-      if (refused !== null) refusals.set(index, refused);
-    });
-    const run: boolean = await viewSheet_ask(lines, refusals, received);
-    if (refusals.size > 0) return `a view from ${received} was refused: ${[...refusals.values()][0] ?? ''}`;
-    if (!run) return `a view from ${received} was not run`;
+    const declined: string | null = await viewReceived_approve(lines, parsed, received);
+    if (declined !== null) return declined;
     host.viewModes_hold(true);
   }
   replayPanes = [];
@@ -968,7 +1019,7 @@ export async function viewScript_run(host: ArgusHost, script: string, received: 
   try {
     for (const [index, line] of lines.entries()) {
       const words: string[] | null = parsed[index] ?? null;
-      const answer: string | null = words === null ? 'a quote is left open' : await argusLine_run(host, line, words);
+      const answer: string | null = words === null ? 'a quote is left open' : await argusLine_run(host, line, words, origin);
       if (answer === null || words === null || viewAnswer_failed(answer)) {
         return [...ran, `${line}  →  ${answer ?? 'not a view line'}`, `stopped here: ${answer ?? 'not a view line'}`].join('\n');
       }
@@ -987,8 +1038,14 @@ export async function viewScript_run(host: ArgusHost, script: string, received: 
 
 /**
  * The desktop verbs: save/load/show/list/delete over the dual store.
+ *
+ * @param host - The surface.
+ * @param verb - The verb.
+ * @param name - The desktop, when one is named.
+ * @param origin - Where the line came from; a load replays its lines with it.
+ * @returns What happened.
  */
-async function desktop_handle(host: ArgusHost, verb: string, name: string | undefined): Promise<string> {
+async function desktop_handle(host: ArgusHost, verb: string, name: string | undefined, origin: LineOrigin): Promise<string> {
   if (verb === 'list') {
     const names: string[] = [];
     for (let index: number = 0; index < window.localStorage.length; index++) {
@@ -1046,7 +1103,7 @@ async function desktop_handle(host: ArgusHost, verb: string, name: string | unde
       const text: string = read.text;
       const me: string = (host.identity_get() ?? '').split('@')[0] ?? '';
       const own: boolean = me !== '' && (name === `~` || name.startsWith('~/') || name.startsWith(`/home/${me}/`));
-      return `loaded ${name}\n${await viewScript_run(host, text, own ? null : name)}`;
+      return `loaded ${name}\n${await viewScript_run(host, text, own ? null : name, origin)}`;
     }
     let script: string | null = window.localStorage.getItem(DESKTOP_PREFIX + name);
     if (script === null) {
@@ -1054,7 +1111,7 @@ async function desktop_handle(host: ArgusHost, verb: string, name: string | unde
       if (remote.ok && remote.text.trim().length > 0) script = remote.text;
     }
     if (script === null) return `(no desktop '${name}')`;
-    return `loaded '${name}'\n${await viewScript_run(host, script, null)}`;
+    return `loaded '${name}'\n${await viewScript_run(host, script, null, origin)}`;
   }
   return 'desktop save|load|show|list|delete [name] · load <ChRIS file> · clear · share';
 }

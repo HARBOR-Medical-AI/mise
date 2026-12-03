@@ -527,6 +527,35 @@ describe('building a cluster over the fakes', () => {
     expect(world.kept.size).toBe(0);
   });
 
+  it('in READ a build already running is only watched: no account asked or kept, no billing recorded, nothing started', async () => {
+    record_new('fresh');
+    // A build started from MANAGE elsewhere, running, that will stop at the billing boundary.
+    let release: () => void = (): void => undefined;
+    const held: Promise<void> = new Promise((resolve) => { release = resolve; });
+    runner.job_start(STEPS_SOURCE, 'fresh-build', 'build fresh', async (job): Promise<void> => { await held; job.data_set('stoppedBefore', 'infra-apply'); }, { cluster: 'fresh' });
+    const kept: string[] = [];
+    const updates: string[] = [];
+    const starts: string[] = [];
+    const account = { path: '/nowhere/service-account.env', present: (): boolean => false, keep: (id: string): void => { kept.push(id); } };
+    const update = store.record_update.bind(store);
+    store.record_update = ((name: string, change: (record: ClusterRecord) => void): void => { updates.push(name); update(name, change); }) as typeof store.record_update;
+    const start = runner.job_start.bind(runner);
+    runner.job_start = ((...args: Parameters<JobRunner['job_start']>): ReturnType<JobRunner['job_start']> => { starts.push(args[1]); return start(...args); }) as typeof runner.job_start;
+    const read: GrantedSurface = new GrantedSurface(false);
+    read.answers = ['client-id', 'client-secret', 'y', 'y'];
+    surface_set(read);
+    const here: ClusterCommandContext = { ...context, build: { ...context.build!, account } };
+    const watched: Promise<{ rendered: string; renderedErr?: string }> = cluster_run(here, ['build', 'fresh']);
+    release();
+    const answer = await watched;
+    expect(plain(answer.rendered)).toContain('fresh: the build stopped before infra-apply; going on asks MANAGE');
+    expect(read.asked).toEqual([]);
+    expect(kept).toEqual([]);
+    expect(updates).toEqual([]);
+    expect(starts).toEqual([]);
+    expect(store.record_read('fresh')?.billingAccepted).toBeUndefined();
+  });
+
   it('cluster build stops where asked, and refuses what it cannot do', async () => {
     record_new('trial');
     surface.answers = ['y'];

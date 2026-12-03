@@ -34,7 +34,7 @@ import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, typ
 import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
 import { clusterSummary_read } from '../cluster/readout.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
-import { TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
+import { TIER_HELD, TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
 
 /** What the build verbs read from the session. */
 export interface BuildCommandContext {
@@ -407,12 +407,13 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
   const runner: JobRunner | null = runner_get();
   if (runner === null) return envelope_error('', undefined, 'cluster build: this session runs no tasks\n');
   const name: string = need.cluster.name;
-  // READ refuses before anything is asked or written, here or in the tenancy (the preparation question, the accepted
-  // build, the lock kept in the vault, the installer's account); a build already running is only followed.
-  const runningAlready: JobRecord | undefined = runner.job_get(STEPS_SOURCE, buildJob_id(name));
-  if (runningAlready === undefined || taskState_isOver(runningAlready.state)) {
-    const refused: CommandEnvelope | null = tierRefusal_get('cluster build');
-    if (refused !== null) return refused;
+  // READ asks nothing and writes nothing, here or in the tenancy (the preparation question, the accepted build, the
+  // lock kept in the vault, the installer's account, billing accepted, a step started): a build already running is
+  // only watched; any other is refused.
+  const refused: CommandEnvelope | null = tierRefusal_get('cluster build');
+  if (refused !== null) {
+    const runningAlready: JobRecord | undefined = runner.job_get(STEPS_SOURCE, buildJob_id(name));
+    return runningAlready === undefined || taskState_isOver(runningAlready.state) ? refused : await clusterBuild_watch(context, runner, name);
   }
   const asked: string | null = await account_askWhenMissing(context, need.record, through);
   if (asked !== null) return envelope_error('', undefined, `cluster build: ${asked}\n`);
@@ -483,6 +484,32 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
         : `${name}: done through ${BUILD_STEPS[BUILD_STEPS.indexOf(next) - 1] ?? ''}; next: ${next}`;
     return envelope_ok(`${summary}\n`);
   }
+}
+
+/**
+ * A READ session's `cluster build` on a build already running: it is
+ * followed and its end said, and nothing else happens: no question, no
+ * record changed, nothing started or resumed (that needs MANAGE).
+ *
+ * @param context - The session.
+ * @param runner - The session's tasks.
+ * @param name - The cluster.
+ * @returns The envelope.
+ *
+ * @example
+ * ```ts
+ * return await clusterBuild_watch(context, runner, name);
+ * ```
+ */
+async function clusterBuild_watch(context: BuildCommandContext, runner: JobRunner, name: string): Promise<CommandEnvelope> {
+  const id: string = buildJob_id(name);
+  sink_dataLine(chalk.gray(`following /proc/${STEPS_SOURCE}/${id} (entered as READ: watched, never resumed here); Ctrl-C stops following, not the build`));
+  const ended: JobRecord | undefined = await run_follow(runner, id, (): void => { clusterState_show(context, name); });
+  if (ended === undefined) return envelope_error('', undefined, `cluster build: /proc/${STEPS_SOURCE}/${id}: gone\n`);
+  if (!taskState_isOver(ended.state)) return envelope_ok(`${chalk.gray(`stopped following; the build goes on (wait ${id})`)}\n`);
+  if (ended.state !== 'done') return envelope_error('', undefined, `cluster build: ${name}: ${ended.state}${ended.outcome !== undefined ? `: ${ended.outcome}` : ''}\n`);
+  const stoppedBefore: string | undefined = ended.data['stoppedBefore'] as string | undefined;
+  return envelope_ok(`${name}: the build ${stoppedBefore === undefined || stoppedBefore === '' ? 'ended' : `stopped before ${stoppedBefore}`}; going on asks MANAGE (${TIER_HELD})\n`);
 }
 
 /**

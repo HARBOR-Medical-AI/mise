@@ -13,6 +13,7 @@ describe('the forms that only read, and the words as the engine splits them', ()
     expect(stratusLine_acts('play ~/store.mise --status')).toBe(false);
     expect(stratusLine_acts("play ~/store.mise --status --text='vm new x'")).toBe(false);
     expect(stratusLine_acts('chris deploy store --profile minimal')).toBe(true);
+    expect(stratusLine_acts('play ~/store.mise --dry-run')).toBe(false);
     expect(stratusLine_acts('play ~/store.mise')).toBe(true);
     // A plan of a plugin sync is refused in READ by the engine: it still acts here.
     expect(stratusLine_acts('chris plugin sync --on store --plan')).toBe(true);

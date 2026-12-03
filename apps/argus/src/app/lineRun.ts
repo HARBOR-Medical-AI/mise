@@ -11,6 +11,7 @@
  * - runEnd_read: an outcome's envelopes as a RunEnd.
  * - askAbout_read: a question as an AskAbout, against the line in flight.
  * - raiseAsk_make: the question this page asks to raise a READ session, marked here as its own.
+ * - consoleRaise_ask: that question asked as the door on the console, when no takeover stands.
  * - flight_owns: whether an event is of the line in flight.
  * - askOwner_find: the screen whose line raised a question.
  * - AskKeeper: a screen's questions kept as they arrived, through its leaving and returning.
@@ -27,8 +28,11 @@
 
 import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
+import type { ConsoleModeControl } from './consoleMode.js';
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
+import type { ArgusTerminal } from '../console/terminal.js';
 import type { AskAbout, RunEnd } from '../features/script/model.js';
+import { raiseBar_make } from '../features/takeover/raise.js';
 
 /**
  * A line a screen sent and is waiting on: the id the client gave it, and its text.
@@ -335,4 +339,69 @@ export class AskKeeper {
     if (one !== null) this.standing = one.request;
     return one;
   }
+}
+
+/**
+ * What the console's raise needs of the host.
+ *
+ * @example
+ * ```ts
+ * const host: ConsoleRaiseHost = { consoleMode, consoleClosedSet, terminal };
+ * ```
+ */
+export interface ConsoleRaiseHost {
+  /** Which console the page shows; null before it is wired. */
+  readonly consoleMode: ConsoleModeControl | null;
+  /** Opens or closes the console drawer; null before it is wired. */
+  readonly consoleClosedSet: ((closed: boolean) => void) | null;
+  /** The transcript. */
+  readonly terminal: Pick<ArgusTerminal, 'ask_open'>;
+}
+
+/**
+ * Asks the person's password to raise the session, as the door, when no
+ * takeover stands, on the console the page shows: its drawer opened (a
+ * closed drawer is a door nobody sees), then a sheet over the stage for
+ * the terminal console (whose transcript is hidden), or the transcript's
+ * door line. Never a plain hidden question.
+ *
+ * @param host - The console and its drawer.
+ * @param line - The line the session is raised for.
+ * @param message - The question's words, for the transcript's record only.
+ * @returns The password; `''` or null when none was given.
+ *
+ * @example
+ * ```ts
+ * await consoleRaise_ask({ consoleMode, consoleClosedSet, terminal }, 'vm build store', message);
+ * ```
+ */
+export function consoleRaise_ask(host: ConsoleRaiseHost, line: string, message: string): Promise<string | null> {
+  // A closed drawer is a door nobody sees: it is opened first.
+  host.consoleClosedSet?.(false);
+  if (host.consoleMode !== null && host.consoleMode.terminal_is()) return raiseSheet_open(line);
+  return host.terminal.ask_open({ message, kind: 'secret', focus: true, raise: line });
+}
+
+/**
+ * The door on a sheet over the stage, for the terminal console: the page's
+ * own words and field, gone once it is answered.
+ *
+ * @param line - The line the session is raised for.
+ * @returns The password; `''` for CANCEL.
+ *
+ * @example
+ * ```ts
+ * const password: string | null = await raiseSheet_open('vm build store');
+ * ```
+ */
+function raiseSheet_open(line: string): Promise<string | null> {
+  document.querySelector('.question-sheet')?.remove();
+  const sheet: HTMLElement = document.createElement('div');
+  sheet.className = 'share-sheet question-sheet raise-sheet';
+  sheet.setAttribute('role', 'dialog');
+  document.body.appendChild(sheet);
+  return new Promise((resolve: (value: string | null) => void): void => {
+    const sheet_answer = (value: string): void => { sheet.remove(); resolve(value); };
+    sheet.appendChild(raiseBar_make(line, sheet_answer, (): void => undefined, (): void => undefined));
+  });
 }

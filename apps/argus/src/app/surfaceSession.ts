@@ -31,7 +31,7 @@ import { sound_play, panelSounds_wire } from './sounds.js';
 import type { SurfaceState } from './surfaceState.js';
 import { askOwner_find } from './vmController.js';
 import type { OutputChannel, ProgressMessage, SurfaceAsk, SurfaceEdit } from '../calypso/client.js';
-import { argusLine_run, claims_list, viewScript_run } from '../console/argusLang.js';
+import { argusLine_run, claims_list, relayedAnswer_make, viewScript_run } from '../console/argusLang.js';
 import { ArgusProgress } from '../console/progress.js';
 import type { TerminalScreen } from '../console/terminalScreen.js';
 import { listingNumbering_set } from '../features/roster/numbering.js';
@@ -256,7 +256,7 @@ export function surfaceTells_wire(s: Pick<SurfaceState, 'argusHost' | 'buildWatc
       // Relayed: run here, answered there, and never opening the door on this page.
       const answer: string | null = await argusLine_run(s.argusHost, line, undefined, 'relayed');
       if (answer === null) throw new Error('not a line of this surface');
-      return { rendered: answer, status: 'ok' };
+      return relayedAnswer_make(answer);
     },
     session_receive: (surface: string, envelope: WireEnvelope, from?: string): void => {
       s.terminal.session_write(surface, envelope);

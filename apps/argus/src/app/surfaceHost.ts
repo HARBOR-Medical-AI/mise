@@ -22,7 +22,7 @@ import type { CatalogueBinding, Desktop, ReplayPlace } from './desktop.js';
 import { DormantRegistry } from './dormant.js';
 import { LaneInstrument } from './laneInstrument.js';
 import { LayoutManager } from './layout.js';
-import { raiseAsk_make } from './lineRun.js';
+import { consoleRaise_ask, raiseAsk_make } from './lineRun.js';
 import { paneInstance_dispose, paneInstance_get, PanelRoster, type PaneInstance, type PaneKind } from './panes.js';
 import { sound_play } from './sounds.js';
 import { StatusBar } from './status.js';
@@ -126,7 +126,7 @@ export function surfaceComposition_wire(s: Pick<SurfaceState, 'argusHost' | 'bac
  * surfaceContext_make(surface);
  * ```
  */
-export function surfaceContext_make(s: Pick<SurfaceState, 'client' | 'context' | 'dormant' | 'elevate_ask' | 'elevationOffered' | 'layout' | 'manageTier' | 'panels' | 'scriptScreen' | 'statusBar' | 'subjects' | 'tdController' | 'terminal' | 'vmController'>): void {
+export function surfaceContext_make(s: Pick<SurfaceState, 'client' | 'consoleClosedSet' | 'consoleMode' | 'context' | 'dormant' | 'elevate_ask' | 'elevationOffered' | 'layout' | 'manageTier' | 'panels' | 'scriptScreen' | 'statusBar' | 'subjects' | 'tdController' | 'terminal' | 'vmController'>): void {
 
   /**
    * The host as its modules read it (app/hostContext.ts). The layout, the
@@ -153,7 +153,7 @@ export function surfaceContext_make(s: Pick<SurfaceState, 'client' | 'context' |
     const password: string | null = s.tdController.active_is() ? await s.tdController.ask(request)
       : s.vmController.active_is() ? await s.vmController.ask(request)
         : s.scriptScreen.active_is() ? await s.scriptScreen.ask(request)
-          : await s.terminal.ask_open({ message, kind: 'secret', focus: true, raise: line });
+          : await consoleRaise_ask(s, line, message);
     if (password === '') return false;
     if (password === null) return false;
     const answer: { granted: boolean; reason?: string } = await s.client.elevate(password);

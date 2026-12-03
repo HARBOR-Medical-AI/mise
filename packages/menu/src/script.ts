@@ -323,11 +323,12 @@ export type StratusActingVerb = typeof STRATUS_ACTING_VERBS[number];
 /**
  * The forms of an acting verb the engine answers at any tier, before it asks
  * for MANAGE: they only read. `chris deploy --plan` says what a deploy would
- * do; `play --status` reads where a script's lines stand.
+ * do; `play --status` reads where a script's lines stand, and `play --dry-run`
+ * shows the lines a script would run, running none.
  */
 export const STRATUS_READ_FORMS: Readonly<Partial<Record<StratusActingVerb, ReadonlyArray<string>>>> = {
   'chris deploy': ['--plan'],
-  'play': ['--status'],
+  'play': ['--status', '--dry-run'],
 };
 
 /**

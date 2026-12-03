@@ -7,7 +7,7 @@
  * page asks the porter.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { argusLine_run, RELAYED_MANAGE_REFUSAL, type ArgusHost } from '../../src/console/argusLang.js';
+import { argusLine_run, RELAYED_MANAGE_REFUSAL, relayedAnswer_make, type ArgusHost } from '../../src/console/argusLang.js';
 import { session_switch } from '../../src/app/sessionSwitch.js';
 
 /** A host that records each switch it is asked for. */
@@ -62,6 +62,25 @@ describe('the stratus and chris verbs', () => {
     expect(await argusLine_run(host(true), 'stratus oci manage', undefined, 'relayed')).toBe('stratus oci: MODE MANAGE already');
     expect(await argusLine_run(host(false), 'stratus oci manage')).toBe('stratus oci: MODE MANAGE');
     expect(raised).toEqual(['stratus oci manage']);
+  });
+
+  it('a relayed MANAGE refusal goes back to the shell that typed it as a failure; any other answer as an answer', () => {
+    expect(relayedAnswer_make(RELAYED_MANAGE_REFUSAL)).toEqual({ rendered: RELAYED_MANAGE_REFUSAL, status: 'error' });
+    expect(relayedAnswer_make('stratus oci: MODE MANAGE already')).toEqual({ rendered: 'stratus oci: MODE MANAGE already', status: 'ok' });
+  });
+
+  it('a desktop loaded by a relayed line replays relayed: its manage never opens the door here; loaded here, it does', async () => {
+    const raised: string[] = [];
+    const host = { ...host_make([]), manage_is: (): boolean | null => false, elevate_ask: async (line: string): Promise<boolean> => { raised.push(line); return true; }, viewModes_hold: (): void => undefined } as unknown as ArgusHost;
+    window.localStorage.setItem('argus.desktop.raiser', 'stratus oci manage\n');
+    try {
+      expect(await argusLine_run(host, 'desktop load raiser', undefined, 'relayed')).toContain(RELAYED_MANAGE_REFUSAL);
+      expect(raised).toEqual([]);
+      expect(await argusLine_run(host, 'desktop load raiser')).toContain('stratus oci: MODE MANAGE');
+      expect(raised).toEqual(['stratus oci manage']);
+    } finally {
+      window.localStorage.removeItem('argus.desktop.raiser');
+    }
   });
 
   it('refuses another cloud, an unknown word, two words, and words after chris, by name', async () => {
