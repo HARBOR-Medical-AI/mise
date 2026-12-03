@@ -2,6 +2,7 @@
  * @file Shared prompt rendering utilities.
  * @module
  */
+
 import { ansi_strip } from '@fnndsc/menu';
 
 /**
