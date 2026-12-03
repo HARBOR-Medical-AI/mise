@@ -33,7 +33,7 @@ interface PinnedTrek {
   /** The game. */
   t: Trek;
   /** Everything printed so far, the game's output flushed first. */
-  said: () => string;
+  output_read: () => string;
 }
 
 /**
@@ -42,14 +42,14 @@ interface PinnedTrek {
  * @param script - The answers, in order.
  * @returns The terminal and what it was shown.
  */
-function terminal_make(script: string[]): { terminal: TrekTerminal; shown: () => string } {
+function terminal_make(script: string[]): { terminal: TrekTerminal; output_get: () => string } {
   let out: string = '';
   const terminal: TrekTerminal = {
     text_write: (text: string): void => { out += text; },
     question_ask: async (prompt: string): Promise<string | null> => { out += prompt; return script.length > 0 ? (script.shift() as string) : null; },
     seconds_sleep: async (): Promise<void> => {},
   };
-  return { terminal, shown: (): string => out };
+  return { terminal, output_get: (): string => out };
 }
 
 /**
@@ -60,7 +60,7 @@ function terminal_make(script: string[]): { terminal: TrekTerminal; shown: () =>
  * @returns The game and what it printed.
  */
 function trek_make(script: string[] = [], seed: number = 3): PinnedTrek {
-  const { terminal, shown } = terminal_make(script);
+  const { terminal, output_get } = terminal_make(script);
   const t: Trek = { s: state_create(), io: new TrekIO(terminal), rnd: new TrekRandom(seed), dump: { saved: null } };
   for (const row of t.s.Sect) row.fill(EMPTY);
   t.s.Event.forEach((e: TrekEvent): void => { e.date = 1e300; e.evcode = 0; });
@@ -70,7 +70,7 @@ function trek_make(script: string[] = [], seed: number = 3): PinnedTrek {
   t.s.Param.damfac.fill(1);
   Object.assign(t.s.Now, { bases: 0, klings: 5, date: 2000, resource: 100, time: 10 });
   t.s.Sect[5]![5] = ENTERPRISE;
-  return { t, said: (): string => { t.io.fflush(); return shown(); } };
+  return { t, output_read: (): string => { t.io.fflush(); return output_get(); } };
 }
 
 /**
@@ -151,9 +151,9 @@ describe('seeded bot games: each transcript as it was before the routines were s
 
   for (let seed: number = 1; seed <= 40; seed++) {
     it(`seed ${seed}`, async () => {
-      const { terminal, shown } = terminal_make(botScript_make(botChoice_make(seed)));
+      const { terminal, output_get } = terminal_make(botScript_make(botChoice_make(seed)));
       const code: number = await trek_play(terminal, { seed, fast: 1, trace: seed % 5 === 0 ? 1 : 0, styled: false }, { saved: null });
-      const text: string = shown();
+      const text: string = output_get();
       expect({ code, length: text.length, hash: createHash('sha256').update(text).digest('hex'), tail: text.slice(-400) }).toMatchSnapshot();
     }, 30_000);
   }
@@ -186,7 +186,7 @@ describe('routines laid out by hand', () => {
   it('nova: fails, goes super, and goes nova among a Klingon, a star, a system, a base, the ship and something unknown', async () => {
     const results: unknown[] = [];
     for (let seed: number = 1; seed <= 24; seed++) {
-      const { t, said } = trek_make([], seed);
+      const { t, output_read } = trek_make([], seed);
       Object.assign(t.s.Quad[2]![2]!, { stars: 3, klings: 1, bases: 1, qsystemname: 0 });
       Object.assign(t.s.Etc, { nkling: 1 });
       Object.assign(t.s.Etc.klingon[0]!, { x: 3, y: 3, power: 300 });
@@ -199,24 +199,24 @@ describe('routines laid out by hand', () => {
       t.s.Ship.sectx = 4; t.s.Ship.secty = 5; t.s.Sect[5]![5] = EMPTY; t.s.Sect[4]![5] = ENTERPRISE;
       t.s.Sect[4]![4] = STAR; t.s.Sect[3]![3] = KLINGON; t.s.Sect[3]![4] = STAR; t.s.Sect[3]![5] = INHABIT; t.s.Sect[4]![3] = BASE; t.s.Sect[5]![4] = '?'; t.s.Sect[5]![3] = HOLE;
       const ending: string = await ending_read(() => nova(t, 4, 4));
-      results.push({ seed, ending, said: said(), sect: t.s.Sect.map((row: string[]): string => row.join('')), ship: { ...t.s.Ship }, quad: { ...t.s.Quad[2]![2]! }, kills: t.s.Game.kills, killb: t.s.Game.killb });
+      results.push({ seed, ending, said: output_read(), sect: t.s.Sect.map((row: string[]): string => row.join('')), ship: { ...t.s.Ship }, quad: { ...t.s.Quad[2]![2]! }, kills: t.s.Game.kills, killb: t.s.Game.killb });
     }
     expect(results).toMatchSnapshot();
   });
 
   it('nova: no star there, or the quadrant gone supernova, does nothing', async () => {
-    const { t, said } = trek_make();
+    const { t, output_read } = trek_make();
     await nova(t, 1, 1);
     t.s.Sect[1]![1] = STAR;
     t.s.Quad[2]![2]!.stars = -1;
     await nova(t, 1, 1);
-    expect(said()).toBe('');
+    expect(output_read()).toBe('');
   });
 
   it('snova: a random quadrant (ours or another, radio up or out) and one the ship caused, near and far', async () => {
     const results: unknown[] = [];
     for (let seed: number = 1; seed <= 16; seed++) {
-      const { t, said } = trek_make([], seed);
+      const { t, output_read } = trek_make([], seed);
       for (const row of t.s.Quad) for (const q of row) Object.assign(q, { stars: seed % 3 === 0 ? 0 : 2, klings: 1, bases: 0 });
       Object.assign(t.s.Quad[2]![2]!, { stars: 4, klings: 2, bases: seed % 2 });
       t.s.Now.bases = 1; t.s.Now.base[0] = { x: 2, y: 2 };
@@ -228,7 +228,7 @@ describe('routines laid out by hand', () => {
       const x: number = seed % 2 === 0 ? -1 : (seed % 3 === 0 ? 4 : 1);
       const y: number = seed % 3 === 0 ? 6 : 1;
       const ending: string = await ending_read(() => snova(t, x, y));
-      results.push({ seed, x, y, ending, said: said(), quads: t.s.Quad.map((row) => row.map((q) => `${q.stars}/${q.klings}/${q.scanned}`).join(' ')), now: { klings: t.s.Now.klings, bases: t.s.Now.bases }, game: { kills: t.s.Game.kills, killk: t.s.Game.killk } });
+      results.push({ seed, x, y, ending, said: output_read(), quads: t.s.Quad.map((row) => row.map((q) => `${q.stars}/${q.klings}/${q.scanned}`).join(' ')), now: { klings: t.s.Now.klings, bases: t.s.Now.bases }, game: { kills: t.s.Game.kills, killk: t.s.Game.killk } });
     }
     expect(results).toMatchSnapshot();
   });
@@ -236,7 +236,7 @@ describe('routines laid out by hand', () => {
   it('help: docked, radio out, no bases, one here, one far, every attempt failing and one surrounded', async () => {
     const results: unknown[] = [];
     for (let seed: number = 1; seed <= 12; seed++) {
-      const { t, said } = trek_make([], seed);
+      const { t, output_read } = trek_make([], seed);
       t.s.Now.bases = seed === 3 ? 0 : 2;
       t.s.Now.base[0] = { x: 6, y: 1 }; t.s.Now.base[1] = { x: 1, y: 1 };
       if (seed % 4 === 0) t.s.Quad[2]![2]!.bases = 1;
@@ -245,7 +245,7 @@ describe('routines laid out by hand', () => {
       Object.assign(t.s.Etc.starbase, { x: 0, y: seed % 3 === 0 ? 9 : 4 });
       if (seed === 7) for (const row of t.s.Sect) row.fill(STAR);
       const ending: string = await ending_read(() => help(t, 0));
-      results.push({ seed, ending, said: said(), ship: { ...t.s.Ship }, helps: t.s.Game.helps });
+      results.push({ seed, ending, said: output_read(), ship: { ...t.s.Ship }, helps: t.s.Game.helps });
     }
     expect(results).toMatchSnapshot();
   });
@@ -258,17 +258,17 @@ describe('routines laid out by hand', () => {
       [0, ['', 'yes'], {}, -1], [0, ['', 'no'], {}, -1], [0, ['', 'yes'], { shldup: 1 }, -1], [-1, ['', 'yes'], {}, -1], [1, ['yes'], {}, -1], [1, ['no'], {}, -1],
     ];
     for (const [f, script, ship, broken] of cases) {
-      const { t, said } = trek_make(script);
+      const { t, output_read } = trek_make(script);
       Object.assign(t.s.Ship, ship);
       if (broken >= 0) Object.assign(t.s.Event[0]!, { evcode: E_FIXDV, systemname: broken, date: 9999 });
       const ending: string = await ending_read(() => shield(t, f));
-      results.push({ f, script, ship, broken, ending, said: said(), now: { shldup: t.s.Ship.shldup, cloaked: t.s.Ship.cloaked, energy: t.s.Ship.energy, cloakgood: t.s.Ship.cloakgood, free: t.s.Move.free, shldchg: t.s.Move.shldchg } });
+      results.push({ f, script, ship, broken, ending, said: output_read(), now: { shldup: t.s.Ship.shldup, cloaked: t.s.Ship.cloaked, energy: t.s.Ship.energy, cloakgood: t.s.Ship.cloakgood, free: t.s.Move.free, shldchg: t.s.Move.shldchg } });
     }
     expect(results).toMatchSnapshot();
   });
 
   it('lrscan, killb, dock and srscan at the edges: the energy barrier, a far base lost with the radio up and out, no base beside', async () => {
-    const { t, said } = trek_make(['no']);
+    const { t, output_read } = trek_make(['no']);
     Object.assign(t.s.Game, { length: 1, skill: 2 });
     Object.assign(t.s.Ship, { quadx: 0, quady: 7 });
     t.s.Quad[1]![6]!.stars = -1;
@@ -290,13 +290,13 @@ describe('routines laid out by hand', () => {
     await srscan(t, -1);
     Object.assign(t.s.Event[1]!, { evcode: E_FIXDV, systemname: LRSCAN, date: 9999 });
     await lrscan(t, 0);
-    expect({ said: said(), quads: t.s.Quad.map((row) => row.map((q) => `${q.bases}/${q.scanned}`).join(' ')), events: t.s.Event.slice(0, 4) }).toMatchSnapshot();
+    expect({ said: output_read(), quads: t.s.Quad.map((row) => row.map((q) => `${q.bases}/${q.scanned}`).join(' ')), events: t.s.Event.slice(0, 4) }).toMatchSnapshot();
   });
 
   it('attack: docked, resting, cloaked, critical hits that knock the shields down, and the casualties', async () => {
     const results: unknown[] = [];
     for (let seed: number = 1; seed <= 16; seed++) {
-      const { t, said } = trek_make([], seed);
+      const { t, output_read } = trek_make([], seed);
       Object.assign(t.s.Etc, { nkling: 3 });
       for (let k: number = 0; k < 3; k++) Object.assign(t.s.Etc.klingon[k]!, { x: k, y: 1, power: k === 1 ? 10 : 900 + 100 * seed, avgdist: 1 + k, dist: 1 + k });
       t.s.Sect[0]![1] = KLINGON; t.s.Sect[2]![1] = KLINGON; t.s.Sect[1]![1] = KLINGON;
@@ -311,7 +311,7 @@ describe('routines laid out by hand', () => {
       if (seed === 7) t.s.Move.free = 1;
       if (seed === 10) t.s.Param.damprob.fill(0, 0, SHIELD).fill(1000, SHIELD, SHIELD + 1);
       const ending: string = await ending_read(() => attack(t, seed === 5 ? 1 : seed % 2));
-      results.push({ seed, ending, said: said(), ship: { energy: t.s.Ship.energy, shield: t.s.Ship.shield, shldup: t.s.Ship.shldup, crew: t.s.Ship.crew }, deaths: t.s.Game.deaths, powers: t.s.Etc.klingon.slice(0, 3).map((k) => k.power), events: t.s.Event.slice(0, 4).map((e) => e.evcode) });
+      results.push({ seed, ending, said: output_read(), ship: { energy: t.s.Ship.energy, shield: t.s.Ship.shield, shldup: t.s.Ship.shldup, crew: t.s.Ship.crew }, deaths: t.s.Game.deaths, powers: t.s.Etc.klingon.slice(0, 3).map((k) => k.power), events: t.s.Event.slice(0, 4).map((e) => e.evcode) });
     }
     expect(results).toMatchSnapshot();
   });
@@ -319,7 +319,7 @@ describe('routines laid out by hand', () => {
   it('abandon: with the shuttle out, and a crew that beams down to a planet', async () => {
     const results: unknown[] = [];
     for (const [shuttleOut, system] of [[true, 0], [false, 3]] as Array<[boolean, number]>) {
-      const { t, said } = trek_make();
+      const { t, output_read } = trek_make();
       Object.assign(t.s.Game, { skill: 1, captives: 40 });
       Object.assign(t.s.Now, { bases: 2 });
       t.s.Now.base[0] = { x: 2, y: 3 }; t.s.Now.base[1] = { x: 6, y: 6 };
@@ -327,7 +327,7 @@ describe('routines laid out by hand', () => {
       t.s.Param.damprob.fill(100);
       if (shuttleOut) Object.assign(t.s.Event[0]!, { evcode: E_FIXDV, systemname: SHUTTLE, date: 9999 });
       const ending: string = await ending_read(() => abandon(t, 0));
-      results.push({ ending, said: said(), ship: { ...t.s.Ship }, damprob: [...t.s.Param.damprob], events: t.s.Event.slice(0, MAXEVENTS).filter((e) => e.evcode !== 0).length });
+      results.push({ ending, said: output_read(), ship: { ...t.s.Ship }, damprob: [...t.s.Param.damprob], events: t.s.Event.slice(0, MAXEVENTS).filter((e) => e.evcode !== 0).length });
     }
     expect(results).toMatchSnapshot();
   });
