@@ -298,7 +298,7 @@ const PROMPT_EFFECTS: Readonly<Record<StratusPromptPurpose | FsPromptPurpose, St
  * ```
  */
 export function promptEffect_get(purpose: string | null): StratusPrompt | null {
-  if (purpose === null || !Object.hasOwn(PROMPT_EFFECTS, purpose)) return null;
+  if (purpose === null || !Object.prototype.hasOwnProperty.call(PROMPT_EFFECTS, purpose)) return null;
   return PROMPT_EFFECTS[purpose as StratusPromptPurpose | FsPromptPurpose];
 }
 
