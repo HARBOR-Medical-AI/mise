@@ -122,6 +122,25 @@ export async function getynpar(t: Trek, s: string): Promise<number> {
 }
 
 /**
+ * Lists a table's words, four to a line.
+ *
+ * C: part of `getcodpar()` in getpar.c (if command list, print four per line).
+ *
+ * @param t - The game.
+ * @param tab - The table of words.
+ */
+function codes_list(t: Trek, tab: ReadonlyArray<Cvntab>): void {
+  let c: number = 4;
+  for (const r of tab) {
+    t.io.printf('%14.14s', r.abbrev + r.full);
+    if (--c > 0) continue;
+    c = 4;
+    t.io.printf('\n');
+  }
+  if (c !== 4) t.io.printf('\n');
+}
+
+/**
  * Reads a word and finds it in a table.
  *
  * get coded parameter: a word matched against a table by its abbreviation
@@ -152,14 +171,7 @@ export async function getcodpar(t: Trek, s: string, tab: ReadonlyArray<Cvntab>):
     const input: string = read.value;
     // if command list, print four per line
     if (input === '?') {
-      let c: number = 4;
-      for (const r of tab) {
-        t.io.printf('%14.14s', r.abbrev + r.full);
-        if (--c > 0) continue;
-        c = 4;
-        t.io.printf('\n');
-      }
-      if (c !== 4) t.io.printf('\n');
+      codes_list(t, tab);
       continue;
     }
     // search for in table

@@ -88,6 +88,26 @@ export interface Scanned<T> {
 /** End of input, as getchar() returns it. */
 export const EOF: number = -1;
 
+/** A number's text once its exponent is read, and the character read after it. */
+interface ExponentRead {
+  /** The number's text, with its exponent when it had one. */
+  text: string;
+  /** The character after it. */
+  c: number;
+}
+
+/**
+ * Tests a character code for a decimal digit.
+ *
+ * Port: stands in for C's isdigit().
+ *
+ * @param x - The character code.
+ * @returns Whether it is 0 .. 9.
+ */
+function digit_is(x: number): boolean {
+  return x >= 48 && x <= 57;
+}
+
 /**
  * The terminal the game reads and writes.
  *
@@ -265,28 +285,31 @@ export class TrekIO {
     let c: number = await this.space_skip();
     if (c === EOF) return { count: -1, value: 0 };
     let text: string = '';
-    /**
-     * Tests a character code for a decimal digit.
-     *
-     * Port: stands in for C's isdigit().
-     *
-     * @param x - The character code.
-     * @returns Whether it is 0 .. 9.
-     */
-    const char_checkIsDigit = (x: number): boolean => x >= 48 && x <= 57;
     if (c === 43 || c === 45) { text += String.fromCharCode(c); c = await this.getchar(); }
-    while (char_checkIsDigit(c)) { text += String.fromCharCode(c); c = await this.getchar(); }
-    if (c === 46) { text += '.'; c = await this.getchar(); while (char_checkIsDigit(c)) { text += String.fromCharCode(c); c = await this.getchar(); } }
-    if (/\d/.test(text) && (c === 101 || c === 69)) {
-      const mark: string = text;
-      text += 'e';
-      c = await this.getchar();
-      if (c === 43 || c === 45) { text += String.fromCharCode(c); c = await this.getchar(); }
-      if (char_checkIsDigit(c)) { while (char_checkIsDigit(c)) { text += String.fromCharCode(c); c = await this.getchar(); } } else { text = mark; }
-    }
+    while (digit_is(c)) { text += String.fromCharCode(c); c = await this.getchar(); }
+    if (c === 46) { text += '.'; c = await this.getchar(); while (digit_is(c)) { text += String.fromCharCode(c); c = await this.getchar(); } }
+    if (/\d/.test(text) && (c === 101 || c === 69)) ({ text, c } = await this.exponent_read(text));
     this.ungetc(c);
     if (!/\d/.test(text)) return { count: 0, value: 0 };
     return { count: 1, value: Number.parseFloat(text) };
+  }
+
+  /**
+   * Reads a number's exponent after its `e` or `E`: a sign, then digits; with no digit the exponent is not
+   * one, and the number ends before the `e`.
+   *
+   * Port: part of C's scanf("%lf").
+   *
+   * @param mark - The number read so far.
+   * @returns The number's text, with its exponent when it had one, and the character after it.
+   */
+  private async exponent_read(mark: string): Promise<ExponentRead> {
+    let text: string = `${mark}e`;
+    let c: number = await this.getchar();
+    if (c === 43 || c === 45) { text += String.fromCharCode(c); c = await this.getchar(); }
+    if (!digit_is(c)) return { text: mark, c };
+    while (digit_is(c)) { text += String.fromCharCode(c); c = await this.getchar(); }
+    return { text, c };
   }
 
   /**

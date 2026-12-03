@@ -404,6 +404,61 @@ export function dataHubKey_parse(nodeId: string): string | null {
   return nodeId.startsWith(DATA_HUB_PREFIX) ? nodeId.slice(DATA_HUB_PREFIX.length) : null;
 }
 
+/** A hub of the DATA space as it is gathered: its label, the feeds under it, and the hub it hangs from. */
+interface DataHub {
+  /** What it is called. */
+  label: string;
+  /** The feeds under it. */
+  feeds: number;
+  /** The key of the hub it hangs from; null for a format. */
+  parent: string | null;
+}
+
+/**
+ * Hangs a feed's path of hubs in the chain: each hub met for the first time joins under the one before it,
+ * each one met again counts the feed.
+ *
+ * @param path - The feed's hubs, outermost first.
+ * @param hubs - The hubs so far, by key, added to in place.
+ * @returns The key of the innermost hub; null for an empty path.
+ */
+function dataPath_hang(path: ReturnType<typeof dataPath_build>, hubs: Map<string, DataHub>): string | null {
+  let parent: string | null = null;
+  for (const step of path) {
+    const known = hubs.get(step.key);
+    if (known === undefined) hubs.set(step.key, { label: step.label, feeds: 1, parent });
+    else known.feeds += 1;
+    parent = step.key;
+  }
+  return parent;
+}
+
+/**
+ * Joins each feed whose data is another feed's output to that feed's root, faintly.
+ *
+ * @param feeds - The feeds drawn.
+ * @param nodes - Their nodes, joined in place.
+ */
+function lineage_join(feeds: ReadonlyArray<LandedFeed>, nodes: UniverseNode[]): void {
+  const rootOf: Map<number, string> = new Map();
+  for (const feed of feeds) {
+    const index: number = feed.groups.findIndex((group: LandedGroup): boolean => group.parent === null);
+    if (index >= 0) rootOf.set(feed.id, groupId_format(feed.id, index));
+  }
+  const nodeOf: Map<string, UniverseNode> = new Map(nodes.map((n: UniverseNode): [string, UniverseNode] => [n.id, n]));
+  for (const feed of feeds) {
+    const source: number | undefined = feed.data?.sourceFeed;
+    const from: string | undefined = source === undefined || source === feed.id ? undefined : rootOf.get(source);
+    const root: string | undefined = rootOf.get(feed.id);
+    if (from === undefined || root === undefined) continue;
+    const node: UniverseNode | undefined = nodeOf.get(root);
+    if (node !== undefined) {
+      node.joinParentIds = [...node.joinParentIds, from];
+      node.joinFaint = true;
+    }
+  }
+}
+
 /**
  * The space as DATA: every feed its own molecule, hung from the hub of what
  * it began from; hubs chained format → modality → description group, each
@@ -418,17 +473,10 @@ export function dataGraph_build(landed: ReadonlyArray<LandedFeed>, scale: Univer
   const groupOf: Map<string, string> = descriptionGroups_build(
     feeds.map((feed: LandedFeed): string | undefined => feed.data?.seriesDescription).filter((d: string | undefined): d is string => d !== undefined),
   );
-  const hubs: Map<string, { label: string; feeds: number; parent: string | null }> = new Map();
+  const hubs: Map<string, DataHub> = new Map();
   const nodes: UniverseNode[] = [];
   for (const feed of feeds) {
-    const path = dataPath_build(feed, groupOf);
-    let parent: string | null = null;
-    for (const step of path) {
-      const known = hubs.get(step.key);
-      if (known === undefined) hubs.set(step.key, { label: step.label, feeds: 1, parent });
-      else known.feeds += 1;
-      parent = step.key;
-    }
+    const parent: string | null = dataPath_hang(dataPath_build(feed, groupOf), hubs);
     const leaf: string = dataHubId_format(parent as string);
     feed.groups.forEach((group: LandedGroup, index: number): void => {
       const share: number | undefined = erroredShare_compute(group);
@@ -447,23 +495,7 @@ export function dataGraph_build(landed: ReadonlyArray<LandedFeed>, scale: Univer
   // Lineage: a feed whose data is another feed's output is joined to that
   // feed's root — a faint thread under stars, a join tube up close — and the
   // join draws the two a little together in the settle.
-  const rootOf: Map<number, string> = new Map();
-  for (const feed of feeds) {
-    const index: number = feed.groups.findIndex((group: LandedGroup): boolean => group.parent === null);
-    if (index >= 0) rootOf.set(feed.id, groupId_format(feed.id, index));
-  }
-  const nodeOf: Map<string, UniverseNode> = new Map(nodes.map((n: UniverseNode): [string, UniverseNode] => [n.id, n]));
-  for (const feed of feeds) {
-    const source: number | undefined = feed.data?.sourceFeed;
-    const from: string | undefined = source === undefined || source === feed.id ? undefined : rootOf.get(source);
-    const root: string | undefined = rootOf.get(feed.id);
-    if (from === undefined || root === undefined) continue;
-    const node: UniverseNode | undefined = nodeOf.get(root);
-    if (node !== undefined) {
-      node.joinParentIds = [...node.joinParentIds, from];
-      node.joinFaint = true;
-    }
-  }
+  lineage_join(feeds, nodes);
   // The hubs: no mass of their own, drawn as nebulae sized by their feeds,
   // each hung from the hub above it so a format's modalities gather.
   const captioned = (key: string, feedsUnder: number): boolean =>

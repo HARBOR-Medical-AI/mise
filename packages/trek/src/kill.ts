@@ -111,11 +111,8 @@ export async function killb(t: Trek, qx: number, qy: number): Promise<void> {
   const q: Quad = t.s.Quad[qx][qy];
 
   if (q.bases <= 0) return;
-  if (!damaged(t, SSRADIO)) {
-    /* then update starchart */
-    if (q.scanned < 1000) q.scanned -= 10;
-    else if (q.scanned > 1000) q.scanned = -1;
-  }
+  /* then update starchart */
+  if (!damaged(t, SSRADIO)) baseChart_strike(q);
   q.bases = 0;
   Now.bases -= 1;
   let b: number;
@@ -129,12 +126,37 @@ export async function killb(t: Trek, qx: number, qy: number): Promise<void> {
     if (Ship.cond === DOCKED) await undock(t, 0);
     t.io.printf('Starbase at %d,%d destroyed\n', Etc.starbase.x, Etc.starbase.y);
   } else {
-    if (!damaged(t, SSRADIO)) {
-      t.io.printf('Uhura: Starfleet command reports that the starbase in\n');
-      t.io.printf('   quadrant %d,%d has been destroyed\n', qx, qy);
-    } else {
-      schedule(t, E_KATSB | E_GHOST, TOOLARGE, qx, qy, 0);
-    }
+    baseLossFar_report(t, qx, qy);
+  }
+}
+
+/**
+ * Strikes a destroyed starbase off the star chart's entry for its quadrant.
+ *
+ * C: part of `killb()` in kill.c.
+ *
+ * @param q - The quadrant.
+ */
+function baseChart_strike(q: Quad): void {
+  if (q.scanned < 1000) q.scanned -= 10;
+  else if (q.scanned > 1000) q.scanned = -1;
+}
+
+/**
+ * Reports a starbase destroyed in another quadrant; with the subspace radio out, a ghost attack keeps the news for later.
+ *
+ * C: part of `killb()` in kill.c.
+ *
+ * @param t - The game.
+ * @param qx - The quadrant row.
+ * @param qy - The quadrant column.
+ */
+function baseLossFar_report(t: Trek, qx: number, qy: number): void {
+  if (!damaged(t, SSRADIO)) {
+    t.io.printf('Uhura: Starfleet command reports that the starbase in\n');
+    t.io.printf('   quadrant %d,%d has been destroyed\n', qx, qy);
+  } else {
+    schedule(t, E_KATSB | E_GHOST, TOOLARGE, qx, qy, 0);
   }
 }
 

@@ -9,10 +9,7 @@
  * (`npm run lint:shape`, which runs `scripts/eslint-ratchet.mjs` with this
  * config, `scripts/shape-baseline.json` and `--sites`), so each
  * workspace's count of each may only fall, and every finding is listed
- * with its score on every run. The cyclomatic and depth ceilings were the
- * style guide's lint's (`scripts/eslint-baseline.json`) until they moved
- * here; `--moved-from` holds them to that file's ceilings while the base
- * has no shape baseline.
+ * with its score on every run.
  * Sources only (`src/`), the patterns of `eslint.config.mjs` widened to
  * `.mts` and `.cts`, and no file left out: a data file has no branch to
  * count. No comment in a source can turn a rule off, and each function is

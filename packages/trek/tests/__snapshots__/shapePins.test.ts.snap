@@ -1,0 +1,4197 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`TrekIO.double_scan: the character after a number is the next one read after an exponent, a bare e, a signed e, and none 1`] = `
+[
+  [
+    "1e2!X",
+    {
+      "count": 1,
+      "value": 100,
+    },
+    "!",
+  ],
+  [
+    "1e!X",
+    {
+      "count": 1,
+      "value": 1,
+    },
+    "!",
+  ],
+  [
+    "2E+3;Y",
+    {
+      "count": 1,
+      "value": 2000,
+    },
+    ";",
+  ],
+  [
+    "-4.5e-1 Z",
+    {
+      "count": 1,
+      "value": -0.45,
+    },
+    " ",
+  ],
+  [
+    "7x",
+    {
+      "count": 1,
+      "value": 7,
+    },
+    "x",
+  ],
+  [
+    "e5",
+    {
+      "count": 0,
+      "value": 0,
+    },
+    "e",
+  ],
+  [
+    "+.",
+    {
+      "count": 0,
+      "value": 0,
+    },
+    "
+",
+  ],
+  [
+    "3.",
+    {
+      "count": 1,
+      "value": 3,
+    },
+    "
+",
+  ],
+]
+`;
+
+exports[`printf: arguments taken in order, lazily a * width, then a * precision, then the value; %% takes nothing; a run-out list gives 0 1`] = `"[    42|3.14    |%|abc|%|7.0e+00|0x4d2|0377|+8| 5|00009|-42  ||A|NaN|0|FFFFFFFD|3054|1.234E-05|1.00000e+20]"`;
+
+exports[`printf: arguments taken in order, lazily a * width, then a * precision, then the value; %% takes nothing; a run-out list gives 0 2`] = `"1 0 0 0"`;
+
+exports[`printf: arguments taken in order, lazily a * width, then a * precision, then the value; %% takes nothing; a run-out list gives 0 3`] = `"007     |-002.500|+3    |-1.23e-04|0.000000e+00|1.23e+05| 1.234E-05"`;
+
+exports[`printf: arguments taken in order, lazily a * width, then a * precision, then the value; %% takes nothing; a run-out list gives 0 4`] = `"1 2 3 4.500000 6 tail"`;
+
+exports[`printf: arguments taken in order, lazily a * width, then a * precision, then the value; %% takes nothing; a run-out list gives 0 5`] = `"inf nan -inf -0"`;
+
+exports[`routines laid out by hand abandon: with the shuttle out, and a crew that beams down to a planet 1`] = `
+[
+  {
+    "damprob": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+    ],
+    "ending": "returned",
+    "events": 1,
+    "said": "Scotty reports shuttlecraft is damaged
+",
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 5,
+      "secty": 5,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "damprob": [
+      115,
+      115,
+      115,
+      115,
+      114,
+      114,
+      114,
+      114,
+      114,
+      114,
+      114,
+      0,
+      114,
+      0,
+      114,
+      114,
+    ],
+    "ending": "returned",
+    "events": 0,
+    "said": "Officers escape in shuttlecraft
+Crew beams down to planet Deneb VII
+You are hereby put in charge of an antiquated but still
+  functional ship, the Fairie Queene.
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 3,
+      "reserves": 0,
+      "sectx": 0,
+      "secty": 0,
+      "shield": 1250,
+      "ship": "Q",
+      "shipname": "Fairie Queene",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 6,
+      "warp": 5,
+      "warp2": 25,
+      "warp3": 125,
+    },
+  },
+]
+`;
+
+exports[`routines laid out by hand attack: docked, resting, cloaked, critical hits that knock the shields down, and the casualties 1`] = `
+[
+  {
+    "deaths": 4,
+    "ending": "returned",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      865,
+      10,
+      842,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 509 units from 2,1, shields absorb 66%, effective hit 170
+HIT: 514 units from 0,1, shields absorb 43%, effective hit 288
+CRITICAL HIT!!!
+	computer damaged
+McCoy: we suffered 4 casualties in that attack.
+",
+    "seed": 1,
+    "ship": {
+      "crew": 296,
+      "energy": 2542,
+      "shield": 435,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "returned",
+    "events": [
+      7,
+      7,
+      0,
+      0,
+    ],
+    "powers": [
+      853,
+      10,
+      905,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 725 units from 2,1
+CRITICAL HIT!!!
+	*ERR 14* damaged
+HIT: 762 units from 0,1
+CRITICAL HIT!!!
+	L.R. scanners damaged
+",
+    "seed": 2,
+    "ship": {
+      "crew": 300,
+      "energy": 1513,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 24,
+    "ending": "returned",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      891,
+      10,
+      864,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 996 units from 2,1, shields absorb 31%, effective hit 683
+CRITICAL HIT!!!
+	shield control damaged
+Sulu: Shields knocked down, captain.
+HIT: 1025 units from 0,1
+CRITICAL HIT!!!
+	shield control damaged
+McCoy: we suffered 24 casualties in that attack.
+",
+    "seed": 3,
+    "ship": {
+      "crew": 276,
+      "energy": 1292,
+      "shield": 687,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 26,
+    "ending": "returned",
+    "events": [
+      7,
+      7,
+      0,
+      0,
+    ],
+    "powers": [
+      980,
+      10,
+      1000,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 1294 units from 2,1
+CRITICAL HIT!!!
+	warp drive damaged
+HIT: 1330 units from 0,1
+CRITICAL HIT!!!
+	*ERR 15* damaged
+McCoy: we suffered 26 casualties in that attack.
+",
+    "seed": 4,
+    "ship": {
+      "crew": 274,
+      "energy": 376,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "returned",
+    "events": [
+      0,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1400,
+      10,
+      1400,
+    ],
+    "said": "",
+    "seed": 5,
+    "ship": {
+      "crew": 300,
+      "energy": 3000,
+      "shield": 1000,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "returned",
+    "events": [
+      0,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1500,
+      10,
+      1500,
+    ],
+    "said": "",
+    "seed": 6,
+    "ship": {
+      "crew": 300,
+      "energy": 3000,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "returned",
+    "events": [
+      0,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1600,
+      10,
+      1600,
+    ],
+    "said": "",
+    "seed": 7,
+    "ship": {
+      "crew": 300,
+      "energy": 3000,
+      "shield": 1000,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TypeError",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1483,
+      10,
+      1401,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 2793 units from 2,1
+CRITICAL HIT!!!
+	phasers damaged
+HIT: 2988 units from 0,1
+CRITICAL HIT!!!
+",
+    "seed": 8,
+    "ship": {
+      "crew": 300,
+      "energy": -2781,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1429,
+      10,
+      1800,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 3377 units from 2,1, shields absorb 28%, effective hit 2411
+CRITICAL HIT!!!
+	computer damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 9,
+    "ship": {
+      "crew": 300,
+      "energy": -2311,
+      "shield": 34,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1616,
+      10,
+      1900,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 3769 units from 2,1
+CRITICAL HIT!!!
+	shield control damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 10,
+    "ship": {
+      "crew": 300,
+      "energy": -769,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1681,
+      10,
+      2000,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 4360 units from 2,1, shields absorb 22%, effective hit 3360
+CRITICAL HIT!!!
+	photon tubes damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 11,
+    "ship": {
+      "crew": 300,
+      "energy": -360,
+      "shield": 0,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1555,
+      10,
+      2100,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 4971 units from 2,1, shields absorb 20%, effective hit 3971
+CRITICAL HIT!!!
+	*ERR 14* damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 12,
+    "ship": {
+      "crew": 300,
+      "energy": -971,
+      "shield": 0,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1798,
+      10,
+      2200,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 5444 units from 2,1, shields absorb 18%, effective hit 4444
+CRITICAL HIT!!!
+	computer damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 13,
+    "ship": {
+      "crew": 300,
+      "energy": -1444,
+      "shield": 0,
+      "shldup": 1,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      1675,
+      10,
+      2300,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 6160 units from 2,1
+CRITICAL HIT!!!
+	shield control damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 14,
+    "ship": {
+      "crew": 300,
+      "energy": -3160,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      2028,
+      10,
+      2400,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 6989 units from 2,1, shields absorb 14%, effective hit 5989
+CRITICAL HIT!!!
+	shield control damaged
+Sulu: Shields knocked down, captain.
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 15,
+    "ship": {
+      "crew": 300,
+      "energy": -2989,
+      "shield": 0,
+      "shldup": 0,
+    },
+  },
+  {
+    "deaths": 0,
+    "ending": "TrekExit",
+    "events": [
+      7,
+      0,
+      0,
+      0,
+    ],
+    "powers": [
+      2168,
+      10,
+      2500,
+    ],
+    "said": "
+Stardate 2000.00: Klingon attack:
+HIT: 7579 units from 2,1
+CRITICAL HIT!!!
+	transporter damaged
+
+You have been destroyed
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 16,
+    "ship": {
+      "crew": 300,
+      "energy": -4579,
+      "shield": 1000,
+      "shldup": 0,
+    },
+  },
+]
+`;
+
+exports[`routines laid out by hand help: docked, radio out, no bases, one here, one far, every attempt failing and one surrounded 1`] = `
+[
+  {
+    "ending": "returned",
+    "helps": 0,
+    "said": "Uhura: But Captain, we're already docked
+",
+    "seed": 1,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 1,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 5,
+      "secty": 5,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 0,
+    "said": "Uhura reports subspace radio is damaged
+",
+    "seed": 2,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 5,
+      "secty": 5,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 0,
+    "said": "Uhura: I'm not getting any response from starbase
+",
+    "seed": 3,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 5,
+      "secty": 5,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 2,2 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 4,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 1,
+      "secty": 4,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize fails
+second attempt to rematerialize fails
+third attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 5,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 1,
+      "secty": 4,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize fails
+second attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 6,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 0,
+      "secty": 8,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 7,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 1,
+      "secty": 4,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 2,2 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 8,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 1,
+      "secty": 3,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize fails
+second attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 9,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 0,
+      "secty": 9,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 10,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 0,
+      "secty": 5,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 1,1 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 11,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 1,
+      "quady": 1,
+      "reserves": 0,
+      "sectx": 1,
+      "secty": 3,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "helps": 1,
+    "said": "Starbase in 2,2 responds
+first attempt to rematerialize succeeds
+Chekov: But captain, we are not adjacent to a starbase.
+",
+    "seed": 12,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 0,
+      "secty": 9,
+      "shield": 1000,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+]
+`;
+
+exports[`routines laid out by hand lrscan, killb, dock and srscan at the edges: the energy barrier, a far base lost with the radio up and out, no base beside 1`] = `
+{
+  "events": [
+    {
+      "date": 9999,
+      "evcode": 0,
+      "systemname": 8,
+      "x": 0,
+      "y": 0,
+    },
+    {
+      "date": 9999,
+      "evcode": 7,
+      "systemname": 2,
+      "x": 5,
+      "y": 6,
+    },
+    {
+      "date": 1e+300,
+      "evcode": 0,
+      "systemname": 0,
+      "x": 0,
+      "y": 0,
+    },
+    {
+      "date": 1e+300,
+      "evcode": 0,
+      "systemname": 0,
+      "x": 0,
+      "y": 0,
+    },
+  ],
+  "quads": [
+    "0/0 0/0 0/0 0/0 0/0 0/0 1/213 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/1000 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/-1 0/111 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0",
+    "0/0 0/0 0/0 0/0 0/0 0/0 0/0 0/0",
+  ],
+  "said": "Long range scan for quadrant 0,7
+
+     6     7      
+  -------------------
+  !  *  !  *  !  *  !
+  -------------------
+0 ! 213 !   0 !  *  !
+  -------------------
+1 ! /// !   0 !  *  !
+  -------------------
+Uhura: Starfleet command reports that the starbase in
+   quadrant 5,5 has been destroyed
+Chekov: But captain, we are not adjacent to a starbase.
+Chekov: But captain, we are already docked
+
+Short range sensor scan
+  0 1 2 3 4 5 6 7 8 9 
+0 . . . . . . . . . . 0
+1 . . . . . . . . . . 1
+2 . . . . . . . . . . 2
+3 . . . . . . . . . . 3
+4 . . . . . . . . . . 4
+5 . . . . . E . . . . 5
+6 . . . . . . . . . . 6
+7 . . . . . . . . . . 7
+8 . . . . . . . . . . 8
+9 . . . . . . . . . . 9
+  0 1 2 3 4 5 6 7 8 9 
+Distressed Starsystem (null)
+stardate      2000.00
+condition     GREEN
+position      0,7/5,5
+warp factor   0.0
+total energy  3000
+torpedoes     0
+shields       down, 66%
+Klingons left 5
+time left     10.00
+life support  active
+current crew  300
+brig space    0
+Klingon power 400
+Length, Skill short, fair
+Scotty reports L.R. scanners are damaged
+",
+}
+`;
+
+exports[`routines laid out by hand nova: fails, goes super, and goes nova among a Klingon, a star, a system, a base, the ship and something unknown 1`] = `
+[
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 1,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".... E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 2,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 2,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+Unknown object ? at 5,4 destroyed
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      ".... .....",
+      ".... E....",
+      "... ......",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 3,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 0,
+    "kills": 0,
+    "quad": {
+      "bases": 1,
+      "holes": 0,
+      "klings": 1,
+      "qsystemname": 0,
+      "scanned": 0,
+      "stars": 3,
+    },
+    "said": "Spock: Star at 4,4 failed to nova.
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "...K*@....",
+      "...#*E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 4,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      ".... .....",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 5,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".... E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 6,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 2500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 7,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 8,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 1,
+    "kills": 1,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 2,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 failed to nova.
+Starbase at 4,3 destroyed
+Unknown object ? at 5,4 destroyed
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "....*.....",
+      ".....E....",
+      "... ......",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 9,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 10,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 0,
+    "kills": 1,
+    "quad": {
+      "bases": 1,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -100,
+      "stars": 2,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+
+RED ALERT: supernova occurring at 3,4
+***  Emergency override attem
+
+You have been caught in a supernova
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 stars destroyed                                -5
+
+***  TOTAL                                    -1205
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "....*@....",
+      "...#.E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 11,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 1,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 2,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 failed to nova.
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+1 stars destroyed                                -5
+
+***  TOTAL                                    -1305
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "....*.....",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 12,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 2500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      ".... .....",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 13,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      ".... .....",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 14,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+Unknown object ? at 5,4 destroyed
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ......",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 15,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 16,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 17,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 18,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 2500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 1,
+    "kills": 1,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 2,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 failed to nova.
+Starbase at 4,3 destroyed
+Unknown object ? at 5,4 destroyed
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "....*.....",
+      ".... E....",
+      "... ......",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 19,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 0,
+    "kills": 0,
+    "quad": {
+      "bases": 1,
+      "holes": 0,
+      "klings": 1,
+      "qsystemname": 0,
+      "scanned": 0,
+      "stars": 3,
+    },
+    "said": "Spock: Star at 4,4 failed to nova.
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "...K*@....",
+      "...#*E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 20,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+Unknown object ? at 5,4 destroyed
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ......",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 21,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 1500,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 0,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 0,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".....E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 22,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "returned",
+    "killb": 0,
+    "kills": 0,
+    "quad": {
+      "bases": 1,
+      "holes": 0,
+      "klings": 1,
+      "qsystemname": 0,
+      "scanned": 0,
+      "stars": 3,
+    },
+    "said": "Spock: Star at 4,4 failed to nova.
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "...K*@....",
+      "...#*E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 23,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": 3000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 1,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+  {
+    "ending": "TrekExit",
+    "killb": 1,
+    "kills": 2,
+    "quad": {
+      "bases": 0,
+      "holes": 1,
+      "klings": 0,
+      "qsystemname": 0,
+      "scanned": -110,
+      "stars": 1,
+    },
+    "said": "Spock: Star at 4,4 gone nova
+   *** Klingon at 3,3 destroyed ***
+Spock: Star at 3,4 gone nova
+Starbase at 4,3 destroyed
+
+You destroyed yourself by nova'ing that star
+
+*** Your score:
+1 Klingons killed                               100
+Penalty for 4 klingons remaining               -800
+Penalty for getting killed                     -500
+1 starbases killed                             -100
+2 stars destroyed                               -10
+
+***  TOTAL                                    -1310
+",
+    "sect": [
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+      ".... E....",
+      "... ?.....",
+      "..........",
+      "..........",
+      "..........",
+      "..........",
+    ],
+    "seed": 24,
+    "ship": {
+      "brigfree": 0,
+      "cloaked": 0,
+      "cloakgood": 0,
+      "cond": 0,
+      "crew": 300,
+      "distressed": 0,
+      "energy": -1000,
+      "quadx": 2,
+      "quady": 2,
+      "reserves": 0,
+      "sectx": 4,
+      "secty": 5,
+      "shield": 2500,
+      "ship": "E",
+      "shipname": "Enterprise",
+      "shldup": 0,
+      "sinsbad": 0,
+      "torped": 0,
+      "warp": 0,
+      "warp2": 0,
+      "warp3": 0,
+    },
+  },
+]
+`;
+
+exports[`routines laid out by hand shield and cloak: every refusal, every answer, already up and down 1`] = `
+[
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 1,
+    },
+    "said": "",
+    "script": [],
+    "ship": {
+      "shldup": 1,
+    },
+  },
+  {
+    "broken": -1,
+    "ending": "TrekExit",
+    "f": 1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": -1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Ye Faire Queene does not have the cloaking device.
+",
+    "script": [],
+    "ship": {
+      "ship": "Q",
+    },
+  },
+  {
+    "broken": 6,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Sulu reports shield control is damaged
+",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": 11,
+    "ending": "returned",
+    "f": -1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Scotty reports cloaking device is damaged
+",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Shields are down while docked
+",
+    "script": [],
+    "ship": {
+      "cond": 1,
+    },
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 2950,
+      "free": 0,
+      "shldchg": 1,
+      "shldup": 1,
+    },
+    "said": "",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Shields already down
+",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 1,
+    },
+    "said": "Shields already up
+",
+    "script": [],
+    "ship": {
+      "shldup": 1,
+    },
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": -1,
+    "now": {
+      "cloaked": 1,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": -1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "",
+    "script": [],
+    "ship": {
+      "cloaked": 1,
+    },
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 2950,
+      "free": 0,
+      "shldchg": 1,
+      "shldup": 1,
+    },
+    "said": "Shields are down.  Do you want them up: ",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Shields are down.  Do you want them up: ",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 0,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 1,
+      "shldup": 0,
+    },
+    "said": "Shields are up.  Do you want them down: ",
+    "script": [],
+    "ship": {
+      "shldup": 1,
+    },
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": -1,
+    "now": {
+      "cloaked": 1,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "Cloaking device is down.  Do you want it up: ",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 2950,
+      "free": 0,
+      "shldchg": 1,
+      "shldup": 1,
+    },
+    "said": "",
+    "script": [],
+    "ship": {},
+  },
+  {
+    "broken": -1,
+    "ending": "returned",
+    "f": 1,
+    "now": {
+      "cloaked": 0,
+      "cloakgood": 0,
+      "energy": 3000,
+      "free": 0,
+      "shldchg": 0,
+      "shldup": 0,
+    },
+    "said": "",
+    "script": [],
+    "ship": {},
+  },
+]
+`;
+
+exports[`routines laid out by hand snova: a random quadrant (ours or another, radio up or out) and one the ship caused, near and far 1`] = `
+[
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 2,
+      "kills": 4,
+    },
+    "now": {
+      "bases": 0,
+      "klings": 3,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 1,1
+Starbase at 0,0 destroyed
+",
+    "seed": 1,
+    "x": 1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 -1/0/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "",
+    "seed": 2,
+    "x": -1,
+    "y": 1,
+  },
+  {
+    "ending": "TrekExit",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 5,
+    },
+    "quads": [
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 4/2/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 4,6
+***  Emergency override attem
+
+You have been caught in a supernova
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 3,
+    "x": 4,
+    "y": 6,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+Uhura: Captain, Starfleet Command reports a supernova
+  in quadrant 5,3.  Caution is advised
+",
+    "seed": 4,
+    "x": -1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 2,
+      "kills": 4,
+    },
+    "now": {
+      "bases": 0,
+      "klings": 3,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 1,1
+Starbase at 0,0 destroyed
+",
+    "seed": 5,
+    "x": 1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 3,
+    },
+    "quads": [
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 -1/0/1000 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 7,7
+",
+    "seed": 6,
+    "x": -1,
+    "y": 6,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 2,
+      "kills": 4,
+    },
+    "now": {
+      "bases": 0,
+      "klings": 3,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 1,1
+Starbase at 0,0 destroyed
+",
+    "seed": 7,
+    "x": 1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "-1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+Uhura: Captain, Starfleet Command reports a supernova
+  in quadrant 0,0.  Caution is advised
+",
+    "seed": 8,
+    "x": -1,
+    "y": 1,
+  },
+  {
+    "ending": "TrekExit",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 5,
+    },
+    "quads": [
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 4/2/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 4,6
+***  Emergency override attem
+
+You have been caught in a supernova
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 9,
+    "x": 4,
+    "y": 6,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "-1/0/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "",
+    "seed": 10,
+    "x": -1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 2,
+      "kills": 4,
+    },
+    "now": {
+      "bases": 0,
+      "klings": 3,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 1,1
+Starbase at 0,0 destroyed
+",
+    "seed": 11,
+    "x": 1,
+    "y": 1,
+  },
+  {
+    "ending": "TrekExit",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 5,
+    },
+    "quads": [
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 4/2/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 4,6
+***  Emergency override attem
+
+You have been caught in a supernova
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 12,
+    "x": -1,
+    "y": 6,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 2,
+      "kills": 4,
+    },
+    "now": {
+      "bases": 0,
+      "klings": 3,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 1,1
+Starbase at 0,0 destroyed
+",
+    "seed": 13,
+    "x": 1,
+    "y": 1,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 -1/0/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "",
+    "seed": 14,
+    "x": -1,
+    "y": 1,
+  },
+  {
+    "ending": "TrekExit",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 5,
+    },
+    "quads": [
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 4/2/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+      "0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0 0/1/0",
+    ],
+    "said": "
+RED ALERT: supernova occurring at 4,6
+***  Emergency override attem
+
+You have been caught in a supernova
+
+*** Your score:
+Penalty for 5 klingons remaining              -2000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -2500
+",
+    "seed": 15,
+    "x": 4,
+    "y": 6,
+  },
+  {
+    "ending": "returned",
+    "game": {
+      "killk": 0,
+      "kills": 0,
+    },
+    "now": {
+      "bases": 1,
+      "klings": 4,
+    },
+    "quads": [
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 4/2/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 -1/0/1000 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+      "2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0 2/1/0",
+    ],
+    "said": "
+Uhura: Captain, Starfleet Command reports a supernova
+  in quadrant 4,5.  Caution is advised
+",
+    "seed": 16,
+    "x": -1,
+    "y": 1,
+  },
+]
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 1 1`] = `
+{
+  "code": 1,
+  "hash": "0ed9a93995ef56a7ad51cd20f241444cba1192311a22363705996b28ff5237a8",
+  "length": 11306,
+  "tail": "r valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down:            yes            no
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 2 1`] = `
+{
+  "code": 1,
+  "hash": "e0dc8ff52c362040181a52dbc8c48ba42c3789616cb928ff1471f4acf1f52513",
+  "length": 13027,
+  "tail": "-----------------
+
+Command: stardate      2800.00
+condition     GREEN
+position      1,5/5,7
+warp factor   5.0
+total energy  5000
+torpedoes     10
+shields       up, 100%
+Klingons left 65
+time left     26.00
+life support  active
+current crew  387
+brig space    400
+Klingon power 550
+Length, Skill long, good
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 3 1`] = `
+{
+  "code": 0,
+  "hash": "e29124b017cb3f13c276e9645ec665e4dea21cbf305a9fab7af4be82a2e212e3",
+  "length": 2416,
+  "tail": "inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game:            yes            no
+Another game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 4 1`] = `
+{
+  "code": 0,
+  "hash": "553eee77e12a9fe99be49a2708c7aab4840a3aa63004ba2df15514189ed7de3f",
+  "length": 1511,
+  "tail": "y for 50 klingons remaining            -20000
+Penalty for getting killed                     -500
+
+***  TOTAL                                   -20500
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game:            yes            no
+Another game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 5 1`] = `
+{
+  "code": 1,
+  "hash": "c47add9d6538d8558941ac5a0e491a53fe410c6a4ce785d5a31f0e789a2f7e58",
+  "length": 13040,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 6 1`] = `
+{
+  "code": 1,
+  "hash": "6351e321185abae928ff89b602285dddde7f9bd750e0f2925803cee5aea6bba5",
+  "length": 11658,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 7 1`] = `
+{
+  "code": 1,
+  "hash": "a2f8b03f81aa56058b304923aab2b1848f8d905e30f049da83d7a77346577490",
+  "length": 11200,
+  "tail": "own: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down:            yes            no
+Shields are up.  Do you want them down: 
+Command: 
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 8 1`] = `
+{
+  "code": 1,
+  "hash": "c306d7f9894ac3dbbe35419f40097e16308a6de3f951d13ba6a150e64727762a",
+  "length": 13012,
+  "tail": "tor   5.0
+total energy  5000
+torpedoes     10
+shields       up, 100%
+Klingons left 64
+time left     26.00
+life support  active
+current crew  387
+brig space    400
+Klingon power 550
+Length, Skill long, good
+
+Command: Damage control report:
+All devices functional
+
+Command: invalid input; ? for valid inputs
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 9 1`] = `
+{
+  "code": 1,
+  "hash": "46d26088c6b8a3d124428db097e9c5c66b863bf4319fb2810ba5c2636f696a9f",
+  "length": 13915,
+  "tail": "cannot fire through shields.
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: Sulu: Captain, we cannot fire through shields.
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 10 1`] = `
+{
+  "code": 1,
+  "hash": "983561f7dd3471219411dd77bd16143da481063cc82e5ac037087779833f191e",
+  "length": 12965,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 11 1`] = `
+{
+  "code": 1,
+  "hash": "be00f217f2bb286a3809769f09497763a8acb7725cc69a245b5bb508f4c86f20",
+  "length": 12978,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 12 1`] = `
+{
+  "code": 1,
+  "hash": "3928e588cad10b3a073e96c2edd267f1e5716bdcada9460de31f6292ef71c24f",
+  "length": 11519,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 13 1`] = `
+{
+  "code": 1,
+  "hash": "0d3787bca664a23ebaa734b4af1ca175a84d4a858ad33d3b68de223e8ff9560d",
+  "length": 12520,
+  "tail": ". . . . . . 5   torpedoes     10
+6 . . . . . . . * . . 6   shields       up, 100%
+7 . . . . . . . . . . 7   Klingons left 20
+8 * . * . . .   . . . 8   time left     14.00
+9 . E . . . . . . * . 9   life support  active
+  0 1 2 3 4 5 6 7 8 9 
+Starsystem Deneb VII
+
+Command: invalid input; ? for valid inputs
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 14 1`] = `
+{
+  "code": 1,
+  "hash": "26a39e034fa267519041433ed9f835e454cb5e2c2bfbe421ee46a9037adf7bc4",
+  "length": 13846,
+  "tail": ". ... ... ... ... ... ... 4
+5 ... ... ... ... ... ... ... ... 5
+6 ... ... ... ... ... ... ... ... 6
+7 ... ... ... ... ... ... ... ... 7
+  -0- -1- -2- -3- -4- -5- -6- -7- 
+
+Command: 
+Request: Klingon at 3,1: course 320  dist 0.781
+Klingon at 2,1: course 324  dist 0.860
+Klingon at 0,7: course 6  dist 0.906
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 15 1`] = `
+{
+  "code": 1,
+  "hash": "94e853ee9b929355a315484f129177e1486afe63ab1eec6c3a7c22e3d01b9b08",
+  "length": 15471,
+  "tail": "
+
+Command: invalid input; ? for valid inputs
+
+Command: Sulu: Captain, we cannot fire through shields.
+
+Command: Torpedo course: Do you want a burst: invalid input; ? for valid inputs
+Do you want a burst: invalid input; ? for valid inputs
+Do you want a burst: burst angle: Maximum burst angle is 15 degrees
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 16 1`] = `
+{
+  "code": 1,
+  "hash": "b3f1205901c2d2f8d9a4c70eb071fbcc98cc9cd0c9eea06a21b9550ce5d6ecbe",
+  "length": 12948,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 17 1`] = `
+{
+  "code": 1,
+  "hash": "f736438fbb4c5e0d3ae1bcdb27d7d03ef78d269de7e7618a740c65d38e43ac14",
+  "length": 14362,
+  "tail": "!!
+	phasers damaged
+HIT: 352 units from 2,0, shields absorb 13%, effective hit 306
+CRITICAL HIT!!!
+	L.R. scanners damaged
+HIT: 259 units from 5,8, shields absorb 11%, effective hit 229
+CRITICAL HIT!!!
+	shield control damaged
+HIT: 203 units from 9,4
+CRITICAL HIT!!!
+	S.R. scanners damaged
+McCoy: we suffered 4 casualties in that attack.
+
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 18 1`] = `
+{
+  "code": 1,
+  "hash": "77fdcf2f778031c52b45d23e947c70b5c70f5f3fe2e0c590e58f729a32085fde",
+  "length": 11580,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 19 1`] = `
+{
+  "code": 1,
+  "hash": "6c763b1c7b713cf43744afc86bccacc19d0f8867970b4c0dba050977ccc78512",
+  "length": 13414,
+  "tail": "  0 1 2 3 4 5 6 7 8 9 
+Starsystem Kronos III
+
+Command: invalid input; ? for valid inputs
+
+Command: Long range scan for quadrant 5,4
+
+     3     4     5
+  -------------------
+4 ! 107 !   7 !   5 !
+  -------------------
+5 !   7 ! 318 !   3 !
+  -------------------
+6 !   5 !   4 !   1 !
+  -------------------
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 20 1`] = `
+{
+  "code": 1,
+  "hash": "f6480c7b6893ee893a771810d51ac498f671a20a24e8905abc90c58081a3d25a",
+  "length": 13540,
+  "tail": " ... 6
+7 .1. ... ... ... ... ... ... .1. 7
+  -0- -1- -2- -3- -4- -5- -6- -7- 
+
+Command: 
+Request: No Klingons in this quadrant
+
+Command: 
+Request: Quadrant: Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 21 1`] = `
+{
+  "code": 1,
+  "hash": "339ad027a35c52de71d316697305577215b1a1189df986249c6c233f2497fa5b",
+  "length": 12394,
+  "tail": "o you want a burst: invalid input; ? for valid inputs
+Do you want a burst: burst angle: Maximum burst angle is 15 degrees
+
+Command: Torpedo course: 
+Command: Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 22 1`] = `
+{
+  "code": 1,
+  "hash": "029fa312bc7959fa58391f0b41045a625b46cbfad9bfb8f5697a6a798cc4707c",
+  "length": 12983,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 23 1`] = `
+{
+  "code": 1,
+  "hash": "5b31713be92a9389007cfb2982546810f984527ecd0fe02227f9fca24277a9ea",
+  "length": 10352,
+  "tail": " or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: invalid input; ? for valid inputs
+Manual or automatic: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 24 1`] = `
+{
+  "code": 1,
+  "hash": "ad2ee5e3b779d07953d29c56eee1a8ebbfe24650a7f3ae9c65959ba1a68638d1",
+  "length": 11209,
+  "tail": "ant them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down:            yes            no
+Shields are up.  Do you want them down: 
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 25 1`] = `
+{
+  "code": 1,
+  "hash": "31ccf191da2748f915204c4962f6076598e6e8cb7334307ee5f1c4daa703d8f1",
+  "length": 13434,
+  "tail": "n     GREEN
+position      0,4/6,2
+warp factor   5.0
+total energy  5000
+torpedoes     10
+shields       up, 100%
+Klingons left 21
+time left     14.00
+life support  active
+current crew  387
+brig space    400
+Klingon power 400
+Length, Skill medium, fair
+
+Command: Damage control report:
+All devices functional
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 26 1`] = `
+{
+  "code": 0,
+  "hash": "2642b00023a416081a47fe5e1c69c92530ee183f2ab2ecf579b4516f6902b99b",
+  "length": 2406,
+  "tail": "inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game:            yes            no
+Another game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 27 1`] = `
+{
+  "code": 1,
+  "hash": "78086cc768978e4530fe5b33ec3df2cadbb0a8087aac74d6b4ce3ff9330a7ea5",
+  "length": 13033,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 28 1`] = `
+{
+  "code": 1,
+  "hash": "19323e46b7175bf59fcdb0645fc58de13a0797173835ba8db48b7c719cd1e621",
+  "length": 13643,
+  "tail": "ds are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Stardate 3200.00: Klingon attack:
+HIT: 232 units from 5,4, shields absorb 35%, effective hit 149
+HIT: 193 units from 2,9, shields absorb 32%, effective hit 131
+
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 29 1`] = `
+{
+  "code": 1,
+  "hash": "813ea58816dbdafb1da236237594246c2299c557db8f76208f92a22dc22af181",
+  "length": 12370,
+  "tail": "uts
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: Klingon at 6,1 escapes to quadrant 4,3
+
+Stardate 2700.00: Klingon attack:
+HIT: 304 units from 5,7, shields absorb 25%, effective hit 228
+CRITICAL HIT!!!
+	subspace radio damaged
+McCoy: we suffered 3 casualties in that attack.
+
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 30 1`] = `
+{
+  "code": 1,
+  "hash": "c4ea735d0e40c0561b7c5f4c3ad3fcff1c46153865ebbb17842c2662c4d0e142",
+  "length": 12174,
+  "tail": " cloak      computer
+       damages      destruct          dock          help
+       impulse        lrscan          move       phasers
+           ram          dump          rest        shield
+        srscan        status     terminate       torpedo
+        undock        visual          warp       credits
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 31 1`] = `
+{
+  "code": 1,
+  "hash": "0bf5cec208c83de0bf4c9a63fb6914bc0684ef55076844626563a931e270ae41",
+  "length": 13300,
+  "tail": " ... ... ... ... 0
+1 ... ... ... ... ... ... ... ... 1
+2 ... ... ... ... .1. ... ... ... 2
+3 ... ... ... ... ... ... ... ... 3
+4 ... ... ... ... ... ... ... ... 4
+5 ... ... ... ... ... ... ... ... 5
+6   2   1 206 ... ... ... ... ... 6
+7   2 $$$   8 ... ... ... ... ... 7
+  -0- -1- -2- -3- -4- -5- -6- -7- 
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 32 1`] = `
+{
+  "code": 1,
+  "hash": "ed463d57092e2ade9665945341a7d24b379620ab20f5067cc34c025c865c4900",
+  "length": 14061,
+  "tail": "
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: invalid input; ? for valid inputs
+
+Command: Sulu: Captain, we cannot fire through shields.
+
+Command: Torpedo course: Do you want a burst: invalid input; ? for valid inputs
+Do you want a burst: burst angle: invalid input; please enter an integer
+burst angle: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 33 1`] = `
+{
+  "code": 0,
+  "hash": "b93029d20ab9641d712800a8be155e44e530077b71358aeef0c442586078126a",
+  "length": 1390,
+  "tail": "y for 20 klingons remaining             -8000
+Penalty for getting killed                     -500
+
+***  TOTAL                                    -8500
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game: invalid input; ? for valid inputs
+Another game:            yes            no
+Another game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 34 1`] = `
+{
+  "code": 1,
+  "hash": "da624250eb4912110d630caacbedfaa60a2d9778cbd73e17c0ccecd40d33ef4f",
+  "length": 13004,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 35 1`] = `
+{
+  "code": 1,
+  "hash": "4ba7fb5d40d7365c66c2d237f4d1ea59817d9c86c7d7f4845e3dcb78612e4afe",
+  "length": 12134,
+  "tail": "Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: klmove: fl = 0, Etc.nkling = 1
+Klingon at 9,1 escapes to quadrant 6,3
+klmove: fl = 1, Etc.nkling = 0
+
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 36 1`] = `
+{
+  "code": 1,
+  "hash": "02477f8601b60f9d0e2942e81b87e3bff24b6309f03c4ce1dee5bde076aa78c6",
+  "length": 12820,
+  "tail": " . . * . . . . 5   torpedoes     10
+6 . . . . . . . . . . 6   shields       up, 100%
+7 . * . . . . . . . . 7   Klingons left 5
+8 . . . # . . . . . . 8   time left     8.00
+9 . . . . . . . . . . 9   life support  active
+  0 1 2 3 4 5 6 7 8 9 
+Starsystem Triachus
+
+Command: invalid input; ? for valid inputs
+
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 37 1`] = `
+{
+  "code": 1,
+  "hash": "5f168bcd9cf155ecf88c57c7b08f2569a1cc006a5a6cf3c718f96b3787e4fb65",
+  "length": 13525,
+  "tail": "$$  13 ... ... ... ... ... 4
+5   9   4   2 ... ... ... ... ... 5
+6 ... ... ... ... ... ... .1. ... 6
+7 ... ... ... ... ... ... ... ... 7
+  -0- -1- -2- -3- -4- -5- -6- -7- 
+
+Command: 
+Request: No Klingons in this quadrant
+
+Command: 
+Request: Quadrant: Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: invalid input; please enter an integer
+Sector: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 38 1`] = `
+{
+  "code": 1,
+  "hash": "cabf13faf5a91848ac0c06acf6334d6fc07689a35acc8a24a61e0bfbee0dff53",
+  "length": 12786,
+  "tail": "? for valid inputs
+
+Command: Sulu: Captain, we cannot fire through shields.
+
+Command: Torpedo course: Do you want a burst: invalid input; ? for valid inputs
+Do you want a burst: invalid input; ? for valid inputs
+Do you want a burst: burst angle: Maximum burst angle is 15 degrees
+
+Command: Torpedo course: 
+Command: Another game: What length game: invalid input; ? for valid inputs
+What length game: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 39 1`] = `
+{
+  "code": 1,
+  "hash": "ab3e8bd317ed506fed055575c63903b671e93ff5e01a2223da5ed6aaa9796333",
+  "length": 12726,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;
+
+exports[`seeded bot games: each transcript as it was before the routines were split seed 40 1`] = `
+{
+  "code": 1,
+  "hash": "e2fbf1585a75f52d4f5fa75d85e672dd23316b817dd1669eef6284f7fe654285",
+  "length": 12898,
+  "tail": "id inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: invalid input; ? for valid inputs
+Shields are up.  Do you want them down: 
+Command: invalid input; ? for valid inputs
+
+Command: ",
+}
+`;

@@ -1,0 +1,401 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`the DATA graph hangs feeds from shared hubs and joins a feed to the one it came from 1`] = `
+{
+  "graph": {
+    "nodes": [
+      {
+        "caption": "DICOM · 4",
+        "count": 4,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom",
+        "joinParentIds": [],
+        "label": "DICOM",
+        "metric": 1,
+        "parentIds": [],
+      },
+      {
+        "caption": "MR · 3",
+        "count": 3,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/MR",
+        "joinParentIds": [],
+        "label": "MR",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom",
+        ],
+      },
+      {
+        "count": 3,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/MR/T1 axial",
+        "joinParentIds": [],
+        "label": "T1 axial",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR",
+        ],
+      },
+      {
+        "caption": "NIfTI · 1",
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:nifti",
+        "joinParentIds": [],
+        "label": "NIfTI",
+        "metric": 1,
+        "parentIds": [],
+      },
+      {
+        "caption": "CT · 1",
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/CT",
+        "joinParentIds": [],
+        "label": "CT",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom",
+        ],
+      },
+      {
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/CT/NO DESCRIPTION",
+        "joinParentIds": [],
+        "label": "NO DESCRIPTION",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/CT",
+        ],
+      },
+      {
+        "id": "feed:1:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR/T1 axial",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:2:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:nifti",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:2:1",
+        "joinParentIds": [],
+        "label": "ds",
+        "metric": 1,
+        "parentIds": [
+          "feed:2:0",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:3:0",
+        "joinFaint": true,
+        "joinParentIds": [
+          "feed:1:0",
+        ],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR/T1 axial",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "count": 4,
+        "id": "feed:3:1",
+        "joinParentIds": [],
+        "label": "fs",
+        "metric": 2.321928094887362,
+        "parentIds": [
+          "feed:3:0",
+        ],
+        "share": 0.25,
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:4:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/CT/NO DESCRIPTION",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:6:0",
+        "joinParentIds": [],
+        "label": "fs",
+        "metric": 1,
+        "parentIds": [
+          "feed:6:0",
+        ],
+        "status": "finishedSuccessfully",
+      },
+    ],
+  },
+  "hubs": [
+    [
+      "dicom",
+      {
+        "feeds": 4,
+        "label": "DICOM",
+      },
+    ],
+    [
+      "dicom/MR",
+      {
+        "feeds": 3,
+        "label": "MR",
+      },
+    ],
+    [
+      "dicom/MR/T1 axial",
+      {
+        "feeds": 3,
+        "label": "T1 axial",
+      },
+    ],
+    [
+      "nifti",
+      {
+        "feeds": 1,
+        "label": "NIfTI",
+      },
+    ],
+    [
+      "dicom/CT",
+      {
+        "feeds": 1,
+        "label": "CT",
+      },
+    ],
+    [
+      "dicom/CT/NO DESCRIPTION",
+      {
+        "feeds": 1,
+        "label": "NO DESCRIPTION",
+      },
+    ],
+  ],
+}
+`;
+
+exports[`the DATA graph hangs feeds from shared hubs and joins a feed to the one it came from 2`] = `
+{
+  "graph": {
+    "nodes": [
+      {
+        "caption": "DICOM · 4",
+        "count": 4,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom",
+        "joinParentIds": [],
+        "label": "DICOM",
+        "metric": 1,
+        "parentIds": [],
+      },
+      {
+        "caption": "MR · 3",
+        "count": 3,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/MR",
+        "joinParentIds": [],
+        "label": "MR",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom",
+        ],
+      },
+      {
+        "count": 3,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/MR/T1 axial",
+        "joinParentIds": [],
+        "label": "T1 axial",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR",
+        ],
+      },
+      {
+        "caption": "NIfTI · 1",
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:nifti",
+        "joinParentIds": [],
+        "label": "NIfTI",
+        "metric": 1,
+        "parentIds": [],
+      },
+      {
+        "caption": "CT · 1",
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/CT",
+        "joinParentIds": [],
+        "label": "CT",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom",
+        ],
+      },
+      {
+        "count": 1,
+        "ghost": true,
+        "halo": true,
+        "id": "data:dicom/CT/NO DESCRIPTION",
+        "joinParentIds": [],
+        "label": "NO DESCRIPTION",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/CT",
+        ],
+      },
+      {
+        "id": "feed:1:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR/T1 axial",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:2:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:nifti",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:2:1",
+        "joinParentIds": [],
+        "label": "ds",
+        "metric": 1,
+        "parentIds": [
+          "feed:2:0",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:3:0",
+        "joinFaint": true,
+        "joinParentIds": [
+          "feed:1:0",
+        ],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/MR/T1 axial",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "count": 4,
+        "id": "feed:3:1",
+        "joinParentIds": [],
+        "label": "fs",
+        "metric": 1,
+        "parentIds": [
+          "feed:3:0",
+        ],
+        "share": 0.25,
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:4:0",
+        "joinParentIds": [],
+        "label": "dircopy",
+        "metric": 1,
+        "parentIds": [
+          "data:dicom/CT/NO DESCRIPTION",
+        ],
+        "status": "finishedSuccessfully",
+      },
+      {
+        "id": "feed:6:0",
+        "joinParentIds": [],
+        "label": "fs",
+        "metric": 1,
+        "parentIds": [
+          "feed:6:0",
+        ],
+        "status": "finishedSuccessfully",
+      },
+    ],
+  },
+  "hubs": [
+    [
+      "dicom",
+      {
+        "feeds": 4,
+        "label": "DICOM",
+      },
+    ],
+    [
+      "dicom/MR",
+      {
+        "feeds": 3,
+        "label": "MR",
+      },
+    ],
+    [
+      "dicom/MR/T1 axial",
+      {
+        "feeds": 3,
+        "label": "T1 axial",
+      },
+    ],
+    [
+      "nifti",
+      {
+        "feeds": 1,
+        "label": "NIfTI",
+      },
+    ],
+    [
+      "dicom/CT",
+      {
+        "feeds": 1,
+        "label": "CT",
+      },
+    ],
+    [
+      "dicom/CT/NO DESCRIPTION",
+      {
+        "feeds": 1,
+        "label": "NO DESCRIPTION",
+      },
+    ],
+  ],
+}
+`;

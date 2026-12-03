@@ -196,6 +196,34 @@ function bloomCell_render(chIdx: number, block: SpaceBlock, lineIdx: number, fra
   return `${shade}${pulseChar}${ANSI_RESET}${lastAnsiCode}`;
 }
 
+/** Where in the animation a character is drawn: its line, the frame, whether it is the end state, and the colour it stands in. */
+interface BrainCellAt {
+  /** The line index within the logo. */
+  lineIdx: number;
+  /** The animation frame index. */
+  frameIndex: number;
+  /** If true, interior holes render blank (steady state). */
+  isStaticEndState: boolean;
+  /** The last ANSI colour set before the character. */
+  lastAnsiCode: string;
+}
+
+/**
+ * Renders one visible character of a brain line: a space inside an interior block blooms (blank in the end
+ * state); anything else is itself.
+ *
+ * @param char - The character.
+ * @param chIdx - Its visible column.
+ * @param blocks - The line's interior space blocks.
+ * @param at - Where in the animation it is drawn.
+ * @returns What to print for it.
+ */
+function brainChar_render(char: string, chIdx: number, blocks: SpaceBlock[], at: BrainCellAt): string {
+  const block: SpaceBlock | undefined = blocks.find((b: SpaceBlock) => chIdx >= b.start && chIdx <= b.end);
+  if (char !== ' ' || !block) return char;
+  return at.isStaticEndState ? ' ' : bloomCell_render(chIdx, block, at.lineIdx, at.frameIndex, at.lastAnsiCode);
+}
+
 /**
  * Renders a single brain-art line, applying the bloom animation to its interior
  * space blocks while preserving the original ANSI coloring of solid characters.
@@ -223,22 +251,18 @@ function brainLine_render(colorLine: string, plainLine: string, lineIdx: number,
     if (char === '\x1b') {
       inAnsi = true;
       ansiBuffer = char;
-    } else if (inAnsi) {
-      ansiBuffer += char;
-      if (char === 'm') {
-        inAnsi = false;
-        rendered += ansiBuffer;
-        if (ansiBuffer !== ANSI_RESET) lastAnsiCode = ansiBuffer;
-      }
-    } else {
-      const block: SpaceBlock | undefined = blocks.find((b: SpaceBlock) => chIdx >= b.start && chIdx <= b.end);
-      if (char === ' ' && block) {
-        rendered += isStaticEndState ? ' ' : bloomCell_render(chIdx, block, lineIdx, frameIndex, lastAnsiCode);
-      } else {
-        rendered += char;
-      }
-      chIdx++;
+      continue;
     }
+    if (inAnsi) {
+      ansiBuffer += char;
+      if (char !== 'm') continue;
+      inAnsi = false;
+      rendered += ansiBuffer;
+      if (ansiBuffer !== ANSI_RESET) lastAnsiCode = ansiBuffer;
+      continue;
+    }
+    rendered += brainChar_render(char, chIdx, blocks, { lineIdx, frameIndex, isStaticEndState, lastAnsiCode });
+    chIdx++;
   }
   return rendered;
 }

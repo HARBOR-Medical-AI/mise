@@ -59,6 +59,27 @@ export interface TrekOptions {
 }
 
 /**
+ * Plays games until the player wants no other: after a game was cut short, asks first whether to play another.
+ *
+ * C: part of `main()` in main.c.
+ *
+ * @param t - The game.
+ * @param again - Whether a game was cut short (the C's longjmp back to main).
+ * @returns 0, once the player wants no other game.
+ */
+async function games_play(t: Trek, again: boolean): Promise<number> {
+  if (again) {
+    if (!(await getynpar(t, 'Another game'))) t.io.exit(0);
+  }
+  do {
+    await setup(t);
+    await play(t);
+  } while (await getynpar(t, 'Another game'));
+  t.io.fflush();
+  return 0;
+}
+
+/**
  * Runs the game: the banner, then games until the captain asks for no more.
  *
  * A TrekReset caught here stands for the C's longjmp back to setjmp(env); a
@@ -80,16 +101,10 @@ export async function main(t: Trek, options: TrekOptions): Promise<number> {
   let reset: boolean = false;
   while (true) {
     try {
-      if (reset) {
-        reset = false;
-        if (!(await getynpar(t, 'Another game'))) t.io.exit(0);
-      }
-      do {
-        await setup(t);
-        await play(t);
-      } while (await getynpar(t, 'Another game'));
-      t.io.fflush();
-      return 0;
+      const again: boolean = reset;
+      reset = false;
+      const status: number = await games_play(t, again);
+      return status;
     } catch (caught: unknown) {
       if (caught instanceof TrekReset) {
         reset = true;

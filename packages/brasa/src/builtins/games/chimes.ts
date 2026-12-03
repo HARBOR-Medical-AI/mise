@@ -389,28 +389,66 @@ export async function builtin_stopwatch(args: string[]): Promise<CommandEnvelope
 export async function stopwatch_run(verb: 'start' | 'stop' | 'lap' | 'reset' | 'show'): Promise<CommandEnvelope> {
   const now: number = Date.now();
   const running: boolean = watch.startedAt !== null;
-  if (verb === 'start') {
-    if (running) return envelope_ok(`already running: ${clock_words(stopwatch_elapsed(now))}\n`, { kind: 'games.stopwatch', data: { elapsedMs: stopwatch_elapsed(now), running } });
-    watch.startedAt = now;
-    return envelope_ok(`stopwatch started${watch.accumulated > 0 ? ` (resuming at ${clock_words(watch.accumulated)})` : ''}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: true } });
-  }
-  if (verb === 'stop') {
-    if (!running) return envelope_ok(`stopped at ${clock_words(watch.accumulated)}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: false } });
-    watch.accumulated += now - (watch.startedAt as number);
-    watch.startedAt = null;
-    return envelope_ok(`stopped at ${clock_words(watch.accumulated)}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: false } });
-  }
-  if (verb === 'lap') {
-    if (!running) return envelope_error('', undefined, 'stopwatch: not running (stopwatch start)\n');
-    const elapsed: number = stopwatch_elapsed(now);
-    watch.laps.push(elapsed);
-    const previous: number = watch.laps.length > 1 ? (watch.laps[watch.laps.length - 2] as number) : 0;
-    return envelope_ok(`lap ${watch.laps.length}: ${clock_words(elapsed - previous)}  (${clock_words(elapsed)} total)\n`, { kind: 'games.stopwatch', data: { elapsedMs: elapsed, laps: watch.laps, running } });
-  }
+  if (verb === 'start') return stopwatch_start(now, running);
+  if (verb === 'stop') return stopwatch_stop(now, running);
+  if (verb === 'lap') return stopwatch_lap(now, running);
   if (verb === 'reset') {
     stopwatch_reset();
     return envelope_ok('stopwatch reset\n', { kind: 'games.stopwatch', data: { elapsedMs: 0, running: false } });
   }
+  return stopwatch_show(now, running);
+}
+
+/**
+ * Starts the stopwatch, resuming what it held; says so when it is already running.
+ *
+ * @param now - The time now, ms.
+ * @param running - Whether the stopwatch is running.
+ * @returns The stopwatch's answer.
+ */
+function stopwatch_start(now: number, running: boolean): CommandEnvelope {
+  if (running) return envelope_ok(`already running: ${clock_words(stopwatch_elapsed(now))}\n`, { kind: 'games.stopwatch', data: { elapsedMs: stopwatch_elapsed(now), running } });
+  watch.startedAt = now;
+  return envelope_ok(`stopwatch started${watch.accumulated > 0 ? ` (resuming at ${clock_words(watch.accumulated)})` : ''}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: true } });
+}
+
+/**
+ * Stops the stopwatch, keeping the time it ran.
+ *
+ * @param now - The time now, ms.
+ * @param running - Whether the stopwatch is running.
+ * @returns The stopwatch's answer.
+ */
+function stopwatch_stop(now: number, running: boolean): CommandEnvelope {
+  if (!running) return envelope_ok(`stopped at ${clock_words(watch.accumulated)}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: false } });
+  watch.accumulated += now - (watch.startedAt as number);
+  watch.startedAt = null;
+  return envelope_ok(`stopped at ${clock_words(watch.accumulated)}\n`, { kind: 'games.stopwatch', data: { elapsedMs: watch.accumulated, running: false } });
+}
+
+/**
+ * Records a lap of the running stopwatch: the lap's time and the total; refused while stopped.
+ *
+ * @param now - The time now, ms.
+ * @param running - Whether the stopwatch is running.
+ * @returns The stopwatch's answer.
+ */
+function stopwatch_lap(now: number, running: boolean): CommandEnvelope {
+  if (!running) return envelope_error('', undefined, 'stopwatch: not running (stopwatch start)\n');
+  const elapsed: number = stopwatch_elapsed(now);
+  watch.laps.push(elapsed);
+  const previous: number = watch.laps.length > 1 ? (watch.laps[watch.laps.length - 2] as number) : 0;
+  return envelope_ok(`lap ${watch.laps.length}: ${clock_words(elapsed - previous)}  (${clock_words(elapsed)} total)\n`, { kind: 'games.stopwatch', data: { elapsedMs: elapsed, laps: watch.laps, running } });
+}
+
+/**
+ * The stopwatch's time, whether it runs, and its laps.
+ *
+ * @param now - The time now, ms.
+ * @param running - Whether the stopwatch is running.
+ * @returns The stopwatch's answer.
+ */
+function stopwatch_show(now: number, running: boolean): CommandEnvelope {
   const elapsed: number = stopwatch_elapsed(now);
   const laps: string = watch.laps.map((l: number, i: number): string => `  lap ${i + 1}  ${clock_words(l - (watch.laps[i - 1] ?? 0))}`).join('\n');
   return envelope_ok(`${clock_words(elapsed)}${running ? ' (running)' : watch.accumulated > 0 ? ' (stopped)' : ''}\n${laps ? `${laps}\n` : ''}`, { kind: 'games.stopwatch', data: { elapsedMs: elapsed, laps: watch.laps, running } });

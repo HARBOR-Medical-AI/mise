@@ -42,6 +42,25 @@ import { reschedule } from './schedule.js';
 import type { TrekEvent, TrekState } from './state.js';
 
 /**
+ * Whether a starbase is in a sector next to the ship's.
+ *
+ * C: part of `dock()` in dock.c (check for ok to dock).
+ *
+ * @param t - The game.
+ * @returns True when one is.
+ */
+function baseAdjacent_is(t: Trek): boolean {
+  for (let i: number = t.s.Ship.sectx - 1; i <= t.s.Ship.sectx + 1; i++) {
+    if (i < 0 || i >= NSECTS) continue;
+    for (let j: number = t.s.Ship.secty - 1; j <= t.s.Ship.secty + 1; j++) {
+      if (j < 0 || j >= NSECTS) continue;
+      if (t.s.Sect[i][j] === BASE) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Docks the ship to an adjacent starbase: supplies are replenished, captives disembarked and repairs hastened.
  *
  * DOCK TO STARBASE
@@ -64,9 +83,6 @@ import type { TrekEvent, TrekState } from './state.js';
  */
 export async function dock(t: Trek, _v: number): Promise<void> {
   const { Ship, Param, Game }: TrekState = t.s;
-  let i: number;
-  let j: number;
-  let ok: number;
   let e: TrekEvent;
 
   if (Ship.cond === DOCKED) {
@@ -74,18 +90,7 @@ export async function dock(t: Trek, _v: number): Promise<void> {
     return;
   }
   /* check for ok to dock, i.e., adjacent to a starbase */
-  ok = 0;
-  for (i = Ship.sectx - 1; i <= Ship.sectx + 1 && !ok; i++) {
-    if (i < 0 || i >= NSECTS) continue;
-    for (j = Ship.secty - 1; j <= Ship.secty + 1; j++) {
-      if (j < 0 || j >= NSECTS) continue;
-      if (t.s.Sect[i][j] === BASE) {
-        ok++;
-        break;
-      }
-    }
-  }
-  if (!ok) {
+  if (!baseAdjacent_is(t)) {
     t.io.printf('Chekov: But captain, we are not adjacent to a ' +
       'starbase.\n');
     return;
@@ -112,7 +117,7 @@ export async function dock(t: Trek, _v: number): Promise<void> {
   dumpssradio(t);
 
   /* reschedule any device repairs */
-  for (i = 0; i < MAXEVENTS; i++) {
+  for (let i: number = 0; i < MAXEVENTS; i++) {
     e = t.s.Event[i];
     if (e.evcode !== E_FIXDV) continue;
     reschedule(t, i, (e.date - t.s.Now.date) * Param.dockfac);

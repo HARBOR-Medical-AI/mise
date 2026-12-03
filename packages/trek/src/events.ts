@@ -122,7 +122,7 @@ function event_get(s: TrekState, n: number): TrekEvent {
  */
 export async function events(t: Trek, timewarp: number): Promise<number> {
   const s: TrekState = t.s;
-  const { Move, Now, Ship, Etc, Game } = s;
+  const { Move, Now, Ship } = s;
   let ev: number = -1;
   let e: number;
 
@@ -143,102 +143,225 @@ export async function events(t: Trek, timewarp: number): Promise<number> {
 
   // scan the event list
   while (true) {
-    let restcancel: number = 0;
     // xdate is the date of the current event
     const { xdate, ev: found, evnum }: EventNext = eventNext_find(t, idate + Move.time, ev);
     ev = found;
     e = ev;
-
-    // find the time between events
-    const rtime: number = xdate - Now.date;
-
-    // decrement the magic "Federation Resources" pseudo-variable
-    Now.resource -= Now.klings * rtime;
-    // and recompute the time left
-    Now.time = Now.resource / Now.klings;
-
-    // move us up to the next date
-    Now.date = xdate;
+    eventDate_reach(t, xdate);
 
     // check for out of time
     if (Now.time <= 0.0) await lose(t, L_NOTIME);
-    if (evnum >= 0 && s.Trace) {
-      const one: TrekEvent = event_get(s, e);
-      t.io.printf('xdate = %.2f, evcode %d params %d %d %d\n', xdate, one.evcode, one.x, one.y, one.systemname);
-    }
+    eventTrace_say(t, evnum, e, xdate);
 
     // if evnum < 0, no events occurred
     if (evnum < 0) break;
 
     // otherwise one did.  Find out what it is
-    switch (event_get(s, e).evcode & E_EVENT) {
-      case E_SNOVA: // supernova
-        // cause the supernova to happen
-        await snova(t, -1, 0);
-        // and schedule the next one
-        xresched(t, e, E_SNOVA, 1);
-        break;
-
-      case E_LRTB: // long range tractor beam
-        if (tractorBeam_pull(t, e)) {
-          await initquad(t, 0);
-          // truncate the move time
-          Move.time = xdate - idate;
-        }
-        break;
-
-      case E_KATSB: // Klingon attacks starbase
-        restcancel = starbaseAttack_schedule(t, ev);
-        break;
-
-      case E_KDESB: { // Klingon destroys starbase
-        const target: XY | null = starbaseLoss_target(t, e);
-        if (target !== null) await killb(t, target.x, target.y);
-        break;
-      }
-
-      case E_ISSUE: // issue a distress call
-        restcancel = distressCall_issue(t, e);
-        break;
-
-      case E_ENSLV: // starsystem is enslaved
-        restcancel = system_enslave(t, e);
-        break;
-
-      case E_REPRO: // Klingon reproduces
-        restcancel = klingon_reproduce(t, e);
-        break;
-
-      case E_SNAP: // take a snapshot of the galaxy
-        xresched(t, e, E_SNAP, 1);
-        Etc.snapshot = snapshot_take(s);
-        Game.snap = 1;
-        break;
-
-      case E_ATTACK: // Klingons attack during rest period
-        if (!Move.resting) {
-          unschedule(t, e);
-          break;
-        }
-        await attack(t, 1);
-        reschedule(t, e, 0.5);
-        break;
-
-      case E_FIXDV:
-        restcancel = device_repair(t, e);
-        break;
-
-      default:
-        break;
-    }
+    const taken: number | Promise<number> = event_take(t, e, { xdate, idate });
+    const restcancel: number = typeof taken === 'number' ? taken : await taken;
 
     if (restcancel && Move.resting && (await getynpar(t, 'Spock: Shall we cancel our rest period'))) Move.time = xdate - idate;
   }
 
+  events_settle(t, timewarp);
+  return 0;
+}
+
+/**
+ * Moves the date up to the next event's, the Federation's resources spent by the Klingons in between.
+ *
+ * C: part of `events()` in events.c (find the time between events).
+ *
+ * @param t - The game.
+ * @param xdate - The date of the event.
+ */
+function eventDate_reach(t: Trek, xdate: number): void {
+  // find the time between events
+  const rtime: number = xdate - t.s.Now.date;
+
+  // decrement the magic "Federation Resources" pseudo-variable
+  t.s.Now.resource -= t.s.Now.klings * rtime;
+  // and recompute the time left
+  t.s.Now.time = t.s.Now.resource / t.s.Now.klings;
+
+  // move us up to the next date
+  t.s.Now.date = xdate;
+}
+
+/**
+ * Traces the event that fell due, when tracing is on.
+ *
+ * @param t - The game.
+ * @param evnum - The event's slot, or -1 when none fell due.
+ * @param e - The event's slot.
+ * @param xdate - Its date.
+ */
+function eventTrace_say(t: Trek, evnum: number, e: number, xdate: number): void {
+  if (evnum < 0 || !t.s.Trace) return;
+  const one: TrekEvent = event_get(t.s, e);
+  t.io.printf('xdate = %.2f, evcode %d params %d %d %d\n', xdate, one.evcode, one.x, one.y, one.systemname);
+}
+
+/**
+ * Ends the elapse: an attack scheduled for a rest period is unscheduled, and outside a time warp the energy is settled.
+ *
+ * @param t - The game.
+ * @param timewarp - Nonzero when called in a time warp.
+ */
+function events_settle(t: Trek, timewarp: number): void {
   // unschedule an attack during a rest period
-  if ((e = Now.eventptr[E_ATTACK] as number) !== -1) unschedule(t, e);
+  const e: number = t.s.Now.eventptr[E_ATTACK] as number;
+  if (e !== -1) unschedule(t, e);
 
   if (!timewarp) energy_settle(t);
+}
+
+/** The dates an event is taken between: its own, and the date the elapse began at. */
+interface EventWhen {
+  /** The date of the event. */
+  xdate: number;
+  /** The date the elapse began at. */
+  idate: number;
+}
+
+/**
+ * Takes one event that fell due. A promise only when the event awaits the game (the C's calls that print or ask);
+ * else the rest-cancel count at once.
+ */
+type EventTaker = (t: Trek, e: number, when: EventWhen) => number | Promise<number>;
+
+/**
+ * Takes the event in a slot by its code; a code with nothing to do is taken at once.
+ *
+ * C: part of `events()` in events.c (the switch on the event code).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @param when - The event's date and the date the elapse began.
+ * @returns The rest-cancel count, or a promise of it when the event awaits the game.
+ */
+function event_take(t: Trek, e: number, when: EventWhen): number | Promise<number> {
+  const eventTaker_found: EventTaker | undefined = EVENT_TAKERS.get(event_get(t.s, e).evcode & E_EVENT);
+  if (eventTaker_found === undefined) return 0;
+  return eventTaker_found(t, e, when);
+}
+
+/**
+ * A supernova happens, and the next is scheduled.
+ *
+ * C: part of `events()` in events.c (case E_SNOVA).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @returns 0: no rest is cancelled.
+ */
+async function supernova_take(t: Trek, e: number): Promise<number> {
+  // cause the supernova to happen
+  await snova(t, -1, 0);
+  // and schedule the next one
+  xresched(t, e, E_SNOVA, 1);
+  return 0;
+}
+
+/**
+ * A long range tractor beam: when it pulls the ship, the new quadrant is set up and the move cut short.
+ *
+ * C: part of `events()` in events.c (case E_LRTB).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @param when - The event's date and the date the elapse began.
+ * @returns 0 at once when the beam does not pull; else a promise of 0.
+ */
+function tractorBeam_take(t: Trek, e: number, when: EventWhen): number | Promise<number> {
+  if (!tractorBeam_pull(t, e)) return 0;
+  return pulledQuadrant_enter(t, when);
+}
+
+/**
+ * Sets up the quadrant the tractor beam pulled the ship into, and truncates the move time.
+ *
+ * @param t - The game.
+ * @param when - The event's date and the date the elapse began.
+ * @returns 0: no rest is cancelled.
+ */
+async function pulledQuadrant_enter(t: Trek, when: EventWhen): Promise<number> {
+  await initquad(t, 0);
+  // truncate the move time
+  t.s.Move.time = when.xdate - when.idate;
+  return 0;
+}
+
+/**
+ * Klingons destroy a starbase, when there is one to destroy.
+ *
+ * C: part of `events()` in events.c (case E_KDESB).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @returns 0 at once when there is no base; else a promise of 0.
+ */
+function starbaseLoss_take(t: Trek, e: number): number | Promise<number> {
+  const target: XY | null = starbaseLoss_target(t, e);
+  if (target === null) return 0;
+  return starbase_kill(t, target);
+}
+
+/**
+ * Destroys the starbase in a quadrant.
+ *
+ * @param t - The game.
+ * @param target - The quadrant.
+ * @returns 0: no rest is cancelled.
+ */
+async function starbase_kill(t: Trek, target: XY): Promise<number> {
+  await killb(t, target.x, target.y);
+  return 0;
+}
+
+/**
+ * Klingons attack during a rest period; out of one, the attack is forgotten.
+ *
+ * C: part of `events()` in events.c (case E_ATTACK).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @returns 0 at once when not resting; else a promise of 0.
+ */
+function restAttack_take(t: Trek, e: number): number | Promise<number> {
+  if (!t.s.Move.resting) {
+    unschedule(t, e);
+    return 0;
+  }
+  return restAttack_fight(t, e);
+}
+
+/**
+ * The Klingons attack the resting ship, and the next attack is scheduled.
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @returns 0: no rest is cancelled.
+ */
+async function restAttack_fight(t: Trek, e: number): Promise<number> {
+  await attack(t, 1);
+  reschedule(t, e, 0.5);
+  return 0;
+}
+
+/**
+ * A snapshot of the galaxy is taken, and the next scheduled.
+ *
+ * C: part of `events()` in events.c (case E_SNAP).
+ *
+ * @param t - The game.
+ * @param e - The event's slot.
+ * @returns 0: no rest is cancelled.
+ */
+function snapshot_record(t: Trek, e: number): number {
+  xresched(t, e, E_SNAP, 1);
+  t.s.Etc.snapshot = snapshot_take(t.s);
+  t.s.Game.snap = 1;
   return 0;
 }
 
@@ -315,6 +438,25 @@ function tractorBeam_pull(t: Trek, e: number): boolean {
 }
 
 /**
+ * Whether the starbase in a quadrant already has its destruction scheduled.
+ *
+ * C: part of `events()` in events.c (see if already distressed).
+ *
+ * @param t - The game.
+ * @param ix - The quadrant row.
+ * @param iy - The quadrant column.
+ * @returns True when an E_KDESB event names that quadrant.
+ */
+function baseDistressed_is(t: Trek, ix: number, iy: number): boolean {
+  for (let j: number = 0; j < MAXEVENTS; j++) {
+    const one: TrekEvent = event_get(t.s, j);
+    if ((one.evcode & E_EVENT) !== E_KDESB) continue;
+    if (one.x === ix && one.y === iy) return true;
+  }
+  return false;
+}
+
+/**
  * Finds a starbase with Klingons beside it and no attack on it yet, and schedules the attack and the base's destruction.
  *
  * With no bases left the event is forgotten; with no base to attack it waits a while for Klingons to move in.
@@ -328,7 +470,6 @@ function tractorBeam_pull(t: Trek, e: number): boolean {
 function starbaseAttack_schedule(t: Trek, ev: number): number {
   const s: TrekState = t.s;
   let i: number;
-  let j: number;
   let ix: number = 0;
   let iy: number = 0;
 
@@ -347,12 +488,7 @@ function starbaseAttack_schedule(t: Trek, ev: number): number {
     if (q.klings <= 0) continue;
 
     // see if already distressed
-    for (j = 0; j < MAXEVENTS; j++) {
-      const one: TrekEvent = event_get(t.s, j);
-      if ((one.evcode & E_EVENT) !== E_KDESB) continue;
-      if (one.x === ix && one.y === iy) break;
-    }
-    if (j < MAXEVENTS) continue;
+    if (baseDistressed_is(t, ix, iy)) continue;
 
     // got a potential attack
     break;
@@ -638,3 +774,17 @@ function energy_settle(t: Trek): void {
   // decrement life support reserves
   if (damaged(t, LIFESUP) && s.Ship.cond !== DOCKED) s.Ship.reserves -= s.Move.time;
 }
+
+/** What each event does, by its code; a code not here does nothing. */
+const EVENT_TAKERS: ReadonlyMap<number, EventTaker> = new Map<number, EventTaker>([
+  [E_SNOVA, supernova_take],
+  [E_LRTB, tractorBeam_take],
+  [E_KATSB, starbaseAttack_schedule],
+  [E_KDESB, starbaseLoss_take],
+  [E_ISSUE, distressCall_issue],
+  [E_ENSLV, system_enslave],
+  [E_REPRO, klingon_reproduce],
+  [E_SNAP, snapshot_record],
+  [E_ATTACK, restAttack_take],
+  [E_FIXDV, device_repair],
+]);

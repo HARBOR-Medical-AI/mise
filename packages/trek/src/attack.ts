@@ -83,29 +83,17 @@ import type { TrekState } from './state.js';
  * @param resting - set if attack while resting
  */
 export async function attack(t: Trek, resting: number): Promise<void> {
-  const { Ship, Move, Etc, Param, Game, Quad }: TrekState = t.s;
+  const { Ship, Move, Etc, Game }: TrekState = t.s;
   let hit: number;
-  let l: number;
   let maxhit: number;
   let tothit: number;
-  let shldabsb: number;
   let chgfac: number;
-  let propor: number;
-  let extradm: number;
-  let dustfac: number;
-  let tothe: number;
-  let cas: number;
   let hitflag: number;
 
-  if (Move.free) return;
-  if (Etc.nkling <= 0 || Quad[Ship.quadx][Ship.quady].stars < 0) return;
-  if (Ship.cloaked && Ship.cloakgood) return;
+  if (attackWithheld_is(t)) return;
   /* move before attack */
   await klmove(t, 0);
-  if (Ship.cond === DOCKED) {
-    if (!resting) t.io.printf('Starbase shields protect the %s\n', Ship.shipname);
-    return;
-  }
+  if (dockedShelter_is(t, resting)) return;
   /* setup shield effectiveness */
   chgfac = 1.0;
   if (Move.shldchg) chgfac = 0.25 + 0.50 * franf(t.rnd);
@@ -120,62 +108,120 @@ export async function attack(t: Trek, resting: number): Promise<void> {
       t.io.printf('\nStardate %.2f: Klingon attack:\n', t.s.Now.date);
       hitflag++;
     }
-    /* complete the hit */
-    dustfac = 0.90 + 0.01 * franf(t.rnd);
-    tothe = Etc.klingon[i].avgdist;
-    hit = Math.trunc(Etc.klingon[i].power * Math.pow(dustfac, tothe) * Param.hitfac);
-    /* deplete his energy */
-    dustfac = Etc.klingon[i].power;
-    Etc.klingon[i].power = Math.trunc(dustfac * Param.phasfac * (1.0 + (franf(t.rnd) - 0.5) * 0.2));
-    /* see how much of hit shields will absorb */
-    shldabsb = 0;
-    if (Ship.shldup || Move.shldchg) {
-      propor = Ship.shield;
-      propor /= Param.shield;
-      shldabsb = Math.trunc(propor * chgfac * hit);
-      if (shldabsb > Ship.shield) shldabsb = Ship.shield;
-      Ship.shield -= shldabsb;
-    }
-    /* actually do the hit */
-    t.io.printf('\x07HIT: %d units', hit);
-    if (!damaged(t, SRSCAN)) t.io.printf(' from %d,%d', Etc.klingon[i].x, Etc.klingon[i].y);
-    cas = Math.trunc((shldabsb * 100) / hit);
-    hit -= shldabsb;
-    if (shldabsb > 0) t.io.printf(', shields absorb %d%%, effective hit %d\n', cas, hit);
-    else t.io.printf('\n');
+    hit = klingonHit_take(t, i, chgfac);
     tothit += hit;
     if (hit > maxhit) maxhit = hit;
     Ship.energy -= hit;
     /* see if damages occurred */
-    if (hit >= (15 - Game.skill) * (25 - ranf(t.rnd, 12))) {
-      t.io.printf('\x07CRITICAL HIT!!!\x07\n');
-      /* select a device from probability vector */
-      cas = ranf(t.rnd, 1000);
-      for (l = 0; cas >= 0; l++) cas = Math.trunc(cas - Param.damprob[l]);
-      l -= 1;
-      /* compute amount of damage */
-      extradm = (hit * Param.damfac[l]) / (75 + ranf(t.rnd, 25)) + 0.5;
-      /* damage the device */
-      await damage(t, l, extradm);
-      if (damaged(t, SHIELD)) {
-        if (Ship.shldup) t.io.printf('Sulu: Shields knocked down, captain.\n');
-        Ship.shldup = 0;
-        Move.shldchg = 0;
-      }
-    }
+    if (hit >= (15 - Game.skill) * (25 - ranf(t.rnd, 12))) await criticalHit_take(t, hit);
     if (Ship.energy <= 0) await lose(t, L_DSTRYD);
   }
 
   /* see what our casualities are like */
-  if (maxhit >= 200 || tothit >= 500) {
-    cas = Math.trunc(tothit * 0.015 * franf(t.rnd));
-    if (cas >= 2) {
-      t.io.printf('McCoy: we suffered %d casualties in that attack.\n', cas);
-      Game.deaths += cas;
-      Ship.crew -= cas;
-    }
-  }
+  if (maxhit >= 200 || tothit >= 500) casualties_take(t, tothit);
 
   /* allow Klingons to move after attacking */
   await klmove(t, 1);
+}
+
+/**
+ * Whether there is no attack: nothing happened this move, no Klingon is here (or the quadrant has gone supernova),
+ * or the ship is cloaked and the cloak is good.
+ *
+ * @param t - The game.
+ * @returns True when the Klingons do not attack.
+ */
+function attackWithheld_is(t: Trek): boolean {
+  if (t.s.Move.free) return true;
+  if (t.s.Etc.nkling <= 0 || t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady].stars < 0) return true;
+  return Boolean(t.s.Ship.cloaked && t.s.Ship.cloakgood);
+}
+
+/**
+ * Whether the ship is docked, where the starbase's shields protect it; said unless resting.
+ *
+ * @param t - The game.
+ * @param resting - Set if the attack comes while resting.
+ * @returns True when docked.
+ */
+function dockedShelter_is(t: Trek, resting: number): boolean {
+  if (t.s.Ship.cond !== DOCKED) return false;
+  if (!resting) t.io.printf('Starbase shields protect the %s\n', t.s.Ship.shipname);
+  return true;
+}
+
+/**
+ * Counts the crew lost to a heavy attack, two or more said and taken from the crew.
+ *
+ * @param t - The game.
+ * @param tothit - The attack's total hit.
+ */
+function casualties_take(t: Trek, tothit: number): void {
+  const cas: number = Math.trunc(tothit * 0.015 * franf(t.rnd));
+  if (cas >= 2) {
+    t.io.printf('McCoy: we suffered %d casualties in that attack.\n', cas);
+    t.s.Game.deaths += cas;
+    t.s.Ship.crew -= cas;
+  }
+}
+
+/**
+ * One Klingon's hit: its size by his power and distance, his energy spent, the shields' share taken off, and
+ * the hit said.
+ *
+ * @param t - The game.
+ * @param i - The Klingon's index.
+ * @param chgfac - The shields' effectiveness (less while they are being raised or lowered).
+ * @returns The effective hit, after the shields absorbed their share.
+ */
+function klingonHit_take(t: Trek, i: number, chgfac: number): number {
+  /* complete the hit */
+  let dustfac: number = 0.90 + 0.01 * franf(t.rnd);
+  const tothe: number = t.s.Etc.klingon[i].avgdist;
+  let hit: number = Math.trunc(t.s.Etc.klingon[i].power * Math.pow(dustfac, tothe) * t.s.Param.hitfac);
+  /* deplete his energy */
+  dustfac = t.s.Etc.klingon[i].power;
+  t.s.Etc.klingon[i].power = Math.trunc(dustfac * t.s.Param.phasfac * (1.0 + (franf(t.rnd) - 0.5) * 0.2));
+  /* see how much of hit shields will absorb */
+  let shldabsb: number = 0;
+  if (t.s.Ship.shldup || t.s.Move.shldchg) {
+    let propor: number = t.s.Ship.shield;
+    propor /= t.s.Param.shield;
+    shldabsb = Math.trunc(propor * chgfac * hit);
+    if (shldabsb > t.s.Ship.shield) shldabsb = t.s.Ship.shield;
+    t.s.Ship.shield -= shldabsb;
+  }
+  /* actually do the hit */
+  t.io.printf('\x07HIT: %d units', hit);
+  if (!damaged(t, SRSCAN)) t.io.printf(' from %d,%d', t.s.Etc.klingon[i].x, t.s.Etc.klingon[i].y);
+  const cas: number = Math.trunc((shldabsb * 100) / hit);
+  hit -= shldabsb;
+  if (shldabsb > 0) t.io.printf(', shields absorb %d%%, effective hit %d\n', cas, hit);
+  else t.io.printf('\n');
+  return hit;
+}
+
+/**
+ * A critical hit: a device chosen from the probability vector is damaged by the hit's share, and damaged
+ * shields come down.
+ *
+ * @param t - The game.
+ * @param hit - The effective hit.
+ */
+async function criticalHit_take(t: Trek, hit: number): Promise<void> {
+  t.io.printf('\x07CRITICAL HIT!!!\x07\n');
+  /* select a device from probability vector */
+  let cas: number = ranf(t.rnd, 1000);
+  let l: number;
+  for (l = 0; cas >= 0; l++) cas = Math.trunc(cas - t.s.Param.damprob[l]);
+  l -= 1;
+  /* compute amount of damage */
+  const extradm: number = (hit * t.s.Param.damfac[l]) / (75 + ranf(t.rnd, 25)) + 0.5;
+  /* damage the device */
+  await damage(t, l, extradm);
+  if (damaged(t, SHIELD)) {
+    if (t.s.Ship.shldup) t.io.printf('Sulu: Shields knocked down, captain.\n');
+    t.s.Ship.shldup = 0;
+    t.s.Move.shldchg = 0;
+  }
 }

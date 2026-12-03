@@ -112,13 +112,10 @@ interface Banks {
  */
 export async function phaser(t: Trek, _v: number): Promise<void> {
   const { Ship, Etc, Move } = t.s;
-  let i: number;
-  let j: number;
-  let k: Kling;
-  let ki: number;
   let b: Banks;
-  let extra: number;
   let n: number;
+  let ki: number;
+  let k: Kling;
   const bank: Banks[] = Array.from({ length: NBANKS }, (): Banks => ({ units: 0, angle: 0, spread: 0 }));
 
   if (Ship.cond === DOCKED) {
@@ -129,41 +126,16 @@ export async function phaser(t: Trek, _v: number): Promise<void> {
     await out(t, PHASER);
     return;
   }
-  if (Ship.shldup) {
-    t.io.printf('Sulu: Captain, we cannot fire through shields.\n');
-    return;
-  }
-  if (Ship.cloaked) {
-    t.io.printf('Sulu: Captain, surely you must realize that we cannot fire\n');
-    t.io.printf('  phasers with the cloaking device up.\n');
-    return;
-  }
+  if (phaserBlocked_say(t)) return;
 
-  /* decide if we want manual or automatic mode */
-  const manual: number = await phaserMode_choose(t);
+  const extra: number | null = await banks_aim(t, bank);
+  if (extra === null) return;
 
-  /* initialize the bank[] array */
-  for (i = 0; i < NBANKS; i++) bank[i].units = 0;
-  if (manual) {
-    /* collect manual mode statistics */
-    if (!(await banksManual_read(t, bank))) return;
-    extra = 0;
-  } else {
-    /* automatic distribution of power */
-    if (Etc.nkling <= 0) {
-      t.io.printf('Sulu: But there are no Klingons in this quadrant\n');
-      return;
-    }
-    const overkill: number | null = await banksAuto_aim(t, bank);
-    if (overkill === null) return;
-    extra = overkill;
-  }
-
-  if (t.s.Trace) banks_trace(t, bank);
+  banks_trace(t, bank);
 
   /* actually fire the shots */
   Move.free = 0;
-  for (i = 0; i < NBANKS; i++) {
+  for (let i: number = 0; i < NBANKS; i++) {
     b = bank[i];
     if (b.units <= 0) {
       continue;
@@ -171,23 +143,72 @@ export async function phaser(t: Trek, _v: number): Promise<void> {
     t.io.printf('\nPhaser bank %d fires:\n', i);
     n = Etc.nkling;
     ki = 0;
-    for (j = 0; j < n; j++) {
-      if (b.units <= 0) break;
+    for (let j: number = 0; j < n && b.units > 0; j++) {
       k = Etc.klingon[ki];
-      if (!klingon_zap(t, b, k)) {
-        ki++;
-        continue;
-      }
-      if (k.power <= 0) {
-        await killk(t, k.x, k.y);
-        continue;
-      }
-      ki++;
+      if (klingon_zap(t, b, k) && k.power <= 0) await killk(t, k.x, k.y);
+      else ki++;
     }
   }
 
+  overkill_say(t, bank, extra);
+}
+
+/**
+ * Refuses to fire through raised shields or with the cloaking device up.
+ *
+ * @param t - The game.
+ * @returns Whether the phasers cannot fire, said.
+ */
+function phaserBlocked_say(t: Trek): boolean {
+  if (t.s.Ship.shldup) {
+    t.io.printf('Sulu: Captain, we cannot fire through shields.\n');
+    return true;
+  }
+  if (t.s.Ship.cloaked) {
+    t.io.printf('Sulu: Captain, surely you must realize that we cannot fire\n');
+    t.io.printf('  phasers with the cloaking device up.\n');
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Decides the mode, then fills the banks by hand or by the computer.
+ *
+ * C: part of `phaser()` in phaser.c (decide the mode; collect manual statistics or distribute power).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param bank - The banks, filled in place.
+ * @returns The units left over (0 by hand), or null when the command ends without firing.
+ */
+async function banks_aim(t: Trek, bank: Banks[]): Promise<number | null> {
+  /* decide if we want manual or automatic mode */
+  const manual: number = await phaserMode_choose(t);
+
+  /* initialize the bank[] array */
+  for (let i: number = 0; i < NBANKS; i++) bank[i].units = 0;
+  if (manual) {
+    /* collect manual mode statistics */
+    return (await banksManual_read(t, bank)) ? 0 : null;
+  }
+  /* automatic distribution of power */
+  if (t.s.Etc.nkling <= 0) {
+    t.io.printf('Sulu: But there are no Klingons in this quadrant\n');
+    return null;
+  }
+  return banksAuto_aim(t, bank);
+}
+
+/**
+ * Says the units the banks did not spend on a Klingon, when there are any.
+ *
+ * @param t - The game.
+ * @param bank - The banks, after firing.
+ * @param extra - The units left over before firing.
+ */
+function overkill_say(t: Trek, bank: Banks[], extra: number): void {
   /* compute overkill */
-  for (i = 0; i < NBANKS; i++) extra += bank[i].units;
+  for (let i: number = 0; i < NBANKS; i++) extra += bank[i].units;
   if (extra > 0) t.io.printf('\n%d units expended on empty space\n', extra);
 }
 
@@ -261,15 +282,28 @@ async function banksManual_read(t: Trek, bank: Banks[]): Promise<boolean> {
         break;
       }
       b.units = hit;
-      hit = await getintpar(t, 'course');
-      if (hit < 0 || hit > 360) return false;
-      b.angle = hit * 0.0174532925;
-      b.spread = await getfltpar(t, 'spread');
-      if (b.spread < 0 || b.spread > 1) return false;
+      if (!(await bankCourse_read(t, b))) return false;
     }
     s.Ship.energy -= extra;
   }
   return true;
+}
+
+/**
+ * Reads one bank's course and spread by hand.
+ *
+ * C: part of `phaser()` in phaser.c (collect manual mode statistics).
+ *
+ * @param t - The game: state, terminal and random numbers.
+ * @param b - The bank, aimed in place.
+ * @returns False when the course or the spread is out of range (the C's return).
+ */
+async function bankCourse_read(t: Trek, b: Banks): Promise<boolean> {
+  const hit: number = await getintpar(t, 'course');
+  if (hit < 0 || hit > 360) return false;
+  b.angle = hit * 0.0174532925;
+  b.spread = await getfltpar(t, 'spread');
+  return !(b.spread < 0 || b.spread > 1);
 }
 
 /**
@@ -347,26 +381,41 @@ function banks_share(t: Trek, bank: Banks[], units: number): number {
   }
 
   /* give out any extra energy we might have around */
-  if (extra > 0) {
-    for (let i: number = 0; i < n; i++) {
-      const b: Banks = bank[i];
-      hit = hitreqd[i] - b.units;
-      if (hit <= 0) continue;
-      if (hit >= extra) {
-        b.units += extra;
-        extra = 0;
-        break;
-      }
-      b.units = hitreqd[i];
-      extra -= hit;
-    }
-    if (extra > 0) t.io.printf('%d units overkill\n', extra);
-  }
+  if (extra > 0) extra = banksShort_topUp(t, bank, hitreqd, n, extra);
   return extra;
 }
 
 /**
- * Prints each bank's units, and the course and spread of those that will fire.
+ * Tops up the banks left short of what their Klingon needs from the surplus, in order, and says any overkill left.
+ *
+ * C: part of `phaser()` in phaser.c (give out any extra energy we might have around).
+ *
+ * @param t - The game.
+ * @param bank - The banks, topped up in place.
+ * @param hitreqd - The units each bank's Klingon needs.
+ * @param n - The banks aimed.
+ * @param extra - The surplus, above zero.
+ * @returns The units left over.
+ */
+function banksShort_topUp(t: Trek, bank: Banks[], hitreqd: number[], n: number, extra: number): number {
+  for (let i: number = 0; i < n; i++) {
+    const b: Banks = bank[i];
+    const hit: number = hitreqd[i] - b.units;
+    if (hit <= 0) continue;
+    if (hit >= extra) {
+      b.units += extra;
+      extra = 0;
+      break;
+    }
+    b.units = hitreqd[i];
+    extra -= hit;
+  }
+  if (extra > 0) t.io.printf('%d units overkill\n', extra);
+  return extra;
+}
+
+/**
+ * Prints each bank's units, and the course and spread of those that will fire, when tracing is on.
  *
  * C: part of `phaser()` in phaser.c (trace flag 30).
  *
@@ -374,6 +423,7 @@ function banks_share(t: Trek, bank: Banks[], units: number): number {
  * @param bank - The banks.
  */
 function banks_trace(t: Trek, bank: Banks[]): void {
+  if (!t.s.Trace) return;
   for (let i: number = 0; i < NBANKS; i++) {
     const b: Banks = bank[i];
     t.io.printf('b%d u%d', i, b.units);

@@ -93,6 +93,18 @@ function functions_draw(m: Matrix, version: number): void {
     module_set(m, 6, i, i % 2 === 0);
     module_set(m, i, 6, i % 2 === 0);
   }
+  alignment_draw(m, version);
+  formatAreas_reserve(m);
+  if (version >= 7) versionBits_draw(m, version);
+}
+
+/**
+ * Draws the alignment patterns of a version, each a 5x5 ring round a dark centre.
+ *
+ * @param m - The matrix.
+ * @param version - The version.
+ */
+function alignment_draw(m: Matrix, version: number): void {
   const centres: ReadonlyArray<number> = ALIGNMENT[version] ?? [];
   const outer: number = centres[centres.length - 1] ?? -1;
   for (const r of centres) {
@@ -101,22 +113,48 @@ function functions_draw(m: Matrix, version: number): void {
       // centres, paired) are left out; one on the timing pattern is drawn
       // over it, as the standard has it.
       if ((r === 6 && c === 6) || (r === 6 && c === outer) || (r === outer && c === 6)) continue;
-      for (let dr: number = -2; dr <= 2; dr++) for (let dc: number = -2; dc <= 2; dc++) module_set(m, r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+      alignmentPattern_draw(m, r, c);
     }
   }
+}
+
+/**
+ * Draws one alignment pattern: a 5x5 dark ring, a light ring inside it, a dark centre.
+ *
+ * @param m - The matrix.
+ * @param r - The centre's row.
+ * @param c - The centre's column.
+ */
+function alignmentPattern_draw(m: Matrix, r: number, c: number): void {
+  for (let dr: number = -2; dr <= 2; dr++) for (let dc: number = -2; dc <= 2; dc++) module_set(m, r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+}
+
+/**
+ * Reserves the format areas (written after the mask is chosen) and sets the dark module beside them.
+ *
+ * @param m - The matrix.
+ */
+function formatAreas_reserve(m: Matrix): void {
   // The format areas are reserved now and written after the mask is chosen.
   for (let i: number = 0; i < 9; i++) {
     if (i !== 6) { module_set(m, 8, i, false); module_set(m, i, 8, false); }
   }
   for (let i: number = 0; i < 8; i++) { module_set(m, 8, m.size - 1 - i, false); module_set(m, m.size - 1 - i, 8, false); }
   module_set(m, m.size - 8, 8, true);
-  if (version >= 7) {
-    const bits: number = VERSION_BITS[version] as number;
-    for (let i: number = 0; i < 18; i++) {
-      const dark: boolean = ((bits >> i) & 1) === 1;
-      module_set(m, Math.floor(i / 3), m.size - 11 + (i % 3), dark);
-      module_set(m, m.size - 11 + (i % 3), Math.floor(i / 3), dark);
-    }
+}
+
+/**
+ * Draws the version's 18 bits in its two blocks, from version 7 up.
+ *
+ * @param m - The matrix.
+ * @param version - The version.
+ */
+function versionBits_draw(m: Matrix, version: number): void {
+  const bits: number = VERSION_BITS[version] as number;
+  for (let i: number = 0; i < 18; i++) {
+    const dark: boolean = ((bits >> i) & 1) === 1;
+    module_set(m, Math.floor(i / 3), m.size - 11 + (i % 3), dark);
+    module_set(m, m.size - 11 + (i % 3), Math.floor(i / 3), dark);
   }
 }
 
@@ -147,29 +185,56 @@ function mask_bit(mask: number, r: number, c: number): boolean {
 
 function data_place(m: Matrix, codewords: number[], mask: number): void {
   let bitIndex: number = 0;
-  const total: number = codewords.length * 8;
   let upward: boolean = true;
   for (let right: number = m.size - 1; right >= 1; right -= 2) {
     if (right === 6) right = 5;
-    for (let step: number = 0; step < m.size; step++) {
-      const r: number = upward ? m.size - 1 - step : step;
-      for (const c of [right, right - 1]) {
-        if ((m.fixed[r] as boolean[])[c]) continue;
-        let dark: boolean = false;
-        if (bitIndex < total) {
-          dark = ((codewords[bitIndex >> 3] as number) >> (7 - (bitIndex & 7)) & 1) === 1;
-          bitIndex++;
-        }
-        if (mask_bit(mask, r, c)) dark = !dark;
-        (m.dark[r] as boolean[])[c] = dark;
-      }
-    }
+    bitIndex = columnPair_place(m, codewords, mask, right, upward, bitIndex);
     upward = !upward;
   }
 }
 
+/**
+ * Places the data bits up or down one pair of columns, skipping the function modules, each bit masked; bits past
+ * the codewords are light before the mask.
+ *
+ * @param m - The matrix.
+ * @param codewords - The codewords.
+ * @param mask - The mask.
+ * @param right - The pair's right column.
+ * @param upward - Whether the pair is walked upward.
+ * @param bitIndex - The next bit to place.
+ * @returns The next bit to place after the pair.
+ */
+function columnPair_place(m: Matrix, codewords: number[], mask: number, right: number, upward: boolean, bitIndex: number): number {
+  const total: number = codewords.length * 8;
+  for (let step: number = 0; step < m.size; step++) {
+    const r: number = upward ? m.size - 1 - step : step;
+    for (const c of [right, right - 1]) {
+      if ((m.fixed[r] as boolean[])[c]) continue;
+      let dark: boolean = false;
+      if (bitIndex < total) {
+        dark = ((codewords[bitIndex >> 3] as number) >> (7 - (bitIndex & 7)) & 1) === 1;
+        bitIndex++;
+      }
+      if (mask_bit(mask, r, c)) dark = !dark;
+      (m.dark[r] as boolean[])[c] = dark;
+    }
+  }
+  return bitIndex;
+}
+
 /** The penalty of a drawn matrix, by the four rules; lower is better. */
 export function penalty_compute(dark: boolean[][]): number {
+  return runPenalty_score(dark) + blockPenalty_score(dark) + finderPenalty_score(dark) + balancePenalty_score(dark);
+}
+
+/**
+ * Rule 1: each run of five or more modules alike in a row or a column, 3 plus one per module past five.
+ *
+ * @param dark - The matrix.
+ * @returns The rule's penalty.
+ */
+function runPenalty_score(dark: boolean[][]): number {
   const n: number = dark.length;
   let score: number = 0;
   const run = (line: boolean[]): void => {
@@ -181,10 +246,34 @@ export function penalty_compute(dark: boolean[][]): number {
     }
   };
   for (let i: number = 0; i < n; i++) { run(dark[i] as boolean[]); run(dark.map((row: boolean[]): boolean => row[i] as boolean)); }
+  return score;
+}
+
+/**
+ * Rule 2: 3 for each 2x2 block of modules alike.
+ *
+ * @param dark - The matrix.
+ * @returns The rule's penalty.
+ */
+function blockPenalty_score(dark: boolean[][]): number {
+  const n: number = dark.length;
+  let score: number = 0;
   for (let r: number = 0; r < n - 1; r++) for (let c: number = 0; c < n - 1; c++) {
     const v: boolean = (dark[r] as boolean[])[c] as boolean;
     if (v === (dark[r] as boolean[])[c + 1] && v === (dark[r + 1] as boolean[])[c] && v === (dark[r + 1] as boolean[])[c + 1]) score += 3;
   }
+  return score;
+}
+
+/**
+ * Rule 3: 40 for each finder-like pattern (1:1:3:1:1 beside four light), either way, in a row or a column.
+ *
+ * @param dark - The matrix.
+ * @returns The rule's penalty.
+ */
+function finderPenalty_score(dark: boolean[][]): number {
+  const n: number = dark.length;
+  let score: number = 0;
   const pattern: boolean[] = [true, false, true, true, true, false, true, false, false, false, false];
   const matches = (line: boolean[], start: number, p: boolean[]): boolean => p.every((v: boolean, i: number): boolean => line[start + i] === v);
   const reversed: boolean[] = [...pattern].reverse();
@@ -196,11 +285,21 @@ export function penalty_compute(dark: boolean[][]): number {
       if (matches(col, s, pattern) || matches(col, s, reversed)) score += 40;
     }
   }
+  return score;
+}
+
+/**
+ * Rule 4: 10 for each 5% the dark modules stray from half.
+ *
+ * @param dark - The matrix.
+ * @returns The rule's penalty.
+ */
+function balancePenalty_score(dark: boolean[][]): number {
+  const n: number = dark.length;
   let darkCount: number = 0;
   for (const row of dark) for (const v of row) if (v) darkCount++;
   const percent: number = (darkCount * 100) / (n * n);
-  score += Math.floor(Math.abs(percent - 50) / 5) * 10;
-  return score;
+  return Math.floor(Math.abs(percent - 50) / 5) * 10;
 }
 
 /**
@@ -212,14 +311,49 @@ export function penalty_compute(dark: boolean[][]): number {
  */
 export function qr_encode(text: string, maskForced?: number): { size: number; dark: boolean[][]; version: number; mask: number } | null {
   const bytes: Buffer = Buffer.from(text, 'utf-8');
-  let version: number = 0;
-  for (let v: number = 1; v <= 10; v++) {
-    const capacity: number = (DATA_CODEWORDS[v] as number) - (v >= 10 ? 3 : 2);
-    if (bytes.length <= capacity) { version = v; break; }
-  }
+  const version: number = version_choose(bytes.length);
   if (version === 0) return null;
   const dataCount: number = DATA_CODEWORDS[version] as number;
-  // The bit stream: mode 0100, the count (8 bits below version 10, 16 at it), the bytes, a terminator, padding.
+  const codewords: number[] = codewords_interleave(dataCodewords_make(bytes, version, dataCount), version, dataCount);
+  // Every mask drawn; the one with the least penalty stands.
+  const size: number = 17 + version * 4;
+  let best: { dark: boolean[][]; mask: number; penalty: number } | null = null;
+  for (let mask: number = 0; mask < 8; mask++) {
+    if (maskForced !== undefined && mask !== maskForced) continue;
+    const m: Matrix = matrix_make(size);
+    functions_draw(m, version);
+    data_place(m, codewords, mask);
+    format_draw(m, mask);
+    const penalty: number = penalty_compute(m.dark);
+    if (best === null || penalty < best.penalty) best = { dark: m.dark, mask, penalty };
+  }
+  return { size, dark: (best as { dark: boolean[][] }).dark, version, mask: (best as { mask: number }).mask };
+}
+
+/**
+ * The smallest version (1 to 10) whose byte capacity holds a length.
+ *
+ * @param length - The bytes to hold.
+ * @returns The version; 0 when none does.
+ */
+function version_choose(length: number): number {
+  for (let v: number = 1; v <= 10; v++) {
+    const capacity: number = (DATA_CODEWORDS[v] as number) - (v >= 10 ? 3 : 2);
+    if (length <= capacity) return v;
+  }
+  return 0;
+}
+
+/**
+ * The data codewords: mode 0100, the count (8 bits below version 10, 16 at it), the bytes, a terminator, then
+ * padding to the version's data codewords.
+ *
+ * @param bytes - The bytes.
+ * @param version - The version.
+ * @param dataCount - The version's data codewords.
+ * @returns The codewords.
+ */
+function dataCodewords_make(bytes: Buffer, version: number, dataCount: number): number[] {
   const bits: number[] = [];
   const push = (value: number, width: number): void => { for (let i: number = width - 1; i >= 0; i--) bits.push((value >> i) & 1); };
   push(0b0100, 4);
@@ -230,7 +364,18 @@ export function qr_encode(text: string, maskForced?: number): { size: number; da
   const data: number[] = [];
   for (let i: number = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a: number, b: number): number => (a << 1) | b, 0));
   for (let pad: number = 0; data.length < dataCount; pad++) data.push(pad % 2 === 0 ? 0xec : 0x11);
-  // Blocks: the short ones first, then the long; interleaved for the stream.
+  return data;
+}
+
+/**
+ * The stream: the data split into blocks (the short ones first, then the long), each with its error correction, interleaved.
+ *
+ * @param data - The data codewords.
+ * @param version - The version.
+ * @param dataCount - The version's data codewords.
+ * @returns The stream.
+ */
+function codewords_interleave(data: number[], version: number, dataCount: number): number[] {
   const blocks: number = BLOCKS[version] as number;
   const ec: number = EC_PER_BLOCK[version] as number;
   const shortLength: number = Math.floor(dataCount / blocks);
@@ -248,19 +393,21 @@ export function qr_encode(text: string, maskForced?: number): { size: number; da
   const codewords: number[] = [];
   for (let i: number = 0; i <= shortLength; i++) for (const block of dataBlocks) if (i < block.length) codewords.push(block[i] as number);
   for (let i: number = 0; i < ec; i++) for (const block of ecBlocks) codewords.push(block[i] as number);
-  // Every mask drawn; the one with the least penalty stands.
-  const size: number = 17 + version * 4;
-  let best: { dark: boolean[][]; mask: number; penalty: number } | null = null;
-  for (let mask: number = 0; mask < 8; mask++) {
-    if (maskForced !== undefined && mask !== maskForced) continue;
-    const m: Matrix = matrix_make(size);
-    functions_draw(m, version);
-    data_place(m, codewords, mask);
-    format_draw(m, mask);
-    const penalty: number = penalty_compute(m.dark);
-    if (best === null || penalty < best.penalty) best = { dark: m.dark, mask, penalty };
-  }
-  return { size, dark: (best as { dark: boolean[][] }).dark, version, mask: (best as { mask: number }).mask };
+  return codewords;
+}
+
+/**
+ * The half-block character for two modules, one above the other, by which are light.
+ *
+ * @param top - Whether the upper module is light.
+ * @param bottom - Whether the lower module is light.
+ * @returns The character.
+ */
+function halfBlock_glyph(top: boolean, bottom: boolean): string {
+  if (top && bottom) return '█';
+  if (top) return '▀';
+  if (bottom) return '▄';
+  return ' ';
 }
 
 /**
@@ -278,7 +425,7 @@ export function qr_render(dark: boolean[][]): string[] {
     let line: string = '';
     for (let c: number = -quiet; c < n + quiet; c++) {
       const top: boolean = light(r, c); const bottom: boolean = light(r + 1, c);
-      line += top && bottom ? '█' : top ? '▀' : bottom ? '▄' : ' ';
+      line += halfBlock_glyph(top, bottom);
     }
     lines.push(line);
   }

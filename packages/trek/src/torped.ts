@@ -154,6 +154,35 @@ async function burst_ask(t: Trek): Promise<Burst | null> {
   return { course, burst };
 }
 
+/** A torpedo's step per move along its course, the larger of the two a whole sector. */
+interface TorpedoStep {
+  /** The step in rows. */
+  dx: number;
+  /** The step in columns. */
+  dy: number;
+}
+
+/**
+ * Works out a torpedo's step along a course.
+ *
+ * C: part of `torped()` in torped.c (convert to radians).
+ *
+ * @param course2 - The course, degrees.
+ * @returns The step.
+ */
+function torpedoStep_derive(course2: number): TorpedoStep {
+  /* convert to radians */
+  const angle: number = course2 * 0.0174532925;
+  let dx: number = -Math.cos(angle);
+  let dy: number = Math.sin(angle);
+  let bigger: number = Math.abs(dx);
+  const x: number = Math.abs(dy);
+  if (x > bigger) bigger = x;
+  dx /= bigger;
+  dy /= bigger;
+  return { dx, dy };
+}
+
 /**
  * Fires one torpedo on a randomly crudded course and follows its track until it leaves the quadrant or hits something.
  *
@@ -170,16 +199,8 @@ async function torpedo_fly(t: Trek, course: number, n: number): Promise<void> {
   const sectsize: number = NSECTS;
   /* select a nice random course */
   const course2: number = course + (await randcourse(t, n));
-  /* convert to radians */
-  const angle: number = course2 * 0.0174532925;
-  let dx: number = -Math.cos(angle);
-  let dy: number = Math.sin(angle);
-  let bigger: number = Math.abs(dx);
-  let x: number = Math.abs(dy);
-  if (x > bigger) bigger = x;
-  dx /= bigger;
-  dy /= bigger;
-  x = s.Ship.sectx + 0.5;
+  const { dx, dy }: TorpedoStep = torpedoStep_derive(course2);
+  let x: number = s.Ship.sectx + 0.5;
   let y: number = s.Ship.secty + 0.5;
   if (s.Ship.cond !== DOCKED) s.Ship.torped -= 1;
   t.io.printf('Torpedo track');

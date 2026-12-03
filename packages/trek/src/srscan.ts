@@ -86,17 +86,46 @@ export async function srscan(t: Trek, f: number): Promise<void> {
     t.s.Etc.statreport = 1;
     if (!t.s.Etc.fast) return;
   }
-  if (f >= 0) {
-    t.io.printf('\nShort range sensor scan\n');
-    q = t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady];
-    q.scanned = q.klings * 100 + q.bases * 10 + q.stars;
-    t.io.printf('  ');
-    for (let i: number = 0; i < NSECTS; i++) {
-      t.io.printf('%d ', i);
-    }
-    t.io.printf('\n');
+  if (f >= 0) q = scanHead_print(t);
+  scanRows_print(t, f, statinfo);
+  if (f < 0) {
+    statusTail_print(t);
+    return;
   }
+  // q is set: f >= 0 here
+  scanFoot_print(t, q as Quad);
+}
 
+/**
+ * Prints the scan's heading and column numbers, and charts the quadrant.
+ *
+ * C: part of `srscan()` in srscan.c.
+ *
+ * @param t - The game.
+ * @returns The ship's quadrant.
+ */
+function scanHead_print(t: Trek): Quad {
+  t.io.printf('\nShort range sensor scan\n');
+  const q: Quad = t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady];
+  q.scanned = q.klings * 100 + q.bases * 10 + q.stars;
+  t.io.printf('  ');
+  for (let i: number = 0; i < NSECTS; i++) {
+    t.io.printf('%d ', i);
+  }
+  t.io.printf('\n');
+  return q;
+}
+
+/**
+ * Prints each row: its sectors (unless only the status report is asked for), then its status entry.
+ *
+ * C: part of `srscan()` in srscan.c.
+ *
+ * @param t - The game.
+ * @param f - 1 auto scan, 0 scan, -1 status report only.
+ * @param statinfo - Whether the status report is printed beside the rows.
+ */
+function scanRows_print(t: Trek, f: number, statinfo: number): void {
   for (let i: number = 0; i < NSECTS; i++) {
     if (f >= 0) {
       t.io.printf('%d ', i);
@@ -107,16 +136,21 @@ export async function srscan(t: Trek, f: number): Promise<void> {
     if (statinfo) statusLine_print(t, i);
     t.io.printf('\n');
   }
-  if (f < 0) {
-    statusTail_print(t);
-    return;
-  }
+}
+
+/**
+ * Prints the column numbers again under the scan, and the quadrant's starsystem and its distress.
+ *
+ * C: part of `srscan()` in srscan.c.
+ *
+ * @param t - The game.
+ * @param here - The ship's quadrant.
+ */
+function scanFoot_print(t: Trek, here: Quad): void {
   t.io.printf('  ');
   for (let i: number = 0; i < NSECTS; i++) t.io.printf('%d ', i);
   t.io.printf('\n');
 
-  // q is set: f >= 0 here
-  const here: Quad = q as Quad;
   if (here.qsystemname & Q_DISTRESSED) t.io.printf('Distressed ');
   if (here.qsystemname) t.io.printf('Starsystem %s\n', systemname(t, here) ?? '(null)');
 }

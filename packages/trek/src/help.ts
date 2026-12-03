@@ -77,13 +77,7 @@ const Cntvect: ReadonlyArray<string> = ['first', 'second', 'third'];
  * @param _v - The command table value, unused.
  */
 export async function help(t: Trek, _v: number): Promise<void> {
-  let i: number;
   let dist: number;
-  let x: number;
-  let dx: number = 0;
-  let dy: number = 0;
-  let j: number;
-  let l: number = 0;
 
   /* check to see if calling for help is reasonable ... */
   if (t.s.Ship.cond === DOCKED) {
@@ -105,26 +99,13 @@ export async function help(t: Trek, _v: number): Promise<void> {
   t.s.Game.helps += 1;
 
   /* find the closest base */
-  dist = TOOLARGE;
   if (t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady].bases <= 0) {
     /* there isn't one in this quadrant */
-    for (i = 0; i < t.s.Now.bases; i++) {
-      /* compute distance */
-      const base: XY = t.s.Now.base[i] as XY;
-      dx = base.x - t.s.Ship.quadx;
-      dy = base.y - t.s.Ship.quady;
-      x = dx * dx + dy * dy;
-      x = Math.sqrt(x);
-
-      /* see if better than what we already have */
-      if (x < dist) {
-        dist = x;
-        l = i;
-      }
-    }
+    const nearest: NearestBase = baseNearest_find(t);
+    dist = nearest.dist;
 
     /* go to that quadrant */
-    const best: XY = t.s.Now.base[l] as XY;
+    const best: XY = t.s.Now.base[nearest.l] as XY;
     t.s.Ship.quadx = best.x;
     t.s.Ship.quady = best.y;
     await initquad(t, 1);
@@ -137,27 +118,21 @@ export async function help(t: Trek, _v: number): Promise<void> {
   t.io.printf('Starbase in %d,%d responds\n', t.s.Ship.quadx, t.s.Ship.quady);
 
   /* this next thing acts as a probability that it will work */
-  x = Math.pow(1.0 - Math.pow(0.94, dist), 0.3333333);
+  const x: number = Math.pow(1.0 - Math.pow(0.94, dist), 0.3333333);
 
   /* attempt to rematerialize */
-  for (i = 0; i < 3; i++) {
+  for (let i: number = 0; i < 3; i++) {
     await t.io.sleep(2);
     t.io.printf('%s attempt to rematerialize ', Cntvect[i] as string);
     if (franf(t.rnd) > x) {
       /* ok, that's good.  let's see if we can set her down */
-      for (j = 0; j < 5; j++) {
-        dx = t.s.Etc.starbase.x + ranf(t.rnd, 3) - 1;
-        if (dx < 0 || dx >= NSECTS) continue;
-        dy = t.s.Etc.starbase.y + ranf(t.rnd, 3) - 1;
-        if (dy < 0 || dy >= NSECTS || t.s.Sect[dx][dy] !== EMPTY) continue;
-        break;
-      }
-      if (j < 5) {
+      const spot: XY | null = baseBerth_find(t);
+      if (spot !== null) {
         /* found an empty spot */
         t.io.printf('succeeds\n');
-        t.s.Ship.sectx = dx;
-        t.s.Ship.secty = dy;
-        t.s.Sect[dx][dy] = t.s.Ship.ship;
+        t.s.Ship.sectx = spot.x;
+        t.s.Ship.secty = spot.y;
+        t.s.Sect[spot.x][spot.y] = t.s.Ship.ship;
         await dock(t, 0);
         compkldist(t, 0);
         return;
@@ -169,4 +144,58 @@ export async function help(t: Trek, _v: number): Promise<void> {
 
   /* one, two, three strikes, you're out */
   await lose(t, L_NOHELP);
+}
+
+/** The closest starbase: its index in the list of bases, and its distance in quadrants. */
+interface NearestBase {
+  /** The base's index. */
+  l: number;
+  /** Its distance. */
+  dist: number;
+}
+
+/**
+ * Finds the closest starbase, by quadrant distance only; the first of equals.
+ *
+ * C: part of `help()` in help.c (find the closest base).
+ *
+ * @param t - The game.
+ * @returns The base and its distance.
+ */
+function baseNearest_find(t: Trek): NearestBase {
+  let dist: number = TOOLARGE;
+  let l: number = 0;
+  for (let i: number = 0; i < t.s.Now.bases; i++) {
+    /* compute distance */
+    const base: XY = t.s.Now.base[i] as XY;
+    const dx: number = base.x - t.s.Ship.quadx;
+    const dy: number = base.y - t.s.Ship.quady;
+    const x: number = Math.sqrt(dx * dx + dy * dy);
+
+    /* see if better than what we already have */
+    if (x < dist) {
+      dist = x;
+      l = i;
+    }
+  }
+  return { l, dist };
+}
+
+/**
+ * Tries five times for an empty sector beside the starbase to set the ship down in.
+ *
+ * C: part of `help()` in help.c (see if we can set her down).
+ *
+ * @param t - The game.
+ * @returns The sector found, or null when the starbase is surrounded.
+ */
+function baseBerth_find(t: Trek): XY | null {
+  for (let j: number = 0; j < 5; j++) {
+    const dx: number = t.s.Etc.starbase.x + ranf(t.rnd, 3) - 1;
+    if (dx < 0 || dx >= NSECTS) continue;
+    const dy: number = t.s.Etc.starbase.y + ranf(t.rnd, 3) - 1;
+    if (dy < 0 || dy >= NSECTS || t.s.Sect[dx][dy] !== EMPTY) continue;
+    return { x: dx, y: dy };
+  }
+  return null;
 }

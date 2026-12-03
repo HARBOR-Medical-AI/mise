@@ -115,6 +115,54 @@ export function rain_make(): GameProgram {
 interface Fish { col: number; row: number; right: boolean; speed: number; hue: number }
 interface Bubble { col: number; row: number }
 
+/**
+ * Now and then, while the tank has room, a fish swims in from one side or the other.
+ *
+ * @param fish - The fish, added to in place.
+ * @param size - The pane's size.
+ * @param random - The random source.
+ */
+function fish_spawn(fish: Fish[], size: Parameters<GameProgram['step']>[0], random: () => number): void {
+  if (fish.length < Math.max(3, size.cols / 12) && random() < 0.08) {
+    const right: boolean = random() < 0.5;
+    fish.push({ col: right ? -4 : size.cols + 1, row: 2 + Math.floor(random() * Math.max(1, size.rows - 5)), right, speed: 1 + Math.floor(random() * 2), hue: Math.floor(random() * 3) });
+  }
+}
+
+/**
+ * Each fish swims at its speed; those gone past either side leave the tank.
+ *
+ * @param fish - The fish, moved and culled in place.
+ * @param clock - The step count.
+ * @param size - The pane's size.
+ */
+function fish_swim(fish: Fish[], clock: number, size: Parameters<GameProgram['step']>[0]): void {
+  for (const f of fish) if (clock % f.speed === 0) f.col += f.right ? 1 : -1;
+  for (let i: number = fish.length - 1; i >= 0; i--) { const f: Fish = fish[i] as Fish; if (f.col < -5 || f.col > size.cols + 2) fish.splice(i, 1); }
+}
+
+/**
+ * A fish chosen at random, when there is one, blows a bubble at its mouth.
+ *
+ * @param fish - The fish.
+ * @param bubbles - The bubbles, added to in place.
+ * @param random - The random source.
+ */
+function bubble_blow(fish: Fish[], bubbles: Bubble[], random: () => number): void {
+  const f: Fish | undefined = fish[Math.floor(random() * fish.length)];
+  if (f !== undefined) bubbles.push({ col: f.col + (f.right ? 4 : -1), row: f.row - 1 });
+}
+
+/**
+ * The bubbles rise a row; those at the surface burst.
+ *
+ * @param bubbles - The bubbles, moved and burst in place.
+ */
+function bubbles_rise(bubbles: Bubble[]): void {
+  for (const b of bubbles) b.row -= 1;
+  for (let i: number = bubbles.length - 1; i >= 0; i--) if ((bubbles[i] as Bubble).row < 1) bubbles.splice(i, 1);
+}
+
 /** The aquarium: fish both ways, weed swaying, bubbles rising. */
 export function aquarium_make(): GameProgram {
   const fish: Fish[] = [];
@@ -125,15 +173,10 @@ export function aquarium_make(): GameProgram {
     tick: 90,
     step: (size, random): void => {
       clock += 1;
-      if (fish.length < Math.max(3, size.cols / 12) && random() < 0.08) {
-        const right: boolean = random() < 0.5;
-        fish.push({ col: right ? -4 : size.cols + 1, row: 2 + Math.floor(random() * Math.max(1, size.rows - 5)), right, speed: 1 + Math.floor(random() * 2), hue: Math.floor(random() * 3) });
-      }
-      for (const f of fish) if (clock % f.speed === 0) f.col += f.right ? 1 : -1;
-      for (let i: number = fish.length - 1; i >= 0; i--) { const f: Fish = fish[i] as Fish; if (f.col < -5 || f.col > size.cols + 2) fish.splice(i, 1); }
-      if (random() < 0.3) { const f: Fish | undefined = fish[Math.floor(random() * fish.length)]; if (f !== undefined) bubbles.push({ col: f.col + (f.right ? 4 : -1), row: f.row - 1 }); }
-      for (const b of bubbles) b.row -= 1;
-      for (let i: number = bubbles.length - 1; i >= 0; i--) if ((bubbles[i] as Bubble).row < 1) bubbles.splice(i, 1);
+      fish_spawn(fish, size, random);
+      fish_swim(fish, clock, size);
+      if (random() < 0.3) bubble_blow(fish, bubbles, random);
+      bubbles_rise(bubbles);
     },
     draw: (grid: Grid, palette: Palette): void => {
       const surface: string = (clock % 4 < 2 ? '~^' : '^~').repeat(grid.cols >> 1);
