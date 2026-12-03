@@ -75,6 +75,66 @@ function kind_findByCode(code: string): LoginFailureKind | null {
   return null;
 }
 
+/** One link of an error's `cause` chain, as far as classification reads it. */
+interface CauseNode {
+  /** A network or TLS error code. */
+  code?: unknown;
+  /** An HTTP status set on the error itself. */
+  status?: unknown;
+  /** An HTTP response carried by the error. */
+  response?: { status?: unknown };
+  /** The error's message. */
+  message?: unknown;
+  /** The next link. */
+  cause?: unknown;
+}
+
+/** What a walk down a cause chain found: the first of each, absent when none. */
+interface CauseFacts {
+  /** The first numeric HTTP status. */
+  status?: number;
+  /** The first code that decides a kind. */
+  code?: string;
+  /** The first message that is not a generic one. */
+  message?: string;
+}
+
+/**
+ * Records what one object link of a cause chain says, where the chain has
+ * not already said it: an earlier link always wins.
+ *
+ * @param node - The link.
+ * @param facts - What the links before it found; filled in place.
+ */
+function causeNode_read(node: CauseNode, facts: CauseFacts): void {
+  const found: unknown = node.response?.status ?? node.status;
+  if (facts.status === undefined && typeof found === 'number') facts.status = found;
+  if (facts.code === undefined && typeof node.code === 'string' && kind_findByCode(node.code) !== null) facts.code = node.code;
+  if (facts.message === undefined && typeof node.message === 'string' && !GENERIC_MESSAGES.has(node.message)) facts.message = node.message;
+}
+
+/**
+ * Walks an error's `cause` chain, six links at most, stopping at the first
+ * link that is not an object (a string there is taken as the message).
+ *
+ * @param error - What the login threw.
+ * @returns The first status, code and message found.
+ */
+function causeChain_read(error: unknown): CauseFacts {
+  const facts: CauseFacts = {};
+  let at: unknown = error;
+  for (let depth = 0; depth < 6 && at !== null && at !== undefined; depth++) {
+    if (typeof at !== 'object') {
+      if (facts.message === undefined && typeof at === 'string') facts.message = at;
+      break;
+    }
+    const node: CauseNode = at;
+    causeNode_read(node, facts);
+    at = node.cause;
+  }
+  return facts;
+}
+
 /**
  * Classifies a login error from what it carries: CUBE's status (400 or 401
  * on `auth-token/`, 401 or 403 on a token), or a TLS or network code found
@@ -84,23 +144,7 @@ function kind_findByCode(code: string): LoginFailureKind | null {
  * @returns The failure.
  */
 export function loginFailure_classify(error: unknown): LoginFailure {
-  let status: number | undefined;
-  let code: string | undefined;
-  let message: string | undefined;
-  let at: unknown = error;
-  for (let depth = 0; depth < 6 && at !== null && at !== undefined; depth++) {
-    if (typeof at === 'object') {
-      const node = at as { code?: unknown; status?: unknown; response?: { status?: unknown }; message?: unknown; cause?: unknown };
-      const found: unknown = node.response?.status ?? node.status;
-      if (status === undefined && typeof found === 'number') status = found;
-      if (code === undefined && typeof node.code === 'string' && kind_findByCode(node.code) !== null) code = node.code;
-      if (message === undefined && typeof node.message === 'string' && !GENERIC_MESSAGES.has(node.message)) message = node.message;
-      at = node.cause;
-    } else {
-      if (message === undefined && typeof at === 'string') message = at;
-      break;
-    }
-  }
+  const { status, code, message }: CauseFacts = causeChain_read(error);
   const said: string = message ?? (error instanceof Error ? error.message : String(error));
   if (status !== undefined && [400, 401, 403].includes(status)) return { kind: 'credentials', status, message: said };
   if (code !== undefined) return { kind: kind_findByCode(code) ?? 'other', code, message: said };

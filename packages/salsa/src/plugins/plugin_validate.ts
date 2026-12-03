@@ -302,6 +302,17 @@ export async function pluginIndex_validate(index: PluginIndex, options: Validate
 }
 
 /**
+ * Whether an image reference's first path component names a registry, as
+ * Docker reads it: a host with a dot or a port, or `localhost`.
+ *
+ * @param first - The component before the first slash; empty when there is none.
+ * @returns True when it is a registry host.
+ */
+function imagePrefix_isRegistry(first: string): boolean {
+  return first.includes('.') || first.includes(':') || first === 'localhost';
+}
+
+/**
  * Parses an image reference into what a registry lookup needs.
  *
  * @param image - The reference (`[registry/]repo[:tag][@sha256:…]`).
@@ -318,7 +329,7 @@ export function imageReference_parse(image: string): ImageReference | null {
   const named: string = at === -1 ? image : image.slice(0, at);
   const slash: number = named.indexOf('/');
   const first: string = slash === -1 ? '' : named.slice(0, slash);
-  const hasRegistry: boolean = first.includes('.') || first.includes(':') || first === 'localhost';
+  const hasRegistry: boolean = imagePrefix_isRegistry(first);
   const registryNamed: string = hasRegistry ? first : DOCKER_HUB.named;
   let rest: string = hasRegistry ? named.slice(slash + 1) : named;
   const colon: number = rest.lastIndexOf(':');
@@ -465,28 +476,54 @@ function uploadRules_check(data: Record<string, unknown>): string[] {
   for (const required of REQUIRED_DESCRIPTORS) {
     if (!(required in data)) problems.push(`descriptor ${required} is required`);
   }
-  for (const [field, limit] of Object.entries(TEXT_DESCRIPTOR_LIMITS)) {
-    const value: unknown = data[field];
-    if (typeof value !== 'string') continue;
-    if (value.trim() === '') problems.push(`${field} may not be blank`);
-    else if (value.length > limit) problems.push(`${field} is longer than ${limit} characters`);
-  }
+  problems.push(...textDescriptors_check(data));
   const version: unknown = data['version'];
   if ('version' in data && (typeof version !== 'string' || !/^[0-9.]+$/.test(version))) {
     problems.push(`version ${JSON.stringify(version)} is not a dotted number`);
   }
-  for (const field of ['min_number_of_workers', 'max_number_of_workers']) {
-    if (field in data && data[field] !== '' && !integer_isAtLeast(data[field], 1)) problems.push(`${field} must be a positive integer`);
-  }
-  for (const field of ['min_gpu_limit', 'max_gpu_limit']) {
-    if (field in data && data[field] !== '' && !integer_isAtLeast(data[field], 0)) problems.push(`${field} must be a non-negative integer`);
-  }
+  problems.push(...resourceLimits_check(data));
   const parameters: unknown = data['parameters'];
   if ('parameters' in data && !Array.isArray(parameters)) problems.push('parameters must be a list');
   if (Array.isArray(parameters)) {
     parameters.forEach((parameter: unknown, at: number): void => {
       problems.push(...parameterRules_check(parameter, at));
     });
+  }
+  return problems;
+}
+
+/**
+ * Checks the text descriptors CUBE stores in bounded columns: each, when
+ * given as text, neither blank nor longer than its column.
+ *
+ * @param data - The parsed descriptor.
+ * @returns One line per descriptor out of bounds, in the limits' order.
+ */
+function textDescriptors_check(data: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const [field, limit] of Object.entries(TEXT_DESCRIPTOR_LIMITS)) {
+    const value: unknown = data[field];
+    if (typeof value !== 'string') continue;
+    if (value.trim() === '') problems.push(`${field} may not be blank`);
+    else if (value.length > limit) problems.push(`${field} is longer than ${limit} characters`);
+  }
+  return problems;
+}
+
+/**
+ * Checks the worker and GPU limits, when given and not empty: workers a
+ * positive integer, GPUs a non-negative one.
+ *
+ * @param data - The parsed descriptor.
+ * @returns One line per limit broken, workers first.
+ */
+function resourceLimits_check(data: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const field of ['min_number_of_workers', 'max_number_of_workers']) {
+    if (field in data && data[field] !== '' && !integer_isAtLeast(data[field], 1)) problems.push(`${field} must be a positive integer`);
+  }
+  for (const field of ['min_gpu_limit', 'max_gpu_limit']) {
+    if (field in data && data[field] !== '' && !integer_isAtLeast(data[field], 0)) problems.push(`${field} must be a non-negative integer`);
   }
   return problems;
 }

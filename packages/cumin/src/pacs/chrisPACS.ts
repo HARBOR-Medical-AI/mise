@@ -387,6 +387,38 @@ export interface PACSQueryDecodedResult {
 }
 
 /**
+ * Decodes a payload's base64 bytes further: inflated as zlib and gunzipped
+ * where they are such, the first that decoded (the bytes themselves last)
+ * read as UTF-8 text, and that text parsed as JSON where it is JSON.
+ *
+ * @param b64 - The payload's base64-decoded bytes.
+ * @param decoded - The forms decoded so far; filled in place.
+ */
+function queryPayloadBytes_decode(b64: Buffer, decoded: PACSQueryDecodedResult): void {
+  try {
+    decoded.zlibDecoded = Buffer.from(zlib.inflateSync(b64));
+  } catch (e: unknown) {
+    // Ignore; maybe not zlib
+  }
+  try {
+    decoded.gzipDecoded = Buffer.from(zlib.gunzipSync(b64));
+  } catch (e: unknown) {
+    // Ignore; maybe not gzip
+  }
+
+  const textCandidate: Buffer | undefined =
+    decoded.zlibDecoded || decoded.gzipDecoded || decoded.base64Decoded;
+  if (textCandidate) {
+    decoded.text = textCandidate.toString("utf-8");
+    try {
+      decoded.json = JSON.parse(decoded.text);
+    } catch {
+      // Not JSON; leave as text
+    }
+  }
+}
+
+/**
  * Attempt to decode a PACS query result payload.
  *
  * @param queryId - PACS query ID.
@@ -426,27 +458,7 @@ export async function pacsQuery_resultDecode(
     }
 
     if (b64) {
-      try {
-        decoded.zlibDecoded = Buffer.from(zlib.inflateSync(b64));
-      } catch (e: unknown) {
-        // Ignore; maybe not zlib
-      }
-      try {
-        decoded.gzipDecoded = Buffer.from(zlib.gunzipSync(b64));
-      } catch (e: unknown) {
-        // Ignore; maybe not gzip
-      }
-
-      const textCandidate: Buffer | undefined =
-        decoded.zlibDecoded || decoded.gzipDecoded || decoded.base64Decoded;
-      if (textCandidate) {
-        decoded.text = textCandidate.toString("utf-8");
-        try {
-          decoded.json = JSON.parse(decoded.text);
-        } catch {
-          // Not JSON; leave as text
-        }
-      }
+      queryPayloadBytes_decode(b64, decoded);
     }
 
     return Ok(decoded);
@@ -741,20 +753,32 @@ async function patientSeries_fetch(pacs: string, patientID: string): Promise<Map
     const items: ReturnType<typeof page.getItems> = page.getItems();
     if (!items || items.length === 0) break;
     for (const item of items) {
-      const data: PACSSeriesData | null =
-        itemData_get(item, PACS_SERIES_SHAPE);
-      const folder: string | undefined = data?.folder_path?.replace(/^\/+/, '');
-      if (!folder) continue;
-      const facts: PACSSeriesFacts = {};
-      const modality: string = (data?.Modality ?? '').trim();
-      const description: string = (data?.SeriesDescription ?? '').trim();
-      if (modality.length > 0) facts.modality = modality;
-      if (description.length > 0) facts.seriesDescription = description;
-      found.set(folder, facts);
+      seriesFacts_file(item, found);
     }
     if (items.length < SERIES_PAGE) break;
   }
   return found;
+}
+
+/**
+ * Files one series record's facts under its folder: only a non-blank
+ * modality and description are kept, trimmed. A record with no folder is
+ * passed over.
+ *
+ * @param item - A series record of CUBE's series list.
+ * @param found - The facts found so far, by folder; filled in place.
+ */
+function seriesFacts_file(item: { data?: unknown } | null | undefined, found: Map<string, PACSSeriesFacts>): void {
+  const data: PACSSeriesData | null =
+    itemData_get(item, PACS_SERIES_SHAPE);
+  const folder: string | undefined = data?.folder_path?.replace(/^\/+/, '');
+  if (!folder) return;
+  const facts: PACSSeriesFacts = {};
+  const modality: string = (data?.Modality ?? '').trim();
+  const description: string = (data?.SeriesDescription ?? '').trim();
+  if (modality.length > 0) facts.modality = modality;
+  if (description.length > 0) facts.seriesDescription = description;
+  found.set(folder, facts);
 }
 
 /** Forgets the series records fetched: a test, or a new identity. */

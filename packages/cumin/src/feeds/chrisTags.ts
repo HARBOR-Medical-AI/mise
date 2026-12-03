@@ -207,6 +207,45 @@ export async function feedTag_remove(feedId: number, name: string): Promise<Resu
 }
 
 /**
+ * The user's tags, every page of them, in the order CUBE lists them.
+ *
+ * @param client - The connected client.
+ * @returns The tag resources.
+ */
+async function userTags_read(client: Client): Promise<Tag[]> {
+  const found: Tag[] = [];
+  for (let offset: number = 0; ; offset += 100) {
+    const page: TagList = await client.getTags({ limit: 100, offset });
+    found.push(...((page.getItems() ?? []) as Tag[]));
+    if (!page.hasNextPage) break;
+  }
+  return found;
+}
+
+/**
+ * Reads one of the user's named tags' feeds and files the tag in the index:
+ * its entry and resource under its name, and its name under each feed it
+ * hangs on.
+ *
+ * @param tag - The tag resource.
+ * @param data - Its fields, as read.
+ * @param name - Its name, not empty.
+ * @param tags - The entries by name; filled in place.
+ * @param resources - The tag resources by name; filled in place.
+ * @param byFeed - Each feed's tag names; filled in place.
+ * @returns Once the tag is filed.
+ */
+async function tagFeeds_file(tag: Tag, data: FeedTag, name: string, tags: Map<string, TagEntry>, resources: Map<string, Tag>, byFeed: Map<number, string[]>): Promise<void> {
+  const feeds: Array<{ id: number }> = await listPages_drain(async (offset: number, limit: number): Promise<ListPage<{ id: number }>> => {
+    const list: TagFeedList = await tag.getTaggedFeeds({ limit, offset });
+    return collectionPage_wrap(list, listData_get(list, TAGGED_FEED_SHAPE));
+  });
+  tags.set(name, { id: data.id, name, color: data.color, feeds: feeds.map((feed: { id: number }): number => feed.id) });
+  resources.set(name, tag);
+  for (const feed of feeds) byFeed.set(feed.id, [...(byFeed.get(feed.id) ?? []), name]);
+}
+
+/**
  * The user's tags and each tag's feeds, read once and kept: the user's tags
  * (one read) and each tag's feeds (one read per tag) — a listing of a
  * thousand feeds costs as many reads as the user has tags, never one per
@@ -230,23 +269,12 @@ async function tagsIndex_read(now: number): Promise<Result<NonNullable<typeof ta
     const byFeed: Map<number, string[]> = new Map();
     const tags: Map<string, TagEntry> = new Map();
     const resources: Map<string, Tag> = new Map();
-    const found: Tag[] = [];
-    for (let offset: number = 0; ; offset += 100) {
-      const page: TagList = await client.getTags({ limit: 100, offset });
-      found.push(...((page.getItems() ?? []) as Tag[]));
-      if (!page.hasNextPage) break;
-    }
+    const found: Tag[] = await userTags_read(client);
     for (const tag of found) {
       const data: FeedTag | null = itemData_get(tag, OWNED_TAG_SHAPE);
       const name: string = data?.name ?? '';
       if (name === '' || data === null) continue;
-      const feeds: Array<{ id: number }> = await listPages_drain(async (offset: number, limit: number): Promise<ListPage<{ id: number }>> => {
-        const list: TagFeedList = await tag.getTaggedFeeds({ limit, offset });
-        return collectionPage_wrap(list, listData_get(list, TAGGED_FEED_SHAPE));
-      });
-      tags.set(name, { id: data.id, name, color: data.color, feeds: feeds.map((feed: { id: number }): number => feed.id) });
-      resources.set(name, tag);
-      for (const feed of feeds) byFeed.set(feed.id, [...(byFeed.get(feed.id) ?? []), name]);
+      await tagFeeds_file(tag, data, name, tags, resources, byFeed);
     }
     const read: NonNullable<typeof tagsMap> = { at: now, tags, resources, byFeed };
     // Kept only if whoever asked is still who is connected (and asked as themselves).

@@ -226,10 +226,31 @@ export async function dicomSeries_summarize(
   const files: Array<{ path: string; size: number }> = listed.value.files;
   const header: Result<DicomTagSet> = await dicomHeader_get(files[0].path, io);
   if (!header.ok) return Err();
-  const tags: DicomTag[] = header.value.tags;
+  const summary: DicomSeriesSummary = seriesSummary_build(folder, listed.value, header.value);
 
+  const seriesInstanceUID: string | undefined = summary.seriesInstanceUID;
+  if (options.annotationRoot !== undefined && seriesInstanceUID !== undefined) {
+    const found: string[] | null = await seriesAnnotations_list(options.annotationRoot, seriesInstanceUID, io);
+    if (found !== null) summary.annotations = found;
+  }
+  return Ok(summary);
+}
+
+/**
+ * A series summary from its listing and its first file's header, before
+ * any annotations are looked for: what the header does not say is left
+ * out, or defaulted (modality OT, no description, one frame).
+ *
+ * @param folder - The folder's VFS path.
+ * @param listing - The folder's DICOM files in stack order; at least one.
+ * @param header - The first file's header.
+ * @returns The summary, its annotations empty.
+ */
+function seriesSummary_build(folder: string, listing: DicomFolderListing, header: DicomTagSet): DicomSeriesSummary {
+  const files: DicomFolderListing['files'] = listing.files;
+  const tags: DicomTag[] = header.tags;
   const seriesInstanceUID: string | undefined = tagText_find(tags, 'SeriesInstanceUID');
-  const summary: DicomSeriesSummary = {
+  return {
     path: folder,
     ...(seriesInstanceUID !== undefined ? { seriesInstanceUID } : {}),
     ...(tagText_find(tags, 'StudyInstanceUID') !== undefined ? { studyInstanceUID: tagText_find(tags, 'StudyInstanceUID') } : {}),
@@ -238,40 +259,60 @@ export async function dicomSeries_summarize(
     ...(tagNumber_find(tags, 'SeriesNumber') !== undefined ? { seriesNumber: tagNumber_find(tags, 'SeriesNumber') } : {}),
     instances: files.length,
     frames: tagNumber_find(tags, 'NumberOfFrames') ?? 1,
-    order: listed.value.order,
+    order: listing.order,
     ...(geometry_extract(tags) !== undefined ? { geometry: geometry_extract(tags) } : {}),
-    ...(header.value.transferSyntaxUID !== undefined
-      ? {
-          transferSyntax: {
-            uid: header.value.transferSyntaxUID,
-            ...(TRANSFER_SYNTAX_NAMES[header.value.transferSyntaxUID] !== undefined ? { name: TRANSFER_SYNTAX_NAMES[header.value.transferSyntaxUID] } : {}),
-          },
-        }
-      : {}),
+    ...transferSyntaxField_build(header.transferSyntaxUID),
     bytes: files.reduce((total: number, file: { size: number }): number => total + file.size, 0),
     header: files[0].path,
     files: files.map((file: { path: string }): string => file.path),
     annotations: [],
   };
+}
 
-  if (options.annotationRoot !== undefined && seriesInstanceUID !== undefined) {
-    const root: string = options.annotationRoot.endsWith('/') ? options.annotationRoot.slice(0, -1) : options.annotationRoot;
-    // Most series have no annotations, and the folder that would hold them
-    // does not exist. Asking is how we find out — so the listing's failure
-    // is an ANSWER here, not a fault: left on the stack it made a perfectly
-    // good `dcm series` readout exit non-zero, which stopped any manifest
-    // that read a header.
-    const mark: number = errorStack.checkpoint_mark();
-    const found: Result<VFSItem[]> = await io.list(`${root}/${seriesInstanceUID}`);
-    if (!found.ok) errorStack.checkpoint_drain(mark);
-    if (found.ok) {
-      summary.annotations = found.value
-        .filter((item: VFSItem): boolean => item.type === 'file')
-        .map((item: VFSItem): string => `${root}/${seriesInstanceUID}/${item.name}`)
-        .sort();
-    }
+/**
+ * A summary's transfer syntax field: its UID, and its name when the
+ * dictionary has one; nothing when the header carries no file meta.
+ *
+ * @param uid - The header's transfer syntax UID, if any.
+ * @returns The field to spread into a summary, or an empty object.
+ */
+function transferSyntaxField_build(uid: string | undefined): Pick<DicomSeriesSummary, 'transferSyntax'> {
+  if (uid === undefined) return {};
+  return {
+    transferSyntax: {
+      uid,
+      ...(TRANSFER_SYNTAX_NAMES[uid] !== undefined ? { name: TRANSFER_SYNTAX_NAMES[uid] } : {}),
+    },
+  };
+}
+
+/**
+ * A series' annotation files, under a folder named by its UID below the
+ * annotation root.
+ *
+ * Most series have no annotations, and the folder that would hold them
+ * does not exist. Asking is how we find out — so the listing's failure is
+ * an ANSWER here, not a fault: left on the stack it made a perfectly good
+ * `dcm series` readout exit non-zero, which stopped any manifest that read
+ * a header.
+ *
+ * @param annotationRoot - Where annotations are kept, with or without a trailing slash.
+ * @param seriesInstanceUID - The series.
+ * @param io - The folder reader.
+ * @returns The files' paths, sorted, or null when the folder could not be listed.
+ */
+async function seriesAnnotations_list(annotationRoot: string, seriesInstanceUID: string, io: DicomFolderIO): Promise<string[] | null> {
+  const root: string = annotationRoot.endsWith('/') ? annotationRoot.slice(0, -1) : annotationRoot;
+  const mark: number = errorStack.checkpoint_mark();
+  const found: Result<VFSItem[]> = await io.list(`${root}/${seriesInstanceUID}`);
+  if (!found.ok) {
+    errorStack.checkpoint_drain(mark);
+    return null;
   }
-  return Ok(summary);
+  return found.value
+    .filter((item: VFSItem): boolean => item.type === 'file')
+    .map((item: VFSItem): string => `${root}/${seriesInstanceUID}/${item.name}`)
+    .sort();
 }
 
 /**

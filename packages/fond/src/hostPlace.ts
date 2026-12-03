@@ -101,6 +101,34 @@ function path_within(inner: string, outer: string): boolean {
 }
 
 /**
+ * Whether a name that arrived is an absolute path: by POSIX's rules everywhere, and on Windows also by its own
+ * (a drive, a share) or a drive letter with no folder after it (`C:x`).
+ *
+ * @param name - The name as it arrived.
+ * @returns True when it is a path, not a name.
+ */
+function wireName_isAbsolute(name: string): boolean {
+  return path.posix.isAbsolute(name) || (process.platform === 'win32' && (path.win32.isAbsolute(name) || /^[A-Za-z]:/.test(name)));
+}
+
+/**
+ * Why the parts of a name that arrived are not each a plain name on this platform, or one this machine keeps for
+ * its own unfinished files; the first part refused says it.
+ *
+ * @param shown - The name as it is quoted to the operator.
+ * @param parts - Its parts, in order.
+ * @returns Null when every part is plain, else the reason.
+ */
+function wireParts_judge(shown: string, parts: readonly string[]): string | null {
+  for (const part of parts) {
+    const judged: string | null = namePart_judge(part, process.platform);
+    if (judged !== null) return `${shown} ${judged}`;
+    if (part.startsWith('.mise-part-')) return `${shown}: a name this machine keeps for its own unfinished files`;
+  }
+  return null;
+}
+
+/**
  * Places a name from another system inside a folder on this host.
  *
  * The name may have folders of its own (`anat/t1.nii`), under either
@@ -122,15 +150,10 @@ function path_within(inner: string, outer: string): boolean {
 export function wireName_place(folder: string, name: string): HostPlace {
   const shown: string = JSON.stringify(name);
   if (name.length === 0) return { ok: false, reason: 'an empty name' };
-  if (path.posix.isAbsolute(name) || (process.platform === 'win32' && (path.win32.isAbsolute(name) || /^[A-Za-z]:/.test(name)))) {
-    return { ok: false, reason: `${shown} is an absolute path, not a name` };
-  }
+  if (wireName_isAbsolute(name)) return { ok: false, reason: `${shown} is an absolute path, not a name` };
   const parts: string[] = name.split(/[\\/]/);
-  for (const part of parts) {
-    const judged: string | null = namePart_judge(part, process.platform);
-    if (judged !== null) return { ok: false, reason: `${shown} ${judged}` };
-    if (part.startsWith('.mise-part-')) return { ok: false, reason: `${shown}: a name this machine keeps for its own unfinished files` };
-  }
+  const judged: string | null = wireParts_judge(shown, parts);
+  if (judged !== null) return { ok: false, reason: judged };
   const root: string = path.resolve(folder);
   const place: string = path.join(root, ...parts);
   if (!path_within(place, root) || place === root) return { ok: false, reason: `${shown} does not stay inside ${root}` };
@@ -387,22 +410,35 @@ function walkStep_take(place: WalkPlace, name: string, uid: number): WalkPlace |
     // Not there: where the walk stood (a trusted folder, every link before resolved) and the names still to go.
     return refused.missing === true ? { ...refused, stoppedAt: place.at, stillToGo: [name, ...place.rest] } : refused;
   }
-  if (stats.isSymbolicLink()) {
-    if (place.hops >= LINK_HOPS_MAX) return { ok: false, reason: `${next}: too many links` };
-    // In a shared sticky folder (`/tmp`) an entry is its owner's to replace: a link is followed only when it is
-    // root's or this account's.
-    if (stats.uid !== 0 && stats.uid !== uid) return { ok: false, reason: `${next}: a link of another account's` };
-    let link: string;
-    try {
-      link = readlinkSync(next);
-    } catch (error: unknown) {
-      return fsRefusal_make(next, error, 'readlink');
-    }
-    const at: string = path.isAbsolute(link) ? path.parse(link).root : place.at;
-    return { at, rest: [...link.split(path.sep), ...place.rest], hops: place.hops + 1 };
-  }
+  if (stats.isSymbolicLink()) return walkLink_follow(place, next, stats, uid);
   if (!ancestor_isTrusted(stats, uid)) return { ok: false, reason: `${next}: ${stats.isDirectory() ? 'open to other accounts' : 'not a folder'}` };
   return { ...place, at: next };
+}
+
+/**
+ * Follows a link a trusted walk came to: its target's names put before the names still to go, from `/` when the
+ * target is absolute, else from the folder the link stands in. Refused past the most links a walk follows, and for a
+ * link another account owns.
+ *
+ * @param place - Where the walk is: the trusted folder the link stands in.
+ * @param next - The link's path.
+ * @param stats - The link's lstat.
+ * @param uid - This account's uid.
+ * @returns Where the walk goes on from, or why it stops.
+ */
+function walkLink_follow(place: WalkPlace, next: string, stats: Stats, uid: number): WalkPlace | OwnRefusal {
+  if (place.hops >= LINK_HOPS_MAX) return { ok: false, reason: `${next}: too many links` };
+  // In a shared sticky folder (`/tmp`) an entry is its owner's to replace: a link is followed only when it is
+  // root's or this account's.
+  if (stats.uid !== 0 && stats.uid !== uid) return { ok: false, reason: `${next}: a link of another account's` };
+  let link: string;
+  try {
+    link = readlinkSync(next);
+  } catch (error: unknown) {
+    return fsRefusal_make(next, error, 'readlink');
+  }
+  const at: string = path.isAbsolute(link) ? path.parse(link).root : place.at;
+  return { at, rest: [...link.split(path.sep), ...place.rest], hops: place.hops + 1 };
 }
 
 /**

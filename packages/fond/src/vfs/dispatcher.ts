@@ -211,50 +211,8 @@ export class VFSDispatcher {
     const absolutePath: string = pathStr.startsWith("/") ? pathStr : "/" + pathStr;
     const cleanPath: string = absolutePath.endsWith("/") && absolutePath.length > 1 ? absolutePath.slice(0, -1) : absolutePath;
 
-    // Check if cleanPath is a parent of any registered provider's prefix
-    const prefixParent: string = cleanPath === "/" ? "/" : cleanPath + "/";
-    const children: VFSProvider[] = this.providers.filter(
-      (p) => p.prefix.startsWith(prefixParent)
-    );
-
-    if (children.length > 0) {
-      const segmentIndex: number = cleanPath === "/" ? 1 : cleanPath.split("/").length;
-      const virtualSubdirs: Set<string> = new Set<string>();
-
-      for (const p of children) {
-        const segments: string[] = p.prefix.split("/");
-        const nextSegment: string = segments[segmentIndex];
-        if (nextSegment) {
-          virtualSubdirs.add(nextSegment);
-        }
-      }
-
-      if (virtualSubdirs.size > 0) {
-        const vfsItems: VFSItem[] = Array.from(virtualSubdirs).map((name) => ({
-          name,
-          type: "vfs",
-          size: 0,
-          owner: "root",
-          date: new Date().toISOString(),
-        }));
-
-        // The fallback may hold real items in this folder too: list them beside the mounts
-        let resolvedPathStr: string = pathStr;
-        if (this.pathResolver) {
-          try {
-            resolvedPathStr = await this.pathResolver(pathStr);
-          } catch (e: unknown) {
-            // Deliberate absorption: for a read-only listing, the logical
-            // path is a valid fallback (the provider lists what it can);
-            // contrast cp(), where a guessed path could write wrongly.
-          }
-        }
-        for (const item of await this.storeRows_beside(resolvedPathStr, options)) {
-          if (!virtualSubdirs.has(item.name)) vfsItems.push(item);
-        }
-        return Ok(vfsItems);
-      }
-    }
+    const virtualSubdirs: Set<string> = this.mountNames_below(cleanPath);
+    if (virtualSubdirs.size > 0) return this.mountFolder_list(pathStr, virtualSubdirs, options);
 
     const provider: VFSProvider = this.provider_get(pathStr);
     if (provider === this.defaultProvider && this.pathResolver) {
@@ -266,6 +224,71 @@ export class VFSDispatcher {
       }
     }
     return provider.list(pathStr, options);
+  }
+
+  /**
+   * The names the mounts below a folder add to it: for each mount whose
+   * prefix lies under the folder, the prefix's next segment after it.
+   *
+   * @param cleanPath - The folder, absolute, with no trailing `/`.
+   * @returns The names, none when no mount lies under it.
+   */
+  private mountNames_below(cleanPath: string): Set<string> {
+    const prefixParent: string = cleanPath === "/" ? "/" : cleanPath + "/";
+    const children: VFSProvider[] = this.providers.filter(
+      (p) => p.prefix.startsWith(prefixParent)
+    );
+    const virtualSubdirs: Set<string> = new Set<string>();
+    if (children.length === 0) return virtualSubdirs;
+    const segmentIndex: number = cleanPath === "/" ? 1 : cleanPath.split("/").length;
+    for (const p of children) {
+      const segments: string[] = p.prefix.split("/");
+      const nextSegment: string = segments[segmentIndex];
+      if (nextSegment) {
+        virtualSubdirs.add(nextSegment);
+      }
+    }
+    return virtualSubdirs;
+  }
+
+  /**
+   * Lists a folder that holds mounts: each mount's name, then what the store
+   * holds there under any other name. The store is asked by the path the
+   * resolver gives, or by the path as asked when it gives none.
+   *
+   * @param pathStr - The folder, as it was asked.
+   * @param virtualSubdirs - The names the mounts below it add.
+   * @param options - Sort controls.
+   * @returns The mounts' names and the store's rows.
+   */
+  private async mountFolder_list(
+    pathStr: string,
+    virtualSubdirs: Set<string>,
+    options: Parameters<VFSProvider['list']>[1],
+  ): Promise<Result<VFSItem[]>> {
+    const vfsItems: VFSItem[] = Array.from(virtualSubdirs).map((name) => ({
+      name,
+      type: "vfs",
+      size: 0,
+      owner: "root",
+      date: new Date().toISOString(),
+    }));
+
+    // The fallback may hold real items in this folder too: list them beside the mounts
+    let resolvedPathStr: string = pathStr;
+    if (this.pathResolver) {
+      try {
+        resolvedPathStr = await this.pathResolver(pathStr);
+      } catch (e: unknown) {
+        // Deliberate absorption: for a read-only listing, the logical
+        // path is a valid fallback (the provider lists what it can);
+        // contrast cp(), where a guessed path could write wrongly.
+      }
+    }
+    for (const item of await this.storeRows_beside(resolvedPathStr, options)) {
+      if (!virtualSubdirs.has(item.name)) vfsItems.push(item);
+    }
+    return Ok(vfsItems);
   }
 
   /**

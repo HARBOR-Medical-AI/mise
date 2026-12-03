@@ -1,10 +1,35 @@
 import { errorStack } from '../src/errorStack';
 import { Ok, Err } from '../src/result';
 import {
-  vfs_ok, vfs_fail, vfs_failFromStack, vfsOutcome_convertFromResult, vfsOutcome_convertFromBoolean, vfsOutcome_convertToResult,
+  vfs_ok, vfs_fail, vfs_failFromStack, vfsOutcome_convertFromResult, vfsOutcome_convertFromBoolean, vfsOutcome_convertToResult, vfsRefusal_text,
 } from '../src/vfs/outcome';
 
 beforeEach(() => errorStack.stack_clear());
+
+describe('what an operator reads when an operation failed', () => {
+  it('is the mount\'s own reason when it gave one', () => {
+    expect(vfsRefusal_text('rm', { errno: 'EIO', reason: 'the mount says no' }, '/a')).toBe('the mount says no');
+  });
+
+  it.each([
+    ['read', 'EROFS', undefined, 'File read not supported for path: /a'],
+    ['read', 'ENOENT', undefined, '/a: No such file or directory'],
+    ['readBinary', 'EROFS', undefined, 'Binary file read not supported for path: /a'],
+    ['readBinary', 'EISDIR', undefined, '/a: Is a directory'],
+    ['write', 'EROFS', undefined, 'File write not supported for path: /a'],
+    ['write', 'EACCES', undefined, '/a: Permission denied'],
+    ['mkdir', 'EEXIST', undefined, "mkdir: cannot create directory '/a': File exists"],
+    ['rmdir', 'ENOTEMPTY', undefined, "rmdir: failed to remove '/a': Directory not empty"],
+    ['rename', 'EXDEV', '/b', "mv: cannot move '/a' to '/b': Invalid cross-device link"],
+    ['rename', 'EXDEV', undefined, "mv: cannot move '/a' to '': Invalid cross-device link"],
+    ['rename', 'EROFS', '/b', "mv: cannot move '/a': Read-only file system"],
+    ['rm', 'EPERM', undefined, "rm: cannot remove '/a': Operation not permitted"],
+    ['cp', 'EIO', '/b', "cp: cannot copy '/a' to '/b': Input/output error"],
+    ['cp', 'EIO', undefined, "cp: cannot copy '/a' to '': Input/output error"],
+  ] as const)('%s failing %s (to %s) reads %j', (operation, errno, dest, text) => {
+    expect(vfsRefusal_text(operation, { errno }, '/a', dest)).toBe(text);
+  });
+});
 
 describe('a failure whose words were pushed deeper down', () => {
   it('carries the newest message as its reason, stamp removed, and takes it off the stack', () => {

@@ -397,15 +397,44 @@ export function placed_child(parent: PlacedPath, name: string): Placing {
   // Parts are split at `/` only: a `\\` inside a ChRIS name is part of that name on POSIX, never a folder, and refused
   // on Windows, where it would be one.
   const parts: string[] = name.split('/');
-  for (const part of parts) {
-    if (capabilities.platform === 'win32' && part.includes('\\')) return { ok: false, reason: `refused: ${shown} has a \\, which this machine reads as a folder` };
-    const judged: string | null = namePart_judge(part, capabilities.platform);
-    if (judged !== null) return { ok: false, reason: `refused: ${shown} ${judged}` };
-    if (part.startsWith(PART_PREFIX)) return { ok: false, reason: `refused: ${shown}: a name this machine keeps for its own unfinished files` };
-  }
+  const judged: string | null = arrivedParts_judge(shown, parts);
+  if (judged !== null) return { ok: false, reason: judged };
   const all: string[] = [...record.parts, ...parts];
-  // What stands of the way must be folders of their own, the last part anything but a folder link.
-  let current: string = record.root.real;
+  const stood: string | null = arrivedWay_judge(shown, record.root.real, all);
+  if (stood !== null) return { ok: false, reason: stood };
+  return { ok: true, placed: token_mint({ root: record.root, parts: all }) };
+}
+
+/**
+ * Why the parts of a name that arrived are not each a plain name for this platform (on Windows a `\\` is a folder
+ * there, so refused), or one fond keeps for a writer's temporary file; the first part refused says it.
+ *
+ * @param shown - The name as it is quoted to the operator.
+ * @param parts - Its `/`-separated parts, in order.
+ * @returns Null when every part is plain, else the refusal.
+ */
+function arrivedParts_judge(shown: string, parts: readonly string[]): string | null {
+  for (const part of parts) {
+    if (capabilities.platform === 'win32' && part.includes('\\')) return `refused: ${shown} has a \\, which this machine reads as a folder`;
+    const judged: string | null = namePart_judge(part, capabilities.platform);
+    if (judged !== null) return `refused: ${shown} ${judged}`;
+    if (part.startsWith(PART_PREFIX)) return `refused: ${shown}: a name this machine keeps for its own unfinished files`;
+  }
+  return null;
+}
+
+/**
+ * Why what stands of a placed name's way is not folders of their own: each part before the last that is there must
+ * be a folder and not a link (the last may be anything); the first part not there ends the look, and a part that
+ * could not be looked at refuses.
+ *
+ * @param shown - The name as it is quoted to the operator.
+ * @param real - The real path of the root the parts are under.
+ * @param all - Every part from the root, in order.
+ * @returns Null when the way may be taken, else the refusal.
+ */
+function arrivedWay_judge(shown: string, real: string, all: readonly string[]): string | null {
+  let current: string = real;
   for (const [at, part] of all.entries()) {
     current = path.join(current, part);
     let stood: Stats;
@@ -413,12 +442,12 @@ export function placed_child(parent: PlacedPath, name: string): Placing {
       stood = lstatSync(current);
     } catch (error: unknown) {
       if (code_read(error) === 'ENOENT') break;
-      return { ok: false, reason: `refused: ${shown} passes through a place that could not be looked at (${code_read(error)})` };
+      return `refused: ${shown} passes through a place that could not be looked at (${code_read(error)})`;
     }
     const last: boolean = at === all.length - 1;
-    if (!last && (stood.isSymbolicLink() || !stood.isDirectory())) return { ok: false, reason: `refused: ${shown} passes through ${JSON.stringify(current)}, which is not a folder of its own` };
+    if (!last && (stood.isSymbolicLink() || !stood.isDirectory())) return `refused: ${shown} passes through ${JSON.stringify(current)}, which is not a folder of its own`;
   }
-  return { ok: true, placed: token_mint({ root: record.root, parts: all }) };
+  return null;
 }
 
 /**

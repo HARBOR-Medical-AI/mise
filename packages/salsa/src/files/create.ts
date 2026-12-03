@@ -47,7 +47,7 @@ import { chrisIO, errorStack, type FolderPosted, type HolderClient, type Result,
 import { vfs_fail, vfs_failFromStack, vfs_failHeld, vfs_ok, vfs_okPresent, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsErrno, type VfsOutcome } from '@fnndsc/fond';
 
 import { parentFolder_prove } from './move.js';
-import { holders_describe, pathHolders_answer, pathProof_convertToHolderProof, type PathAnswer, type ProofFailure } from './proof.js';
+import { holders_describe, pathHolders_answer, pathProof_convertToHolderProof, type AmbiguousProof, type HeldProof, type PathAnswer, type ProofFailure } from './proof.js';
 import { file_store, file_write, type FileAtPath, type StoreDone } from './replace.js';
 
 /**
@@ -244,8 +244,7 @@ export async function files_mkdir(folderPath: string): Promise<boolean> {
   }
   const folder: boolean = there.kind === 'held' && there.holder.kind === 'dir';
   if (!folder && there.kind !== 'absent') {
-    const what: string = there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders);
-    errorStack.stack_push('error', `File exists: ${what} already ${there.kind === 'held' ? 'holds' : 'hold'} ${target}`);
+    pathHeld_say(there, target);
     return false;
   }
   // A folder already there is one only on a way proved whole, as a folder made would be.
@@ -258,6 +257,18 @@ export async function files_mkdir(folderPath: string): Promise<boolean> {
   const made: Result<FolderPosted> = await acts.folder_create(target);
   if (made.ok) folderPosted_say(target, made.value);
   return made.ok;
+}
+
+/**
+ * Says what already holds a path a folder was asked at: one holder, or
+ * several (twins).
+ *
+ * @param there - The path's proof: held by something, or by several.
+ * @param target - The path.
+ */
+function pathHeld_say(there: HeldProof | AmbiguousProof, target: string): void {
+  const what: string = there.kind === 'held' ? `a ${there.holder.kind}` : holders_describe(there.holders);
+  errorStack.stack_push('error', `File exists: ${what} already ${there.kind === 'held' ? 'holds' : 'hold'} ${target}`);
 }
 
 /**

@@ -53,6 +53,21 @@ interface PluginInstanceData {
 const JOB_INSTANCE_SHAPE: Shape<PluginInstanceData> = shape_build<PluginInstanceData>('a plugin instance')(['plugin_name', 'string'], ['status', 'string'], ['start_date', 'string']);
 
 /**
+ * Whether a polled job is over: its record is gone, or its status is one a
+ * job does not leave (completed, error or cancelled).
+ *
+ * @param instanceData - The job's record as polled, or null when there was none.
+ * @returns True when polling it further would tell nothing new.
+ */
+function jobInstance_isOver(instanceData: PluginInstanceData | null): boolean {
+  if (instanceData) {
+    const status: string = instanceData.status;
+    return ['completed', 'error', 'cancelled'].includes(status);
+  }
+  return true;
+}
+
+/**
  * Represents a single ChRIS plugin-instance (job) and its operations.
  */
 export class ChRISJob {
@@ -152,13 +167,8 @@ export class ChRISJob {
         
         // Let's check status.
         const instanceData: PluginInstanceData | null = itemData_get(instance, JOB_INSTANCE_SHAPE);
-        if (instanceData) {
-            const status: string = instanceData.status;
-            if (['completed', 'error', 'cancelled'].includes(status)) {
-                isActive = false;
-            }
-        } else {
-             isActive = false;
+        if (jobInstance_isOver(instanceData)) {
+            isActive = false;
         }
         
         // If we can't easily get logs, let's just yield status updates for now 

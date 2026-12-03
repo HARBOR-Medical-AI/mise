@@ -572,6 +572,27 @@ export async function holder_isGone(client: Client, holder: StoreHolder, signal?
 const FOLDER_LISTS: ReadonlyArray<readonly [FolderList, string]> = [["children", "folders"], ["files", "files"], ["linkfiles", "links"]];
 
 /**
+ * Why a folder's collection could not be read: an answer that was fine but
+ * not a list, or what CUBE answered (or that it did not).
+ *
+ * @param answer - CUBE's answer to the ask, or null when none came.
+ * @returns The reason, in words.
+ */
+function folderListUnread_say(answer: CubeAnswer | null): string {
+  return answer?.status === HTTP_OK ? "the answer is not a list" : answer_say(answer);
+}
+
+/**
+ * The count CUBE gave for a folder's collection, in words.
+ *
+ * @param total - The count, or null when CUBE gave none.
+ * @returns The count, or "nothing".
+ */
+function folderListCount_say(total: number | null): string {
+  return total === null ? "nothing" : String(total);
+}
+
+/**
  * Whether a folder, named by its id, holds nothing: each of its own three
  * collections, asked at its own address, must answer whole. A row in any
  * is not empty; no rows with a count of zero and no next page is empty;
@@ -593,12 +614,12 @@ export async function folder_isEmptyById(client: Client, id: number): Promise<Re
     const answer: CubeAnswer | null = url === null ? null : await cube_ask(client, url, "GET");
     const page: ListPage | null = answer?.status === HTTP_OK ? answerList_read(answer.body) : null;
     if (page === null) {
-      errorStack.stack_push("error", `Cannot tell whether folder ID ${String(id)} is empty: its ${word} could not be read (${answer?.status === HTTP_OK ? "the answer is not a list" : answer_say(answer)})`);
+      errorStack.stack_push("error", `Cannot tell whether folder ID ${String(id)} is empty: its ${word} could not be read (${folderListUnread_say(answer)})`);
       return Err<boolean>();
     }
     if (page.items.length > 0) return Ok(false);
     if (page.more || page.total !== 0) {
-      errorStack.stack_push("error", `Cannot tell whether folder ID ${String(id)} is empty: its ${word} were not all read (CUBE counts ${page.total === null ? "nothing" : String(page.total)} and sent 0)`);
+      errorStack.stack_push("error", `Cannot tell whether folder ID ${String(id)} is empty: its ${word} were not all read (CUBE counts ${folderListCount_say(page.total)} and sent 0)`);
       return Err<boolean>();
     }
   }

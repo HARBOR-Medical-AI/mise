@@ -135,15 +135,32 @@ export async function* listPages_walk<T>(
     // client-side is still a served page, not the end of the collection.
     const advance: number = page.fetchedCount ?? items.length;
     yield { items, offset, total };
-    if (advance === 0) return;
-    if (page.hasMore === false) return;
-    if (total !== null && offset + advance >= total) return;
-    // A short page ends the walk only when the server gave no better signal:
-    // a page can be shorter than the requested limit (server-side caps)
-    // while hasMore says further pages exist.
-    if (total === null && page.hasMore !== true && advance < pageSize) return;
+    if (walkPage_isLast(page, offset, advance, total, pageSize)) return;
     offset += advance;
   }
+}
+
+/**
+ * Whether a page just walked is the collection's last: it served nothing,
+ * the server said there is no more, the latched total has been reached, or
+ * (with no total known and no word from the server) it came back short.
+ *
+ * @param page - The page.
+ * @param offset - The offset it was fetched at.
+ * @param advance - Rows the server served on it.
+ * @param total - The latched server total, or null while unknown.
+ * @param pageSize - Rows asked for.
+ * @returns True when the walk ends with this page.
+ */
+function walkPage_isLast(page: ListPage<unknown>, offset: number, advance: number, total: number | null, pageSize: number): boolean {
+  if (advance === 0) return true;
+  if (page.hasMore === false) return true;
+  if (total !== null && offset + advance >= total) return true;
+  // A short page ends the walk only when the server gave no better signal:
+  // a page can be shorter than the requested limit (server-side caps)
+  // while hasMore says further pages exist.
+  if (total === null && page.hasMore !== true && advance < pageSize) return true;
+  return false;
 }
 
 /**
@@ -193,10 +210,33 @@ export async function* listPages_walkWindowed<T>(
     return;
   }
   if (firstAdvance >= total) return;
+  yield* pageWindow_walk(page_fetch, pageSize, inFlight, firstAdvance, total);
+}
 
+/**
+ * Walks the pages of a list from an offset to its known total, up to
+ * `inFlight` at once, yielding each page as it lands. A fetch error stops
+ * new fetches; the pages already in flight settle, those that landed are
+ * yielded, and the first error is thrown.
+ *
+ * @param pageFetch - Fetches one page at the given offset and limit.
+ * @param pageSize - Rows asked per page.
+ * @param inFlight - Most pages fetched at once; at least 1.
+ * @param startOffset - Offset of the first page to fetch.
+ * @param total - The server's total.
+ * @returns Async generator yielding a PageWalkStep per landed page.
+ * @yields {PageWalkStep<T>} One step per page, in the order the pages land.
+ */
+async function* pageWindow_walk<T>(
+  pageFetch: (offset: number, limit: number) => Promise<ListPage<T>>,
+  pageSize: number,
+  inFlight: number,
+  startOffset: number,
+  total: number,
+): AsyncGenerator<PageWalkStep<T>, void, void> {
   interface Landed { key: number; step: PageWalkStep<T>; }
   const flying: Map<number, Promise<Landed>> = new Map();
-  let nextOffset: number = firstAdvance;
+  let nextOffset: number = startOffset;
   let key: number = 0;
   let failure: unknown = null;
 
@@ -204,14 +244,20 @@ export async function* listPages_walkWindowed<T>(
     const offset: number = nextOffset;
     nextOffset += pageSize;
     const id: number = key++;
-    flying.set(id, page_fetch(offset, pageSize).then((page: ListPage<T>): Landed => ({
+    flying.set(id, pageFetch(offset, pageSize).then((page: ListPage<T>): Landed => ({
       key: id,
       step: { items: page.data, offset, total },
     })));
   };
+  /**
+   * Whether pages are left to launch.
+   *
+   * @returns True while none has failed and the total is not yet asked for.
+   */
+  const pagesLeft_exist = (): boolean => failure === null && nextOffset < total;
 
-  while (flying.size > 0 || (failure === null && nextOffset < total)) {
-    while (failure === null && nextOffset < total && flying.size < inFlight) launch();
+  while (flying.size > 0 || pagesLeft_exist()) {
+    while (pagesLeft_exist() && flying.size < inFlight) launch();
     if (flying.size === 0) break;
     try {
       const landed: Landed = await Promise.race(flying.values());
@@ -222,12 +268,26 @@ export async function* listPages_walkWindowed<T>(
       if (failure === null) failure = error;
       const settled: PromiseSettledResult<Landed>[] = await Promise.allSettled(flying.values());
       flying.clear();
-      for (const result of settled) {
-        if (result.status === 'fulfilled') yield result.value.step;
+      for (const step of settledSteps_collect(settled)) {
+        yield step;
       }
     }
   }
   if (failure !== null) throw failure;
+}
+
+/**
+ * The steps of the pages that landed, among a settled window, in window order.
+ *
+ * @param settled - The window's pages, settled.
+ * @returns The landed pages' steps; the failed ones left out.
+ */
+function settledSteps_collect<T>(settled: PromiseSettledResult<{ step: PageWalkStep<T> }>[]): PageWalkStep<T>[] {
+  const steps: PageWalkStep<T>[] = [];
+  for (const result of settled) {
+    if (result.status === 'fulfilled') steps.push(result.value.step);
+  }
+  return steps;
 }
 
 /**

@@ -360,7 +360,7 @@ export class ChRISConnection {
         const user: string | null = parsedContext.user || this.user;
         const url: string | null = parsedContext.URL || this.chrisURL;
         // The same user on the same CUBE named again is no change of identity, and empties nothing.
-        const changed: boolean = `${user ?? ''}\n${url ?? ''}` !== `${this.user ?? ''}\n${this.chrisURL ?? ''}`;
+        const changed: boolean = this.identity_differs(user, url);
         // Another user or another CUBE: from this moment nobody is connected as the one before, and until
         // the new one's token has been read nobody is connected at all. (Nothing is awaited before this.)
         // The change is made known once, below, when it is known who is connected after it.
@@ -368,14 +368,7 @@ export class ChRISConnection {
         const retried: boolean = this.moveFailed;
         if (changed) this.identity_publish(user, url, null, null, false);
         try {
-          if (parsedContext.user) {
-            status = status && (await chrisContext.current_set(Context.ChRISuser, parsedContext.user));
-            await this._config!.context_set(parsedContext.user, parsedContext.URL || '');
-          }
-          if (parsedContext.URL) {
-            status = status && (await chrisContext.current_set(Context.ChRISURL, parsedContext.URL));
-            await this._config!.context_set(this.user || "", parsedContext.URL);
-          }
+          status = await this.contextIdentity_write(parsedContext, status);
           // The client for who the context now names, from their own saved token; and, now that it is known
           // whether they have one, who is connected is said by name.
           // The context is written: the token file it names is this identity's, and is read. (A move that
@@ -389,7 +382,7 @@ export class ChRISConnection {
           await this.client_rebuild();
           // Nobody was connected under this name and its saved token has now been read: that is a change
           // of who is connected, and is said.
-          if (!changed && signedOut && this.authToken !== null) identityEpoch_raise(identityName_spell(this.user ?? '', this.chrisURL ?? ''));
+          if (!changed && signedOut && this.authToken !== null) identityEpoch_raise(this.identityName_get());
         } catch (error: unknown) {
           // The fields have moved and the write of it failed part way: nobody's client or token is kept
           // from before, so what is held is one coherent thing (the named context, not signed in).
@@ -405,7 +398,7 @@ export class ChRISConnection {
         } finally {
           // The change is said whether or not the write of it went through: the caches were the one
           // before's either way.
-          if (changed) identityEpoch_raise(this.authToken !== null ? identityName_spell(this.user ?? '', this.chrisURL ?? '') : null);
+          if (changed) identityEpoch_raise(this.authToken !== null ? this.identityName_get() : null);
         }
       });
       // A later login, logout or move was asked for: none of this one is made, its folder, feed and
@@ -432,6 +425,47 @@ export class ChRISConnection {
     }
 
     return status;
+  }
+
+  /**
+   * Writes the user and the URL a context names into the session's context
+   * and the saved configuration, the user first. Once one is refused by the
+   * context, the next is not asked of it (the configuration is still written).
+   *
+   * @param parsedContext - The context asked for.
+   * @param status - Whether every write so far was taken.
+   * @returns Whether every write so far, these included, was taken.
+   */
+  private async contextIdentity_write(parsedContext: SingleContext, status: boolean): Promise<boolean> {
+    if (parsedContext.user) {
+      status = status && (await chrisContext.current_set(Context.ChRISuser, parsedContext.user));
+      await this._config!.context_set(parsedContext.user, parsedContext.URL || '');
+    }
+    if (parsedContext.URL) {
+      status = status && (await chrisContext.current_set(Context.ChRISURL, parsedContext.URL));
+      await this._config!.context_set(this.user || "", parsedContext.URL);
+    }
+    return status;
+  }
+
+  /**
+   * Whether a user and a CUBE name another identity than the one held now.
+   *
+   * @param user - The user named, or null.
+   * @param url - The CUBE named, or null.
+   * @returns True when either differs from the held user and CUBE (null reads as empty).
+   */
+  private identity_differs(user: string | null, url: string | null): boolean {
+    return `${user ?? ''}\n${url ?? ''}` !== `${this.user ?? ''}\n${this.chrisURL ?? ''}`;
+  }
+
+  /**
+   * The name of the identity held now, as a change of identity says it.
+   *
+   * @returns `user@url`, an absent user or CUBE spelt empty.
+   */
+  private identityName_get(): string {
+    return identityName_spell(this.user ?? '', this.chrisURL ?? '');
   }
 
   /**

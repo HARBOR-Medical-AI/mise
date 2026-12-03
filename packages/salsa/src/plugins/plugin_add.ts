@@ -241,6 +241,35 @@ export async function plugin_addJson(text: string, options: PluginAddOptions, no
 }
 
 /**
+ * Asks CUBE to register the plugin at a URL in another CUBE.
+ *
+ * @param url - The plugin's URL.
+ * @param computes - The compute resources to register it on.
+ * @param options - The credentials.
+ * @param note - Where progress lines go.
+ * @returns What the add did.
+ */
+async function pluginUrl_add(url: string, computes: string[], options: PluginAddOptions, note: PluginAddNote): Promise<PluginAddResult> {
+  note(`Asking CUBE to register the plugin at ${url}…`);
+  const token: string | undefined = await adminToken_get(creds_build(options));
+  const added: Result<Record<string, unknown>> = await pluginAdmin_upload({ storeUrl: url }, computes, token);
+  if (!added.ok) return { outcome: 'failed' };
+  return pluginRegistered_result(added.value);
+}
+
+/**
+ * Whether the plugin CUBE already holds is the one asked for: any version
+ * when none was named, else that version.
+ *
+ * @param existing - What CUBE holds under the name, or null.
+ * @param detected - What was asked for.
+ * @returns True when there is nothing to add.
+ */
+function registered_isAsked(existing: PluginRegistrationResponse | null, detected: PluginInput): boolean {
+  return existing !== null && (detected.version === undefined || existing['version'] === detected.version);
+}
+
+/**
  * Registers a plugin named by a URL, an image or a name: `plugin add`.
  *
  * @param input - The URL, image reference or plugin name.
@@ -264,16 +293,10 @@ export async function plugin_add(
   const computes: Result<string[]> = await computeNames_resolve(options.compute);
   if (!computes.ok) return { outcome: 'failed' };
 
-  if (detected.kind === 'url') {
-    note(`Asking CUBE to register the plugin at ${detected.value}…`);
-    const token: string | undefined = await adminToken_get(creds_build(options));
-    const added: Result<Record<string, unknown>> = await pluginAdmin_upload({ storeUrl: detected.value }, computes.value, token);
-    if (!added.ok) return { outcome: 'failed' };
-    return pluginRegistered_result(added.value);
-  }
+  if (detected.kind === 'url') return pluginUrl_add(detected.value, computes.value, options, note);
 
   const existing: PluginRegistrationResponse | null = await plugin_checkExists(detected.kind === 'image' ? detected.value : detected.name);
-  if (existing !== null && (detected.version === undefined || existing['version'] === detected.version)) {
+  if (registered_isAsked(existing, detected)) {
     return { outcome: 'already_exists', name: detected.name, ...(detected.version === undefined ? {} : { version: detected.version }) };
   }
 
