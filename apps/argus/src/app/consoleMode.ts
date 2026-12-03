@@ -21,7 +21,7 @@ import type { TerminalState } from '@fnndsc/menu';
 import type { ArgusClient } from '../calypso/client.js';
 import type { ArgusTerminal } from '../console/terminal.js';
 import { TerminalScreen } from '../console/terminalScreen.js';
-import { question_stand } from './asks.js';
+import { sessionSheet_ask } from './asks.js';
 import type { PaneAskRequest } from '../features/ask/paneAsk.js';
 
 /** The two consoles. */
@@ -136,21 +136,7 @@ export function consoleMode_wire(wiring: ConsoleModeWiring): ConsoleModeControl 
 
   return {
     terminal_is: (): boolean => mode === 'terminal',
-    question_sheet: async (request: PaneAskRequest): Promise<string | null> => {
-      document.querySelector('.question-sheet')?.remove();
-      const sheet: HTMLElement = document.createElement('div');
-      sheet.className = 'share-sheet question-sheet';
-      sheet.setAttribute('role', 'dialog');
-      const head: HTMLElement = document.createElement('div');
-      head.className = 'share-head';
-      head.textContent = 'THE SESSION ASKS';
-      sheet.appendChild(head);
-      document.body.appendChild(sheet);
-      try {
-        return await question_stand(terminal, sheet, request);
-      } finally {
-        sheet.remove();
-      }
-    },
+    // The sheet has one owner (asks.ts questionSheet_stand): a question displaced by another is settled, never left waiting.
+    question_sheet: (request: PaneAskRequest): Promise<string | null> => sessionSheet_ask(terminal, request),
   };
 }

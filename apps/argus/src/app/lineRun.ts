@@ -28,11 +28,11 @@
 
 import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
+import { raiseSheet_ask } from './asks.js';
 import type { ConsoleModeControl } from './consoleMode.js';
 import type { ExecuteOutcome, SurfaceAsk } from '../calypso/client.js';
 import type { ArgusTerminal } from '../console/terminal.js';
 import type { AskAbout, RunEnd } from '../features/script/model.js';
-import { raiseBar_make } from '../features/takeover/raise.js';
 
 /**
  * A line a screen sent and is waiting on: the id the client gave it, and its text.
@@ -378,30 +378,6 @@ export interface ConsoleRaiseHost {
 export function consoleRaise_ask(host: ConsoleRaiseHost, line: string, message: string): Promise<string | null> {
   // A closed drawer is a door nobody sees: it is opened first.
   host.consoleClosedSet?.(false);
-  if (host.consoleMode !== null && host.consoleMode.terminal_is()) return raiseSheet_open(line);
+  if (host.consoleMode !== null && host.consoleMode.terminal_is()) return raiseSheet_ask(line);
   return host.terminal.ask_open({ message, kind: 'secret', focus: true, raise: line });
-}
-
-/**
- * The door on a sheet over the stage, for the terminal console: the page's
- * own words and field, gone once it is answered.
- *
- * @param line - The line the session is raised for.
- * @returns The password; `''` for CANCEL.
- *
- * @example
- * ```ts
- * const password: string | null = await raiseSheet_open('vm build store');
- * ```
- */
-function raiseSheet_open(line: string): Promise<string | null> {
-  document.querySelector('.question-sheet')?.remove();
-  const sheet: HTMLElement = document.createElement('div');
-  sheet.className = 'share-sheet question-sheet raise-sheet';
-  sheet.setAttribute('role', 'dialog');
-  document.body.appendChild(sheet);
-  return new Promise((resolve: (value: string | null) => void): void => {
-    const sheet_answer = (value: string): void => { sheet.remove(); resolve(value); };
-    sheet.appendChild(raiseBar_make(line, sheet_answer, (): void => undefined, (): void => undefined));
-  });
 }

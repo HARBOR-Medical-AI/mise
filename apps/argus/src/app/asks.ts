@@ -9,14 +9,15 @@
  * A module of the host: the host hands in its spawn, its births, the
  * replay place, the rooted listing and the console drawer as hooks.
  */
-import type { SurfaceAsk } from '../calypso/client.js';
-import { paneAsk_abandon, paneAsk_open, type PaneAskRequest } from '../features/ask/paneAsk.js';
-import type { ArgusTerminal } from '../console/terminal.js';
-import type { FilesPanel } from '../features/files/panel.js';
 import type { ReplayPlace } from './desktop.js';
 import type { HostContext } from './hostContext.js';
 import type { LayoutNode } from './layout.js';
 import { paneInstance_dispose, type PaneInstance, type PaneKind } from './panes.js';
+import type { SurfaceAsk } from '../calypso/client.js';
+import type { ArgusTerminal } from '../console/terminal.js';
+import { paneAsk_abandon, paneAsk_open, type PaneAskRequest } from '../features/ask/paneAsk.js';
+import type { FilesPanel } from '../features/files/panel.js';
+import { raiseBar_make } from '../features/takeover/raise.js';
 
 /**
  * Stands a question on a pane AND on the console's input line (#826): an
@@ -288,4 +289,93 @@ export function asks_wire(context: Pick<HostContext, 'layout' | 'panels' | 'pane
   const askOnPane_await = (id: string, request: PaneAskRequest): Promise<string | null> => paneQuestion_ask(context, hooks, id, request);
 
   return { errandHost_find, errand_open, errand_abandon, verbLine_run, askingPane_take, askOnPane_await };
+}
+
+/** A question sheet standing, and how it is settled as cancelled when another takes its place. */
+interface StandingSheet {
+  /** The sheet. */
+  readonly sheet: HTMLElement;
+  /** Settles its question as cancelled, its own clean-up run first. */
+  readonly sheet_cancel: () => void;
+}
+
+/** The one question sheet standing over the stage, if one is. */
+let standing: StandingSheet | null = null;
+
+/**
+ * Stands a question sheet over the stage. One standing before it is settled
+ * as cancelled (its own clean-up run) and removed; this one settles once,
+ * whichever comes first: its answer or its displacement.
+ *
+ * @param className - The sheet's own class beside `share-sheet question-sheet`.
+ * @param fill - Fills the sheet and answers through `settle`; returns what to undo if it is displaced.
+ * @returns The answer; null when it was displaced.
+ *
+ * @example
+ * ```ts
+ * await questionSheet_stand('raise-sheet', (sheet, settle) => { sheet.append(bar); return (): void => undefined; });
+ * ```
+ */
+export function questionSheet_stand(className: string, fill: (sheet: HTMLElement, settle: (value: string | null) => void) => () => void): Promise<string | null> {
+  standing?.sheet_cancel();
+  const sheet: HTMLElement = document.createElement('div');
+  sheet.className = `share-sheet question-sheet ${className}`.trim();
+  sheet.setAttribute('role', 'dialog');
+  document.body.appendChild(sheet);
+  return new Promise((resolve: (value: string | null) => void): void => {
+    let settled: boolean = false;
+    let displaced_undo: () => void = (): void => undefined;
+    const sheet_settle = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      if (standing?.sheet === sheet) standing = null;
+      sheet.remove();
+      resolve(value);
+    };
+    standing = { sheet, sheet_cancel: (): void => { displaced_undo(); sheet_settle(null); } };
+    displaced_undo = fill(sheet, sheet_settle);
+  });
+}
+
+/**
+ * The session's question on a sheet, for the terminal console (whose
+ * transcript is hidden): answered on the sheet, or at the console.
+ *
+ * @param terminal - The transcript, which records the exchange.
+ * @param request - The question.
+ * @returns The answer; null when abandoned or displaced.
+ *
+ * @example
+ * ```ts
+ * const answer: string | null = await sessionSheet_ask(terminal, { kind: 'confirm', message: 'Go on?' });
+ * ```
+ */
+export function sessionSheet_ask(terminal: ArgusTerminal, request: PaneAskRequest): Promise<string | null> {
+  return questionSheet_stand('', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+    const head: HTMLElement = document.createElement('div');
+    head.className = 'share-head';
+    head.textContent = 'THE SESSION ASKS';
+    sheet.appendChild(head);
+    void question_stand(terminal, sheet, request).then(settle);
+    // Displaced: its bar is abandoned, which frees the console's line too.
+    return (): void => { paneAsk_abandon(); };
+  });
+}
+
+/**
+ * The page's door on a sheet: its own words and field.
+ *
+ * @param line - The line the session is raised for.
+ * @returns The password; `''` for CANCEL; null when displaced.
+ *
+ * @example
+ * ```ts
+ * const password: string | null = await raiseSheet_ask('vm build store');
+ * ```
+ */
+export function raiseSheet_ask(line: string): Promise<string | null> {
+  return questionSheet_stand('raise-sheet', (sheet: HTMLElement, settle: (value: string | null) => void): () => void => {
+    sheet.appendChild(raiseBar_make(line, settle, (): void => undefined, (): void => undefined));
+    return (): void => undefined;
+  });
 }
