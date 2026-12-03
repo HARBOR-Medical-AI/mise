@@ -4,7 +4,29 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import { posixIdentityModelSchema } from '../src/identity.js';
-import { STRATUS_ACTING_VERBS, STRATUS_PROMPT_PURPOSES, STRATUS_PROMPTS, stratusLine_acts, stratusPrompt_get } from '../src/script.js';
+import { STRATUS_ACTING_VERBS, STRATUS_PROMPT_PURPOSES, STRATUS_PROMPTS, stratusActingVerb_find, stratusLine_acts, promptEffect_get } from '../src/script.js';
+
+describe('the forms that only read, and the words as the engine splits them', () => {
+  it('a plan of a deploy and the standing of a script do not act; the same verbs otherwise do', () => {
+    expect(stratusLine_acts('chris deploy store --plan')).toBe(false);
+    expect(stratusLine_acts('chris deploy store --profile minimal --plan')).toBe(false);
+    expect(stratusLine_acts('play ~/store.mise --status')).toBe(false);
+    expect(stratusLine_acts("play ~/store.mise --status --text='vm new x'")).toBe(false);
+    expect(stratusLine_acts('chris deploy store --profile minimal')).toBe(true);
+    expect(stratusLine_acts('play ~/store.mise')).toBe(true);
+    // A plan of a plugin sync is refused in READ by the engine: it still acts here.
+    expect(stratusLine_acts('chris plugin sync --on store --plan')).toBe(true);
+  });
+
+  it('reads quoted and spaced spellings as the engine does, and a line that does not split as nothing', () => {
+    expect(stratusActingVerb_find('"vm" build store')).toBe('vm build');
+    expect(stratusLine_acts("'vm'  build   store")).toBe(true);
+    expect(stratusLine_acts('chris "user" add bob --email b@x.org')).toBe(true);
+    expect(stratusLine_acts('"vm build" store')).toBe(false);
+    expect(stratusLine_acts('vm build "store')).toBe(false);
+    expect(stratusLine_acts('chris deploy store "--plan"')).toBe(false);
+  });
+});
 
 describe('the acting verbs', () => {
   it('match a line whose leading words are a listed verb, whole; never a reading verb or a longer word', () => {
@@ -17,11 +39,13 @@ describe('the acting verbs', () => {
 describe('what a question\'s yes does', () => {
   it('is named for every purpose, and for nothing else', () => {
     expect(Object.keys(STRATUS_PROMPTS).sort()).toEqual(Object.values(STRATUS_PROMPT_PURPOSES).sort());
-    expect(stratusPrompt_get('stratus.vm.build')).toEqual({ effect: 'bills' });
-    expect(stratusPrompt_get('stratus.vm.teardown')).toEqual({ effect: 'destroys', typed: 'vm' });
-    expect(stratusPrompt_get('constructor')).toBeNull();
-    expect(stratusPrompt_get('stratus.nothing')).toBeNull();
-    expect(stratusPrompt_get(null)).toBeNull();
+    expect(promptEffect_get('stratus.vm.build')).toEqual({ effect: 'bills' });
+    expect(promptEffect_get('stratus.vm.teardown')).toEqual({ effect: 'destroys', typed: 'vm' });
+    expect(promptEffect_get('fs.rm')).toEqual({ effect: 'destroys' });
+    expect(promptEffect_get('stratus.vm.build.host')).toEqual({ effect: 'acts' });
+    expect(promptEffect_get('constructor')).toBeNull();
+    expect(promptEffect_get('stratus.nothing')).toBeNull();
+    expect(promptEffect_get(null)).toBeNull();
   });
 });
 

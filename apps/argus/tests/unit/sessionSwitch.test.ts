@@ -7,7 +7,7 @@
  * page asks the porter.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
-import { argusLine_run, type ArgusHost } from '../../src/console/argusLang.js';
+import { argusLine_run, RELAYED_MANAGE_REFUSAL, type ArgusHost } from '../../src/console/argusLang.js';
 import { session_switch } from '../../src/app/sessionSwitch.js';
 
 /** A host that records each switch it is asked for. */
@@ -47,6 +47,21 @@ describe('the stratus and chris verbs', () => {
     expect(raised).toEqual(['stratus oci manage', 'stratus oci manage']);
     expect(await argusLine_run(host(true), 'stratus oci manage')).toBe('stratus oci: MODE MANAGE already');
     expect(await argusLine_run(host(true), 'stratus oci')).toBe('stratus oci: this is your cloud session, MODE MANAGE');
+  });
+
+  it('a manage relayed from a shell elsewhere never opens the door on this page: refused with a note, nothing asked, nothing switched', async () => {
+    const raised: string[] = [];
+    const asked: Array<{ to: string; spend: boolean }> = [];
+    const host = (mode: boolean | null): ArgusHost => ({ ...host_make(asked), manage_is: (): boolean | null => mode, elevate_ask: async (line: string): Promise<boolean> => { raised.push(line); return true; } } as unknown as ArgusHost);
+    expect(await argusLine_run(host(false), 'stratus oci manage', undefined, 'relayed')).toBe(RELAYED_MANAGE_REFUSAL);
+    expect(await argusLine_run(host(null), 'stratus oci manage', undefined, 'relayed')).toBe(RELAYED_MANAGE_REFUSAL);
+    expect(raised).toEqual([]);
+    expect(asked).toEqual([]);
+    // What only reads, or a session already MANAGE, answers as before; typed here, the door opens.
+    expect(await argusLine_run(host(false), 'stratus oci', undefined, 'relayed')).toContain('MODE READ');
+    expect(await argusLine_run(host(true), 'stratus oci manage', undefined, 'relayed')).toBe('stratus oci: MODE MANAGE already');
+    expect(await argusLine_run(host(false), 'stratus oci manage')).toBe('stratus oci: MODE MANAGE');
+    expect(raised).toEqual(['stratus oci manage']);
   });
 
   it('refuses another cloud, an unknown word, two words, and words after chris, by name', async () => {

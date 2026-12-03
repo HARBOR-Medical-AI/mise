@@ -40,6 +40,7 @@ import { HOURS_PER_MONTH } from '../controller/model.js';
 import { saveLine_compose } from '../edit/line.js';
 import { el } from '../takeover/el.js';
 import { takeoverFrame_build, type TakeoverFrame, type TakeoverView } from '../takeover/frame.js';
+import { raiseBar_make } from '../takeover/raise.js';
 import { section_make, pairs_make, headSection_make, empty_make } from '../takeover/sections.js';
 import { modePill_make, readHold_derive, type ReadHold } from '../takeover/tier.js';
 
@@ -1080,12 +1081,15 @@ export class ScriptScreen {
    * The errand's own bar, as a `path` ask borrows it beside a pane: the
    * question as its caption, one field, the verb that commits. The field is
    * hidden and emptied as it is read; the step never shows or keeps the word.
+   * The question this page asked to raise the session (`about.raise`) is the
+   * door instead, in the page's own words (takeover/raise.ts).
    *
    * @param ask - The hidden word asked.
    * @returns The bar.
    */
   protected errand_make(ask: OpenAsk): HTMLElement {
-    return this.strip.errandPlain_make(ask);
+    if (ask.about.raise === null) return this.strip.errandPlain_make(ask);
+    return raiseBar_make(ask.about.raise, ask.answer, (label: string): void => { this.hooks.voice.pill(label); }, (text: string): void => { this.log_add(text, 'answer'); });
   }
 
   /** How a line that would act is drawn in this session: asked, held, or standing. */

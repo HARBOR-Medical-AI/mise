@@ -18,6 +18,7 @@ import { type ProcPromptState, type PromptContext, type WireEnvelope } from '@fn
 import { ansi_renderHtml, html_escape } from './ansi.js';
 import { promptBar_fill, type SegmentColor } from './promptBar.js';
 import type { ExecuteOutcome, OutputChannel } from '../calypso/client.js';
+import { RAISE_PROSE, raiseTitle_derive } from '../features/takeover/raise.js';
 import { StreamLine } from './streamLine.js';
 
 /** A completion answer from the wire: candidates and the prefix they complete. */
@@ -114,6 +115,13 @@ export interface AskRequest {
   suggest?: string;
   /** Whether the input line takes focus; false when the question also stands on a pane, whose field has it. */
   focus?: boolean;
+  /**
+   * The line this page itself asks the password to raise the session for:
+   * the question is then the door, in the page's own words (takeover/raise.ts),
+   * and `message` is not shown. Set only by the page's elevation, never from a
+   * session's question.
+   */
+  raise?: string;
 }
 
 /**
@@ -644,8 +652,9 @@ export class ArgusTerminal {
       // guard is for a surface that finds itself asked anyway.
       return Promise.resolve(null);
     }
-    const kind: AskKind = request.kind;
-    this.block_append('argus-ask', `<span class="ask-glyph">?</span> ${html_escape(request.message)}`);
+    const kind: AskKind = request.raise === undefined ? request.kind : 'secret';
+    if (request.raise === undefined) this.block_append('argus-ask', `<span class="ask-glyph">?</span> ${html_escape(request.message)}`);
+    else this.block_append('argus-ask argus-raise', `<span class="ask-glyph">⚿</span> <span class="vm-raise-title">${html_escape(raiseTitle_derive(request.raise))}</span> <span class="argus-raise-prose">${html_escape(RAISE_PROSE)}</span>`);
     const asked: HTMLElement = this.output.lastElementChild as HTMLElement;
 
     return new Promise((resolve: (answer: string | null) => void): void => {
@@ -668,7 +677,7 @@ export class ArgusTerminal {
       };
       this.pendingAsk = { settle, kind };
       this.questionOpen = true;
-      this.inputGlyph.textContent = '?';
+      this.inputGlyph.textContent = request.raise === undefined ? '?' : '⚿';
       if (kind === 'secret') this.input.type = 'password';
       if ((kind === 'path' || kind === 'text') && request.suggest !== undefined) this.input.value = request.suggest;
       if (kind === 'confirm') {

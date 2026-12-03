@@ -16,7 +16,7 @@
  * @module
  */
 import type { LineStandingModel, LineState, VmCostRate, VmLimitsModel, VmSpecModel } from '@fnndsc/menu';
-import { arg_quote, line_split, line_tokens, type PromptKind, path_write, word_write, home_path, stratusPrompt_get, type StratusPrompt } from '@fnndsc/menu';
+import { arg_quote, line_split, line_tokens, type PromptKind, path_write, word_write, home_path, promptEffect_get, type StratusPrompt } from '@fnndsc/menu';
 
 /** A line of the script, with what `play --status` said of it. */
 export interface ScriptLine {
@@ -810,7 +810,7 @@ export interface AskEffect {
  * ```
  */
 export function askEffect_derive(about: AskAbout): AskEffect {
-  const prompt: StratusPrompt | null = stratusPrompt_get(about.purpose);
+  const prompt: StratusPrompt | null = promptEffect_get(about.purpose);
   if (prompt === null) return { effect: null, name: null };
   return { effect: prompt.effect, name: prompt.typed === undefined ? null : about.subject[prompt.typed] ?? null };
 }

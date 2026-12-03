@@ -226,6 +226,8 @@ describe('the TD controller screen', () => {
       ['stratus.cluster.build.prepare', 'cluster build quay: before anything bills it makes the compartment clusters/quay, the cluster and its infra-env at Red Hat, a discovery ISO with a public link valid seven days, and the infra plan; then it asks again before infra-apply, which starts billing at $0.50 an hour. Already written: its spec, on this host (cluster new); a NO keeps it and makes nothing else. Continue? [y/N]', 'YES'],
       ['stratus.cluster.build.resume', 'cluster build quay: resumes at install, 3 steps left (install, run, verify); what stands bills on at $0.50 an hour. A NO changes nothing. Continue? [y/N]', 'YES · BILL'],
       ['stratus.cluster.build.bill', 'infra-apply creates 17 resources. Billing starts at $0.50 an hour. Continue? [y/N]', 'YES · BILL'],
+      // A machine's host settings alone bill nothing: plain YES.
+      ['stratus.vm.build.host', 'vm build store: its firewall admits 80,443. Nothing bills. A NO changes nothing on the machine. Continue? [y/N]', 'YES'],
     ];
     for (const [purpose, words, pill] of asks) {
       const asked: Promise<string | null> = controller.ask_take(words, 'confirm', { mine: false, line: null, purpose, subject: { cluster: 'quay' }, raise: null });
@@ -234,6 +236,28 @@ describe('the TD controller screen', () => {
       button_named(controller.root, pill)?.click();
       expect(await asked).toBe('y');
     }
+    controller.dispose();
+    controller.root.remove();
+  });
+
+  it('the door is the page\'s own raise alone: a session\'s secret, alike in words and purpose, is a plain hidden field', async () => {
+    const { controller } = controller_make();
+    controller.clusters_take([cluster_make('quay', { protected: false, refused: {} })]);
+    controller.cluster_choose('quay');
+    const session: Promise<string | null> = controller.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'cluster build quay' }, raise: null });
+    expect(controller.root.querySelector('.vm-raise')).toBeNull();
+    const field: HTMLInputElement = controller.root.querySelector('.tdc-strip-input') as HTMLInputElement;
+    expect(field.type).toBe('password');
+    field.value = 'dummy';
+    button_named(controller.root, 'SEND')?.click();
+    expect(await session).toBe('dummy');
+    const own: Promise<string | null> = controller.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'cluster build quay' }, raise: 'cluster build quay' });
+    const door: HTMLElement = controller.root.querySelector('.tdc-strip .vm-raise') as HTMLElement;
+    expect(door.querySelector('.vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO CLUSTER BUILD QUAY');
+    expect(door.textContent).not.toContain('type it here');
+    (door.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(door, 'CONTINUE')?.click();
+    expect(await own).toBe('dummy');
     controller.dispose();
     controller.root.remove();
   });

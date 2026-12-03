@@ -703,7 +703,7 @@ async function buildNothing_answer(context: VmCommandContext, deps: VmDeps, name
   // The tenancy matches the spec declared: the build is done for it, so its line stops reading changed.
   if (context.store.record_read(name)?.built !== undefined) built_mark(context, name, spec);
   if (hostOwed.length > 0) {
-    const yes: boolean = await repl_confirm(`vm build ${name}: ${hostOwed.join('; ')}.${sshOpens} Nothing bills. A NO changes nothing on the machine. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.vmBuild, subject: { vm: name } });
+    const yes: boolean = await repl_confirm(`vm build ${name}: ${hostOwed.join('; ')}.${sshOpens} Nothing bills. A NO changes nothing on the machine. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.vmBuildHost, subject: { vm: name } });
     if (!yes) return envelope_ok(`${chalk.gray(`stopped before setting the machine up; nothing changed on it (vm build ${name} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
   }
   if (owed !== undefined || hostOwed.length > 0) return await grow_run(context, deps, name, owed, owed !== undefined ? `${name}: the plan reads nothing to do; growing the filesystems a build left ungrown\n` : '', spec);

@@ -253,7 +253,8 @@ export function surfaceTells_wire(s: Pick<SurfaceState, 'argusHost' | 'buildWatc
     // A line typed in a chell (a terminal console, or a shell elsewhere on
     // the session) whose subject this language claims: run here, answered there.
     surfaceLine_receive: async (line: string): Promise<{ rendered: string; status: 'ok' | 'error' }> => {
-      const answer: string | null = await argusLine_run(s.argusHost, line);
+      // Relayed: run here, answered there, and never opening the door on this page.
+      const answer: string | null = await argusLine_run(s.argusHost, line, undefined, 'relayed');
       if (answer === null) throw new Error('not a line of this surface');
       return { rendered: answer, status: 'ok' };
     },

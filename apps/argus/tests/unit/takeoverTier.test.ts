@@ -21,7 +21,7 @@ describe('a control that would act, in a READ session', () => {
   });
 
   it('stands for the lines that only read, a verb that merely begins like one, and in MANAGE or with no door', () => {
-    for (const line of ['vm status', 'vm cost store', 'net', 'net status scratch', 'vm builder', 'cluster plan trial', 'chris status store']) {
+    for (const line of ['vm status', 'vm cost store', 'net', 'net status scratch', 'vm builder', 'cluster plan trial', 'chris status store', 'chris deploy store --plan', 'play ~/store.mise --status']) {
       expect([line, readHold_derive(line, false, true)]).toEqual([line, null]);
     }
     expect(readHold_derive('vm build store', true, true)).toBeNull();

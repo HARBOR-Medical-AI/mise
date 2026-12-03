@@ -153,7 +153,7 @@ export function surfaceContext_make(s: Pick<SurfaceState, 'client' | 'context' |
     const password: string | null = s.tdController.active_is() ? await s.tdController.ask(request)
       : s.vmController.active_is() ? await s.vmController.ask(request)
         : s.scriptScreen.active_is() ? await s.scriptScreen.ask(request)
-          : await s.terminal.ask_open({ message, kind: 'secret', focus: true });
+          : await s.terminal.ask_open({ message, kind: 'secret', focus: true, raise: line });
     if (password === '') return false;
     if (password === null) return false;
     const answer: { granted: boolean; reason?: string } = await s.client.elevate(password);

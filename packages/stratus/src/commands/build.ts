@@ -34,7 +34,7 @@ import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, typ
 import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
 import { clusterSummary_read } from '../cluster/readout.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
-import { TIER_REFUSAL, tasks_granted } from '../tier.js';
+import { TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
 
 /** What the build verbs read from the session. */
 export interface BuildCommandContext {
@@ -407,6 +407,13 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
   const runner: JobRunner | null = runner_get();
   if (runner === null) return envelope_error('', undefined, 'cluster build: this session runs no tasks\n');
   const name: string = need.cluster.name;
+  // READ refuses before anything is asked or written, here or in the tenancy (the preparation question, the accepted
+  // build, the lock kept in the vault, the installer's account); a build already running is only followed.
+  const runningAlready: JobRecord | undefined = runner.job_get(STEPS_SOURCE, buildJob_id(name));
+  if (runningAlready === undefined || taskState_isOver(runningAlready.state)) {
+    const refused: CommandEnvelope | null = tierRefusal_get('cluster build');
+    if (refused !== null) return refused;
+  }
   const asked: string | null = await account_askWhenMissing(context, need.record, through);
   if (asked !== null) return envelope_error('', undefined, `cluster build: ${asked}\n`);
   // Nothing is made before the operator has seen all of it (AEGIS a-change-is-a-loop, clause 4): the free things a

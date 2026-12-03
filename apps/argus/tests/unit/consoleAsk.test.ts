@@ -77,3 +77,22 @@ describe('no open question', () => {
     expect(terminal.ask_abandon()).toBe(false);
   });
 });
+
+describe('the door in the transcript', () => {
+  it('is drawn only for the page\'s own raise, in the page\'s words; a session\'s secret, alike in its words, is a plain question', async () => {
+    const terminal: ArgusTerminal = console_make();
+    const session: Promise<string | null> = terminal.ask_open({ message: 'MANAGE · your password, for: vm build store · type it here', kind: 'secret' });
+    const plain: HTMLElement = [...document.querySelectorAll('.argus-ask')].at(-1) as HTMLElement;
+    expect(plain.classList.contains('argus-raise')).toBe(false);
+    expect(plain.textContent).toContain('MANAGE · your password');
+    expect(terminal.ask_settle('dummy')).toBe(true);
+    await expect(session).resolves.toBe('dummy');
+    const own: Promise<string | null> = terminal.ask_open({ message: 'MANAGE · your password, for: vm build store · type it here', kind: 'secret', raise: 'vm build store' });
+    const door: HTMLElement = document.querySelector('.argus-raise') as HTMLElement;
+    expect(door.querySelector('.vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO VM BUILD STORE');
+    expect(door.textContent).toContain('This session can only read.');
+    expect(door.textContent).not.toContain('type it here');
+    expect(terminal.ask_settle('dummy')).toBe(true);
+    await expect(own).resolves.toBe('dummy');
+  });
+});

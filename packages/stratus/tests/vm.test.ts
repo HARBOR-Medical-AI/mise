@@ -800,6 +800,8 @@ describe('vm, over the fake cloud', () => {
     surface.answers = ['n'];
     const declined: CommandEnvelope = await vm_run(reaching, ['build', 'store']);
     expect(surface.asked).toEqual(['vm build store: its firewall admits 80,443. Nothing bills. A NO changes nothing on the machine. Continue? [y/N]']);
+    // Its own purpose: it acts on the machine and bills nothing, so no surface draws it in the billing tone.
+    expect([requests.at(-1)?.purpose, requests.at(-1)?.subject]).toEqual(['stratus.vm.build.host', { vm: 'store' }]);
     expect(plain(declined.rendered)).toBe('stopped before setting the machine up; nothing changed on it (vm build store asks again)\n');
     expect(declined.model).toEqual({ kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
     expect(lines).toEqual([]);

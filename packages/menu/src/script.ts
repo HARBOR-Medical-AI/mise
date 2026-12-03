@@ -9,6 +9,8 @@
  */
 import { z } from 'zod';
 
+import { line_split } from './line.js';
+
 /** The model kind `play --status` carries. */
 export const MANIFEST_STATUS_MODEL_KIND = 'manifest.status' as const;
 
@@ -202,6 +204,8 @@ export type VmStepEvent = z.infer<typeof vmStepEventSchema>;
 export const STRATUS_PROMPT_PURPOSES = {
   /** `vm build`: go on to the apply, with its cost. Subject: `vm`. */
   vmBuild: 'stratus.vm.build',
+  /** `vm build` of what the host sets on a machine that stands (its firewall, public SSH): nothing bills. Subject: `vm`. */
+  vmBuildHost: 'stratus.vm.build.host',
   /** `chris deploy`: deploy as planned. Subject: `vm`. */
   chrisDeploy: 'stratus.chris.deploy',
   /** `chris passwd`: an account's new password, and the same again. Subject: `vm`, `account`. */
@@ -250,6 +254,7 @@ export interface StratusPrompt {
 /** Every stratus question by its purpose: what a yes does, and the name typed back to give it. */
 export const STRATUS_PROMPTS: Readonly<Record<StratusPromptPurpose, StratusPrompt>> = {
   [STRATUS_PROMPT_PURPOSES.vmBuild]: { effect: 'bills' },
+  [STRATUS_PROMPT_PURPOSES.vmBuildHost]: { effect: 'acts' },
   [STRATUS_PROMPT_PURPOSES.chrisDeploy]: { effect: 'acts' },
   [STRATUS_PROMPT_PURPOSES.chrisPasswordNew]: { effect: 'acts' },
   [STRATUS_PROMPT_PURPOSES.chrisPasswordRestart]: { effect: 'acts' },
@@ -263,21 +268,38 @@ export const STRATUS_PROMPTS: Readonly<Record<StratusPromptPurpose, StratusPromp
   [STRATUS_PROMPT_PURPOSES.clusterTeardown]: { effect: 'destroys', typed: 'cluster' },
 };
 
+/** What the engine's own file questions are for, beside stratus's: `rm -i` asking before it removes. */
+export const FS_PROMPT_PURPOSES = {
+  /** `rm -i`: remove a path, or a list of them, that cannot be had back. Subject: `path` (or the count). */
+  remove: 'fs.rm',
+} as const;
+
+/** A purpose a file question names. */
+export type FsPromptPurpose = typeof FS_PROMPT_PURPOSES[keyof typeof FS_PROMPT_PURPOSES];
+
+/** Every question a surface colours by what its yes does, stratus's and the engine's file questions. */
+const PROMPT_EFFECTS: Readonly<Record<StratusPromptPurpose | FsPromptPurpose, StratusPrompt>> = {
+  ...STRATUS_PROMPTS,
+  [FS_PROMPT_PURPOSES.remove]: { effect: 'destroys' },
+};
+
 /**
- * The stratus question a purpose names, or null for a purpose stratus does not ask.
+ * What a yes to a question does, and the name typed back, by the purpose it
+ * carries; null for a purpose no table names.
  *
  * @param purpose - The purpose a question carries; null when it carries none.
  * @returns What a yes does and the name typed back, or null.
  *
  * @example
  * ```ts
- * stratusPrompt_get('stratus.vm.teardown'); // { effect: 'destroys', typed: 'vm' }
- * stratusPrompt_get('argus.raise');         // null
+ * promptEffect_get('stratus.vm.teardown'); // { effect: 'destroys', typed: 'vm' }
+ * promptEffect_get('fs.rm');               // { effect: 'destroys' }
+ * promptEffect_get('argus.raise');         // null
  * ```
  */
-export function stratusPrompt_get(purpose: string | null): StratusPrompt | null {
-  if (purpose === null || !Object.hasOwn(STRATUS_PROMPTS, purpose)) return null;
-  return STRATUS_PROMPTS[purpose as StratusPromptPurpose];
+export function promptEffect_get(purpose: string | null): StratusPrompt | null {
+  if (purpose === null || !Object.hasOwn(PROMPT_EFFECTS, purpose)) return null;
+  return PROMPT_EFFECTS[purpose as StratusPromptPurpose | FsPromptPurpose];
 }
 
 /**
@@ -299,25 +321,57 @@ export const STRATUS_ACTING_VERBS = [
 export type StratusActingVerb = typeof STRATUS_ACTING_VERBS[number];
 
 /**
- * Whether a line is one of the stratus verbs that act outside this host: its
- * leading words are a listed verb, whole.
+ * The forms of an acting verb the engine answers at any tier, before it asks
+ * for MANAGE: they only read. `chris deploy --plan` says what a deploy would
+ * do; `play --status` reads where a script's lines stand.
+ */
+export const STRATUS_READ_FORMS: Readonly<Partial<Record<StratusActingVerb, ReadonlyArray<string>>>> = {
+  'chris deploy': ['--plan'],
+  'play': ['--status'],
+};
+
+/**
+ * The acting verb a line runs, read from its words as the engine splits them
+ * (`line_split`: quotes removed, `'vm' build` is `vm build`), or null for a
+ * line that runs none or does not split.
+ *
+ * @param line - The line.
+ * @returns The verb, or null.
+ *
+ * @example
+ * ```ts
+ * stratusActingVerb_find('"vm" build store'); // 'vm build'
+ * stratusActingVerb_find('vm builder');       // null
+ * ```
+ */
+export function stratusActingVerb_find(line: string): StratusActingVerb | null {
+  const words: string[] | null = line_split(line.trim());
+  if (words === null) return null;
+  return STRATUS_ACTING_VERBS.find((verb: StratusActingVerb): boolean => verb.split(' ').every((word: string, index: number): boolean => words[index] === word)) ?? null;
+}
+
+/**
+ * Whether a line acts outside this host, and so needs MANAGE: it runs one of
+ * the acting verbs, and not in a form the engine answers at any tier
+ * (`STRATUS_READ_FORMS`). A line that does not split is not run, so it acts
+ * on nothing.
  *
  * @param line - The line.
  * @returns True when it acts.
  *
  * @example
  * ```ts
- * stratusLine_acts('vm build store'); // true
- * stratusLine_acts('vm builder');     // false
- * stratusLine_acts('vm status');      // false
+ * stratusLine_acts('vm build store');                   // true
+ * stratusLine_acts('chris deploy store --plan');        // false
+ * stratusLine_acts('vm status');                        // false
  * ```
  */
 export function stratusLine_acts(line: string): boolean {
-  const words: string[] = line.trim().split(/\s+/);
-  return STRATUS_ACTING_VERBS.some((verb: string): boolean => {
-    const wanted: string[] = verb.split(' ');
-    return wanted.every((word: string, index: number): boolean => words[index] === word);
-  });
+  const verb: StratusActingVerb | null = stratusActingVerb_find(line);
+  if (verb === null) return false;
+  const words: string[] = line_split(line.trim()) ?? [];
+  const reads: ReadonlyArray<string> = STRATUS_READ_FORMS[verb] ?? [];
+  return !words.some((word: string): boolean => reads.some((flag: string): boolean => word === flag || word.startsWith(`${flag}=`)));
 }
 
 /** The states a VM stands in, as `vm status` words them: a kept VM's, or `found` for one the tenancy runs that this session keeps no record of. */

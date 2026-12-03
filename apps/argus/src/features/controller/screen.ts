@@ -31,6 +31,7 @@ import type { LineRefusal } from '../script/hooks.js';
 import { ASK_UNNAMED, askEffect_derive, askForm_derive, type AskAbout, type AskEffect } from '../script/model.js';
 import { el } from '../takeover/el.js';
 import { takeoverFrame_build, type TakeoverFrame, type TakeoverView } from '../takeover/frame.js';
+import { raiseBar_make } from '../takeover/raise.js';
 import { empty_make, headSection_make } from '../takeover/sections.js';
 import { modePill_make, READ_ASKS, READ_HELD, readHold_derive, type ReadHold } from '../takeover/tier.js';
 
@@ -690,8 +691,21 @@ export class TdController {
     const words: HTMLElement = el('div', 'tdc-strip-words');
     words.append(el('span', 'tdc-strip-title', 'THE ENGINE ASKS'), el('span', 'tdc-strip-text', ask.message));
     strip.append(words);
-    if (askForm_derive(ask.about, ask.kind) === 'yes-no') this.stripYesNo_append(strip, ask, effect.effect === 'bills');
+    if (ask.about.raise !== null) this.stripRaise_append(strip, ask, ask.about.raise);
+    else if (askForm_derive(ask.about, ask.kind) === 'yes-no') this.stripYesNo_append(strip, ask, effect.effect === 'bills');
     else this.stripTyped_append(strip, ask, effect);
+  }
+
+  /**
+   * The door on the strip: the question this page asked to raise the session, in the page's own words
+   * (takeover/raise.ts), never the words a question carries.
+   *
+   * @param strip - The strip.
+   * @param ask - The question standing.
+   * @param line - The line it raises for, as the page marked it.
+   */
+  private stripRaise_append(strip: HTMLElement, ask: OpenAsk, line: string): void {
+    strip.replaceChildren(raiseBar_make(line, ask.answer, (label: string): void => { this.hooks.voice.pill(label); }, (text: string): void => { this.log_add(text, 'answer'); }));
   }
 
   /**

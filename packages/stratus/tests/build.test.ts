@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type CommandEnvelope, type JobRecord, type PromptRequest } from '@fnndsc/brasa/core';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
+import { TIER_REFUSAL } from '../src/tier.js';
 import type { BuildCall, CloudBuilder, InfraPlan, PreflightCheck, TeardownStep } from '../src/cloud/builder.js';
 import { planCounts_alter, plan_count, planCounts_words, teardownStep_run } from '../src/cloud/builder.js';
 import { teardownRun_make } from '../src/cluster/teardown.js';
@@ -506,6 +507,26 @@ describe('building a cluster over the fakes', () => {
     expect((await cluster_run({ ...context, build: { ...context.build!, region: (): null => null } }, ['size'])).renderedErr).toBe('cluster size: not connected\n');
   });
 
+  it('a first build in READ is refused before anything is asked or written, here or in the tenancy', async () => {
+    const world: FakeBuildWorld = new FakeBuildWorld(0);
+    const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
+    const keeps: string[] = [];
+    const keep_write = builder.keep_write.bind(builder);
+    builder.keep_write = async (...args: Parameters<FakeCloudBuilder['keep_write']>): ReturnType<FakeCloudBuilder['keep_write']> => { keeps.push(args[0].name); return keep_write(...args); };
+    const here: ClusterCommandContext = { ...context, build: { ...context.build!, builder } };
+    record_new('fresh');
+    const before: string = JSON.stringify(store.record_read('fresh'));
+    const read: GrantedSurface = new GrantedSurface(false);
+    read.answers = ['y', 'y', 'y'];
+    surface_set(read);
+    expect((await cluster_run(here, ['build', 'fresh'])).renderedErr).toBe(`cluster build: ${TIER_REFUSAL}\n`);
+    expect(read.asked).toEqual([]);
+    expect(JSON.stringify(store.record_read('fresh'))).toBe(before);
+    expect(store.record_read('fresh')?.buildAccepted).toBeUndefined();
+    expect(keeps).toEqual([]);
+    expect(world.kept.size).toBe(0);
+  });
+
   it('cluster build stops where asked, and refuses what it cannot do', async () => {
     record_new('trial');
     surface.answers = ['y'];
@@ -514,7 +535,7 @@ describe('building a cluster over the fakes', () => {
     expect((await cluster_run(context, ['build', 'trial', '--colour'])).renderedErr).toContain("unrecognized option '--colour'");
     expect((await cluster_run(context, ['build', 'a', 'b'])).renderedErr).toContain("unexpected operand 'b'; usage: cluster build");
     surface_set(new GrantedSurface(false));
-    expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toContain('starting a task needs the tasks tier');
+    expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toBe(`cluster build: ${TIER_REFUSAL}\n`);
     const unbuildable: ClusterCommandContext = { ...context, build: { ...context.build!, deps: null } };
     expect((await cluster_run(unbuildable, ['build', 'trial'])).renderedErr).toContain('build steps are not written yet');
     runner_install(null);

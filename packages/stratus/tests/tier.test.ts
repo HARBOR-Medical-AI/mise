@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it, expect } from '@jest/globals';
 import { HeadlessSurface, surface_set } from '@fnndsc/brasa/core';
-import { STRATUS_PROMPT_PURPOSES, STRATUS_PROMPTS, stratusPrompt_get } from '@fnndsc/menu';
+import { STRATUS_PROMPT_PURPOSES, STRATUS_PROMPTS, promptEffect_get } from '@fnndsc/menu';
 import { TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../src/tier.js';
 
 /**
@@ -36,15 +36,15 @@ describe('the tier refusal', () => {
 describe('what stratus\'s questions are for', () => {
   it('names every purpose in the table, with the subject key a name typed back is read from', () => {
     for (const purpose of Object.values(STRATUS_PROMPT_PURPOSES)) expect([purpose, STRATUS_PROMPTS[purpose] !== undefined]).toEqual([purpose, true]);
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.vmTeardown)).toEqual({ effect: 'destroys', typed: 'vm' });
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.netTeardown)).toEqual({ effect: 'destroys', typed: 'network' });
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.clusterTeardown)).toEqual({ effect: 'destroys', typed: 'cluster' });
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.clusterBuildPrepare)?.effect).toBe('acts');
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.clusterBuildResume)?.effect).toBe('bills');
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.clusterBuildBill)?.effect).toBe('bills');
-    expect(stratusPrompt_get(STRATUS_PROMPT_PURPOSES.netBuild)?.effect).toBe('acts');
-    expect(stratusPrompt_get('argus.raise')).toBeNull();
-    expect(stratusPrompt_get('toString')).toBeNull();
-    expect(stratusPrompt_get(null)).toBeNull();
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.vmTeardown)).toEqual({ effect: 'destroys', typed: 'vm' });
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.netTeardown)).toEqual({ effect: 'destroys', typed: 'network' });
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.clusterTeardown)).toEqual({ effect: 'destroys', typed: 'cluster' });
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.clusterBuildPrepare)?.effect).toBe('acts');
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.clusterBuildResume)?.effect).toBe('bills');
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.clusterBuildBill)?.effect).toBe('bills');
+    expect(promptEffect_get(STRATUS_PROMPT_PURPOSES.netBuild)?.effect).toBe('acts');
+    expect(promptEffect_get('argus.raise')).toBeNull();
+    expect(promptEffect_get('toString')).toBeNull();
+    expect(promptEffect_get(null)).toBeNull();
   });
 });

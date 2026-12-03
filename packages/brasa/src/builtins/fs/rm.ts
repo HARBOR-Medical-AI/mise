@@ -25,7 +25,7 @@
 import path from 'path';
 
 import { errno_words, rm_render, vfs_fail, vfs_ok, vfsOutcome_isUnconfirmed, type HolderProof, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import { CommandEnvelope, envelope_ok, envelope_error, FS_PROMPT_PURPOSES } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import type { ListingCache } from '../../core/backend.js';
@@ -38,17 +38,20 @@ import { path_resolve, storePath_resolve } from '../utils.js';
 import { dotOperand_refuse, folderTree_remove, holderKind_isFolder, holders_say } from './entries.js';
 
 /**
- * Prompts the user for confirmation.
+ * Prompts the user for confirmation. The question names what it is for, a
+ * removal (`fs.rm`), so a surface draws its destructive control by that,
+ * never by its words.
  *
  * @param message - The prompt message.
+ * @param target - What is to go: a path, or how many.
  * @returns A Promise resolving to true if user confirms (y/Y), false otherwise.
  */
-async function prompt_confirm(message: string): Promise<boolean> {
+async function prompt_confirm(message: string, target: string): Promise<boolean> {
   // Asked through the SURFACE, never through this process's stdin. Under a
   // daemon that stdin belongs to whoever started the daemon — not to the
   // operator running `rm -i` from a browser three rooms away, who would
   // have waited forever for a question asked of somebody else's terminal.
-  return repl_confirm(message);
+  return repl_confirm(message, { purpose: FS_PROMPT_PURPOSES.remove, subject: { path: target } });
 }
 
 /**
@@ -477,7 +480,8 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
     let agreed: boolean = false;
     let unanswered: string | null = null;
     try {
-      agreed = await prompt_confirm(`rm: remove ${paths.length === 1 ? `'${paths[0]}'` : `${paths.length} items`}? (y/n): `);
+      const target: string = paths.length === 1 ? paths[0] ?? '' : `${paths.length} items`;
+      agreed = await prompt_confirm(`rm: remove ${paths.length === 1 ? `'${target}'` : target}? (y/n): `, target);
     } catch (e: unknown) {
       // A question with no answer keeps everything, the same as a no. It
       // says why, so a surface that has quietly lost its voice is not read
@@ -502,7 +506,7 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
       if (interactive) {
         let confirmed: boolean = false;
         try {
-          confirmed = await prompt_confirm(`rm: remove '${pathArg}'? (y/n): `);
+          confirmed = await prompt_confirm(`rm: remove '${pathArg}'? (y/n): `, pathArg);
         } catch (e: unknown) {
           // Abandoning is an answer, and it answers for the rest of the
           // walk: an operator who backed out of this question is not

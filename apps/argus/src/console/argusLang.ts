@@ -741,15 +741,27 @@ function paneSubject_run(host: ArgusHost, subject: string, words: readonly strin
   return null;
 }
 
+/** Where a line run on this page came from: typed or pressed here, or relayed from a shell elsewhere on the session. */
+export type LineOrigin = 'here' | 'relayed';
+
+/** What a relayed line that needs MANAGE is told: the door asks only for an act on this page. */
+export const RELAYED_MANAGE_REFUSAL: string = 'stratus oci manage: refused: a line from elsewhere on the session never asks your password on this page; say it in this page\'s console, or press the control here';
+
 /**
  * Runs one argus-language line.
  *
  * @param host - The surface bindings.
  * @param line - The raw line (already known to start with a reserved subject).
  * @param parsed - The line's words when the caller has split it already, so it is split once.
+ * @param origin - Whether it was typed or pressed here, or relayed from elsewhere on the session (which never opens the door).
  * @returns The result text to print; null when the session owns the line.
+ *
+ * @example
+ * ```ts
+ * await argusLine_run(host, 'stratus oci manage', undefined, 'relayed'); // RELAYED_MANAGE_REFUSAL in READ
+ * ```
  */
-export async function argusLine_run(host: ArgusHost, line: string, parsed?: readonly string[]): Promise<string | null> {
+export async function argusLine_run(host: ArgusHost, line: string, parsed?: readonly string[], origin: LineOrigin = 'here'): Promise<string | null> {
   const sentence: Sentence | null = parsed === undefined ? sentence_parse(line) : sentence_build(parsed);
   if (sentence === null) return null;
   const { subject, words } = sentence;
@@ -779,6 +791,8 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
     if (rest.length > 1) return 'stratus oci: takes one word, read or manage';
     const said: string | undefined = rest[0];
     if (said !== undefined && said !== 'read' && said !== 'manage') return `stratus oci: ${said}: unknown word (read looks only; manage may build, tear down and spend, after your password)`;
+    // The door opens only for an act on this page: a line relayed from a shell elsewhere never asks the password here.
+    if (said === 'manage' && origin === 'relayed' && host.manage_is() !== true) return RELAYED_MANAGE_REFUSAL;
     // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
     const mode: boolean | null = host.manage_is();
     if (mode !== null) {

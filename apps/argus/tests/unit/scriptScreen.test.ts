@@ -489,6 +489,28 @@ describe('the script screen', () => {
     screen.root.remove();
   });
 
+  it('the door is the page\'s own raise alone: a session\'s secret, alike in words and purpose, is the plain errand', async () => {
+    const { screen } = screen_make();
+    await screen.open('/scripts/chrisproject/store.mise');
+    await settle();
+    const session: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'vm build store' }, raise: null });
+    expect(screen.root.querySelector('.vm-raise')).toBeNull();
+    const plain: HTMLElement = screen.root.querySelector('.ss-body > .errand-bar') as HTMLElement;
+    expect(plain.querySelector('.errand-caption')?.textContent).toBe('MANAGE · your password, for: vm build store · type it here');
+    (plain.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(plain, 'SEND')?.click();
+    expect(await session).toBe('dummy');
+    const own: Promise<string | null> = screen.ask_take('MANAGE · your password, for: vm build store · type it here', 'secret', { mine: false, line: null, purpose: 'argus.raise', subject: { line: 'vm build store' }, raise: 'vm build store' });
+    const door: HTMLElement = screen.root.querySelector('.vm-raise') as HTMLElement;
+    expect(door.querySelector('.vm-raise-title')?.textContent).toBe('YOUR PASSWORD, TO VM BUILD STORE');
+    expect(door.textContent).not.toContain('type it here');
+    (door.querySelector('#ss-errand-input') as HTMLInputElement).value = 'dummy';
+    button_named(door, 'CONTINUE')?.click();
+    expect(await own).toBe('dummy');
+    screen.dispose();
+    screen.root.remove();
+  });
+
   it('the strip reads what a question does from its purpose, never its words: the name field, its colour, its pill', async () => {
     const { screen } = screen_make();
     await screen.open('/scripts/chrisproject/store.mise');
@@ -509,6 +531,12 @@ describe('the script screen', () => {
     expect(button_named(strip, 'SEND')).toBeDefined();
     button_named(strip, 'STOP')?.click();
     expect(await unnamed).toBe('');
+    // rm -i's question is a removal by its purpose: the destroying tone and control, as before it was typed.
+    const removal: Promise<string | null> = screen.ask_take("rm: remove 'notes.txt'? (y/n): ", 'confirm', { mine: false, line: null, purpose: 'fs.rm', subject: { path: 'notes.txt' }, raise: null });
+    expect(strip.dataset['tone']).toBe('destroy');
+    expect(button_named(strip, 'CONTINUE')?.className).toContain('tdc-pill-destroy');
+    button_named(strip, 'STOP')?.click();
+    expect(await removal).toBe('n');
     // A network built bills nothing, though its words say "bills": the plain tone.
     const net: Promise<string | null> = screen.ask_take('net build scratch: 6 to create. Nothing a network is made of bills. Continue? [y/N]', 'confirm', { mine: false, line: null, purpose: 'stratus.net.build', subject: { network: 'scratch' }, raise: null });
     expect(strip.dataset['tone']).toBe('plain');
