@@ -100,12 +100,14 @@ describe('a joblet', () => {
       sink.err_write('\x07ing\n');
       sink.data_write(accented.subarray(0, 4));
       sink.data_write(accented.subarray(4));
+      sink.data_write('x\ud83d');
+      sink.data_write('\ude00y\n');
       sink.data_write('tail\x1b[');
       return [];
     };
     await joblet_start('look x');
     expect((await ended(1)).state).toBe('done');
-    expect(runner_get()!.log_read(JOBLETS_SOURCE_ID, '1')?.replace(/^\S+ /gm, '')).toBe('OK\nwarning\ncafé\ntail\n');
+    expect(runner_get()!.log_read(JOBLETS_SOURCE_ID, '1')?.replace(/^\S+ /gm, '')).toBe('OK\nwarning\ncafé\nx😀y\ntail\n');
   });
 
   it('hands a model it answered with to its surface, and its progress too', async () => {

@@ -65,14 +65,6 @@ const AMBIENT_STRIDE: number = 3;
 /** How long an attach/detach flare quickens the pulse. */
 const FLARE_MS: number = 1500;
 
-/** One hijacked stream's text on its way to the ring. */
-interface ChannelText {
-  /** The stream read through menu's escape grammar. */
-  readonly plain: AnsiPlainStream;
-  /** Its part-line, waiting for its newline. */
-  pending: string;
-}
-
 /**
  * A bounded line buffer for output arriving while the face owns the screen.
  *
@@ -84,11 +76,10 @@ interface ChannelText {
 export class FaceLogRing {
   private lines: string[] = [];
   private unflushed: number = 0;
-  /** Each hijacked stream read as its own text: a sequence cut across its writes is read whole. */
-  private readonly streams: Record<FaceChannel, ChannelText> = {
-    out: { plain: new AnsiPlainStream(), pending: '' },
-    err: { plain: new AnsiPlainStream(), pending: '' },
-  };
+  /** Each hijacked stream read as its own text: a sequence or a character cut across its writes is read whole. */
+  private readonly streams: Record<FaceChannel, AnsiPlainStream> = { out: new AnsiPlainStream(), err: new AnsiPlainStream() };
+  /** The line on the screen not yet ended: both streams write onto it, as both write onto one terminal. */
+  private pending: string = '';
 
   /**
    * Absorbs one raw write, splitting it into stripped, stored lines.
@@ -101,10 +92,18 @@ export class FaceLogRing {
    * @param channel - Which stream wrote it.
    */
   public push(chunk: string | Uint8Array, channel: FaceChannel = 'out'): void {
-    const stream: ChannelText = this.streams[channel];
-    const text: string = stream.pending + (typeof chunk === 'string' ? stream.plain.chunk_push(chunk) : stream.plain.bytes_push(chunk));
-    const parts: string[] = text.split('\n');
-    stream.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
+    const stream: AnsiPlainStream = this.streams[channel];
+    this.words_take(typeof chunk === 'string' ? stream.chunk_push(chunk) : stream.bytes_push(chunk));
+  }
+
+  /**
+   * Puts words on the screen's lines: ended lines into the ring, the rest pending.
+   *
+   * @param words - The words, escapes already read out.
+   */
+  private words_take(words: string): void {
+    const parts: string[] = (this.pending + words).split('\n');
+    this.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
     for (const part of parts) {
       const line: string = part.split('\r').pop() ?? '';
       this.lines.push(line);
@@ -130,9 +129,15 @@ export class FaceLogRing {
   /**
    * Returns and forgets the lines not yet replayed into the normal buffer.
    *
+   * @param final - True when the screen is handed back for good: the streams
+   *   end, and the line not yet ended is replayed too, so nothing visible is lost.
    * @returns The unflushed lines, oldest first.
    */
-  public drain(): string[] {
+  public drain(final: boolean = false): string[] {
+    if (final) {
+      this.words_take(this.streams.out.stream_end() + this.streams.err.stream_end());
+      if (this.pending !== '') this.words_take('\n');
+    }
     const drained: string[] = this.unflushed === 0 ? [] : this.lines.slice(-this.unflushed);
     this.unflushed = 0;
     return drained;
@@ -507,8 +512,8 @@ export function face_stop(): void {
   writes_restore();
   if (state.mode === 'face') state.realOut('\x1b[?1049l\x1b[?25h');
   // Lines still caged in the ring (a dying boot's abort reason, say) land
-  // in the normal buffer rather than vanishing with the face.
-  for (const line of state.ring.drain()) {
+  // in the normal buffer rather than vanishing with the face, a line not yet ended too.
+  for (const line of state.ring.drain(true)) {
     state.realOut(line + '\n');
   }
   process.stdin.off('data', state.keyHandler);

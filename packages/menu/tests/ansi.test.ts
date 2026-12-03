@@ -27,6 +27,16 @@ describe('ansi_renderHtml', () => {
     expect(ansi_renderHtml('\x1b[48;2;1;2;3mbg\x1b[0m')).toContain('background');
   });
 
+  it('reads colon subparameters as their own structure: the intended colour, foreground and background', () => {
+    expect(ansi_renderHtml('\x1b[38:2::255:0:0mX')).toBe('<span style="color:#ff0000">X</span>');
+    expect(ansi_renderHtml('\x1b[48:2::0:0:255mX')).toBe('<span style="background-color:#0000ff">X</span>');
+    expect(ansi_renderHtml('\x1b[38:2:10:20:30mX')).toBe('<span style="color:#0a141e">X</span>');
+    expect(ansi_renderHtml('\x1b[38:5:196;1mX')).toBe('<span style="color:#ff0000;font-weight:bold">X</span>');
+    expect(ansi_renderHtml('\x1b[38;2;255;0;0;48;2;0;0;255mX')).toBe('<span style="color:#ff0000;background-color:#0000ff">X</span>');
+    // A colour's words are its own: what follows the colon form is the next attribute, not the colour's tail.
+    expect(ansi_renderHtml('\x1b[38:2::255:0:0;4mX')).toBe('<span style="color:#ff0000;text-decoration:underline">X</span>');
+  });
+
   it('drops cursor movement and a spinner\'s hide/show, and strips carriage returns', () => {
     expect(ansi_renderHtml('\x1b[?25la\x1b[2Kb\x1b[?25h\r')).toBe('ab');
     expect(ansi_renderHtml('\x1b]0;title\x07text')).toBe('text');

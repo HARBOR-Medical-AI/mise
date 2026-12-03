@@ -175,6 +175,22 @@ export class AnsiPlainStream {
   }
 
   /**
+   * The words held back for the next chunk (a high surrogate whose low half
+   * has not come), read without taking them: what a snapshot of a stream that
+   * may go on shows.
+   *
+   * @returns The held words, or nothing.
+   *
+   * @example
+   * ```ts
+   * const sofar: string = said + stream.heldText_peek();
+   * ```
+   */
+  public heldText_peek(): string {
+    return this.reader.heldText_peek();
+  }
+
+  /**
    * Ends the text; a sequence left open is control, and dropped.
    *
    * @returns The last words.

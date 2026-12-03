@@ -63,10 +63,8 @@ export class RowCounter {
     for (const token of tokens) {
       if (token.kind === 'text') this.words_take(token.text, columns);
       else if (token.kind === 'cursorSave') this.saved = { ...this.place };
-      else if (token.kind === 'cursorRestore' && this.saved !== null) {
-        this.place = this.saved;
-        this.saved = null;
-      }
+      // A terminal keeps the saved place after a restore: a second restore with no new save returns there again.
+      else if (token.kind === 'cursorRestore' && this.saved !== null) this.place = { ...this.saved };
     }
     return this.place.row - before;
   }

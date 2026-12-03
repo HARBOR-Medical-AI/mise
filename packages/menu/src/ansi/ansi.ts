@@ -107,66 +107,90 @@ function color256_resolve(index: number): string {
 }
 
 /**
- * Applies one SGR parameter sequence to a display state.
+ * A colour as CSS, from its red, green and blue.
+ *
+ * @param r - Red, 0–255.
+ * @param g - Green, 0–255.
+ * @param b - Blue, 0–255.
+ * @returns The `#rrggbb` colour.
+ */
+function rgb_format(r: number, g: number, b: number): string {
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+/** An extended colour as read: the colour, and how many words it took. */
+interface ColourRead {
+  /** The `#rrggbb` colour, or null for a mode not known. */
+  readonly color: string | null;
+  /** The words it took, its mode included. */
+  readonly used: number;
+}
+
+/**
+ * The colour an extended colour's words name: `5;n` (a palette index) or
+ * `2;r;g;b` (direct). In the `:` form (`38:2::r:g:b`, `38:2:r:g:b`,
+ * `38:5:n`) the words are the subparameters of one parameter, and a direct
+ * colour may carry a colour-space word (empty, or an id) before its three.
+ *
+ * @param words - The words after 38 or 48: the mode first.
+ * @param colon - Whether they came as subparameters (`:`) rather than parameters (`;`).
+ * @returns The colour and how many words it used, or null for a mode not known.
+ */
+function colour_read(words: ReadonlyArray<number | null>, colon: boolean): ColourRead {
+  const mode: number = words[0] ?? 0;
+  if (mode === 5) return { color: color256_resolve(words[1] ?? 0), used: 2 };
+  if (mode !== 2) return { color: null, used: 1 };
+  // `38:2:<space>:r:g:b` (six words with the mode) names a colour space first; `38:2:r:g:b` and `38;2;r;g;b` do not.
+  const rgb: ReadonlyArray<number | null> = colon && words.length >= 5 ? words.slice(2, 5) : words.slice(1, 4);
+  return { color: rgb_format(rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0), used: 4 };
+}
+
+/**
+ * Applies one SGR attribute (not an extended colour) to a display state.
  *
  * @param state - The state to mutate.
- * @param params - The numeric SGR parameters.
+ * @param code - The attribute's number.
  */
-function sgr_apply(state: SgrState, params: number[]): void {
+function attribute_apply(state: SgrState, code: number): void {
+  if (code === 0) Object.assign(state, state_initial());
+  else if (code === 1) state.bold = true;
+  else if (code === 2) state.dim = true;
+  else if (code === 3) state.italic = true;
+  else if (code === 4) state.underline = true;
+  else if (code === 7) state.inverse = true;
+  else if (code === 27) state.inverse = false;
+  else if (code === 22) { state.bold = false; state.dim = false; }
+  else if (code === 23) state.italic = false;
+  else if (code === 24) state.underline = false;
+  else if (code >= 30 && code <= 37) state.fg = BASE_COLORS[code - 30] ?? null;
+  else if (code >= 90 && code <= 97) state.fg = BASE_COLORS[code - 90 + 8] ?? null;
+  else if (code === 39) state.fg = null;
+  else if (code >= 40 && code <= 47) state.bg = BASE_COLORS[code - 40] ?? null;
+  else if (code >= 100 && code <= 107) state.bg = BASE_COLORS[code - 100 + 8] ?? null;
+  else if (code === 49) state.bg = null;
+}
+
+/**
+ * Applies one SGR sequence to a display state.
+ *
+ * @param state - The state to mutate.
+ * @param params - Its parameters, each with its `:` subparameters (the grammar's reading).
+ */
+function sgr_apply(state: SgrState, params: ReadonlyArray<ReadonlyArray<number | null>>): void {
   for (let index: number = 0; index < params.length; index++) {
-    const code: number = params[index] ?? 0;
-    if (code === 0) {
-      Object.assign(state, state_initial());
-    } else if (code === 1) {
-      state.bold = true;
-    } else if (code === 2) {
-      state.dim = true;
-    } else if (code === 3) {
-      state.italic = true;
-    } else if (code === 4) {
-      state.underline = true;
-    } else if (code === 7) {
-      state.inverse = true;
-    } else if (code === 27) {
-      state.inverse = false;
-    } else if (code === 22) {
-      state.bold = false;
-      state.dim = false;
-    } else if (code === 23) {
-      state.italic = false;
-    } else if (code === 24) {
-      state.underline = false;
-    } else if (code >= 30 && code <= 37) {
-      state.fg = BASE_COLORS[code - 30] ?? null;
-    } else if (code >= 90 && code <= 97) {
-      state.fg = BASE_COLORS[code - 90 + 8] ?? null;
-    } else if (code === 39) {
-      state.fg = null;
-    } else if (code >= 40 && code <= 47) {
-      state.bg = BASE_COLORS[code - 40] ?? null;
-    } else if (code >= 100 && code <= 107) {
-      state.bg = BASE_COLORS[code - 100 + 8] ?? null;
-    } else if (code === 49) {
-      state.bg = null;
-    } else if (code === 38 || code === 48) {
-      const mode: number = params[index + 1] ?? 0;
-      let color: string | null = null;
-      if (mode === 5) {
-        color = color256_resolve(params[index + 2] ?? 0);
-        index += 2;
-      } else if (mode === 2) {
-        const r: number = params[index + 2] ?? 0;
-        const g: number = params[index + 3] ?? 0;
-        const b: number = params[index + 4] ?? 0;
-        color = `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
-        index += 4;
-      }
-      if (code === 38) {
-        state.fg = color;
-      } else {
-        state.bg = color;
-      }
+    const parameter: ReadonlyArray<number | null> = params[index] ?? [];
+    const code: number = parameter[0] ?? 0;
+    if (code !== 38 && code !== 48) {
+      attribute_apply(state, code);
+      continue;
     }
+    const colon: boolean = parameter.length > 1;
+    // The `;` form spreads the colour over the parameters that follow; the `:` form holds it in this one.
+    const words: Array<number | null> = colon ? parameter.slice(1) : params.slice(index + 1, index + 5).map((one: ReadonlyArray<number | null>): number | null => one[0] ?? null);
+    const read: ColourRead = colour_read(words, colon);
+    if (!colon) index += Math.min(read.used, words.length);
+    if (code === 38) state.fg = read.color;
+    else state.bg = read.color;
   }
 }
 

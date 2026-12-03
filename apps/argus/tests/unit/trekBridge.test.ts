@@ -67,10 +67,11 @@ describe('the bridge', () => {
     const { bridge } = bridge_make();
     const harness = bridge.harness_get();
     harness.text_take('\x1b[3');
-    harness.text_take('1mKlingon\x1b[0m at 1,7 fires\x07\n');
+    harness.text_take('1mKlingon\ud83d');
+    harness.text_take('\ude00\x1b[0m at 1,7 fires\x07\n');
     await bridge.frames_settle();
     const lines: string[] = [...bridge.root.querySelectorAll('.tb-log-line')].map((one: Element): string => one.textContent ?? '');
-    expect(lines.some((one: string): boolean => one.includes('Klingon at 1,7 fires'))).toBe(true);
+    expect(lines.some((one: string): boolean => one.includes('Klingon😀 at 1,7 fires'))).toBe(true);
     expect(lines.some((one: string): boolean => /\[3|1m|\x07/.test(one))).toBe(false);
     bridge.root.remove();
   });

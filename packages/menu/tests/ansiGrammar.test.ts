@@ -79,10 +79,10 @@ function text_random(random: () => number, longest: number): string {
 
 describe('the grammar, class by class', () => {
   const cases: Array<[string, string, AnsiToken[]]> = [
-    ['SGR', `${ESC}[1;32mok`, [{ kind: 'sgr', params: [1, 32], raw: `${ESC}[1;32m` }, { kind: 'text', text: 'ok' }]],
-    ['SGR reset, empty', `${ESC}[m`, [{ kind: 'sgr', params: [0], raw: `${ESC}[m` }]],
-    ['SGR 256 and colon truecolour', `${ESC}[38;5;196m${ESC}[38:2::1:2:3m`, [{ kind: 'sgr', params: [38, 5, 196], raw: `${ESC}[38;5;196m` }, { kind: 'sgr', params: [38, 2, 0, 1, 2, 3], raw: `${ESC}[38:2::1:2:3m` }]],
-    ['C1 CSI SGR', '\u009b31mx', [{ kind: 'sgr', params: [31], raw: '\u009b31m' }, { kind: 'text', text: 'x' }]],
+    ['SGR', `${ESC}[1;32mok`, [{ kind: 'sgr', params: [[1], [32]], raw: `${ESC}[1;32m` }, { kind: 'text', text: 'ok' }]],
+    ['SGR reset, empty', `${ESC}[m`, [{ kind: 'sgr', params: [[null]], raw: `${ESC}[m` }]],
+    ['SGR 256 and colon truecolour', `${ESC}[38;5;196m${ESC}[38:2::1:2:3m`, [{ kind: 'sgr', params: [[38], [5], [196]], raw: `${ESC}[38;5;196m` }, { kind: 'sgr', params: [[38, 2, null, 1, 2, 3]], raw: `${ESC}[38:2::1:2:3m` }]],
+    ['C1 CSI SGR', '\u009b31mx', [{ kind: 'sgr', params: [[31]], raw: '\u009b31m' }, { kind: 'text', text: 'x' }]],
     ['private CSI is not SGR', `${ESC}[>4;2m`, [{ kind: 'control', family: 'csi', final: 'm', params: '>4;2', payload: '', truncated: false, terminated: true }]],
     ['erase', `${ESC}[2K`, [{ kind: 'control', family: 'csi', final: 'K', params: '2', payload: '', truncated: false, terminated: true }]],
     ['cursor hide', `${ESC}[?25l`, [{ kind: 'control', family: 'csi', final: 'l', params: '?25', payload: '', truncated: false, terminated: true }]],
@@ -103,11 +103,11 @@ describe('the grammar, class by class', () => {
     ['two-byte Fe/Fs', `${ESC}M${ESC}c`, [{ kind: 'control', family: 'esc', final: 'M', params: '', payload: '', truncated: false, terminated: true }, { kind: 'control', family: 'esc', final: 'c', params: '', payload: '', truncated: false, terminated: true }]],
     ['lone C1', 'a\u0085b', [{ kind: 'text', text: 'a' }, { kind: 'control', family: 'c1', final: '\u0085', params: '', payload: '', truncated: false, terminated: true }, { kind: 'text', text: 'b' }]],
     ['CAN aborts a CSI', `${ESC}[31\u0018x`, [{ kind: 'text', text: 'x' }]],
-    ['C0 inside a CSI is executed, the CSI goes on', `${ESC}[3\n1mx`, [{ kind: 'text', text: '\n' }, { kind: 'sgr', params: [31], raw: `${ESC}[31m` }, { kind: 'text', text: 'x' }]],
-    ['ESC inside a CSI opens the next', `${ESC}[3${ESC}[1mx`, [{ kind: 'sgr', params: [1], raw: `${ESC}[1m` }, { kind: 'text', text: 'x' }]],
+    ['C0 inside a CSI is executed, the CSI goes on', `${ESC}[3\n1mx`, [{ kind: 'text', text: '\n' }, { kind: 'sgr', params: [[31]], raw: `${ESC}[31m` }, { kind: 'text', text: 'x' }]],
+    ['ESC inside a CSI opens the next', `${ESC}[3${ESC}[1mx`, [{ kind: 'sgr', params: [[1]], raw: `${ESC}[1m` }, { kind: 'text', text: 'x' }]],
     ['an ESC that is not ST ends a string and opens the next', `${ESC}]0;t${ESC}[1mx`, [
       { kind: 'control', family: 'osc', final: '', params: '', payload: '0;t', truncated: false, terminated: false },
-      { kind: 'sgr', params: [1], raw: `${ESC}[1m` }, { kind: 'text', text: 'x' },
+      { kind: 'sgr', params: [[1]], raw: `${ESC}[1m` }, { kind: 'text', text: 'x' },
     ]],
     ['a DCS closed by C1 ST cannot swallow what follows (Codex r2 #5)', `${ESC}Pq\u009cREPORT${ESC}]0;t${ESC}\\END`, [
       { kind: 'control', family: 'dcs', final: '', params: '', payload: 'q', truncated: false, terminated: true },
@@ -132,6 +132,106 @@ describe('the grammar, class by class', () => {
   });
 });
 
+/** Words, each standing for itself in what is stripped: astral, combining, wide, a BOM, controls a reader keeps. */
+const WORDS: string[] = ['plain ', 'é', '😀', '👩‍💻', '漢字', '\n', '\r', 'a\tb', '[1m]', '\ufeff', 'x\u0007', '~'];
+
+/** Whole sequences, each standing for nothing in what is stripped, read class by class in the corpus above. */
+const CONTROLS: string[] = [
+  `${ESC}[1;32m`, `${ESC}[38:2::255:0:0m`, `${ESC}[48;2;1;2;3m`, `${ESC}[2K`, `${ESC}[?25l`, `${ESC}[2 q`, '\u009b31m',
+  `${ESC}]8;;https://x/😀${ESC}\\`, `${ESC}]0;t\u0007`, '\u009d2;t😀\u009c', `${ESC}Pq#0~😀${ESC}\\`, `${ESC}Xs${ESC}\\`,
+  `${ESC}^p\u009c`, `${ESC}_a${ESC}\\`, `${ESC}(B`, `${ESC}#8`, `${ESC}7`, `${ESC}8`, `${ESC}M`, `${ESC}[3\u0018`, '\u0085',
+];
+
+/**
+ * A text made of known words and whole sequences, with the words a reader must see in it: an oracle that
+ * is not the grammar.
+ *
+ * @param random - The generator.
+ * @returns The text and its words.
+ */
+function text_compose(random: () => number): { text: string; words: string } {
+  let text: string = '';
+  let words: string = '';
+  const parts: number = Math.floor(random() * 14);
+  for (let part: number = 0; part < parts; part += 1) {
+    if (random() < 0.5) {
+      const word: string = WORDS[Math.floor(random() * WORDS.length)] as string;
+      text += word;
+      words += word;
+    } else {
+      text += CONTROLS[Math.floor(random() * CONTROLS.length)] as string;
+    }
+  }
+  return { text, words };
+}
+
+describe('any cut reads as the literal words (independent oracle)', () => {
+  it('strings cut at UTF-16 boundaries, a surrogate pair split between its halves included', () => {
+    const random: () => number = random_make(31);
+    for (let round: number = 0; round < 400; round += 1) {
+      const { text, words } = text_compose(random);
+      expect(ansi_strip(text)).toBe(words);
+      for (const chunks of textChunkings_list(text, round)) {
+        const plain: AnsiPlainStream = new AnsiPlainStream();
+        const said: string[] = chunks.map((chunk: string): string => plain.chunk_push(chunk));
+        said.push(plain.stream_end());
+        expect(said.join('')).toBe(words);
+        // No piece handed over ends between the halves of a pair: each one encodes as the words do.
+        expect(said.map((piece: string): string => Buffer.from(piece, 'utf-8').toString('utf-8')).join('')).toBe(words);
+      }
+    }
+  });
+
+  it('bytes cut at byte boundaries, a character split across writes, a leading BOM kept', () => {
+    const random: () => number = random_make(32);
+    const encoder: TextEncoder = new TextEncoder();
+    for (let round: number = 0; round < 300; round += 1) {
+      const { text, words } = text_compose(random);
+      for (const chunks of byteChunkings_list(encoder.encode(`\ufeff${text}`), round)) {
+        const plain: AnsiPlainStream = new AnsiPlainStream();
+        expect(chunks.map((chunk: Uint8Array): string => plain.bytes_push(chunk)).join('') + plain.stream_end()).toBe(`\ufeff${words}`);
+      }
+    }
+  });
+
+  it('a BOM opens a byte stream as a character, as the string face reads it', () => {
+    const plain: AnsiPlainStream = new AnsiPlainStream();
+    expect(plain.bytes_push(new TextEncoder().encode('\ufeffHello')) + plain.stream_end()).toBe('\ufeffHello');
+  });
+
+  it('a chunk ending between a pair\'s halves hands the pair over whole with the next', () => {
+    const reader: AnsiTokenizer = new AnsiTokenizer();
+    expect(reader.chunk_push('a\ud83d')).toEqual([{ kind: 'text', text: 'a' }]);
+    expect(reader.heldText_peek()).toBe('\ud83d');
+    expect(reader.chunk_push('\ude00b')).toEqual([{ kind: 'text', text: '😀b' }]);
+    expect(reader.chunk_push('\ud83d')).toEqual([]);
+    expect(reader.stream_end()).toEqual([{ kind: 'text', text: '\ud83d' }]);
+  });
+});
+
+describe('a payload is counted in the UTF-8 bytes of whole code points', () => {
+  it('4094 ASCII and an emoji fill 4098 bytes: the emoji is left out whole, never half', () => {
+    const tokens: AnsiToken[] = ansi_tokenize(`${ESC}]${'a'.repeat(4094)}😀${ESC}\\`);
+    const osc: AnsiToken | undefined = tokens[0];
+    expect(osc?.kind === 'control' ? [osc.payload.length, osc.truncated] : null).toEqual([4094, true]);
+  });
+
+  it('4092 ASCII and an emoji fill exactly 4096 bytes, kept; cut between its halves, still kept whole', () => {
+    const text: string = `${ESC}]${'a'.repeat(4092)}😀${ESC}\\`;
+    for (const chunks of [[text], [text.slice(0, 4095), text.slice(4095)]]) {
+      const reader: AnsiTokenizer = new AnsiTokenizer();
+      const tokens: AnsiToken[] = [...chunks.flatMap((chunk: string): AnsiToken[] => reader.chunk_push(chunk)), ...reader.stream_end()];
+      const osc: AnsiToken | undefined = tokens[0];
+      expect(osc?.kind === 'control' ? [Buffer.byteLength(osc.payload), osc.payload.endsWith('😀'), osc.truncated] : null).toEqual([4096, true, false]);
+    }
+  });
+
+  it('a lone surrogate half in a payload is kept as U+FFFD, never as a dangling half', () => {
+    const osc: AnsiToken | undefined = ansi_tokenize(`${ESC}]a\ud83db\ude00${ESC}\\`)[0];
+    expect(osc?.kind === 'control' ? osc.payload : null).toBe('a\ufffdb\ufffd');
+  });
+});
+
 describe('any cut reads as the whole (property)', () => {
   it('strings cut at UTF-16 boundaries: the same tokens, the same words', () => {
     const random: () => number = random_make(20261202);
@@ -153,7 +253,8 @@ describe('any cut reads as the whole (property)', () => {
     for (let round: number = 0; round < 800; round += 1) {
       const text: string = text_random(random, 50);
       const bytes: Uint8Array = encoder.encode(text);
-      const whole: AnsiToken[] = ansi_tokenize(new TextDecoder().decode(bytes));
+      // The text the bytes encode, not a decoder's reading of them: a decoder that drops a leading U+FEFF is not the oracle.
+      const whole: AnsiToken[] = ansi_tokenize(text);
       for (const chunks of byteChunkings_list(bytes, round)) expect(streamedBytes_tokens(chunks)).toEqual(whole);
     }
   });

@@ -78,14 +78,18 @@ export interface AnsiTextToken {
  *
  * @example
  * ```ts
- * const token: AnsiSgrToken = { kind: 'sgr', params: [38, 5, 196], raw: '\x1b[38;5;196m' };
+ * const token: AnsiSgrToken = { kind: 'sgr', params: [[38, 2, null, 255, 0, 0]], raw: '\x1b[38:2::255:0:0m' };
  * ```
  */
 export interface AnsiSgrToken {
   /** What it is. */
   readonly kind: 'sgr';
-  /** Its parameters, `;` and `:` both separating; an empty one is 0. */
-  readonly params: number[];
+  /**
+   * Its parameters as written: one entry per `;`-separated parameter, each the
+   * list of its `:`-separated subparameters (`38:2::255:0:0` is one entry of
+   * six, its colour space empty), an empty one null. `ESC [ m` is `[[null]]`.
+   */
+  readonly params: ReadonlyArray<ReadonlyArray<number | null>>;
   /** The sequence as written, for a reader that passes colour on. */
   readonly raw: string;
 }
@@ -169,27 +173,49 @@ function c0_executes(code: number): boolean {
   return code <= 0x1f && code !== ESC && code !== CAN && code !== SUB;
 }
 
+/** What a lone surrogate half stands for in a payload: U+FFFD, as UTF-8 writes it (3 bytes). */
+const REPLACEMENT: string = '\ufffd';
+
 /**
- * The UTF-8 bytes a UTF-16 code unit stands for, counted per unit so a count
- * never depends on where a text was cut: a surrogate half counts 2, a pair 4.
+ * Whether a code unit is the first half of a surrogate pair.
  *
  * @param code - The code unit.
+ * @returns True for 0xD800–0xDBFF.
+ */
+function high_is(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+/**
+ * Whether a code unit is the second half of a surrogate pair.
+ *
+ * @param code - The code unit.
+ * @returns True for 0xDC00–0xDFFF.
+ */
+function low_is(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/**
+ * The UTF-8 bytes a whole code point below U+10000 (not a surrogate) takes.
+ *
+ * @param code - The code point.
  * @returns 1, 2 or 3.
  */
 function utf8Bytes_count(code: number): number {
   if (code < 0x80) return 1;
-  if (code < 0x800 || (code >= 0xd800 && code <= 0xdfff)) return 2;
-  return 3;
+  return code < 0x800 ? 2 : 3;
 }
 
 /**
- * An SGR sequence's parameters as numbers.
+ * An SGR sequence's parameters, their subparameters kept apart.
  *
- * @param params - The parameter code units (`1;38:5:196`).
- * @returns The numbers; an empty parameter is 0, and `ESC [ m` is `[0]`.
+ * @param params - The parameter code units (`1;38:2::255:0:0`).
+ * @returns One list per `;` parameter, of its `:` subparameters; an empty one is null.
  */
-function sgrParams_parse(params: string): number[] {
-  return params.split(/[;:]/).map((part: string): number => (part === '' ? 0 : Number(part)));
+function sgrParams_parse(params: string): Array<Array<number | null>> {
+  return params.split(';').map((parameter: string): Array<number | null> =>
+    parameter.split(':').map((part: string): number | null => (part === '' ? null : Number(part))));
 }
 
 /**
@@ -213,6 +239,8 @@ export class AnsiTokenizer {
   private ignoring: boolean = false;
   private payload: string = '';
   private payloadBytes: number = 0;
+  /** A payload's high surrogate whose low half has not come yet. */
+  private payloadHigh: string = '';
   private truncated: boolean = false;
   private raw: string = '';
   private text: string = '';
@@ -234,7 +262,7 @@ export class AnsiTokenizer {
     if (this.decoder !== null) this.units_read(this.decoder.decode());
     this.decoder = null;
     this.units_read(chunk);
-    return this.out_take();
+    return this.out_take(false);
   }
 
   /**
@@ -249,9 +277,10 @@ export class AnsiTokenizer {
    * ```
    */
   public bytes_push(bytes: Uint8Array): AnsiToken[] {
-    this.decoder ??= new TextDecoder('utf-8');
+    // A leading U+FEFF is a character of the text, as the string face reads it, not a mark to drop.
+    this.decoder ??= new TextDecoder('utf-8', { ignoreBOM: true });
     this.units_read(this.decoder.decode(bytes, { stream: true }));
-    return this.out_take();
+    return this.out_take(false);
   }
 
   /**
@@ -271,7 +300,7 @@ export class AnsiTokenizer {
     if (this.state === 'string' || this.state === 'stringEsc') this.string_dispatch(false);
     else if (this.state !== 'ground') this.control_emit(this.state === 'escInter' ? 'nf' : this.state === 'csi' ? 'csi' : 'esc', '', this.params + this.intermediates, false);
     this.state = 'ground';
-    return this.out_take();
+    return this.out_take(true);
   }
 
   /**
@@ -302,16 +331,40 @@ export class AnsiTokenizer {
    * ```
    */
   public heldSize_get(): number {
-    return this.params.length + this.intermediates.length + this.payload.length + this.raw.length;
+    return this.params.length + this.intermediates.length + this.payload.length + this.payloadHigh.length + this.raw.length + this.text.length;
   }
 
   /**
-   * Hands over what has been read, the pending words last.
+   * The words held back for the next chunk (a high surrogate whose low half
+   * has not come), read without taking them: what a snapshot of a stream
+   * shows of a text that may go on.
    *
+   * @returns The held words, or nothing.
+   *
+   * @example
+   * ```ts
+   * reader.chunk_push('a\ud83d'); // [{ kind: 'text', text: 'a' }]
+   * reader.heldText_peek();        // '\ud83d'
+   * ```
+   */
+  public heldText_peek(): string {
+    return this.text;
+  }
+
+  /**
+   * Hands over what has been read, the pending words last. A chunk that ends
+   * on a high surrogate keeps it back for the next, so a character cut
+   * between its halves is handed over whole.
+   *
+   * @param final - True at the end of the text: nothing is kept back.
    * @returns The tokens.
    */
-  private out_take(): AnsiToken[] {
+  private out_take(final: boolean): AnsiToken[] {
+    const last: number = this.text.charCodeAt(this.text.length - 1);
+    const kept: string = !final && this.text !== '' && high_is(last) ? this.text.slice(-1) : '';
+    if (kept !== '') this.text = this.text.slice(0, -1);
     this.text_flush();
+    this.text = kept;
     const out: AnsiToken[] = this.out;
     this.out = [];
     return out;
@@ -355,6 +408,7 @@ export class AnsiTokenizer {
     this.ignoring = false;
     this.payload = '';
     this.payloadBytes = 0;
+    this.payloadHigh = '';
     this.truncated = false;
     this.raw = '';
   }
@@ -550,7 +604,10 @@ export class AnsiTokenizer {
   }
 
   /**
-   * Keeps payload code units until the byte bound; past it they are only counted out.
+   * Keeps payload code points until the byte bound, counted in the UTF-8
+   * bytes each whole code point takes; past it they are only counted out. A
+   * surrogate pair cut across chunks is held until its second half comes; a
+   * half alone is kept as U+FFFD, so no payload ever holds a dangling half.
    *
    * @param units - The code units.
    * @param from - The first.
@@ -558,14 +615,34 @@ export class AnsiTokenizer {
    */
   private payload_add(units: string, from: number, to: number): void {
     for (let index: number = from; index < to && !this.truncated; index += 1) {
-      const bytes: number = utf8Bytes_count(units.charCodeAt(index));
-      if (this.payloadBytes + bytes > ANSI_PAYLOAD_KEPT_BYTES) {
-        this.truncated = true;
-        break;
+      const code: number = units.charCodeAt(index);
+      const unit: string = units[index];
+      if (this.payloadHigh !== '') {
+        const high: string = this.payloadHigh;
+        this.payloadHigh = '';
+        if (low_is(code)) { this.codePoint_keep(high + unit, 4); continue; }
+        this.codePoint_keep(REPLACEMENT, 3);
       }
-      this.payloadBytes += bytes;
-      this.payload += units[index];
+      if (high_is(code)) this.payloadHigh = unit;
+      else if (low_is(code)) this.codePoint_keep(REPLACEMENT, 3);
+      else this.codePoint_keep(unit, utf8Bytes_count(code));
     }
+  }
+
+  /**
+   * Keeps one code point of a payload, or marks the payload truncated when it does not fit.
+   *
+   * @param point - The code point, as UTF-16.
+   * @param bytes - The UTF-8 bytes it takes.
+   */
+  private codePoint_keep(point: string, bytes: number): void {
+    if (this.truncated) return;
+    if (this.payloadBytes + bytes > ANSI_PAYLOAD_KEPT_BYTES) {
+      this.truncated = true;
+      return;
+    }
+    this.payloadBytes += bytes;
+    this.payload += point;
   }
 
   /**
@@ -588,6 +665,8 @@ export class AnsiTokenizer {
    * @param terminated - Whether ST (or BEL, for OSC) ended it.
    */
   private string_dispatch(terminated: boolean): void {
+    if (this.payloadHigh !== '') this.codePoint_keep(REPLACEMENT, 3);
+    this.payloadHigh = '';
     this.token_emit({ kind: 'control', family: this.family, final: '', params: '', payload: this.payload, truncated: this.truncated, terminated });
     this.state = 'ground';
     this.sequence_clear();

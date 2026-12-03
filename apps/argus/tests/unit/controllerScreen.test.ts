@@ -62,12 +62,12 @@ const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve
 describe('the TD controller screen', () => {
   it('reads the running line\'s output as one stream: an escape or a CRLF cut across chunks is never words', () => {
     const { controller } = controller_make();
-    const text: string = '\x1b[32mdownloading\x1b[0m 3 of 9\r\nal\x1b]8;;https://x\x07most\x1b]8;;\x07 there\n';
+    const text: string = '\x1b[32mdownloading😀\x1b[0m 3 of 9\r\nal\x1b]8;;https://x\x07most\x1b]8;;\x07 there\n';
     for (const chunks of textChunkings_list(text, 21)) {
       const said: string[] = [];
       (controller as unknown as { log_add: (text: string) => void }).log_add = (line: string): void => { said.push(line); };
       for (const chunk of chunks) controller.output_take(chunk);
-      expect(said).toEqual(['downloading 3 of 9', 'almost there']);
+      expect(said).toEqual(['downloading😀 3 of 9', 'almost there']);
     }
     controller.dispose();
     controller.root.remove();

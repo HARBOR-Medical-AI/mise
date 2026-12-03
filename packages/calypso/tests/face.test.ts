@@ -61,20 +61,32 @@ describe('FaceLogRing', () => {
     expect(ring.tail(1)).toEqual(['failed']);
   });
 
-  it('reads each stream whole however its writes cut it: escapes and characters split across writes, the two streams apart (Codex r2 #6)', () => {
-    const out: string = '\x1b[32mOK\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x07\nnext\r\x1b[2Kdone\n';
-    const err: string = 'warn \x1bPq#0~\x1b\\ing\n';
-    for (const chunks of textChunkings_list(out, 5)) {
-      const ring: FaceLogRing = new FaceLogRing();
-      const errBytes: Uint8Array[] = byteChunkings_list(new TextEncoder().encode(`é${err}`), chunks.length).at(-1) ?? [];
-      chunks.forEach((chunk: string, at: number): void => {
-        ring.push(chunk, 'out');
-        if (errBytes[at] !== undefined) ring.push(errBytes[at] as Uint8Array, 'err');
-      });
-      for (const rest of errBytes.slice(chunks.length)) ring.push(rest, 'err');
-      expect(ring.tail(5).filter((line: string): boolean => line !== 'éwarn ing')).toEqual(['OK link', 'done']);
-      expect(ring.tail(5)).toContain('éwarn ing');
+  it('reads a stream whole however its writes cut it, as text or as bytes: escapes and astral characters split across writes', () => {
+    const text: string = '\x1b[32mOK😀\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x07\nnext\r\x1b[2Kdone👩‍💻\nwarn \x1bPq#0~\x1b\\ing\n';
+    const lines: string[] = ['OK😀 link', 'done👩‍💻', 'warn ing'];
+    for (const channel of ['out', 'err'] as const) {
+      for (const chunks of textChunkings_list(text, 5)) {
+        const ring: FaceLogRing = new FaceLogRing();
+        for (const chunk of chunks) ring.push(chunk, channel);
+        expect(ring.tail(5)).toEqual(lines);
+      }
+      for (const chunks of byteChunkings_list(new TextEncoder().encode(text), 6)) {
+        const ring: FaceLogRing = new FaceLogRing();
+        for (const chunk of chunks) ring.push(chunk, channel);
+        expect(ring.tail(5)).toEqual(lines);
+      }
     }
+  });
+
+  it('keeps both streams on the one screen line they share, in the order written, and a final drain replays the line not yet ended', () => {
+    const ring: FaceLogRing = new FaceLogRing();
+    ring.push('warning', 'err');
+    ring.push('\n', 'out');
+    ring.push('\x1b[31mhalf', 'out');
+    ring.push(' done', 'err');
+    expect(ring.drain()).toEqual(['warning']);
+    expect(ring.drain(true)).toEqual(['half done']);
+    expect(ring.drain(true)).toEqual([]);
   });
 
   it('forgets the oldest lines past its capacity', () => {

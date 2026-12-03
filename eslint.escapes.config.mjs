@@ -9,8 +9,9 @@
  * `AnsiTokenizer`. A second pattern drifts from the grammar and breaks on
  * whatever it did not think of (a split write, an OSC link, a sixel, the C1
  * spellings), so this forbids the obvious reintroductions: a regular
- * expression that names ESC or the C1 CSI (as an escape, `\x1b` `\u001b`
- * `\u{1b}` `\033` `\x9b` `\u009b`, or as the raw byte), a `RegExp` built
+ * expression that names ESC or a C1 control that opens or ends a sequence
+ * (as an escape, `\x1b` `\u001b` `\u{1b}` `\033` `\x9b` `\u009d`, or as
+ * the raw byte), a `RegExp` built
  * from such a string, and the npm strippers. A character class that refuses
  * every control character (a name check, `[\u0000-\u001f]`) is a different
  * truth and stays where it is. Writing an escape (`'\x1b[31m'`) stays anyone's; reading
@@ -37,18 +38,21 @@ import tseslint from 'typescript-eslint';
 
 /**
  * What a pattern may not name, as an esquery regular expression over a
- * regex literal's source or a string's cooked value: ESC and the C1 CSI,
- * spelled as escapes or written raw.
+ * regex literal's source or a string's cooked value: ESC and the C1 controls
+ * that open or end a sequence (CSI 0x9B, OSC 0x9D, DCS 0x90, SOS 0x98, PM
+ * 0x9E, APC 0x9F, ST 0x9C), spelled as escapes (`\x9d`, `\u009d`,
+ * `\u{9d}`) or written raw. A C1 escape that ends a range (`\u007f-\u009f`,
+ * a class refusing every control) is a name check, not a reading, and passes.
  */
 const ESCAPE_PATTERN =
-  '/\\\\x1b|\\\\u001b|\\\\u\\{1b\\}|\\\\033|\\\\x9b|\\\\u009b|\\x1b|\\x9b/i';
+  '/\\\\x1b|\\\\u001b|\\\\u\\{1b\\}|\\\\033|(?<!-)\\\\x9[08b-f]|(?<!-)\\\\u009[08b-f]|(?<!-)\\\\u\\{9[08b-f]\\}|\\x1b|[\\x90\\x98\\x9b-\\x9f]/i';
 
 const MESSAGE =
   'Terminal escapes are read by menu\'s grammar only (packages/menu/src/ansi/): use ansi_strip, ansi_width, ansi_present, AnsiPlainStream or AnsiTokenizer from @fnndsc/menu.';
 
 export default [
   {
-    files: ['packages/*/src/**/*.ts', 'apps/*/src/**/*.ts', 'packages/*/scripts/**/*.mjs', 'apps/*/scripts/**/*.mjs'],
+    files: ['packages/*/src/**/*.{ts,mts,cts}', 'apps/*/src/**/*.{ts,mts,cts}', 'packages/*/scripts/**/*.mjs', 'apps/*/scripts/**/*.mjs'],
     ignores: [
       // The grammar itself.
       'packages/menu/src/ansi/**',

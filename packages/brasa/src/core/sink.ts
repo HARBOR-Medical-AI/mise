@@ -220,13 +220,16 @@ class DataCapture {
   }
 
   /**
-   * Everything kept so far: the text stream is ended first, nothing being left to finish it.
+   * Everything kept so far, as a snapshot: reading it changes nothing, so a
+   * sequence or a character the writes are in the middle of is still read
+   * whole when they go on. A sequence open now is control and shows nothing;
+   * a high surrogate held for its other half shows as it would end.
    *
    * @returns The bytes.
    */
   public buffer_get(): Buffer {
-    this.text_add(this.plain.stream_end());
-    return Buffer.concat(this.chunks);
+    const held: string = this.plain.heldText_peek();
+    return Buffer.concat(held === '' ? this.chunks : [...this.chunks, Buffer.from(held, 'utf-8')]);
   }
 
   /**

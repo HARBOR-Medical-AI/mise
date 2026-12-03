@@ -43,11 +43,11 @@ describe('the console\'s stream line', () => {
   });
 
   it('draws the same however the chunks cut the text: an escape, a link, a CRLF cut in two', () => {
-    const text: string = '\x1b[32mok\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x07\r\n\x1b[1mbold\x1b[22m\r[-]\rdone\nlast';
+    const text: string = '\x1b[32mok😀\x1b[0m \x1b]8;;https://x\x07link👩‍💻\x1b]8;;\x07\r\n\x1b[1mbold\x1b[22m\r[-]\rdone\nlast';
     const whole = line_make();
     whole.line.chunk_write('data', text);
     whole.line.stream_close();
-    expect(whole.committed).toEqual([`${GREEN}ok</span> link`, 'done', 'last']);
+    expect(whole.committed).toEqual([`${GREEN}ok😀</span> link👩‍💻`, 'done', 'last']);
     for (const chunks of textChunkings_list(text, 31)) {
       const cut = line_make();
       for (const chunk of chunks) cut.line.chunk_write('data', chunk);

@@ -56,7 +56,7 @@ describe('RowCounter', () => {
       for (const chunk of chunks) counter.count(chunk);
       expect([counter.rows_get(), counter.column_get()]).toEqual([5, 0]);
     }
-    const accented: string = `é${text}é`;
+    const accented: string = `😀${text}é👩‍💻`;
     const wholeAccented = new RowCounter({ columns: 4 });
     wholeAccented.count(accented);
     for (const chunks of byteChunkings_list(new TextEncoder().encode(accented), 12)) {
@@ -73,6 +73,28 @@ describe('RowCounter', () => {
     counter.count('sxyz\x1b');
     counter.count('[u');
     expect(counter.column_get()).toBe(1);
+  });
+
+  it('an astral character takes one column however a write cuts it, row and column alike', () => {
+    const text: string = '😀👍🏽ab😀\n😀😀😀😀😀';
+    for (const chunks of textChunkings_list(text, 13)) {
+      const counter = new RowCounter({ columns: 4 });
+      for (const chunk of chunks) counter.count(chunk);
+      // 😀 👍 🏽 a | b 😀, then 😀😀😀😀 | 😀: the modifier is a code point of its own, as the counter counts them.
+      expect([counter.rows_get(), counter.column_get()]).toEqual([3, 1]);
+    }
+  });
+
+  it('a second restore with no new save returns to the saved place again, as a terminal does', () => {
+    const counter = new RowCounter({ columns: 80 });
+    counter.count('ab\x1b7');
+    counter.count('cd\x1b8');
+    expect(counter.column_get()).toBe(2);
+    counter.count('efgh\x1b8');
+    expect(counter.column_get()).toBe(2);
+    counter.count('\x1b[s\nxy\x1b[u');
+    counter.count('\x1b[u');
+    expect([counter.rows_get(), counter.column_get()]).toEqual([0, 2]);
   });
 
   it('a reset forgets a sequence a write left open', () => {

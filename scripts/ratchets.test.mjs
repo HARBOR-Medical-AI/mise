@@ -196,7 +196,17 @@ const lints = [
     planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts'] },
   ...[ESCAPE_REGEX, ESCAPE_RAW, ESCAPE_EXCUSED].map((text) => ({
     script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-syntax', text, clean: ESCAPE_CLEAN, extra: SEAM_SCRIPTS,
-    planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts', 'packages/alpha/scripts/planted.mjs', 'apps/beta/scripts/planted.mjs'],
+    planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts', 'packages/alpha/src/planted.mts', 'apps/beta/src/deep/planted.cts', 'packages/alpha/scripts/planted.mjs', 'apps/beta/scripts/planted.mjs'],
+  })),
+  // Each C1 control that opens or ends a sequence (CSI, OSC, DCS, SOS, PM, APC, ST), spelled as an escape and written raw.
+  ...['9b', '9d', '90', '98', '9e', '9f', '9c'].flatMap((code) => [
+    `export const cut = (text) => text.replace(/\\x${code}[^\\x07]*/g, '');\n`,
+    `export const cut = (text) => text.split(new RegExp('\\\\u00${code}'));\n`,
+    `export const cut = (text) => text.replace(/${String.fromCharCode(parseInt(code, 16))}[^a]*/g, '');\n`,
+  ]).map((text) => ({
+    script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-syntax', text, clean: ESCAPE_CLEAN,
+    extra: [...SEAM_SCRIPTS, ['apps/beta/src/deep/clean.ts', ESCAPE_CLEAN]],
+    planted: ['packages/alpha/src/planted.ts'],
   })),
 ];
 for (const lint of lints) {

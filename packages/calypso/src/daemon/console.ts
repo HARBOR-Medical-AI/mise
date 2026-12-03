@@ -10,7 +10,7 @@
  *
  * @module
  */
-import { FaceLogRing } from './face.js';
+import { FaceLogRing, type FaceChannel } from './face.js';
 
 /** The hijacked writes and the ring that holds what they carried. */
 interface CageState {
@@ -29,13 +29,14 @@ let cage: CageState | null = null;
 export function consoleCage_start(): void {
   if (cage !== null) return;
   const ring: FaceLogRing = new FaceLogRing();
-  const capture = ((chunk: string | Uint8Array): boolean => {
-    ring.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+  // Each stream read as its own text (a sequence or a character cut across its writes is read whole), into one ring.
+  const capture = (channel: FaceChannel): typeof process.stdout.write => (chunk: string | Uint8Array): boolean => {
+    ring.push(chunk, channel);
     return true;
-  }) as typeof process.stdout.write;
+  };
   cage = { ring, stdoutWrite: process.stdout.write, stderrWrite: process.stderr.write };
-  process.stdout.write = capture;
-  process.stderr.write = capture as typeof process.stderr.write;
+  process.stdout.write = capture('out');
+  process.stderr.write = capture('err');
 }
 
 /**
@@ -48,7 +49,7 @@ export function consoleCage_stop(): string[] {
   if (cage === null) return [];
   process.stdout.write = cage.stdoutWrite;
   process.stderr.write = cage.stderrWrite;
-  const held: string[] = cage.ring.drain();
+  const held: string[] = cage.ring.drain(true);
   cage = null;
   return held;
 }
