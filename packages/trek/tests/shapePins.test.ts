@@ -98,30 +98,78 @@ const BOT_COMMANDS: string[][] = [
   ['destruct'], ['?'], ['nonsense'], ['dump'], ['srscan', '?'],
 ];
 
+/** The game lengths and skill levels the bot plays, every one of the C's tables. */
+const LENGTHS: string[] = ['short', 'medium', 'long'];
+const SKILLS: string[] = ['novice', 'fair', 'good', 'expert', 'commodore', 'impossible'];
+
+/** What a bot's script chose: the length, the skill, and the commands' indices in BOT_COMMANDS, in order. */
+interface BotChoice {
+  /** The game's length. */
+  length: string;
+  /** The skill level. */
+  skill: string;
+  /** The commands played, as indices into BOT_COMMANDS. */
+  commands: number[];
+}
+
 /**
- * Writes a bot's script for a seed: a game's length and skill, then commands drawn by a small LCG.
+ * Chooses a bot's game by its number, deterministically: every length and skill in turn, and the whole command
+ * table walked from a starting point that moves with the game, so each game plays every command and the games
+ * start from different ones.
  *
- * @param seed - The bot's seed.
+ * @param game - The game's number, from 1.
+ * @returns The choice.
+ */
+function botChoice_make(game: number): BotChoice {
+  const commands: number[] = [];
+  for (let i: number = 0; i < 70; i++) commands.push((game * 7 + i) % BOT_COMMANDS.length);
+  return { length: LENGTHS[game % LENGTHS.length] as string, skill: SKILLS[game % SKILLS.length] as string, commands };
+}
+
+/**
+ * Writes a bot's script: the game's length and skill, a password, the commands, then the end.
+ *
+ * @param choice - The bot's choice.
  * @returns The answers, in order.
  */
-function botScript_make(seed: number): string[] {
-  let state: number = seed * 7919 + 13;
-  const next = (n: number): number => { state = (state * 1103515245 + 12345) % 2147483648; return state % n; };
-  const script: string[] = ['', ['short', 'medium', 'long'][next(3)] as string, ['novice', 'fair', 'good', 'expert'][next(4)] as string, 'pw'];
-  for (let i: number = 0; i < 70; i++) script.push(...(BOT_COMMANDS[next(BOT_COMMANDS.length)] as string[]));
+function botScript_make(choice: BotChoice): string[] {
+  const script: string[] = ['', choice.length, choice.skill, 'pw'];
+  for (const index of choice.commands) script.push(...(BOT_COMMANDS[index] as string[]));
   script.push('terminate', 'yes', 'no');
   return script;
 }
 
 describe('seeded bot games: each transcript as it was before the routines were split', () => {
+  it('the bots between them choose every command, every length and every skill', () => {
+    const choices: BotChoice[] = Array.from({ length: 40 }, (_unused: unknown, i: number): BotChoice => botChoice_make(i + 1));
+    expect(new Set(choices.flatMap((c: BotChoice): number[] => c.commands)).size).toBe(BOT_COMMANDS.length);
+    expect(BOT_COMMANDS).toHaveLength(40);
+    expect([...new Set(choices.map((c: BotChoice): string => c.length))].sort()).toEqual([...LENGTHS].sort());
+    expect([...new Set(choices.map((c: BotChoice): string => c.skill))].sort()).toEqual([...SKILLS].sort());
+    for (const c of choices) expect(new Set(c.commands).size).toBe(BOT_COMMANDS.length);
+  });
+
   for (let seed: number = 1; seed <= 40; seed++) {
     it(`seed ${seed}`, async () => {
-      const { terminal, shown } = terminal_make(botScript_make(seed));
+      const { terminal, shown } = terminal_make(botScript_make(botChoice_make(seed)));
       const code: number = await trek_play(terminal, { seed, fast: 1, trace: seed % 5 === 0 ? 1 : 0, styled: false }, { saved: null });
       const text: string = shown();
       expect({ code, length: text.length, hash: createHash('sha256').update(text).digest('hex'), tail: text.slice(-400) }).toMatchSnapshot();
     }, 30_000);
   }
+});
+
+describe('TrekIO.double_scan: the character after a number is the next one read', () => {
+  it('after an exponent, a bare e, a signed e, and none', async () => {
+    const read: unknown[] = [];
+    for (const line of ['1e2!X', '1e!X', '2E+3;Y', '-4.5e-1 Z', '7x', 'e5', '+.', '3.']) {
+      const { terminal } = terminal_make([line]);
+      const io = new TrekIO(terminal);
+      const scanned = await io.double_scan();
+      read.push([line, scanned, String.fromCharCode(await io.getchar())]);
+    }
+    expect(read).toMatchSnapshot();
+  });
 });
 
 describe('printf: arguments taken in order, lazily', () => {

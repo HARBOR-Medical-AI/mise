@@ -50,10 +50,12 @@ function latin1_read(bytes: Buffer, from: number, to: number): string {
 
 /** A kind of file known by its first bytes (and, for one, its name). */
 interface MagicSign {
-  /** Whether the bytes (and the name) are of this kind. */
-  bytes_match: (bytes: Buffer, name: string) => boolean;
+  /** Whether the bytes are of this kind. */
+  bytes_match: (bytes: Buffer) => boolean;
   /** What the file is. */
   kind: string;
+  /** What the file is by its name too, for a kind its name can say more of. */
+  kind_name?: (name: string) => string;
 }
 
 /**
@@ -64,11 +66,20 @@ interface MagicSign {
  */
 const gzip_is = (bytes: Buffer): boolean => byte_read(bytes, 0) === 0x1f && byte_read(bytes, 1) === 0x8b;
 
+/**
+ * What gzip data is by its name: a NIfTI volume when the name ends `.nii.gz`.
+ *
+ * @param name - The file's name.
+ * @returns The kind.
+ */
+function gzipKind_name(name: string): string {
+  return /\.nii\.gz$/i.test(name) ? 'gzip compressed data, a NIfTI volume by its name' : 'gzip compressed data';
+}
+
 /** The kinds known by their first bytes, tried in order: the first that matches is the answer. */
 const MAGIC_SIGNS: ReadonlyArray<MagicSign> = [
   { bytes_match: (bytes: Buffer): boolean => bytes.length > 132 && latin1_read(bytes, 128, 132) === 'DICM', kind: 'DICOM medical image (part 10, with preamble)' },
-  { bytes_match: (bytes: Buffer, name: string): boolean => gzip_is(bytes) && /\.nii\.gz$/i.test(name), kind: 'gzip compressed data, a NIfTI volume by its name' },
-  { bytes_match: gzip_is, kind: 'gzip compressed data' },
+  { bytes_match: gzip_is, kind: 'gzip compressed data', kind_name: (name: string): string => gzipKind_name(name) },
   { bytes_match: (bytes: Buffer): boolean => bytes.length >= 348 && (latin1_read(bytes, 344, 348) === 'n+1\0' || latin1_read(bytes, 344, 348) === 'ni1\0'), kind: 'NIfTI-1 neuroimaging volume' },
   { bytes_match: (bytes: Buffer): boolean => bytes.length >= 8 && latin1_read(bytes, 4, 8) === 'n+2\0', kind: 'NIfTI-2 neuroimaging volume' },
   { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === '\x89PNG', kind: 'PNG image' },
@@ -89,7 +100,7 @@ const MAGIC_SIGNS: ReadonlyArray<MagicSign> = [
 /** What a file is, by its first bytes. */
 export function magic_derive(bytes: Buffer, name: string = ''): string {
   if (bytes.length === 0) return 'empty';
-  for (const sign of MAGIC_SIGNS) if (sign.bytes_match(bytes, name)) return sign.kind;
+  for (const sign of MAGIC_SIGNS) if (sign.bytes_match(bytes)) return sign.kind_name === undefined ? sign.kind : sign.kind_name(name);
   const head: Buffer = bytes.subarray(0, 4096);
   if (printable_count(head) / head.length > 0.95) return textKind_derive(head);
   return 'data';

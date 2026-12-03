@@ -134,11 +134,11 @@ function fish_spawn(fish: Fish[], size: Parameters<GameProgram['step']>[0], rand
  *
  * @param fish - The fish, moved and culled in place.
  * @param clock - The step count.
- * @param cols - The pane's width.
+ * @param size - The pane's size.
  */
-function fish_swim(fish: Fish[], clock: number, cols: number): void {
+function fish_swim(fish: Fish[], clock: number, size: Parameters<GameProgram['step']>[0]): void {
   for (const f of fish) if (clock % f.speed === 0) f.col += f.right ? 1 : -1;
-  for (let i: number = fish.length - 1; i >= 0; i--) { const f: Fish = fish[i] as Fish; if (f.col < -5 || f.col > cols + 2) fish.splice(i, 1); }
+  for (let i: number = fish.length - 1; i >= 0; i--) { const f: Fish = fish[i] as Fish; if (f.col < -5 || f.col > size.cols + 2) fish.splice(i, 1); }
 }
 
 /**
@@ -174,7 +174,7 @@ export function aquarium_make(): GameProgram {
     step: (size, random): void => {
       clock += 1;
       fish_spawn(fish, size, random);
-      fish_swim(fish, clock, size.cols);
+      fish_swim(fish, clock, size);
       if (random() < 0.3) bubble_blow(fish, bubbles, random);
       bubbles_rise(bubbles);
     },

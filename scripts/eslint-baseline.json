@@ -356,7 +356,7 @@
     "local/file-overview-sections": 279
   },
   "packages/trek": {
-    "@typescript-eslint/naming-convention": 234,
+    "@typescript-eslint/naming-convention": 233,
     "@typescript-eslint/no-confusing-void-expression": 3,
     "@typescript-eslint/no-floating-promises": 1,
     "@typescript-eslint/no-unnecessary-condition": 17,

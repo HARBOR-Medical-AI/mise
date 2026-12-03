@@ -75,8 +75,8 @@ import { win } from './win.js';
  * @param y - The sector column of the star blowing up (used only when `x` is not negative).
  */
 export async function snova(t: Trek, x: number, y: number): Promise<void> {
-  const { Ship, Now, Game }: TrekState = t.s;
-  const { qx, qy, ix, iy, q, here }: SnovaSite = x < 0 ? snovaRandom_site(t, x) : { qx: Ship.quadx, qy: Ship.quady, ix: x, iy: y, q: t.s.Quad[Ship.quadx][Ship.quady], here: true };
+  const { Now, Game }: TrekState = t.s;
+  const { qx, qy, ix, iy, q, here }: SnovaSite = x < 0 ? snovaRandom_site(t, x) : snovaHere_site(t, x, y);
   if (here) {
     /* supernova is in same quadrant as Enterprise */
     if (snovaAlert_say(t, ix, iy)) await snovaOverride_fail(t);
@@ -122,6 +122,21 @@ interface SnovaSite {
   q: Quad;
   /** Whether it is the Enterprise's quadrant (C's `f`). */
   here: boolean;
+}
+
+/**
+ * The site of a supernova the Enterprise caused: its own quadrant, read once, and the star's sector.
+ *
+ * @param t - The game.
+ * @param x - The star's sector row.
+ * @param y - The star's sector column.
+ * @returns The site.
+ */
+function snovaHere_site(t: Trek, x: number, y: number): SnovaSite {
+  /* current quadrant */
+  const qx: number = t.s.Ship.quadx;
+  const qy: number = t.s.Ship.quady;
+  return { qx, qy, ix: x, iy: y, q: t.s.Quad[qx][qy], here: true };
 }
 
 /**
