@@ -14,6 +14,7 @@
  * @module
  */
 import type { ClosingCause, PromptContext, WireEnvelope, WatchState, LaneTelemetry, CubeTelemetry, JobsStateTelemetry } from '@fnndsc/menu';
+import { gamesChimeSchema, gamesShowSchema } from '@fnndsc/menu';
 
 import { buildMatch_wire } from './buildMatch.js';
 import { consoleZoom_set, consoleZoomSet_install, consoleZoom_toggle, drawer_wire, zoom_wire } from './consoleDrawer.js';
@@ -76,7 +77,7 @@ export function surfaceInstruments_wire(s: Pick<SurfaceState, 'attached' | 'buil
       // chell takes the screen); `--pane`, or the transcript, which has no
       // screen to play on, runs it in the GAMES pane.
       if (envelope.model?.kind === 'games.show') {
-        const pane: boolean = (envelope.model.data as { pane?: boolean } | undefined)?.pane === true;
+        const pane: boolean = gamesShowSchema.safeParse(envelope.model.data).data?.pane === true;
         if (pane || s.consoleMode === null || !s.consoleMode.terminal_is()) s.terminal.line_note(s.gamesPane.show(envelope.model.data));
       }
     }
@@ -269,8 +270,8 @@ export function surfaceTells_wire(s: Pick<SurfaceState, 'argusHost' | 'buildWatc
     ambient_receive: (envelope: WireEnvelope): void => {
       // A chime (timer, leave): noted in the console, and spoken.
       if (envelope.model?.kind === 'games.chime') {
-        const text: unknown = (envelope.model.data as { text?: unknown } | null)?.text;
-        if (typeof text === 'string') { s.terminal.line_note(`🔔 ${text}`); voice_say({ text }); }
+        const chime = gamesChimeSchema.safeParse(envelope.model.data);
+        if (chime.success) { s.terminal.line_note(`🔔 ${chime.data.text}`); voice_say({ text: chime.data.text }); }
         return;
       }
       // A task's end, or a joblet's (`[1]+ Done  pull …`), or a joblet

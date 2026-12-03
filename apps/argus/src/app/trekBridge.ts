@@ -12,6 +12,8 @@
  * A module of the host, shaped as the GAMES pane's: the host hands in its
  * context and reads the bridge's verbs.
  */
+import { gamesTrekSchema } from '@fnndsc/menu';
+
 import type { SurfaceAsk } from '../calypso/client.js';
 import { TrekBridge } from '../features/trek/bridge.js';
 import type { BridgeVoice, CueName } from '../features/trek/cues.js';
@@ -102,7 +104,8 @@ export function trekBridge_wire(context: Pick<HostContext, 'client'>): TrekBridg
       // The operator's own command, never instrument traffic: the daemon lets it ask its questions.
       const outcome = await context.client.line_execute(line, { operator: true });
       const ended = outcome.envelopes.find((envelope) => envelope.model?.kind === 'games.trek');
-      opened.harness_get().end(typeof (ended?.model?.data as { exit?: number } | undefined)?.exit === 'number' ? (ended?.model?.data as { exit: number }).exit : 0);
+      // How the game ended, read by shape; an end that does not read is a clean one, as before.
+      opened.harness_get().end(gamesTrekSchema.safeParse(ended?.model?.data).data?.exit ?? 0);
     } catch {
       opened.harness_get().end(1);
     } finally {

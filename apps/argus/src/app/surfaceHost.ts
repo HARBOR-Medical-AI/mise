@@ -13,7 +13,7 @@
  *
  * @module
  */
-import { ansi_strip, type WireEnvelope } from '@fnndsc/menu';
+import { ansi_strip, ANSWER_MODEL_KINDS, elements_read, pluginInstanceRowSchema, runScheduledSchema, type WireEnvelope } from '@fnndsc/menu';
 
 import { binView_wire } from './binView.js';
 import { browser_wire } from './browser.js';
@@ -341,10 +341,10 @@ export function surfaceRecents_wire(s: Pick<SurfaceState, 'birth_record' | 'clie
       .then((outcome: ExecuteOutcome): void => {
         const names: string[] = [];
         for (const envelope of outcome.envelopes) {
-          if (envelope.model?.kind !== 'plugininstance.list' || !Array.isArray(envelope.model.data)) continue;
-          for (const row of envelope.model.data as Array<{ pluginName?: unknown; pluginVersion?: unknown; owner?: unknown }>) {
-            if (typeof row.pluginName !== 'string' || typeof row.pluginVersion !== 'string') continue;
-            if (s.promptUser !== null && typeof row.owner === 'string' && row.owner !== s.promptUser) continue;
+          if (envelope.model?.kind !== ANSWER_MODEL_KINDS.pluginInstanceList) continue;
+          // Row by row, by shape: a row without a plugin's name and version is left out, the rest kept.
+          for (const row of elements_read(envelope.model.data, pluginInstanceRowSchema).kept) {
+            if (s.promptUser !== null && row.owner !== undefined && row.owner !== s.promptUser) continue;
             if (row.pluginName === 'pl-dircopy') continue;
             const name: string = `${row.pluginName}-v${row.pluginVersion}`;
             if (!names.includes(name)) names.push(name);
@@ -450,9 +450,9 @@ export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catal
     const scheduled: WireEnvelope | undefined = outcome.envelopes.find(
       (envelope: WireEnvelope): boolean => envelope.model?.kind === 'run.scheduled' || envelope.model?.kind === 'pipeline.scheduled',
     );
-    const data: { feedId?: unknown } | undefined = scheduled?.model?.data as { feedId?: unknown } | undefined;
-    if (typeof data?.feedId === 'number') {
-      panel.run_show(data.feedId);
+    const landed = runScheduledSchema.safeParse(scheduled?.model?.data);
+    if (landed.success) {
+      panel.run_show(landed.data.feedId);
       return;
     }
     const refusal: string = ansi_strip(outcome.envelopes

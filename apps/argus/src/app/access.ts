@@ -14,7 +14,7 @@
  * user and what to refresh once something changed.
  */
 import type { WireEnvelope } from '@fnndsc/menu';
-import { arg_quote, POSIX_IDENTITY_MODEL_KIND, posixIdentityModelSchema, type PosixGroup } from '@fnndsc/menu';
+import { ANSWER_MODEL_KINDS, arg_quote, elements_read, fsAclBlockSchema, POSIX_IDENTITY_MODEL_KIND, posixIdentityModelSchema, type PosixGroup } from '@fnndsc/menu';
 
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskChoice, PaneAskRequest } from '../features/ask/paneAsk.js';
@@ -59,8 +59,9 @@ export interface AccessVerbs {
  */
 export function holders_extract(outcome: ExecuteOutcome): FeedHolders | null {
   for (const envelope of outcome.envelopes as ReadonlyArray<WireEnvelope>) {
-    if (envelope.model?.kind !== 'fs.acl') continue;
-    const block = (envelope.model.data as Array<{ usernames?: string[]; groups?: string[]; public?: boolean }>)[0];
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsAcl) continue;
+    // Read by shape, block by block: the feed's block, or none when it does not read.
+    const block = elements_read(envelope.model.data, fsAclBlockSchema).kept[0];
     if (block === undefined) return null;
     return { users: block.usernames ?? [], groups: block.groups ?? [], public: block.public === true };
   }

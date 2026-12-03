@@ -11,8 +11,8 @@
  */
 import { pipelineDiagramModelSchema, DAG_MODEL_KINDS, type PipelineDiagramModel, type PipelineDiagramNode, type WireEnvelope, arg_quote } from '@fnndsc/menu';
 
+import { answerListings_extract, type Listed } from '../calypso/answerModel.js';
 import type { ArgusClient, ExecuteOutcome } from '../calypso/client.js';
-import type { FsListing } from '../features/files/entries.js';
 import { ChrisSpace, type SceneNode } from '../scene/chrisSpace.js';
 
 /** How long each pipeline holds the stage. */
@@ -139,12 +139,8 @@ export class PipelineCycler {
  */
 export function cyclerNames_seed(client: Pick<ArgusClient, 'line_execute'>, cycler: Pick<PipelineCycler, 'names_set'>): void {
   void client.line_execute('ls /bin', { silent: true, observe: false }).then((outcome: ExecuteOutcome): void => {
-    const listing: WireEnvelope | undefined = outcome.envelopes.find(
-      (envelope: WireEnvelope): boolean => envelope.model?.kind === 'fs.listing',
-    );
-    const data: FsListing[] | undefined = listing?.model?.data as FsListing[] | undefined;
-    const names: string[] = (data ?? [])
-      .flatMap((entry: FsListing) => entry.items)
+    const names: string[] = answerListings_extract(outcome)
+      .flatMap((entry: Listed) => entry.items)
       .filter((item): boolean => item.type === 'pipeline')
       .map((item): string => item.name);
     cycler.names_set(names);

@@ -37,6 +37,14 @@ describe('the dashboard tiles', () => {
     expect(keys(await dashboardTiles_build(hooks(30, contribution(10)))())).toEqual(['files', 'analyses', 'pacs', 'panes', 'universe', 'help', 'notes', 'console']);
   });
 
+  it('reads home by shape: a malformed entry is left out, a model of the wrong shape is no listing, never a throw', async () => {
+    const answer = (data: unknown) => async (): Promise<ExecuteOutcome> => ({ envelopes: [{ status: 'ok', rendered: '', model: { kind: 'fs.listing', data } }] } as unknown as ExecuteOutcome);
+    const figure = async (data: unknown): Promise<string | undefined> => (await dashboardTiles_build({ ...hooks(0), ask: answer(data) })()).find((t) => t.key === 'files')?.figures[0]?.text;
+    expect(await figure([{ path: '/home/u', items: [{ name: 'a', type: 'dir' }, { name: 7, type: 'dir' }, { name: 'b', type: 'file' }] }])).toBe('2 ENTRIES');
+    expect(await figure(null)).toBe('0 ENTRIES');
+    expect(await figure([{ path: '/home/u', items: 'nonsense' }])).toBe('0 ENTRIES');
+  });
+
   it('lets a composition say what FILES holds, and says something neutral without one', async () => {
     const alone = await dashboardTiles_build(hooks(3))();
     expect(alone.find((t) => t.key === 'files')?.about.text).toBe('Your home: the files this session holds.');

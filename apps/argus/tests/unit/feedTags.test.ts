@@ -24,7 +24,7 @@ describe('the lines a tag is hung by', () => {
   });
 
   it('reads the tag names from ls /proc/tags and a feed\'s tags from getfattr', () => {
-    expect(tagNames_extract(outcome({ kind: 'fs.listing', data: [{ path: '/proc/tags', items: [{ name: 'urgent' }, { name: 'qc' }] }] }))).toEqual(['urgent', 'qc']);
+    expect(tagNames_extract(outcome({ kind: 'fs.listing', data: [{ path: '/proc/tags', items: [{ name: 'urgent', type: 'dir' }, { name: 'qc', type: 'dir' }] }] }))).toEqual(['urgent', 'qc']);
     expect(tagNames_extract(outcome({ kind: 'fs.cwd', data: {} }))).toEqual([]);
     expect(feedTags_extract(outcome({ kind: 'fs.xattr', data: [{ path: 'feed_12', feedId: 12, tags: ['urgent'] }] }))).toEqual(['urgent']);
   });

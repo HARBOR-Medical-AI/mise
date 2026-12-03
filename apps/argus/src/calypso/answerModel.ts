@@ -22,7 +22,7 @@
  * @module
  */
 
-import { ansi_strip } from '@fnndsc/menu';
+import { ansi_strip, ANSWER_MODEL_KINDS, fsListings_read } from '@fnndsc/menu';
 
 /**
  * An answer as these readings see it: its envelopes, each with what it rendered and the model it carries.
@@ -105,7 +105,9 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
 }
 
 /**
- * The listings an `ls` answered.
+ * The listings an `ls` answered, each block and entry read by shape
+ * (`fsListings_read`): a malformed block or entry is left out, every other
+ * one kept.
  *
  * @param answer - The answer.
  * @returns Them, or none.
@@ -117,8 +119,8 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
  */
 export function answerListings_extract(answer: AnswerEnvelopes): Listed[] {
   for (const envelope of answer.envelopes) {
-    if (envelope.model?.kind !== 'fs.listing' || !Array.isArray(envelope.model.data)) continue;
-    return (envelope.model.data as unknown[]).filter((one: unknown): one is Listed => typeof one === 'object' && one !== null && typeof (one as { path?: unknown }).path === 'string' && Array.isArray((one as { items?: unknown }).items));
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsListing) continue;
+    return [...fsListings_read(envelope.model.data).blocks];
   }
   return [];
 }
