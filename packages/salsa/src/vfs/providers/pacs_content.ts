@@ -15,7 +15,30 @@ import {
   series_extractFromStudy,
   study_findByUID,
   series_findByUID,
+  path_normalize,
 } from "./pacsHelpers.js";
+
+/**
+ * A virtual path's components: rooted, a trailing slash dropped, empty
+ * components left out.
+ *
+ * @param pathStr - The path, with or without its leading slash.
+ * @returns The components.
+ */
+function virtualPath_split(pathStr: string): string[] {
+  return path_normalize(pathStr).split("/").filter(Boolean);
+}
+
+/**
+ * Whether a path's components name a file of a series:
+ * `net/pacs/queries/<query>/<study>/<series>/<file>`.
+ *
+ * @param parts - The path's components.
+ * @returns True when the path has that shape.
+ */
+function seriesFilePath_isShaped(parts: string[]): boolean {
+  return !(parts.length !== 7 || parts[0] !== "net" || parts[1] !== "pacs" || parts[2] !== "queries");
+}
 
 /**
  * Reads virtual file content under '/net/pacs'.
@@ -31,13 +54,8 @@ export async function pacsVfs_read(
   queryResult_fetch: (queryId: number) => Promise<PACSQueryDecodedResult | null>
 ): Promise<Result<string>> {
   try {
-    let effectivePath: string = pathStr.startsWith("/") ? pathStr : "/" + pathStr;
-    if (effectivePath.length > 1 && effectivePath.endsWith("/")) {
-      effectivePath = effectivePath.slice(0, -1);
-    }
-
-    const parts: string[] = effectivePath.split("/").filter(Boolean);
-    if (parts.length !== 7 || parts[0] !== "net" || parts[1] !== "pacs" || parts[2] !== "queries") {
+    const parts: string[] = virtualPath_split(pathStr);
+    if (!seriesFilePath_isShaped(parts)) {
       errorStack.stack_push("error", `File not found: ${pathStr}`);
       return Err();
     }

@@ -67,6 +67,52 @@ interface PrefixMatch {
 }
 
 /**
+ * What the session's cached listing of a path's parent says of the path:
+ * its target when it is a link with one, null when it is anything else,
+ * and undefined when the parent is not cached as a list or does not hold
+ * the name (hidden, or newly made), so CUBE is asked instead.
+ *
+ * @param candidateLogical - The logical path asked about.
+ * @returns The link's target, null, or undefined when the cache cannot say.
+ */
+function cachedLink_find(candidateLogical: string): string | null | undefined {
+  const logicalParent: string = path.dirname(candidateLogical);
+  const itemName: string = path.basename(candidateLogical);
+
+  const listCache = listCache_get();
+  const cached = listCache.cache_get(logicalParent);
+
+  if (!(cached && cached.data && Array.isArray(cached.data))) return undefined;
+  const item: ListingItem | undefined = (cached.data as ListingItem[]).find((i: ListingItem) => i.name === itemName);
+  if (!item) return undefined;
+  // Found but not a link (or has no target): no link.
+  return item.type === 'link' && item.target ? item.target : null;
+}
+
+/**
+ * The target of one row of a parent's links when the row is the link at
+ * the path asked: its `fname`, rooted and without CUBE's `.chrislink`
+ * mark, is that path.
+ *
+ * @param linkRaw - One row of the parent's links.
+ * @param normalizedCandidate - The path asked, rooted.
+ * @returns The link's target, rooted, or null when the row is another's.
+ */
+function linkRow_resolve(linkRaw: Record<string, unknown>, normalizedCandidate: string): string | null {
+  const linkFname: string = (linkRaw.fname as string) || '';
+  const linkPath: string = (linkRaw.path as string) || '';
+
+  const normalizedLinkFname: string = linkFname.startsWith('/')
+    ? linkFname
+    : `/${linkFname}`;
+
+  if (!normalizedLinkFname.endsWith('.chrislink')) return null;
+  const logicalPath: string = normalizedLinkFname.slice(0, -10);
+  if (logicalPath !== normalizedCandidate) return null;
+  return linkPath.startsWith('/') ? linkPath : `/${linkPath}`;
+}
+
+/**
  * Singleton PathMapper class for logical-to-physical path resolution.
  *
  * Maintains hierarchical cache of path mappings to minimize repeated
@@ -333,28 +379,8 @@ export class PathMapper {
    */
   private async link_checkAndResolve(candidatePhysical: string, candidateLogical: string, began: number): Promise<string | null> {
     // 1. Fast Path: Check ListCache using logical path
-    // If we have the parent directory cached, we can check if the item is a link there.
-    const logicalParent: string = path.dirname(candidateLogical);
-    const itemName: string = path.basename(candidateLogical);
-    
-    const listCache = listCache_get();
-    const cached = listCache.cache_get(logicalParent);
-    
-    if (cached && cached.data && Array.isArray(cached.data)) {
-      // Look for the item in the cached listing
-      const item: ListingItem | undefined = (cached.data as ListingItem[]).find((i: ListingItem) => i.name === itemName);
-      
-      if (item) {
-        // Item found in cache!
-        if (item.type === 'link' && item.target) {
-          return item.target;
-        }
-        // Found but not a link (or has no target) -> return null
-        return null;
-      }
-      // Item not found in cache. 
-      // It might be hidden or newly created. Fall back to API.
-    }
+    const fromCache: string | null | undefined = cachedLink_find(candidateLogical);
+    if (fromCache !== undefined) return fromCache;
 
     // 2. Slow Path: Check API using physical path
     const parts: string[] = candidatePhysical.split('/');
@@ -391,21 +417,8 @@ export class PathMapper {
 
     if (linksResult && linksResult.tableData) {
       for (const linkRaw of linksResult.tableData) {
-        const linkFname: string = (linkRaw.fname as string) || '';
-        const linkPath: string = (linkRaw.path as string) || '';
-
-        const normalizedLinkFname: string = linkFname.startsWith('/')
-          ? linkFname
-          : `/${linkFname}`;
-
-        if (normalizedLinkFname.endsWith('.chrislink')) {
-          const logicalPath: string = normalizedLinkFname.slice(0, -10);
-
-          if (logicalPath === normalizedCandidate) {
-            const target: string = linkPath.startsWith('/') ? linkPath : `/${linkPath}`;
-            return target;
-          }
-        }
+        const target: string | null = linkRow_resolve(linkRaw, normalizedCandidate);
+        if (target !== null) return target;
       }
     }
 

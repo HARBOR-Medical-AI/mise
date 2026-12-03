@@ -64,7 +64,7 @@ import {
   HolderClient,
   type FeedNote,
 } from '@fnndsc/cumin';
-import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsOutcome, type VFSSubtree, type VFSSubtreeEntry, type WriteOptions } from '@fnndsc/fond';
+import { vfsOutcome_convertFromBoolean, vfsOutcome_convertFromResult, vfsOutcome_convertToResult, type VfsOutcome, type VFSSubtree, type WriteOptions } from '@fnndsc/fond';
 
 import { VFSProvider, VFSItem, CpOptions } from '../provider.js';
 import { procPipeline_backfillStart } from './proc/backfill.js';
@@ -73,6 +73,7 @@ import { cache_ensure, cacheFor_ensure, procFeedAbsent_probe } from './proc/feed
 import { feedInstances_ensureLoaded, instanceOutputPath_ensure } from './proc/feedTopology.js';
 import { FEED_FILES, INSTANCE_FILES, PROC_JOBS_PREFIX, procPath_parse } from './proc/path.js';
 import { feedVisit_sync, procRoster_syncWithin } from './proc/roster.js';
+import { subtreeFeed_add, subtreeJobInside_add, type SubtreeWalk } from './proc/subtree.js';
 import { job_cancel, job_delete, job_statusFetch, job_logFetch, jobs_statusBatch } from '../../jobs/index.js';
 
 // ── Aggregate status ───────────────────────────────────────────────────────
@@ -132,6 +133,127 @@ async function instanceParams_fetch(handle: PluginInstanceHandle): Promise<Recor
   }
 
   return params;
+}
+
+/**
+ * Adds every feed at the mount to a subtree walk: each feed's row, with
+ * its status, then what is inside it.
+ *
+ * @param walk - The walk.
+ */
+function subtreeFeeds_add(walk: SubtreeWalk): void {
+  for (const id of walk.cache.feedIDs_get()) {
+    const feed: ProcFeed | undefined = walk.cache.feed_get(id);
+    const name: string = `feed_${id}`;
+    const status: string = feed ? feedStatus_derive(feed) : 'unknown';
+    walk.entries.push({ rel: name, depth: 1, item: { name, type: 'job', size: 0, owner: '', date: feed?.creationDate ?? '', title: feed?.title ?? name, status }, attrs: { status } });
+    subtreeFeed_add(walk, id, name, 2);
+  }
+}
+
+/**
+ * Reads a file beneath a job's `data` link: the store's file, its links
+ * followed.
+ *
+ * @param instanceID - The job.
+ * @param dataRemainder - The path below `data`.
+ * @param feedID - The job's feed, when the path names it.
+ * @returns The file's text, or Err.
+ */
+async function dataLinkFile_read(instanceID: number, dataRemainder: string, feedID: number | null): Promise<Result<string>> {
+  const target: Result<string> = await dataTarget_resolve(instanceID, dataRemainder, feedID);
+  if (!target.ok) return Err();
+  const { vfsDispatcher } = await import('../dispatcher.js');
+  return vfsOutcome_convertToResult(await vfsDispatcher.read(target.value), 'read', target.value);
+}
+
+/**
+ * Reads a feed's virtual file: its status, title or note.
+ *
+ * @param cache - The cache.
+ * @param feedID - The feed.
+ * @param virtualFile - The file's name.
+ * @returns Its text; '' for a feed the cache lacks; Err for any other name or a note that cannot be read.
+ */
+async function feedFile_read(cache: ProcCache, feedID: number, virtualFile: string): Promise<Result<string>> {
+  const feed: ProcFeed | undefined = cache.feed_get(feedID);
+  if (!feed) return Ok('');
+  if (virtualFile === 'status') return Ok(feedStatus_derive(feed));
+  if (virtualFile === 'title') return Ok(feed.title);
+  if (virtualFile === 'note') {
+    const note: Result<FeedNote> = await feedNote_get(feedID);
+    return note.ok ? Ok(note.value.content) : Err();
+  }
+  return Err();
+}
+
+/**
+ * Reads a job's virtual file — all live or cached-on-first-read: its
+ * status, its parameters or its log.
+ *
+ * @param cache - The cache.
+ * @param feedID - The job's feed, whose topology is read first.
+ * @param instanceID - The job.
+ * @param virtualFile - The file's name.
+ * @returns Its text; '' for a job the cache lacks; Err for any other name.
+ */
+async function instanceFile_read(cache: ProcCache, feedID: number | null, instanceID: number, virtualFile: string): Promise<Result<string>> {
+  await feedInstances_ensureLoaded(feedID!);
+  const inst: ProcInstance | undefined = cache.instance_get(instanceID);
+  if (!inst) return Ok('');
+
+  if (virtualFile === 'status') return instanceStatus_read(cache, inst, instanceID);
+
+  if (virtualFile === 'params') {
+    if (inst.params === null) await instanceParams_load(cache, instanceID);
+    return Ok(params_render(inst));
+  }
+
+  if (virtualFile === 'log') {
+    const logResult: Result<string> = await job_logFetch(instanceID);
+    return Ok(logResult.ok ? logResult.value : '(log unavailable)');
+  }
+  return Err();
+}
+
+/**
+ * A job's status: a settled job's from the cache, with no call; an active
+ * job's live, cached when it answers, else the last known.
+ *
+ * @param cache - The cache.
+ * @param inst - The job as cached.
+ * @param instanceID - The job's id.
+ * @returns The status.
+ */
+async function instanceStatus_read(cache: ProcCache, inst: ProcInstance, instanceID: number): Promise<Result<string>> {
+  // Settled jobs never change — return the cached terminal status, no call.
+  if (status_isTerminal(inst.status)) return Ok(inst.status as string);
+  const fresh: Result<string> = await job_statusFetch(instanceID);
+  if (fresh.ok) cache.status_update(instanceID, fresh.value);
+  return Ok(fresh.ok ? fresh.value : (inst.status ?? 'unknown'));
+}
+
+/**
+ * Loads a job's effective parameters into the cache, when a client is
+ * connected and CUBE knows the job.
+ *
+ * CUBE stores the effective run values in the parameter sub-resource; the
+ * instance detail payload itself is operational metadata.
+ *
+ * @param cache - The cache.
+ * @param instanceID - The job.
+ */
+async function instanceParams_load(cache: ProcCache, instanceID: number): Promise<void> {
+  const client = await chrisConnection.client_get();
+  if (!client) return;
+  try {
+    const handle: PluginInstanceHandle | null = await pluginInstance_get(client, instanceID);
+    if (handle) cache.params_update(instanceID, await instanceParams_fetch(handle));
+  } catch {
+    // Deliberate absorption, adjudicated 2026-08: parameters are a
+    // lazy display enrichment; a failed fetch renders as
+    // "(no parameters)" and the next read retries.
+  }
 }
 
 /** Collects all instance IDs for a feed recursively. */
@@ -328,63 +450,23 @@ export class ProcVfsProvider implements VFSProvider {
     const clean: string = pathStr.replace(/\/$/, '');
     const { feedID, instanceID, virtualFile } = procPath_parse(clean);
     if (virtualFile !== null) return { entries: [], unanswered: [] };
-    const entries: VFSSubtreeEntry[] = [];
-    const unanswered: string[] = [];
-    const file = (rel: string, name: string, depth: number): void => {
-      entries.push({ rel: rel === '' ? name : `${rel}/${name}`, depth, item: { name, type: 'file', size: 0, owner: '', date: '' } });
-    };
-    const job = (id: number, rel: string, depth: number): void => {
-      const inst: ProcInstance | undefined = cache.instance_get(id);
-      if (inst === undefined) return;
-      const name: string = `${inst.pluginName}_${id}`;
-      const here: string = rel === '' ? name : `${rel}/${name}`;
-      entries.push({
-        rel: here, depth,
-        item: { name, type: 'job', size: 0, owner: '', date: inst.startedAt ?? '', status: inst.status ?? 'unknown' },
-        attrs: {
-          status: inst.status ?? 'unknown',
-          plugin: inst.pluginName,
-          // Which pipeline run made it: '' for a direct run; absent until a row said.
-          ...(inst.pipelineName !== undefined ? { pipeline: inst.pipelineName ?? '' } : {}),
-          ...(inst.workflowID !== undefined ? { workflow: inst.workflowID === null ? '' : String(inst.workflowID) } : {}),
-        },
-      });
-      jobInside(id, here, depth + 1);
-    };
-    const jobInside = (id: number, rel: string, depth: number): void => {
-      const inst: ProcInstance | undefined = cache.instance_get(id);
-      if (inst === undefined) return;
-      for (const name of ['status', 'params', 'log']) file(rel, name, depth);
-      if (inst.outputPath !== null) entries.push({ rel: `${rel}/data`, depth, item: { name: 'data', type: 'link', size: 0, owner: '', date: '' } });
-      for (const child of cache.children_get(id)) job(child, rel, depth);
-    };
-    const feedInside = (id: number, rel: string, depth: number): void => {
-      if (!cache.topologyLoaded_has(id)) { unanswered.push(rel); return; }
-      for (const name of ['status', 'title', 'note']) file(rel, name, depth);
-      for (const root of cache.feedRoots_get(id)) job(root, rel, depth);
-    };
+    const walk: SubtreeWalk = { cache, entries: [], unanswered: [] };
     // Rows restored from before the cache kept a job's pipeline run are read
     // again once, behind the prompt; until then those jobs say they do not know.
     procPipeline_backfillStart();
     if (clean === PROC_JOBS_PREFIX) {
-      for (const id of cache.feedIDs_get()) {
-        const feed: ProcFeed | undefined = cache.feed_get(id);
-        const name: string = `feed_${id}`;
-        const status: string = feed ? feedStatus_derive(feed) : 'unknown';
-        entries.push({ rel: name, depth: 1, item: { name, type: 'job', size: 0, owner: '', date: feed?.creationDate ?? '', title: feed?.title ?? name, status }, attrs: { status } });
-        feedInside(id, name, 2);
-      }
+      subtreeFeeds_add(walk);
     } else if (feedID !== null && instanceID === null) {
       if (cache.feed_get(feedID) === undefined) return null;
-      feedInside(feedID, '', 1);
-      if (unanswered.length > 0) return null;
+      subtreeFeed_add(walk, feedID, '', 1);
+      if (walk.unanswered.length > 0) return null;
     } else if (feedID !== null && instanceID !== null) {
       if (cache.instance_get(instanceID) === undefined) return null;
-      jobInside(instanceID, '', 1);
+      subtreeJobInside_add(walk, instanceID, '', 1);
     } else {
       return null;
     }
-    return { entries, unanswered };
+    return { entries: walk.entries, unanswered: walk.unanswered };
   }
 
   /**
@@ -494,63 +576,14 @@ export class ProcVfsProvider implements VFSProvider {
 
     // A file under the `data` link is the store's file, its links followed.
     if (instanceID !== null && virtualFile === 'data' && dataRemainder !== null && dataRemainder !== '') {
-      const target: Result<string> = await dataTarget_resolve(instanceID, dataRemainder, feedID);
-      if (!target.ok) return Err();
-      const { vfsDispatcher } = await import('../dispatcher.js');
-      return vfsOutcome_convertToResult(await vfsDispatcher.read(target.value), 'read', target.value);
+      return dataLinkFile_read(instanceID, dataRemainder, feedID);
     }
 
     // Feed-level virtual files
-    if (feedID !== null && instanceID === null && virtualFile !== null) {
-      const feed: ProcFeed | undefined = cache.feed_get(feedID);
-      if (!feed) return Ok('');
-      if (virtualFile === 'status') return Ok(feedStatus_derive(feed));
-      if (virtualFile === 'title') return Ok(feed.title);
-      if (virtualFile === 'note') {
-        const note: Result<FeedNote> = await feedNote_get(feedID);
-        return note.ok ? Ok(note.value.content) : Err();
-      }
-      return Err();
-    }
+    if (feedID !== null && instanceID === null && virtualFile !== null) return feedFile_read(cache, feedID, virtualFile);
 
-    // Instance-level virtual files — all live or cached-on-first-read
-    if (instanceID !== null && virtualFile !== null) {
-      await feedInstances_ensureLoaded(feedID!);
-      const inst: ProcInstance | undefined = cache.instance_get(instanceID);
-      if (!inst) return Ok('');
-
-      if (virtualFile === 'status') {
-        // Settled jobs never change — return the cached terminal status, no call.
-        if (status_isTerminal(inst.status)) return Ok(inst.status as string);
-        const fresh: Result<string> = await job_statusFetch(instanceID);
-        if (fresh.ok) cache.status_update(instanceID, fresh.value);
-        return Ok(fresh.ok ? fresh.value : (inst.status ?? 'unknown'));
-      }
-
-      if (virtualFile === 'params') {
-        if (inst.params === null) {
-          // CUBE stores the effective run values in the parameter sub-resource;
-          // the instance detail payload itself is operational metadata.
-          const client = await chrisConnection.client_get();
-          if (client) {
-            try {
-              const handle: PluginInstanceHandle | null = await pluginInstance_get(client, instanceID);
-              if (handle) cache.params_update(instanceID, await instanceParams_fetch(handle));
-            } catch {
-              // Deliberate absorption, adjudicated 2026-08: parameters are a
-              // lazy display enrichment; a failed fetch renders as
-              // "(no parameters)" and the next read retries.
-            }
-          }
-        }
-        return Ok(params_render(inst));
-      }
-
-      if (virtualFile === 'log') {
-        const logResult: Result<string> = await job_logFetch(instanceID);
-        return Ok(logResult.ok ? logResult.value : '(log unavailable)');
-      }
-    }
+    // Instance-level virtual files
+    if (instanceID !== null && virtualFile !== null) return instanceFile_read(cache, feedID, instanceID, virtualFile);
 
     // Anything else is no file /proc reads: a folder (the dispatcher then
     // says it is a directory) or nothing there.

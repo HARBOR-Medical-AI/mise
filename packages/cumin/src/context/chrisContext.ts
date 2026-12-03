@@ -10,6 +10,7 @@
 
 import { sessionConfig, config_init, ConnectionConfig } from "../config/config.js";
 import * as path from "path";
+import type { IStorageProvider } from "../io/io.js";
 import { QueryHits } from "../utils/keypair.js";
 import { Searchable } from "../utils/searchable.js";
 import { ChRISPlugin } from "../plugins/chrisPlugins.js";
@@ -100,27 +101,43 @@ export async function chrisContextURL_parse(
   }
 
   const queryString: string = url.split("?")[1];
-  if (queryString) {
-    const queryParams: URLSearchParams = new URLSearchParams(queryString);
+  // Note: token is not present in the URL, so it remains null
+  if (!queryString) return result;
+  const queryParams: URLSearchParams = new URLSearchParams(queryString);
 
-    result.folder = queryParams.get("folder");
-    result.feed = queryParams.get("feed");
+  result.folder = queryParams.get("folder");
+  result.feed = queryParams.get("feed");
 
-    // Handle 'plugin' matches with an "includes" vs "equals"
-    for (const [key, value] of queryParams.entries()) {
-      if (key.includes("plugin")) {
-        if (value.includes(":")) {
-          result.plugin = await searchable_resolveID(value);
-        } else {
-          result.plugin = value;
-        }
-        break; // Stop after finding the first match
-      }
+  // Handle 'plugin' matches with an "includes" vs "equals"
+  for (const [key, value] of queryParams.entries()) {
+    if (!key.includes("plugin")) continue;
+    if (value.includes(":")) {
+      result.plugin = await searchable_resolveID(value);
+    } else {
+      result.plugin = value;
     }
-
-    // Note: token is not present in the URL, so it remains null
+    break; // Stop after finding the first match
   }
   return result;
+}
+
+/**
+ * The names of the directories directly under a directory, in the order
+ * storage lists them.
+ *
+ * @param storage - The storage to ask.
+ * @param dir - The directory.
+ * @returns The subdirectories' names.
+ */
+async function subdirectories_list(storage: IStorageProvider, dir: string): Promise<string[]> {
+  const files: string[] = await storage.readdir(dir);
+  const subdirectories: string[] = [];
+  for (const file of files) {
+    if (await storage.isDirectory(path.join(dir, file))) {
+      subdirectories.push(file);
+    }
+  }
+  return subdirectories;
 }
 
 /**
@@ -188,14 +205,7 @@ export class ChrisContext {
       return;
     }
 
-    const files: string[] = await storage.readdir(configDir);
-    const users: string[] = [];
-
-    for (const file of files) {
-      if (await storage.isDirectory(path.join(configDir, file))) {
-        users.push(file);
-      }
-    }
+    const users: string[] = await subdirectories_list(storage, configDir);
 
     this.fullContext.currentUser = await sessionConfig.connection.lastUser_load();
     const currentURL: string | null = await sessionConfig.connection.chrisURL_load();
@@ -214,14 +224,7 @@ export class ChrisContext {
       
       if (!(await storage.exists(userDir))) continue;
 
-      const userFiles: string[] = await storage.readdir(userDir);
-      const urlDirs: string[] = [];
-      
-      for (const file of userFiles) {
-          if (await storage.isDirectory(path.join(userDir, file))) {
-              urlDirs.push(file);
-          }
-      }
+      const urlDirs: string[] = await subdirectories_list(storage, userDir);
 
       for (const urlDir of urlDirs) {
         let url: string = (

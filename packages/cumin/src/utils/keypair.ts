@@ -111,19 +111,31 @@ export function keyPairParams_apply<T extends Record<string, any>>(
   return params;
 }
 
+/**
+ * The options a return filter names: each comma-separated field, trimmed,
+ * that the options hold, `returnFilter` itself never among them.
+ *
+ * @param options - The options.
+ * @param returnFilter - The comma-separated field names to keep.
+ * @returns The named fields and their values.
+ */
+function optionsFields_pick(options: ChRISElementsGet, returnFilter: string): Partial<ChRISObjectParams> {
+  const fieldsToReturn: string[] = returnFilter
+    .split(",")
+    .map((field) => field.trim());
+  const filteredObj: Partial<ChRISObjectParams> = {};
+  for (const field of fieldsToReturn) {
+    if (field in options && field !== "returnFilter") {
+      filteredObj[field] = options[field];
+    }
+  }
+  return filteredObj;
+}
+
 function options_reduce(options: ChRISElementsGet): ListOptions {
   if (options.returnFilter && typeof options.returnFilter === "string") {
     try {
-      const fieldsToReturn: string[] = options.returnFilter
-        .split(",")
-        .map((field) => field.trim());
-      const filteredObj: Partial<ChRISObjectParams> = {};
-      for (const field of fieldsToReturn) {
-        if (field in options && field !== "returnFilter") {
-          filteredObj[field] = options[field];
-        }
-      }
-      return filteredObj;
+      return optionsFields_pick(options, options.returnFilter);
     } catch (error: unknown) {
       console.error("Error parsing returnFilter field");
     }

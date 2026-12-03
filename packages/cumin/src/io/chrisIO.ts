@@ -117,6 +117,37 @@ interface FileLookup {
   refusal: number | null;
 }
 
+/**
+ * The size a file stream's response declares: its Content-Length header,
+ * lower case first, read as a decimal number.
+ *
+ * @param response - The stream's response.
+ * @returns The declared size (NaN for a header that is not a number), or undefined when no text header is given.
+ */
+function streamSize_read(response: FileStreamResponse): number | undefined {
+  const lengthHeader: string | undefined | number =
+    response.headers?.["content-length"] ||
+    response.headers?.["Content-Length"];
+  return typeof lengthHeader === "string" ? parseInt(lengthHeader, 10) : undefined;
+}
+
+/**
+ * The full path an upload is stored at: the directory without a leading
+ * slash (CUBE's paths have none), then the filename.
+ *
+ * @param uploadDir - The directory to upload to, with or without leading and trailing slashes.
+ * @param filename - The name of the file.
+ * @returns The path, filename included.
+ */
+function uploadPath_build(uploadDir: string, filename: string): string {
+  // ChRIS API expects paths WITHOUT leading slash
+  // upload_path should be the FULL PATH including filename
+  const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
+  return normalizedUploadDir.endsWith('/')
+    ? normalizedUploadDir + filename
+    : normalizedUploadDir + '/' + filename;
+}
+
 export class ChrisIO {
   private _chrisFolder: string = "";
   private storageProvider: IStorageProvider | null = null;
@@ -304,11 +335,7 @@ export class ChrisIO {
         return Err();
       }
 
-      const lengthHeader: string | undefined | number =
-        response.headers?.["content-length"] ||
-        response.headers?.["Content-Length"];
-      const size: number | undefined =
-        typeof lengthHeader === "string" ? parseInt(lengthHeader, 10) : undefined;
+      const size: number | undefined = streamSize_read(response);
 
       const body: unknown = response.data;
       const watched: unknown =
@@ -422,12 +449,7 @@ export class ChrisIO {
     }
 
     try {
-      // ChRIS API expects paths WITHOUT leading slash
-      // upload_path should be the FULL PATH including filename
-      const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
-      const fullPath: string = normalizedUploadDir.endsWith('/')
-        ? normalizedUploadDir + filename
-        : normalizedUploadDir + '/' + filename;
+      const fullPath: string = uploadPath_build(uploadDir, filename);
 
       // No deadline on the whole upload (CUBE takes bytes at about 0.4 MB/s,
       // so any fixed one fails a healthy large file): the watch fails it when
@@ -453,24 +475,23 @@ export class ChrisIO {
       // wrong is the operator's folder.
       const actualFname: string = typeof uploaded.fname === 'string' ? uploaded.fname : '';
       const normalizedActual: string = actualFname.startsWith('/') ? actualFname.substring(1) : actualFname;
-      if (normalizedActual && normalizedActual !== fullPath) {
-        const free: boolean = await this.path_isFree(client, fullPath, normalizedActual);
-        if (!free) {
-          errorStack.stack_push(
-            'warning',
-            `'${fullPath}' already exists — the upload landed as '${actualFname}' rather than overwriting it`,
-          );
-        } else {
-          try {
-            const userFile: UserFile | null = typeof uploaded.id === 'number' ? await client.getUserFile(uploaded.id) : null;
-            if (userFile === null) throw new Error('CUBE did not name the uploaded file');
-            await userFile.put({ upload_path: fullPath });
-          } catch (renameErr: unknown) {
-            const renameMsg: string = renameErr instanceof Error ? renameErr.message : String(renameErr);
-            errorStack.stack_push('warning', `Uploaded as '${actualFname}' — rename to '${fullPath}' failed: ${renameMsg}`);
-            // Don't fail the upload — file was uploaded, just at wrong name
-          }
-        }
+      if (!normalizedActual || normalizedActual === fullPath) return true;
+      const free: boolean = await this.path_isFree(client, fullPath, normalizedActual);
+      if (!free) {
+        errorStack.stack_push(
+          'warning',
+          `'${fullPath}' already exists — the upload landed as '${actualFname}' rather than overwriting it`,
+        );
+        return true;
+      }
+      try {
+        const userFile: UserFile | null = typeof uploaded.id === 'number' ? await client.getUserFile(uploaded.id) : null;
+        if (userFile === null) throw new Error('CUBE did not name the uploaded file');
+        await userFile.put({ upload_path: fullPath });
+      } catch (renameErr: unknown) {
+        const renameMsg: string = renameErr instanceof Error ? renameErr.message : String(renameErr);
+        errorStack.stack_push('warning', `Uploaded as '${actualFname}' — rename to '${fullPath}' failed: ${renameMsg}`);
+        // Don't fail the upload — file was uploaded, just at wrong name
       }
 
       return true;

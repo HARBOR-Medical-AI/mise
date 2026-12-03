@@ -172,6 +172,20 @@ export function errno_words(errno: VfsErrno): string {
 }
 
 /**
+ * What an operator reads when a read or write of a file failed: that the
+ * mount offers no such access (EROFS), else the path and the errno's words.
+ *
+ * @param access - The access as a sentence starts it (`File read`).
+ * @param errno - Why it failed.
+ * @param path - The path it was asked of.
+ * @param words - The errno in words.
+ * @returns The sentence.
+ */
+function fileAccessRefusal_text(access: string, errno: VfsErrno, path: string, words: string): string {
+  return errno === 'EROFS' ? `${access} not supported for path: ${path}` : `${path}: ${words}`;
+}
+
+/**
  * What an operator reads when an operation failed: the mount's own reason
  * when it gave one, else the operation's sentence for the errno.
  *
@@ -191,11 +205,11 @@ export function vfsRefusal_text(
   const words: string = errno_words(outcome.errno);
   switch (operation) {
     case 'read':
-      return outcome.errno === 'EROFS' ? `File read not supported for path: ${path}` : `${path}: ${words}`;
+      return fileAccessRefusal_text('File read', outcome.errno, path, words);
     case 'readBinary':
-      return outcome.errno === 'EROFS' ? `Binary file read not supported for path: ${path}` : `${path}: ${words}`;
+      return fileAccessRefusal_text('Binary file read', outcome.errno, path, words);
     case 'write':
-      return outcome.errno === 'EROFS' ? `File write not supported for path: ${path}` : `${path}: ${words}`;
+      return fileAccessRefusal_text('File write', outcome.errno, path, words);
     case 'mkdir':
       return `mkdir: cannot create directory '${path}': ${words}`;
     case 'rmdir':

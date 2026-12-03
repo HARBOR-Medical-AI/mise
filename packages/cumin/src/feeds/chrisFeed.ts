@@ -353,6 +353,22 @@ export async function feed_share(feedId: number, username: string): Promise<Resu
 }
 
 /**
+ * The usernames a page of feed permissions grants, in page order; a row
+ * with an empty or absent username is left out.
+ *
+ * @param rows - A page of the feed's user permissions.
+ * @returns The usernames.
+ */
+function permissionRows_name(rows: UserPermissionRow[]): string[] {
+  const names: string[] = [];
+  for (const row of rows) {
+    const name: string = String(row.username ?? '');
+    if (name !== '') names.push(name);
+  }
+  return names;
+}
+
+/**
  * Lists the identities a feed is shared with.
  *
  * @param feedId - The feed to inspect.
@@ -381,10 +397,7 @@ export async function feedShares_list(feedId: number): Promise<Result<string[]>>
         feed, DATA_CARRIER_SHAPE, 'getUserPermissions', { limit: pageSize, offset },
       );
       const rows: UserPermissionRow[] = listData_get(permissions, USER_PERMISSION_SHAPE);
-      for (const row of rows) {
-        const name: string = String(row.username ?? '');
-        if (name !== '') names.push(name);
-      }
+      for (const name of permissionRows_name(rows)) names.push(name);
       if (rows.length < pageSize) break;
     }
     return Ok(names);

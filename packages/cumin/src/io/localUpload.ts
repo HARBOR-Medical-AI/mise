@@ -100,21 +100,21 @@ function walkFailure_say(localPath: string, error: unknown): false {
  */
 async function localTree_store(provider: IStorageProvider, localPath: string, target: string, store: LocalFileStore, folder?: boolean): Promise<boolean> {
   try {
-    if (folder ?? await provider.isDirectory(localPath)) {
-      let stored: boolean = true;
-      for (const entry of await provider.readdir(localPath)) {
-        const child: string = path_joinOne(localPath, entry);
-        if (!name_isBelow(entry)) stored = placeOutside_say(child, target);
-        else if (!await localTree_store(provider, child, path_joinOne(target, entry), store)) stored = false;
+    if (!(folder ?? await provider.isDirectory(localPath))) {
+      const content: ArrayBuffer | null = await provider.readBinary(localPath);
+      if (!content) {
+        errorStack.stack_push("error", `Failed to read local file: ${localPath}`);
+        return false;
       }
-      return stored;
+      return await store(new Blob([content]), target);
     }
-    const content: ArrayBuffer | null = await provider.readBinary(localPath);
-    if (!content) {
-      errorStack.stack_push("error", `Failed to read local file: ${localPath}`);
-      return false;
+    let stored: boolean = true;
+    for (const entry of await provider.readdir(localPath)) {
+      const child: string = path_joinOne(localPath, entry);
+      if (!name_isBelow(entry)) stored = placeOutside_say(child, target);
+      else if (!await localTree_store(provider, child, path_joinOne(target, entry), store)) stored = false;
     }
-    return await store(new Blob([content]), target);
+    return stored;
   } catch (error: unknown) {
     return walkFailure_say(localPath, error);
   }

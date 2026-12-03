@@ -51,13 +51,7 @@ export function procPath_parse(pathStr: string): {
    */
   dataRemainder: string | null;
 } {
-  let relativePath: string = pathStr;
-  if (pathStr === PROC_JOBS_PREFIX) {
-    relativePath = '';
-  } else if (pathStr.startsWith(`${PROC_JOBS_PREFIX}/`)) {
-    relativePath = pathStr.slice(PROC_JOBS_PREFIX.length + 1);
-  }
-  const parts: string[] = relativePath.split('/').filter(Boolean);
+  const parts: string[] = procRelative_read(pathStr).split('/').filter(Boolean);
   let feedID: number | null = null;
   let instanceID: number | null = null;
   let virtualFile: string | null = null;
@@ -73,9 +67,9 @@ export function procPath_parse(pathStr: string): {
   // remainder inside the CFS target.
   for (let index: number = 2; index < parts.length; index++) {
     if (parts[index] !== 'data') continue;
-    const instMatch: RegExpMatchArray | null = parts[index - 1].match(/_(\d+)$/);
-    if (!instMatch) continue;
-    instanceID = parseInt(instMatch[1], 10);
+    const inst: number | null = segmentInstance_parse(parts[index - 1]);
+    if (inst === null) continue;
+    instanceID = inst;
     virtualFile = 'data';
     dataRemainder = parts.slice(index + 1).join('/');
     return { feedID, instanceID, virtualFile, dataRemainder };
@@ -85,15 +79,35 @@ export function procPath_parse(pathStr: string): {
     const lastPart: string = parts[parts.length - 1];
     if (FEED_FILES.has(lastPart) || INSTANCE_FILES.has(lastPart)) {
       virtualFile = lastPart;
-      if (parts.length >= 3) {
-        const instMatch: RegExpMatchArray | null = parts[parts.length - 2].match(/_(\d+)$/);
-        if (instMatch) instanceID = parseInt(instMatch[1], 10);
-      }
+      if (parts.length >= 3) instanceID = segmentInstance_parse(parts[parts.length - 2]);
     } else {
-      const instMatch: RegExpMatchArray | null = lastPart.match(/_(\d+)$/);
-      if (instMatch) instanceID = parseInt(instMatch[1], 10);
+      instanceID = segmentInstance_parse(lastPart);
     }
   }
 
   return { feedID, instanceID, virtualFile, dataRemainder };
+}
+
+/**
+ * A path below the mount, without the mount: '' for the mount itself, and
+ * a path outside it as it stands.
+ *
+ * @param pathStr - An absolute path, without a trailing slash.
+ * @returns The path relative to `/proc/jobs`.
+ */
+function procRelative_read(pathStr: string): string {
+  if (pathStr === PROC_JOBS_PREFIX) return '';
+  if (pathStr.startsWith(`${PROC_JOBS_PREFIX}/`)) return pathStr.slice(PROC_JOBS_PREFIX.length + 1);
+  return pathStr;
+}
+
+/**
+ * The job id a path segment names by its `_<id>` suffix (`pl-dircopy_12`).
+ *
+ * @param segment - One segment of a path.
+ * @returns The id, or null when the segment names no job.
+ */
+function segmentInstance_parse(segment: string): number | null {
+  const instMatch: RegExpMatchArray | null = segment.match(/_(\d+)$/);
+  return instMatch ? parseInt(instMatch[1], 10) : null;
 }

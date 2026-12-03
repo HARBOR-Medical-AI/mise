@@ -280,6 +280,57 @@ export const syncSeams_cube: SyncSeams = {
   },
 };
 
+/** A descriptor whose version the CUBE already holds: its descriptor is read from the CUBE and compared. */
+interface SameVersionItem {
+  /** The index's descriptor, checked. */
+  readonly checked: DescriptorChecked;
+  /** The plugin's name. */
+  readonly name: string;
+  /** The version both hold. */
+  readonly version: string;
+  /** The versions the CUBE holds of this name, in order. */
+  readonly cubeVersions: string[];
+}
+
+/**
+ * The name a checked descriptor goes by: the one it declares, else its
+ * file's, without `.json`.
+ *
+ * @param checked - The checked descriptor.
+ * @returns The name.
+ */
+function checkedName_read(checked: DescriptorChecked): string {
+  return typeof checked.data?.['name'] === 'string' ? checked.data['name'] : checked.file.replace(/\.json$/, '');
+}
+
+/**
+ * Where one valid descriptor of the index stands against what the CUBE
+ * holds of its name: to add, newer than every version there, behind one,
+ * its image taken by another version, or the same version (to compare).
+ *
+ * @param checked - The checked descriptor.
+ * @param data - Its parsed data.
+ * @param name - Its name.
+ * @param rows - The CUBE's plugins of that name.
+ * @returns The plan entry, or the item to compare when the CUBE holds its version.
+ */
+function descriptorPlace_decide(checked: DescriptorChecked, data: Record<string, unknown>, name: string, rows: CubePluginRow[]): SyncPlanEntry | SameVersionItem {
+  const version: string = String(data['version']);
+  const image: string = String(data['dock_image']);
+  const cubeVersions: string[] = rows.map((row: CubePluginRow): string => row.version).sort(version_compare);
+  const base: { name: string; version: string; file: string } = { name, version, file: checked.file };
+  if (rows.length === 0) return { group: 'add', ...base, descriptor: checked.text };
+  if (cubeVersions.includes(version)) return { checked, name, version, cubeVersions };
+  if (rows.some((row: CubePluginRow): boolean => row.dock_image === image)) {
+    const holder: CubePluginRow | undefined = rows.find((row: CubePluginRow): boolean => row.dock_image === image);
+    return { group: 'imageTaken', ...base, cubeVersions, detail: `${image} is registered as ${name} ${holder?.version ?? '?'}` };
+  }
+  if (cubeVersions.every((held: string): boolean => version_compare(version, held) > 0)) {
+    return { group: 'newer', ...base, cubeVersions, descriptor: checked.text };
+  }
+  return { group: 'cubeNewer', ...base, cubeVersions, detail: `the CUBE holds ${cubeVersions.at(-1) ?? '?'}` };
+}
+
 /**
  * Builds the plan: compares an index with the connected CUBE.
  *
@@ -301,37 +352,23 @@ export async function syncPlan_build(index: PluginIndex, computes: string[], sea
   for (const row of cube) byName.set(row.name, [...(byName.get(row.name) ?? []), row]);
 
   const entries: SyncPlanEntry[] = [];
-  const sameVersion: Array<{ checked: DescriptorChecked; name: string; version: string; cubeVersions: string[] }> = [];
+  const sameVersion: SameVersionItem[] = [];
   const indexed: Set<string> = new Set();
   for (const checked of local.descriptors) {
-    const name: string = typeof checked.data?.['name'] === 'string' ? checked.data['name'] : checked.file.replace(/\.json$/, '');
+    const name: string = checkedName_read(checked);
     if (checked.findings.length > 0 || checked.data === null) {
       entries.push({ group: 'invalid', name, file: checked.file, detail: findings_summarize(checked.findings) });
       if (checked.data !== null) indexed.add(name);
       continue;
     }
     indexed.add(name);
-    const version: string = String(checked.data['version']);
-    const image: string = String(checked.data['dock_image']);
-    const rows: CubePluginRow[] = byName.get(name) ?? [];
-    const cubeVersions: string[] = rows.map((row: CubePluginRow): string => row.version).sort(version_compare);
-    const base: { name: string; version: string; file: string } = { name, version, file: checked.file };
-    if (rows.length === 0) {
-      entries.push({ group: 'add', ...base, descriptor: checked.text });
-    } else if (cubeVersions.includes(version)) {
-      sameVersion.push({ checked, name, version, cubeVersions });
-    } else if (rows.some((row: CubePluginRow): boolean => row.dock_image === image)) {
-      const holder: CubePluginRow | undefined = rows.find((row: CubePluginRow): boolean => row.dock_image === image);
-      entries.push({ group: 'imageTaken', ...base, cubeVersions, detail: `${image} is registered as ${name} ${holder?.version ?? '?'}` });
-    } else if (cubeVersions.every((held: string): boolean => version_compare(version, held) > 0)) {
-      entries.push({ group: 'newer', ...base, cubeVersions, descriptor: checked.text });
-    } else {
-      entries.push({ group: 'cubeNewer', ...base, cubeVersions, detail: `the CUBE holds ${cubeVersions.at(-1) ?? '?'}` });
-    }
+    const placed: SyncPlanEntry | SameVersionItem = descriptorPlace_decide(checked, checked.data, name, byName.get(name) ?? []);
+    if ('checked' in placed) sameVersion.push(placed);
+    else entries.push(placed);
   }
 
   const compared: SyncPlanEntry[] = await items_mapPooled(sameVersion, POOL_WIDTH,
-    async (item: { checked: DescriptorChecked; name: string; version: string; cubeVersions: string[] }): Promise<SyncPlanEntry> => {
+    async (item: SameVersionItem): Promise<SyncPlanEntry> => {
       const held: Record<string, unknown> | null = await seams.cubeDescriptor_read(item.name, item.version);
       const differences: string[] = held === null ? [] : descriptorDrift_find(item.checked.data ?? {}, held);
       const base: SyncPlanEntry = { group: 'skip', name: item.name, version: item.version, file: item.checked.file, cubeVersions: item.cubeVersions };

@@ -111,6 +111,55 @@ export function queryIndex_note(row: Record<string, unknown>): void {
   queryIndex_get().entry_note(entry);
 }
 
+/** What a sweep has filed so far. */
+interface SweepTally {
+  /** Records filed that the index did not already hold. */
+  indexed: number;
+  /** The oldest answer date among the records filed, or null before any. */
+  oldest: string | null;
+}
+
+/**
+ * Files one row of a swept page into the index, and tallies it: counted
+ * only when the index did not already hold it, its date kept when it is
+ * the oldest yet. A row without usable criteria is passed over.
+ *
+ * @param row - A row of the `pacs/queries` collection.
+ * @param index - The index filed into.
+ * @param tally - What the sweep has filed so far; updated in place.
+ */
+function sweepRow_file(row: Record<string, unknown>, index: QueryIndex, tally: SweepTally): void {
+  const entry: QueryIndexEntry | null = queryRow_convertToEntry(row);
+  if (entry === null) return;
+  // The resume filter is inclusive, so the newest record the index
+  // already holds comes back on the first page. Note it — it may carry a
+  // fresher result — but count only what the index did not already have,
+  // or a resume that found nothing new still reports one.
+  const known: boolean = index.has(entry.queryId);
+  index.entry_note(entry);
+  if (!known) tally.indexed += 1;
+  if (tally.oldest === null || Date.parse(entry.answeredAt) < Date.parse(tally.oldest)) {
+    tally.oldest = entry.answeredAt;
+  }
+}
+
+/**
+ * Ends a sweep: records how far back it reached, drops the listing when it
+ * filed anything new, and says what it did.
+ *
+ * @param index - The index swept into.
+ * @param tally - What the sweep filed.
+ * @param pages - Pages fetched.
+ * @param bounded - Whether the page bound stopped the walk.
+ * @param resumed - Whether the sweep resumed from a restored index.
+ * @returns The sweep's result.
+ */
+function sweep_finish(index: QueryIndex, tally: SweepTally, pages: number, bounded: boolean, resumed: boolean): Result<QuerySweepResult> {
+  if (tally.oldest !== null) index.floor_set(tally.oldest);
+  if (tally.indexed > 0) listCache_get().cache_invalidate(QUERY_LOG_PATH);
+  return Ok({ indexed: tally.indexed, total: index.size_get(), pages, bounded, resumed });
+}
+
 /**
  * Walks the query collection into the index.
  *
@@ -134,8 +183,7 @@ export async function queryIndex_sweep(
   const resume: PACSQueryListOptions = newest === null ? {} : { min_creation_date: newest };
   let offset: number = 0;
   let pages: number = 0;
-  let indexed: number = 0;
-  let oldest: string | null = null;
+  const tally: SweepTally = { indexed: 0, oldest: null };
 
   while (pages < QUERY_SWEEP_PAGE_MAX) {
     const page: Result<FilteredResourceData | null> = await pacsQueries_list({
@@ -151,29 +199,14 @@ export async function queryIndex_sweep(
     const rows: Record<string, unknown>[] = page.value?.tableData ?? [];
     pages += 1;
     for (const row of rows) {
-      const entry: QueryIndexEntry | null = queryRow_convertToEntry(row);
-      if (entry === null) continue;
-      // The resume filter is inclusive, so the newest record the index
-      // already holds comes back on the first page. Note it — it may carry a
-      // fresher result — but count only what the index did not already have,
-      // or a resume that found nothing new still reports one.
-      const known: boolean = index.has(entry.queryId);
-      index.entry_note(entry);
-      if (!known) indexed += 1;
-      if (oldest === null || Date.parse(entry.answeredAt) < Date.parse(oldest)) {
-        oldest = entry.answeredAt;
-      }
+      sweepRow_file(row, index, tally);
     }
     // A short page is the collection's own end marker.
     if (rows.length < QUERY_SWEEP_PAGE) {
-      if (oldest !== null) index.floor_set(oldest);
-      if (indexed > 0) listCache_get().cache_invalidate(QUERY_LOG_PATH);
-      return Ok({ indexed, total: index.size_get(), pages, bounded: false, resumed: newest !== null });
+      return sweep_finish(index, tally, pages, false, newest !== null);
     }
     offset += rows.length;
   }
 
-  if (oldest !== null) index.floor_set(oldest);
-  if (indexed > 0) listCache_get().cache_invalidate(QUERY_LOG_PATH);
-  return Ok({ indexed, total: index.size_get(), pages, bounded: true, resumed: newest !== null });
+  return sweep_finish(index, tally, pages, true, newest !== null);
 }

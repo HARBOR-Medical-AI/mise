@@ -80,6 +80,42 @@ export function procVisitState_reset(): void {
 }
 
 /**
+ * Latches a sweep's total the first time a page reports one, while the
+ * total is still unknown (0), and starts the progress from it.
+ *
+ * @param cache - The cache.
+ * @param state - The sweep's pagination and reconciliation state (mutated).
+ * @param stepTotal - The total the page reports, or null when it reports none.
+ */
+function sweepTotal_latch(cache: ProcCache, state: ProcTopologySweepState, stepTotal: number | null): void {
+  if (state.total === 0 && stepTotal !== null) {
+    state.total = stepTotal;
+    if (state.total > 0) cache.warmup_progress(0, state.total);
+  }
+}
+
+/**
+ * Records one instance row a sweep read: counted as fetched always, kept
+ * in the cache, and seen with its feed, only when its feed is one the
+ * cache knows.
+ *
+ * @param cache - The cache.
+ * @param state - The sweep's pagination and reconciliation state (mutated).
+ * @param inst - The instance row.
+ */
+function sweepInstance_record(cache: ProcCache, state: ProcTopologySweepState, inst: PluginInstanceData): void {
+  const instanceID: number = Number(inst.id);
+  const feedID: number = Number(inst.feed_id);
+  state.fetchedInstanceIDs.add(instanceID);
+
+  if (!cache.feed_get(feedID)) return;
+
+  cache.instance_add(procInstance_buildFromRow(inst));
+  state.seenInstanceIDs.add(instanceID);
+  state.seenFeedIDs.add(feedID);
+}
+
+/**
  * Background topology warm-up — single paginated sweep of all plugin instances
  * across all feeds. Replaces the per-feed fan-out that was O(feeds) round trips.
  *
@@ -108,21 +144,10 @@ async function procTopology_run(state: ProcTopologySweepState): Promise<void> {
       pluginInstancesPage_get(client, { limit, offset }),
     { pageSize: PAGE, startOffset: state.offset, startTotal: state.total > 0 ? state.total : null },
   )) {
-    if (state.total === 0 && step.total !== null) {
-      state.total = step.total;
-      if (state.total > 0) cache.warmup_progress(0, state.total);
-    }
+    sweepTotal_latch(cache, state, step.total);
 
     for (const inst of step.items) {
-      const instanceID: number = Number(inst.id);
-      const feedID: number = Number(inst.feed_id);
-      state.fetchedInstanceIDs.add(instanceID);
-
-      if (!cache.feed_get(feedID)) continue;
-
-      cache.instance_add(procInstance_buildFromRow(inst));
-      state.seenInstanceIDs.add(instanceID);
-      state.seenFeedIDs.add(feedID);
+      sweepInstance_record(cache, state, inst);
     }
 
     state.offset = step.offset + step.items.length;

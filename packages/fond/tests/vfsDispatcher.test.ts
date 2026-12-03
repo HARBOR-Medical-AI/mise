@@ -313,3 +313,53 @@ describe('where a path stands', () => {
     expect(await silent.path_standing('/home/u/gone.txt')).toBe('unknown');
   });
 });
+
+describe('a listing, by where it lands', () => {
+  /** Names and kinds of a listing, or its failure. */
+  const shown = (listed: Result<VFSItem[]>): string[] | string => (listed.ok ? listed.value.map((i: VFSItem) => `${i.name}:${i.type}`) : 'failed');
+
+  it('spells a relative or slash-ended folder of mounts as its absolute folder, and lists the fallback by the path as given', async () => {
+    const seen: string[] = [];
+    const d = new VFSDispatcher(mount('', seen));
+    d.provider_register(mount('/net/pacs', seen));
+    d.provider_register(mount('/net/pacs/q', seen));
+    expect(shown(await d.list('net'))).toEqual(['pacs:vfs', 'fallback:file']);
+    expect(shown(await d.list('/net/'))).toEqual(['pacs:vfs', 'fallback:file']);
+    expect(shown(await d.list('/'))).toEqual(['net:vfs', 'fallback:file']);
+    expect(seen).toEqual(['fallback:list:net', 'fallback:list:/net/', 'fallback:list:/']);
+  });
+
+  it('a fallback row named as a mount is the mount; the resolver is asked for the folder of mounts and, failing, the path as given is listed', async () => {
+    const seen: string[] = [];
+    const named = mount('', seen, { async list(p: string): Promise<Result<VFSItem[]>> { seen.push(`fallback:list:${p}`); return Ok([item('pacs'), item('notes')]); } });
+    const d = new VFSDispatcher(named);
+    d.provider_register(mount('/net/pacs', seen));
+    let asked: number = 0;
+    d.pathResolver_register(async (p: string): Promise<string> => { asked += 1; if (p === '/net') throw new Error('no'); return `/real${p}`; });
+    expect(shown(await d.list('/net'))).toEqual(['pacs:vfs', 'notes:file']);
+    expect(asked).toBe(1);
+    expect(seen).toEqual(['fallback:list:/net']);
+    d.provider_register(mount('/srv/a', seen));
+    expect(shown(await d.list('/srv'))).toEqual(['a:vfs', 'pacs:file', 'notes:file']);
+    expect(seen).toEqual(['fallback:list:/net', 'fallback:list:/real/srv']);
+  });
+
+  it('a mount whose prefix ends at the folder listed adds no name, and the listing goes on to the owner', async () => {
+    const seen: string[] = [];
+    const d = new VFSDispatcher(mount('', seen));
+    d.provider_register(mount('/x/', seen));
+    expect(shown(await d.list('/x'))).toEqual(['fallback:file']);
+    expect(seen).toEqual(['fallback:list:/x']);
+  });
+
+  it('a mounted path is listed by its mount as given; the fallback without a resolver by the path as given; a resolver that fails falls back to the path', async () => {
+    const seen: string[] = [];
+    const d = new VFSDispatcher(mount('', seen));
+    d.provider_register(mount('/proc', seen));
+    expect(shown(await d.list('/proc/jobs'))).toEqual(['/proc:file']);
+    expect(shown(await d.list('/home'))).toEqual(['fallback:file']);
+    d.pathResolver_register(async (): Promise<string> => { throw new Error('no'); });
+    expect(shown(await d.list('/home'))).toEqual(['fallback:file']);
+    expect(seen).toEqual(['/proc:list:/proc/jobs', 'fallback:list:/home', 'fallback:list:/home']);
+  });
+});

@@ -197,6 +197,97 @@ interface DataCandidates {
   files: Array<{ path: string; name: string; linked: boolean }>;
 }
 
+/** Why a feed's data cannot be found, and where the walk stopped when that says whose it is. */
+interface DataAbsent {
+  /** Why, in words. */
+  reason: string;
+  /** The folder the walk could not read, when that says whose data it is. */
+  path?: string;
+}
+
+/** The folder the walk for data goes on into, when a level offers none. */
+interface DataLevelNext {
+  /** The folder's path, without a trailing slash. */
+  next: string;
+}
+
+/** Whose work a feed began from: another feed whose output its data is. */
+interface DataLineage {
+  /** The source feed; absent when the data is no other feed's output. */
+  sourceFeed?: number;
+}
+
+/**
+ * Whether a listed entry may be data: a file or a link (a copy job's output
+ * is often links to what it copied, a file or a whole folder), not a sidecar.
+ *
+ * @param item - The entry.
+ * @returns True when it may be data.
+ */
+function item_isData(item: VFSItem): boolean {
+  return (item.type === 'file' || item.type === 'link') && !name_isSidecar(item.name);
+}
+
+/**
+ * Orders two entries by name, numbers within names numerically.
+ *
+ * @param a - One entry.
+ * @param b - The other.
+ * @returns Negative, zero or positive, as `Array.prototype.sort` takes.
+ */
+function itemNames_compare(a: VFSItem, b: VFSItem): number {
+  return a.name.localeCompare(b.name, undefined, { numeric: true });
+}
+
+/**
+ * Where an entry's data is read from: a link, named by its own name, is
+ * read or descended into through its target; anything else at its place.
+ *
+ * @param at - The folder listed.
+ * @param item - The entry.
+ * @returns The path to read.
+ */
+function itemPath_resolve(at: string, item: VFSItem): string {
+  return item.type === 'link' && item.target !== undefined ? item.target : `${at}/${item.name}`;
+}
+
+/**
+ * Reads one level of the walk for a feed's data: a file whose name says its
+ * format, else a few plain files, else a link whose name says nothing (a
+ * folder when its target lists, else a file), else the first folder to go
+ * on into.
+ *
+ * @param at - The folder, without a trailing slash.
+ * @param io - How to read.
+ * @returns The files found, why there are none, the folder to go on into,
+ *   or null when the folder is not there.
+ */
+async function dataLevel_read(at: string, io: DataFactsIO): Promise<DataCandidates | DataAbsent | DataLevelNext | null> {
+  const items: VFSItem[] | null | 'refused' = await io.list(at);
+  if (items === null) return null;
+  if (items === 'refused') return { reason: `its data is in ${at}, which this identity may not read`, path: at };
+  const data: VFSItem[] = items.filter(item_isData).sort(itemNames_compare);
+  // A file whose name says its format, plain or linked.
+  const named: VFSItem | undefined = data.find((item: VFSItem): boolean => dataFormat_deriveFromName(item.name) !== null);
+  if (named !== undefined) return { files: [{ path: itemPath_resolve(at, named), name: named.name, linked: named.type === 'link' }] };
+  // Plain files whose names say nothing (DICOM named by UID, no extension): a few are tried.
+  const plain: VFSItem[] = data.filter((item: VFSItem): boolean => item.type === 'file').slice(0, UNNAMED_TRIES);
+  if (plain.length > 0) return { files: plain.map((item: VFSItem) => ({ path: itemPath_resolve(at, item), name: item.name, linked: false })) };
+  // A link whose name says nothing: a folder when its target lists, else a file.
+  const link: VFSItem | undefined = data.find((item: VFSItem): boolean => item.type === 'link');
+  if (link !== undefined) {
+    const target: string = itemPath_resolve(at, link);
+    const inside: VFSItem[] | null | 'refused' = await io.list(target);
+    if (inside === 'refused') return { reason: `its data is linked from ${target}, which this identity may not read`, path: target };
+    if (inside === null) return { files: [{ path: target, name: link.name, linked: true }] };
+    return { next: target.replace(/\/$/, '') };
+  }
+  const folders: VFSItem[] = items.filter((item: VFSItem): boolean => item.type === 'dir' && !item.name.startsWith('.')).sort(itemNames_compare);
+  const next: VFSItem | undefined = folders[0];
+  if (next === undefined) return { reason: 'its first job left no data files' };
+  return { next: `${at}/${next.name}` };
+}
+
 /**
  * The first data file under a folder: by name, a file whose name says its
  * format first, else the first file at all, descending into the first
@@ -204,41 +295,97 @@ interface DataCandidates {
  *
  * @returns The file's path and name, or a reason when there is none.
  */
-async function dataFile_find(folder: string, io: DataFactsIO): Promise<DataCandidates | { reason: string; path?: string } | null> {
-  // A copy job's output is often links to what it copied — a file, or a
-  // whole folder: a link is data too, named by its own name and read, or
-  // descended into, through its target.
-  const isData = (item: VFSItem): boolean => (item.type === 'file' || item.type === 'link') && !name_isSidecar(item.name);
-  const byName = (a: VFSItem, b: VFSItem): number => a.name.localeCompare(b.name, undefined, { numeric: true });
-  const pathOf = (at: string, item: VFSItem): string => (item.type === 'link' && item.target !== undefined ? item.target : `${at}/${item.name}`);
+async function dataFile_find(folder: string, io: DataFactsIO): Promise<DataCandidates | DataAbsent | null> {
   let at: string = folder.replace(/\/$/, '');
   for (let depth = 0; depth <= DATA_DEPTH_MAX; depth++) {
-    const items: VFSItem[] | null | 'refused' = await io.list(at);
-    if (items === null) return null;
-    if (items === 'refused') return { reason: `its data is in ${at}, which this identity may not read`, path: at };
-    const data: VFSItem[] = items.filter(isData).sort(byName);
-    // A file whose name says its format, plain or linked.
-    const named: VFSItem | undefined = data.find((item: VFSItem): boolean => dataFormat_deriveFromName(item.name) !== null);
-    if (named !== undefined) return { files: [{ path: pathOf(at, named), name: named.name, linked: named.type === 'link' }] };
-    // Plain files whose names say nothing (DICOM named by UID, no extension): a few are tried.
-    const plain: VFSItem[] = data.filter((item: VFSItem): boolean => item.type === 'file').slice(0, UNNAMED_TRIES);
-    if (plain.length > 0) return { files: plain.map((item: VFSItem) => ({ path: pathOf(at, item), name: item.name, linked: false })) };
-    // A link whose name says nothing: a folder when its target lists, else a file.
-    const link: VFSItem | undefined = data.find((item: VFSItem): boolean => item.type === 'link');
-    if (link !== undefined) {
-      const target: string = pathOf(at, link);
-      const inside: VFSItem[] | null | 'refused' = await io.list(target);
-      if (inside === 'refused') return { reason: `its data is linked from ${target}, which this identity may not read`, path: target };
-      if (inside === null) return { files: [{ path: target, name: link.name, linked: true }] };
-      at = target.replace(/\/$/, '');
-      continue;
-    }
-    const folders: VFSItem[] = items.filter((item: VFSItem): boolean => item.type === 'dir' && !item.name.startsWith('.')).sort(byName);
-    const next: VFSItem | undefined = folders[0];
-    if (next === undefined) return { reason: 'its first job left no data files' };
-    at = `${at}/${next.name}`;
+    const level: DataCandidates | DataAbsent | DataLevelNext | null = await dataLevel_read(at, io);
+    if (level === null || !('next' in level)) return level;
+    at = level.next;
   }
   return { reason: `no data file within ${DATA_DEPTH_MAX} folders of its first job's output` };
+}
+
+/**
+ * A feed's first root job: the lowest-numbered job with no parent.
+ *
+ * @param feedID - The feed.
+ * @param cache - The index.
+ * @returns The root, or undefined when the feed has no jobs.
+ */
+function feedRoot_find(feedID: number, cache: ProcCache): ProcInstance | undefined {
+  const roots: ProcInstance[] = cache.feedInstanceIDs_get(feedID)
+    .map((id: number): ProcInstance | undefined => cache.instance_get(id))
+    .filter((inst: ProcInstance | undefined): inst is ProcInstance => inst !== undefined && inst.parentID === null)
+    .sort((a: ProcInstance, b: ProcInstance): number => a.id - b.id);
+  return roots[0];
+}
+
+/**
+ * Whose work a feed began from, by where its data lies.
+ *
+ * @param path - Where the data lies, if known.
+ * @param feedID - The feed itself, never its own source.
+ * @returns The source feed as a fact, or nothing.
+ */
+function dataLineage_derive(path: string | undefined, feedID: number): DataLineage {
+  const source: number | undefined = path === undefined ? undefined : sourceFeed_parse(path, feedID);
+  return source === undefined ? {} : { sourceFeed: source };
+}
+
+/**
+ * The first header that reads among a level's files, tried in order.
+ *
+ * @param files - The files to try.
+ * @param io - How to read.
+ * @returns The header, or null when none reads.
+ */
+async function candidateHeader_read(files: DataCandidates['files'], io: DataFactsIO): Promise<DicomTagSet | null> {
+  let header: DicomTagSet | null = null;
+  for (const file of files) {
+    header = await io.header(file.path);
+    if (header !== null) break;
+  }
+  return header;
+}
+
+/**
+ * What a feed's data is when no header read: a link that cannot be read
+ * here, a file of a format the index does not name, or, when its name
+ * says DICOM, nothing yet until the header has had its tries.
+ *
+ * @param feedID - The feed, whose failed tries are counted.
+ * @param first - The first candidate file.
+ * @param named - The format its name says, if any.
+ * @param from - Its lineage.
+ * @returns The facts, or null to try again later.
+ */
+function headerMissing_settle(feedID: number, first: DataCandidates['files'][number], named: string | null, from: DataLineage): ProcFeedDataFacts | null {
+  if (named !== 'dicom') {
+    return first.linked
+      ? { format: 'unknown', reason: `its data is linked from ${first.path}, which cannot be read here`, ...from }
+      : { format: 'other', reason: `its first file, ${first.name}, is not a format the index names`, ...from };
+  }
+  const tries: number = (headerTries.get(feedID) ?? 0) + 1;
+  headerTries.set(feedID, tries);
+  // Its name already says DICOM: record that, and why there is no modality.
+  return tries < HEADER_TRIES_MAX ? null : { format: 'dicom', reason: `the header of its first file, ${first.name}, could not be read`, ...from };
+}
+
+/**
+ * A DICOM feed's facts from a header: its modality and series description,
+ * each only when not blank.
+ *
+ * @param header - The header read.
+ * @param from - The feed's lineage.
+ * @returns The facts.
+ */
+function headerFacts_build(header: DicomTagSet, from: DataLineage): ProcFeedDataFacts {
+  const facts: ProcFeedDataFacts = { format: 'dicom', ...from };
+  const modality: string | undefined = dicomTag_find(header.tags, 'Modality')?.value.trim();
+  const description: string | undefined = dicomTag_find(header.tags, 'SeriesDescription')?.value.trim();
+  if (modality !== undefined && modality.length > 0) facts.modality = modality;
+  if (description !== undefined && description.length > 0) facts.seriesDescription = description;
+  return facts;
 }
 
 /**
@@ -252,11 +399,7 @@ async function dataFile_find(folder: string, io: DataFactsIO): Promise<DataCandi
  */
 export async function feedDataFacts_read(feedID: number, io: DataFactsIO, cache: ProcCache = procCache_get()): Promise<ProcFeedDataFacts | null> {
   if (!cache.topologyLoaded_has(feedID)) return null;
-  const roots: ProcInstance[] = cache.feedInstanceIDs_get(feedID)
-    .map((id: number): ProcInstance | undefined => cache.instance_get(id))
-    .filter((inst: ProcInstance | undefined): inst is ProcInstance => inst !== undefined && inst.parentID === null)
-    .sort((a: ProcInstance, b: ProcInstance): number => a.id - b.id);
-  const root: ProcInstance | undefined = roots[0];
+  const root: ProcInstance | undefined = feedRoot_find(feedID, cache);
   if (root === undefined) return { format: 'unknown', reason: 'the feed has no jobs' };
   if (root.status !== 'finishedSuccessfully') {
     return status_isTerminal(root.status ?? '') ? { format: 'unknown', reason: 'its first job did not finish well' } : null;
@@ -266,13 +409,9 @@ export async function feedDataFacts_read(feedID: number, io: DataFactsIO, cache:
   const found = await dataFile_find(output, io);
   if (found === null) return null;
   // Where the data lies says whose work it began from.
-  const lineage = (path: string | undefined): { sourceFeed?: number } => {
-    const source: number | undefined = path === undefined ? undefined : sourceFeed_parse(path, feedID);
-    return source === undefined ? {} : { sourceFeed: source };
-  };
-  if ('reason' in found) return { format: 'unknown', reason: found.reason, ...lineage(found.path) };
+  if ('reason' in found) return { format: 'unknown', reason: found.reason, ...dataLineage_derive(found.path, feedID) };
   const first = found.files[0] as { path: string; name: string; linked: boolean };
-  const from = lineage(first.path);
+  const from = dataLineage_derive(first.path, feedID);
   const named = dataFormat_deriveFromName(first.name);
   if (named !== null && named !== 'dicom') return { format: named, ...from };
   // A series in CUBE's PACS store is described by CUBE's own record: no file read.
@@ -280,29 +419,10 @@ export async function feedDataFacts_read(feedID: number, io: DataFactsIO, cache:
   if (recorded !== null) return { format: 'dicom', ...recorded, ...from };
   // A DICOM file often carries no extension: names that say nothing are
   // tried as DICOM, a few of them, before the data is called other.
-  let header: DicomTagSet | null = null;
-  for (const file of found.files) {
-    header = await io.header(file.path);
-    if (header !== null) break;
-  }
-  if (header === null) {
-    if (named !== 'dicom') {
-      return first.linked
-        ? { format: 'unknown', reason: `its data is linked from ${first.path}, which cannot be read here`, ...from }
-        : { format: 'other', reason: `its first file, ${first.name}, is not a format the index names`, ...from };
-    }
-    const tries: number = (headerTries.get(feedID) ?? 0) + 1;
-    headerTries.set(feedID, tries);
-    // Its name already says DICOM: record that, and why there is no modality.
-    return tries < HEADER_TRIES_MAX ? null : { format: 'dicom', reason: `the header of its first file, ${first.name}, could not be read`, ...from };
-  }
+  const header: DicomTagSet | null = await candidateHeader_read(found.files, io);
+  if (header === null) return headerMissing_settle(feedID, first, named, from);
   headerTries.delete(feedID);
-  const facts: ProcFeedDataFacts = { format: 'dicom', ...from };
-  const modality: string | undefined = dicomTag_find(header.tags, 'Modality')?.value.trim();
-  const description: string | undefined = dicomTag_find(header.tags, 'SeriesDescription')?.value.trim();
-  if (modality !== undefined && modality.length > 0) facts.modality = modality;
-  if (description !== undefined && description.length > 0) facts.seriesDescription = description;
-  return facts;
+  return headerFacts_build(header, from);
 }
 
 /**

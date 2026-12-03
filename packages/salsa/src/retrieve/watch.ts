@@ -32,35 +32,9 @@ import {
   type Client,
 } from '@fnndsc/cumin';
 
-/**
- * Lifecycle states of one series retrieve.
- *
- * `unconfirmed` is the state of a series the client stopped watching before it
- * could see the end. It is not a failure: the PACS keeps pushing and CUBE keeps
- * registering after a watch ends, so the retrieve is very likely still running
- * or already done. Reporting such a series as `error` claims knowledge the
- * client does not have, and a caller that treats it as failure will tell an
- * operator that nothing arrived while the files land behind them.
- */
-export type RetrieveStatus =
-  | 'pending' | 'pulling' | 'pulled' | 'stalled' | 'timeout' | 'error' | 'unfired' | 'unconfirmed';
+import { retrieveProgress_classify, type RetrieveProgressStatus, type RetrieveTask, type RetrieveWatchEvents } from './task.js';
 
-/** Progress classification reported to event consumers. */
-export type RetrieveProgressStatus = 'running' | 'done' | 'unconfirmed' | 'error' | 'stalled' | 'timeout';
-
-/**
- * Why a series ended `unconfirmed`, as a fact a surface can choose its words
- * by: the PACS sent nothing of it while it was waited on (`pacsSilent`), or
- * the watch on CUBE's progress was lost while it was in flight
- * (`watchLost`). The first is a series nothing is known to be coming for;
- * the second is one whose files may still be arriving.
- *
- * @example
- * ```ts
- * const cause: RetrieveEndCause = 'pacsSilent';
- * ```
- */
-export type RetrieveEndCause = 'pacsSilent' | 'watchLost';
+export * from './task.js';
 
 /** Concurrent retrieve creations; more overloads CUBE and loses retrieves. */
 const FIRE_CONCURRENCY: number = 4;
@@ -86,119 +60,6 @@ const NO_ACTIVITY_TIMEOUT_MS: number = 60_000;
 const ASK_AFTER_MS: number = 20_000;
 const SERIES_TIMEOUT_MS: number = 5 * 60 * 1_000;
 const CHECKER_INTERVAL_MS: number = 2_000;
-
-/**
- * Runtime state for a single series being retrieved.
- *
- * @property label - Display label for progress and summaries.
- * @property seriesUID - DICOM SeriesInstanceUID.
- * @property studyUID - DICOM StudyInstanceUID.
- * @property pacsName - PACS identifier (`pacs_name` for LONK subscriptions).
- * @property expectedFiles - File count from the originating query decode.
- * @property syntheticQueryId - ID of the per-series synthetic PACSQuery.
- * @property retrieveId - ID of the PACSRetrieve created for it.
- * @property status - Current lifecycle status.
- * @property actualFiles - Most recent file count from LONK progress updates.
- * @property lastProgressFiles - `actualFiles` at the last progress tick (stall detection).
- * @property lastProgressTime - Timestamp of the last progress tick.
- * @property firstFileTime - When this series' first file arrived; 0 while it
- *   is still waiting its turn. The long stop counts from here, so a series
- *   queued behind a dozen others is not charged for the wait.
- * @property startTime - Timestamp when the retrieve was fired.
- * @property lonkConfirmed - True only after an explicit LONK `done` or a storage confirmation.
- * @property cubePathDir - CUBE folder the series landed in (resolved post-pull).
- * @property reason - Why a series ended badly, in words a surface can show
- *   (an ERROR that cannot say why is the defect this field closes).
- * @property endCause - Why a series ended `unconfirmed`; absent for any
- *   other end.
- */
-export interface RetrieveTask {
-  label: string;
-  seriesUID: string;
-  studyUID: string;
-  pacsName: string;
-  expectedFiles: number;
-  syntheticQueryId: number | null;
-  retrieveId: number | null;
-  status: RetrieveStatus;
-  actualFiles: number;
-  lastProgressFiles: number;
-  lastProgressTime: number;
-  firstFileTime: number;
-  startTime: number;
-  lonkConfirmed: boolean;
-  cubePathDir: string | null;
-  reason?: string;
-  endCause?: RetrieveEndCause;
-}
-
-/** Consumer callbacks for engine progress. */
-export interface RetrieveWatchEvents {
-  /** One series changed state or progressed. */
-  task?: (task: RetrieveTask, status: RetrieveProgressStatus, phase: 'watching' | 'retrying') => void;
-  /** A refire round for unconfirmed series is starting. */
-  retryRound?: (attempt: number, retryMax: number, count: number) => void;
-  /**
-   * The watch socket dropped and is being reopened. Reported because a silent
-   * reconnection during a long pull looks identical to a stall.
-   */
-  reconnect?: (attempt: number, maxAttempts: number, watching: number) => void;
-  /**
-   * The PACS has sent nothing for a while and CUBE does not have these
-   * series either: whether to keep waiting. A surface that can be asked
-   * answers it (the operator decides, never a timer). A caller with nobody
-   * to ask (a script, a line in the background) leaves this out: the watch
-   * waits its longer window and calls the silent series unconfirmed.
-   *
-   * @param waiting - The series still waiting on a first file.
-   * @param waitedS - How long the PACS has been silent, in seconds: the whole
-   *   silence, however many times the answer was to keep waiting.
-   * @returns True to keep waiting another window.
-   */
-  stillWaiting?: (waiting: RetrieveTask[], waitedS: number) => Promise<boolean>;
-}
-
-
-/**
- * Builds a fresh retrieve task from series identity facts.
- *
- * @param info - Label, UIDs, PACS name, and expected file count.
- * @returns A pending task ready for {@link retrieve_fireAndWatch}.
- */
-export function retrieveTask_make(info: {
-  label: string;
-  seriesUID: string;
-  studyUID: string;
-  pacsName: string;
-  expectedFiles: number;
-}): RetrieveTask {
-  return {
-    ...info,
-    syntheticQueryId: null,
-    retrieveId: null,
-    status: 'pending',
-    actualFiles: 0,
-    lastProgressFiles: 0,
-    lastProgressTime: Date.now(),
-    firstFileTime: 0,
-    startTime: 0,
-    lonkConfirmed: false,
-    cubePathDir: null,
-  };
-}
-
-/**
- * Classifies a task's state for progress reporting.
- *
- * @param task - The task to classify.
- * @returns The progress status consumers render.
- */
-export function retrieveProgress_classify(task: RetrieveTask): RetrieveProgressStatus {
-  if (task.status === 'pulled') return task.lonkConfirmed ? 'done' : 'unconfirmed';
-  if (task.status === 'pending' || task.status === 'pulling') return 'running';
-  if (task.status === 'unfired') return 'error';
-  return task.status;
-}
 
 /**
  * Marks tasks whose series are already fully registered in CUBE as pulled,
@@ -598,27 +459,38 @@ class LonkWatch {
 
       this.lastActivityAt = Date.now();
       this.quietSince = this.lastActivityAt;
-      if ('ndicom' in message && typeof message.ndicom === 'number') {
-        const n: number = message.ndicom;
-        t.actualFiles = n;
-        t.lastProgressFiles = n;
-        t.lastProgressTime = Date.now();
-        if (t.firstFileTime === 0 && n > 0) t.firstFileTime = t.lastProgressTime;
-        if (t.status === 'pending') t.status = 'pulling';
-        this.emit(t, 'running');
-      } else if ('done' in message && message.done === true) {
-        t.status = 'pulled';
-        t.lonkConfirmed = true;
-        if (t.actualFiles < t.expectedFiles) t.actualFiles = t.expectedFiles;
-        this.emit(t, 'done');
-      } else if ('error' in message && typeof message.error === 'string') {
-        t.status = 'error';
-        t.reason = `the receiver could not store a file: ${message.error}`;
-        this.emit(t, 'error');
-      }
+      this.taskMessage_apply(t, message);
     } catch {
       // Deliberate absorption: a malformed LONK frame carries no correlation
       // to fail; the checker's stall/timeout guards still bound the watch.
+    }
+  }
+
+  /**
+   * Applies one LONK message to its series: a file count, the end, or the
+   * receiver's error; a message that says none of these changes nothing.
+   *
+   * @param t - The series the frame named.
+   * @param message - The frame's message.
+   */
+  private taskMessage_apply(t: RetrieveTask, message: Record<string, unknown>): void {
+    if ('ndicom' in message && typeof message.ndicom === 'number') {
+      const n: number = message.ndicom;
+      t.actualFiles = n;
+      t.lastProgressFiles = n;
+      t.lastProgressTime = Date.now();
+      if (t.firstFileTime === 0 && n > 0) t.firstFileTime = t.lastProgressTime;
+      if (t.status === 'pending') t.status = 'pulling';
+      this.emit(t, 'running');
+    } else if ('done' in message && message.done === true) {
+      t.status = 'pulled';
+      t.lonkConfirmed = true;
+      if (t.actualFiles < t.expectedFiles) t.actualFiles = t.expectedFiles;
+      this.emit(t, 'done');
+    } else if ('error' in message && typeof message.error === 'string') {
+      t.status = 'error';
+      t.reason = `the receiver could not store a file: ${message.error}`;
+      this.emit(t, 'error');
     }
   }
 
@@ -682,6 +554,89 @@ export async function retrieve_fireAndWatch(
 }
 
 /**
+ * Whether the watch did not see a series end: it ended pulled without a
+ * confirmation, or unconfirmed. Both are "we did not see the end", and CUBE
+ * is the only thing that knows.
+ *
+ * @param t - The series.
+ * @returns True when CUBE must be asked about it.
+ */
+function task_isUnseen(t: RetrieveTask): boolean {
+  return (t.status === 'pulled' && !t.lonkConfirmed) || t.status === 'unconfirmed';
+}
+
+/**
+ * Asks CUBE about each candidate; a series found there arrived, whatever
+ * the watch managed to see.
+ *
+ * @param tasks - The series to ask about (mutated when found).
+ * @param events - Progress callbacks.
+ */
+async function retrieveStorage_ask(tasks: RetrieveTask[], events: RetrieveWatchEvents): Promise<void> {
+  await Promise.all(tasks.map(async (t: RetrieveTask): Promise<void> => {
+    const stateResult: Result<SeriesStorageState> = await seriesStorage_resolve(t.seriesUID);
+    if (stateResult.ok && stateResult.value.folderPath !== null) {
+      t.lonkConfirmed = true;
+      t.cubePathDir = stateResult.value.folderPath;
+      // A series found in CUBE arrived, whatever the watch managed to see.
+      t.status = 'pulled';
+      t.actualFiles = stateResult.value.fileCount;
+      events.task?.(t, 'done', 'retrying');
+    }
+  }));
+}
+
+/**
+ * Sets a series back to pending for a refire, with nothing of its last
+ * watch left on it, and says so.
+ *
+ * @param t - The series (mutated).
+ * @param events - Progress callbacks.
+ */
+function retryTask_reset(t: RetrieveTask, events: RetrieveWatchEvents): void {
+  t.status = 'pending';
+  t.actualFiles = 0;
+  t.lastProgressFiles = 0;
+  t.lastProgressTime = Date.now();
+  t.firstFileTime = 0;
+  t.startTime = 0;
+  t.lonkConfirmed = false;
+  t.syntheticQueryId = null;
+  t.retrieveId = null;
+  delete t.endCause;
+  events.task?.(t, 'running', 'retrying');
+}
+
+/**
+ * Ends a series CUBE still does not have after the confirm loop: an error
+ * when it was fired again, else unconfirmed with its cause and reason.
+ *
+ * @param t - The series (mutated).
+ * @param refired - Whether any refire round ran.
+ * @param retryMax - The refire rounds allowed, for the words.
+ * @param silent - The series the PACS sent nothing of.
+ * @param events - Progress callbacks.
+ */
+function retryTask_end(t: RetrieveTask, refired: boolean, retryMax: number, silent: Set<RetrieveTask>, events: RetrieveWatchEvents): void {
+  if (refired) {
+    // Fired again and still nowhere in CUBE: that is a failure observed.
+    t.status = 'error';
+    delete t.endCause;
+    t.reason = `nothing reached CUBE after ${retryMax} more ${retryMax === 1 ? 'try' : 'tries'}`;
+    events.task?.(t, 'error', 'retrying');
+  } else {
+    // Not seen to finish and not in CUBE yet: unknown, not failed. A
+    // PACS slow to begin keeps sending after the watch ends.
+    t.status = 'unconfirmed';
+    t.endCause ??= silent.has(t) ? 'pacsSilent' : 'watchLost';
+    t.reason ??= silent.has(t)
+      ? `the PACS sent nothing for ${NO_ACTIVITY_TIMEOUT_MS / 1_000} s and CUBE has none of it`
+      : 'the watch ended before any file arrived; the PACS may still be sending (check with pacs status)';
+    events.task?.(t, 'unconfirmed', 'retrying');
+  }
+}
+
+/**
  * Confirms unconfirmed series against CUBE storage and refires the rest, up
  * to `retryMax` rounds; series still unconfirmed afterwards are marked
  * errored. This closes the gap between a lost LONK confirmation (cosmetic)
@@ -703,11 +658,8 @@ export async function retrieve_confirmLoop(
 ): Promise<number> {
   let extraFiringErrors: number = 0;
   // A series the watch lost sight of is a candidate for exactly the same
-  // treatment as one whose confirmation went missing: ask CUBE. Both are
-  // "we did not see the end", and CUBE is the only thing that knows.
-  let retryCandidates: RetrieveTask[] = allTasks.filter(
-    (t: RetrieveTask) => (t.status === 'pulled' && !t.lonkConfirmed) || t.status === 'unconfirmed',
-  );
+  // treatment as one whose confirmation went missing: ask CUBE.
+  let retryCandidates: RetrieveTask[] = allTasks.filter(task_isUnseen);
   // The series the watch gave up on because the PACS sent nothing at all,
   // as distinct from the ones it lost sight of: each ends differently in
   // words.
@@ -715,25 +667,10 @@ export async function retrieve_confirmLoop(
     retryCandidates.filter((t: RetrieveTask) => t.status === 'pulled' && t.actualFiles === 0),
   );
 
-  /** Asks CUBE about each candidate; a series found there arrived. */
-  const storage_ask = async (tasks: RetrieveTask[]): Promise<void> => {
-    await Promise.all(tasks.map(async (t: RetrieveTask): Promise<void> => {
-      const stateResult: Result<SeriesStorageState> = await seriesStorage_resolve(t.seriesUID);
-      if (stateResult.ok && stateResult.value.folderPath !== null) {
-        t.lonkConfirmed = true;
-        t.cubePathDir = stateResult.value.folderPath;
-        // A series found in CUBE arrived, whatever the watch managed to see.
-        t.status = 'pulled';
-        t.actualFiles = stateResult.value.fileCount;
-        events.task?.(t, 'done', 'retrying');
-      }
-    }));
-  };
-
   // CUBE is asked at least once, whatever the retry count: with no retries
   // the loop below never ran, and every series the watch had not seen
   // finish was declared an error unasked, while its files were landing.
-  await storage_ask(retryCandidates);
+  await retrieveStorage_ask(retryCandidates, events);
   retryCandidates = retryCandidates.filter((t: RetrieveTask) => !t.lonkConfirmed);
 
   let refired: boolean = false;
@@ -742,45 +679,18 @@ export async function retrieve_confirmLoop(
     refired = true;
 
     for (const t of retryCandidates) {
-      t.status = 'pending';
-      t.actualFiles = 0;
-      t.lastProgressFiles = 0;
-      t.lastProgressTime = Date.now();
-      t.firstFileTime = 0;
-      t.startTime = 0;
-      t.lonkConfirmed = false;
-      t.syntheticQueryId = null;
-      t.retrieveId = null;
-      delete t.endCause;
-      events.task?.(t, 'running', 'retrying');
+      retryTask_reset(t, events);
     }
 
     extraFiringErrors += await retrieve_fireAndWatch(retryCandidates, pacsserver, client, events, 'retrying');
 
-    retryCandidates = retryCandidates.filter(
-      (t: RetrieveTask) => (t.status === 'pulled' && !t.lonkConfirmed) || t.status === 'unconfirmed',
-    );
-    await storage_ask(retryCandidates);
+    retryCandidates = retryCandidates.filter(task_isUnseen);
+    await retrieveStorage_ask(retryCandidates, events);
     retryCandidates = retryCandidates.filter((t: RetrieveTask) => !t.lonkConfirmed);
   }
 
   for (const t of retryCandidates) {
-    if (refired) {
-      // Fired again and still nowhere in CUBE: that is a failure observed.
-      t.status = 'error';
-      delete t.endCause;
-      t.reason = `nothing reached CUBE after ${retryMax} more ${retryMax === 1 ? 'try' : 'tries'}`;
-      events.task?.(t, 'error', 'retrying');
-    } else {
-      // Not seen to finish and not in CUBE yet: unknown, not failed. A
-      // PACS slow to begin keeps sending after the watch ends.
-      t.status = 'unconfirmed';
-      t.endCause ??= silent.has(t) ? 'pacsSilent' : 'watchLost';
-      t.reason ??= silent.has(t)
-        ? `the PACS sent nothing for ${NO_ACTIVITY_TIMEOUT_MS / 1_000} s and CUBE has none of it`
-        : 'the watch ended before any file arrived; the PACS may still be sending (check with pacs status)';
-      events.task?.(t, 'unconfirmed', 'retrying');
-    }
+    retryTask_end(t, refired, retryMax, silent, events);
   }
   return extraFiringErrors;
 }

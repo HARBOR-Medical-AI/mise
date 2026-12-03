@@ -286,28 +286,53 @@ interface PlacingRows {
  * @returns The rows placed, or null (the reason stacked).
  */
 function rows_place(rows: readonly Record<string, unknown>[], where: PlacingRows): PlacedRow[] | null {
-  const { clean, parent, asset, kind }: PlacingRows = where;
   const placedRows: PlacedRow[] = [];
   for (const row of rows) {
-    const raw: unknown = kind === 'dir' ? row.path : row.fname;
-    const placed: string | null = typeof raw === 'string' && raw !== '' ? listedRow_name(parent, raw) : null;
-    if (placed === null) {
-      const why: string = typeof raw === 'string' && raw !== '' ? `names ${JSON.stringify(raw)}, which is not directly inside it` : 'has no name';
-      errorStack.stack_push('error', `Cannot check ${clean}: a row among the ${asset} of ${parent} ${why}`);
-      return null;
-    }
-    const entry: string = kind === 'link' ? placed.replace(/\.chrislink$/, '') : placed;
-    const id: number | null = rowId_derive(row);
-    if (id === null) {
-      errorStack.stack_push('error', entry === where.name
-        ? `Cannot check ${clean}: the ${kind} of that name in ${parent} has no usable id`
-        : `Cannot check ${clean}: a row among the ${asset} of ${parent} has no usable id`);
-      return null;
-    }
-    const href: string | null = typeof row.href === 'string' && row.href !== '' ? row.href : null;
-    placedRows.push({ name: entry, holder: { kind, id, href } });
+    const placedRow: PlacedRow | null = row_place(row, where);
+    if (placedRow === null) return null;
+    placedRows.push(placedRow);
   }
   return placedRows;
+}
+
+/**
+ * Whether a row's name field holds a name at all: text, not empty.
+ *
+ * @param raw - The field's value.
+ * @returns True when it is a non-empty string.
+ */
+function rowName_isGiven(raw: unknown): raw is string {
+  return typeof raw === 'string' && raw !== '';
+}
+
+/**
+ * One row of a listing placed ({@link rows_place}): its name directly
+ * inside the folder and the holder it is, or the reason it cannot be
+ * placed stacked.
+ *
+ * @param row - The row.
+ * @param where - The folder, which listing, and the kind it yields.
+ * @returns The row placed, or null (the reason stacked).
+ */
+function row_place(row: Record<string, unknown>, where: PlacingRows): PlacedRow | null {
+  const { clean, parent, asset, kind }: PlacingRows = where;
+  const raw: unknown = kind === 'dir' ? row.path : row.fname;
+  const placed: string | null = rowName_isGiven(raw) ? listedRow_name(parent, raw) : null;
+  if (placed === null) {
+    const why: string = rowName_isGiven(raw) ? `names ${JSON.stringify(raw)}, which is not directly inside it` : 'has no name';
+    errorStack.stack_push('error', `Cannot check ${clean}: a row among the ${asset} of ${parent} ${why}`);
+    return null;
+  }
+  const entry: string = kind === 'link' ? placed.replace(/\.chrislink$/, '') : placed;
+  const id: number | null = rowId_derive(row);
+  if (id === null) {
+    errorStack.stack_push('error', entry === where.name
+      ? `Cannot check ${clean}: the ${kind} of that name in ${parent} has no usable id`
+      : `Cannot check ${clean}: a row among the ${asset} of ${parent} has no usable id`);
+    return null;
+  }
+  const href: string | null = typeof row.href === 'string' && row.href !== '' ? row.href : null;
+  return { name: entry, holder: { kind, id, href } };
 }
 
 /**

@@ -130,10 +130,24 @@ export async function feedVisit_sync(feedID: number, force: boolean = false): Pr
 }
 
 /**
+ * Whether a settled feed was checked recently enough to need no visit:
+ * within its re-check window.
+ *
+ * @param settled - Whether the feed is settled.
+ * @param visit - Its last visit, if any.
+ * @param now - The time now, in ms.
+ * @returns True when the feed may be left as cached.
+ */
+function settledVisit_isFresh(settled: boolean, visit: FeedVisit | undefined, now: number): boolean {
+  return settled && visit !== undefined && now - visit.checkedAt < FEED_RECHECK_MS;
+}
+
+/**
  * One visit's work: the feed's row, then, when it moved, the delta walk.
  *
  * @param feedID - A feed whose topology is already loaded.
  * @param force - Ignore the settled-feed throttle.
+ * @returns Settles when the visit's work is done.
  */
 async function feedVisit_run(feedID: number, force: boolean): Promise<void> {
   const cache: ProcCache = procCache_get();
@@ -143,8 +157,8 @@ async function feedVisit_run(feedID: number, force: boolean): Promise<void> {
   const visit: FeedVisit | undefined = book_get().feedVisits.get(feedID);
   const settled: boolean = feedCached_isSettled(cache, feedID) && !feed_isActive(feed);
   const now: number = Date.now();
-  if (!force && visit && now - visit.checkedAt < FEED_VISIT_COALESCE_MS) return;
-  if (!force && settled && visit && now - visit.checkedAt < FEED_RECHECK_MS) return;
+  if (!force && visit_isCoalesced(visit, now)) return;
+  if (!force && settledVisit_isFresh(settled, visit, now)) return;
 
   const client = await chrisConnection.client_get();
   if (!client) return;
@@ -162,6 +176,32 @@ async function feedVisit_run(feedID: number, force: boolean): Promise<void> {
     return;
   }
 
+  return feedDelta_walk(cache, client, feedID, visit);
+}
+
+/**
+ * Whether a feed was visited within the last coalescing window: a visit
+ * straight after another shares its answer.
+ *
+ * @param visit - Its last visit, if any.
+ * @param now - The time now, in ms.
+ * @returns True when the visit is that recent.
+ */
+function visit_isCoalesced(visit: FeedVisit | undefined, now: number): boolean {
+  return visit !== undefined && now - visit.checkedAt < FEED_VISIT_COALESCE_MS;
+}
+
+/**
+ * A moved feed's delta walk: the rows that ended since its cursor (all of
+ * them without one), then its active rows, the visit recorded with the
+ * cursor reached.
+ *
+ * @param cache - The cache.
+ * @param client - The connected client.
+ * @param feedID - The feed.
+ * @param visit - Its last visit, if any, for its cursor.
+ */
+async function feedDelta_walk(cache: ProcCache, client: NonNullable<Awaited<ReturnType<typeof chrisConnection.client_get>>>, feedID: number, visit: FeedVisit | undefined): Promise<void> {
   let cursor: string | null = visit?.cursor ?? feedCursor_derive(cache, feedID);
   const since: Record<string, unknown> = cursor ? { min_end_date: cursor } : {};
   cursor = await feedRows_merge(cache, client, since, feedID, cursor);

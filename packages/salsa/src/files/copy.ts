@@ -58,7 +58,7 @@ import { childPath_join, copyShortfall_say, entryName_check, errno_words, vfs_fa
 import { copyClient_bind, copyFolder_proveOn, folderNotMade_say } from './copyFolder.js';
 import type { PathHolder } from './index.js';
 import { destination_isWithin } from './move.js';
-import { folderHolders_prove, freshListingRows_place, holders_describe, pathHolders_answer, type FolderHolders, type PathAnswer, type PathHolderRecord, type PathProof, type PlacedRow } from './proof.js';
+import { folderHolders_prove, freshListingRows_place, holders_describe, pathHolders_answer, type AbsentProof, type FolderHolders, type HeldProof, type PathAnswer, type PathHolderRecord, type PathProof, type PlacedRow } from './proof.js';
 import { file_createProved, file_store, type StoreDone } from './replace.js';
 
 /**
@@ -659,15 +659,39 @@ interface CopyTarget {
 async function copyTarget_settle(acts: HolderClient, src: string, dest: string, options: CpOptions): Promise<VfsOutcome<CopyTarget>> {
   const there: PathAnswer = await pathHolders_answer(dest, acts);
   if (there.kind === 'error') return vfs_failFromStack(there.notDirectory ? 'ENOTDIR' : 'EIO');
-  if (there.kind === 'held' && there.holder.kind === 'dir') {
-    const final: VfsOutcome<string> = childPath_join(dest, options.name ?? path.posix.basename(src));
-    if (!final.ok) return final;
-    const inside: PathAnswer = await pathHolders_answer(final.value, acts);
-    if (inside.kind === 'error') return vfs_failFromStack(inside.notDirectory ? 'ENOTDIR' : 'EIO');
-    return vfs_ok({ final: final.value, proof: inside, into: dest });
-  }
+  if (there.kind === 'held' && there.holder.kind === 'dir') return folderTarget_settle(acts, src, dest, options);
   if (there.kind === 'ambiguous') return vfs_fail('EPERM', `${holders_describe(there.holders)} share ${dest}: nothing was copied`);
   if (options.intoFolder !== true) return vfs_ok({ final: dest, proof: there, into: null });
+  return folderMissing_refuse(there, dest);
+}
+
+/**
+ * A copy's final path inside a destination proved one folder: under the
+ * name asked, or the source's own, directly inside it, and proved there.
+ *
+ * @param acts - The copy's client.
+ * @param src - The source's path.
+ * @param dest - The destination folder.
+ * @param options - The name the copy takes in a folder.
+ * @returns The final path and its proof, or why the copy may not be made.
+ */
+async function folderTarget_settle(acts: HolderClient, src: string, dest: string, options: CpOptions): Promise<VfsOutcome<CopyTarget>> {
+  const final: VfsOutcome<string> = childPath_join(dest, options.name ?? path.posix.basename(src));
+  if (!final.ok) return final;
+  const inside: PathAnswer = await pathHolders_answer(final.value, acts);
+  if (inside.kind === 'error') return vfs_failFromStack(inside.notDirectory ? 'ENOTDIR' : 'EIO');
+  return vfs_ok({ final: final.value, proof: inside, into: dest });
+}
+
+/**
+ * The refusal of a copy into a destination that must be one folder and is
+ * not: `ENOENT` for nothing there, `ENOTDIR` for what is there instead.
+ *
+ * @param there - The destination's proof: nothing, or one holder that is no folder.
+ * @param dest - The destination.
+ * @returns The refusal.
+ */
+function folderMissing_refuse(there: AbsentProof | HeldProof, dest: string): VfsOutcome<never> {
   return there.kind === 'absent'
     ? vfs_fail('ENOENT', `${dest}: no folder is there to copy into; nothing was copied`)
     : vfs_fail('ENOTDIR', `${dest} is a ${there.holder.kind === 'dir' ? 'folder' : there.holder.kind}, not a folder to copy into; nothing was copied`);
@@ -710,7 +734,19 @@ export async function path_copy(src: string, dest: string, options: CpOptions): 
     const refused: VfsErrno | null = await tree_copy(acts, { id: source.value.id, path: src }, { path: final, proof, ...rootCheck_bind(options) });
     return refused === null ? vfs_ok(true) : vfs_failFromStack(refused);
   }
-  const copied: VfsOutcome<StoreDone> = await fileHolder_copy(acts, source.value, final, into);
+  return fileCopy_settle(await fileHolder_copy(acts, source.value, final, into), final);
+}
+
+/**
+ * What one file's create-only copy came to, as `cp` says it: a file at the
+ * final path is `EEXIST` in words of its own (the store's reason dropped),
+ * any other failure its own reason or the stack's.
+ *
+ * @param copied - The store's outcome.
+ * @param final - The copy's final path.
+ * @returns Done, or why not.
+ */
+function fileCopy_settle(copied: VfsOutcome<StoreDone>, final: string): VfsOutcome {
   if (copied.ok) return vfs_ok(true);
   if (copied.errno === 'EEXIST') {
     errorStack.stack_pop();

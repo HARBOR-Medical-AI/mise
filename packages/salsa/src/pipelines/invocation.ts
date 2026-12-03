@@ -157,14 +157,68 @@ function parameter_valueValid(node: InvocationNode, name: string, value: unknown
     ?.find((parameter: PipelineParameterDefinition): boolean => parameter.name === name);
   if (!definition || value === null || value === undefined) return true;
   const type: string = definition.type.toLowerCase();
-  if (type === 'integer' || type === 'int') return typeof value === 'number' && Number.isInteger(value);
-  if (type === 'float' || type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (type === 'boolean' || type === 'bool') return typeof value === 'boolean';
-  if (type === 'str' || type === 'string' || type === 'path' || type === 'unextpath') {
-    return typeof value === 'string';
-  }
-  return false;
+  const check: ((value: unknown) => boolean) | undefined = PARAMETER_TYPE_CHECKS.get(type);
+  if (check === undefined) return false;
+  return check(value);
 }
+
+/**
+ * Whether a value is a whole number.
+ *
+ * @param value - The value.
+ * @returns True for an integer.
+ */
+function value_isInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value);
+}
+
+/**
+ * Whether a value is a finite number.
+ *
+ * @param value - The value.
+ * @returns True for a finite number.
+ */
+function value_isFinite(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * Whether a value is a boolean.
+ *
+ * @param value - The value.
+ * @returns True for true or false.
+ */
+function value_isBoolean(value: unknown): boolean {
+  return typeof value === 'boolean';
+}
+
+/**
+ * Whether a value is text.
+ *
+ * @param value - The value.
+ * @returns True for a string.
+ */
+function value_isText(value: unknown): boolean {
+  return typeof value === 'string';
+}
+
+/**
+ * The check of a hosted parameter type, by its lowercased word. A Map, so
+ * a word that is an object's own property name (`constructor`) is no type,
+ * as any word the table does not hold: such a type takes no value.
+ */
+const PARAMETER_TYPE_CHECKS: ReadonlyMap<string, (value: unknown) => boolean> = new Map<string, (value: unknown) => boolean>([
+  ['integer', value_isInteger],
+  ['int', value_isInteger],
+  ['float', value_isFinite],
+  ['number', value_isFinite],
+  ['boolean', value_isBoolean],
+  ['bool', value_isBoolean],
+  ['str', value_isText],
+  ['string', value_isText],
+  ['path', value_isText],
+  ['unextpath', value_isText],
+]);
 
 /** The prepared nodes of one invocation, by piping id. */
 type PreparedNodes = Map<number, PreparedWorkflowNode>;

@@ -300,3 +300,59 @@ describe('owner-only places', () => {
   });
 });
 
+describe('wireName_place, each answer whole', () => {
+  it('says every refusal in full, the folder judged before the place, and names what could not be looked at', () => {
+    expect(wireName_place(folder, '/etc/x')).toEqual({ ok: false, reason: '"/etc/x" is an absolute path, not a name' });
+    expect(wireName_place(folder, 'a/.mise-part-1')).toEqual({ ok: false, reason: '"a/.mise-part-1": a name this machine keeps for its own unfinished files' });
+    writeFileSync(path.join(folder, 'afile'), 'x');
+    expect(wireName_place(folder, 'afile/x')).toEqual({ ok: false, reason: '"afile/x" passes through a place that could not be looked at (ENOTDIR)', unseen: 'ENOTDIR' });
+    symlinkSync(path.join(base, 'gone'), path.join(folder, 'dangling'));
+    expect(wireName_place(folder, 'dangling')).toEqual({ ok: false, reason: '"dangling" passes through a link that leads nowhere' });
+    symlinkSync(outside, path.join(folder, 'out'));
+    expect(wireName_place(folder, 'out/x')).toEqual({ ok: false, reason: `"out/x" passes through a link that leads outside ${folder}` });
+    // The folder's own way failing is said before the place's.
+    expect(wireName_place(path.join(folder, 'afile', 'in'), 'dangling')).toEqual({ ok: false, reason: '"dangling" passes through a place that could not be looked at (ENOTDIR)', unseen: 'ENOTDIR' });
+  });
+
+  it('on Windows refuses a drive path, a share path and a drive-relative name as absolute', () => {
+    const real: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      for (const name of ['C:\\x', '\\\\server\\share\\x', 'C:x']) {
+        expect(wireName_place(folder, name)).toEqual({ ok: false, reason: `${JSON.stringify(name)} is an absolute path, not a name` });
+      }
+      expect(reason_of(wireName_place(folder, 'CON'))).toContain('CON');
+    } finally {
+      if (real !== undefined) Object.defineProperty(process, 'platform', real);
+    }
+  });
+});
+
+describe('a trusted walk', () => {
+  const uid: number = process.getuid?.() ?? 0;
+
+  it('follows a link whose text climbs, refuses a file on the way and a loop of links, and stops at a folder it may not enter', async () => {
+    const { trustedPath_resolve } = await import('../src/hostPlace.js');
+    const real: string = realpathSync(base);
+    mkdirSync(path.join(base, 'a'));
+    mkdirSync(path.join(base, 'b'));
+    symlinkSync('a/../b', path.join(base, 'c'));
+    expect(trustedPath_resolve(path.join(base, 'c'), uid)).toEqual({ ok: true, path: path.join(real, 'b') });
+    writeFileSync(path.join(base, 'f'), 'x');
+    expect(trustedPath_resolve(path.join(base, 'f', 'x'), uid)).toEqual({ ok: false, reason: `${path.join(real, 'f')}: not a folder` });
+    symlinkSync('loop', path.join(base, 'loop'));
+    expect(trustedPath_resolve(path.join(base, 'loop'), uid)).toEqual({ ok: false, reason: `${path.join(real, 'loop')}: too many links` });
+    expect(trustedPath_resolve(path.join(base, 'missing', 'x'), uid)).toMatchObject({ ok: false, missing: true, stoppedAt: real, stillToGo: ['missing', 'x'] });
+    if (uid === 0) return;
+    mkdirSync(path.join(base, 'shut'));
+    chmodSync(path.join(base, 'shut'), 0o000);
+    try {
+      const shut: unknown = trustedPath_resolve(path.join(base, 'shut', 'x'), uid);
+      expect(shut).toMatchObject({ ok: false });
+      expect(shut).not.toHaveProperty('stoppedAt');
+    } finally {
+      chmodSync(path.join(base, 'shut'), 0o700);
+    }
+  });
+});
+

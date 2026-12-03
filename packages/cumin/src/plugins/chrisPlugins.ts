@@ -196,6 +196,94 @@ function collectionItem_convertToPluginData(item: CollectionItem): Record<string
   return pluginData;
 }
 
+/** A plugin found in a peer store, with where the store keeps it. */
+interface PeerStoreMatch {
+  /** The plugin's data. */
+  plugin: Record<string, unknown>;
+  /** The plugin's URL in the store. */
+  storeUrl: string;
+}
+
+/**
+ * Reads a peer store's answer to a plugin search: a Collection+JSON body
+ * with items (the best match of name and version taken), or a body of
+ * `results` (the first taken). Anything else, or nothing in either, is none.
+ *
+ * @param data - The parsed answer body.
+ * @param pluginName - The name searched for.
+ * @param version - The version searched for, if any.
+ * @param peerStoreUrl - The store's API root, for a result with no URL of its own.
+ * @returns The plugin found and its store URL, or null.
+ */
+function peerSearchAnswer_read(data: unknown, pluginName: string, version: string | undefined, peerStoreUrl: string): PeerStoreMatch | null {
+  if (collectionJson_is(data) && data.collection?.items) {
+    const items: CollectionItem[] = data.collection.items;
+    if (items.length === 0) return null;
+    const targetItem: CollectionItem = collectionItem_selectBest(items, pluginName, version);
+    const pluginData: Record<string, unknown> = collectionItem_convertToPluginData(targetItem);
+    return { plugin: pluginData, storeUrl: targetItem.href };
+  }
+
+  if (typeof data === 'object' && data !== null && 'results' in data) {
+    const results: PluginResultData[] = (data as ResultsResponse).results || [];
+    if (results.length === 0) return null;
+    const plugin: PluginResultData = results[0];
+    return { plugin, storeUrl: plugin.url || `${peerStoreUrl}plugins/${plugin.id}/` };
+  }
+
+  return null;
+}
+
+/**
+ * The first page's URL of a peer store listing: the search endpoint when
+ * there are search parameters, the plain listing otherwise, asking 100 at a
+ * time with the parameters after.
+ *
+ * @param peerStoreUrl - The store's API root.
+ * @param searchParams - Search parameters, if any.
+ * @returns The URL.
+ */
+function peerStoreListUrl_build(peerStoreUrl: string, searchParams: Record<string, string> | undefined): string {
+  let url: string;
+
+  if (searchParams && Object.keys(searchParams).length > 0) {
+    url = `${peerStoreUrl}plugins/search/`;
+  } else {
+    url = `${peerStoreUrl}plugins/`;
+  }
+
+  const params: URLSearchParams = new URLSearchParams();
+  params.append('limit', '100'); // Efficient pagination
+
+  if (searchParams) {
+    for (const [key, value] of Object.entries(searchParams)) {
+      params.append(key, value);
+    }
+  }
+
+  url += `?${params.toString()}`;
+  return url;
+}
+
+/**
+ * The next page of a Collection+JSON listing: its `next` link, unless it
+ * has none or the link points back at the page just read.
+ *
+ * @param collection - The page's collection.
+ * @param currentUrl - The URL the page was read from.
+ * @returns The next page's URL, or null when the walk ends here.
+ */
+function collectionNext_find(collection: CollectionJson['collection'], currentUrl: string): string | null {
+  let nextUrl: string | null = null;
+  if (collection.links) {
+    const nextLink = collection.links.find(l => l.rel === 'next');
+    if (nextLink && nextLink.href !== currentUrl) {
+      nextUrl = nextLink.href;
+    }
+  }
+  return nextUrl;
+}
+
 /**
  * Class for managing individual ChRIS plugins.
  */
@@ -513,7 +601,7 @@ export class ChRISPlugin {
       pluginName: string,
       version?: string,
       peerStoreUrl: string = 'https://cube.chrisproject.org/api/v1/'
-    ): Promise<{ plugin: Record<string, unknown>; storeUrl: string } | null> {
+    ): Promise<PeerStoreMatch | null> {
       try {
         let searchUrl: string = `${peerStoreUrl}plugins/search/?name_exact=${encodeURIComponent(pluginName)}`;
         if (version) searchUrl += `&version=${encodeURIComponent(version)}`;
@@ -529,22 +617,7 @@ export class ChRISPlugin {
 
         const data: unknown = await response.json();
 
-        if (collectionJson_is(data) && data.collection?.items) {
-          const items: CollectionItem[] = data.collection.items;
-          if (items.length === 0) return null;
-          const targetItem: CollectionItem = collectionItem_selectBest(items, pluginName, version);
-          const pluginData: Record<string, unknown> = collectionItem_convertToPluginData(targetItem);
-          return { plugin: pluginData, storeUrl: targetItem.href };
-        }
-
-        if (typeof data === 'object' && data !== null && 'results' in data) {
-          const results: PluginResultData[] = (data as ResultsResponse).results || [];
-          if (results.length === 0) return null;
-          const plugin: PluginResultData = results[0];
-          return { plugin, storeUrl: plugin.url || `${peerStoreUrl}plugins/${plugin.id}/` };
-        }
-
-        return null;
+        return peerSearchAnswer_read(data, pluginName, version, peerStoreUrl);
       } catch (error: unknown) {
         const errorMessage: string = error instanceof Error ? error.message : String(error);
         errorStack.stack_push('error', `Failed to search peer store: ${errorMessage}`);
@@ -600,24 +673,7 @@ export class ChRISPlugin {
     searchParams?: Record<string, string>
   ): Promise<Record<string, unknown>[] | null> {
     try {
-      let url: string;
-      
-      if (searchParams && Object.keys(searchParams).length > 0) {
-        url = `${peerStoreUrl}plugins/search/`;
-      } else {
-        url = `${peerStoreUrl}plugins/`;
-      }
-      
-      const params: URLSearchParams = new URLSearchParams();
-      params.append('limit', '100'); // Efficient pagination
-
-      if (searchParams) {
-        for (const [key, value] of Object.entries(searchParams)) {
-          params.append(key, value);
-        }
-      }
-      
-      url += `?${params.toString()}`;
+      const url: string = peerStoreListUrl_build(peerStoreUrl, searchParams);
 
       const allPlugins: Record<string, unknown>[] = [];
       let nextUrl: string | null = url;
@@ -661,13 +717,7 @@ export class ChRISPlugin {
              allPlugins.push(pluginData);
           });
 
-          nextUrl = null;
-          if (data.collection.links) {
-            const nextLink = data.collection.links.find(l => l.rel === 'next');
-            if (nextLink && nextLink.href !== currentUrl) {
-              nextUrl = nextLink.href;
-            }
-          }
+          nextUrl = collectionNext_find(data.collection, currentUrl);
         } else {
           break;
         }

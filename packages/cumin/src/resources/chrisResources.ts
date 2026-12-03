@@ -66,6 +66,82 @@ interface PageAsked {
   readonly superseded: boolean;
 }
 
+/** The rows a `resources_getAll` walk has kept, and the fields they carry. */
+interface WalkRows {
+  /** The rows, in the order their pages came. */
+  tableData: Record<string, unknown>[];
+  /** The fields the rows carry; empty until a page names them. */
+  selectedFields: string[];
+}
+
+/**
+ * Keeps what was kept of one page: its rows after those before, and its
+ * fields when no page before named any.
+ *
+ * @param gathered - What the walk has kept; added to in place.
+ * @param result - What was kept of the page, or null when nothing was.
+ */
+function walkRows_take(gathered: WalkRows, result: FilteredResourceData | null): void {
+  if (result !== null && result.tableData) {
+    if (gathered.selectedFields.length === 0) gathered.selectedFields = result.selectedFields;
+    gathered.tableData = gathered.tableData.concat(result.tableData);
+  }
+}
+
+/**
+ * What a failed page makes of a walk: a walk that never gathered a row is
+ * a failed listing, the failure thrown as it came; one that did stops, and
+ * the failure is why.
+ *
+ * @param gathered - How many rows the walk has kept.
+ * @param error - What the page failed with.
+ * @returns Why the walk stopped short.
+ * @throws {unknown} The failure itself, as it came, when nothing was gathered.
+ */
+function walkFailure_bear(gathered: number, error: unknown): string {
+  if (gathered === 0) throw error;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * What a stalled page (no rows, and more said to follow) makes of a walk:
+ * a failure when nothing was gathered, else the reason it stopped short.
+ *
+ * @param gathered - How many rows the walk has kept.
+ * @param stall - The stall, said.
+ * @returns The stall, as why the walk stopped short.
+ * @throws {Error} The stall, when nothing was gathered.
+ */
+function walkStall_bear(gathered: number, stall: string): string {
+  if (gathered === 0) throw new Error(stall);
+  return stall;
+}
+
+/**
+ * Whether a page that sent rows was the walk's last: the server says no
+ * more follows, or says nothing and the page came shorter than asked.
+ *
+ * @param more - Whether the server says more follows; null when it says nothing.
+ * @param received - The rows the page sent.
+ * @param limit - The rows asked for.
+ * @returns True when the walk ends with this page.
+ */
+function walkPage_isLast(more: boolean | null, received: number, limit: number): boolean {
+  // The server's own word when it gives one; when it gives none, a page
+  // shorter than was asked for is the last, as it always was.
+  if (more === false) return true;
+  if (more === null && received < limit) return true;
+  return false;
+}
+
+/** A page of a whole walk that is a list carrying an array of items. */
+interface WholePage {
+  /** The page. */
+  page: ListResource;
+  /** Its items. */
+  items: unknown[];
+}
+
 /**
  * Base class for managing ChRIS resources.
  */
@@ -274,8 +350,7 @@ export class ChRISResource {
   ): Promise<FilteredResourceData | null> {
     const limit: number = PAGE_SIZE;
     let offset: number = 0;
-    let allTableData: Record<string, unknown>[] = [];
-    let selectedFields: string[] = [];
+    const gathered: WalkRows = { tableData: [], selectedFields: [] };
     let stopped: string | null = null;
     this._walkSeen = { firstWhole: false, received: 0, reported: -1 };
 
@@ -287,22 +362,15 @@ export class ChRISResource {
       this._resourceCollection = null;
       try {
         const { asked, superseded } = await this.page_ask(pageOptions);
-        if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
-        if (!resource_isList(this.collection_read())) {
-          // Nothing came, or something that is not a list. For the first
-          // page that is how a collection with nothing in it answers. For a
-          // later page it is a page that went missing: the one before it
-          // was not the last, and its rows are not the whole answer.
-          if (offset === 0) break;
-          throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list`);
-        }
-        // The SDK answers a body with no collection in it as a list all the
-        // same, one that holds nothing. A later page like that has not said
-        // "no more rows": it has said nothing.
-        if (offset > 0 && this.rawCount_read() === null) {
-          throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list of items`);
-        }
-        if (offset === 0) this._walkSeen.firstWhole = this.rawCount_read() !== null;
+        this.pageSuperseded_refuse(superseded, offset);
+        // Nothing came, or something that is not a list. For the first
+        // page that is how a collection with nothing in it answers. For a
+        // later page it is a page that went missing: the one before it
+        // was not the last, and its rows are not the whole answer.
+        const listed: boolean = resource_isList(this.collection_read());
+        if (!listed && offset === 0) break;
+        if (!listed) throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list`);
+        this.walkPageItems_check(offset);
         result = this.resources_filterByFields(await this.resourceFields_get(asked));
       } catch (error: unknown) {
         // A walk that never started is a FAILED listing and stays a failure:
@@ -310,15 +378,11 @@ export class ChRISResource {
         // server refused keeps its rows and says where it stopped — CUBE is
         // known to fail some queries beyond a certain offset, and a short
         // answer that reads as a complete one is the defect this fixes.
-        if (allTableData.length === 0) throw error;
-        stopped = error instanceof Error ? error.message : String(error);
+        stopped = walkFailure_bear(gathered.tableData.length, error);
         break;
       }
 
-      if (result !== null && result.tableData) {
-        if (selectedFields.length === 0) selectedFields = result.selectedFields;
-        allTableData = allTableData.concat(result.tableData);
-      }
+      walkRows_take(gathered, result);
 
       // What the server sent, whatever was kept of it. A page that is not a
       // list says nothing of the kind, and the kept rows stand in for it.
@@ -332,20 +396,71 @@ export class ChRISResource {
         // listing off as a whole one.
         const stall: string = `${this._resourceName}: the server sent no rows at offset ${offset} and said that more follow`;
         errorStack.stack_push("warning", stall);
-        if (allTableData.length === 0) throw new Error(stall);
-        stopped = stall;
+        stopped = walkStall_bear(gathered.tableData.length, stall);
         break;
       }
 
-      // The server's own word when it gives one; when it gives none, a page
-      // shorter than was asked for is the last, as it always was.
-      if (more === false) break;
-      if (more === null && received < limit) break;
+      if (walkPage_isLast(more, received, limit)) break;
 
       offset += received;
     }
 
-    return this.walkAnswer_make(allTableData, selectedFields, stopped);
+    return this.walkAnswer_make(gathered.tableData, gathered.selectedFields, stopped);
+  }
+
+  /**
+   * Refuses a page a newer read of this resource replaced: its collection
+   * is the newer read's, not this walk's.
+   *
+   * @param superseded - Whether a newer read replaced the page.
+   * @param offset - The page's offset.
+   * @throws {Error} When the page was replaced.
+   */
+  private pageSuperseded_refuse(superseded: boolean, offset: number): void {
+    if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
+  }
+
+  /**
+   * Checks that a page of a `resources_getAll` walk, already known to be a
+   * list, carries an array of items, and notes it of the first page.
+   *
+   * @param offset - The page's offset.
+   * @throws {Error} When a later page carries no array of items.
+   */
+  private walkPageItems_check(offset: number): void {
+    // The SDK answers a body with no collection in it as a list all the
+    // same, one that holds nothing. A later page like that has not said
+    // "no more rows": it has said nothing.
+    if (offset > 0 && this.rawCount_read() === null) {
+      throw new Error(`${this._resourceName}: the page at offset ${offset} did not come as a list of items`);
+    }
+    if (offset === 0) this._walkSeen.firstWhole = this.rawCount_read() !== null;
+  }
+
+  /**
+   * The page last fetched by a `resources_getWhole` walk, held to what such
+   * a walk needs: a list, carrying an array of items and an array of links.
+   *
+   * @param offset - The page's offset.
+   * @returns The page and its items.
+   * @throws {Error} When the page is not a list, or carries no items or no links.
+   */
+  private wholePage_read(offset: number): WholePage {
+    const page: ListResource | Resource | null = this.collection_read();
+    if (!resource_isList(page)) {
+      throw new Error(`${this._resourceName}: the answer at offset ${offset} is not a list`);
+    }
+    const collection: CollectionPage | undefined = page.collection as CollectionPage | undefined;
+    const items: unknown = collection?.items;
+    if (!Array.isArray(items)) {
+      throw new Error(`${this._resourceName}: the list at offset ${offset} carries no items`);
+    }
+    // Whether more follows is read from the page's links. A page without
+    // them has not said that nothing follows.
+    if (!Array.isArray(collection?.links)) {
+      throw new Error(`${this._resourceName}: the list at offset ${offset} carries no links, so it does not say whether more follows`);
+    }
+    return { page, items };
   }
 
   /**
@@ -456,21 +571,8 @@ export class ChRISResource {
       // place; cleared, such a fetch is seen for what it is.
       this._resourceCollection = null;
       const { asked, superseded } = await this.page_ask({ ...options, limit: PAGE_SIZE, offset });
-      if (superseded) throw new Error(`${this._resourceName}: a newer read of this resource replaced the page at offset ${String(offset)}`);
-      const page: ListResource | Resource | null = this.collection_read();
-      if (!resource_isList(page)) {
-        throw new Error(`${this._resourceName}: the answer at offset ${offset} is not a list`);
-      }
-      const collection: CollectionPage | undefined = page.collection as CollectionPage | undefined;
-      const items: unknown = collection?.items;
-      if (!Array.isArray(items)) {
-        throw new Error(`${this._resourceName}: the list at offset ${offset} carries no items`);
-      }
-      // Whether more follows is read from the page's links. A page without
-      // them has not said that nothing follows.
-      if (!Array.isArray(collection?.links)) {
-        throw new Error(`${this._resourceName}: the list at offset ${offset} carries no links, so it does not say whether more follows`);
-      }
+      this.pageSuperseded_refuse(superseded, offset);
+      const { page, items }: WholePage = this.wholePage_read(offset);
       const rows: FilteredResourceData | null = await this.pageRows_read(asked, walk);
       if (rows !== null && rows.tableData) {
         tableData.push(...rows.tableData);

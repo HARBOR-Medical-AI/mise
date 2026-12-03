@@ -134,6 +134,26 @@ function seriesFiles_list(seriesObj: Record<string, unknown>): Result<VFSItem[]>
   ]);
 }
 
+/**
+ * Lists a series folder of a study: its virtual files, or no such
+ * directory when the study holds no series of the folder's UID.
+ *
+ * @param effectivePath - The folder's path, for the words.
+ * @param seriesArr - The study's series.
+ * @param seriesFolder - The series folder's name (`Series_<uid>_<desc>`).
+ * @param studyUID - The study's UID, for the words.
+ * @returns The series' files, or an error with the reason stacked.
+ */
+function seriesFolder_list(effectivePath: string, seriesArr: Record<string, unknown>[], seriesFolder: string, studyUID: string): Result<VFSItem[]> {
+  const seriesUID: string = folderUID_get(seriesFolder, "Series");
+  const seriesObj: Record<string, unknown> | undefined = series_findByUID(seriesArr, seriesUID);
+  if (!seriesObj) {
+    errorStack.stack_push("error", `'${effectivePath}': No such series in study ${studyUID}.`);
+    return Err();
+  }
+  return seriesFiles_list(seriesObj);
+}
+
 
 function seriesToRetrieve_build(
   decoded: PACSQueryDecodedResult,
@@ -604,15 +624,7 @@ export class PacsVfsProvider implements VFSProvider {
 
       if (parts.length === 5) return series_list(seriesArr, options);
 
-      if (parts.length === 6) {
-        const seriesUID: string = folderUID_get(parts[5], "Series");
-        const seriesObj: Record<string, unknown> | undefined = series_findByUID(seriesArr, seriesUID);
-        if (!seriesObj) {
-          errorStack.stack_push("error", `'${effectivePath}': No such series in study ${studyUID}.`);
-          return Err();
-        }
-        return seriesFiles_list(seriesObj);
-      }
+      if (parts.length === 6) return seriesFolder_list(effectivePath, seriesArr, parts[5], studyUID);
 
       return Ok([]);
     } catch (error: unknown) {

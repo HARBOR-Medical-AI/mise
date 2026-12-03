@@ -53,6 +53,43 @@ describe('names that arrive', () => {
     }
   });
 
+  it('each refusal of a name says why, in the order the name is judged', () => {
+    const root: PlacedPath = placed_take(operatorFolder_place(dest, false));
+    const reason = (name: string): string => {
+      const placing: Placing = placed_child(root, name);
+      return placing.ok ? `placed ${placing.placed.place}` : placing.reason;
+    };
+    expect(reason('')).toBe('refused: an empty name');
+    expect(reason('/etc/passwd')).toBe('refused: "/etc/passwd" is an absolute path, not a name');
+    expect(reason('a/../x')).toBe(`refused: "a/../x" ${namePart_judge('..', process.platform) ?? ''}`);
+    expect(reason('a/.mise-part-0123')).toBe('refused: "a/.mise-part-0123": a name this machine keeps for its own unfinished files');
+    // A `\\` is part of a name on POSIX, and a folder on Windows.
+    expect(reason('a\\b')).toBe(`placed ${path.join(dest, 'a\\b')}`);
+    const restore: () => void = placedCapabilities_set({ platform: 'win32' });
+    try {
+      expect(reason('a\\b')).toBe('refused: "a\\\\b" has a \\, which this machine reads as a folder');
+    } finally {
+      restore();
+    }
+    // What stands of the way: folders of their own; the last part anything; a missing part ends the look.
+    writeFileSync(path.join(dest, 'file'), 'x');
+    expect(reason('file/x')).toBe(`refused: "file/x" passes through ${JSON.stringify(path.join(dest, 'file'))}, which is not a folder of its own`);
+    expect(reason('file')).toBe(`placed ${path.join(dest, 'file')}`);
+    mkdirSync(path.join(dest, 'real'));
+    symlinkSync(path.join(dest, 'real'), path.join(dest, 'alias'));
+    expect(reason('alias')).toBe(`placed ${path.join(dest, 'alias')}`);
+    expect(reason('alias/x')).toContain('which is not a folder of its own');
+    expect(reason('gone/file/x')).toBe(`placed ${path.join(dest, 'gone/file/x')}`);
+    if (process.getuid?.() === 0) return;
+    mkdirSync(path.join(dest, 'shut'));
+    chmodSync(path.join(dest, 'shut'), 0o000);
+    try {
+      expect(reason('shut/x')).toBe('refused: "shut/x" passes through a place that could not be looked at (EACCES)');
+    } finally {
+      chmodSync(path.join(dest, 'shut'), 0o700);
+    }
+  });
+
   it('an ordinary colon is a name on POSIX; Windows device names, streams and trailing dots are not names there', () => {
     expect(namePart_judge('T:map.nii', 'linux')).toBeNull();
     for (const part of ['CON', 'nul.txt', 'a:stream', 'x.', 'x ']) expect(namePart_judge(part, 'win32')).not.toBeNull();
