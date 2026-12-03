@@ -67,13 +67,15 @@ const FLARE_MS: number = 1500;
 
 /**
  * What a line shows once its carriage returns have done their work: the
- * words after the last one (a spinner's last frame), as a redraw leaves it.
+ * words after the last one that new words followed (a spinner's last frame),
+ * as a redraw leaves it. A carriage return nothing is written after moves
+ * the cursor and discards nothing.
  *
  * @param line - The line, without its newline.
  * @returns What stands on it.
  */
 function lineText_read(line: string): string {
-  return line.split('\r').pop() ?? '';
+  return line.replace(/\r+$/, '').split('\r').pop() ?? '';
 }
 
 /**
@@ -116,9 +118,9 @@ export class FaceLogRing {
     const parts: string[] = (this.pending + words).split('\n');
     // The pending part keeps a carriage return it ends on: a `\n` after it makes `\r\n`, one line end, not a redraw.
     const rest: string = parts.pop() ?? '';
-    this.pending = rest.endsWith('\r') ? `${lineText_read(rest.slice(0, -1))}\r` : lineText_read(rest);
+    this.pending = rest.endsWith('\r') ? `${lineText_read(rest)}\r` : lineText_read(rest);
     for (const part of parts) {
-      const line: string = lineText_read(part.endsWith('\r') ? part.slice(0, -1) : part);
+      const line: string = lineText_read(part);
       this.lines.push(line);
       this.unflushed += 1;
     }

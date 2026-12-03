@@ -97,6 +97,12 @@ describe('FaceLogRing', () => {
     cut.push('load failed\r', 'err');
     cut.push('\n', 'err');
     expect(cut.drain(true)).toEqual(['load failed']);
+    // A run of carriage returns with nothing written after them discards nothing, in one chunk or cut.
+    for (const chunks of [['step failed\r', '\r\n'], ['step failed\r\r\n'], ['step failed\r\r', '\r'], ['step failed\r', '\r', '\n']]) {
+      const ring: FaceLogRing = new FaceLogRing();
+      for (const chunk of chunks) ring.push(chunk, 'err');
+      expect(ring.drain(true)).toEqual(['step failed']);
+    }
     const redraw: FaceLogRing = new FaceLogRing();
     redraw.push('[|] warming\r', 'out');
     redraw.push('[+] warmed\r\n', 'out');
