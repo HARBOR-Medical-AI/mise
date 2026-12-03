@@ -22,7 +22,10 @@ class FakeController {
   clusters_take(): void { /* nothing drawn */ }
   since_refresh(): void { /* nothing drawn */ }
   output_take(): void { /* nothing drawn */ }
+  ask_take(message: string, kind: string, about: unknown): Promise<string | null> { taken.push({ message, kind, about }); return Promise.resolve('y'); }
 }
+/** The questions the controller was given, with what each is for and about. */
+const taken: Array<{ message: string; kind: string; about: unknown }> = [];
 jest.unstable_mockModule('../../src/features/controller/screen.js', () => ({ TdController: FakeController }));
 jest.unstable_mockModule('../../src/lcars/synth.js', () => ({ synthVoice: { preload: (): void => undefined, cue_play: (): void => undefined, pill_play: (): void => undefined } }));
 
@@ -42,6 +45,17 @@ async function run_open(outcome: ExecuteOutcome): Promise<(line: string) => Prom
   if (hooks === null) throw new Error('the controller was not opened');
   return hooks.run;
 }
+
+describe('a question the session puts to the TD controller', () => {
+  it('reaches the strip with its purpose and subject, as the session sent them', async () => {
+    await run_open({ envelopes: [], liveChannels: new Set() });
+    taken.length = 0;
+    const wired = tdController_wire({ client: { line_execute: async (): Promise<ExecuteOutcome> => ({ envelopes: [], liveChannels: new Set() }), stop_send: (): void => undefined } as never, manage_is: () => null, elevation_is: () => false, elevate_ask: async () => false }, () => undefined);
+    await wired.open('');
+    expect(await wired.ask({ message: 'go on?', kind: 'confirm', purpose: 'stratus.cluster.build.bill', subject: { cluster: 'quay' } })).toBe('y');
+    expect(taken).toEqual([{ message: 'go on?', kind: 'confirm', about: { mine: false, line: null, purpose: 'stratus.cluster.build.bill', subject: { cluster: 'quay' }, raise: null } }]);
+  });
+});
 
 describe('a line the TD controller runs', () => {
   it('that answered an error and ended 0 (`cd /nope || pwd`) took: no refusal is drawn', async () => {

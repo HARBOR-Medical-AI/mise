@@ -48,9 +48,9 @@ import { CHRIS_JOBS, chrisDeployRun_make, type DeployDeps } from '../chris/deplo
 import { host_split, point_plan, pointPlan_words, POINT_TTL, type Registrar } from '../chris/registrar.js';
 import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, EMAIL, GROUP_NAME, USER_JOBS, USER_NAME, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
 import { CHRIS_ADMIN, chrisPasswdRun_make, PASSWD_JOBS, type PasswdResult } from '../chris/passwd.js';
-import { job_runFollowed, tasks_granted } from './build.js';
+import { job_runFollowed } from './build.js';
 import { flags_map } from './declared.js';
-import { TIER_REFUSAL } from '../tier.js';
+import { tierRefusal_get } from '../tier.js';
 import { chrisLive_read, type ChrisLive, type HttpGet } from '../chris/live.js';
 import { berthLimits_words, chrisPlan_derive, chrisPlan_words, type ChrisPlan } from '../chris/plan.js';
 import { chrisPluginApplyRun_make, chrisPluginPlanRun_make, PLUGIN_JOBS, PLUGIN_REF, PLUGIN_SOURCE, PLUGIN_SYNC_CHELL_MIN, pluginPlanAdds_count, pluginPlanStanding_words, pluginSyncQuestion_words, type PluginApplyResult, type PluginPlanRead, type PluginPlanResult, type PluginSyncAsk } from '../chris/plugins.js';
@@ -240,7 +240,8 @@ async function chrisUserAdd_run(context: ChrisCommandContext, username: string, 
   if ('error' in groups) return envelope_error('', undefined, `chris user add: ${groups.error}\n`);
   const target = chrisTarget_pick(context, options.get('--on'));
   if ('error' in target) return envelope_error('', undefined, `chris user add: ${target.error}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `chris user add: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris user add');
+  if (refused !== null) return refused;
   if (context.builder === null) return envelope_error('', undefined, 'chris user add: this cloud builds nothing yet\n');
   // What CUBE holds, read before the question (AEGIS a-change-is-a-loop, clauses 1 and 4): an account already there is left as it is, unasked.
   const record: VmRecord | null = context.vms.record_read(target.vm);
@@ -324,7 +325,8 @@ async function chrisUserMod_run(context: ChrisCommandContext, username: string, 
   if ('error' in target) return envelope_error('', undefined, `chris user mod: ${target.error}\n`);
   const record: VmRecord | null = context.vms.record_read(target.vm);
   if (record !== null && vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris user mod: ${target.vm}: ${VM_KEYLESS}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `chris user mod: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris user mod');
+  if (refused !== null) return refused;
   if (context.builder === null) return envelope_error('', undefined, 'chris user mod: this cloud builds nothing yet\n');
   // What CUBE holds, read before the question (AEGIS a-change-is-a-loop, clauses 1 and 4).
   const live: ChrisLive | null = context.http_get === undefined || record?.chris === undefined ? null : await chrisLive_read(record.chris, secrets_read(context.vms, target.vm), context.http_get);
@@ -382,7 +384,8 @@ async function chrisPlugin_run(context: ChrisCommandContext, source: string | un
   const record: VmRecord | null = context.vms.record_read(target.vm);
   if (record?.chris?.porter === undefined) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: no porter runs there, and plugin sync runs in porter's chell (chris deploy ${target.vm} --host <name> --porter <name>)\n`);
   if (vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: ${VM_KEYLESS}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `chris plugin sync: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris plugin sync');
+  if (refused !== null) return refused;
   if (context.builder === null) return envelope_error('', undefined, 'chris plugin sync: this cloud builds nothing yet\n');
   const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
   const ask: PluginSyncAsk = { ...(source !== undefined ? { source } : {}), ...(ref !== undefined ? { ref } : {}) };
@@ -429,7 +432,8 @@ async function chrisPasswd_run(context: ChrisCommandContext, user: string | unde
   if (record !== null && vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris passwd: ${target.vm}: ${VM_KEYLESS}\n`);
   const admin: boolean = username === CHRIS_ADMIN;
   if (admin && secrets_read(context.vms, target.vm) === null) return envelope_error('', undefined, `chris passwd: ${target.vm}: this host keeps no ChRIS secrets for it (chris deploy ${target.vm})\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `chris passwd: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris passwd');
+  if (refused !== null) return refused;
   if (context.builder === null) return envelope_error('', undefined, 'chris passwd: this cloud builds nothing yet\n');
   if (admin && !await repl_confirm(`chris passwd: ${CHRIS_ADMIN} on ${target.vm}: CUBE at ${target.url} starts again to take the new password, and is down for a minute or so. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.chrisPasswordRestart, subject: { vm: target.vm, account: username } })) {
     return envelope_ok(`${target.vm}: ${CHRIS_ADMIN}'s password not changed\n`);
@@ -549,7 +553,8 @@ async function chrisDeploy_run(context: ChrisCommandContext, name: string, optio
   const compute: string = options.get('--compute') ?? name;
   const plan: ChrisPlan = await chrisPlan_read(context, record, { profile: profile.name, compute, host, porter, berths, berthLimits });
   if (planOnly) return envelope_ok(`${chrisPlan_words(name, plan)}\n`, { kind: STRATUS_CHRIS_PLAN_MODEL_KIND, data: { vm: name, ...plan } });
-  if (!tasks_granted()) return envelope_error('', undefined, `chris deploy: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris deploy');
+  if (refused !== null) return refused;
   // A first deploy, or a replay that restarts or changes what runs, asks first, with all of it (a-change-is-a-loop, clause 4);
   // a first deploy's admin password is asked after the yes, so the question says what it is for.
   const passwordNext: boolean = secrets_read(context.vms, name) === null && !options.has('--admin-password-file');

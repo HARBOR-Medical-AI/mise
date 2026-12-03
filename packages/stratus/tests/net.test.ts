@@ -25,9 +25,13 @@ import { NET_TAG, NetStore } from '../src/net/state.js';
 import { echoAnswer_read } from '../src/net/address.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { net_run, type NetCommandContext } from '../src/commands/net.js';
+import { TIER_REFUSAL } from '../src/tier.js';
 
 const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const call: BuildCall = { log: (): void => {}, signal: new AbortController().signal };
+
+/** Every question the network tests' surface was asked, as it arrived. */
+const requests: PromptRequest[] = [];
 
 describe('a network\'s range', () => {
   it('is an IPv4 range from /16 to /24 starting at its first address', () => {
@@ -200,7 +204,7 @@ describe('net, over the fake cloud', () => {
     context = { store, driver, builder: new FakeCloudBuilder(world), region: (): string => 'us-ashburn-1', clientCidr_read: async (): Promise<string> => '134.174.21.21/32' };
     surface = Object.assign(new HeadlessSurface(), { answers: [] as string[], asked: [] as string[] });
     (surface.capabilities as { tasks?: boolean }).tasks = true;
-    surface.prompt = async (request: PromptRequest): Promise<string> => { surface.asked.push(request.message); return surface.answers.shift() ?? ''; };
+    surface.prompt = async (request: PromptRequest): Promise<string> => { surface.asked.push(request.message); requests.push(request); return surface.answers.shift() ?? ''; };
     surface_set(surface);
     runner_install(new JobRunner(join(root, 'jobs'), [{ id: STEPS_SOURCE, label: 'steps' }]));
     sink_set(new BufferSink());
@@ -220,10 +224,12 @@ describe('net, over the fake cloud', () => {
   it('builds: the plan as a task, the question with the counts, the apply; again, nothing to do', async () => {
     await net_run(context, ['new', 'scratch', '--cidr', '10.40.0.0/16']);
     surface.answers = ['y'];
+    requests.length = 0;
     const built = await net_run(context, ['build', 'scratch']);
     expect(built.renderedErr ?? '').toBe('');
     // What the plan made before the question is said in it: free, and kept on a STOP.
     expect(surface.asked).toEqual(['net build scratch: 6 to create, 0 to change, 0 to destroy. Nothing a network is made of bills. Already made to plan it, free: the compartment scratch, its stack fake-stack-net-scratch; STOP leaves them, and a later build reuses them. Continue? [y/N]']);
+    expect(requests.map((request: PromptRequest) => [request.purpose, request.subject])).toEqual([['stratus.net.build', { network: 'scratch' }]]);
     expect(plain(built.rendered)).toContain('scratch  built');
     expect(plain(built.rendered)).toContain('bastion  ocid1.bastion.oc1..fake-scratch, admitting 134.174.21.21/32');
     const record = store.record_read('scratch');
@@ -278,8 +284,14 @@ describe('net, over the fake cloud', () => {
   it('needs the tasks tier to build or tear down', async () => {
     await net_run(context, ['new', 'scratch', '--cidr', '10.40.0.0/16']);
     surface_set(new HeadlessSurface());
-    expect((await net_run(context, ['build', 'scratch'])).renderedErr).toContain('entered as READ, so nothing outside this host changes; MANAGE asks your password once');
+    expect((await net_run(context, ['build', 'scratch'])).renderedErr).toBe(`net build: ${TIER_REFUSAL}\n`);
     expect(plain((await net_run(context, ['plan', 'scratch'])).rendered)).toContain('not made yet: net build scratch makes it');
+    // Built in MANAGE, its teardown is refused in READ before its name is asked.
+    surface_set(surface);
+    surface.answers = ['y'];
+    await net_run(context, ['build', 'scratch']);
+    surface_set(new HeadlessSurface());
+    expect((await net_run(context, ['teardown', 'scratch'])).renderedErr).toBe(`net teardown: ${TIER_REFUSAL}\n`);
   });
 
   it('tears down only when nothing stands on it and the name is typed back; the place it made goes, the spec stays', async () => {
@@ -290,7 +302,9 @@ describe('net, over the fake cloud', () => {
     expect((await net_run(context, ['teardown', 'scratch'])).renderedErr).toContain('Device or resource busy: 1 instances stand on it');
     standing = { networks: 1, subnets: 1 };
     surface.answers = ['scrach'];
+    requests.length = 0;
     expect(plain((await net_run(context, ['teardown', 'scratch'])).rendered)).toContain('scrach is not scratch: nothing removed');
+    expect(requests.map((request: PromptRequest) => [request.purpose, request.subject])).toEqual([['stratus.net.teardown', { network: 'scratch' }]]);
     surface.answers = ['scratch'];
     expect(plain((await net_run(context, ['teardown', 'scratch'])).rendered)).toBe('scratch: torn down; its spec stays (net build scratch builds it again)\n');
     expect(world.removed).toEqual(['stack fake-stack-net-scratch', 'compartment scratch']);

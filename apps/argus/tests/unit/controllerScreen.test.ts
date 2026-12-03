@@ -13,6 +13,7 @@ import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc
 import type { ControllerHooks } from '../../src/features/controller/hooks.js';
 import { TdController } from '../../src/features/controller/screen.js';
 import { textChunkings_list } from '@fnndsc/menu/ansi';
+import type { AskAbout } from '../../src/features/script/model.js';
 
 const SPEC: ClusterSpecModel = {
   family: 'E5',
@@ -217,16 +218,38 @@ describe('the TD controller screen', () => {
     controller.root.remove();
   });
 
+  it('the three questions of a cluster build, as stratus asks them: making free things is YES, resuming and starting billing are YES · BILL', async () => {
+    const { controller } = controller_make();
+    controller.clusters_take([cluster_make('quay', { protected: false, refused: {} })]);
+    controller.cluster_choose('quay');
+    const asks: Array<[string, string, string]> = [
+      ['stratus.cluster.build.prepare', 'cluster build quay: before anything bills it makes the compartment clusters/quay, the cluster and its infra-env at Red Hat, a discovery ISO with a public link valid seven days, and the infra plan; then it asks again before infra-apply, which starts billing at $0.50 an hour. Already written: its spec, on this host (cluster new); a NO keeps it and makes nothing else. Continue? [y/N]', 'YES'],
+      ['stratus.cluster.build.resume', 'cluster build quay: resumes at install, 3 steps left (install, run, verify); what stands bills on at $0.50 an hour. A NO changes nothing. Continue? [y/N]', 'YES · BILL'],
+      ['stratus.cluster.build.bill', 'infra-apply creates 17 resources. Billing starts at $0.50 an hour. Continue? [y/N]', 'YES · BILL'],
+    ];
+    for (const [purpose, words, pill] of asks) {
+      const asked: Promise<string | null> = controller.ask_take(words, 'confirm', { mine: false, line: null, purpose, subject: { cluster: 'quay' }, raise: null });
+      const strip: HTMLElement = controller.root.querySelector('.tdc-strip') as HTMLElement;
+      expect([purpose, strip.getAttribute('data-tone'), button_named(controller.root, pill) !== undefined]).toEqual([purpose, pill === 'YES' ? 'plain' : 'bill', true]);
+      button_named(controller.root, pill)?.click();
+      expect(await asked).toBe('y');
+    }
+    controller.dispose();
+    controller.root.remove();
+  });
+
   it('answers the billing question by a pill and the teardown question by the name typed back', async () => {
     const { controller } = controller_make();
     controller.clusters_take([cluster_make('quay', { protected: false, refused: {} })]);
     controller.cluster_choose('quay');
-    const billing: Promise<string | null> = controller.ask_take('infra-apply creates 17 resources. Billing starts at $0.50 an hour. Continue? [y/N]', 'confirm');
+    const about = (purpose: string): AskAbout => ({ mine: false, line: null, purpose, subject: { cluster: 'quay' }, raise: null });
+    const billing: Promise<string | null> = controller.ask_take('infra-apply creates 17 resources. Billing starts at $0.50 an hour. Continue? [y/N]', 'confirm', about('stratus.cluster.build.bill'));
     expect(controller.root.querySelector('.tdc-strip')?.getAttribute('data-tone')).toBe('bill');
     button_named(controller.root, 'YES · BILL')?.click();
     expect(await billing).toBe('y');
     expect((controller.root.querySelector('.tdc-strip') as HTMLElement).hidden).toBe(true);
-    const named: Promise<string | null> = controller.ask_take("Destroy what quay built? Type the cluster's name to go on:", 'text');
+    const named: Promise<string | null> = controller.ask_take('Reworded entirely: what goes, and go on?', 'text', about('stratus.cluster.teardown'));
+    expect(controller.root.querySelector('.tdc-strip')?.getAttribute('data-tone')).toBe('destroy');
     const destroy: HTMLButtonElement | undefined = button_named(controller.root, 'DESTROY');
     const input: HTMLInputElement = controller.root.querySelector('.tdc-strip-input') as HTMLInputElement;
     expect(destroy?.disabled).toBe(true);

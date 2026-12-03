@@ -186,7 +186,7 @@
       "fs": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
     },
     "packages/stratus/src/kube/chris.ts": {
-      "child_process": "GATED: hostRun_spawn (uv, helm/kubectl steps, chris_smoke) runs inside runner jobs, and JobRunner.job_start refuses without the tasks tier (brasa core/runner.ts:314); `chris deploy` also checks tasks_granted (commands/chris.ts:552). Program names and the smoke source are constants.",
+      "child_process": "GATED: hostRun_spawn (uv, helm/kubectl steps, chris_smoke) runs inside runner jobs, and JobRunner.job_start refuses without the tasks tier (brasa core/runner.ts:314); `chris deploy` also asks tierRefusal_get (commands/chris.ts:556). Program names and the smoke source are constants.",
       "fs": "OWN-STATE: smoke-venv stamp under the cluster's own store folder."
     },
     "packages/stratus/src/scripts/library.ts": {
@@ -206,7 +206,7 @@
       "fs": "OWN-STATE: A VM's ssh/id_ed25519(.pub) under the stratus VM store folder (VM_NAME validated)."
     },
     "packages/stratus/src/vm/remote.ts": {
-      "child_process": "GATED: spawn('ssh', ...) to a VM runs inside runner jobs (job_start refused without tasks, runner.ts:314) or tasks-gated verbs (chris user/passwd/plugin sync/deploy: commands/chris.ts:243,327,385,432,552); key and host come from the VM store."
+      "child_process": "GATED: spawn('ssh', ...) to a VM runs inside runner jobs (job_start refused without tasks, runner.ts:314) or tasks-gated verbs (chris user/passwd/plugin sync/deploy, each by tierRefusal_get: commands/chris.ts:243,328,387,435,556); key and host come from the VM store."
     },
     "packages/stratus/src/vm/spec.ts": {
       "fs": "GATED: sshKeyFile_resolve asks hostDisk_refusal('--ssh-key-file') before the path is touched, for vm new and the line-status preview alike."

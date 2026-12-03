@@ -83,7 +83,7 @@ export function surfacePanes_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'bin
 
 
   // A feed's tags, name and access: TAG, RENAME, SHARE and the marks' ×, each a visible line (app/tags.ts, app/access.ts).
-  s.feedVerbs = feedVerbs_wire(s.context, { askOnPane_await: (paneId, request) => s.askOnPane_await(paneId, request), promptUser: (): string | null => s.promptUser, changed: (): void => { for (const dag of s.panels.values('dag')) { dag.roster_ask(); dag.marks_refresh(); dag.indicated_refresh(); } } });
+  s.feedVerbs = feedVerbs_wire(s.context, { askOnPane_await: (paneId, request) => s.askOnPane_await(paneId, request), changed: (): void => { for (const dag of s.panels.values('dag')) { dag.roster_ask(); dag.marks_refresh(); dag.indicated_refresh(); } } });
   // The ChRIS composition's own panes: RUNS and the UNIVERSE (compositions/chris/panes.ts).
   s.chrisPanes = chrisPanes_make({
     client: (): ArgusClient => s.client,

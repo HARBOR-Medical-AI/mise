@@ -30,6 +30,7 @@ import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { net_run, type NetCommandContext } from '../src/commands/net.js';
 import { sshLine_build, vm_run, type VmCommandContext } from '../src/commands/vm.js';
 import { LINE_DECLINED_MODEL_KIND, STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
+import { TIER_REFUSAL } from '../src/tier.js';
 
 const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 const STORE_LINE: string[] = ['--net', 'scratch', '--open', '443,80', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--data-backup', 'daily', '--os', 'ubuntu-26.04'];
@@ -48,6 +49,9 @@ function options_make(words: string[]): Map<string, string> {
   for (let i: number = 0; i < words.length; i += 2) map.set(words[i] as string, words[i + 1] as string);
   return map;
 }
+
+/** Every question the VM tests' surface was asked, as it arrived. */
+const requests: PromptRequest[] = [];
 
 describe('a VM\'s spec', () => {
   it('reads the portable words, sorting the ports, and keeps what a later line leaves out', () => {
@@ -221,7 +225,7 @@ describe('vm, over the fake cloud', () => {
     context = { store, nets, driver, builder, region: (): string => 'us-ashburn-1' };
     surface = Object.assign(new HeadlessSurface(), { answers: [] as string[], asked: [] as string[] });
     (surface.capabilities as { tasks?: boolean }).tasks = true;
-    surface.prompt = async (request: PromptRequest): Promise<string> => { surface.asked.push(request.message); return surface.answers.shift() ?? ''; };
+    surface.prompt = async (request: PromptRequest): Promise<string> => { surface.asked.push(request.message); requests.push(request); return surface.answers.shift() ?? ''; };
     surface_set(surface);
     runner_install(new JobRunner(join(root, 'jobs'), [{ id: STEPS_SOURCE, label: 'steps' }]));
     sink_set(new BufferSink());
@@ -528,6 +532,23 @@ describe('vm, over the fake cloud', () => {
     }
   });
 
+  it('in READ, building, keeping and tearing down each refuse through the one tier refusal, before anything is asked', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    surface.answers = ['y', 'y'];
+    await vm_run(context, ['build', 'store']);
+    await vm_run(context, ['protect', 'store', 'off']);
+    (surface.capabilities as { tasks?: boolean }).tasks = false;
+    surface.asked = [];
+    try {
+      expect((await vm_run(context, ['build', 'store'])).renderedErr).toBe(`vm build: ${TIER_REFUSAL}\n`);
+      expect((await vm_run(context, ['keep', 'store'])).renderedErr).toBe(`vm keep: ${TIER_REFUSAL}\n`);
+      expect((await vm_run(context, ['teardown', 'store'])).renderedErr).toBe(`vm teardown: ${TIER_REFUSAL}\n`);
+      expect(surface.asked).toEqual([]);
+    } finally {
+      (surface.capabilities as { tasks?: boolean }).tasks = true;
+    }
+  });
+
   it('tears down only when unprotected: the machine, keeping the data; --all takes the data on the name typed back', async () => {
     await vm_run(context, ['new', 'store', ...STORE_LINE]);
     surface.answers = ['y', 'y'];
@@ -542,6 +563,7 @@ describe('vm, over the fake cloud', () => {
     surface.answers = ['y'];
     expect(plain((await vm_run(context, ['teardown', 'store'])).rendered)).toBe('store: its machine is gone; its data and address stay (vm build store makes the machine again over them)\n');
     expect(surface.asked.at(-1)).toContain('keep its data volume, backups and address 203.0.113.10 ($0.003 an hour, $2.13 a month)');
+    expect([requests.at(-1)?.purpose, requests.at(-1)?.subject]).toEqual(['stratus.vm.teardown.machine', { vm: 'store' }]);
     expect(world.removed).toEqual(['stack fake-stack-vmMachine-store']);
     // Each part is a step on the record, the state shown as each began and ended: the machine gone, the data kept.
     expect(store.record_read('store')?.teardown?.steps).toMatchObject({ machine: { state: 'done', started: expect.any(String), ended: expect.any(String) }, data: { state: 'kept', note: expect.stringContaining('stay') } });
@@ -556,6 +578,7 @@ describe('vm, over the fake cloud', () => {
     expect(store.record_read('store')?.built).toEqual(expect.any(String));
     surface.answers = ['stor'];
     expect(plain((await vm_run(context, ['teardown', 'store', '--all'])).rendered)).toContain('stor is not store: nothing removed');
+    expect([requests.at(-1)?.purpose, requests.at(-1)?.subject]).toEqual(['stratus.vm.teardown', { vm: 'store' }]);
     surface.answers = ['store'];
     expect(plain((await vm_run(context, ['teardown', 'store', '--all'])).rendered)).toBe('store: torn down whole; its spec stays (vm build store builds it again, empty)\n');
     expect(world.removed.slice(-2)).toEqual(['stack fake-stack-vmMachine-store', 'stack fake-stack-vmData-store']);

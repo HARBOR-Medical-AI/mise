@@ -23,11 +23,12 @@ import { AnsiPlainStream, type ClusterSpecModel, type ClusterSummary, type Promp
 import { TdBuildRun } from './build.js';
 import type { TdFace } from './face.js';
 import { type ControllerHooks, NEW_KEY, type TdReceipt, type TdParts } from './hooks.js';
-import { askForm_derive, classBadge_render, conditionWhy_derive, CONTROLLER_VIEWS, duration_text, HOURS_PER_MONTH, LINES, money_text, planWords_render, since_build, sizeCost_compute, sizeFit_compute, stepsDone_count, summary_merge, zoneShort_format, type ControllerView, type SinceRow, type ZoneFitLook } from './model.js';
+import { classBadge_render, conditionWhy_derive, CONTROLLER_VIEWS, duration_text, HOURS_PER_MONTH, LINES, money_text, planWords_render, since_build, sizeCost_compute, sizeFit_compute, stepsDone_count, summary_merge, zoneShort_format, type ControllerView, type SinceRow, type ZoneFitLook } from './model.js';
 import { TdSections } from './sections.js';
 import { TdSizing } from './size.js';
 import { TdTeardown } from './teardown.js';
 import type { LineRefusal } from '../script/hooks.js';
+import { ASK_UNNAMED, askEffect_derive, askForm_derive, type AskAbout, type AskEffect } from '../script/model.js';
 import { el } from '../takeover/el.js';
 import { takeoverFrame_build, type TakeoverFrame, type TakeoverView } from '../takeover/frame.js';
 import { empty_make, headSection_make } from '../takeover/sections.js';
@@ -37,6 +38,8 @@ import { modePill_make, READ_ASKS, READ_HELD, readHold_derive, type ReadHold } f
 interface OpenAsk {
   message: string;
   kind: PromptKind;
+  /** What the question is for and about: its purpose colours the strip and names the name typed back. */
+  about: AskAbout;
   answer: (value: string | null) => void;
 }
 
@@ -309,13 +312,14 @@ export class TdController {
    *
    * @param message - The question.
    * @param kind - What answers it.
+   * @param about - What the question is for and about, as the session sent it; nothing known when the host does not say.
    * @returns The answer, or null when abandoned.
    */
-  public ask_take(message: string, kind: PromptKind): Promise<string | null> {
+  public ask_take(message: string, kind: PromptKind, about: AskAbout = ASK_UNNAMED): Promise<string | null> {
     this.ask?.answer(null);
     this.hooks.voice.cue('hail');
     return new Promise((resolve: (value: string | null) => void): void => {
-      this.ask = { message, kind, answer: (value: string | null): void => { this.ask = null; this.strip_draw(); resolve(value); } };
+      this.ask = { message, kind, about, answer: (value: string | null): void => { this.ask = null; this.strip_draw(); resolve(value); } };
       this.log_add(message, 'ask');
       this.strip_draw();
     });
@@ -680,13 +684,16 @@ export class TdController {
     strip.hidden = this.ask === null;
     if (this.ask === null) return;
     const ask: OpenAsk = this.ask;
-    const destroying: boolean = /destroy/i.test(ask.message);
-    const billing: boolean = /billing starts/i.test(ask.message);
+    // What a yes does, and the name typed back, are the question's purpose's (STRATUS_PROMPTS), never its words.
+    const effect: AskEffect = askEffect_derive(ask.about);
+    const destroying: boolean = effect.effect === 'destroys';
+    const billing: boolean = effect.effect === 'bills';
     strip.dataset['tone'] = destroying ? 'destroy' : billing ? 'bill' : 'plain';
     const words: HTMLElement = el('div', 'tdc-strip-words');
     words.append(el('span', 'tdc-strip-title', 'THE ENGINE ASKS'), el('span', 'tdc-strip-text', ask.message));
     strip.append(words);
-    if (askForm_derive(ask.kind) === 'yes-no') {
+    const form = askForm_derive(ask.about, ask.kind);
+    if (form === 'yes-no') {
       // loop: confirm
       const yes: HTMLButtonElement = el('button', `tdc-pill ${billing ? 'tdc-pill-bill' : 'tdc-pill-plain'}`, billing ? 'YES · BILL' : 'YES');
       yes.type = 'button';
@@ -707,13 +714,14 @@ export class TdController {
     input.type = ask.kind === 'secret' ? 'password' : 'text';
     input.autocomplete = 'off';
     input.spellcheck = false;
-    const label: HTMLElement = el('label', 'tdc-pair-label', destroying ? 'NAME' : 'ANSWER');
+    const label: HTMLElement = el('label', 'tdc-pair-label', form === 'name' ? 'NAME' : 'ANSWER');
     label.setAttribute('for', input.id);
     // loop: confirm
-    const send: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : 'tdc-pill-plain'}`, destroying ? 'DESTROY' : 'SEND');
+    const send: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : 'tdc-pill-plain'}`, form === 'name' && destroying ? 'DESTROY' : 'SEND');
     send.type = 'button';
-    const name: string = this.current;
-    if (destroying) {
+    const name: string | null = effect.name;
+    if (form === 'name' && name !== null) {
+      input.placeholder = name;
       send.disabled = true;
       input.addEventListener('input', (): void => { send.disabled = input.value.trim() !== name; });
     }

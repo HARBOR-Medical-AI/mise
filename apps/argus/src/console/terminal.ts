@@ -104,16 +104,13 @@ interface QueuedLine {
  */
 export type AskKind = 'text' | 'secret' | 'confirm' | 'path';
 
-/**
- * A question put to the operator.
- *
- * @property message - The question's own words.
- * @property kind - What kind of value answers it.
- * @property suggest - A value to offer, for a kind that has one.
- */
+/** A question put to the operator. */
 export interface AskRequest {
+  /** The question's own words. */
   message: string;
+  /** What kind of value answers it. */
   kind: AskKind;
+  /** A value to offer, for a kind that has one. */
   suggest?: string;
   /** Whether the input line takes focus; false when the question also stands on a pane, whose field has it. */
   focus?: boolean;

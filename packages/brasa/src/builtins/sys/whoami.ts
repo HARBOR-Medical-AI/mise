@@ -22,7 +22,7 @@ import chalk from 'chalk';
 import { context_getSingle } from '@fnndsc/salsa';
 import { currentIdentity_get, type ChrisGroup, type ChrisIdentity, type SingleContext } from '@fnndsc/cumin';
 import type { Result } from '@fnndsc/fond';
-import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
+import { envelope_error, envelope_ok, POSIX_IDENTITY_MODEL_KIND, type CommandEnvelope, type PosixGroup, type PosixIdentityModel } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
@@ -30,11 +30,6 @@ import { declaredCommand_run } from '../../core/commandParse.js';
 /** What an `id`, `whoami` or `whereami` line may hold: nothing after the command. */
 const IDENTITY_GRAMMAR = {} as const satisfies CommandGrammar;
 
-/** A Unix-style group entry projected from CUBE identity data. */
-interface PosixGroupIdentity {
-  gid: number;
-  group: string;
-}
 
 /**
  * Reports the current ChRIS identity using Unix `id` notation.
@@ -42,6 +37,10 @@ interface PosixGroupIdentity {
  * CUBE exposes a numeric user ID but no primary-group field. ChELL therefore
  * uses the same POSIX projection as `/etc/passwd`: the primary GID and group
  * name equal the user's ID and username.
+ *
+ * The model (`PosixIdentityModel`) carries the printed `groups` list and,
+ * apart from it, `memberships`: the CUBE groups alone, so a surface offering
+ * groups never offers the projected one, which CUBE does not have.
  *
  * @returns An envelope carrying numeric UID/GID identity and every CUBE group
  *   membership, or an error envelope when identity cannot be resolved.
@@ -54,37 +53,35 @@ async function id_run(): Promise<CommandEnvelope> {
   }
 
   const identity: ChrisIdentity = result.value;
-  const primaryGroup: PosixGroupIdentity = {
+  const primaryGroup: PosixGroup = {
     gid: identity.user.id,
     group: identity.user.username,
   };
-  const memberships: PosixGroupIdentity[] = identity.groups
-    .map((membership: ChrisGroup): PosixGroupIdentity => ({
+  const memberships: PosixGroup[] = identity.groups
+    .map((membership: ChrisGroup): PosixGroup => ({
       gid: membership.id,
       group: membership.name,
     }))
-    .filter((membership: PosixGroupIdentity): boolean =>
-      membership.gid !== primaryGroup.gid || membership.group !== primaryGroup.group)
-    .sort((left: PosixGroupIdentity, right: PosixGroupIdentity): number =>
+    .sort((left: PosixGroup, right: PosixGroup): number =>
       left.gid - right.gid || left.group.localeCompare(right.group));
-  const groups: PosixGroupIdentity[] = [primaryGroup, ...memberships];
+  const groups: PosixGroup[] = [primaryGroup, ...memberships.filter((membership: PosixGroup): boolean =>
+    membership.gid !== primaryGroup.gid || membership.group !== primaryGroup.group)];
   const renderedGroups: string = groups
-    .map((membership: PosixGroupIdentity): string => `${membership.gid}(${membership.group})`)
+    .map((membership: PosixGroup): string => `${membership.gid}(${membership.group})`)
     .join(',');
 
+  const model: PosixIdentityModel = {
+    uid: identity.user.id,
+    user: identity.user.username,
+    gid: primaryGroup.gid,
+    group: primaryGroup.group,
+    groups,
+    memberships,
+  };
   return envelope_ok(
     `uid=${identity.user.id}(${identity.user.username}) `
       + `gid=${primaryGroup.gid}(${primaryGroup.group}) groups=${renderedGroups}\n`,
-    {
-      kind: 'session.posixIdentity',
-      data: {
-        uid: identity.user.id,
-        user: identity.user.username,
-        gid: primaryGroup.gid,
-        group: primaryGroup.group,
-        groups,
-      },
-    },
+    { kind: POSIX_IDENTITY_MODEL_KIND, data: model },
   );
 }
 

@@ -753,7 +753,7 @@
   },
   "packages/stratus/src/kube/chris.ts::hostRun_spawn::child_process.spawn": {
     "count": 1,
-    "reason": "GATED: hostRun_spawn (uv, helm/kubectl steps, chris_smoke) runs inside runner jobs, and JobRunner.job_start refuses without the tasks tier (brasa core/runner.ts:314); `chris deploy` also checks tasks_granted (commands/chris.ts:552). Program names and the smoke source are constants."
+    "reason": "GATED: hostRun_spawn (uv, helm/kubectl steps, chris_smoke) runs inside runner jobs, and JobRunner.job_start refuses without the tasks tier (brasa core/runner.ts:314); `chris deploy` also asks tierRefusal_get (commands/chris.ts:556). Program names and the smoke source are constants."
   },
   "packages/stratus/src/kube/chris.ts::smoke::fs.mkdirSync": {
     "count": 1,
@@ -825,7 +825,7 @@
   },
   "packages/stratus/src/vm/remote.ts::run::child_process.spawn": {
     "count": 1,
-    "reason": "GATED: spawn('ssh', ...) to a VM runs inside runner jobs (job_start refused without tasks, runner.ts:314) or tasks-gated verbs (chris user/passwd/plugin sync/deploy: commands/chris.ts:243,327,385,432,552); key and host come from the VM store."
+    "reason": "GATED: spawn('ssh', ...) to a VM runs inside runner jobs (job_start refused without tasks, runner.ts:314) or tasks-gated verbs (chris user/passwd/plugin sync/deploy, each by tierRefusal_get: commands/chris.ts:243,328,387,435,556); key and host come from the VM store."
   },
   "packages/stratus/src/vm/state.ts::key_ensure::child_process.spawnSync": {
     "count": 1,

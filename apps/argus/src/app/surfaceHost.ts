@@ -22,13 +22,14 @@ import type { CatalogueBinding, Desktop, ReplayPlace } from './desktop.js';
 import { DormantRegistry } from './dormant.js';
 import { LaneInstrument } from './laneInstrument.js';
 import { LayoutManager } from './layout.js';
+import { raiseAsk_make } from './lineRun.js';
 import { paneInstance_dispose, paneInstance_get, PanelRoster, type PaneInstance, type PaneKind } from './panes.js';
 import { sound_play } from './sounds.js';
 import { StatusBar } from './status.js';
 import { SubjectBus, type RegardValue } from './subjects.js';
 import type { SurfaceState } from './surfaceState.js';
 import { themePill } from './themePill.js';
-import { ArgusClient, type ExecuteOutcome } from '../calypso/client.js';
+import { ArgusClient, type ExecuteOutcome, type SurfaceAsk } from '../calypso/client.js';
 import { vfsUrl_build as routeVfsUrl_build, downloadUrl_build as routeDownloadUrl_build } from '../calypso/routes.js';
 import { chrisDicom_make } from '../compositions/chris/dicom.js';
 import { chrisLanguage, type ChrisLangHost } from '../compositions/chris/lang.js';
@@ -147,9 +148,11 @@ export function surfaceContext_make(s: Pick<SurfaceState, 'client' | 'context' |
     if (s.manageTier === true) return true;
     if (!s.elevationOffered) { s.terminal.line_note(`${line}: entered as READ, and this session cannot be raised: it was started without a door to ask`); return false; }
     const message: string = `MANAGE · your password, for: ${line} · this session was entered as READ; your password, checked at the door you logged in by, makes it MANAGE until you leave it (it crosses once, kept nowhere); NO, or nothing, keeps READ`;
-    const password: string | null = s.tdController.active_is() ? await s.tdController.ask({ message, kind: 'secret' })
-      : s.vmController.active_is() ? await s.vmController.ask({ message, kind: 'secret' })
-        : s.scriptScreen.active_is() ? await s.scriptScreen.ask({ message, kind: 'secret' })
+    // Marked as this page's own where it is made: only this question is drawn as the door, never one the session sends.
+    const request: SurfaceAsk = raiseAsk_make(line, message);
+    const password: string | null = s.tdController.active_is() ? await s.tdController.ask(request)
+      : s.vmController.active_is() ? await s.vmController.ask(request)
+        : s.scriptScreen.active_is() ? await s.scriptScreen.ask(request)
           : await s.terminal.ask_open({ message, kind: 'secret', focus: true });
     if (password === '') return false;
     if (password === null) return false;

@@ -1,6 +1,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { ChrisIdentity, ChrisUser, CommandEnvelope, Result } from '@fnndsc/cumin';
+import { posixIdentityModelSchema } from '@fnndsc/menu';
 
 const mockContext = jest.fn();
 const mockCurrentIdentity = jest.fn<() => Promise<Result<ChrisIdentity>>>();
@@ -114,9 +115,27 @@ describe('builtin_id', () => {
             { gid: 7, group: 'pacs' },
             { gid: 9, group: 'research' },
           ],
+          memberships: [
+            { gid: 7, group: 'pacs' },
+            { gid: 9, group: 'research' },
+          ],
         },
       },
     });
+    expect(posixIdentityModelSchema.safeParse(envelope.model?.data).success).toBe(true);
+  });
+
+  it('keeps the CUBE memberships apart from the projected group: none, or a real group named like the user', async () => {
+    const user: ChrisUser = { id: 42, username: 'alice', email: 'alice@example.org', is_staff: false };
+    mockCurrentIdentity.mockResolvedValue({ ok: true, value: { user, groups: [] } });
+    const none = posixIdentityModelSchema.parse((await builtin_id([])).model?.data);
+    expect(none.groups).toEqual([{ gid: 42, group: 'alice' }]);
+    expect(none.memberships).toEqual([]);
+    // A CUBE group that happens to bear the user's name (another number) is a membership; the projection is not.
+    mockCurrentIdentity.mockResolvedValue({ ok: true, value: { user, groups: [{ id: 5, name: 'alice' }] } });
+    const named = posixIdentityModelSchema.parse((await builtin_id([])).model?.data);
+    expect(named.memberships).toEqual([{ gid: 5, group: 'alice' }]);
+    expect(named.groups).toEqual([{ gid: 42, group: 'alice' }, { gid: 5, group: 'alice' }]);
   });
 
   it('reports an identity lookup failure with a non-zero exit code', async () => {

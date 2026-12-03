@@ -14,7 +14,7 @@
  * @module
  */
 import chalk from 'chalk';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_NET_STATUS_MODEL_KIND, type CommandEnvelope, type NetStatusRow } from '@fnndsc/menu';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_NET_STATUS_MODEL_KIND, STRATUS_PROMPT_PURPOSES, type CommandEnvelope, type NetStatusRow } from '@fnndsc/menu';
 import { command_declare, declaredCommand_run, repl_confirm, repl_question, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import { plan_count, planCounts_alter, planCounts_words, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
 import type { CloudDriver } from '../cloud/driver.js';
@@ -22,8 +22,8 @@ import { cidr_read, NET_RESOURCES, netSpec_diff, subnet_derive, type NetSpec } f
 import { NET_NAME, type NetRecord, type NetStore } from '../net/state.js';
 import { netsFound_read, type FoundNet } from '../vm/found.js';
 import { NET_JOBS, netApplyRun_make, netPlanRun_make, netTeardownRun_make, standing_words, type NetDeps } from '../net/build.js';
-import { job_runFollowed, tasks_granted } from './build.js';
-import { TIER_REFUSAL } from '../tier.js';
+import { job_runFollowed } from './build.js';
+import { TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
 
 /** What `net` reads from the session. */
 export interface NetCommandContext {
@@ -270,7 +270,8 @@ async function netPlan_run(context: NetCommandContext, named: string | undefined
 async function netBuild_run(context: NetCommandContext, named: string | undefined, allowAlter: boolean): Promise<CommandEnvelope> {
   const need = net_need(context, named, 'build');
   if ('error' in need) return envelope_error('', undefined, `${need.error}\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `net build: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('net build');
+  if (refused !== null) return refused;
   const deps = deps_make(context);
   if ('error' in deps) return envelope_error('', undefined, `net build: ${deps.error}\n`);
   const name: string = need.name;
@@ -286,7 +287,7 @@ async function netBuild_run(context: NetCommandContext, named: string | undefine
   if (planCounts_alter(kept.counts) && !allowAlter) return envelope_error('', undefined, `net build: ${name}: the plan ${planCounts_words(kept.counts)}: it touches what exists, refused unless net build ${name} --allow-alter\n`);
   const made: string[] = context.store.record_read(name)?.planMade ?? [];
   const already: string = made.length === 0 ? '' : ` Already made to plan it, free: ${made.join(', ')}; STOP leaves ${made.length === 1 ? 'it' : 'them'}, and a later build reuses ${made.length === 1 ? 'it' : 'them'}.`;
-  const yes: boolean = await repl_confirm(`net build ${name}: ${planCounts_words(kept.counts)}. Nothing a network is made of bills.${already} Continue? [y/N]`);
+  const yes: boolean = await repl_confirm(`net build ${name}: ${planCounts_words(kept.counts)}. Nothing a network is made of bills.${already} Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.netBuild, subject: { network: name } });
   if (!yes) return envelope_ok(`${chalk.gray(made.length === 0 ? `stopped before the apply; nothing changed (net build ${name} plans and asks again)` : `stopped before the apply; nothing else was made (made to plan it, free: ${made.join(', ')}; net build ${name} reuses ${made.length === 1 ? 'it' : 'them'})`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
   const applied = await job_runFollowed(NET_JOBS.apply(name), `apply ${name}`, netApplyRun_make(name, deps));
   if ('error' in applied) return envelope_error('', undefined, `net build: ${applied.error}\n`);
@@ -307,7 +308,8 @@ async function netTeardown_run(context: NetCommandContext, named: string): Promi
   if ('error' in need) return envelope_error('', undefined, `${need.error}\n`);
   const { name, record } = need;
   if (record.placeId === undefined && record.stackRef === undefined) return envelope_ok(`${name}: nothing of it is built\n`);
-  if (!tasks_granted()) return envelope_error('', undefined, `net teardown: ${TIER_REFUSAL}\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('net teardown');
+  if (refused !== null) return refused;
   const deps = deps_make(context);
   if ('error' in deps) return envelope_error('', undefined, `net teardown: ${deps.error}\n`);
   if (record.placeId !== undefined) {
@@ -315,7 +317,7 @@ async function netTeardown_run(context: NetCommandContext, named: string): Promi
     const standing = standing_words(Object.fromEntries(STANDING_KINDS.map((kind: string): [string, number] => [kind, (counts as Record<string, number | undefined>)[kind] ?? 0])));
     if (standing.total > 0) return envelope_error('', undefined, `net teardown: ${name}: Device or resource busy: ${standing.words} stand on it; they go first\n`);
   }
-  const answer: string = (await repl_question(`Remove the network ${name}: its gateway, subnet and bastion${record.placeMade === true ? ', and its compartment' : ''}? Type the network's name to go on:`)).trim();
+  const answer: string = (await repl_question(`Remove the network ${name}: its gateway, subnet and bastion${record.placeMade === true ? ', and its compartment' : ''}? Type the network's name to go on:`, { purpose: STRATUS_PROMPT_PURPOSES.netTeardown, subject: { network: name } })).trim();
   if (answer !== name) return envelope_ok(`${chalk.gray(`${answer === '' ? 'nothing typed' : `${answer} is not ${name}`}: nothing removed`)}\n`);
   const ran = await job_runFollowed(NET_JOBS.teardown(name), `teardown ${name}`, netTeardownRun_make(name, deps));
   if ('error' in ran) return envelope_error('', undefined, `net teardown: ${ran.error}\n`);

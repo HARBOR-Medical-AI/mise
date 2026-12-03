@@ -1011,12 +1011,13 @@ export class VmScreen extends ScriptScreen {
   /**
    * The password asked to raise a READ session, in plain words: what it is
    * for, that it is checked where the operator logged in and kept nowhere,
-   * and a field wide enough to type in.
+   * and a field wide enough to type in. Drawn only for the question this
+   * page asked itself (`about.raise`, marked where it was made); a hidden
+   * question from the session, whatever it says or names, is a plain errand.
    */
   protected override errand_make(ask: OpenAsk): HTMLElement {
-    const raise: RegExpMatchArray | null = ask.message.match(/^MANAGE · your password, for: (.+?) · /);
-    if (raise === null) return super.errand_make(ask);
-    const line: string = raise[1] as string;
+    const line: string | null = ask.about.raise;
+    if (line === null) return super.errand_make(ask);
     const bar: HTMLElement = el('div', 'errand-bar ss-errand vm-raise');
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Your password, to act');

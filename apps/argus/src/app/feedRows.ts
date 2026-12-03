@@ -34,7 +34,7 @@ export interface FeedVerbs {
  * Builds the feed verbs once for the host.
  *
  * @param context - The console and the wire.
- * @param hooks - The pane question, the session's user, and what to refresh when a feed changed.
+ * @param hooks - The pane question, and what to refresh when a feed changed.
  * @returns The verbs.
  */
 export function feedVerbs_wire(context: Pick<HostContext, 'terminal' | 'client'>, hooks: AccessHooks): FeedVerbs {

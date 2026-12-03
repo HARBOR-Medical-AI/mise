@@ -279,6 +279,9 @@ describe('the OCI builder\'s build and teardown', () => {
   });
 });
 
+/** The questions the teardown tests' surface was asked. */
+const requests: PromptRequest[] = [];
+
 describe('cluster teardown', () => {
   let root: string;
   let store: ClusterStore;
@@ -299,7 +302,7 @@ describe('cluster teardown', () => {
     context = { clusters, driver, region: (): string => 'r', clustersPath: (): string => '/d', build: { clusters, store, driver, region: (): string => 'r', deps, builder, baseDomain: 'b', verifyReach } };
     surface = Object.assign(new HeadlessSurface(), { answer: 'trial' });
     (surface.capabilities as { tasks?: boolean }).tasks = true;
-    surface.prompt = async (_request: PromptRequest): Promise<string> => surface.answer;
+    surface.prompt = async (request: PromptRequest): Promise<string> => { requests.push(request); return surface.answer; };
     surface_set(surface);
     runner_install(new JobRunner(join(root, 'jobs'), [{ id: STEPS_SOURCE, label: 'steps' }]));
     sink_set(new BufferSink());
@@ -335,7 +338,10 @@ describe('cluster teardown', () => {
 
   it('shows what goes, asks for the name, and removes it; a wrong name removes nothing', async () => {
     surface.answer = 'tria';
+    requests.length = 0;
     expect(plain((await cluster_run(context, ['teardown', 'trial'])).rendered)).toBe("not torn down: 'tria' is not trial\n");
+    // The name typed back is asked for by its purpose, the cluster's name in its subject: a surface never reads it off the words.
+    expect(requests.map((request: PromptRequest) => ({ purpose: request.purpose, subject: request.subject }))).toEqual([{ purpose: 'stratus.cluster.teardown', subject: { cluster: 'trial' } }]);
     expect(store.record_read('trial')?.gone).toBeUndefined();
     surface.answer = 'trial';
     expect(plain((await cluster_run(context, ['teardown', 'trial'])).rendered)).toBe('trial: torn down\n');

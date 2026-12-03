@@ -1,7 +1,8 @@
 /**
  * @file A feed's name and who it is shared with, as the host wires them.
  *
- * SHARE asks with the CUBE groups the operator belongs to and EVERYONE as
+ * SHARE asks with the CUBE groups the operator belongs to (as `id`'s model
+ * names them, never the group `id` projects from the user) and EVERYONE as
  * pills, the ones that already hold dimmed, and a field for a user's name;
  * it asks again after each pick until DONE. The holders of a feed — each
  * user, each group, and PUBLIC when it is — are marks on the indicated row,
@@ -13,7 +14,7 @@
  * user and what to refresh once something changed.
  */
 import type { WireEnvelope } from '@fnndsc/menu';
-import { arg_quote } from '@fnndsc/menu';
+import { arg_quote, POSIX_IDENTITY_MODEL_KIND, posixIdentityModelSchema, type PosixGroup } from '@fnndsc/menu';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskChoice, PaneAskRequest } from '../features/ask/paneAsk.js';
 import { saveLine_compose } from '../features/edit/line.js';
@@ -33,8 +34,6 @@ export type FeedHolder = { kind: 'user' | 'group'; name: string } | { kind: 'pub
 /** What the access verbs ask of the host. */
 export interface AccessHooks {
   askOnPane_await: (id: string, request: PaneAskRequest) => Promise<string | null>;
-  /** The session's user, for the groups they belong to; null before the prompt names one. */
-  promptUser: () => string | null;
   /** A feed's access or name changed: whatever shows it reads it again. */
   changed: (feedId: number) => void;
 }
@@ -68,18 +67,26 @@ export function holders_extract(outcome: ExecuteOutcome): FeedHolders | null {
 }
 
 /**
- * The groups a user belongs to, from `/etc/group`'s text (`name:x:gid:members`).
+ * The CUBE groups the session's user belongs to, from `id`'s model read by
+ * its schema: its `memberships`, never the primary group `id` projects from
+ * the user (CUBE has no such group to share with). A model that fails the
+ * schema, or none, yields no group: printed text is never read.
  *
- * @param text - The file.
- * @param user - The user.
- * @returns The groups' names, in the file's order.
+ * @param outcome - What `id` returned.
+ * @returns The groups' names, in `id`'s order.
+ *
+ * @example
+ * ```ts
+ * memberships_extract(await client.line_execute('id', quiet)); // ['pacs', 'research']
+ * ```
  */
-export function groupsOf_user(text: string, user: string): string[] {
-  return text.split('\n')
-    .map((line: string): string[] => line.trim().split(':'))
-    .filter((parts: string[]): boolean => parts.length >= 4 && (parts[3] ?? '').split(',').includes(user))
-    .map((parts: string[]): string => parts[0] ?? '')
-    .filter((name: string): boolean => name !== '');
+export function memberships_extract(outcome: ExecuteOutcome): string[] {
+  for (const envelope of outcome.envelopes as ReadonlyArray<WireEnvelope>) {
+    if (envelope.model?.kind !== POSIX_IDENTITY_MODEL_KIND) continue;
+    const read = posixIdentityModelSchema.safeParse(envelope.model.data);
+    return read.success ? read.data.memberships.map((membership: PosixGroup): string => membership.group) : [];
+  }
+  return [];
 }
 
 /**
@@ -162,7 +169,7 @@ function holderMarks_build(holders: FeedHolders, removePress: (holder: FeedHolde
  * Wires the access verbs to a host.
  *
  * @param context - The console and the wire.
- * @param hooks - The pane question, the session's user, the refresh.
+ * @param hooks - The pane question, the refresh.
  * @returns The access verbs.
  */
 export function access_wire(context: Pick<HostContext, 'terminal' | 'client'>, hooks: AccessHooks): AccessVerbs {
@@ -176,13 +183,10 @@ export function access_wire(context: Pick<HostContext, 'terminal' | 'client'>, h
     }
   };
 
-  /** The groups the session's user belongs to, read from /etc/group. */
+  /** The CUBE groups the session's user belongs to, from `id`'s model. */
   const groups_read = async (): Promise<string[]> => {
-    const user: string | null = hooks.promptUser();
-    if (user === null) return [];
     try {
-      const outcome: ExecuteOutcome = await context.client.line_execute('cat /etc/group', quiet);
-      return groupsOf_user(outcome.envelopes.map((envelope): string => envelope.rendered).join(''), user);
+      return memberships_extract(await context.client.line_execute('id', quiet));
     } catch {
       return [];
     }

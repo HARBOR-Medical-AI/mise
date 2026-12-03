@@ -37,12 +37,15 @@ const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[
 class GrantedSurface extends HeadlessSurface {
   answers: string[] = [];
   asked: string[] = [];
+  /** What each question was for and about, in order. */
+  about: Array<{ purpose?: string; subject?: Record<string, string> }> = [];
   constructor(tasks: boolean) {
     super();
     (this.capabilities as { tasks?: boolean }).tasks = tasks;
   }
   override async prompt(request: PromptRequest): Promise<string> {
     this.asked.push(request.message);
+    this.about.push({ ...(request.purpose !== undefined ? { purpose: request.purpose } : {}), ...(request.subject !== undefined ? { subject: request.subject } : {}) });
     return this.answers.shift() ?? 'n';
   }
 }
@@ -369,6 +372,7 @@ describe('building a cluster over the fakes', () => {
     // The resume past billing asks first, naming what is left, the rate and the account the seed makes; NO changes nothing.
     surface.answers = ['n'];
     expect((await cluster_run(context, ['build', 'trial'])).model).toMatchObject({ kind: 'line.declined' });
+    expect(surface.about.at(-1)).toEqual({ purpose: 'stratus.cluster.build.resume', subject: { cluster: 'trial' } });
     expect(surface.asked.at(-1)).toMatch(/^cluster build trial: resumes at postinstall, 5 steps left \(postinstall, verify, chris-deploy, chris-seed, smoke\); what stands bills on at .+\. chris-seed makes the test user on its ChRIS\. A NO changes nothing\. Continue\? \[y\/N\]$/);
     expect(await read('cluster build trial')).toBe('ready (next: postinstall)');
     surface.answers = ['y'];
@@ -425,6 +429,7 @@ describe('building a cluster over the fakes', () => {
     surface.answers = ['n'];
     const untouched: CommandEnvelope = await cluster_run(context, ['build', 'trial']);
     expect(plain(untouched.rendered)).toBe('stopped before anything was made; its spec stays written on this host (cluster build trial asks again)\n');
+    expect(surface.about[0]).toEqual({ purpose: 'stratus.cluster.build.prepare', subject: { cluster: 'trial' } });
     expect(surface.asked[0]).toMatch(/^cluster build trial: before anything bills it makes the compartment clusters\/trial, the cluster and its infra-env at Red Hat, a discovery ISO with a public link valid seven days, and the infra plan; then it asks again before infra-apply, which starts billing at \$0\.6\d an hour \(compute and memory \(24 vCPU, 72 GiB\), the boot and ChRIS volumes, and 3 load balancers\)\. Already written: its spec, on this host \(cluster new\); a NO keeps it and makes nothing else\. Continue\? \[y\/N\]$/);
     expect(sink.text_get()).not.toContain('compartment: started');
     expect(store.record_read('trial')?.buildAccepted).toBeUndefined();
@@ -432,6 +437,7 @@ describe('building a cluster over the fakes', () => {
     surface.answers = ['y', 'n'];
     const declined: CommandEnvelope = await cluster_run(context, ['build', 'trial']);
     expect(plain(declined.rendered)).toBe('stopped before infra-apply; nothing bills (cluster build trial asks again)\n');
+    expect(surface.about.at(-1)).toEqual({ purpose: 'stratus.cluster.build.bill', subject: { cluster: 'trial' } });
     expect(surface.asked.at(-1)).toMatch(/^infra-apply creates 17 resources\. Billing starts at \$0\.6\d an hour \(compute and memory \(24 vCPU, 72 GiB\), the boot and ChRIS volumes, and 3 load balancers\)\. Continue\? \[y\/N\]$/);
     expect(sink.text_get()).toContain('infra-plan: done');
     // Asked once: the build goes on to billing's question alone.

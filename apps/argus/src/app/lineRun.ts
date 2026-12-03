@@ -10,6 +10,7 @@
  * - outcome_succeeded: whether a line succeeded, by its exit status.
  * - runEnd_read: an outcome's envelopes as a RunEnd.
  * - askAbout_read: a question as an AskAbout, against the line in flight.
+ * - raiseAsk_make: the question this page asks to raise a READ session, marked here as its own.
  * - flight_owns: whether an event is of the line in flight.
  * - askOwner_find: the screen whose line raised a question.
  * - AskKeeper: a screen's questions kept as they arrived, through its leaving and returning.
@@ -158,7 +159,40 @@ export function flight_owns(flight: LineInFlight | null, id: string): boolean {
  */
 export function askAbout_read(request: SurfaceAsk, flight: LineInFlight | null): AskAbout {
   const mine: boolean = request.executeId !== undefined && flight_owns(flight, request.executeId);
-  return { mine, line: mine && flight !== null ? flight.line : null, purpose: request.purpose ?? null, subject: request.subject ?? {} };
+  return { mine, line: mine && flight !== null ? flight.line : null, purpose: request.purpose ?? null, subject: request.subject ?? {}, raise: RAISE_ASKS.get(request) ?? null };
+}
+
+/** The purpose this page's own raise question names, for a reader of the log; it authorizes nothing (a session may name it too). */
+export const ARGUS_RAISE_PURPOSE: string = 'argus.raise';
+
+/**
+ * The questions this page itself asked to raise a READ session, each to the
+ * line it raises for. The mark is held here, by the question object, and so
+ * travels with it while it is held for a screen away and stands again; a
+ * question that arrived from the session is never in it, whatever its words,
+ * purpose or subject say.
+ */
+const RAISE_ASKS: WeakMap<SurfaceAsk, string> = new WeakMap();
+
+/**
+ * Makes the question that asks the person's password to raise a READ session
+ * for a line, marked as this page's own: only such a question is drawn as the
+ * door (`AskAbout.raise`).
+ *
+ * @param line - The line the session is raised for.
+ * @param message - The question's words.
+ * @returns The question, to route as any other.
+ *
+ * @example
+ * ```ts
+ * const request: SurfaceAsk = raiseAsk_make('vm build store', 'MANAGE · your password, for: vm build store · …');
+ * askAbout_read(request, null).raise; // 'vm build store'
+ * ```
+ */
+export function raiseAsk_make(line: string, message: string): SurfaceAsk {
+  const request: SurfaceAsk = { message, kind: 'secret', purpose: ARGUS_RAISE_PURPOSE, subject: { line } };
+  RAISE_ASKS.set(request, line);
+  return request;
 }
 
 /**

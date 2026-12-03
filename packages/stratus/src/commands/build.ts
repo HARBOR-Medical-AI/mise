@@ -16,9 +16,9 @@
 import chalk from 'chalk';
 import { hostDisk_refusal } from '@fnndsc/brasa/core';
 import { clusterLock_write } from '../cluster/keep.js';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, STRATUS_PROMPT_PURPOSES, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
 import {
-  commandCancellation_enable, commandCancellation_signalGet, JobRefusal, repl_confirm, repl_question, repl_questionHidden, runner_get, sink_dataLine, sink_get, surface_get,
+  commandCancellation_enable, commandCancellation_signalGet, JobRefusal, repl_confirm, repl_question, repl_questionHidden, runner_get, sink_dataLine, sink_get,
   type JobRecord, type JobRunner,
 } from '@fnndsc/brasa/core';
 import type { CloudDriver, CloudPrice, CloudShape, FoundCluster } from '../cloud/driver.js';
@@ -34,7 +34,7 @@ import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, typ
 import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
 import { clusterSummary_read } from '../cluster/readout.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
-import { TIER_REFUSAL } from '../tier.js';
+import { TIER_REFUSAL, tasks_granted } from '../tier.js';
 
 /** What the build verbs read from the session. */
 export interface BuildCommandContext {
@@ -254,15 +254,6 @@ async function cost_read(context: BuildCommandContext, region: string, spec: Clu
 }
 
 /**
- * Whether the session may start jobs: the `tasks` tier.
- *
- * @returns True when granted.
- */
-export function tasks_granted(): boolean {
-  return surface_get().capabilities.tasks === true;
-}
-
-/**
  * `cluster plan [<name>]`: the fit, the cost and the steps, read; the plan itself with the tier.
  *
  * @param context - The session.
@@ -425,7 +416,7 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
   if (need.record.buildAccepted === undefined && stepNext_find(need.record) === BUILD_STEPS[0]) {
     const question: string = await makes_question(context, name, need.record, need.spec);
     clusterState_show(context, name, question);
-    const yes: boolean = await repl_confirm(question);
+    const yes: boolean = await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.clusterBuildPrepare, subject: { cluster: name } });
     clusterState_show(context, name);
     if (!yes) return envelope_ok(`${chalk.gray(`stopped before anything was made; its spec stays written on this host (cluster build ${name} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `cluster build ${name}`, kept: 'its spec, on this host' } });
     context.store.record_update(name, (current: ClusterRecord): void => { current.buildAccepted = new Date().toISOString(); });
@@ -447,7 +438,7 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
     && (through === undefined || BUILD_STEPS.indexOf(through) >= BUILD_STEPS.indexOf(resumeNext))) {
     const question: string = await resume_question(context, name, need.record, need.spec, resumeNext, through);
     clusterState_show(context, name, question);
-    const yes: boolean = await repl_confirm(question);
+    const yes: boolean = await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.clusterBuildResume, subject: { cluster: name } });
     clusterState_show(context, name);
     if (!yes) return envelope_ok(`${chalk.gray(`stopped before ${resumeNext}; nothing changed (cluster build ${name} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `cluster build ${name}`, kept: `done through ${BUILD_STEPS[BUILD_STEPS.indexOf(resumeNext) - 1] ?? ''}` } });
   }
@@ -472,7 +463,7 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
     if (stoppedBefore === FIRST_BILLING_STEP && record.billingAccepted === undefined && (through === undefined || BUILD_STEPS.indexOf(through) >= BUILD_STEPS.indexOf(FIRST_BILLING_STEP))) {
       const question: string = await billing_question(context, name, record, need.spec);
       clusterState_show(context, name, question);
-      const yes: boolean = await repl_confirm(question);
+      const yes: boolean = await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.clusterBuildBill, subject: { cluster: name } });
       clusterState_show(context, name);
       if (!yes) return envelope_ok(`${chalk.gray(`stopped before ${FIRST_BILLING_STEP}; nothing bills (cluster build ${name} asks again)`)}\n`);
       context.store.record_update(name, (current: ClusterRecord): void => { current.billingAccepted = new Date().toISOString(); });

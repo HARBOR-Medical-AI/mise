@@ -13,30 +13,28 @@ import { netSpecYaml_parse, netSpecYaml_render, type NetSpec } from './spec.js';
 import { SpecStore, type KeptRecord } from '../kept/specStore.js';
 
 /**
- * What `state.json` holds.
- *
- * @property name - The network's name, and its place's (an OCI compartment).
- * @property created - When `net new` first wrote it.
- * @property region - The region it is built in.
- * @property placeId - The place it lives in (OCI: the compartment's id), once the build has it.
- * @property placeMade - Whether the build made the place, so its teardown removes it; false when an empty one was adopted.
- * @property stackRef - The stack its resources are in, once a plan made it.
- * @property outputs - What the apply left (the network's, subnet's and bastion's ids).
- * @property clientCidr - The address the managed bastion admits, as the build read it.
- * @property built - When its apply ended.
- * @property gone - When its teardown removed it.
+ * What `state.json` holds: the network's name (and its place's, an OCI
+ * compartment), when `net new` first wrote it and the region it is built in,
+ * kept as every record keeps them; and what its build and teardown add.
  */
 export interface NetRecord extends KeptRecord {
+  /** The place it lives in (OCI: the compartment's id), once the build has it. */
   placeId?: string;
+  /** Whether the build made the place, so its teardown removes it; false when an empty one was adopted. */
   placeMade?: boolean;
+  /** The stack its resources are in, once a plan made it. */
   stackRef?: string;
+  /** What the apply left (the network's, subnet's and bastion's ids). */
   outputs?: Record<string, string>;
+  /** The address the managed bastion admits, as the build read it. */
   clientCidr?: string;
+  /** When its apply ended. */
   built?: string;
   /** What the last plan made before its question (free: the compartment, the stack), so the question names it. */
   planMade?: string[];
   /** The CIDR the last build made the network with. */
   builtCidr?: string;
+  /** When its teardown removed it. */
   gone?: string;
 }
 

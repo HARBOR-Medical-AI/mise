@@ -8,6 +8,7 @@
  *
  * @module
  */
+import { stratusLine_acts } from '@fnndsc/menu';
 
 /** Why a control that acts is held in a READ session. */
 export const READ_HELD: string = 'entered as READ, so nothing outside this host changes; this daemon has no door to check a password at, so pressing again asks nothing: say stratus oci manage in the console, or enter through porter';
@@ -19,7 +20,10 @@ export const READ_ASKS: string = 'asks your password first: this session becomes
 export type ReadHold = 'asks' | 'held' | null;
 
 /**
- * Whether a control is to be held or to ask first.
+ * Whether a control is to be held or to ask first. A line acts outside this
+ * host when it is one of the engine's own acting verbs
+ * (`STRATUS_ACTING_VERBS`, which its READ refusals read too), so a control is
+ * held exactly where the engine would refuse or the operator chose to raise.
  *
  * @param line - The line it sends.
  * @param manage - The door's answer (null: no door).
@@ -27,26 +31,8 @@ export type ReadHold = 'asks' | 'held' | null;
  * @returns `asks`, `held`, or null when the control stands.
  */
 export function readHold_derive(line: string, manage: boolean | null, canElevate: boolean): ReadHold {
-  if (manage !== false || !line_acts(line)) return null;
+  if (manage !== false || !stratusLine_acts(line)) return null;
   return canElevate ? 'asks' : 'held';
-}
-
-/**
- * The lines that act outside this host: a build, a teardown, an adoption, a
- * deploy, a user added or changed, a password set, and what the tenancy keeps of a VM or a cluster (a
- * VM's declaration, a lock), which a READ session would keep on this host
- * alone (the operator, 2026-11-05: declaring and locking raise first).
- */
-const ACTING_LINE: RegExp = /^(cluster (build|adopt|teardown|protect)|net (build|teardown)|vm (build|teardown|new|protect)|chris (deploy|user add|user mod|passwd)|play )\b/;
-
-/**
- * Whether a session line would act outside this host, and so needs MANAGE.
- *
- * @param line - The line a control sends.
- * @returns True for a build, a teardown, an adoption, a deploy, a user added or changed, a password set, a play, a VM declared, a lock set.
- */
-export function line_acts(line: string): boolean {
-  return ACTING_LINE.test(line.trim());
 }
 
 /**
