@@ -686,41 +686,58 @@ export class TdController {
     const ask: OpenAsk = this.ask;
     // What a yes does, and the name typed back, are the question's purpose's (STRATUS_PROMPTS), never its words.
     const effect: AskEffect = askEffect_derive(ask.about);
-    const destroying: boolean = effect.effect === 'destroys';
-    const billing: boolean = effect.effect === 'bills';
-    strip.dataset['tone'] = destroying ? 'destroy' : billing ? 'bill' : 'plain';
+    strip.dataset['tone'] = effect.effect === 'destroys' ? 'destroy' : effect.effect === 'bills' ? 'bill' : 'plain';
     const words: HTMLElement = el('div', 'tdc-strip-words');
     words.append(el('span', 'tdc-strip-title', 'THE ENGINE ASKS'), el('span', 'tdc-strip-text', ask.message));
     strip.append(words);
-    const form = askForm_derive(ask.about, ask.kind);
-    if (form === 'yes-no') {
-      // loop: confirm
-      const yes: HTMLButtonElement = el('button', `tdc-pill ${billing ? 'tdc-pill-bill' : 'tdc-pill-plain'}`, billing ? 'YES · BILL' : 'YES');
-      yes.type = 'button';
-      yes.addEventListener('click', (): void => {
-        this.hooks.voice.pill('YES');
-        this.log_add('y', 'answer');
-        if (this.view === 'size' && this.busy?.startsWith('play ') === true) { this.view = 'build'; this.draw(); }
-        ask.answer('y');
-      });
-      const no: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet', 'NO');
-      no.type = 'button';
-      no.addEventListener('click', (): void => { this.hooks.voice.pill('NO'); this.log_add('n', 'answer'); ask.answer('n'); });
-      strip.append(yes, no);
-      return;
-    }
+    if (askForm_derive(ask.about, ask.kind) === 'yes-no') this.stripYesNo_append(strip, ask, effect.effect === 'bills');
+    else this.stripTyped_append(strip, ask, effect);
+  }
+
+  /**
+   * A yes-or-no on the strip: YES (YES · BILL for a question whose yes bills) and NO.
+   *
+   * @param strip - The strip.
+   * @param ask - The question standing.
+   * @param billing - Whether its yes bills.
+   */
+  private stripYesNo_append(strip: HTMLElement, ask: OpenAsk, billing: boolean): void {
+    // loop: confirm
+    const yes: HTMLButtonElement = el('button', `tdc-pill ${billing ? 'tdc-pill-bill' : 'tdc-pill-plain'}`, billing ? 'YES · BILL' : 'YES');
+    yes.type = 'button';
+    yes.addEventListener('click', (): void => {
+      this.hooks.voice.pill('YES');
+      this.log_add('y', 'answer');
+      if (this.view === 'size' && this.busy?.startsWith('play ') === true) { this.view = 'build'; this.draw(); }
+      ask.answer('y');
+    });
+    const no: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet', 'NO');
+    no.type = 'button';
+    no.addEventListener('click', (): void => { this.hooks.voice.pill('NO'); this.log_add('n', 'answer'); ask.answer('n'); });
+    strip.append(yes, no);
+  }
+
+  /**
+   * A typed answer on the strip: the name typed back (DESTROY held until it is the subject's name), or text, or a hidden word.
+   *
+   * @param strip - The strip.
+   * @param ask - The question standing.
+   * @param effect - What its yes does, and the name typed back.
+   */
+  private stripTyped_append(strip: HTMLElement, ask: OpenAsk, effect: AskEffect): void {
+    const destroying: boolean = effect.effect === 'destroys';
+    const name: string | null = effect.name;
     const input: HTMLInputElement = el('input', 'tdc-strip-input');
     input.id = 'tdc-strip-input';
     input.type = ask.kind === 'secret' ? 'password' : 'text';
     input.autocomplete = 'off';
     input.spellcheck = false;
-    const label: HTMLElement = el('label', 'tdc-pair-label', form === 'name' ? 'NAME' : 'ANSWER');
+    const label: HTMLElement = el('label', 'tdc-pair-label', name !== null ? 'NAME' : 'ANSWER');
     label.setAttribute('for', input.id);
     // loop: confirm
-    const send: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : 'tdc-pill-plain'}`, form === 'name' && destroying ? 'DESTROY' : 'SEND');
+    const send: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : 'tdc-pill-plain'}`, name !== null && destroying ? 'DESTROY' : 'SEND');
     send.type = 'button';
-    const name: string | null = effect.name;
-    if (form === 'name' && name !== null) {
+    if (name !== null) {
       input.placeholder = name;
       send.disabled = true;
       input.addEventListener('input', (): void => { send.disabled = input.value.trim() !== name; });
