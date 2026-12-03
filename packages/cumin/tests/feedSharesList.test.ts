@@ -67,6 +67,15 @@ describe('feedShares_list', () => {
     expect(feed.getUserPermissions).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps every name of a page far larger than asked for', async () => {
+    const rows: Array<Record<string, unknown>> = Array.from({ length: 150_000 }, (_unused: unknown, i: number): Record<string, unknown> => ({ username: `u${i}` }));
+    const feed = { getUserPermissions: jest.fn().mockResolvedValueOnce({ data: rows }).mockResolvedValueOnce({ data: [] }) };
+    mockClientGet.mockResolvedValue({ getFeed: jest.fn(async () => feed) });
+    const listed = await feedShares_list(3);
+    expect(listed.ok && listed.value.length).toBe(150_000);
+    expect(feed.getUserPermissions).toHaveBeenCalledTimes(2);
+  });
+
   it('a failure on the way is said with its message, an Error or not', async () => {
     mockClientGet.mockResolvedValue({ getFeed: jest.fn().mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce('gone') });
     expect((await feedShares_list(3)).ok).toBe(false);

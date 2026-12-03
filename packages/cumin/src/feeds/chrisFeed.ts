@@ -397,7 +397,7 @@ export async function feedShares_list(feedId: number): Promise<Result<string[]>>
         feed, DATA_CARRIER_SHAPE, 'getUserPermissions', { limit: pageSize, offset },
       );
       const rows: UserPermissionRow[] = listData_get(permissions, USER_PERMISSION_SHAPE);
-      names.push(...permissionRows_name(rows));
+      for (const name of permissionRows_name(rows)) names.push(name);
       if (rows.length < pageSize) break;
     }
     return Ok(names);
