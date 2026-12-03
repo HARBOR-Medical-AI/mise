@@ -37,6 +37,14 @@ describe('ansi_renderHtml', () => {
     expect(ansi_renderHtml('\x1b[38:2::255:0:0;4mX')).toBe('<span style="color:#ff0000;text-decoration:underline">X</span>');
   });
 
+  it('reads 4:n as an underline\'s style and 4:0 as none, leaving the other attributes as they stand', () => {
+    expect(ansi_renderHtml('\x1b[1;4mA\x1b[4:0mB')).toBe('<span style="font-weight:bold;text-decoration:underline">A</span><span style="font-weight:bold">B</span>');
+    expect(ansi_renderHtml('\x1b[4:1mA')).toBe('<span style="text-decoration:underline">A</span>');
+    expect(ansi_renderHtml('\x1b[31;4:2mA')).toBe('<span style="color:#f24444;text-decoration:underline double">A</span>');
+    expect(ansi_renderHtml('\x1b[4:3mA\x1b[4:4mB\x1b[4:5mC')).toBe('<span style="text-decoration:underline wavy">A</span><span style="text-decoration:underline dotted">B</span><span style="text-decoration:underline dashed">C</span>');
+    expect(ansi_renderHtml('\x1b[4:3m\x1b[24mA')).toBe('A');
+  });
+
   it('drops cursor movement and a spinner\'s hide/show, and strips carriage returns', () => {
     expect(ansi_renderHtml('\x1b[?25la\x1b[2Kb\x1b[?25h\r')).toBe('ab');
     expect(ansi_renderHtml('\x1b]0;title\x07text')).toBe('text');

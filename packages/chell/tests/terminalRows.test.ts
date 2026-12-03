@@ -3,6 +3,7 @@
  *
  * @module
  */
+import { Writable } from 'node:stream';
 import { describe, expect, it } from '@jest/globals';
 import { byteChunkings_list, textChunkings_list } from '@fnndsc/menu/ansi';
 import { RowCounter, streamRows_track, type RowStream } from '../src/lib/terminalRows.js';
@@ -130,6 +131,22 @@ describe('streamRows_track', () => {
     tracked.stop();
     stream.write('c\n');
     expect(tracked.counter.rows_get()).toBe(2);
+  });
+
+  it('counts what a real stream receives: surrogate halves written apart reach it as two U+FFFD', () => {
+    const received: Buffer[] = [];
+    const sink = new Writable({ write(chunk: Buffer, _encoding: BufferEncoding, done: () => void): void { received.push(chunk); done(); } });
+    const stream = Object.assign(sink, { columns: 1 }) as unknown as RowStream;
+    const tracked = streamRows_track(stream);
+    stream.write('\ud83d');
+    stream.write('\ude00');
+    stream.write('x');
+    stream.write('41', 'hex');
+    const what = new RowCounter({ columns: 1 });
+    what.count(Buffer.concat(received));
+    expect(Buffer.concat(received).toString('utf8')).toBe('\ufffd\ufffdxA');
+    expect([tracked.counter.rows_get(), tracked.counter.column_get()]).toEqual([what.rows_get(), what.column_get()]);
+    expect([tracked.counter.rows_get(), tracked.counter.column_get()]).toEqual([3, 1]);
   });
 
   it('lets two streams on one screen share a counter', () => {

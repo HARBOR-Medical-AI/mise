@@ -334,6 +334,32 @@ describe('the pipe and tee boundary reads text as one stream', () => {
     expect([...pipe.buffer_get()]).toEqual([...Buffer.from('ok'), ...binary, ...Buffer.from('2mafter')]);
   });
 
+  it('a pair a sequence stands between is kept whole, the same bytes whatever the cut, across a snapshot too', () => {
+    const text: string = 'a\ud83d\x1b[31m\ude00b\ud83d\x1b]0;t\x07\ude00';
+    const words: Buffer = Buffer.from('a😀b😀', 'utf-8');
+    for (const chunks of textChunkings_list(text, 8)) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      const tee: TeeSink = new TeeSink(new BufferSink());
+      for (const chunk of chunks) {
+        pipe.data_write(chunk);
+        tee.data_write(chunk);
+        pipe.buffer_get();
+      }
+      expect(pipe.buffer_get()).toEqual(words);
+      expect(tee.text_get()).toBe('a😀b😀');
+    }
+  });
+
+  it('a binary write ends the text as whole text would: a lone half before it is U+FFFD either way', () => {
+    const binary: Buffer = Buffer.from([0xff]);
+    for (const chunks of [['a\ud83d\x1b[31m'], ['a\ud83d', '\x1b[31m'], ['a', '\ud83d\x1b[', '31m']]) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      for (const chunk of chunks) pipe.data_write(chunk);
+      pipe.data_write(binary);
+      expect(pipe.buffer_get()).toEqual(Buffer.concat([Buffer.from('a\ufffd', 'utf-8'), binary]));
+    }
+  });
+
   it('reading what was kept is a snapshot: it neither ends nor resets a sequence or a character the writes are in', () => {
     const pipe: PipeCaptureSink = new PipeCaptureSink();
     pipe.data_write('a\x1b[');

@@ -66,6 +66,17 @@ const AMBIENT_STRIDE: number = 3;
 const FLARE_MS: number = 1500;
 
 /**
+ * What a line shows once its carriage returns have done their work: the
+ * words after the last one (a spinner's last frame), as a redraw leaves it.
+ *
+ * @param line - The line, without its newline.
+ * @returns What stands on it.
+ */
+function lineText_read(line: string): string {
+  return line.split('\r').pop() ?? '';
+}
+
+/**
  * A bounded line buffer for output arriving while the face owns the screen.
  *
  * Everything a stray `console.log` (a retry warning, a background sweep
@@ -103,9 +114,11 @@ export class FaceLogRing {
    */
   private words_take(words: string): void {
     const parts: string[] = (this.pending + words).split('\n');
-    this.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
+    // The pending part keeps a carriage return it ends on: a `\n` after it makes `\r\n`, one line end, not a redraw.
+    const rest: string = parts.pop() ?? '';
+    this.pending = rest.endsWith('\r') ? `${lineText_read(rest.slice(0, -1))}\r` : lineText_read(rest);
     for (const part of parts) {
-      const line: string = part.split('\r').pop() ?? '';
+      const line: string = lineText_read(part.endsWith('\r') ? part.slice(0, -1) : part);
       this.lines.push(line);
       this.unflushed += 1;
     }
@@ -136,6 +149,8 @@ export class FaceLogRing {
   public drain(final: boolean = false): string[] {
     if (final) {
       this.words_take(this.streams.out.stream_end() + this.streams.err.stream_end());
+      // What stands on the line is replayed: a carriage return it ends on moved the cursor, not the words.
+      if (this.pending.endsWith('\r')) this.pending = this.pending.slice(0, -1);
       if (this.pending !== '') this.words_take('\n');
     }
     const drained: string[] = this.unflushed === 0 ? [] : this.lines.slice(-this.unflushed);
@@ -376,7 +391,9 @@ function text_drop(): void {
   }
   writes_restore();
   state.realOut('\x1b[?1049l\x1b[?25h');
-  for (const line of state.ring.drain()) {
+  // The writers go back to the terminal: both captures end here, their visible part-line replayed, so no sequence or
+  // line stays open across the handoff to swallow what the face cages when it comes back.
+  for (const line of state.ring.drain(true)) {
     state.realOut(line + '\n');
   }
   state.realOut(chalk.gray('[face] any key returns to the console face; Ctrl-C stops the daemon\n'));

@@ -76,12 +76,16 @@ interface SgrState {
   dim: boolean;
   italic: boolean;
   inverse: boolean;
-  underline: boolean;
+  /** The underline's line, or null for none: `4` and `4:1` single, `4:2` double, `4:3` curly, `4:4` dotted, `4:5` dashed. */
+  underline: string | null;
 }
+
+/** The underline each `4:n` names, as CSS draws it; `4:0` is none. */
+const UNDERLINE_STYLES: ReadonlyArray<string | null> = [null, 'solid', 'double', 'wavy', 'dotted', 'dashed'];
 
 /** A fresh, attribute-free state. */
 function state_initial(): SgrState {
-  return { fg: null, bg: null, bold: false, dim: false, italic: false, inverse: false, underline: false };
+  return { fg: null, bg: null, bold: false, dim: false, italic: false, inverse: false, underline: null };
 }
 
 /**
@@ -145,6 +149,29 @@ function colour_read(words: ReadonlyArray<number | null>, colon: boolean): Colou
   return { color: rgb_format(rgb[0] ?? 0, rgb[1] ?? 0, rgb[2] ?? 0), used: 4 };
 }
 
+/** The SGR attributes that set or clear fields, by number. */
+const ATTRIBUTES: ReadonlyMap<number, Partial<SgrState>> = new Map<number, Partial<SgrState>>([
+  [1, { bold: true }], [2, { dim: true }], [3, { italic: true }], [4, { underline: 'solid' }], [7, { inverse: true }],
+  [22, { bold: false, dim: false }], [23, { italic: false }], [24, { underline: null }], [27, { inverse: false }],
+  [39, { fg: null }], [49, { bg: null }],
+]);
+
+/** One run of the 16 colours: its first number, the side it colours, where it starts in the palette. */
+interface ColourRange {
+  /** Its first number (30, 90, 40, 100). */
+  readonly first: number;
+  /** The side it colours. */
+  readonly side: 'fg' | 'bg';
+  /** Where its colours start among the 16. */
+  readonly offset: number;
+}
+
+/** The 16 colours: 30-37 and 90-97 the foreground, 40-47 and 100-107 the background. */
+const COLOUR_RANGES: ReadonlyArray<ColourRange> = [
+  { first: 30, side: 'fg', offset: 0 }, { first: 90, side: 'fg', offset: 8 },
+  { first: 40, side: 'bg', offset: 0 }, { first: 100, side: 'bg', offset: 8 },
+];
+
 /**
  * Applies one SGR attribute (not an extended colour) to a display state.
  *
@@ -152,22 +179,37 @@ function colour_read(words: ReadonlyArray<number | null>, colon: boolean): Colou
  * @param code - The attribute's number.
  */
 function attribute_apply(state: SgrState, code: number): void {
-  if (code === 0) Object.assign(state, state_initial());
-  else if (code === 1) state.bold = true;
-  else if (code === 2) state.dim = true;
-  else if (code === 3) state.italic = true;
-  else if (code === 4) state.underline = true;
-  else if (code === 7) state.inverse = true;
-  else if (code === 27) state.inverse = false;
-  else if (code === 22) { state.bold = false; state.dim = false; }
-  else if (code === 23) state.italic = false;
-  else if (code === 24) state.underline = false;
-  else if (code >= 30 && code <= 37) state.fg = BASE_COLORS[code - 30] ?? null;
-  else if (code >= 90 && code <= 97) state.fg = BASE_COLORS[code - 90 + 8] ?? null;
-  else if (code === 39) state.fg = null;
-  else if (code >= 40 && code <= 47) state.bg = BASE_COLORS[code - 40] ?? null;
-  else if (code >= 100 && code <= 107) state.bg = BASE_COLORS[code - 100 + 8] ?? null;
-  else if (code === 49) state.bg = null;
+  if (code === 0) {
+    Object.assign(state, state_initial());
+    return;
+  }
+  const change: Partial<SgrState> | undefined = ATTRIBUTES.get(code);
+  if (change !== undefined) {
+    Object.assign(state, change);
+    return;
+  }
+  const range: ColourRange | undefined = COLOUR_RANGES.find((one: ColourRange): boolean => code >= one.first && code <= one.first + 7);
+  if (range !== undefined) state[range.side] = BASE_COLORS[code - range.first + range.offset] ?? null;
+}
+
+/**
+ * Applies an extended colour (38 or 48) to a display state.
+ *
+ * @param state - The state to mutate.
+ * @param params - The sequence's parameters.
+ * @param index - Where the 38 or 48 stands.
+ * @returns How many parameters after it the colour took (the `;` form spreads over the ones that follow).
+ */
+function colour_apply(state: SgrState, params: ReadonlyArray<ReadonlyArray<number | null>>, index: number): number {
+  const parameter: ReadonlyArray<number | null> = params[index] ?? [];
+  const colon: boolean = parameter.length > 1;
+  const words: Array<number | null> = colon
+    ? parameter.slice(1)
+    : params.slice(index + 1, index + 5).map((one: ReadonlyArray<number | null>): number | null => one[0] ?? null);
+  const read: ColourRead = colour_read(words, colon);
+  if (parameter[0] === 38) state.fg = read.color;
+  else state.bg = read.color;
+  return colon ? 0 : Math.min(read.used, words.length);
 }
 
 /**
@@ -180,17 +222,15 @@ function sgr_apply(state: SgrState, params: ReadonlyArray<ReadonlyArray<number |
   for (let index: number = 0; index < params.length; index++) {
     const parameter: ReadonlyArray<number | null> = params[index] ?? [];
     const code: number = parameter[0] ?? 0;
-    if (code !== 38 && code !== 48) {
+    if (code === 38 || code === 48) {
+      index += colour_apply(state, params, index);
+    } else if (code === 4 && parameter.length > 1) {
+      // `4:n` is an underline's style, `4:0` none: the other attributes stand.
+      const style: number = parameter[1] ?? 0;
+      if (style < UNDERLINE_STYLES.length) state.underline = UNDERLINE_STYLES[style] ?? null;
+    } else {
       attribute_apply(state, code);
-      continue;
     }
-    const colon: boolean = parameter.length > 1;
-    // The `;` form spreads the colour over the parameters that follow; the `:` form holds it in this one.
-    const words: Array<number | null> = colon ? parameter.slice(1) : params.slice(index + 1, index + 5).map((one: ReadonlyArray<number | null>): number | null => one[0] ?? null);
-    const read: ColourRead = colour_read(words, colon);
-    if (!colon) index += Math.min(read.used, words.length);
-    if (code === 38) state.fg = read.color;
-    else state.bg = read.color;
   }
 }
 
@@ -221,8 +261,8 @@ function state_renderStyle(state: SgrState): string {
   if (state.italic) {
     rules.push('font-style:italic');
   }
-  if (state.underline) {
-    rules.push('text-decoration:underline');
+  if (state.underline !== null) {
+    rules.push(state.underline === 'solid' ? 'text-decoration:underline' : `text-decoration:underline ${state.underline}`);
   }
   return rules.join(';');
 }

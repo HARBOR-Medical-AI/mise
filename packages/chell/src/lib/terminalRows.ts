@@ -140,8 +140,10 @@ export function streamRows_track(stream: RowStream, counter: RowCounter = new Ro
     encodingOrCallback?: BufferEncoding | WriteCallback,
     callback?: WriteCallback,
   ): boolean => {
-    counter.count(chunk);
     const encoding: BufferEncoding | undefined = typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined;
+    // Counted as the bytes the stream is handed, as Node encodes this one write: a surrogate half written alone
+    // reaches the terminal as U+FFFD, and a character the terminal will draw is the one these bytes make.
+    counter.count(typeof chunk === 'string' ? Buffer.from(chunk, encoding ?? 'utf8') : chunk);
     const done: WriteCallback | undefined = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
     return original.call(stream, chunk, encoding, done);
   };

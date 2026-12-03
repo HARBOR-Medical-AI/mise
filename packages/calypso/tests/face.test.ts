@@ -89,6 +89,21 @@ describe('FaceLogRing', () => {
     expect(ring.drain(true)).toEqual([]);
   });
 
+  it('reads CR LF as one line end, not a redraw, written whole or cut before the LF', () => {
+    const whole: FaceLogRing = new FaceLogRing();
+    whole.push('load failed\r\n', 'err');
+    expect(whole.drain(true)).toEqual(['load failed']);
+    const cut: FaceLogRing = new FaceLogRing();
+    cut.push('load failed\r', 'err');
+    cut.push('\n', 'err');
+    expect(cut.drain(true)).toEqual(['load failed']);
+    const redraw: FaceLogRing = new FaceLogRing();
+    redraw.push('[|] warming\r', 'out');
+    redraw.push('[+] warmed\r\n', 'out');
+    redraw.push('tail\r', 'out');
+    expect(redraw.drain(true)).toEqual(['[+] warmed', 'tail']);
+  });
+
   it('forgets the oldest lines past its capacity', () => {
     const ring: FaceLogRing = new FaceLogRing();
     for (let line = 0; line < 450; line++) ring.push(`line ${line}\n`);
@@ -258,6 +273,20 @@ describe('face runtime', () => {
     expect(joined).toContain('\x1b[?1049l');
     expect(joined).toContain('Failed to fetch users for group 32; retrying.');
     expect(joined).toContain('any key returns');
+  });
+
+  it('ends both captures at the handoff to text: a sequence opened under the face swallows nothing after it comes back', () => {
+    face_start({ info: [] });
+    process.stderr.write('half a line \x1b]0;title opened under the face');
+    process.stdin.emit('data', Buffer.from('q'));
+    // The part-line was replayed at the handoff; the OSC's close is written in text mode, to the terminal itself.
+    expect(written.join('')).toContain('half a line \n');
+    process.stdout.write('\x07closed in text mode\n');
+    process.stdin.emit('data', Buffer.from(' '));
+    process.stderr.write('could not start\n');
+    process.stdin.emit('data', Buffer.from('q'));
+    const replayed: string = written.join('').split('any key returns')[1] ?? '';
+    expect(replayed).toContain('could not start\n');
   });
 
   it('returns to the face on any key from text mode', () => {

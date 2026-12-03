@@ -143,6 +143,12 @@ export function ansi_present(text: string): boolean {
  */
 export class AnsiPlainStream {
   private readonly reader: AnsiTokenizer = new AnsiTokenizer();
+  /**
+   * A high surrogate the words handed over so far ended on: held until the
+   * words go on, so a pair a sequence stands between (`\ud83d ESC[31m \ude00`)
+   * is handed over whole, never as two halves a writer encodes apart.
+   */
+  private heldHigh: string = '';
 
   /**
    * Reads one chunk of text.
@@ -156,7 +162,7 @@ export class AnsiPlainStream {
    * ```
    */
   public chunk_push(chunk: string): string {
-    return tokensText_join(this.reader.chunk_push(chunk));
+    return this.words_hand(tokensText_join(this.reader.chunk_push(chunk)), false);
   }
 
   /**
@@ -171,7 +177,7 @@ export class AnsiPlainStream {
    * ```
    */
   public bytes_push(bytes: Uint8Array): string {
-    return tokensText_join(this.reader.bytes_push(bytes));
+    return this.words_hand(tokensText_join(this.reader.bytes_push(bytes)), false);
   }
 
   /**
@@ -187,7 +193,7 @@ export class AnsiPlainStream {
    * ```
    */
   public heldText_peek(): string {
-    return this.reader.heldText_peek();
+    return this.heldHigh + this.reader.heldText_peek();
   }
 
   /**
@@ -201,7 +207,7 @@ export class AnsiPlainStream {
    * ```
    */
   public stream_end(): string {
-    return tokensText_join(this.reader.stream_end());
+    return this.words_hand(tokensText_join(this.reader.stream_end()), true);
   }
 
   /**
@@ -214,5 +220,24 @@ export class AnsiPlainStream {
    */
   public state_reset(): void {
     this.reader.state_reset();
+    this.heldHigh = '';
+  }
+
+  /**
+   * Hands words over, keeping back a high surrogate they end on unless the text ends.
+   *
+   * @param words - The words the grammar read.
+   * @param final - True at the end of the text: nothing is kept back.
+   * @returns The words to hand over.
+   */
+  private words_hand(words: string, final: boolean): string {
+    const all: string = this.heldHigh + words;
+    const last: number = all.charCodeAt(all.length - 1);
+    if (final || all === '' || last < 0xd800 || last > 0xdbff) {
+      this.heldHigh = '';
+      return all;
+    }
+    this.heldHigh = all.slice(-1);
+    return all.slice(0, -1);
   }
 }

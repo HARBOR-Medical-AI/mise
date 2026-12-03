@@ -149,20 +149,29 @@ const CONTROLS: string[] = [
  * @param random - The generator.
  * @returns The text and its words.
  */
-function text_compose(random: () => number): { text: string; words: string } {
+function text_compose(random: () => number): { text: string; words: string; byteWords: string } {
   let text: string = '';
   let words: string = '';
+  // As UTF-8 bytes a lone half is U+FFFD: the words the same text says once it is encoded.
+  let byteWords: string = '';
   const parts: number = Math.floor(random() * 14);
   for (let part: number = 0; part < parts; part += 1) {
-    if (random() < 0.5) {
+    const draw: number = random();
+    if (draw < 0.1) {
+      // A pair a sequence stands between: the words hold the character whole.
+      text += random() < 0.5 ? `\ud83d${ESC}[31m\ude00` : `\ud83d${ESC}]0;t\u0007\ude00`;
+      words += '😀';
+      byteWords += '\ufffd\ufffd';
+    } else if (draw < 0.55) {
       const word: string = WORDS[Math.floor(random() * WORDS.length)] as string;
       text += word;
       words += word;
+      byteWords += word;
     } else {
       text += CONTROLS[Math.floor(random() * CONTROLS.length)] as string;
     }
   }
-  return { text, words };
+  return { text, words, byteWords };
 }
 
 describe('any cut reads as the literal words (independent oracle)', () => {
@@ -186,10 +195,10 @@ describe('any cut reads as the literal words (independent oracle)', () => {
     const random: () => number = random_make(32);
     const encoder: TextEncoder = new TextEncoder();
     for (let round: number = 0; round < 300; round += 1) {
-      const { text, words } = text_compose(random);
+      const { text, byteWords } = text_compose(random);
       for (const chunks of byteChunkings_list(encoder.encode(`\ufeff${text}`), round)) {
         const plain: AnsiPlainStream = new AnsiPlainStream();
-        expect(chunks.map((chunk: Uint8Array): string => plain.bytes_push(chunk)).join('') + plain.stream_end()).toBe(`\ufeff${words}`);
+        expect(chunks.map((chunk: Uint8Array): string => plain.bytes_push(chunk)).join('') + plain.stream_end()).toBe(`\ufeff${byteWords}`);
       }
     }
   });
