@@ -134,7 +134,7 @@ export class FilesPanel {
       get container(): FilesFace['container'] { return screen.container; },
       get contentRelease(): FilesFace['contentRelease'] { return screen.contentRelease; },
       set contentRelease(value: FilesFace['contentRelease']) { screen.contentRelease = value; },
-      contentRelease_run: (): void => { screen.contentRelease?.(); },
+      contentRelease_run: (): void => { screen.content_release(); },
       content_show: (...args: Parameters<FilesFace['content_show']>): void => { screen.content_show(...args); },
       get contentShown(): FilesFace['contentShown'] { return screen.contentShown; },
       set contentShown(value: FilesFace['contentShown']) { screen.contentShown = value; },
@@ -569,6 +569,21 @@ export class FilesPanel {
   private contentRelease: (() => void) | null = null;
 
   /**
+   * Lets go of what the content view on stage mounted (a diagram's scene),
+   * once: the release is taken before it runs, so a view replaced, a CLOSE
+   * pressed and the pane closed never run it twice. The pane's own disposal
+   * calls it, so a view on stage when its pane closes goes with the pane.
+   *
+   * @example
+   * panel.content_release();
+   */
+  public content_release(): void {
+    const held_release: (() => void) | null = this.contentRelease;
+    this.contentRelease = null;
+    held_release?.call(this);
+  }
+
+  /**
    * Presents rendered markup in place of the grid — a /bin entry's
    * description, a pipeline's summary — with a CLOSE pill returning to the
    * listing, and optionally a work surface beneath it for a diagram.
@@ -584,7 +599,7 @@ export class FilesPanel {
     html: string,
     options: { diagram?: boolean; release?: () => void } = {},
   ): HTMLElement | null {
-    this.contentRelease?.();
+    this.content_release();
     this.contentRelease = options.release ?? null;
     this.contentShown = true;
     this.container.parentElement?.classList.add('content-view');
@@ -634,8 +649,7 @@ export class FilesPanel {
 
   /** Returns from a content view to the most recent listing. */
   public listing_restore(): void {
-    this.contentRelease?.();
-    this.contentRelease = null;
+    this.content_release();
     if (this.lastListings.length > 0) {
       this.listings_render(this.lastListings);
     } else {

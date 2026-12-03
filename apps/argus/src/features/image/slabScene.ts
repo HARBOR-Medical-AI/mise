@@ -54,17 +54,18 @@ export interface SlabSceneOptions {
 /** Anything vtk made for the scene: each holds its own state until it is deleted. */
 type VtkMade = Pick<vtkObject, 'delete'>;
 
-/** The ghost volume and its opacity curve, and everything made for them. */
+/** The scene's render window. */
+type SlabWindow = ReturnType<typeof vtkGenericRenderWindow.newInstance>;
+
+/** The ghost volume and its opacity curve. */
 interface GhostVolume {
   /** The volume, put on the renderer. */
   volume: ReturnType<typeof vtkVolume.newInstance>;
   /** Its opacity curve, which the ghost level redraws. */
   otf: ReturnType<typeof vtkPiecewiseFunction.newInstance>;
-  /** What was made for it, for the scene to delete. */
-  made: VtkMade[];
 }
 
-/** The crisp slice: its mapper, its actor and the property its window sets, and what was made for it. */
+/** The crisp slice: its mapper, its actor and the property its window sets. */
 interface CrispSlice {
   /** The slice's mapper, which the sweep moves. */
   sliceMapper: ReturnType<typeof vtkImageMapper.newInstance>;
@@ -72,8 +73,24 @@ interface CrispSlice {
   imageSlice: ReturnType<typeof vtkImageSlice.newInstance>;
   /** The property the window and level set. */
   sliceProp: { readonly setColorWindow: (w: number) => void; readonly setColorLevel: (l: number) => void };
-  /** What was made for it, for the scene to delete. */
-  made: VtkMade[];
+}
+
+/** A scene drawn once: everything the pane's verbs drive, and the context it draws with. */
+interface SlabParts extends GhostVolume, CrispSlice {
+  /** The render window's renderer. */
+  renderer: ReturnType<SlabWindow['getRenderer']>;
+  /** The render window's own window, which renders. */
+  renderWindow: ReturnType<SlabWindow['getRenderWindow']>;
+  /** Its WebGL context, found once it drew. */
+  gl: GlContext | null;
+}
+
+/** What the scene keeps of where it stands: the ghost's level and the slice shown. */
+interface SlabStanding {
+  /** The ghost's opacity, 0..1, or null when hidden. */
+  ghost: number | null;
+  /** The slice the crisp plane shows (zero-based). */
+  k: number;
 }
 
 /**
@@ -109,29 +126,64 @@ export interface SlabScene {
 }
 
 /**
+ * The context a render window draws with, or null when it has none or cannot say.
+ *
+ * @param grw - The render window.
+ * @returns The context.
+ */
+function slabContext_find(grw: SlabWindow): GlContext | null {
+  try { return glContext_find(grw.getRenderWindow().getViews()); } catch { return null; }
+}
+
+/**
+ * The ghost's opacity curve drawn for a level: none at null or zero, a ramp otherwise.
+ *
+ * @param otf - The curve.
+ * @param lo - The image's least value.
+ * @param hi - Its greatest.
+ * @param level - The ghost's level.
+ */
+function ghost_apply(otf: GhostVolume['otf'], lo: number, hi: number, level: number | null): void {
+  otf.removeAllPoints();
+  if (level === null || level <= 0) {
+    otf.addPoint(lo, 0);
+    otf.addPoint(hi, 0);
+  } else {
+    otf.addPoint(lo, 0);
+    otf.addPoint(lo + (hi - lo) * 0.4, level * 0.25);
+    otf.addPoint(hi, level);
+  }
+}
+
+/**
  * The ghost volume: grayscale and faint, its opacity curve left for the scene to set.
  *
  * @param imageData - The volume's image.
  * @param lo - The image's least value.
  * @param hi - Its greatest.
- * @returns The volume, its opacity curve, and everything made for it (for the scene to delete).
+ * @param made - Where each vtk object is listed as it is made, for the scene to delete.
+ * @returns The volume and its opacity curve.
  */
-function ghostVolume_make(imageData: unknown, lo: number, hi: number): GhostVolume {
+function ghostVolume_make(imageData: unknown, lo: number, hi: number, made: VtkMade[]): GhostVolume {
   const volumeMapper = vtkVolumeMapper.newInstance();
+  made.push(volumeMapper);
   (volumeMapper as unknown as { setInputData: (d: unknown) => void }).setInputData(imageData);
   (volumeMapper as unknown as { setSampleDistance?: (n: number) => void }).setSampleDistance?.(1.2);
   const volume = vtkVolume.newInstance();
+  made.push(volume);
   (volume as unknown as { setMapper: (m: unknown) => void }).setMapper(volumeMapper);
   const ctf = vtkColorTransferFunction.newInstance();
+  made.push(ctf);
   ctf.addRGBPoint(lo, 0.6, 0.6, 0.6);
   ctf.addRGBPoint(hi, 1, 1, 1);
   const otf = vtkPiecewiseFunction.newInstance();
+  made.push(otf);
   const vprop = (volume as unknown as { getProperty: () => { setRGBTransferFunction: (i: number, f: unknown) => void; setScalarOpacity: (i: number, f: unknown) => void; setScalarOpacityUnitDistance: (i: number, d: number) => void; setInterpolationTypeToLinear: () => void } }).getProperty();
   vprop.setRGBTransferFunction(0, ctf);
   vprop.setScalarOpacity(0, otf);
   vprop.setScalarOpacityUnitDistance(0, 3);
   vprop.setInterpolationTypeToLinear();
-  return { volume, otf, made: [volumeMapper, volume, ctf, otf] };
+  return { volume, otf };
 }
 
 /**
@@ -142,13 +194,16 @@ function ghostVolume_make(imageData: unknown, lo: number, hi: number): GhostVolu
  * @param currentK - The slice shown.
  * @param lo - The image's least value.
  * @param hi - Its greatest.
- * @returns The slice's mapper, actor and property, and what was made (for the scene to delete).
+ * @param made - Where each vtk object is listed as it is made, for the scene to delete.
+ * @returns The slice's mapper, actor and property.
  */
-function crispSlice_make(renderer: ReturnType<ReturnType<typeof vtkGenericRenderWindow.newInstance>['getRenderer']>, options: SlabSceneOptions, currentK: number, lo: number, hi: number): CrispSlice {
+function crispSlice_make(renderer: SlabParts['renderer'], options: SlabSceneOptions, currentK: number, lo: number, hi: number, made: VtkMade[]): CrispSlice {
   const sliceMapper = vtkImageMapper.newInstance();
+  made.push(sliceMapper);
   (sliceMapper as unknown as { setInputData: (d: unknown) => void }).setInputData(options.imageData);
   (sliceMapper as unknown as { setKSlice: (n: number) => void }).setKSlice(currentK);
   const imageSlice = vtkImageSlice.newInstance();
+  made.push(imageSlice);
   (imageSlice as unknown as { setMapper: (m: unknown) => void }).setMapper(sliceMapper);
   const sliceProp = (imageSlice as unknown as { getProperty: () => { setColorWindow: (w: number) => void; setColorLevel: (l: number) => void } }).getProperty();
   const window0: number = options.voi ? options.voi.upper - options.voi.lower : hi - lo;
@@ -156,7 +211,7 @@ function crispSlice_make(renderer: ReturnType<ReturnType<typeof vtkGenericRender
   sliceProp.setColorWindow(window0);
   sliceProp.setColorLevel(level0);
   renderer.addActor(imageSlice);
-  return { sliceMapper, imageSlice, sliceProp, made: [sliceMapper, imageSlice] };
+  return { sliceMapper, imageSlice, sliceProp };
 }
 
 /**
@@ -164,7 +219,7 @@ function crispSlice_make(renderer: ReturnType<ReturnType<typeof vtkGenericRender
  *
  * @param renderer - The renderer.
  */
-function slabCamera_frame(renderer: ReturnType<ReturnType<typeof vtkGenericRenderWindow.newInstance>['getRenderer']>): void {
+function slabCamera_frame(renderer: SlabParts['renderer']): void {
   renderer.resetCamera();
   const cam = renderer.getActiveCamera();
   const fp = cam.getFocalPoint();
@@ -183,19 +238,22 @@ function slabCamera_frame(renderer: ReturnType<ReturnType<typeof vtkGenericRende
  * wheel manipulator is added.
  *
  * @param grw - The render window.
- * @returns The style and its manipulators, for the scene to delete.
+ * @param made - Where the style and its manipulators are listed as they are made, for the scene to delete.
  */
-function slabManipulators_install(grw: ReturnType<typeof vtkGenericRenderWindow.newInstance>): VtkMade[] {
+function slabManipulators_install(grw: SlabWindow, made: VtkMade[]): void {
   const style = vtkInteractorStyleManipulator.newInstance();
+  made.push(style);
   const rotate = vtkMouseCameraTrackballRotateManipulator.newInstance({ button: 1 });
+  made.push(rotate);
   const zoom = vtkMouseCameraTrackballZoomManipulator.newInstance({ button: 3 });
+  made.push(zoom);
   const pan = vtkMouseCameraTrackballPanManipulator.newInstance({ button: 2 });
+  made.push(pan);
   style.addMouseManipulator(rotate);
   style.addMouseManipulator(zoom);
   style.addMouseManipulator(pan);
   const interactor = grw.getInteractor();
   interactor.setInteractorStyle(style);
-  return [style, rotate, zoom, pan];
 }
 
 /**
@@ -232,86 +290,96 @@ function touchSweep_make(sweepBy: (steps: number) => void): { readonly start: (e
 }
 
 /**
- * Opens a SLAB scene on an element.
+ * Builds the scene's actors on its render window and draws it once.
  *
- * @param element - The field element to render into.
+ * @param grw - The render window, on its element.
  * @param options - The volume, the slice, the window and the ghost.
- * @returns The running scene.
+ * @param standing - Where the scene starts: its ghost level and its slice.
+ * @param made - Where each vtk object is listed as it is made, for the scene to delete.
+ * @returns What the scene's verbs drive.
  */
-export function slabScene_open(element: HTMLElement, options: SlabSceneOptions): SlabScene {
-  const grw = vtkGenericRenderWindow.newInstance({ background: [0, 0, 0] });
-  grw.setContainer(element as HTMLElement);
+function slabParts_make(grw: SlabWindow, options: SlabSceneOptions, standing: SlabStanding, made: VtkMade[]): SlabParts {
   grw.resize();
   const renderer = grw.getRenderer();
   const renderWindow = grw.getRenderWindow();
-
-  let ghostLevel: number | null = options.ghost;
-  let currentK: number = Math.max(0, Math.min(options.startK, options.slices - 1));
   const [lo, hi] = options.range;
-
   // The ghost volume: grayscale, faint.
-  const { volume, otf, made: ghostMade } = ghostVolume_make(options.imageData, lo, hi);
-  const ghost_apply = (): void => {
-    otf.removeAllPoints();
-    if (ghostLevel === null || ghostLevel <= 0) {
-      otf.addPoint(lo, 0);
-      otf.addPoint(hi, 0);
-    } else {
-      otf.addPoint(lo, 0);
-      otf.addPoint(lo + (hi - lo) * 0.4, ghostLevel * 0.25);
-      otf.addPoint(hi, ghostLevel);
-    }
-  };
-  ghost_apply();
-  renderer.addVolume(volume);
-
+  const ghost: GhostVolume = ghostVolume_make(options.imageData, lo, hi, made);
+  ghost_apply(ghost.otf, lo, hi, standing.ghost);
+  renderer.addVolume(ghost.volume);
   // The crisp slice.
-  const { sliceMapper, imageSlice, sliceProp, made: sliceMade } = crispSlice_make(renderer, options, currentK, lo, hi);
-
+  const slice: CrispSlice = crispSlice_make(renderer, options, standing.k, lo, hi, made);
   // An oblique camera so the crisp plane sits inside the ghost.
   slabCamera_frame(renderer);
-
   // Rotate on the left drag, zoom on the right, pan on the middle. The wheel
   // is left for the sweep, not zoom, so no wheel manipulator is added.
-  const handMade: VtkMade[] = slabManipulators_install(grw);
-
+  slabManipulators_install(grw, made);
   renderWindow.render();
   // The context is found while the window draws; its delete leaves the context to be let go here.
-  const gl: GlContext | null = glContext_find(renderWindow.getViews());
+  return { ...ghost, ...slice, renderer, renderWindow, gl: slabContext_find(grw) };
+}
 
-  const sweep = (k: number): void => {
-    const clamped: number = Math.max(0, Math.min(k, options.slices - 1));
-    if (clamped === currentK) return;
-    currentK = clamped;
-    (sliceMapper as unknown as { setKSlice: (n: number) => void }).setKSlice(clamped);
-    renderWindow.render();
-  };
-
+/**
+ * The element's own listeners: the wheel and two fingers sweep the slice.
+ * Heard before vtk's own touch handling, which would take the pair for a
+ * pinch or a turn.
+ *
+ * @param element - The field element.
+ * @param sweepBy - Sweeps by so many slices and says where it stands.
+ * @returns Takes them off again.
+ */
+function slabListeners_add(element: HTMLElement, sweepBy: (steps: number) => void): () => void {
   const onWheel = (event: WheelEvent): void => {
     event.preventDefault();
-    const next: number = currentK + (event.deltaY > 0 ? 1 : -1);
-    sweep(next);
-    options.onSweep(currentK);
+    sweepBy(event.deltaY > 0 ? 1 : -1);
   };
+  const touch = touchSweep_make(sweepBy);
   element.addEventListener('wheel', onWheel, { passive: false });
-
-  // Two fingers moving up or down sweep, as the wheel does: a slice every
-  // few pixels of travel. Heard before vtk's own touch handling, which
-  // would take the pair for a pinch or a turn.
-  const touch = touchSweep_make((steps: number): void => {
-    sweep(currentK + steps);
-    options.onSweep(currentK);
-  });
   element.addEventListener('touchstart', touch.start, { capture: true, passive: false });
   element.addEventListener('touchmove', touch.move, { capture: true, passive: false });
   element.addEventListener('touchend', touch.end, { capture: true });
   element.addEventListener('touchcancel', touch.end, { capture: true });
+  return (): void => {
+    element.removeEventListener('wheel', onWheel);
+    element.removeEventListener('touchstart', touch.start, { capture: true });
+    element.removeEventListener('touchmove', touch.move, { capture: true });
+    element.removeEventListener('touchend', touch.end, { capture: true });
+    element.removeEventListener('touchcancel', touch.end, { capture: true });
+  };
+}
 
+/**
+ * The running scene over its drawn parts: the pane's verbs, and a dispose
+ * that lets everything go once (a second call does nothing).
+ *
+ * @param element - The field element.
+ * @param options - The volume, the slice, the window and the ghost.
+ * @param grw - The render window.
+ * @param parts - The drawn parts.
+ * @param standing - The ghost's level and the slice shown, which the verbs move.
+ * @param made - Every vtk object the scene made.
+ * @returns The scene.
+ */
+function slabScene_drive(element: HTMLElement, options: SlabSceneOptions, grw: SlabWindow, parts: SlabParts, standing: SlabStanding, made: ReadonlyArray<VtkMade>): SlabScene {
+  const { renderer, renderWindow, volume, otf, sliceMapper, imageSlice, sliceProp, gl } = parts;
+  const [lo, hi] = options.range;
+  const sweep = (k: number): void => {
+    const clamped: number = Math.max(0, Math.min(k, options.slices - 1));
+    if (clamped === standing.k) return;
+    standing.k = clamped;
+    (sliceMapper as unknown as { setKSlice: (n: number) => void }).setKSlice(clamped);
+    renderWindow.render();
+  };
+  const listeners_remove: () => void = slabListeners_add(element, (steps: number): void => {
+    sweep(standing.k + steps);
+    options.onSweep(standing.k);
+  });
+  let disposed: boolean = false;
   return {
     sweep,
     ghost_set: (level: number | null): void => {
-      ghostLevel = level === null ? null : Math.max(0, Math.min(1, level));
-      ghost_apply();
+      standing.ghost = level === null ? null : Math.max(0, Math.min(1, level));
+      ghost_apply(otf, lo, hi, standing.ghost);
       renderWindow.render();
     },
     wl_set: (lower: number, upper: number): void => {
@@ -320,15 +388,38 @@ export function slabScene_open(element: HTMLElement, options: SlabSceneOptions):
       renderWindow.render();
     },
     resize: (): void => { grw.resize(); renderWindow.render(); },
-    slice_get: (): number => currentK,
+    slice_get: (): number => standing.k,
     dispose: (): void => {
-      element.removeEventListener('wheel', onWheel);
-      element.removeEventListener('touchstart', touch.start, { capture: true });
-      element.removeEventListener('touchmove', touch.move, { capture: true });
-      element.removeEventListener('touchend', touch.end, { capture: true });
-      element.removeEventListener('touchcancel', touch.end, { capture: true });
+      // Once: a second dispose would delete what is already gone and lose the context again.
+      if (disposed) return;
+      disposed = true;
+      listeners_remove();
       try { renderer.removeVolume(volume); renderer.removeActor(imageSlice); } catch { /* torn down */ }
-      slabScene_release([...ghostMade, ...sliceMade, ...handMade], grw, grw.getInteractor(), gl);
+      slabScene_release(made, grw, grw.getInteractor(), gl);
     },
   };
+}
+
+/**
+ * Opens a SLAB scene on an element. A scene that fails to open (its first
+ * render throws, say) lets go of everything it made before the failure is
+ * passed on: its vtk objects, its render window and the interactor listening
+ * on the document, and its context, since no caller holds a dispose for it.
+ *
+ * @param element - The field element to render into.
+ * @param options - The volume, the slice, the window and the ghost.
+ * @returns The running scene.
+ * @throws {Error} Whatever the scene's making threw, once what it made is let go.
+ */
+export function slabScene_open(element: HTMLElement, options: SlabSceneOptions): SlabScene {
+  const grw: SlabWindow = vtkGenericRenderWindow.newInstance({ background: [0, 0, 0] });
+  const made: VtkMade[] = [];
+  const standing: SlabStanding = { ghost: options.ghost, k: Math.max(0, Math.min(options.startK, options.slices - 1)) };
+  try {
+    grw.setContainer(element);
+    return slabScene_drive(element, options, grw, slabParts_make(grw, options, standing, made), standing, made);
+  } catch (error) {
+    slabScene_release(made, grw, grw.getInteractor(), slabContext_find(grw));
+    throw error;
+  }
 }

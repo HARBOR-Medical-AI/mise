@@ -828,8 +828,9 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Tears the scene down and releases the GL context. */
+  /** Tears the scene down and releases the GL context, once: a second call does nothing. */
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     this.hierarchy.dispose();
     this.frames.frames_dispose();

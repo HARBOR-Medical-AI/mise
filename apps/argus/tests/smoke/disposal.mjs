@@ -2,93 +2,148 @@
  * @file The scene-disposal lane: what a closed scene lets go of, measured in a
  * real browser rather than inferred.
  *
- * Each round opens the image viewer on this run's own synthesized series (its
- * stack, then its SLAB scene), the DAG of the feed this run rooted on that
- * series, and the universe, and closes each. While a scene stands, its WebGL
- * context must stand with it; once its pane closes, and before any garbage is
- * collected, every context it made must already be lost: that is disposal,
- * not the collector, letting it go. After the rounds the page's garbage is
- * collected and its heap and its window and document listeners must be back
- * near where the first round left them.
+ * The page is loaded again first, with every WebGL context it makes watched
+ * from its first script on: each context is kept by the watch (strongly,
+ * until a scene's judgement is made, so the collector can never pass for
+ * disposal), and each draw it makes is counted.
  *
- * Synthetic data only: the series and the feed are the ones this run put on
- * the e2e identity and removes at its end. A series or a feed named in the
- * environment is not used here, and a run without its own fixtures fails
- * the lane rather than skipping it.
+ * Each round opens the image viewer on this run's own synthesized series (its
+ * stack, then its SLAB scene), a /bin diagram, the DAG of the feed this run
+ * rooted on that series, and the universe, and closes each. While a scene
+ * stands, its WebGL context must stand with it and draw; once its pane
+ * closes, every context it made must already be lost: that is disposal, not
+ * the collector, letting it go. A scene its pane keeps (the primary DAG, the
+ * universe) must show again on the context the watch already saw, one that
+ * has drawn, none made anew; the lane never asks a canvas for its context,
+ * which would make the very thing it certifies. After each round the
+ * console's scrollback is cleared (the lines the lane typed are not a scene's),
+ * the page's garbage is collected and its heap read: after the last, the heap stands within a tenth
+ * of the first round's, it has not climbed over the last five rounds, and the
+ * window and the document hold the listeners they held. Last, a viewer stays
+ * open while a second one beside it closes, and must go on standing and
+ * drawing.
+ *
+ * Synthetic data only: the series, the volume and the feed are the ones this
+ * run put on the e2e identity and removes at its end. A series or a feed
+ * named in the environment is not used here, and a run without its own
+ * fixtures fails the lane rather than skipping it.
  *
  * Key components:
  * - sceneDisposal_run: the lane, its checks made through the suite's `check`.
+ * - sceneCycle_code: the in-page body of one scene opened and closed.
+ * - rounds_read, heap_judge: how many rounds, and what the heap's readings say.
  *
  * Typical usage:
  * ```js
- * await sceneDisposal_run({ evalIn, page, check, series: `${fixtureFolder}/${SERIES_FOLDER}`, feed: fixtureFeed });
+ * await sceneDisposal_run({ evalIn, page, check, series, volume, feed: fixtureFeed });
  * ```
  *
- * Dependencies: the suite's page and its in-page helpers (`console_input`, `console_settled`).
+ * Dependencies: the suite's page and its in-page helpers (`console_input`, `console_settled`, `console_idle`).
  *
  * @module
  */
 
-/** How many rounds after the first, which only sets the baseline. */
-const ROUNDS = Number(process.env.SMOKE_DISPOSAL_ROUNDS ?? '4');
-/** How much the heap may stand above the baseline after the rounds, as a share of it. */
-const HEAP_SLACK = 0.25;
-/** A floor for that allowance: a small heap's noise is not a leak. */
-const HEAP_SLACK_MIN_BYTES = 12 * 1024 * 1024;
+/** S12's rounds: the least the lane runs, and how many it runs unless more are asked. */
+const ROUNDS_LEAST = 10;
+/** The heap's trend is read over the last this many rounds (rounds 6–10 of ten). */
+const TREND_ROUNDS = 5;
+/** How far the heap after the last round may stand above the first round's, as a share of it. */
+const HEAP_SLACK = 0.10;
+/**
+ * The climb per round, fitted over the trend's rounds, from which the heap is
+ * called rising: the console's own scrollback grows by a few lines a round, and
+ * a leak of a megabyte a round is twice this.
+ */
+const TREND_LIMIT_BYTES = 512 * 1024;
+/** One mebibyte, for the words. */
+const MIB = 1024 * 1024;
 
 /**
- * The in-page tracker: every WebGL context made from here on, by the label of
- * the scene that was opening when it was made. Installed once per page.
+ * The watch, as a script of its own: put on the page before its first script
+ * runs, and again (where it is absent) at the head of every in-page body.
+ * Every WebGL context made is listed with the label of the scene opening when
+ * it was made, its canvas, and a count of its draws; the list holds each
+ * context strongly until `release()` lets the collector have it.
  */
-const TRACKER = `
+export const TRACKER_INSTALL = `
   if (!window.__glTrack) {
     const live = [];
-    const track = { live, label: 'before' };
+    const DRAWS = ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'];
+    const track = {
+      live,
+      label: 'before',
+      context: (one) => one.held ?? one.ref.deref(),
+      release: () => { for (const one of live) one.held = null; },
+    };
     window.__glTrack = track;
+    const seen = (context, canvas, type) => {
+      if (live.some((one) => track.context(one) === context)) return;
+      const by = (new Error().stack ?? '').split('\\n').slice(3, 8).map((l) => l.trim().replace(/^at /, '').replace(/https?:[^ )]*\\//g, '')).join(' < ');
+      const entry = { ref: new WeakRef(context), held: context, label: track.label, canvas: new WeakRef(canvas), size: (canvas.width ?? 0) + 'x' + (canvas.height ?? 0), type: String(type), by, draws: 0 };
+      for (const name of DRAWS) {
+        const draw = context[name];
+        if (typeof draw !== 'function') continue;
+        context[name] = function (...args) { entry.draws += 1; return draw.apply(this, args); };
+      }
+      live.push(entry);
+    };
     const kinds = [window.HTMLCanvasElement, window.OffscreenCanvas].filter(Boolean);
     for (const kind of kinds) {
       const made = kind.prototype.getContext;
       kind.prototype.getContext = function (type, ...rest) {
         const context = made.call(this, type, ...rest);
-        if (context && /webgl/.test(String(type)) && !live.some((one) => one.ref.deref() === context)) {
-          const by = (new Error().stack ?? '').split('\\n').slice(2, 7).map((l) => l.trim().replace(/^at /, '').replace(/https?:[^ )]*\\//g, '')).join(' < ');
-          live.push({ ref: new WeakRef(context), label: track.label, canvas: new WeakRef(this), size: (this.width ?? 0) + 'x' + (this.height ?? 0), type: String(type), by });
-        }
+        if (context && /webgl/.test(String(type))) seen(context, this, type);
         return context;
       };
     }
   }
+`;
+
+/** The in-page helpers every body shares: counting a label's contexts, typing a line, closing a pane. */
+const HELPERS = `
   const glCount = (label) => window.__glTrack.live.filter((one) => one.label === label).reduce((n, one) => {
-    const context = one.ref.deref();
-    return { made: n.made + 1, standing: n.standing + (context && !context.isContextLost() ? 1 : 0), reachable: n.reachable + (context ? 1 : 0) };
-  }, { made: 0, standing: 0, reachable: 0 });
+    const context = window.__glTrack.context(one);
+    return { made: n.made + 1, standing: n.standing + (context && !context.isContextLost() ? 1 : 0), drew: n.drew + one.draws };
+  }, { made: 0, standing: 0, drew: 0 });
   const say = async (line, ms = 400) => {
     const input = console_input(); input.value = line;
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await sleep(ms); await console_settled();
   };
   const paneClose = async (pane) => {
-    const leaf = pane?.closest('.layout-leaf');
-    if (!leaf) return false;
-    leaf.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await sleep(200);
-    await say('pane close', 600);
-    return !pane.isConnected;
+    // Focused, then closed; asked once more when the first close met a pane not yet focused.
+    for (let attempt = 0; attempt < 2 && pane?.isConnected; attempt++) {
+      const leaf = pane.closest('.layout-leaf');
+      if (!leaf) return false;
+      leaf.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await sleep(200);
+      await say('pane close', 600);
+    }
+    return pane !== null && pane !== undefined && !pane.isConnected;
   };
   const shown = (selector) => [...document.querySelectorAll(selector)].filter((p) => p.offsetParent !== null);
+  const lostAwait = async (label) => {
+    let after = glCount(label);
+    for (let i = 0; i < 20 && after.standing > 0; i++) { await sleep(100); after = glCount(label); }
+    return after;
+  };
 `;
 
-/** The in-page wait for an image pane on the series, its slices counted. */
-const IMAGE_OPEN = (series) => `
+/** The in-page wait for an image pane on a path, its slices counted. */
+const IMAGE_OPEN = (path) => `
     document.getElementById('gutter-files').click(); await sleep(600);
-    await say('image ${series}', 600);
     let pane = null;
-    for (let i = 0; i < 160 && pane === null; i++) { await sleep(250); pane = shown('.pane-image').find((p) => /SLICE \\d+ OF \\d+/.test(p.querySelector('.pane-state')?.textContent ?? '')) ?? null; }`;
+    // Asked once more when the first line met a console still settling: a viewer that never came is then a red.
+    for (let attempt = 0; attempt < 2 && pane === null; attempt++) {
+      await say('image ${path}', 600);
+      for (let i = 0; i < 120 && pane === null; i++) { await sleep(250); pane = shown('.pane-image').find((p) => /SLICE \\d+ OF \\d+/.test(p.querySelector('.pane-state')?.textContent ?? '')) ?? null; }
+    }`;
 
 /**
  * Each scene: how it opens (an in-page body ending in the element that holds
  * it, or null), how it closes, and whether it is made anew at each opening or
- * kept by its pane for the page's life and shown again.
+ * kept by its pane for the page's life and shown again (and then, the canvas
+ * it draws on).
  *
  * A viewer, a SLAB scene and a /bin diagram are made at each opening and
  * disposed at each close. The primary DAG and the universe are panes the
@@ -133,6 +188,7 @@ const SCENES = {
   },
   dag: {
     kept: true,
+    canvas: '.dag-canvas canvas',
     open: (_series, feed) => `
     document.getElementById('gutter-runs').click(); await sleep(1200);
     await say('feed diagram ${feed}', 600);
@@ -144,6 +200,7 @@ const SCENES = {
   },
   universe: {
     kept: true,
+    canvas: '.universe-canvas canvas',
     open: () => `
     document.getElementById('gutter-dashboard')?.click();
     const tiles = () => [...document.querySelectorAll('.launcher-tile')];
@@ -158,24 +215,55 @@ const SCENES = {
 };
 
 /**
- * Opens one scene and closes it, saying what its contexts did: for a scene
- * made at each opening, whether its contexts stood while it did and were all
- * lost on its close, before anything was collected; for a kept one, whether
- * it was shown again on the same canvas and context, none made anew.
+ * How many rounds the lane measures: S12's ten unless more are asked.
  *
- * @param {(body: string) => Promise<unknown>} evalIn - Runs a body in the page.
- * @param {string} scene - Which scene.
- * @param {string} label - This opening's label.
- * @param {string} series - The series' folder.
- * @param {string} feed - The feed's id.
- * @returns {Promise<object>} What was seen.
+ * @param {string | undefined} said - SMOKE_DISPOSAL_ROUNDS, as the environment has it.
+ * @returns {number | null} The rounds, or null when what was asked is not a whole number of at least ten.
  */
-async function scene_cycle(evalIn, scene, label, series, feed) {
-  return evalIn(sceneCycle_code(scene, label, series, feed));
+export function rounds_read(said) {
+  if (said === undefined || said === '') return ROUNDS_LEAST;
+  const rounds = Number(said);
+  return Number.isInteger(rounds) && rounds >= ROUNDS_LEAST ? rounds : null;
 }
 
 /**
- * The in-page body of one opening and closing.
+ * The climb per round of a run of readings, fitted by least squares.
+ *
+ * @param {number[]} readings - One reading a round.
+ * @returns {number} Bytes per round.
+ */
+function climb_fit(readings) {
+  const n = readings.length;
+  const meanX = (n - 1) / 2;
+  const meanY = readings.reduce((sum, y) => sum + y, 0) / n;
+  let across = 0;
+  let spread = 0;
+  readings.forEach((y, x) => { across += (x - meanX) * (y - meanY); spread += (x - meanX) ** 2; });
+  return spread === 0 ? 0 : across / spread;
+}
+
+/**
+ * What the heap's readings say: the last within a tenth of the baseline, and
+ * no climb over the last five rounds.
+ *
+ * @param {number} baseline - The heap after the first round.
+ * @param {number[]} readings - The heap after each measured round, collected first.
+ * @returns {{ complete: boolean, last: number, bound: number, withinBound: boolean, climb: number, climbing: boolean }} The verdicts.
+ */
+export function heap_judge(baseline, readings) {
+  const complete = readings.length >= TREND_ROUNDS && readings.every((one) => Number.isFinite(one));
+  const last = readings[readings.length - 1] ?? Number.NaN;
+  const bound = baseline * (1 + HEAP_SLACK);
+  const climb = complete ? climb_fit(readings.slice(-TREND_ROUNDS)) : Number.NaN;
+  return { complete, last, bound, withinBound: complete && last <= bound, climb, climbing: !complete || climb >= TREND_LIMIT_BYTES };
+}
+
+/**
+ * The in-page body of one opening and closing: for a scene made at each
+ * opening, whether its contexts stood and drew while it did and were all lost
+ * on its close, judged while the watch still holds them; for a kept one,
+ * whether it was shown again on the canvas and the context the watch already
+ * saw, drawing, none made anew.
  *
  * @param {string} scene - Which scene.
  * @param {string} label - This opening's label.
@@ -186,36 +274,106 @@ async function scene_cycle(evalIn, scene, label, series, feed) {
 export function sceneCycle_code(scene, label, series, feed) {
   const named = JSON.stringify(scene);
   const labelled = JSON.stringify(label);
+  const spec = SCENES[scene];
   return `try {
-    ${TRACKER}
+    ${TRACKER_INSTALL}
+    ${HELPERS}
     await console_idle();
-    window.__glTrack.label = ${labelled};
-    const held = await (async () => { ${SCENES[scene].open(series, feed)} })();
-    if (held === null) { window.__glTrack.label = 'between'; return { scene: ${named}, opened: false }; }
+    const track = window.__glTrack;
+    const drawsAt = new Map(track.live.map((one) => [one, one.draws]));
+    track.label = ${labelled};
+    const held = await (async () => { ${spec.open(series, feed)} })();
+    if (held === null) { track.label = 'between'; track.release(); return { scene: ${named}, opened: false }; }
     const open = glCount(${labelled});
-    // A kept scene's canvas, the first time it is seen; its context is the one already made (getContext answers
-    // it). Asked of a kept scene only: on a canvas with no context, the question would make one.
+    // A kept scene's canvas, and the context the watch saw made for it: never asked of the canvas, whose
+    // getContext would make one where there was none.
     let kept = null;
-    if (${SCENES[scene].kept}) {
-      const canvas = held.querySelector('canvas');
+    if (${spec.kept === true}) {
+      const canvas = held.querySelector(${JSON.stringify(spec.canvas ?? 'canvas')});
       window.__sceneKept = window.__sceneKept ?? {};
       const firstCanvas = window.__sceneKept[${named}] ?? canvas;
       window.__sceneKept[${named}] = firstCanvas;
-      const keptContext = canvas?.getContext('webgl2') ?? null;
-      kept = { same: canvas === firstCanvas, live: keptContext !== null && !keptContext.isContextLost() };
+      const seen = canvas === null ? undefined : track.live.find((one) => one.canvas.deref() === canvas);
+      const context = seen === undefined ? null : track.context(seen);
+      kept = {
+        same: canvas !== null && canvas === firstCanvas,
+        observed: seen !== undefined && seen.label !== ${labelled},
+        live: context !== null && context !== undefined && !context.isContextLost(),
+        // A completed render on that context, seen by the watch: the scene draws on demand, so a scene shown
+        // again unchanged need not draw again, but a canvas that never rendered has drawn nothing.
+        drew: seen !== undefined && seen.draws > 0,
+        drewNow: seen !== undefined && seen.draws > (drawsAt.get(seen) ?? 0),
+      };
     }
-    // From here a context made is no scene's opening: a kept scene's own, asked of above, carries the scene's label.
-    window.__glTrack.label = 'between';
-    const by = window.__glTrack.live.filter((one) => one.label === ${labelled}).map((one) => one.by);
-    window.__glTrack.label = ${JSON.stringify(`${label}:closing`)};
-    const closed = await (async () => { ${SCENES[scene].close} })();
-    window.__glTrack.label = 'between';
-    // Disposal, not collection: a made scene's contexts are judged before anything is collected.
-    let after = glCount(${labelled});
-    for (let i = 0; i < 20 && after.standing > 0; i++) { await sleep(100); after = glCount(${labelled}); }
-    return { scene: ${named}, opened: true, closed, made: open.made, standingOpen: open.standing, standingClosed: after.standing, kept, by };
+    track.label = 'between';
+    const by = track.live.filter((one) => one.label === ${labelled}).map((one) => one.by);
+    track.label = ${JSON.stringify(`${label}:closing`)};
+    const closed = await (async () => { ${spec.close} })();
+    track.label = 'between';
+    // Disposal, not collection: the watch still holds every context this opening made.
+    const after = await lostAwait(${labelled});
+    track.release();
+    return { scene: ${named}, opened: true, closed, made: open.made, standingOpen: open.standing, drew: open.drew, standingClosed: after.standing, kept, by };
   } catch (error) {
+    window.__glTrack?.release();
     return { scene: ${named}, opened: false, error: String(error), stack: String(error?.stack ?? '').slice(0, 600) };
+  }`;
+}
+
+/**
+ * The in-page body of the sibling probe: a viewer opened on the series, a
+ * second opened on the volume in a pane split beside it, the second closed;
+ * the first must still stand on every context it made, and draw.
+ *
+ * @param {string} series - The series' folder.
+ * @param {string} volume - The volume's path.
+ * @returns {string} The body.
+ */
+export function siblingProbe_code(series, volume) {
+  return `try {
+    ${TRACKER_INSTALL}
+    ${HELPERS}
+    await console_idle();
+    const track = window.__glTrack;
+    track.label = 'sibling-stays';
+    const stays = await (async () => { ${IMAGE_OPEN(series)} return pane; })();
+    if (stays === null) { track.label = 'between'; track.release(); return { opened: false, which: 'the series' }; }
+    const leaves = () => new Set([...document.querySelectorAll('.layout-leaf')]);
+    const leavesBefore = leaves();
+    stays.closest('.layout-leaf')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); await sleep(200);
+    track.label = 'sibling-goes';
+    await say('pane split right', 600);
+    await say('image ${volume}', 600);
+    let goes = null;
+    for (let i = 0; i < 160 && goes === null; i++) { await sleep(250); goes = shown('.pane-image').find((p) => p !== stays && p.querySelector('canvas') !== null && /SLICE \\d+ OF \\d+|\\d+ SLICES/.test(p.textContent ?? '')) ?? null; }
+    track.label = 'between';
+    if (goes === null) {
+      const said = shown('.pane-image').filter((p) => p !== stays).map((p) => (p.textContent ?? '').trim().slice(0, 120));
+      for (const p of shown('.pane-image')) await paneClose(p);
+      track.release();
+      return { opened: false, which: 'the volume beside it', said };
+    }
+    await sleep(800);
+    const staysBefore = glCount('sibling-stays');
+    const goesOpen = glCount('sibling-goes');
+    const goesClosed = await paneClose(goes);
+    // A pane the split left empty goes too.
+    for (const leaf of leaves()) { if (!leavesBefore.has(leaf) && leaf.isConnected && leaf.querySelector('.pane-image') === null) await paneClose(leaf.firstElementChild); }
+    const goesAfter = await lostAwait('sibling-goes');
+    // The one that stays redraws as its pane takes the room the other left; a wheel turns its slice if not.
+    await sleep(1500);
+    if (glCount('sibling-stays').drew === staysBefore.drew) {
+      stays.querySelector('.image-viewport')?.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }));
+      await sleep(1000);
+    }
+    const staysAfter = glCount('sibling-stays');
+    const staysClosed = await paneClose(stays);
+    const staysGone = await lostAwait('sibling-stays');
+    track.release();
+    return { opened: true, closed: goesClosed && staysClosed, stays: { made: staysBefore.made, standing: staysBefore.standing, standingAfter: staysAfter.standing, drewAfter: staysAfter.drew > staysBefore.drew, standingClosed: staysGone.standing }, goes: { made: goesOpen.made, standing: goesOpen.standing, standingClosed: goesAfter.standing } };
+  } catch (error) {
+    window.__glTrack?.release();
+    return { opened: false, error: String(error), stack: String(error?.stack ?? '').slice(0, 600) };
   }`;
 }
 
@@ -237,11 +395,14 @@ async function page_listeners(page) {
 
 /**
  * The page's heap after a collection, and its window and document listeners.
+ * The watch lets the contexts it holds go first: the heap is read as the page
+ * alone would leave it.
  *
  * @param {{ cdp: (method: string, params?: object) => Promise<any> }} page - The suite's page.
  * @returns {Promise<{ heap: number, listeners: { window: number, document: number } }>} The reading.
  */
 async function page_measure(page) {
+  await page.cdp('Runtime.evaluate', { expression: 'window.__glTrack?.release()' });
   await page.cdp('HeapProfiler.enable');
   await page.cdp('HeapProfiler.collectGarbage');
   await page.cdp('HeapProfiler.collectGarbage');
@@ -250,54 +411,191 @@ async function page_measure(page) {
 }
 
 /**
- * The lane: a baseline round, then the rounds that are judged.
+ * Puts the watch on the page before its first script, and loads the page
+ * again so that every context it makes, from its first, is seen.
+ *
+ * @param {{ cdp: Function }} page - The suite's page.
+ * @param {(body: string) => Promise<unknown>} evalIn - Runs a body in the page.
+ * @returns {Promise<{ identifier: string | null, ready: boolean }>} The script's handle, and whether the page came back READY and watched.
+ */
+async function tracker_install(page, evalIn) {
+  const { identifier } = await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: TRACKER_INSTALL });
+  await page.cdp('Page.reload', { ignoreCache: false });
+  await new Promise((resolve) => { setTimeout(resolve, 1500); });
+  const ready = await evalIn(`
+    let ready = false;
+    for (let i = 0; i < 120 && !ready; i++) { await sleep(500); ready = document.getElementById('drawer-status')?.textContent.includes('READY') === true; }
+    if (document.body.dataset.zoom === 'launcher') { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep(400); }
+    return ready && window.__glTrack !== undefined;`);
+  return { identifier: identifier ?? null, ready: ready === true };
+}
+
+/**
+ * Takes the watch off the pages loaded after this.
+ *
+ * @param {{ cdp: Function }} page - The suite's page.
+ * @param {string | null} identifier - The script's handle.
+ */
+async function tracker_remove(page, identifier) {
+  if (identifier !== null) await page.cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+}
+
+/**
+ * Clears the console's scrollback (chell's `clear`), so the heap read next is
+ * the scenes' and not the lines the lane typed: the terminal keeps five
+ * thousand, and fills them over the first rounds.
+ *
+ * @param {(body: string) => Promise<unknown>} evalIn - Runs a body in the page.
+ * @returns {Promise<unknown>} When it is done.
+ */
+function console_clear(evalIn) {
+  return evalIn(`${HELPERS}
+    await console_idle();
+    await say('clear', 600);
+    return true;`);
+}
+
+/** The in-page probes, run through `evalIn`; a test stands in for them. */
+const PROBES = {
+  install: tracker_install,
+  remove: tracker_remove,
+  clear: console_clear,
+  cycle: (evalIn, scene, label, series, feed) => evalIn(sceneCycle_code(scene, label, series, feed)),
+  sibling: (evalIn, series, volume) => evalIn(siblingProbe_code(series, volume)),
+};
+
+/**
+ * One scene's rounds judged: every round seen, opened and closed, and its
+ * contexts as a made or a kept scene's must be.
+ *
+ * @param {(name: string, ok: boolean, detail?: string) => void} check - Records one check.
+ * @param {string} scene - Which scene.
+ * @param {object[]} rounds - What each round saw of it.
+ * @param {number} expected - How many rounds there were.
+ */
+function scene_judge(check, scene, rounds, expected) {
+  const said = JSON.stringify(rounds.map(({ by, ...rest }) => rest));
+  // Nothing is judged on rounds that were not all seen: an empty list would pass every check below.
+  const complete = rounds.length === expected;
+  const every = (test) => complete && rounds.every(test);
+  check(`${scene}: opens and closes ${expected} times`, every((one) => one.opened && one.closed), said);
+  if (SCENES[scene].kept) {
+    check(`${scene}: kept by its pane, shown again on the canvas and the context already seen, drawing, none made anew`,
+      every((one) => one.opened && one.kept?.same === true && one.kept.observed && one.kept.live && one.kept.drew && one.made === 0), said);
+    return;
+  }
+  check(`${scene}: its WebGL context stands and draws while it does`, every((one) => one.made >= 1 && one.standingOpen >= 1 && one.drew > 0), said);
+  check(`${scene}: closed, every context it made is lost while still held, before any collection`, every((one) => one.opened && one.standingClosed === 0), said);
+}
+
+/**
+ * The measured rounds: every scene opened and closed in each, the page's heap
+ * read after each.
+ *
+ * @param {object} ports - What the rounds run through.
+ * @param {number} rounds - How many.
+ * @returns {Promise<{ seen: object[], readings: Array<{ heap: number, listeners: { window: number, document: number } }> }>} What each round saw, and each round's reading.
+ */
+async function rounds_run({ evalIn, page, probes, series, feed }, rounds) {
+  const seen = [];
+  const readings = [];
+  for (let round = 1; round <= rounds; round++) {
+    for (const scene of Object.keys(SCENES)) {
+      const listenersBefore = await page_listeners(page);
+      const one = await probes.cycle(evalIn, scene, `${scene}-${round}`, series, feed);
+      const listenersAfter = await page_listeners(page);
+      seen.push({ ...one, round, listeners: { window: listenersAfter.window - listenersBefore.window, document: listenersAfter.document - listenersBefore.document } });
+    }
+    await probes.clear(evalIn);
+    readings.push(await page_measure(page));
+  }
+  return { seen, readings };
+}
+
+/**
+ * The heap and the listeners judged after the rounds.
+ *
+ * @param {(name: string, ok: boolean, detail?: string) => void} check - Records one check.
+ * @param {{ heap: number, listeners: { window: number, document: number } }} before - The first round's reading.
+ * @param {Array<{ heap: number, listeners: { window: number, document: number } }>} readings - Each measured round's.
+ * @param {number} rounds - How many rounds there were.
+ */
+function page_judge(check, before, readings, rounds) {
+  const heaps = readings.map((one) => one.heap);
+  const judged = heap_judge(before.heap, heaps);
+  const said = JSON.stringify({ baseline: before.heap, heaps, climbPerRound: Math.round(judged.climb) });
+  check('the heap is read after every round', readings.length === rounds && judged.complete, said);
+  check(`the heap after ${rounds} rounds stands within ${Math.round(HEAP_SLACK * 100)}% of the first round's`, readings.length === rounds && judged.withinBound, said);
+  check(`the heap is not climbing over the last ${TREND_ROUNDS} rounds (under ${TREND_LIMIT_BYTES / MIB} MB a round)`, readings.length === rounds && !judged.climbing, said);
+  const last = readings[readings.length - 1];
+  check('the window and the document hold the listeners they held after the first round',
+    last !== undefined && last.listeners.window <= before.listeners.window && last.listeners.document <= before.listeners.document,
+    JSON.stringify({ before: before.listeners, after: last?.listeners ?? null }));
+}
+
+/**
+ * The sibling probe judged: the viewer that stays stands on its contexts and
+ * draws on after the one beside it closed, and each loses its own when closed.
+ *
+ * @param {(name: string, ok: boolean, detail?: string) => void} check - Records one check.
+ * @param {object} probe - What the probe saw.
+ */
+function sibling_judge(check, probe) {
+  const { stays, goes } = probe;
+  check('a viewer beside one that closes keeps every context it made and goes on drawing; each loses its own when closed',
+    probe.opened === true && probe.closed === true
+      && stays.made >= 1 && stays.standing >= 1 && stays.standingAfter === stays.standing && stays.drewAfter && stays.standingClosed === 0
+      && goes.made >= 1 && goes.standing >= 1 && goes.standingClosed === 0,
+    JSON.stringify(probe));
+}
+
+/**
+ * The lane: the watch put on, a baseline round, the measured rounds, the
+ * sibling probe, and the watch taken off.
  *
  * @param {object} ports - What the lane runs through.
  * @param {(body: string) => Promise<unknown>} ports.evalIn - Runs a body in the page.
  * @param {{ cdp: Function }} ports.page - The suite's page.
  * @param {(name: string, ok: boolean, detail?: string) => void} ports.check - Records one check.
  * @param {string | null} ports.series - This run's own series folder, or null when it made none.
+ * @param {string | null} ports.volume - This run's own volume, or null when it made none.
  * @param {string | null} ports.feed - This run's own feed, or null when it rooted none.
+ * @param {string | undefined} [ports.rounds] - How many rounds were asked (SMOKE_DISPOSAL_ROUNDS).
+ * @param {typeof PROBES} [ports.probes] - The in-page probes.
  */
-export async function sceneDisposal_run({ evalIn, page, check, series, feed }) {
-  if (series === null || feed === null) {
-    check('the disposal lane runs on this run\'s own synthesized series and feed', false, JSON.stringify({ series, feed }));
+export async function sceneDisposal_run({ evalIn, page, check, series, volume, feed, rounds: asked = process.env.SMOKE_DISPOSAL_ROUNDS, probes = PROBES }) {
+  const rounds = rounds_read(asked);
+  if (rounds === null) {
+    check(`SMOKE_DISPOSAL_ROUNDS is a whole number of rounds, ${ROUNDS_LEAST} or more`, false, JSON.stringify(asked));
     return;
   }
-  const scenes = Object.keys(SCENES);
-  for (const scene of scenes) await scene_cycle(evalIn, scene, `${scene}-0`, series, feed);
-  const before = await page_measure(page);
-  const seen = [];
-  for (let round = 1; round <= ROUNDS; round++) {
-    for (const scene of scenes) {
-      const listenersBefore = (await page_listeners(page));
-      const one = await scene_cycle(evalIn, scene, `${scene}-${round}`, series, feed);
-      const listenersAfter = (await page_listeners(page));
-      seen.push({ ...one, listeners: { window: listenersAfter.window - listenersBefore.window, document: listenersAfter.document - listenersBefore.document } });
-    }
+  if (series === null || volume === null || feed === null) {
+    check('the disposal lane runs on this run\'s own synthesized series, volume and feed', false, JSON.stringify({ series, volume, feed }));
+    return;
   }
-  if (process.env.SMOKE_DISPOSAL_DETAIL === '1') console.log(`  disposal detail: ${JSON.stringify(seen)}`);
-  const after = await page_measure(page);
-  for (const scene of scenes) {
-    const rounds = seen.filter((one) => one.scene === scene);
-    const said = JSON.stringify(rounds.map(({ by, ...rest }) => rest));
-    check(`${scene}: opens and closes ${ROUNDS} times`, rounds.every((one) => one.opened && one.closed), said);
-    if (SCENES[scene].kept) {
-      check(`${scene}: kept by its pane, shown again on the same canvas and context, none made anew`,
-        rounds.every((one) => one.kept.same && one.kept.live && one.made === 0), said);
-      continue;
-    }
-    check(`${scene}: its WebGL context stands while it does`, rounds.every((one) => one.made >= 1 && one.standingOpen >= 1), said);
-    check(`${scene}: closed, every context it made is lost before any collection`, rounds.every((one) => one.standingClosed === 0), said);
+  const installed = await probes.install(page, evalIn);
+  check('the page is loaded again, every WebGL context it makes watched from its first script', installed.ready, JSON.stringify(installed));
+  if (!installed.ready) return;
+  try {
+    const scenes = Object.keys(SCENES);
+    const warm = [];
+    for (const scene of scenes) warm.push(await probes.cycle(evalIn, scene, `${scene}-0`, series, feed));
+    check('each scene opens and closes in the first round, which sets the baseline',
+      warm.length === scenes.length && warm.every((one) => one.opened && one.closed), JSON.stringify(warm.map(({ by, ...rest }) => rest)));
+    await probes.clear(evalIn);
+    const before = await page_measure(page);
+    const { seen, readings } = await rounds_run({ evalIn, page, probes, series, feed }, rounds);
+    if (process.env.SMOKE_DISPOSAL_DETAIL === '1') console.log(`  disposal detail: ${JSON.stringify(seen)}`);
+    for (const scene of scenes) scene_judge(check, scene, seen.filter((one) => one.scene === scene), rounds);
+    page_judge(check, before, readings, rounds);
+    sibling_judge(check, await probes.sibling(evalIn, series, volume));
+    // A kept scene's one context stands for the page's life; every other context the lane made is lost.
+    const keptPrefixes = JSON.stringify(scenes.filter((scene) => SCENES[scene].kept).map((scene) => `${scene}-`));
+    const stillStanding = await evalIn(`const kept = ${keptPrefixes};
+      window.__glTrack.release();
+      return window.__glTrack.live.filter((one) => one.label !== 'before' && !kept.some((prefix) => one.label.startsWith(prefix)) && one.ref.deref() !== undefined && !one.ref.deref().isContextLost()).map((one) => ({ label: one.label, size: one.size, by: one.by.slice(0, 400) }));`);
+    check('no context a closed scene made still stands', Array.isArray(stillStanding) && stillStanding.length === 0, JSON.stringify(stillStanding));
+  } finally {
+    await probes.remove(page, installed.identifier);
   }
-  const allowed = Math.max(before.heap * HEAP_SLACK, HEAP_SLACK_MIN_BYTES);
-  check(`the heap after ${ROUNDS} rounds stands within ${Math.round(allowed / 1048576)} MB of the first round's`, after.heap - before.heap <= allowed,
-    JSON.stringify({ before: before.heap, after: after.heap }));
-  check('the window and the document hold the listeners they held after the first round', after.listeners.window <= before.listeners.window && after.listeners.document <= before.listeners.document,
-    JSON.stringify({ before: before.listeners, after: after.listeners }));
-  // A kept scene's one context stands for the page's life; every other context the rounds made is lost.
-  const keptPrefixes = JSON.stringify(scenes.filter((scene) => SCENES[scene].kept).map((scene) => `${scene}-`));
-  const stillStanding = await evalIn(`const kept = ${keptPrefixes};
-    return window.__glTrack.live.filter((one) => one.label !== 'before' && !kept.some((prefix) => one.label.startsWith(prefix)) && one.ref.deref() !== undefined && !one.ref.deref().isContextLost()).map((one) => ({ label: one.label, size: one.size, by: one.by.slice(0, 400) }));`);
-  check('no context a closed scene made still stands', Array.isArray(stillStanding) && stillStanding.length === 0, JSON.stringify(stillStanding));
 }

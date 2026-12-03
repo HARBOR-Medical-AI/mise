@@ -316,8 +316,9 @@ export class Listing<T> {
 
   /**
    * Lets go of everything the listing took: its listeners on the pane's
-   * chrome and frame, its two observers, and a column drag in hand (whose
-   * listeners are on the window). The panel that owns the listing calls it
+   * chrome and frame, its two observers, a column drag in hand (whose
+   * listeners are on the window), and the field on stage's own observers
+   * and listeners. The panel that owns the listing calls it
    * when its pane closes.
    *
    * @example
@@ -325,6 +326,9 @@ export class Listing<T> {
    */
   public hold_release(): void {
     this.released.abort();
+    // The field on stage was wired with observers and listeners of its own; the next render would let them go,
+    // and a listing let go has no next render.
+    this.host.field_release();
     this.shedObserver?.disconnect();
     this.shedObserver = null;
     this.modesObserver?.disconnect();

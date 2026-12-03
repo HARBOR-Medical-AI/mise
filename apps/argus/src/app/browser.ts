@@ -596,6 +596,8 @@ function filesInstance_build(context: BrowserContext, hooks: BrowserHooks, parts
     kind: 'files',
     mount,
     dispose: (): void => {
+      // A view on stage goes with its pane: a /bin diagram's scene and its context are let go here too.
+      panel.content_release();
       panels.delete(id);
       parts.rootedHistory.delete(id);
       parts.indicated.delete(id);

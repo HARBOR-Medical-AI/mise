@@ -1113,3 +1113,40 @@ describe('listingRow_build with a cell that comes back with no fact', () => {
     expect([...element.children].map((c) => [c.className, c.textContent])).toEqual([['c-gone', ''], ['c-nil', ''], ['c-num', '7']]);
   });
 });
+
+describe('a listing let go lets its field go', () => {
+  /** The field on stage, made to overflow and stand at its foot (jsdom lays nothing out). */
+  function field_overflowing(listing: Listing<Entry>): HTMLElement {
+    const field: HTMLElement | null = listing.field_get();
+    if (field === null) throw new Error('no field on stage');
+    Object.defineProperty(field, 'scrollHeight', { get: (): number => 1000, configurable: true });
+    Object.defineProperty(field, 'clientHeight', { get: (): number => 200, configurable: true });
+    Object.defineProperty(field, 'scrollTop', { get: (): number => 800, set: (): void => undefined, configurable: true });
+    return field;
+  }
+
+  /** A wheel at the foot, and a row added after the chip: what a wired field answers to. */
+  async function field_poke(field: HTMLElement): Promise<{ edge: string | undefined; chipLast: boolean }> {
+    field.dispatchEvent(new WheelEvent('wheel', { deltaY: 40 }));
+    const row: HTMLElement = document.createElement('div');
+    row.className = 'listing-row';
+    field.appendChild(row);
+    await Promise.resolve();
+    await frame();
+    return { edge: field.dataset['edge'], chipLast: field.lastElementChild?.classList.contains('more-chip') === true };
+  }
+
+  it('wired, the field flares at its foot on a wheel and keeps its chip last when rows are added', async () => {
+    const { listing } = listing_build();
+    listing.rows_set([{ key: '/x', rows: ENTRIES }], { field: '/x' });
+    expect(await field_poke(field_overflowing(listing))).toEqual({ edge: 'bottom', chipLast: true });
+  });
+
+  it('let go, the field on stage answers no wheel and counts no rows added after', async () => {
+    const { listing } = listing_build();
+    listing.rows_set([{ key: '/x', rows: ENTRIES }], { field: '/x' });
+    const field: HTMLElement = field_overflowing(listing);
+    listing.hold_release();
+    expect(await field_poke(field)).toEqual({ edge: undefined, chipLast: false });
+  });
+});

@@ -5,13 +5,15 @@
  * @file A closed SLAB scene lets go of what it made: every vtk object, the
  * render window, and the WebGL context vtk's own delete would keep.
  */
-import { describe, it, expect, jest } from '@jest/globals';
+import { beforeEach, describe, it, expect, jest } from '@jest/globals';
 
 /** Every vtk object the scene made, by kind, and the order things were let go in. */
 const made: Array<{ kind: string; deleted: number }> = [];
 const order: string[] = [];
 let lost: number = 0;
 let interactor: object | null = null;
+/** Set, the render window's render throws, as a first render that finds no context does. */
+let renderThrows: boolean = false;
 const gl = { getExtension: (name: string): { loseContext: () => void } | null => (name === 'WEBGL_lose_context' ? { loseContext: (): void => { lost += 1; order.push('loseContext'); } } : null) };
 
 /**
@@ -26,6 +28,7 @@ function standIn_make(kind: string): object {
   const answer: object = new Proxy({}, {
     get: (_target: object, key: string | symbol): unknown => {
       if (key === 'delete') return (): void => { mark.deleted += 1; order.push(`delete ${kind}`); };
+      if (key === 'render' && renderThrows) return (): void => { throw new Error('the render found no context'); };
       if (key === 'getViews') return (): unknown[] => [{ getContext: (): object => gl }];
       if (key === 'getInteractor' && kind === 'window') return (): object => { interactor ??= standIn_make('interactor'); return interactor; };
       if (key === 'getFocalPoint') return (): number[] => [0, 0, 0];
@@ -56,6 +59,14 @@ for (const [module, kind] of Object.entries(KINDS)) {
 
 const { slabScene_open } = await import('../../src/features/image/slabScene.js');
 
+beforeEach((): void => {
+  made.length = 0;
+  order.length = 0;
+  lost = 0;
+  interactor = null;
+  renderThrows = false;
+});
+
 describe('slabScene dispose', () => {
   it('deletes every vtk object it made once, then the window, then loses the context once', () => {
     const element: HTMLElement = document.createElement('div');
@@ -69,5 +80,27 @@ describe('slabScene dispose', () => {
     expect(order.indexOf('delete window')).toBeGreaterThan(order.indexOf('delete volume'));
     expect(order.indexOf('delete interactor')).toBeGreaterThan(order.indexOf('delete window'));
     expect(order[order.length - 1]).toBe('loseContext');
+  });
+
+  it('disposed twice, lets go once: no second delete and no second loss', () => {
+    const scene = slabScene_open(document.createElement('div'), { imageData: {}, range: [0, 100], startK: 2, slices: 8, voi: null, ghost: 0.3, onSweep: (): void => undefined });
+    scene.dispose();
+    scene.dispose();
+    expect(made.every((one) => one.deleted === 1)).toBe(true);
+    expect(lost).toBe(1);
+  });
+
+  it('a first render that throws lets go of everything made before it, then passes the failure on', () => {
+    renderThrows = true;
+    const element: HTMLElement = document.createElement('div');
+    const added = jest.spyOn(element, 'addEventListener');
+    expect(() => slabScene_open(element, { imageData: {}, range: [0, 100], startK: 2, slices: 8, voi: null, ghost: 0.3, onSweep: (): void => undefined })).toThrow('the render found no context');
+    // Every vtk object, the window and its interactor (listening on the document) deleted once; the context lost once.
+    expect(made.map((one) => one.kind).sort()).toEqual([...Object.values(KINDS), 'interactor'].sort());
+    expect(made.every((one) => one.deleted === 1)).toBe(true);
+    expect(lost).toBe(1);
+    expect(order[order.length - 1]).toBe('loseContext');
+    // The element was never listened on.
+    expect(added).not.toHaveBeenCalled();
   });
 });

@@ -59,7 +59,7 @@ export class ListingHost<T> {
   public field_open(): HTMLElement {
     // The field this one replaces is let go first: every render makes a field, and each wiring holds two
     // observers and its listeners for as long as nothing says it is over.
-    this.fieldOwner?.abort();
+    this.field_release();
     this.fieldOwner = new AbortController();
     this.order.host_prepare(this.container);
     const field: HTMLElement = document.createElement('div');
@@ -69,6 +69,19 @@ export class ListingHost<T> {
     // The field scrolls without a scrollbar and says what it holds.
     more_wire(field, { rows: '.listing-row', signal: this.fieldOwner.signal });
     return field;
+  }
+
+  /**
+   * Lets go of the field on stage: its chip's observers and the listeners its
+   * wiring put up hear nothing more. The listing calls it when its pane
+   * closes; the next field_open lets go of the one it replaces the same way.
+   *
+   * @example
+   * host.field_release();
+   */
+  public field_release(): void {
+    this.fieldOwner?.abort();
+    this.fieldOwner = null;
   }
 
   /** The field currently on stage, or null before the first render. */

@@ -68,7 +68,8 @@ function check(name, condition, detail = '') {
  * proving something already proven. `SMOKE_ONLY` runs just the named
  * scenarios (comma-separated, each a scenario's name or the start of it,
  * never a pattern) and `SMOKE_SKIP` leaves them out; a name `SMOKE_ONLY`
- * gives that no scenario ran is a red. Neither is set in CI or in a release
+ * gives is a red when no scenario of it ran, or when every one that ran
+ * skipped all its parts and made no check. Neither is set in CI or in a release
  * check, where the whole suite is the point.
  *
  * Each scenario reports its own wall time, so the expensive ones are
@@ -100,11 +101,20 @@ for (const named of [...only, ...skip]) {
     process.exit(2);
   }
 }
-/** The scenarios this run ran, for the selection's own check at the end. */
+/** The scenarios this run entered, for the selection's own check at the end. */
 const ran = [];
+/** The scenarios that made a check of their own: one entered that skipped every part made none. */
+const exercised = new Set();
+/** How many checks had been made when the scenario on stage was entered. */
+let stageChecksAt = 0;
 const timings = [];
 let stageName = null;
 let stageAt = 0;
+
+/** Notes the scenario on stage as exercised when it made a check of its own, before its leak check is made. */
+function stage_exercisedNote() {
+  if (stageName !== null && passes + failures.length > stageChecksAt) exercised.add(stageName);
+}
 
 function stage_close() {
   if (stageName === null) return;
@@ -131,7 +141,19 @@ const TRANSCRIPT_ONLY = ['console-asks', 'question-both-places'];
 /** The terminal's own: its questions are chell's, asked and answered in line. */
 const TERMINAL_ONLY = ['terminal-asks'];
 
+/**
+ * Whether a scenario is in this run's selection: named by `SMOKE_ONLY` (or
+ * nothing named) and not by `SMOKE_SKIP`.
+ *
+ * @param {string} name - The scenario's name.
+ * @returns {boolean} True when the selection has it.
+ */
+function stage_selected(name) {
+  return (only.length === 0 || only.some((s) => name.startsWith(s))) && !skip.some((s) => name.startsWith(s));
+}
+
 async function stage(name) {
+  stage_exercisedNote();
   if (stageName !== null) await stage_leaks(stageName);
   stage_close();
   const selected = only.length === 0 || only.some((s) => name.startsWith(s));
@@ -154,6 +176,7 @@ async function stage(name) {
   stageName = name;
   stageAt = Date.now();
   ran.push(name);
+  stageChecksAt = passes + failures.length;
   return true;
 }
 
@@ -499,8 +522,12 @@ try {
   }
   let dicomSeries = process.env.SMOKE_DICOM_SERIES ?? '';
   let niftiPath = process.env.SMOKE_NIFTI ?? '';
+  // The disposal lane measures this run's own synthetic fixtures alone, whatever series or feed the
+  // environment names for the other lanes: selected, it has them made, and the others keep their choice.
+  const synthesisOwned = stage_selected('scene-disposal');
+  const seriesNamed = dicomSeries !== '';
   fixtureFolder = null;
-  if (dicomSeries === '' && process.env.SMOKE_NO_FIXTURES === undefined) {
+  if ((!seriesNamed || synthesisOwned) && process.env.SMOKE_NO_FIXTURES === undefined) {
     const { series_write, nifti_write, SERIES_FOLDER } = await import('./fixtures/synth.mjs');
     const { mkdtempSync, readFileSync: read } = await import('node:fs');
     const { tmpdir } = await import('node:os');
@@ -532,8 +559,10 @@ try {
         writeFileSync(join(local, 'guide.adoc'), DOC_ASCIIDOC);
         await put(join(local, 'README.md'), `${fixtureFolder}/docs/README.md`);
         await put(join(local, 'guide.adoc'), `${fixtureFolder}/docs/guide.adoc`);
-        dicomSeries = `${fixtureFolder}/${SERIES_FOLDER}`;
-        niftiPath = `${fixtureFolder}/sphere.nii.gz`;
+        if (!seriesNamed) {
+          dicomSeries = `${fixtureFolder}/${SERIES_FOLDER}`;
+          niftiPath = `${fixtureFolder}/sphere.nii.gz`;
+        }
         console.log(`  fixtures: ${slices.length} slices and a NIfTI put under ${fixtureFolder}`);
       } catch (error) {
         console.log(`  fixtures: ${error.message}; image scenarios will skip`);
@@ -544,9 +573,11 @@ try {
   // A feed for the node scenarios, unless one is named: the fixture folder
   // rooted as a feed (cd into it, run a DS plugin; the dircopy root holds
   // the series and the NIfTI), so node-dive has a node and node-volume a
-  // volume without a feed id in the environment. Removed at the end.
+  // volume without a feed id in the environment. Removed at the end. The
+  // disposal lane has one rooted whether a feed is named or not; the node
+  // scenarios still take the one named first.
   fixtureFeed = null;
-  if (!process.env.SMOKE_DAG_FEED && fixtureFolder !== null) {
+  if ((!process.env.SMOKE_DAG_FEED || synthesisOwned) && fixtureFolder !== null) {
     fixtureFeed = await evalIn(`
       await console_idle();
       
@@ -7791,7 +7822,8 @@ try {
     // This run's own synthesized series and the feed rooted on it, never a series or feed the environment names.
     const { SERIES_FOLDER } = await import('./fixtures/synth.mjs');
     const { sceneDisposal_run } = await import('./disposal.mjs');
-    await sceneDisposal_run({ evalIn, page, check, series: fixtureFolder === null ? null : `${fixtureFolder}/${SERIES_FOLDER}`, feed: fixtureFeed });
+    const own = (path) => (fixtureFolder === null ? null : `${fixtureFolder}/${path}`);
+    await sceneDisposal_run({ evalIn, page, check, series: own(SERIES_FOLDER), volume: own('sphere.nii.gz'), feed: fixtureFeed });
   }
 } catch (error) {
   // A crash is a red like any other: it is named with the scenario it
@@ -7800,6 +7832,7 @@ try {
   // the scenarios after the crash were never run, which this says too.
   check(`${stageName ?? 'boot'} crashed, and the scenarios after it did not run`, false, error.message.split('\n')[0]);
 } finally {
+  stage_exercisedNote();
   if (stageName !== null) await stage_leaks(stageName).catch(() => undefined);
   // The suite's own fixtures go, whatever failed: a crash once left two
   // feeds and an upload folder behind on the operator's CUBE.
@@ -7835,9 +7868,12 @@ try {
   stage_close();
   page.close();
 }
-// Every scenario the selection named ran: one named but never reached (a typo, a stage that moved) is a red.
+// Every scenario the selection named ran and made a check of its own: one named but never reached (a typo, a
+// stage that moved) is a red, and so is one entered that skipped every part (a fixture it needs not set).
 for (const named of only) {
-  if (!ran.some((name) => name.startsWith(named))) check(`SMOKE_ONLY named ${named}, and a scenario of that name ran`, false, `ran: ${ran.join(', ') || 'none'}`);
+  const entered = ran.filter((name) => name.startsWith(named));
+  if (entered.length === 0) check(`SMOKE_ONLY named ${named}, and a scenario of that name ran`, false, `ran: ${ran.join(', ') || 'none'}`);
+  else if (!entered.some((name) => exercised.has(name))) check(`SMOKE_ONLY named ${named}, and a scenario of that name made a check rather than skipping every part`, false, `entered: ${entered.join(', ')}`);
 }
 
 // The three slowest scenarios, named. A suite this expensive should say

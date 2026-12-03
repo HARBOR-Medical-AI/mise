@@ -8,6 +8,7 @@
  *
  * @module
  */
+import { glContexts_lose, type GlContext } from './glContexts.js';
 import { refusal_explain } from './refusal.js';
 import { byteUrl_absolute } from '../../calypso/routes.js';
 import {
@@ -53,6 +54,8 @@ export class NiivueEngine implements ImageEngine {
   private slices: number = 0;
   private refused: number = 0;
   private disposed: boolean = false;
+  /** The niivue made for the canvas, from its making: what dispose lets go, whether or not its volume came. */
+  private made: Niivue | null = null;
 
   /**
    * @param host - The pane's lendings.
@@ -85,6 +88,7 @@ export class NiivueEngine implements ImageEngine {
       crosshairWidth: 0.4,
       crosshairWidthUnit: 'percent',
     });
+    this.made = nv;
     nv.onLocationChange = (location: unknown): void => {
       const message: { vox?: number[]; string?: string } = location as { vox?: number[]; string?: string };
       const z: number | undefined = message.vox?.[2];
@@ -92,6 +96,8 @@ export class NiivueEngine implements ImageEngine {
       this.host.readout_set(`${this.slices > 0 ? `SLICE ${this.slice} OF ${this.slices} · ` : ''}${message.string ?? ''}`);
     };
     await nv.attachToCanvas(canvas);
+    // Let go while it attached: the context it made goes now, since no later dispose will come.
+    if (this.disposed_is()) { this.made_release(); return; }
     const name: string = this.path.split('/').pop() ?? 'volume.nii.gz';
     try {
       // Absolute, resolved against the page: the source's URL is relative to
@@ -109,7 +115,7 @@ export class NiivueEngine implements ImageEngine {
       return;
     }
     this.host.progress_set(null);
-    if (this.disposed) return;
+    if (this.disposed_is()) { this.made_release(); return; }
     this.nv = nv;
     const dims: number[] | undefined = (nv.volumes[0] as { dims?: number[] } | undefined)?.dims;
     this.slices = dims?.[3] ?? 0;
@@ -191,5 +197,31 @@ export class NiivueEngine implements ImageEngine {
   public dispose(): void {
     this.disposed = true;
     this.nv = null;
+    this.made_release();
+  }
+
+  /**
+   * Whether the viewer was let go: read afresh after each wait, since a
+   * dispose can come while the open awaits.
+   *
+   * @returns True once disposed.
+   */
+  private disposed_is(): boolean {
+    return this.disposed;
+  }
+
+  /**
+   * Lets the niivue go, once: its listeners and observers (its cleanup),
+   * then its WebGL context, which its cleanup leaves to the collector. A
+   * browser keeps only so many contexts, and a closed volume's counted
+   * against every viewer opened after it.
+   */
+  private made_release(): void {
+    const nv: Niivue | null = this.made;
+    this.made = null;
+    if (nv === null) return;
+    const gl: GlContext | null = nv._gl;
+    try { nv.cleanup(); } catch { /* torn down already */ }
+    glContexts_lose([gl]);
   }
 }

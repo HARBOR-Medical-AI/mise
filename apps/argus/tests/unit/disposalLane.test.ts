@@ -1,0 +1,307 @@
+/**
+ * @jest-environment jsdom
+ */
+/**
+ * @file The scene-disposal smoke lane's own judgement, against stand-ins: a
+ * context the collector took is never read as one disposal lost, a kept
+ * scene is never certified on a context the lane itself made, an invalid
+ * round count or a scene that never opened is a red, and the heap is read
+ * every round and judged by S12's bound and trend.
+ */
+import { beforeEach, describe, it, expect } from '@jest/globals';
+
+/** One check the lane made. */
+interface Checked { name: string; ok: boolean; detail: string }
+
+/** What one opening and closing saw. */
+interface CycleSeen {
+  scene: string;
+  opened: boolean;
+  closed?: boolean;
+  made?: number;
+  standingOpen?: number;
+  drew?: number;
+  standingClosed?: number;
+  kept?: { same: boolean; observed?: boolean; live: boolean; drew?: boolean } | null;
+}
+
+/** The in-page probes the lane runs through. */
+interface Probes {
+  install: () => Promise<{ identifier: string | null; ready: boolean }>;
+  remove: () => Promise<void>;
+  clear: () => Promise<void>;
+  cycle: (evalIn: unknown, scene: string, label: string) => Promise<CycleSeen>;
+  sibling: () => Promise<object>;
+}
+
+/** The lane module, as much of it as is judged here. */
+interface Lane {
+  TRACKER_INSTALL: string;
+  sceneCycle_code: (scene: string, label: string, series: string, feed: string) => string;
+  rounds_read: (said: string | undefined) => number | null;
+  heap_judge: (baseline: number, readings: number[]) => { withinBound: boolean; climbing: boolean };
+  sceneDisposal_run: (ports: object) => Promise<void>;
+}
+
+// The lane is the smoke suite's own JavaScript, loaded as it is.
+const LANE_PATH: string = '../smoke/disposal.mjs';
+const lane: Lane = (await import(LANE_PATH)) as Lane;
+
+const MIB: number = 1024 * 1024;
+const KEPT: ReadonlySet<string> = new Set(['dag', 'universe']);
+
+/** A scene's opening as a sound one sees it. */
+function cycle_sound(scene: string): CycleSeen {
+  return KEPT.has(scene)
+    ? { scene, opened: true, closed: true, made: 0, standingOpen: 0, drew: 0, standingClosed: 0, kept: { same: true, observed: true, live: true, drew: true } }
+    : { scene, opened: true, closed: true, made: 1, standingOpen: 1, drew: 4, standingClosed: 0, kept: null };
+}
+
+/** The sibling probe as a sound pair of viewers answers it. */
+const SIBLING_SOUND: object = {
+  opened: true, closed: true,
+  stays: { made: 1, standing: 1, standingAfter: 1, drewAfter: true, standingClosed: 0 },
+  goes: { made: 1, standing: 1, standingClosed: 0 },
+};
+
+/**
+ * Runs the lane over stand-ins: a page whose heap reads from a list, and probes that answer as given.
+ *
+ * @param options - The rounds asked, each heap reading in turn, and the probes' answers.
+ * @returns Every check made, and how many heap readings were asked for.
+ */
+async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (scene: string, label: string) => CycleSeen } = {}): Promise<{ checks: Checked[]; heapReads: number }> {
+  const checks: Checked[] = [];
+  const heaps: number[] = [...(options.heaps ?? Array.from({ length: 11 }, (): number => 100 * MIB))];
+  let heapReads: number = 0;
+  const page = {
+    cdp: async (method: string, params: { expression?: string } = {}): Promise<object> => {
+      if (method === 'Runtime.evaluate') return { result: { objectId: params.expression ?? '' } };
+      if (method === 'DOMDebugger.getEventListeners') return { listeners: [] };
+      if (method === 'Runtime.getHeapUsage') { heapReads += 1; return { usedSize: heaps.shift() ?? 100 * MIB }; }
+      return {};
+    },
+  };
+  const probes: Probes = {
+    install: async () => ({ identifier: 'watch', ready: true }),
+    remove: async () => undefined,
+    clear: async () => undefined,
+    cycle: async (_evalIn: unknown, scene: string, label: string) => (options.cycle ?? cycle_sound)(scene, label),
+    sibling: async () => SIBLING_SOUND,
+  };
+  await lane.sceneDisposal_run({
+    evalIn: async (): Promise<unknown[]> => [],
+    page,
+    check: (name: string, ok: boolean, detail: string = ''): void => { checks.push({ name, ok, detail }); },
+    series: '/home/e2e/uploads/fixture/series',
+    volume: '/home/e2e/uploads/fixture/sphere.nii.gz',
+    feed: '12',
+    rounds: options.rounds,
+    probes,
+  });
+  return { checks, heapReads };
+}
+
+/** The names of the checks that failed. */
+const reds = (checks: Checked[]): string[] => checks.filter((one: Checked): boolean => !one.ok).map((one: Checked): string => one.name);
+
+describe('the lane\'s rounds and results', () => {
+  it('runs S12\'s ten rounds unless more are asked, and refuses fewer, none, or a word', () => {
+    expect(lane.rounds_read(undefined)).toBe(10);
+    expect(lane.rounds_read('12')).toBe(12);
+    for (const said of ['0', 'NaN', 'four', '9', '10.5', '-10']) expect(lane.rounds_read(said)).toBeNull();
+  });
+
+  it('a lane asked for no rounds is a red, not a pass with nothing measured', async () => {
+    const { checks } = await lane_run({ rounds: '0' });
+    expect(checks.length).toBeGreaterThan(0);
+    expect(reds(checks).length).toBeGreaterThan(0);
+  });
+
+  it('a sound run is green throughout, its heap read after every round', async () => {
+    const { checks, heapReads } = await lane_run();
+    expect(reds(checks)).toEqual([]);
+    expect(heapReads).toBe(11);
+  });
+
+  it('scenes that never open, in the first round or after, are red', async () => {
+    const { checks } = await lane_run({ cycle: (scene: string): CycleSeen => ({ scene, opened: false }) });
+    expect(reds(checks).length).toBeGreaterThanOrEqual(6);
+    expect(checks.filter((one: Checked): boolean => one.ok).map((one: Checked): string => one.name).filter((name: string): boolean => /^(stack|slab|bin|dag|universe):/.test(name))).toEqual([]);
+  });
+
+  it('a first round that never opened is red even when the measured rounds open', async () => {
+    const { checks } = await lane_run({ cycle: (scene: string, label: string): CycleSeen => (label.endsWith('-0') ? { scene, opened: false } : cycle_sound(scene)) });
+    expect(reds(checks)).toEqual(['each scene opens and closes in the first round, which sets the baseline']);
+  });
+});
+
+describe('the heap', () => {
+  it('a steady leak of a megabyte a round is red, though the last reading stands within a tenth', async () => {
+    const heaps: number[] = Array.from({ length: 11 }, (_: unknown, round: number): number => 200 * MIB + round * MIB);
+    const { checks } = await lane_run({ heaps });
+    expect(reds(checks)).toEqual(['the heap is not climbing over the last 5 rounds (under 0.5 MB a round)']);
+  });
+
+  it('a heap that ends more than a tenth above the baseline is red', () => {
+    expect(lane.heap_judge(100 * MIB, [...Array.from({ length: 9 }, (): number => 100 * MIB), 111 * MIB]).withinBound).toBe(false);
+    expect(lane.heap_judge(100 * MIB, Array.from({ length: 10 }, (): number => 109 * MIB)).withinBound).toBe(true);
+  });
+
+  it('noise and a console\'s few lines a round are not a climb', () => {
+    const noisy: number[] = [100, 100.4, 99.8, 100.3, 99.9, 100.2, 100.1, 99.7, 100.3, 100.05].map((m: number): number => m * MIB);
+    expect(lane.heap_judge(100 * MIB, noisy).climbing).toBe(false);
+    const scrollback: number[] = Array.from({ length: 10 }, (_: unknown, round: number): number => 100 * MIB + round * 40 * 1024);
+    expect(lane.heap_judge(100 * MIB, scrollback).climbing).toBe(false);
+  });
+});
+
+/** A WebGL context stood in: it can be lost, and it draws. */
+interface FakeContext { lost: boolean; isContextLost: () => boolean; getExtension: (name: string) => { loseContext: () => void } | null; drawArrays: () => void }
+
+/** The world the in-page body runs in: a console that takes lines, and what each line does. */
+interface World {
+  /** Contexts made, by the canvas asked. */
+  asked: Map<HTMLCanvasElement, number>;
+  /** Set, every WeakRef answers as the collector would once it took what it held. */
+  collected: boolean;
+  /** What a typed line does. */
+  line: (said: string) => void;
+}
+
+const world: World = { asked: new Map(), collected: false, line: (): void => undefined };
+let focused: Element | null = null;
+
+const contextMade = (canvas: HTMLCanvasElement): FakeContext => {
+  world.asked.set(canvas, (world.asked.get(canvas) ?? 0) + 1);
+  const context: FakeContext = {
+    lost: false,
+    isContextLost: (): boolean => context.lost,
+    getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: (): void => { context.lost = true; } } : null),
+    drawArrays: (): void => undefined,
+  };
+  return context;
+};
+const contexts: WeakMap<HTMLCanvasElement, FakeContext> = new WeakMap();
+/** The canvas's own getContext, as the page has it before the watch is put on. */
+const canvasContext_get = function (this: HTMLCanvasElement): FakeContext {
+  const had: FakeContext | undefined = contexts.get(this);
+  if (had !== undefined) return had;
+  const made: FakeContext = contextMade(this);
+  contexts.set(this, made);
+  return made;
+};
+
+/** A WeakRef that the test, standing in for the collector, can empty. */
+class CollectableRef<T> {
+  private readonly held: T;
+  public constructor(held: T) { this.held = held; }
+  public deref(): T | undefined { return world.collected ? undefined : this.held; }
+}
+
+const AsyncFunction = Object.getPrototypeOf(async (): Promise<void> => undefined).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<unknown>;
+
+/**
+ * Runs an in-page body with the suite's helpers stood in.
+ *
+ * @param body - The body.
+ * @returns What it returned.
+ */
+async function body_run(body: string): Promise<unknown> {
+  const input: HTMLInputElement = document.createElement('input');
+  input.addEventListener('keydown', (): void => { world.line(input.value); });
+  const quick = (): Promise<void> => new Promise((resolve): void => { setTimeout(resolve, 0); });
+  return new AsyncFunction('sleep', 'console_idle', 'console_input', 'console_settled', body)(quick, quick, (): HTMLInputElement => input, quick);
+}
+
+/** A pane in a layout leaf, on the page. */
+function pane_add(className: string, inner: string): HTMLElement {
+  const leaf: HTMLElement = document.createElement('div');
+  leaf.className = 'layout-leaf';
+  const pane: HTMLElement = document.createElement('section');
+  pane.className = className;
+  pane.innerHTML = inner;
+  leaf.append(pane);
+  document.body.append(leaf);
+  return pane;
+}
+
+beforeEach((): void => {
+  document.body.innerHTML = '<button id="gutter-files"></button><button id="gutter-runs"></button>';
+  const page = window as unknown as Record<string, unknown>;
+  delete page['__glTrack'];
+  delete page['__sceneKept'];
+  HTMLCanvasElement.prototype.getContext = canvasContext_get as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  (globalThis as Record<string, unknown>)['WeakRef'] = CollectableRef;
+  world.asked = new Map();
+  world.collected = false;
+  focused = null;
+  document.addEventListener('mousedown', (event: Event): void => { focused = (event.target as Element).closest('.layout-leaf'); });
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get(this: HTMLElement): Element | null { return this.isConnected ? document.body : null; } });
+});
+
+describe('a made scene is judged on the contexts it held, not on what the collector took', () => {
+  /** A viewer opened by `image`: a canvas whose context draws; `pane close` closes it, its disposal as given. */
+  function viewer_world(disposes: boolean): void {
+    world.line = (said: string): void => {
+      if (said.startsWith('image ')) {
+        const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><canvas></canvas>');
+        const canvas: HTMLCanvasElement = pane.querySelector('canvas') as HTMLCanvasElement;
+        (canvas.getContext('webgl2') as unknown as FakeContext).drawArrays();
+      }
+      if (said === 'pane close' && focused !== null) {
+        const canvas: HTMLCanvasElement | null = focused.querySelector('canvas');
+        if (disposes && canvas !== null) contexts.get(canvas)?.getExtension('WEBGL_lose_context')?.loseContext();
+        focused.remove();
+        // The pane dropped its last reference: the collector takes the context while the lane waits.
+        world.collected = true;
+      }
+    };
+  }
+
+  it('a viewer that never loses its context is red, though the collector took it before the check', async () => {
+    viewer_world(false);
+    const seen = await body_run(lane.sceneCycle_code('stack', 'stack-1', '/series', '12')) as CycleSeen;
+    expect(seen.opened && seen.closed).toBe(true);
+    expect(seen.standingOpen).toBe(1);
+    expect(seen.standingClosed).toBe(1);
+  });
+
+  it('a viewer that loses its context on close is green, and drew while it stood', async () => {
+    viewer_world(true);
+    const seen = await body_run(lane.sceneCycle_code('stack', 'stack-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingOpen: 1, standingClosed: 0 });
+    expect(seen.drew).toBeGreaterThan(0);
+  });
+});
+
+describe('a kept scene is certified on what was already there', () => {
+  /** The primary DAG's pane, its canvas retained; `feed diagram` draws on it when it has a context. */
+  function dag_world(): HTMLCanvasElement {
+    const pane: HTMLElement = pane_add('pane-dag', '<div class="dag-canvas"><canvas></canvas></div>');
+    const canvas: HTMLCanvasElement = pane.querySelector('canvas') as HTMLCanvasElement;
+    world.line = (said: string): void => {
+      if (said.startsWith('feed diagram')) contexts.get(canvas)?.drawArrays();
+      if (said === 'pane close') { /* a kept pane is dismissed, never disposed */ }
+    };
+    return canvas;
+  }
+
+  it('a blank canvas that never rendered is not certified, and the probe makes no context for it', async () => {
+    const canvas: HTMLCanvasElement = dag_world();
+    const seen = await body_run(lane.sceneCycle_code('dag', 'dag-1', '/series', '12')) as CycleSeen;
+    expect(world.asked.get(canvas) ?? 0).toBe(0);
+    expect(seen.kept?.observed).toBe(false);
+    expect(seen.kept?.drew).toBe(false);
+  });
+
+  it('a canvas whose context the watch saw made, drawing again when shown, is certified', async () => {
+    const canvas: HTMLCanvasElement = dag_world();
+    // The page boots under the watch: the DAG's context is made then.
+    await body_run(`${lane.TRACKER_INSTALL}; return true;`);
+    canvas.getContext('webgl2');
+    const seen = await body_run(lane.sceneCycle_code('dag', 'dag-1', '/series', '12')) as CycleSeen;
+    expect(world.asked.get(canvas)).toBe(1);
+    expect(seen).toMatchObject({ opened: true, made: 0, kept: { same: true, observed: true, live: true, drew: true } });
+  });
+});
