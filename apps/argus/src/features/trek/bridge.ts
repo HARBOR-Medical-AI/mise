@@ -537,30 +537,9 @@ export class TrekBridge {
         const scan: SVGElement = this.parts.scan;
         await this.torpedo_end(true);
         const shown: BridgeReadout | null = this.shown;
-        const crossed: boolean = shown !== null && (shown.position.quadrant.x !== readout.position.quadrant.x || shown.position.quadrant.y !== readout.position.quadrant.y);
-        const moved: boolean = shown !== null && (crossed || shown.position.sector.x !== readout.position.sector.x || shown.position.sector.y !== readout.position.sector.y);
-        if (moved && shown !== null) {
-          const from = { x: shown.position.quadrant.x * 10 + shown.position.sector.x, y: shown.position.quadrant.y * 10 + shown.position.sector.y };
-          const to = { x: readout.position.quadrant.x * 10 + readout.position.sector.x, y: readout.position.quadrant.y * 10 + readout.position.sector.y };
-          this.heading = Math.round(course_between(from, to));
-        }
-        const ship = { kind: 'ship' as const, variant: null };
-        if (moved && !instant && shown !== null && !crossed) {
-          this.srs_draw(shown, false);
-          await slide_play(scan, this.frames, ship, shown.position.sector, readout.position.sector, { heading: this.heading });
-        } else if (moved && !instant && shown !== null && crossed) {
-          const { exit, entry } = crossing_compute(shown.position, readout.position);
-          this.srs_draw(shown, false);
-          await slide_play(scan, this.frames, ship, shown.position.sector, exit, { heading: this.heading });
-          rescan_set(scan, true);
-          this.shown = readout_copy(readout);
-          this.srs_draw(this.shown, false);
-          this.lrs_draw(this.shown, true);
-          this.chart_draw(this.shown);
-          await this.frames.wait(PACE.rescan);
-          rescan_set(scan, false);
-          await slide_play(scan, this.frames, ship, entry, readout.position.sector, { heading: this.heading });
-        }
+        const { crossed, moved }: ShipMove = shipMove_derive(shown, readout);
+        if (moved && shown !== null) this.heading = Math.round(course_between(galaxyPoint_derive(shown), galaxyPoint_derive(readout)));
+        if (moved && !instant && shown !== null) await this.shipMove_play(scan, shown, readout, crossed);
         this.shown = readout_copy(readout);
         this.srs_draw(this.shown);
         this.lrs_draw(this.shown, crossed && instant);
@@ -569,6 +548,35 @@ export class TrekBridge {
         this.standingOrder_try();
       },
     };
+  }
+
+  /**
+   * Slides the ship from where it was drawn to where the state says: one slide within the quadrant; across a
+   * boundary, out to the edge, a rescan of the new quadrant, and in from the other edge.
+   *
+   * @param scan - The scan.
+   * @param shown - The picture drawn before the state.
+   * @param readout - The state.
+   * @param crossed - Whether the ship left its quadrant.
+   */
+  private async shipMove_play(scan: SVGElement, shown: BridgeReadout, readout: BridgeReadout, crossed: boolean): Promise<void> {
+    const ship = { kind: 'ship' as const, variant: null };
+    if (!crossed) {
+      this.srs_draw(shown, false);
+      await slide_play(scan, this.frames, ship, shown.position.sector, readout.position.sector, { heading: this.heading });
+      return;
+    }
+    const { exit, entry } = crossing_compute(shown.position, readout.position);
+    this.srs_draw(shown, false);
+    await slide_play(scan, this.frames, ship, shown.position.sector, exit, { heading: this.heading });
+    rescan_set(scan, true);
+    this.shown = readout_copy(readout);
+    this.srs_draw(this.shown, false);
+    this.lrs_draw(this.shown, true);
+    this.chart_draw(this.shown);
+    await this.frames.wait(PACE.rescan);
+    rescan_set(scan, false);
+    await slide_play(scan, this.frames, ship, entry, readout.position.sector, { heading: this.heading });
   }
 
   /**
@@ -670,23 +678,33 @@ export class TrekBridge {
     node.dataset['x'] = String(cell.x);
     node.dataset['y'] = String(cell.y);
     const title: SVGElement = svg('title', {});
-    const glyph: string = cell.kind === 'empty' ? '·' : MARK_GLYPHS[cell.kind];
-    title.textContent = cell.kind === 'ship' ? `the ship · ${cell.x},${cell.y}` : `${cell.x},${cell.y} ${glyph.trim() === '' ? 'black hole' : glyph} · course ${Math.round(bearing)}° · ${(range / 10).toFixed(1)}`;
+    title.textContent = sectorTitle_format(cell, bearing, range);
     node.append(title, svg('rect', { class: 'tb-cell', x: cell.y + 0.04, y: cell.x + 0.04, width: 0.92, height: 0.92, rx: 0.16 }));
     if (cell.kind === 'empty' || (cell.kind === 'ship' && !withShip)) node.append(svg('circle', { class: 'tb-cell-dot', cx: cell.y + 0.5, cy: cell.x + 0.5, r: 0.03 }));
-    else {
-      const kind: MarkKind = cell.kind;
-      const klingon: KlingonSeen | undefined = kind === 'klingon' ? readout.klingons.find((k: KlingonSeen): boolean => k.x === cell.x && k.y === cell.y) : undefined;
-      const turn: number = kind === 'ship' ? this.heading : kind === 'klingon' ? bearing_compute(cell, here) : 0;
-      const mark: SVGElement = mark_use(kind, { cx: cell.y + 0.5, cy: cell.x + 0.5, size: MARK_SIZE }, klingon?.mark ?? null, turn);
-      // stars breathe out of step: each starts its cycle at its own moment
-      if (kind === 'star') mark.style.setProperty('--tb-breathe', `-${((cell.x * 7 + cell.y * 3) % 11) * 0.33}s`);
-      node.append(mark);
-    }
+    else node.append(this.sectorMark_make(cell, cell.kind, readout, here));
     const press = (): void => this.sector_press(cell, bearing, range);
     node.addEventListener('click', press);
     node.addEventListener('keydown', (event: KeyboardEvent): void => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); press(); } });
     return node;
+  }
+
+  /**
+   * The mark a sector wears: the ship turned to its heading, a Klingon turned to the ship and wearing its own
+   * mark, a star breathing out of step with the others.
+   *
+   * @param cell - The sector.
+   * @param kind - What is in it.
+   * @param readout - The readout.
+   * @param here - The ship's sector.
+   * @returns The mark.
+   */
+  private sectorMark_make(cell: SectorCell, kind: MarkKind, readout: BridgeReadout, here: XY): SVGElement {
+    const klingon: KlingonSeen | undefined = kind === 'klingon' ? readout.klingons.find((k: KlingonSeen): boolean => k.x === cell.x && k.y === cell.y) : undefined;
+    const turn: number = kind === 'ship' ? this.heading : kind === 'klingon' ? bearing_compute(cell, here) : 0;
+    const mark: SVGElement = mark_use(kind, { cx: cell.y + 0.5, cy: cell.x + 0.5, size: MARK_SIZE }, klingon?.mark ?? null, turn);
+    // stars breathe out of step: each starts its cycle at its own moment
+    if (kind === 'star') mark.style.setProperty('--tb-breathe', `-${((cell.x * 7 + cell.y * 3) % 11) * 0.33}s`);
+    return mark;
   }
 
   /**
@@ -755,19 +773,12 @@ export class TrekBridge {
       for (let dy: number = -1; dy <= 1; dy++) {
         const cell: ChartCell | undefined = readout.chart[quadrant.x + dx]?.[quadrant.y + dy];
         if (cell === undefined) {
-          const edge: HTMLElement = el('div', 'tb-lrs-cell tb-lrs-edge');
-          edge.append(el('span', 'tb-lrs-code', '—'), el('span', 'tb-lrs-at', 'EDGE'));
-          edge.title = 'outside the galaxy';
-          parts.lrs.append(edge);
+          parts.lrs.append(lrsEdge_make());
           continue;
         }
-        const node: HTMLElement = el('div', `tb-lrs-cell${cell.here ? ' tb-here' : ''}${cell.klingons > 0 ? ' tb-hostile' : ''}${cell.code === null ? ' tb-unscanned' : ''}${cell.supernova ? ' tb-supernova' : ''}`);
-        node.append(chartCode_make('tb-lrs-code', cell), el('span', 'tb-lrs-at', `${cell.x},${cell.y}`));
-        node.title = chartTitle_format(cell);
-        node.dataset['x'] = String(cell.x);
-        node.dataset['y'] = String(cell.y);
+        const node: HTMLElement = lrsCell_make(cell);
         parts.lrs.append(node);
-        if ((arrived && cell.here) || (owed !== null && owed.at.x === cell.x && owed.at.y === cell.y)) lrsBloom_play(node, owed !== null && !cell.here && owed.hostile);
+        if (lrsBloom_isOwed(cell, arrived, owed)) lrsBloom_play(node, owed !== null && !cell.here && owed.hostile);
       }
     }
   }
@@ -781,11 +792,7 @@ export class TrekBridge {
     const { parts } = this;
     parts.chart.replaceChildren();
     for (const row of readout.chart) {
-      for (const cell of row) {
-        const node: HTMLElement = chartCode_make(`tb-quadrant${cell.here ? ' tb-here' : ''}${cell.klingons > 0 ? ' tb-hostile' : ''}${cell.bases > 0 ? ' tb-based' : ''}${cell.code === null ? ' tb-unscanned' : ''}${cell.supernova ? ' tb-supernova' : ''}`, cell);
-        node.title = chartTitle_format(cell);
-        parts.chart.append(node);
-      }
+      for (const cell of row) parts.chart.append(chartQuadrant_make(cell));
     }
   }
 
@@ -836,8 +843,7 @@ export class TrekBridge {
     const { parts } = this;
     const question: TrekQuestion | null = open?.question ?? null;
     const control: QuestionControl | null = question === null ? null : question_control(question, this.readout);
-    const onStrip: boolean = control !== null && question !== null && question !== 'command'
-      && (control.kind === 'yesno' || control.kind === 'text' || STRIP_QUESTIONS.includes(question));
+    const onStrip: boolean = stripQuestion_is(question, control);
     parts.ask.hidden = !onStrip;
     if (!onStrip || control === null || open === null) return;
     parts.askText.textContent = open.prompt.replace(/[:\s]+$/, '').trim();
@@ -970,6 +976,10 @@ export class TrekBridge {
     const scan: SVGElement = this.parts.scan;
     if (shown === null) return;
     if (event.kind !== 'torpedo-point' && event.kind !== 'torpedo-head') await this.torpedo_end(instant);
+    if (burstEvent_is(event)) {
+      await this.burst_show(event, shown, scan, instant);
+      return;
+    }
     switch (event.kind) {
       case 'torpedo-head':
         await this.torpedo_end(true);
@@ -980,6 +990,37 @@ export class TrekBridge {
         return;
       case 'torpedo-end':
         return;
+      case 'phaser':
+        await beam_play(scan, this.frames, shown.position.sector, event.at, false, instant);
+        return;
+      case 'incoming':
+        await this.incoming_play(event, shown, scan, instant);
+        return;
+      case 'klingon-move':
+        await this.klingonMove_play(event, shown, scan, instant);
+        return;
+      case 'klingon-escape':
+        await this.klingonEscape_play(event, shown, scan, instant);
+        return;
+      case 'supernova-report':
+        this.hooks.voice.cue('supernova');
+        this.lrsBloom = { at: event.quadrant, hostile: true };
+        return;
+      default:
+        return;
+    }
+  }
+
+  /**
+   * Plays a burst: a kill or a nova where it happened (the sector then empty), a misfire at the ship, a supernova.
+   *
+   * @param event - The burst.
+   * @param shown - The picture.
+   * @param scan - The scan.
+   * @param instant - Jump to the end state at once.
+   */
+  private async burst_show(event: BurstEvent, shown: BridgeReadout, scan: SVGElement, instant: boolean): Promise<void> {
+    switch (event.kind) {
       case 'kill':
         await burst_play(scan, this.frames, event.at, 'kill', instant);
         this.shown_clear(event.at);
@@ -993,51 +1034,68 @@ export class TrekBridge {
         this.hooks.voice.cue('deny');
         await burst_play(scan, this.frames, shown.position.sector, 'misfire', instant);
         return;
-      case 'phaser':
-        await beam_play(scan, this.frames, shown.position.sector, event.at, false, instant);
-        return;
-      case 'incoming': {
-        this.hooks.voice.cue('shield');
-        const flare: Promise<void> = ringFlare_play(scan, this.frames, instant);
-        if (event.from !== null) await beam_play(scan, this.frames, event.from, shown.position.sector, true, instant);
-        // the ring takes the absorbed share off, as the engine does: shield -= trunc(proportion × hit)
-        const absorbed: number = Math.trunc((event.hit * event.absorb) / 100);
-        shown.ship.shield = Math.max(0, shown.ship.shield - absorbed);
-        this.srs_draw(shown);
-        await flare;
-        return;
-      }
-      case 'klingon-move': {
-        this.hooks.voice.cue('klingon-pass');
-        const variant: string | null = this.tracker.mark_find(event.to) ?? this.tracker.mark_find(event.from);
-        this.shown_clear(event.from);
-        this.srs_draw(shown);
-        await slide_play(scan, this.frames, { kind: 'klingon', variant }, event.from, event.to, { hostile: true }, instant);
-        this.shown_put(event.to, 'klingon', variant);
-        return;
-      }
-      case 'klingon-escape': {
-        this.hooks.voice.cue('klingon-pass');
-        const variant: string | null = this.tracker.mark_find(event.from);
-        const away = { x: Math.sign(event.quadrant.x - shown.position.quadrant.x), y: Math.sign(event.quadrant.y - shown.position.quadrant.y) };
-        const edge = { x: away.x > 0 ? 10.2 : away.x < 0 ? -1.2 : event.from.x, y: away.y > 0 ? 10.2 : away.y < 0 ? -1.2 : event.from.y };
-        this.shown_clear(event.from);
-        this.srs_draw(shown);
-        await slide_play(scan, this.frames, { kind: 'klingon', variant }, event.from, edge, { hostile: true }, instant);
-        this.lrsBloom = { at: event.quadrant, hostile: true };
-        return;
-      }
       case 'supernova':
         this.hooks.voice.cue('supernova');
         await burst_play(scan, this.frames, event.at, 'supernova', instant);
         return;
-      case 'supernova-report':
-        this.hooks.voice.cue('supernova');
-        this.lrsBloom = { at: event.quadrant, hostile: true };
-        return;
-      default:
-        return;
     }
+  }
+
+  /**
+   * Plays a hit on the ship: the ring flares, a beam comes from the Klingon when the line says where from, and the
+   * ring takes the absorbed share off.
+   *
+   * @param event - The hit.
+   * @param shown - The picture.
+   * @param scan - The scan.
+   * @param instant - Jump to the end state at once.
+   */
+  private async incoming_play(event: LineEventOf<'incoming'>, shown: BridgeReadout, scan: SVGElement, instant: boolean): Promise<void> {
+    this.hooks.voice.cue('shield');
+    const flare: Promise<void> = ringFlare_play(scan, this.frames, instant);
+    if (event.from !== null) await beam_play(scan, this.frames, event.from, shown.position.sector, true, instant);
+    // the ring takes the absorbed share off, as the engine does: shield -= trunc(proportion × hit)
+    const absorbed: number = Math.trunc((event.hit * event.absorb) / 100);
+    shown.ship.shield = Math.max(0, shown.ship.shield - absorbed);
+    this.srs_draw(shown);
+    await flare;
+  }
+
+  /**
+   * Plays a Klingon moving within the quadrant, wearing its own mark.
+   *
+   * @param event - The move.
+   * @param shown - The picture.
+   * @param scan - The scan.
+   * @param instant - Jump to the end state at once.
+   */
+  private async klingonMove_play(event: LineEventOf<'klingon-move'>, shown: BridgeReadout, scan: SVGElement, instant: boolean): Promise<void> {
+    this.hooks.voice.cue('klingon-pass');
+    const variant: string | null = this.tracker.mark_find(event.to) ?? this.tracker.mark_find(event.from);
+    this.shown_clear(event.from);
+    this.srs_draw(shown);
+    await slide_play(scan, this.frames, { kind: 'klingon', variant }, event.from, event.to, { hostile: true }, instant);
+    this.shown_put(event.to, 'klingon', variant);
+  }
+
+  /**
+   * Plays a Klingon fleeing the quadrant: it slides off the edge toward the quadrant it fled to, which blooms on
+   * the long-range scan.
+   *
+   * @param event - The escape.
+   * @param shown - The picture.
+   * @param scan - The scan.
+   * @param instant - Jump to the end state at once.
+   */
+  private async klingonEscape_play(event: LineEventOf<'klingon-escape'>, shown: BridgeReadout, scan: SVGElement, instant: boolean): Promise<void> {
+    this.hooks.voice.cue('klingon-pass');
+    const variant: string | null = this.tracker.mark_find(event.from);
+    const away = { x: Math.sign(event.quadrant.x - shown.position.quadrant.x), y: Math.sign(event.quadrant.y - shown.position.quadrant.y) };
+    const edge = { x: escapeEdge_derive(away.x, event.from.x), y: escapeEdge_derive(away.y, event.from.y) };
+    this.shown_clear(event.from);
+    this.srs_draw(shown);
+    await slide_play(scan, this.frames, { kind: 'klingon', variant }, event.from, edge, { hostile: true }, instant);
+    this.lrsBloom = { at: event.quadrant, hostile: true };
   }
 
   /**
@@ -1082,6 +1140,152 @@ export class TrekBridge {
     shown.klingons.push({ x: at.x, y: at.y, bearing: bearing_compute(here, at), range: range_compute(here, at), power: 0, mark: variant });
     this.srs_draw(shown);
   }
+}
+
+/** The line events of some kinds. */
+type LineEventOf<K extends LineEvent['kind']> = Extract<LineEvent, Readonly<Record<'kind', K>>>;
+
+/** The line events that play as a burst. */
+type BurstEvent = LineEventOf<'kill' | 'nova' | 'misfire' | 'supernova'>;
+
+/**
+ * Whether a line event plays as a burst.
+ *
+ * @param event - The event.
+ * @returns True for a kill, a nova, a misfire or a supernova.
+ */
+function burstEvent_is(event: LineEvent): event is BurstEvent {
+  return event.kind === 'kill' || event.kind === 'nova' || event.kind === 'misfire' || event.kind === 'supernova';
+}
+
+/**
+ * Where a fleeing Klingon leaves the scan along one axis: past the far edge, past the near edge, or where it
+ * stands when the quadrant it fled to is level on that axis.
+ *
+ * @param away - The direction of the quadrant fled to: 1, -1 or 0.
+ * @param from - Where the Klingon stands on the axis.
+ * @returns The point on the axis it slides to.
+ */
+function escapeEdge_derive(away: number, from: number): number {
+  if (away > 0) return 10.2;
+  if (away < 0) return -1.2;
+  return from;
+}
+
+/** How the ship moved between two pictures. */
+interface ShipMove {
+  /** Whether it left its quadrant. */
+  crossed: boolean;
+  /** Whether it moved at all. */
+  moved: boolean;
+}
+
+/**
+ * How the ship moved from the picture drawn to the state shown; not at all before the first picture.
+ *
+ * @param shown - The picture drawn, or null before the first.
+ * @param readout - The state.
+ * @returns Whether it crossed into another quadrant, and whether it moved.
+ */
+function shipMove_derive(shown: BridgeReadout | null, readout: BridgeReadout): ShipMove {
+  const crossed: boolean = shown !== null && (shown.position.quadrant.x !== readout.position.quadrant.x || shown.position.quadrant.y !== readout.position.quadrant.y);
+  const moved: boolean = shown !== null && (crossed || shown.position.sector.x !== readout.position.sector.x || shown.position.sector.y !== readout.position.sector.y);
+  return { crossed, moved };
+}
+
+/**
+ * The ship's place in the galaxy's sectors (a quadrant is ten), for the heading between two places.
+ *
+ * @param readout - A picture.
+ * @returns The place.
+ */
+function galaxyPoint_derive(readout: BridgeReadout): XY {
+  return { x: readout.position.quadrant.x * 10 + readout.position.sector.x, y: readout.position.quadrant.y * 10 + readout.position.sector.y };
+}
+
+/**
+ * A sector's tip: the ship, or its place, what is there and the course and distance to it.
+ *
+ * @param cell - The sector.
+ * @param bearing - The course to it.
+ * @param range - The distance to it, in sectors.
+ * @returns The tip.
+ */
+function sectorTitle_format(cell: SectorCell, bearing: number, range: number): string {
+  const glyph: string = cell.kind === 'empty' ? '·' : MARK_GLYPHS[cell.kind];
+  return cell.kind === 'ship' ? `the ship · ${cell.x},${cell.y}` : `${cell.x},${cell.y} ${glyph.trim() === '' ? 'black hole' : glyph} · course ${Math.round(bearing)}° · ${(range / 10).toFixed(1)}`;
+}
+
+/**
+ * A long-range cell beyond the galaxy's edge.
+ *
+ * @returns The cell.
+ */
+function lrsEdge_make(): HTMLElement {
+  const edge: HTMLElement = el('div', 'tb-lrs-cell tb-lrs-edge');
+  edge.append(el('span', 'tb-lrs-code', '—'), el('span', 'tb-lrs-at', 'EDGE'));
+  edge.title = 'outside the galaxy';
+  return edge;
+}
+
+/**
+ * A long-range cell: its code and place, marked here, hostile, unscanned or supernova.
+ *
+ * @param cell - The quadrant.
+ * @returns The cell.
+ */
+function lrsCell_make(cell: ChartCell): HTMLElement {
+  const node: HTMLElement = el('div', `tb-lrs-cell${cell.here ? ' tb-here' : ''}${cell.klingons > 0 ? ' tb-hostile' : ''}${cell.code === null ? ' tb-unscanned' : ''}${cell.supernova ? ' tb-supernova' : ''}`);
+  node.append(chartCode_make('tb-lrs-code', cell), el('span', 'tb-lrs-at', `${cell.x},${cell.y}`));
+  node.title = chartTitle_format(cell);
+  node.dataset['x'] = String(cell.x);
+  node.dataset['y'] = String(cell.y);
+  return node;
+}
+
+/**
+ * A quadrant of the galaxy chart: its code, marked here, hostile, based, unscanned or supernova, and its tip.
+ *
+ * @param cell - The quadrant.
+ * @returns The cell.
+ */
+function chartQuadrant_make(cell: ChartCell): HTMLElement {
+  const node: HTMLElement = chartCode_make(`tb-quadrant${cell.here ? ' tb-here' : ''}${cell.klingons > 0 ? ' tb-hostile' : ''}${cell.bases > 0 ? ' tb-based' : ''}${cell.code === null ? ' tb-unscanned' : ''}${cell.supernova ? ' tb-supernova' : ''}`, cell);
+  node.title = chartTitle_format(cell);
+  return node;
+}
+
+/** A bloom a long-range cell is owed by a Klingon's flight. */
+interface LrsBloom {
+  /** The quadrant fled to. */
+  at: XY;
+  /** Whether it blooms hostile. */
+  hostile: boolean;
+}
+
+/**
+ * Whether a long-range cell is owed a bloom: the quadrant just entered, or the one a Klingon fled to.
+ *
+ * @param cell - The quadrant.
+ * @param arrived - Whether the ship has just entered its quadrant.
+ * @param owed - The bloom owed by a Klingon's flight, or null.
+ * @returns True when it blooms.
+ */
+function lrsBloom_isOwed(cell: ChartCell, arrived: boolean, owed: LrsBloom | null): boolean {
+  return (arrived && cell.here) || (owed !== null && owed.at.x === cell.x && owed.at.y === cell.y);
+}
+
+/**
+ * Whether a question is answered on the strip: a yes/no or a typed answer, or a question no station draws; never
+ * the Command: prompt.
+ *
+ * @param question - The question, or null.
+ * @param control - Its control, or null.
+ * @returns True when the strip shows it.
+ */
+function stripQuestion_is(question: TrekQuestion | null, control: QuestionControl | null): boolean {
+  return control !== null && question !== null && question !== 'command'
+    && (control.kind === 'yesno' || control.kind === 'text' || STRIP_QUESTIONS.includes(question));
 }
 
 /**

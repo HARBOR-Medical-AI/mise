@@ -1,0 +1,1040 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`hangman: played by a scripted surface wins by letters, by the word, loses by letters and by wrong words, quits, and is refused without a surface 1`] = `
+[
+  {
+    "end": {
+      "model": {
+        "data": {
+          "misses": 0,
+          "won": true,
+          "word": "oxidicom",
+        },
+        "kind": "games.hangman",
+      },
+      "rendered": "
+  oxidicom — saved, with 0 misses
+",
+      "status": "ok",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o _ _ _ _ _ o _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o x _ _ _ _ o _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o x i _ i _ o _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o x i d i _ o _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o x i d i c o _    missed: —",
+    ],
+    "script": [
+      "o",
+      "x",
+      "i",
+      "d",
+      "c",
+      "m",
+    ],
+  },
+  {
+    "end": {
+      "model": {
+        "data": {
+          "misses": 2,
+          "won": true,
+          "word": "oxidicom",
+        },
+        "kind": "games.hangman",
+      },
+      "rendered": "
+  oxidicom — saved, with 2 misses
+",
+      "status": "ok",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+  |   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a",
+      "  +---+
+  |   |
+  O   |
+  |   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a",
+    ],
+    "script": [
+      "1",
+      "AB",
+      "a",
+      "a",
+      "oxidicom",
+    ],
+  },
+  {
+    "end": {
+      "model": {
+        "data": {
+          "misses": 6,
+          "won": false,
+          "word": "oxidicom",
+        },
+        "kind": "games.hangman",
+      },
+      "rendered": "  +---+
+  |   |
+  O   |
+ /|\\  |
+ / \\  |
+      |
+=========
+
+  hanged — the word was oxidicom
+",
+      "status": "ok",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a",
+      "  +---+
+  |   |
+  O   |
+  |   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a b",
+      "  +---+
+  |   |
+  O   |
+ /|   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a b e",
+      "  +---+
+  |   |
+  O   |
+ /|\\  |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a b e f",
+      "  +---+
+  |   |
+  O   |
+ /|\\  |
+ /    |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: a b e f g",
+    ],
+    "script": [
+      "a",
+      "b",
+      "e",
+      "f",
+      "g",
+      "h",
+      "j",
+      "k",
+    ],
+  },
+  {
+    "end": {
+      "model": {
+        "data": {
+          "misses": 6,
+          "won": false,
+          "word": "oxidicom",
+        },
+        "kind": "games.hangman",
+      },
+      "rendered": "  +---+
+  |   |
+  O   |
+ /|\\  |
+ / \\  |
+      |
+=========
+
+  hanged — the word was oxidicom
+",
+      "status": "ok",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+  |   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+ /|   |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+ /|\\  |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+  O   |
+ /|\\  |
+ /    |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+    ],
+    "script": [
+      "nope",
+      "nada",
+      "zilch",
+      "never",
+      "nothing",
+      "none",
+      "no",
+    ],
+  },
+  {
+    "end": {
+      "model": {
+        "data": {
+          "quit": true,
+          "won": false,
+          "word": "oxidicom",
+        },
+        "kind": "games.hangman",
+      },
+      "rendered": "
+the word was oxidicom
+",
+      "status": "ok",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o _ _ _ _ _ o _    missed: —",
+    ],
+    "script": [
+      "o",
+      "q",
+    ],
+  },
+  {
+    "end": {
+      "rendered": "",
+      "renderedErr": "hangman: cannot ask here (no surface)
+",
+      "status": "error",
+    },
+    "lines": [
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  _ _ _ _ _ _ _ _    missed: —",
+      "  +---+
+  |   |
+      |
+      |
+      |
+      |
+=========
+
+  o _ _ _ _ _ o _    missed: —",
+    ],
+    "script": [
+      "o",
+    ],
+  },
+]
+`;
+
+exports[`magic_derive: every kind, in the order they are tried answers each signature, the overlaps by order, and the kinds of text 1`] = `
+[
+  [
+    "empty",
+    "empty",
+  ],
+  [
+    "dicom",
+    "DICOM medical image (part 10, with preamble)",
+  ],
+  [
+    "dicom that is also gzip",
+    "DICOM medical image (part 10, with preamble)",
+  ],
+  [
+    "dicom too short",
+    "data",
+  ],
+  [
+    "gzip nii",
+    "gzip compressed data, a NIfTI volume by its name",
+  ],
+  [
+    "gzip",
+    "gzip compressed data",
+  ],
+  [
+    "nifti1 n+1",
+    "NIfTI-1 neuroimaging volume",
+  ],
+  [
+    "nifti1 ni1",
+    "NIfTI-1 neuroimaging volume",
+  ],
+  [
+    "nifti2",
+    "NIfTI-2 neuroimaging volume",
+  ],
+  [
+    "png",
+    "PNG image",
+  ],
+  [
+    "jpeg",
+    "JPEG image",
+  ],
+  [
+    "gif",
+    "GIF image",
+  ],
+  [
+    "pdf",
+    "PDF document",
+  ],
+  [
+    "zip",
+    "ZIP archive",
+  ],
+  [
+    "midi",
+    "MIDI",
+  ],
+  [
+    "riff",
+    "RIFF (WAV or AVI)",
+  ],
+  [
+    "bmp",
+    "BMP image",
+  ],
+  [
+    "ar",
+    "ar archive",
+  ],
+  [
+    "elf",
+    "ELF executable",
+  ],
+  [
+    "ustar at 0",
+    "tar archive",
+  ],
+  [
+    "ustar at 257",
+    "tar archive",
+  ],
+  [
+    "bzip2",
+    "bzip2 compressed data",
+  ],
+  [
+    "xz",
+    "xz compressed data",
+  ],
+  [
+    "json",
+    "JSON text",
+  ],
+  [
+    "json list",
+    "JSON text",
+  ],
+  [
+    "script",
+    "script text (/bin/sh)",
+  ],
+  [
+    "xml",
+    "XML text",
+  ],
+  [
+    "html",
+    "HTML text",
+  ],
+  [
+    "html bare",
+    "HTML text",
+  ],
+  [
+    "csv",
+    "ASCII text",
+  ],
+  [
+    "one line with commas",
+    "ASCII text",
+  ],
+  [
+    "utf8",
+    "UTF-8 text",
+  ],
+  [
+    "ascii",
+    "ASCII text",
+  ],
+  [
+    "data",
+    "data",
+  ],
+  [
+    "mostly text",
+    "ASCII text",
+  ],
+  [
+    "too little text",
+    "data",
+  ],
+]
+`;
+
+exports[`moon_phase: the names round a cycle names each day of two months 1`] = `
+[
+  "0:Waxing Gibbous:0.921:2.68:17.45",
+  "1:Waxing Gibbous:0.977:1.42:16.19",
+  "2:Full Moon:1.000:0.16:14.93",
+  "3:Waning Gibbous:0.986:28.43:13.67",
+  "4:Waning Gibbous:0.979:28.17:13.41",
+  "5:Waning Gibbous:0.925:26.91:12.15",
+  "6:Waning Gibbous:0.839:25.65:10.89",
+  "7:Waning Gibbous:0.730:24.39:9.63",
+  "8:Waning Gibbous:0.705:24.13:9.37",
+  "9:Last Quarter:0.577:22.87:8.11",
+  "10:Last Quarter:0.443:21.61:6.85",
+  "11:Waning Crescent:0.314:20.35:5.59",
+  "12:Waning Crescent:0.288:20.09:5.33",
+  "13:Waning Crescent:0.176:18.83:4.07",
+  "14:Waning Crescent:0.087:17.57:2.81",
+  "15:Waning Crescent:0.027:16.31:1.55",
+  "16:Waning Crescent:0.019:16.05:1.29",
+  "17:New Moon:0.000:14.79:0.03",
+  "18:Waxing Crescent:0.017:13.53:28.30",
+  "19:Waxing Crescent:0.069:12.27:27.04",
+  "20:Waxing Crescent:0.083:12.01:26.78",
+  "21:Waxing Crescent:0.171:10.75:25.52",
+  "22:Waxing Crescent:0.283:9.49:24.26",
+  "23:First Quarter:0.410:8.23:23.00",
+  "24:First Quarter:0.437:7.97:22.74",
+  "25:First Quarter:0.571:6.71:21.48",
+  "26:Waxing Gibbous:0.699:5.45:20.22",
+  "27:Waxing Gibbous:0.814:4.19:18.96",
+  "28:Waxing Gibbous:0.835:3.93:18.70",
+  "29:Waxing Gibbous:0.921:2.67:17.44",
+  "30:Waxing Gibbous:0.978:1.41:16.18",
+  "31:Full Moon:1.000:0.15:14.92",
+  "32:Full Moon:1.000:29.43:14.66",
+  "33:Waning Gibbous:0.979:28.17:13.40",
+  "34:Waning Gibbous:0.924:26.91:12.14",
+  "35:Waning Gibbous:0.839:25.65:10.88",
+  "36:Waning Gibbous:0.818:25.39:10.62",
+  "37:Waning Gibbous:0.704:24.13:9.36",
+  "38:Last Quarter:0.576:22.87:8.10",
+  "39:Last Quarter:0.442:21.61:6.84",
+  "40:Last Quarter:0.415:21.35:6.58",
+  "41:Waning Crescent:0.288:20.09:5.32",
+  "42:Waning Crescent:0.175:18.83:4.06",
+  "43:Waning Crescent:0.086:17.57:2.80",
+  "44:Waning Crescent:0.071:17.31:2.54",
+  "45:Waning Crescent:0.018:16.05:1.28",
+  "46:New Moon:0.000:14.79:0.02",
+  "47:Waxing Crescent:0.017:13.53:28.29",
+  "48:Waxing Crescent:0.025:13.27:28.03",
+  "49:Waxing Crescent:0.084:12.01:26.77",
+  "50:Waxing Crescent:0.172:10.75:25.51",
+  "51:Waxing Crescent:0.284:9.49:24.25",
+  "52:Waxing Crescent:0.309:9.23:23.99",
+  "53:First Quarter:0.438:7.97:22.73",
+  "54:First Quarter:0.572:6.71:21.47",
+  "55:Waxing Gibbous:0.700:5.45:20.21",
+  "56:Waxing Gibbous:0.725:5.19:19.95",
+  "57:Waxing Gibbous:0.836:3.93:18.69",
+  "58:Waxing Gibbous:0.922:2.67:17.43",
+  "59:Waxing Gibbous:0.978:1.41:16.17",
+]
+`;
+
+exports[`qr_encode: every version and mask, by hash draws the same matrices, penalties and lines 1`] = `
+[
+  {
+    "length": 0,
+    "mask": 0,
+    "masks": [
+      "0:356:b64f21058ad1d6d3",
+      "1:433:de1a35ce853e7640",
+      "2:388:249f422b46365294",
+      "3:377:3068f338036f4efd",
+      "4:550:6e1805f8c8c032e3",
+      "5:502:a0fed8347da621e5",
+      "6:360:3ca1c38a50b1161d",
+      "7:413:392463e865d1f4e1",
+    ],
+    "render": "08f156811d4f2905",
+    "size": 21,
+    "version": 1,
+  },
+  {
+    "length": 1,
+    "mask": 3,
+    "masks": [
+      "0:378:7247dd617f543432",
+      "1:475:69b6d1e59aefc360",
+      "2:457:1184264d632a6c00",
+      "3:372:77eebfbfd2db61fb",
+      "4:469:3ef9ad4a1349286e",
+      "5:466:54baa4ad9ea15108",
+      "6:557:417d2e214af0ebd0",
+      "7:389:a7c8d22565ad9c21",
+    ],
+    "render": "f37bbd93785e9d2b",
+    "size": 21,
+    "version": 1,
+  },
+  {
+    "length": 29,
+    "mask": 1,
+    "masks": [
+      "0:543:17c383f5bee60779",
+      "1:496:bc4c35055be0b610",
+      "2:557:936f75303b746d97",
+      "3:578:0eec4e38c69cbba7",
+      "4:604:c9b9dfb1f25e1c16",
+      "5:632:4be02cccefc8282d",
+      "6:523:b24d48cebb78060e",
+      "7:636:4799132e988a6fef",
+    ],
+    "render": "dc5e31e506f44ab4",
+    "size": 25,
+    "version": 2,
+  },
+  {
+    "length": 30,
+    "mask": 0,
+    "masks": [
+      "0:283:e266aa6a7ad81e17",
+      "1:755:d5d89776883964f1",
+      "2:503:82bbca927b09c815",
+      "3:392:5b27b27dcaeb4025",
+      "4:663:5f86487ef0c7a51e",
+      "5:586:9783f8bc50dd4502",
+      "6:558:9350374d7317f065",
+      "7:381:0533fd8541b196d8",
+    ],
+    "render": "8dc551ac29a6e35a",
+    "size": 25,
+    "version": 2,
+  },
+  {
+    "length": 60,
+    "mask": 0,
+    "masks": [
+      "0:561:cc898a0f25946bce",
+      "1:1096:3535b4478d06c8e9",
+      "2:622:325434d9095fe479",
+      "3:750:e24e58f2657f215c",
+      "4:1113:0830de5f93f6962c",
+      "5:840:0a680344495b8bce",
+      "6:827:7caefe089cc436b8",
+      "7:722:8a4728cda024efd4",
+    ],
+    "render": "f9f293ae265c11ad",
+    "size": 33,
+    "version": 4,
+  },
+  {
+    "length": 100,
+    "mask": 0,
+    "masks": [
+      "0:780:e89af2d0a4db0a7b",
+      "1:1345:f142e9a8850c6426",
+      "2:853:ce8e9dc36a82b651",
+      "3:975:f4b592498a0ace75",
+      "4:1386:701bfe1f38c0f49f",
+      "5:1151:f139818869318f5e",
+      "6:951:0456522f3040eef4",
+      "7:966:70ac78d788376bd2",
+    ],
+    "render": "a0b6fdbde3ecc585",
+    "size": 37,
+    "version": 5,
+  },
+  {
+    "length": 70,
+    "mask": 2,
+    "masks": [
+      "0:2195:36fca776c375ecdb",
+      "1:3171:b35c71647241b878",
+      "2:855:90424cd23ff3bce1",
+      "3:1201:26740685b02fbfb1",
+      "4:1529:e417be64c99670e9",
+      "5:1705:9aa01707a321fe25",
+      "6:1592:72f14ed818ea4362",
+      "7:1385:863aa0858c83a3ac",
+    ],
+    "render": "51cb2d9a34d9776a",
+    "size": 45,
+    "version": 7,
+  },
+  {
+    "length": 150,
+    "mask": 4,
+    "masks": [
+      "0:1297:771b015be4e701a5",
+      "1:1568:41de74380a0d49fb",
+      "2:1460:a5bff3ad75e8342b",
+      "3:1439:a0ecfb7a61a2110f",
+      "4:913:7dd94ece7e81b26c",
+      "5:1385:ea72385338fcbdba",
+      "6:1079:cb841c097eed55ea",
+      "7:1509:50b89bf4583cd8ab",
+    ],
+    "render": "1ab55cdeca837259",
+    "size": 45,
+    "version": 7,
+  },
+  {
+    "length": 200,
+    "mask": 2,
+    "masks": [
+      "0:2939:b9d4c63da6a20025",
+      "1:2940:f552844a6a76d8bc",
+      "2:1136:bf24913be49920f5",
+      "3:2251:6d9e858d88a6c440",
+      "4:2007:af4bcbd221c3f3ab",
+      "5:2145:047fa43c7e8c95e7",
+      "6:1995:6f28d7788fb89404",
+      "7:2156:250ca5870572ac7d",
+    ],
+    "render": "113d16a606207283",
+    "size": 53,
+    "version": 9,
+  },
+  {
+    "length": 230,
+    "mask": 1,
+    "masks": [
+      "0:2045:e3374ba9f4033794",
+      "1:1541:0a0a07e365a9ee44",
+      "2:2080:d8f6d3d2915919a9",
+      "3:1923:5b0725174ffadc5a",
+      "4:1699:70447f409e367ebe",
+      "5:1935:bc50c57c86e0e0ca",
+      "6:1957:17be3286645ac3b7",
+      "7:1860:46fb21024699df2d",
+    ],
+    "render": "77a9e888f081a3ee",
+    "size": 53,
+    "version": 9,
+  },
+  {
+    "length": 271,
+    "mask": 0,
+    "masks": [
+      "0:1290:c4a6e93134da2bbb",
+      "1:2424:dd2e4da8a8ba611f",
+      "2:2083:0df1631ce1c8e81e",
+      "3:2177:4a30e14568d61ba7",
+      "4:2490:c89c05c3e1f011f0",
+      "5:2086:904ddba9877cafed",
+      "6:2133:84b9be496d2e6e8c",
+      "7:1904:903c78b81a38aebf",
+    ],
+    "render": "6ade1eb12ba4aea6",
+    "size": 57,
+    "version": 10,
+  },
+  {
+    "encoded": null,
+    "length": 272,
+  },
+]
+`;
+
+exports[`stopwatch: every verb, running and stopped starts, laps, stops, resumes, shows and resets 1`] = `
+[
+  {
+    "at": 1000,
+    "model": {
+      "data": {
+        "elapsedMs": 0,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "00:00.0
+",
+    "status": "ok",
+    "verb": "show",
+  },
+  {
+    "at": 1000,
+    "rendered": "",
+    "renderedErr": "stopwatch: not running (stopwatch start)
+",
+    "status": "error",
+    "verb": "lap",
+  },
+  {
+    "at": 1000,
+    "model": {
+      "data": {
+        "elapsedMs": 0,
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "stopped at 00:00.0
+",
+    "status": "ok",
+    "verb": "stop",
+  },
+  {
+    "at": 2000,
+    "model": {
+      "data": {
+        "elapsedMs": 0,
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "stopwatch started
+",
+    "status": "ok",
+    "verb": "start",
+  },
+  {
+    "at": 2500,
+    "model": {
+      "data": {
+        "elapsedMs": 500,
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "already running: 00:00.5
+",
+    "status": "ok",
+    "verb": "start",
+  },
+  {
+    "at": 5000,
+    "model": {
+      "data": {
+        "elapsedMs": 3000,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "lap 1: 00:03.0  (00:03.0 total)
+",
+    "status": "ok",
+    "verb": "lap",
+  },
+  {
+    "at": 9000,
+    "model": {
+      "data": {
+        "elapsedMs": 7000,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "lap 2: 00:04.0  (00:07.0 total)
+",
+    "status": "ok",
+    "verb": "lap",
+  },
+  {
+    "at": 9500,
+    "model": {
+      "data": {
+        "elapsedMs": 7500,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "00:07.5 (running)
+  lap 1  00:03.0
+  lap 2  00:04.0
+",
+    "status": "ok",
+    "verb": "show",
+  },
+  {
+    "at": 12000,
+    "model": {
+      "data": {
+        "elapsedMs": 10000,
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "stopped at 00:10.0
+",
+    "status": "ok",
+    "verb": "stop",
+  },
+  {
+    "at": 13000,
+    "model": {
+      "data": {
+        "elapsedMs": 10000,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "00:10.0 (stopped)
+  lap 1  00:03.0
+  lap 2  00:04.0
+",
+    "status": "ok",
+    "verb": "show",
+  },
+  {
+    "at": 14000,
+    "model": {
+      "data": {
+        "elapsedMs": 10000,
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "stopwatch started (resuming at 00:10.0)
+",
+    "status": "ok",
+    "verb": "start",
+  },
+  {
+    "at": 20000,
+    "model": {
+      "data": {
+        "elapsedMs": 16000,
+        "laps": [
+          3000,
+          7000,
+        ],
+        "running": true,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "00:16.0 (running)
+  lap 1  00:03.0
+  lap 2  00:04.0
+",
+    "status": "ok",
+    "verb": "show",
+  },
+  {
+    "at": 21000,
+    "model": {
+      "data": {
+        "elapsedMs": 0,
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "stopwatch reset
+",
+    "status": "ok",
+    "verb": "reset",
+  },
+  {
+    "at": 22000,
+    "model": {
+      "data": {
+        "elapsedMs": 0,
+        "laps": [],
+        "running": false,
+      },
+      "kind": "games.stopwatch",
+    },
+    "rendered": "00:00.0
+",
+    "status": "ok",
+    "verb": "show",
+  },
+]
+`;

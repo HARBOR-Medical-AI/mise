@@ -53,16 +53,6 @@
  * sources linted (`ts` unless named; the modularity checks take `ts,mts,cts`).
  * The shape checks run the same way (`npm run lint:shape`):
  * `eslint.shape.config.mjs`, `scripts/shape-baseline.json`.
- *
- * `--moved-from <file>:<rule,...>` names rules whose ceilings this
- * baseline took over from another (the shape checks' `complexity` and
- * `max-depth`, from `scripts/eslint-baseline.json`). While the base has no
- * baseline of this name, so that there is nothing of its own to compare,
- * those rules' ceilings here (or, under `--bootstrap`, the counts about to
- * be written) are compared with that other file as it stood at the base,
- * a rule or workspace not written down there being zero: moving a ceiling
- * never raises it. Once the base has this baseline the flag changes
- * nothing.
  * A config that allows no inline comment (`noInlineConfig`, as the
  * modularity config does) has ESLint say of each that it had no effect;
  * that is meant, and is neither a finding nor a fault.
@@ -83,7 +73,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { base_resolve, fileAtCommit_read } from './lib/ratchetBase.mjs';
-import { baseline_read, baseline_write, ceilings_lower, ceilings_pick, ceilings_risen, counts_judge, DIRECTIVE_RULE } from './lib/eslintCounts.mjs';
+import { baseline_read, baseline_write, ceilings_lower, ceilings_risen, counts_judge, DIRECTIVE_RULE } from './lib/eslintCounts.mjs';
 import { baseline_put, changed_read, span_touched, writer_claim } from './lib/ratchetWrite.mjs';
 
 const args = process.argv.slice(2);
@@ -106,9 +96,6 @@ const bootstrap = flag_take('--bootstrap');
 const lower = flag_take('--lower');
 const sites = flag_take('--sites');
 const configFile = option_take('--config');
-/** Rules whose ceilings moved here from another baseline (`--moved-from <file>:<rule,...>`); null when none did. */
-const movedGiven = option_take('--moved-from');
-const moved = movedGiven === undefined ? null : { file: movedGiven.split(':')[0], rules: (movedGiven.split(':')[1] ?? '').split(',').filter((rule) => rule !== '') };
 /** The extensions of the sources linted, `ts` unless named (`--extensions ts,mts,cts`). */
 const extensions = (option_take('--extensions') ?? 'ts').split(',').filter((extension) => extension !== '');
 /** ESLint's `concurrency`: a number, `off` or `auto` (the default); a config without type information runs best with `off`. */
@@ -141,7 +128,6 @@ function workspaces_list() {
 const started = Date.now();
 const workspaces = workspaces_list().filter((workspace) => only === undefined || workspace === only);
 const faults = [];
-if (moved !== null && (moved.file === '' || moved.rules.length === 0 || movedGiven.split(':').length !== 2)) faults.push(`--moved-from ${movedGiven}: give the file and the rules that moved, as <file>:<rule,...>`);
 if (workspaces.length === 0) faults.push(only === undefined ? `no workspace with a src folder under ${root}: nothing was linted` : `no workspace ${only} with a src folder`);
 
 const eslint = new ESLint({ cwd: root, concurrency, errorOnUnmatchedPattern: false, ...(configFile === undefined ? {} : { overrideConfigFile: join(root, configFile) }) });
@@ -196,27 +182,6 @@ try {
   faults.push(`the ceilings could not be compared with the base's: ${error.message}`);
 }
 const baseSaid = base === null ? '' : ` (base: ${base.how}, ${base.sha.slice(0, 8)})`;
-/**
- * The moved rules' ceilings in the file they moved from, as it stood at the base; null when there is nothing to
- * hold them to that way: no rule moved, the base is not known (a fault, already said), or the base has this
- * baseline, against which every ceiling is held already.
- */
-let movedAtBase = null;
-if (moved !== null && moved.rules.length > 0 && base !== null && atBase === null) {
-  try {
-    const text = fileAtCommit_read(base.sha, moved.file, root);
-    movedAtBase = text === null ? {} : ceilings_pick(baseline_read(text, `${moved.file} at the base (${base.sha.slice(0, 8)})`), moved.rules);
-  } catch (error) {
-    faults.push(`the moved ceilings could not be compared with ${moved.file} at the base: ${error.message}`);
-  }
-}
-/**
- * The moved rules' ceilings (or counts) that stand higher than they stood, at the base, in the file they moved from.
- *
- * @param {Record<string, Record<string, number>>} ceilings - The ceilings, or the counts about to be written.
- * @returns {string[]} One line per ceiling that rose in moving.
- */
-const movedRisen_list = (ceilings) => movedAtBase === null ? [] : ceilings_risen(ceilings_pick(ceilings, moved.rules), movedAtBase, `in ${moved.file} at the base, where it stood until it moved to ${BASELINE_FILE}`).map((line) => `${line}${baseSaid}`);
 
 // A mode that writes claims the baseline before it reads it: what it merges into is then what it writes over.
 if (bootstrap || lower) {
@@ -234,7 +199,7 @@ if (bootstrap) {
   if (only !== undefined) refusals.push('a baseline is of every workspace, not one');
   if (existsSync(baselinePath)) refusals.push(`${BASELINE_FILE} exists: a baseline is written once; after that it only falls (--lower)`);
   if (atBase !== null) refusals.push(`the base has a ${BASELINE_FILE}${baseSaid}: there are ceilings already; restore that file and lower it`);
-  refusals.push(...movedRisen_list(counts), ...faults);
+  refusals.push(...faults);
   if (refusals.length > 0) {
     console.error(`eslint-ratchet: no baseline written: ${refusals.join('; ')}`);
     process.exit(1);
@@ -259,8 +224,6 @@ const judgedCeilings = only === undefined ? ceilings : (ceilings[only] === undef
 const { risen, fallen } = counts_judge(counts, judgedCeilings);
 // The committed ceilings against the base's, in every mode: one higher here than there is a fault.
 if (atBase !== null) faults.push(...ceilings_risen(judgedCeilings, atBase).map((line) => `${line}${baseSaid}`));
-// Ceilings that moved here from another baseline, while this one is new: none above where it stood there.
-faults.push(...movedRisen_list(judgedCeilings));
 
 if (lower) {
   if (faults.length > 0 || risen.length > 0) {
@@ -278,8 +241,7 @@ if (lower) {
     if (loweredOnly === undefined) delete next[only]; else next[only] = loweredOnly;
   }
   // What is about to be written is held to the base as well: lowering never puts a ceiling above the base's.
-  const written = only === undefined ? next : (next[only] === undefined ? {} : { [only]: next[only] });
-  const over = atBase === null ? movedRisen_list(written) : ceilings_risen(written, atBase);
+  const over = atBase === null ? [] : ceilings_risen(only === undefined ? next : (next[only] === undefined ? {} : { [only]: next[only] }), atBase);
   if (over.length > 0) {
     console.error(`eslint-ratchet: nothing lowered: ${over.join('; ')}${baseSaid}`);
     process.exit(1);

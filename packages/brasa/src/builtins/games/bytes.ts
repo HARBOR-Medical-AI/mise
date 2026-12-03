@@ -25,42 +25,103 @@ export const XXD_DEFAULT: number = 256;
 /** Strings `strings` shows when not told. */
 export const STRINGS_DEFAULT: number = 200;
 
+/**
+ * The byte at an offset.
+ *
+ * @param bytes - The bytes.
+ * @param i - The offset.
+ * @returns The byte, or -1 past the end.
+ */
+function byte_read(bytes: Buffer, i: number): number {
+  return bytes[i] ?? -1;
+}
+
+/**
+ * The bytes between two offsets, read as Latin-1 (one character per byte).
+ *
+ * @param bytes - The bytes.
+ * @param from - The first offset.
+ * @param to - The offset past the last.
+ * @returns The characters.
+ */
+function latin1_read(bytes: Buffer, from: number, to: number): string {
+  return bytes.subarray(from, to).toString('latin1');
+}
+
+/** A kind of file known by its first bytes (and, for one, its name). */
+interface MagicSign {
+  /** Whether the bytes (and the name) are of this kind. */
+  bytes_match: (bytes: Buffer, name: string) => boolean;
+  /** What the file is. */
+  kind: string;
+}
+
+/**
+ * Whether the bytes start as gzip does.
+ *
+ * @param bytes - The bytes.
+ * @returns True for gzip's magic.
+ */
+const gzip_is = (bytes: Buffer): boolean => byte_read(bytes, 0) === 0x1f && byte_read(bytes, 1) === 0x8b;
+
+/** The kinds known by their first bytes, tried in order: the first that matches is the answer. */
+const MAGIC_SIGNS: ReadonlyArray<MagicSign> = [
+  { bytes_match: (bytes: Buffer): boolean => bytes.length > 132 && latin1_read(bytes, 128, 132) === 'DICM', kind: 'DICOM medical image (part 10, with preamble)' },
+  { bytes_match: (bytes: Buffer, name: string): boolean => gzip_is(bytes) && /\.nii\.gz$/i.test(name), kind: 'gzip compressed data, a NIfTI volume by its name' },
+  { bytes_match: gzip_is, kind: 'gzip compressed data' },
+  { bytes_match: (bytes: Buffer): boolean => bytes.length >= 348 && (latin1_read(bytes, 344, 348) === 'n+1\0' || latin1_read(bytes, 344, 348) === 'ni1\0'), kind: 'NIfTI-1 neuroimaging volume' },
+  { bytes_match: (bytes: Buffer): boolean => bytes.length >= 8 && latin1_read(bytes, 4, 8) === 'n+2\0', kind: 'NIfTI-2 neuroimaging volume' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === '\x89PNG', kind: 'PNG image' },
+  { bytes_match: (bytes: Buffer): boolean => byte_read(bytes, 0) === 0xff && byte_read(bytes, 1) === 0xd8, kind: 'JPEG image' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === 'GIF8', kind: 'GIF image' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === '%PDF', kind: 'PDF document' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 2) === 'PK', kind: 'ZIP archive' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === 'MThd', kind: 'MIDI' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === 'RIFF', kind: 'RIFF (WAV or AVI)' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 2) === 'BM', kind: 'BMP image' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 7) === '!<arch>', kind: 'ar archive' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 4) === '\x7fELF', kind: 'ELF executable' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 5) === 'ustar' || latin1_read(bytes, 257, 262) === 'ustar', kind: 'tar archive' },
+  { bytes_match: (bytes: Buffer): boolean => byte_read(bytes, 0) === 0x42 && byte_read(bytes, 1) === 0x5a && byte_read(bytes, 2) === 0x68, kind: 'bzip2 compressed data' },
+  { bytes_match: (bytes: Buffer): boolean => latin1_read(bytes, 0, 6) === '\xfd7zXZ\0', kind: 'xz compressed data' },
+];
+
 /** What a file is, by its first bytes. */
 export function magic_derive(bytes: Buffer, name: string = ''): string {
-  const at = (i: number): number => bytes[i] ?? -1;
-  const ascii = (from: number, to: number): string => bytes.subarray(from, to).toString('latin1');
   if (bytes.length === 0) return 'empty';
-  if (bytes.length > 132 && ascii(128, 132) === 'DICM') return 'DICOM medical image (part 10, with preamble)';
-  if (at(0) === 0x1f && at(1) === 0x8b) return /\.nii\.gz$/i.test(name) ? 'gzip compressed data, a NIfTI volume by its name' : 'gzip compressed data';
-  if (bytes.length >= 348 && (ascii(344, 348) === 'n+1\0' || ascii(344, 348) === 'ni1\0')) return 'NIfTI-1 neuroimaging volume';
-  if (bytes.length >= 8 && ascii(4, 8) === 'n+2\0') return 'NIfTI-2 neuroimaging volume';
-  if (ascii(0, 4) === '\x89PNG') return 'PNG image';
-  if (at(0) === 0xff && at(1) === 0xd8) return 'JPEG image';
-  if (ascii(0, 4) === 'GIF8') return 'GIF image';
-  if (ascii(0, 4) === '%PDF') return 'PDF document';
-  if (ascii(0, 2) === 'PK') return 'ZIP archive';
-  if (ascii(0, 4) === 'MThd') return 'MIDI';
-  if (ascii(0, 4) === 'RIFF') return 'RIFF (WAV or AVI)';
-  if (ascii(0, 2) === 'BM') return 'BMP image';
-  if (ascii(0, 7) === '!<arch>') return 'ar archive';
-  if (ascii(0, 4) === '\x7fELF') return 'ELF executable';
-  if (ascii(0, 5) === 'ustar' || ascii(257, 262) === 'ustar') return 'tar archive';
-  if (at(0) === 0x42 && at(1) === 0x5a && at(2) === 0x68) return 'bzip2 compressed data';
-  if (ascii(0, 6) === '\xfd7zXZ\0') return 'xz compressed data';
+  for (const sign of MAGIC_SIGNS) if (sign.bytes_match(bytes, name)) return sign.kind;
   const head: Buffer = bytes.subarray(0, 4096);
+  if (printable_count(head) / head.length > 0.95) return textKind_derive(head);
+  return 'data';
+}
+
+/**
+ * Counts the bytes that are printable: tab, newline, return, ASCII graphics and space, and any byte above 127.
+ *
+ * @param head - The bytes.
+ * @returns How many are printable.
+ */
+function printable_count(head: Buffer): number {
   let printable: number = 0;
   for (const b of head) if (b === 9 || b === 10 || b === 13 || (b >= 32 && b < 127) || b >= 128) printable++;
-  if (printable / head.length > 0.95) {
-    const text: string = head.toString('utf-8');
-    if (/^\s*[{[]/.test(text)) return 'JSON text';
-    if (/^#!/.test(text)) return `script text (${text.split('\n')[0]?.slice(2).trim() ?? ''})`;
-    if (/^\s*<\?xml/i.test(text)) return 'XML text';
-    if (/^\s*<(!doctype html|html)/i.test(text)) return 'HTML text';
-    const lines: string[] = text.split('\n').slice(0, 5);
-    if (lines.length > 1 && lines.every((l: string): boolean => l.split(',').length > 1)) return 'CSV text';
-    return head.some((b: number): boolean => b >= 128) ? 'UTF-8 text' : 'ASCII text';
-  }
-  return 'data';
+  return printable;
+}
+
+/**
+ * What kind of text some printable bytes are: JSON, a script, XML, HTML, CSV, else UTF-8 or ASCII text.
+ *
+ * @param head - The bytes.
+ * @returns The kind.
+ */
+function textKind_derive(head: Buffer): string {
+  const text: string = head.toString('utf-8');
+  if (/^\s*[{[]/.test(text)) return 'JSON text';
+  if (/^#!/.test(text)) return `script text (${text.split('\n')[0]?.slice(2).trim() ?? ''})`;
+  if (/^\s*<\?xml/i.test(text)) return 'XML text';
+  if (/^\s*<(!doctype html|html)/i.test(text)) return 'HTML text';
+  const lines: string[] = text.split('\n').slice(0, 5);
+  if (lines.length > 1 && lines.every((l: string): boolean => l.split(',').length > 1)) return 'CSV text';
+  return head.some((b: number): boolean => b >= 128) ? 'UTF-8 text' : 'ASCII text';
 }
 
 /** The canonical hex dump of some bytes, offsets from `base`. */

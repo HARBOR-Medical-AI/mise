@@ -173,6 +173,26 @@ export async function computer(t: Trek, _v: number): Promise<void> {
 }
 
 /**
+ * Prints one quadrant's cell of the star chart: its last scan, `...` when never scanned, `///` or `.1.` once
+ * gone supernova (1000 or 1001 is special case).
+ *
+ * C: part of `computer()` in computer.c (case 1, star chart).
+ *
+ * @param t - The game.
+ * @param q - The quadrant.
+ */
+function chartCell_print(t: Trek, q: Quad): void {
+  if (q.scanned >= 1000) {
+    if (q.scanned > 1000) t.io.printf('.1. ');
+    else t.io.printf('/// ');
+  } else if (q.scanned < 0) {
+    t.io.printf('... ');
+  } else {
+    t.io.printf('%3d ', q.scanned);
+  }
+}
+
+/**
  * Prints the star chart: every quadrant scanned, every starbase known, the ship's own quadrant as $$$.
  *
  * C: part of `computer()` in computer.c (case 1, star chart).
@@ -194,16 +214,7 @@ function starChart_print(t: Trek): void {
         t.io.printf('$$$ ');
         continue;
       }
-      const q: Quad = s.Quad[i][j];
-      /* 1000 or 1001 is special case */
-      if (q.scanned >= 1000) {
-        if (q.scanned > 1000) t.io.printf('.1. ');
-        else t.io.printf('/// ');
-      } else if (q.scanned < 0) {
-        t.io.printf('... ');
-      } else {
-        t.io.printf('%3d ', q.scanned);
-      }
+      chartCell_print(t, s.Quad[i][j]);
     }
     t.io.printf('%d\n', i);
   }

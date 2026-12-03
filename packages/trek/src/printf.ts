@@ -13,6 +13,56 @@
 /** One value printf may be handed. */
 export type PrintfArg = number | string;
 
+/** The values printf is handed, taken in order as the format asks for them. */
+class PrintfArgs {
+  /** The values. */
+  private readonly args: PrintfArg[];
+  /** The index of the next value to take. */
+  private next: number = 0;
+
+  /**
+   * Holds the values for one format.
+   *
+   * @param args - The values, in order.
+   */
+  constructor(args: PrintfArg[]) {
+    this.args = args;
+  }
+
+  /**
+   * Takes the next value from the argument list (0 once it runs out).
+   *
+   * @returns The next value.
+   */
+  arg_take(): PrintfArg {
+    return this.args[this.next++] ?? 0;
+  }
+}
+
+/** One conversion's flags, width and precision, as its spec gives them. */
+interface PrintfSpec {
+  /** The flags, any of `-+ 0#`. */
+  flags: string;
+  /** The field width, never negative. */
+  width: number;
+  /** Whether the field is padded on the right. */
+  left: boolean;
+  /** The precision; null when none is given. */
+  precision: number | null;
+  /** The conversion letter. */
+  conversion: string;
+}
+
+/** A conversion's text before it is padded to its field. */
+interface PrintfField {
+  /** The sign: `-`, `+`, a space, or nothing. */
+  sign: string;
+  /** The digits or characters. */
+  body: string;
+  /** Whether the `0` flag may pad it. */
+  numeric: boolean;
+}
+
 /**
  * Formats values into text as C's sprintf does.
  *
@@ -24,69 +74,120 @@ export type PrintfArg = number | string;
  */
 export function sprintf(format: string, ...args: PrintfArg[]): string {
   let out: string = '';
-  let next: number = 0;
-  /**
-   * Takes the next value from the argument list (0 once it runs out).
-   *
-   * @returns The next value.
-   */
-  const arg_take = (): PrintfArg => args[next++] ?? 0;
+  const values: PrintfArgs = new PrintfArgs(args);
   const spec: RegExp = /%([-+ 0#]*)(\*|\d+)?(?:\.(\*|\d*))?(?:hh|h|ll|l|L|z|j|t)?([diucsfFeEgGxXo%])/g;
   let last: number = 0;
   let match: RegExpExecArray | null;
   while ((match = spec.exec(format)) !== null) {
     out += format.slice(last, match.index);
     last = spec.lastIndex;
-    const [, flags = '', widthSpec, precSpec, conversion = '']: RegExpExecArray = match;
-    if (conversion === '%') { out += '%'; continue; }
-    let width: number = widthSpec === undefined ? 0 : widthSpec === '*' ? Number(arg_take()) : Number(widthSpec);
-    let left: boolean = flags.includes('-');
-    if (width < 0) { left = true; width = -width; }
-    const precision: number | null = precSpec === undefined ? null : precSpec === '*' ? Number(arg_take()) : Number(precSpec || '0');
-    const value: PrintfArg = arg_take();
-    let body: string;
-    let sign: string = '';
-    let numeric: boolean = true;
-    switch (conversion) {
-      case 'd': case 'i': case 'u': {
-        const n: number = Math.trunc(Number(value));
-        sign = n < 0 ? '-' : flags.includes('+') ? '+' : flags.includes(' ') ? ' ' : '';
-        body = String(Math.abs(n));
-        if (precision !== null) body = precision === 0 && n === 0 ? '' : body.padStart(precision, '0');
-        break;
-      }
-      case 'x': case 'X': case 'o': {
-        const n: number = Math.trunc(Number(value)) >>> 0;
-        body = n.toString(conversion === 'o' ? 8 : 16);
-        if (conversion === 'X') body = body.toUpperCase();
-        if (precision !== null) body = body.padStart(precision, '0');
-        if (flags.includes('#') && n !== 0) body = (conversion === 'o' ? '0' : conversion === 'x' ? '0x' : '0X') + body;
-        break;
-      }
-      case 'c':
-        numeric = false;
-        body = typeof value === 'number' ? String.fromCharCode(value) : String(value).charAt(0);
-        break;
-      case 's':
-        numeric = false;
-        body = String(value);
-        if (precision !== null) body = body.slice(0, precision);
-        break;
-      default: {
-        const n: number = Number(value);
-        sign = n < 0 || Object.is(n, -0) ? '-' : flags.includes('+') ? '+' : flags.includes(' ') ? ' ' : '';
-        body = float_format(Math.abs(n), conversion, precision ?? 6, flags.includes('#'));
-      }
-    }
-    let text: string = sign + body;
-    if (text.length < width) {
-      if (left) text = text.padEnd(width);
-      else if (numeric && flags.includes('0') && !(precision !== null && 'diuxXo'.includes(conversion))) text = sign + body.padStart(width - sign.length, '0');
-      else text = text.padStart(width);
-    }
-    out += text;
+    if (match[4] === '%') { out += '%'; continue; }
+    const read: PrintfSpec = spec_read(match, values);
+    const value: PrintfArg = values.arg_take();
+    out += field_pad(read, conversion_format(read, value));
   }
   return out + format.slice(last);
+}
+
+/**
+ * Reads one conversion's spec, taking a `*` width and then a `*` precision from the values, in that order.
+ *
+ * @param match - The spec as the pattern matched it.
+ * @param values - The values; a `*` takes the next.
+ * @returns The flags, width (a negative one turned left), precision and conversion.
+ */
+function spec_read(match: RegExpExecArray, values: PrintfArgs): PrintfSpec {
+  const [, flags = '', widthSpec, precSpec, conversion = '']: RegExpExecArray = match;
+  let width: number = widthSpec === undefined ? 0 : widthSpec === '*' ? Number(values.arg_take()) : Number(widthSpec);
+  let left: boolean = flags.includes('-');
+  if (width < 0) { left = true; width = -width; }
+  const precision: number | null = precSpec === undefined ? null : precSpec === '*' ? Number(values.arg_take()) : Number(precSpec || '0');
+  return { flags, width, left, precision, conversion };
+}
+
+/**
+ * The sign a signed conversion prints.
+ *
+ * @param negative - Whether the value is negative.
+ * @param flags - The conversion's flags.
+ * @returns `-`, `+` (the `+` flag), a space (the space flag) or nothing.
+ */
+function sign_choose(negative: boolean, flags: string): string {
+  return negative ? '-' : flags.includes('+') ? '+' : flags.includes(' ') ? ' ' : '';
+}
+
+/**
+ * Formats one value by its conversion, before it is padded.
+ *
+ * @param spec - The conversion's spec.
+ * @param value - The value.
+ * @returns Its sign, its text, and whether the `0` flag may pad it.
+ */
+function conversion_format(spec: PrintfSpec, value: PrintfArg): PrintfField {
+  const { flags, precision, conversion }: PrintfSpec = spec;
+  switch (conversion) {
+    case 'd': case 'i': case 'u':
+      return signed_format(value, flags, precision);
+    case 'x': case 'X': case 'o':
+      return { sign: '', body: unsigned_format(value, conversion, flags, precision), numeric: true };
+    case 'c':
+      return { sign: '', body: typeof value === 'number' ? String.fromCharCode(value) : String(value).charAt(0), numeric: false };
+    case 's':
+      return { sign: '', body: precision !== null ? String(value).slice(0, precision) : String(value), numeric: false };
+    default: {
+      const n: number = Number(value);
+      return { sign: sign_choose(n < 0 || Object.is(n, -0), flags), body: float_format(Math.abs(n), conversion, precision ?? 6, flags.includes('#')), numeric: true };
+    }
+  }
+}
+
+/**
+ * Formats %d, %i or %u.
+ *
+ * @param value - The value, truncated toward zero.
+ * @param flags - The conversion's flags.
+ * @param precision - The least digits; a precision of 0 prints nothing for 0.
+ * @returns Its sign and digits.
+ */
+function signed_format(value: PrintfArg, flags: string, precision: number | null): PrintfField {
+  const n: number = Math.trunc(Number(value));
+  let body: string = String(Math.abs(n));
+  if (precision !== null) body = precision === 0 && n === 0 ? '' : body.padStart(precision, '0');
+  return { sign: sign_choose(n < 0, flags), body, numeric: true };
+}
+
+/**
+ * Formats %x, %X or %o of the value taken as 32 bits unsigned.
+ *
+ * @param value - The value.
+ * @param conversion - x, X or o.
+ * @param flags - The conversion's flags (`#` prefixes 0, 0x or 0X to a value that is not 0).
+ * @param precision - The least digits.
+ * @returns The digits.
+ */
+function unsigned_format(value: PrintfArg, conversion: string, flags: string, precision: number | null): string {
+  const n: number = Math.trunc(Number(value)) >>> 0;
+  let body: string = n.toString(conversion === 'o' ? 8 : 16);
+  if (conversion === 'X') body = body.toUpperCase();
+  if (precision !== null) body = body.padStart(precision, '0');
+  if (flags.includes('#') && n !== 0) body = (conversion === 'o' ? '0' : conversion === 'x' ? '0x' : '0X') + body;
+  return body;
+}
+
+/**
+ * Pads a conversion's text to its field: on the right for `-`, with zeros for `0` on a number with no integer
+ * precision, else with spaces on the left.
+ *
+ * @param spec - The conversion's spec.
+ * @param field - Its text.
+ * @returns The padded text.
+ */
+function field_pad(spec: PrintfSpec, field: PrintfField): string {
+  const text: string = field.sign + field.body;
+  if (text.length >= spec.width) return text;
+  if (spec.left) return text.padEnd(spec.width);
+  if (field.numeric && spec.flags.includes('0') && !(spec.precision !== null && 'diuxXo'.includes(spec.conversion))) return field.sign + field.body.padStart(spec.width - field.sign.length, '0');
+  return text.padStart(spec.width);
 }
 
 /**

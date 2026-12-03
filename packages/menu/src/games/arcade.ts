@@ -82,18 +82,31 @@ export function tetris_fall(state: TetrisState, random: () => number): void {
   else tetris_lock(state);
 }
 
+/** What a key does to the falling piece. */
+type TetrisMove = 'left' | 'right' | 'turn' | 'down' | 'drop';
+
+/** The keys tetris answers: arrows, vi's hjkl and wasd, and space to drop. */
+const TETRIS_KEYS: ReadonlyMap<string, TetrisMove> = new Map<string, TetrisMove>([
+  ['ArrowLeft', 'left'], ['h', 'left'], ['a', 'left'],
+  ['ArrowRight', 'right'], ['l', 'right'], ['d', 'right'],
+  ['ArrowUp', 'turn'], ['k', 'turn'], ['w', 'turn'],
+  ['ArrowDown', 'down'], ['j', 'down'], ['s', 'down'],
+  [' ', 'drop'],
+]);
+
 /** Answers a key: left/right shift, up turns, down drops one, space drops all the way. */
 export function tetris_key(state: TetrisState, key: string, random: () => number): boolean {
   if (state.over || state.piece === null) return false;
   const piece: Piece = state.piece;
   const tryMove = (next: Piece): boolean => { if (piece_fits(state.well, next)) { state.piece = next; return true; } return false; };
-  switch (key) {
-    case 'ArrowLeft': case 'h': case 'a': tryMove({ ...piece, x: piece.x - 1 }); return true;
-    case 'ArrowRight': case 'l': case 'd': tryMove({ ...piece, x: piece.x + 1 }); return true;
-    case 'ArrowUp': case 'k': case 'w': tryMove(piece_rotated(piece)) || tryMove({ ...piece_rotated(piece), x: piece.x - 1 }) || tryMove({ ...piece_rotated(piece), x: piece.x + 1 }); return true;
-    case 'ArrowDown': case 'j': case 's': tetris_fall(state, random); return true;
-    case ' ': { while (state.piece !== null) tetris_fall(state, random); return true; }
-    default: return false;
+  const move: TetrisMove | undefined = TETRIS_KEYS.get(key);
+  if (move === undefined) return false;
+  switch (move) {
+    case 'left': tryMove({ ...piece, x: piece.x - 1 }); return true;
+    case 'right': tryMove({ ...piece, x: piece.x + 1 }); return true;
+    case 'turn': tryMove(piece_rotated(piece)) || tryMove({ ...piece_rotated(piece), x: piece.x - 1 }) || tryMove({ ...piece_rotated(piece), x: piece.x + 1 }); return true;
+    case 'down': tetris_fall(state, random); return true;
+    case 'drop': { while (state.piece !== null) tetris_fall(state, random); return true; }
   }
 }
 

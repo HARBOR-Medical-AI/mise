@@ -451,18 +451,7 @@ export class EngineeringView {
     this.damage.replaceChildren();
     for (const word of ['DEVICE', '', 'IN FLIGHT', 'DOCKED', '']) this.damage.append(el('span', 'tb-dc-head', word));
     const longest: number = Math.max(1, ...readout.damaged.map((d: DeviceState): number => (d.repairAt ?? 0) - readout.mission.stardate));
-    for (const device of readout.devices) {
-      const times = repairTimes_compute(device, readout);
-      const bar: HTMLElement = el('div', 'tb-bar-track');
-      const fill: HTMLElement = el('div', `tb-bar-fill${times === null ? ' tb-bar-ok' : ' tb-bar-down'}`);
-      fill.style.width = times === null ? '100%' : `${Math.max(4, Math.min(100, Math.round((100 * ((device.repairAt ?? 0) - readout.mission.stardate)) / longest)))}%`;
-      bar.append(fill);
-      this.damage.append(
-        el('span', `tb-dc-name${times === null ? '' : ' tb-bad'}`, device.name.toUpperCase()), bar,
-        el('span', 'tb-dc-time', times === null ? '—' : times.inFlight.toFixed(2)), el('span', 'tb-dc-time', times === null ? '—' : times.docked.toFixed(2)),
-        el('span', `tb-dc-state${times === null ? ' tb-good' : ' tb-bad'}`, times === null ? 'OK' : 'DOWN'),
-      );
-    }
+    for (const device of readout.devices) this.damage.append(...damageRow_make(device, readout, longest));
   }
 
   private systems_draw(readout: BridgeReadout): void {
@@ -661,11 +650,9 @@ export class ComputerView {
   private plannedAnswer_derive(question: TrekQuestion): string {
     const target: Place | null = this.target;
     const nearest: KlingonSeen | undefined = this.readout?.klingons[0];
+    const place: string | null = placeAnswer_derive(question, target);
+    if (place !== null) return place;
     switch (question) {
-      case 'quadrant': return String(target?.quadrant.x ?? 0);
-      case 'quadrant-y': return String(target?.quadrant.y ?? 0);
-      case 'sector': return String(target?.sector.x ?? 0);
-      case 'sector-y': return String(target?.sector.y ?? 0);
       case 'range': return (nearest === undefined ? this.wcDistance.value_get() : nearest.range / 10).toFixed(2);
       case 'computer-distance': return this.wcDistance.value_get().toFixed(2);
       case 'computer-warp': return this.wcWarp.value_get().toFixed(1);
@@ -752,4 +739,43 @@ export class ComputerView {
     }
     this.score.append(el('span', 'tb-score-label tb-score-total', 'TOTAL'), el('span', 'tb-score-points tb-score-total', String(tally.total)));
   }
+}
+
+/**
+ * The answer to one of the computer's place questions, from the target (0 with none).
+ *
+ * @param question - The question.
+ * @param target - The target.
+ * @returns The answer; null for a question that is not a place's.
+ */
+function placeAnswer_derive(question: TrekQuestion, target: Place | null): string | null {
+  switch (question) {
+    case 'quadrant': return String(target?.quadrant.x ?? 0);
+    case 'quadrant-y': return String(target?.quadrant.y ?? 0);
+    case 'sector': return String(target?.sector.x ?? 0);
+    case 'sector-y': return String(target?.sector.y ?? 0);
+    default: return null;
+  }
+}
+
+/**
+ * One device's row of the damage report: its name, a bar for the time its repair has left against the longest,
+ * the times to repair in flight and docked, and its state.
+ *
+ * @param device - The device.
+ * @param readout - The readout.
+ * @param longest - The longest repair left, for the bars.
+ * @returns The row's cells, in order.
+ */
+function damageRow_make(device: DeviceState, readout: BridgeReadout, longest: number): HTMLElement[] {
+  const times = repairTimes_compute(device, readout);
+  const bar: HTMLElement = el('div', 'tb-bar-track');
+  const fill: HTMLElement = el('div', `tb-bar-fill${times === null ? ' tb-bar-ok' : ' tb-bar-down'}`);
+  fill.style.width = times === null ? '100%' : `${Math.max(4, Math.min(100, Math.round((100 * ((device.repairAt ?? 0) - readout.mission.stardate)) / longest)))}%`;
+  bar.append(fill);
+  return [
+    el('span', `tb-dc-name${times === null ? '' : ' tb-bad'}`, device.name.toUpperCase()), bar,
+    el('span', 'tb-dc-time', times === null ? '—' : times.inFlight.toFixed(2)), el('span', 'tb-dc-time', times === null ? '—' : times.docked.toFixed(2)),
+    el('span', `tb-dc-state${times === null ? ' tb-good' : ' tb-bad'}`, times === null ? 'OK' : 'DOWN'),
+  ];
 }

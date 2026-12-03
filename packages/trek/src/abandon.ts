@@ -81,8 +81,6 @@ import { systemname } from './systemname.js';
  * @param _v - The command table value, unused.
  */
 export async function abandon(t: Trek, _v: number): Promise<void> {
-  let i: number;
-
   if (t.s.Ship.ship === QUEENE) {
     t.io.printf('You may not abandon ye Faire Queene\n');
     return;
@@ -92,18 +90,42 @@ export async function abandon(t: Trek, _v: number): Promise<void> {
       await out(t, SHUTTLE);
       return;
     }
-    t.io.printf('Officers escape in shuttlecraft\n');
-    /* decide on fate of crew */
-    const q: Quad = t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady];
-    if (q.qsystemname === 0 || damaged(t, XPORTER)) {
-      t.io.printf('Entire crew of %d left to die in outer space\n', t.s.Ship.crew);
-      t.s.Game.deaths += t.s.Ship.crew;
-    } else {
-      t.io.printf('Crew beams down to planet %s\n', systemname(t, q) ?? '(null)');
-    }
+    crew_escape(t);
   }
   /* see if you can be exchanged */
   if (t.s.Now.bases === 0 || t.s.Game.captives < 20 * t.s.Game.skill) await lose(t, L_CAPTURED);
+  queene_outfit(t);
+  /* pick a starbase to restart at */
+  const base: XY = t.s.Now.base[ranf(t.rnd, t.s.Now.bases)] as XY;
+  t.s.Ship.quadx = base.x;
+  t.s.Ship.quady = base.y;
+  await queene_berth(t);
+}
+
+/**
+ * The officers leave in the shuttlecraft, and the crew beams down to the quadrant's planet or is left to die.
+ *
+ * @param t - The game.
+ */
+function crew_escape(t: Trek): void {
+  t.io.printf('Officers escape in shuttlecraft\n');
+  /* decide on fate of crew */
+  const q: Quad = t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady];
+  if (q.qsystemname === 0 || damaged(t, XPORTER)) {
+    t.io.printf('Entire crew of %d left to die in outer space\n', t.s.Ship.crew);
+    t.s.Game.deaths += t.s.Ship.crew;
+  } else {
+    t.io.printf('Crew beams down to planet %s\n', systemname(t, q) ?? '(null)');
+  }
+}
+
+/**
+ * Puts the captain in charge of the Fairie Queene: her stores, no damage carried over, and no shuttlecraft or
+ * cloaking device, their damage probabilities shared out among the devices left.
+ *
+ * @param t - The game.
+ */
+function queene_outfit(t: Trek): void {
   /* re-outfit new ship */
   t.io.printf('You are hereby put in charge of an antiquated but still\n');
   t.io.printf('  functional ship, the Fairie Queene.\n');
@@ -119,34 +141,37 @@ export async function abandon(t: Trek, _v: number): Promise<void> {
   t.s.Ship.warp3 = 125.0;
   t.s.Ship.cond = GREEN;
   /* clear out damages on old ship */
-  for (i = 0; i < MAXEVENTS; i++) {
+  for (let i: number = 0; i < MAXEVENTS; i++) {
     const e: TrekEvent = t.s.Event[i] as TrekEvent;
     if (e.evcode !== E_FIXDV) continue;
     unschedule(t, i);
   }
   /* get rid of some devices and redistribute probabilities */
   const damprob: number[] = t.s.Param.damprob;
-  i = (damprob[SHUTTLE] as number) + (damprob[CLOAK] as number);
+  let i: number = (damprob[SHUTTLE] as number) + (damprob[CLOAK] as number);
   damprob[SHUTTLE] = damprob[CLOAK] = 0;
   while (i > 0) {
     for (let j: number = 0; j < NDEV; j++) {
-      if (damprob[j] !== 0) {
-        damprob[j] = (damprob[j] as number) + 1;
-        i--;
-        if (i <= 0) break;
-      }
+      if (damprob[j] === 0) continue;
+      damprob[j] = (damprob[j] as number) + 1;
+      i--;
+      if (i <= 0) break;
     }
   }
-  /* pick a starbase to restart at */
-  i = ranf(t.rnd, t.s.Now.bases);
-  const base: XY = t.s.Now.base[i] as XY;
-  t.s.Ship.quadx = base.x;
-  t.s.Ship.quady = base.y;
+}
+
+/**
+ * Sets up the starbase's quadrant and berths the Queene in an empty sector beside the base, docked; the
+ * quadrant is set up again until one is found.
+ *
+ * @param t - The game.
+ */
+async function queene_berth(t: Trek): Promise<void> {
   /* setup that quadrant */
   while (true) {
     await initquad(t, 1);
     t.s.Sect[t.s.Ship.sectx][t.s.Ship.secty] = EMPTY;
-    for (i = 0; i < 5; i++) {
+    for (let i: number = 0; i < 5; i++) {
       t.s.Ship.sectx = t.s.Etc.starbase.x + ranf(t.rnd, 3) - 1;
       if (t.s.Ship.sectx < 0 || t.s.Ship.sectx >= NSECTS) continue;
       t.s.Ship.secty = t.s.Etc.starbase.y + ranf(t.rnd, 3) - 1;

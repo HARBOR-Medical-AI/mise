@@ -75,33 +75,14 @@ const Udtab: ReadonlyArray<Cvntab> = [
  * @param f - 1 for auto shield up on Condition RED, 0 for shield control, -1 for cloaking device control.
  */
 export async function shield(t: Trek, f: number): Promise<void> {
-  let i: number;
-  let device: string;
-  let dev2: string;
-  let dev3: string;
-  let ind: number;
-  let stat: 'cloaked' | 'shldup';
-
   if (f > 0 && (t.s.Ship.shldup || damaged(t, SRSCAN))) return;
-  if (f < 0) {
-    /* cloaking device */
-    if (t.s.Ship.ship === QUEENE) {
-      t.io.printf('Ye Faire Queene does not have the cloaking device.\n');
-      return;
-    }
-    device = 'Cloaking device';
-    dev2 = 'is';
-    ind = CLOAK;
-    dev3 = 'it';
-    stat = 'cloaked';
-  } else {
-    /* shields */
-    device = 'Shields';
-    dev2 = 'are';
-    dev3 = 'them';
-    ind = SHIELD;
-    stat = 'shldup';
+  if (f < 0 && t.s.Ship.ship === QUEENE) {
+    t.io.printf('Ye Faire Queene does not have the cloaking device.\n');
+    return;
   }
+  /* cloaking device, or shields */
+  const words: ShieldWords = f < 0 ? CLOAK_WORDS : SHIELD_WORDS;
+  const { device, dev2, ind, stat }: ShieldWords = words;
   if (damaged(t, ind)) {
     if (f <= 0) await out(t, ind);
     return;
@@ -110,22 +91,69 @@ export async function shield(t: Trek, f: number): Promise<void> {
     t.io.printf('%s %s down while docked\n', device, dev2);
     return;
   }
-  if (f <= 0 && !(await testnl(t))) {
-    const r: Cvntab = await getcodpar(t, 'Up or down', Udtab);
-    i = r.value2;
-  } else {
-    let s: string;
-    if (t.s.Ship[stat]) s = sprintf('%s %s up.  Do you want %s down', device, dev2, dev3);
-    else s = sprintf('%s %s down.  Do you want %s up', device, dev2, dev3);
-    if (!(await getynpar(t, s))) return;
-    i = t.s.Ship[stat] ? 0 : 1;
-  }
+  const i: number | null = await shieldWanted_read(t, f, words);
+  if (i === null) return;
   if (t.s.Ship[stat] === i) {
     t.io.printf('%s already ', device);
     if (i) t.io.printf('up\n');
     else t.io.printf('down\n');
     return;
   }
+  shield_set(t, f, stat, i);
+}
+
+/** What the shields or the cloaking device are called, and where their state is kept. */
+interface ShieldWords {
+  /** Its name. */
+  device: string;
+  /** Its verb: is or are. */
+  dev2: string;
+  /** Its pronoun: it or them. */
+  dev3: string;
+  /** Its device index. */
+  ind: number;
+  /** The ship's field that holds whether it is up. */
+  stat: 'cloaked' | 'shldup';
+}
+
+/** The cloaking device's words. */
+const CLOAK_WORDS: ShieldWords = { device: 'Cloaking device', dev2: 'is', dev3: 'it', ind: CLOAK, stat: 'cloaked' };
+
+/** The shields' words. */
+const SHIELD_WORDS: ShieldWords = { device: 'Shields', dev2: 'are', dev3: 'them', ind: SHIELD, stat: 'shldup' };
+
+/**
+ * Asks whether it should be up: up or down when asked for shield or cloak control with more on the line, else
+ * a yes or no to the change from how it stands.
+ *
+ * @param t - The game.
+ * @param f - 1 for auto shield up, 0 for shield control, -1 for cloaking device control.
+ * @param words - The device's words.
+ * @returns 1 for up, 0 for down; null when the change is declined (the C's return).
+ */
+async function shieldWanted_read(t: Trek, f: number, words: ShieldWords): Promise<number | null> {
+  const { device, dev2, dev3, stat }: ShieldWords = words;
+  if (f <= 0 && !(await testnl(t))) {
+    const r: Cvntab = await getcodpar(t, 'Up or down', Udtab);
+    return r.value2;
+  }
+  let s: string;
+  if (t.s.Ship[stat]) s = sprintf('%s %s up.  Do you want %s down', device, dev2, dev3);
+  else s = sprintf('%s %s down.  Do you want %s up', device, dev2, dev3);
+  if (!(await getynpar(t, s))) return null;
+  return t.s.Ship[stat] ? 0 : 1;
+}
+
+/**
+ * Raises or lowers it: raising shields costs energy, raising the cloak leaves it not yet good, and either
+ * takes time.
+ *
+ * @param t - The game.
+ * @param f - 1 for auto shield up, 0 for shield control, -1 for cloaking device control.
+ * @param stat - The ship's field that holds whether it is up.
+ * @param i - 1 for up, 0 for down.
+ */
+function shield_set(t: Trek, f: number, stat: 'cloaked' | 'shldup', i: number): void {
   if (i) {
     if (f >= 0) t.s.Ship.energy -= t.s.Param.shupengy;
     else t.s.Ship.cloakgood = 0;
@@ -133,5 +161,4 @@ export async function shield(t: Trek, f: number): Promise<void> {
   t.s.Move.free = 0;
   if (f >= 0) t.s.Move.shldchg = 1;
   t.s.Ship[stat] = i;
-  return;
 }

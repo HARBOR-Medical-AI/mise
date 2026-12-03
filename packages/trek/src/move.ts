@@ -147,7 +147,7 @@ export async function move(t: Trek, ramflag: number, course: number, time: numbe
   const trap: TractorTrap = tractorTrap_read(t, time);
   time = trap.time;
   const evtime: number = trap.evtime;
-  let dist: number = time * speed;
+  const dist: number = time * speed;
 
   /* move within quadrant */
   t.s.Sect[Ship.sectx][Ship.secty] = EMPTY;
@@ -190,20 +190,36 @@ export async function move(t: Trek, ramflag: number, course: number, time: numbe
       break;
     }
   }
-  if (n > 0) {
-    const sx: number = Ship.sectx - ix;
-    const sy: number = Ship.secty - iy;
-    dist = Math.sqrt(sx * sx + sy * sy) / NSECTS;
-    time = dist / speed;
-    if (evtime > time) {
-      /* spring the LRTB trap */
-      time = evtime;
-    }
-    Ship.sectx = ix;
-    Ship.secty = iy;
-  }
+  if (n > 0) time = moveStop_place(t, ix, iy, speed, evtime);
   t.s.Sect[Ship.sectx][Ship.secty] = Ship.ship;
   compkldist(t, 0);
+  return time;
+}
+
+/**
+ * Stops the ship in the sector it reached within the quadrant, and works out the time the move took; a long
+ * range tractor beam that springs first takes the time it was due.
+ *
+ * C: part of `move()` in move.c.
+ *
+ * @param t - The game.
+ * @param ix - The sector row reached.
+ * @param iy - The sector column reached.
+ * @param speed - The speed.
+ * @param evtime - When the tractor beam trap springs.
+ * @returns The time the move took.
+ */
+function moveStop_place(t: Trek, ix: number, iy: number, speed: number, evtime: number): number {
+  const sx: number = t.s.Ship.sectx - ix;
+  const sy: number = t.s.Ship.secty - iy;
+  const dist: number = Math.sqrt(sx * sx + sy * sy) / NSECTS;
+  let time: number = dist / speed;
+  if (evtime > time) {
+    /* spring the LRTB trap */
+    time = evtime;
+  }
+  t.s.Ship.sectx = ix;
+  t.s.Ship.secty = iy;
   return time;
 }
 

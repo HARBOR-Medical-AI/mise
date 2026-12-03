@@ -39,14 +39,30 @@ export interface MoonPhase {
   toNew: number;
 }
 
+/**
+ * Names a phase: one of the four quarters within a day or so of it, else the crescent or gibbous between.
+ *
+ * @param phase - The phase, 0 at new, 0.5 at full.
+ * @returns The name.
+ */
+function phase_name(phase: number): string {
+  const quarter_isNear = (p: number): boolean => Math.abs(phase - p) < 0.034 || Math.abs(phase - p - 1) < 0.034;
+  if (quarter_isNear(0)) return 'New Moon';
+  if (quarter_isNear(0.25)) return 'First Quarter';
+  if (quarter_isNear(0.5)) return 'Full Moon';
+  if (quarter_isNear(0.75)) return 'Last Quarter';
+  if (phase < 0.25) return 'Waxing Crescent';
+  if (phase < 0.5) return 'Waxing Gibbous';
+  if (phase < 0.75) return 'Waning Gibbous';
+  return 'Waning Crescent';
+}
+
 /** Where the moon stands on a date. */
 export function moon_phase(date: Date): MoonPhase {
   const cycles: number = (julianDay_compute(date) - NEW_MOON_JD) / SYNODIC_DAYS;
   const phase: number = cycles - Math.floor(cycles);
   const illumination: number = (1 - Math.cos(2 * Math.PI * phase)) / 2;
-  const near = (p: number): boolean => Math.abs(phase - p) < 0.034 || Math.abs(phase - p - 1) < 0.034;
-  const name: string = near(0) ? 'New Moon' : near(0.25) ? 'First Quarter' : near(0.5) ? 'Full Moon' : near(0.75) ? 'Last Quarter'
-    : phase < 0.25 ? 'Waxing Crescent' : phase < 0.5 ? 'Waxing Gibbous' : phase < 0.75 ? 'Waning Gibbous' : 'Waning Crescent';
+  const name: string = phase_name(phase);
   const toFull: number = ((0.5 - phase + 1) % 1) * SYNODIC_DAYS;
   const toNew: number = ((1 - phase) % 1) * SYNODIC_DAYS;
   return { phase, illumination, name, toFull, toNew };

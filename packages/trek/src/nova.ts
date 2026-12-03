@@ -45,7 +45,7 @@ import { killb, killk, kills } from './kill.js';
 import { lose } from './lose.js';
 import { ranf } from './rand.js';
 import { snova } from './snova.js';
-import type { TrekState } from './state.js';
+import type { TrekState, XY } from './state.js';
 
 /**
  * Causes a nova at a star hit by a photon torpedo, which may fail, go nova, turn into a black hole or go supernova.
@@ -80,67 +80,101 @@ export async function nova(t: Trek, x: number, y: number): Promise<void> {
     await snova(t, x, y);
     return;
   }
+  star_explode(t, x, y);
+  for (const { x: i, y: j } of sectorsAround_list(x, y)) {
+    const se: string = Sect[i][j];
+    switch (se) {
+      case EMPTY:
+      case HOLE:
+        break;
+
+      case KLINGON:
+        await killk(t, i, j);
+        break;
+
+      case STAR:
+        await nova(t, i, j);
+        break;
+
+      case INHABIT:
+        await kills(t, i, j, -1);
+        break;
+
+      case BASE:
+        // Deviation: the C passes the sector (i, j) as a quadrant, reading past Quad (a crash, or a
+        // stray base killed); the base hit is the one in this quadrant.
+        await killb(t, Ship.quadx, Ship.quady);
+        Game.killb += 1;
+        break;
+
+      case ENTERPRISE:
+      case QUEENE:
+        shipNova_zap(t);
+        if (Ship.energy <= 0) await lose(t, L_SUICID);
+        break;
+
+      default:
+        t.io.printf('Unknown object %c at %d,%d destroyed\n', se, i, j);
+        Sect[i][j] = EMPTY;
+        break;
+    }
+  }
+}
+
+/**
+ * The star goes nova: it leaves an empty sector or, one time in four, a black hole, and counts as a star killed.
+ *
+ * @param t - The game.
+ * @param x - The star's sector row.
+ * @param y - The star's sector column.
+ */
+function star_explode(t: Trek, x: number, y: number): void {
   t.io.printf('Spock: Star at %d,%d gone nova\n', x, y);
 
   if (ranf(t.rnd, 4) !== 0) {
-    Sect[x][y] = EMPTY;
+    t.s.Sect[x][y] = EMPTY;
   } else {
-    Sect[x][y] = HOLE;
-    Quad[Ship.quadx][Ship.quady].holes += 1;
+    t.s.Sect[x][y] = HOLE;
+    t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady].holes += 1;
   }
-  Quad[Ship.quadx][Ship.quady].stars -= 1;
-  Game.kills += 1;
+  t.s.Quad[t.s.Ship.quadx][t.s.Ship.quady].stars -= 1;
+  t.s.Game.kills += 1;
+}
+
+/**
+ * The sectors around one, itself included, that lie in the quadrant, row by row as the C walks them.
+ *
+ * @param x - The sector row.
+ * @param y - The sector column.
+ * @returns Each sector in the quadrant within one of it.
+ */
+function sectorsAround_list(x: number, y: number): XY[] {
+  const around: XY[] = [];
   for (let i: number = x - 1; i <= x + 1; i++) {
     if (i < 0 || i >= NSECTS) continue;
     for (let j: number = y - 1; j <= y + 1; j++) {
       if (j < 0 || j >= NSECTS) continue;
-      const se: string = Sect[i][j];
-      switch (se) {
-        case EMPTY:
-        case HOLE:
-          break;
-
-        case KLINGON:
-          await killk(t, i, j);
-          break;
-
-        case STAR:
-          await nova(t, i, j);
-          break;
-
-        case INHABIT:
-          await kills(t, i, j, -1);
-          break;
-
-        case BASE:
-          // Deviation: the C passes the sector (i, j) as a quadrant, reading past Quad (a crash, or a
-          // stray base killed); the base hit is the one in this quadrant.
-          await killb(t, Ship.quadx, Ship.quady);
-          Game.killb += 1;
-          break;
-
-        case ENTERPRISE:
-        case QUEENE: {
-          let zap: number = 2000;
-          if (Ship.shldup) {
-            if (Ship.shield >= zap) {
-              Ship.shield -= zap;
-              zap = 0;
-            } else {
-              zap -= Ship.shield;
-              Ship.shield = 0;
-            }
-          }
-          Ship.energy -= zap;
-          if (Ship.energy <= 0) await lose(t, L_SUICID);
-          break;
-        }
-
-        default:
-          t.io.printf('Unknown object %c at %d,%d destroyed\n', se, i, j);
-          Sect[i][j] = EMPTY;
-          break;
-      }
+      around.push({ x: i, y: j });
     }
   }
+  return around;
+}
+
+/**
+ * The nova's 2000 units hit the ship next to it: raised shields take what they can, the energy the rest.
+ *
+ * @param t - The game.
+ */
+function shipNova_zap(t: Trek): void {
+  let zap: number = 2000;
+  if (t.s.Ship.shldup) {
+    if (t.s.Ship.shield >= zap) {
+      t.s.Ship.shield -= zap;
+      zap = 0;
+    } else {
+      zap -= t.s.Ship.shield;
+      t.s.Ship.shield = 0;
+    }
+  }
+  t.s.Ship.energy -= zap;
 }

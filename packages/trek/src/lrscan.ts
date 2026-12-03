@@ -60,8 +60,6 @@ import type { Quad } from './state.js';
  * @param _v - The command table's argument, unused here.
  */
 export async function lrscan(t: Trek, _v: number): Promise<void> {
-  let q: Quad;
-
   if (check_out(t, LRSCAN)) {
     return;
   }
@@ -90,17 +88,28 @@ export async function lrscan(t: Trek, _v: number): Promise<void> {
         t.io.printf('  *  !');
         continue;
       }
-      q = t.s.Quad[i][j];
-      if (q.stars < 0) {
-        /* supernova */
-        t.io.printf(' /// !');
-        q.scanned = 1000;
-        continue;
-      }
-      q.scanned = q.klings * 100 + q.bases * 10 + q.stars;
-      t.io.printf(' %3d !', q.scanned);
+      quadrant_scan(t, t.s.Quad[i][j]);
     }
   }
   t.io.printf('\n  -------------------\n');
   return;
+}
+
+/**
+ * Scans one quadrant, charting what it holds: klingons, bases and stars as one number, or `///` once gone supernova.
+ *
+ * C: part of `lrscan()` in lrscan.c.
+ *
+ * @param t - The game.
+ * @param q - The quadrant.
+ */
+function quadrant_scan(t: Trek, q: Quad): void {
+  if (q.stars < 0) {
+    /* supernova */
+    t.io.printf(' /// !');
+    q.scanned = 1000;
+    return;
+  }
+  q.scanned = q.klings * 100 + q.bases * 10 + q.stars;
+  t.io.printf(' %3d !', q.scanned);
 }

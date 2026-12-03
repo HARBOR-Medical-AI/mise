@@ -194,6 +194,73 @@ function condition_why(state: TrekState): string {
 }
 
 /**
+ * The quadrant's sectors as the scan draws them, row by row; a sector the state lacks is a hole.
+ *
+ * @param sect - The state's sectors.
+ * @returns The cells.
+ */
+function sectors_read(sect: TrekState['Sect']): SectorCell[][] {
+  const sectors: SectorCell[][] = [];
+  for (let x: number = 0; x < NSECTS; x++) {
+    const row: SectorCell[] = [];
+    for (let y: number = 0; y < NSECTS; y++) {
+      const glyph: string = sect[x]?.[y] ?? HOLE;
+      row.push({ x, y, kind: sectorKind_derive(glyph), glyph });
+    }
+    sectors.push(row);
+  }
+  return sectors;
+}
+
+/**
+ * The starbase nearest the ship's quadrant, the first of equals.
+ *
+ * @param here - The ship's quadrant.
+ * @param bases - The starbases.
+ * @returns The nearest, its range and whether it is here; null with no bases.
+ */
+function nearestBase_find(here: XY, bases: XY[]): BridgeReadout['nearestBase'] {
+  let nearestBase: BridgeReadout['nearestBase'] = null;
+  for (const base of bases) {
+    const range: number = range_compute(here, base);
+    if (nearestBase === null || range < nearestBase.range) nearestBase = { at: base, range, here: range === 0 };
+  }
+  return nearestBase;
+}
+
+/**
+ * The galaxy chart as the ship has scanned it.
+ *
+ * @param quads - The state's quadrants.
+ * @param here - The ship's quadrant.
+ * @returns The chart's cells, row by row.
+ */
+function chart_read(quads: TrekState['Quad'], here: XY): ChartCell[][] {
+  const chart: ChartCell[][] = [];
+  for (let x: number = 0; x < NQUADS; x++) {
+    const row: ChartCell[] = [];
+    for (let y: number = 0; y < NQUADS; y++) row.push(chartCell_read(quads[x]?.[y]?.scanned ?? -1, x, y, here));
+    chart.push(row);
+  }
+  return chart;
+}
+
+/**
+ * One quadrant of the chart: its code as the C prints it, `///` once gone supernova, none unscanned; its
+ * Klingons and bases read from the code.
+ *
+ * @param scanned - The quadrant's scan, -1 when unscanned.
+ * @param x - Its row.
+ * @param y - Its column.
+ * @param here - The ship's quadrant.
+ * @returns The cell.
+ */
+function chartCell_read(scanned: number, x: number, y: number, here: XY): ChartCell {
+  const code: string | null = scanned < 0 ? null : scanned >= 1000 ? '///' : String(scanned).padStart(3, '0');
+  return { x, y, here: x === here.x && y === here.y, code, supernova: scanned >= 1000, klingons: scanned < 0 || scanned >= 1000 ? 0 : Math.floor(scanned / 100), bases: scanned < 0 || scanned >= 1000 ? 0 : Math.floor((scanned % 100) / 10) };
+}
+
+/**
  * Turns a game state into what the bridge draws.
  *
  * @param state - The state the engine showed.
@@ -203,35 +270,13 @@ export function readout_build(state: TrekState): BridgeReadout {
   const { Ship, Now, Game, Param, Etc, Sect, Quad } = state;
   const here: XY = { x: Ship.quadx, y: Ship.quady };
   const sectorHere: XY = { x: Ship.sectx, y: Ship.secty };
-  const sectors: SectorCell[][] = [];
-  for (let x: number = 0; x < NSECTS; x++) {
-    const row: SectorCell[] = [];
-    for (let y: number = 0; y < NSECTS; y++) {
-      const glyph: string = Sect[x]?.[y] ?? HOLE;
-      row.push({ x, y, kind: sectorKind_derive(glyph), glyph });
-    }
-    sectors.push(row);
-  }
+  const sectors: SectorCell[][] = sectors_read(Sect);
   const klingons: KlingonSeen[] = Etc.klingon.slice(0, Etc.nkling)
     .map((k): KlingonSeen => ({ x: k.x, y: k.y, bearing: bearing_compute(sectorHere, k), range: range_compute(sectorHere, k), power: k.power, mark: null }))
     .sort((a: KlingonSeen, b: KlingonSeen): number => a.range - b.range);
   const bases: XY[] = Now.base.slice(0, Now.bases).map((b): XY => ({ x: b.x, y: b.y }));
-  let nearestBase: BridgeReadout['nearestBase'] = null;
-  for (const base of bases) {
-    const range: number = range_compute(here, base);
-    if (nearestBase === null || range < nearestBase.range) nearestBase = { at: base, range, here: range === 0 };
-  }
-  const chart: ChartCell[][] = [];
-  for (let x: number = 0; x < NQUADS; x++) {
-    const row: ChartCell[] = [];
-    for (let y: number = 0; y < NQUADS; y++) {
-      const quad = Quad[x]?.[y];
-      const scanned: number = quad?.scanned ?? -1;
-      const code: string | null = scanned < 0 ? null : scanned >= 1000 ? '///' : String(scanned).padStart(3, '0');
-      row.push({ x, y, here: x === here.x && y === here.y, code, supernova: scanned >= 1000, klingons: scanned < 0 || scanned >= 1000 ? 0 : Math.floor(scanned / 100), bases: scanned < 0 || scanned >= 1000 ? 0 : Math.floor((scanned % 100) / 10) });
-    }
-    chart.push(row);
-  }
+  const nearestBase: BridgeReadout['nearestBase'] = nearestBase_find(here, bases);
+  const chart: ChartCell[][] = chart_read(Quad, here);
   const devices: DeviceState[] = devices_read(state.Event);
   const damaged: DeviceState[] = devices.filter((d: DeviceState): boolean => d.repairAt !== null).sort((a: DeviceState, b: DeviceState): number => (a.repairAt ?? 0) - (b.repairAt ?? 0));
   return {
@@ -534,6 +579,69 @@ export interface QuestionControl {
   cancel?: string;
 }
 
+/** Yes and no, as pills. */
+const YES_NO: QuestionControl = { kind: 'yesno', choices: [{ label: 'YES', line: 'y' }, { label: 'NO', line: 'n' }] };
+/** Answered by the harness itself. */
+const AUTO: QuestionControl = { kind: 'auto' };
+/** A course, on the wheel. */
+const COURSE: QuestionControl = { kind: 'wheel', min: 0, max: 360, step: 1, commit: 'SET COURSE', cancel: '-1' };
+/** A distance for the computer. */
+const COMPUTER_DISTANCE: QuestionControl = { kind: 'slider', min: 0, max: 15, step: 0.1, commit: 'SET' };
+/** A quadrant coordinate. */
+const QUADRANT: QuestionControl = { kind: 'slider', min: 0, max: NQUADS - 1, step: 1, commit: 'SET' };
+/** A sector coordinate. */
+const SECTOR: QuestionControl = { kind: 'slider', min: 0, max: NSECTS - 1, step: 1, commit: 'SET' };
+
+/** Each question's control whose range the readout does not set, as data: a copy is handed out for each asking. */
+const QUESTION_CONTROLS: ReadonlyMap<TrekQuestion, QuestionControl> = new Map<TrekQuestion, QuestionControl>([
+  ['return', AUTO],
+  ['length', { kind: 'pills', choices: [{ label: 'SHORT', line: 's' }, { label: 'MEDIUM', line: 'm' }, { label: 'LONG', line: 'l' }, { label: 'RESTART', line: 'restart' }] }],
+  ['skill', { kind: 'pills', choices: [{ label: 'NOVICE', line: 'n' }, { label: 'FAIR', line: 'f' }, { label: 'GOOD', line: 'g' }, { label: 'EXPERT', line: 'e' }, { label: 'COMMODORE', line: 'c' }, { label: 'IMPOSSIBLE', line: 'i' }] }],
+  ['password', AUTO], ['tournament', AUTO], ['password-verify', AUTO],
+  ['course', COURSE], ['torpedo-course', COURSE], ['direction', COURSE], ['bank-course', COURSE],
+  ['distance', { kind: 'slider', min: 0, max: 15, step: 0.1, commit: 'ENGAGE', cancel: '-1' }],
+  ['computer-distance', COMPUTER_DISTANCE], ['range', COMPUTER_DISTANCE],
+  ['warp-factor', { kind: 'slider', min: 1, max: 10, step: 0.1, commit: 'SET WARP', cancel: '-1' }],
+  ['computer-warp', { kind: 'slider', min: 1, max: 10, step: 0.1, commit: 'SET' }],
+  ['manual-automatic', { kind: 'pills', choices: [{ label: 'MANUAL', line: 'm' }, { label: 'AUTOMATIC', line: 'a' }] }],
+  ['spread', { kind: 'slider', min: 0, max: 1, step: 0.05, commit: 'SET' }],
+  ['burst', YES_NO], ['status-report', YES_NO], ['another', YES_NO], ['yes-no', YES_NO],
+  ['burst-angle', { kind: 'pills', choices: [1, 2, 3, 5, 8, 10, 12, 15].map((n: number) => ({ label: `${n}°`, line: String(n) })), cancel: '0' }],
+  ['up-down', { kind: 'pills', choices: [{ label: 'UP', line: 'u' }, { label: 'DOWN', line: 'd' }] }],
+  ['request', { kind: 'pills', choices: [
+    { label: 'CHART', line: 'ch' }, { label: 'TRAJECTORY', line: 't' }, { label: 'COURSE', line: 'c' }, { label: 'MOVE', line: 'm' }, { label: 'SCORE', line: 's' },
+    { label: 'PHASER EFFECT', line: 'p' }, { label: 'WARP COST', line: 'w' }, { label: 'IMPULSE COST', line: 'i' }, { label: 'DISTRESS LIST', line: 'd' },
+  ] }],
+  ['quadrant', QUADRANT], ['quadrant-y', QUADRANT],
+  ['sector', SECTOR], ['sector-y', SECTOR],
+]);
+
+/**
+ * A copy of a control, its choices copied too, for the asker to keep.
+ *
+ * @param control - The control.
+ * @returns The copy.
+ */
+function control_copy(control: QuestionControl): QuestionControl {
+  return control.choices === undefined ? { ...control } : { ...control, choices: control.choices.map((choice: NonNullable<QuestionControl['choices']>[number]) => ({ ...choice })) };
+}
+
+/**
+ * The controls whose range the readout sets: the rest's length by the time left, the units by the energy.
+ *
+ * @param question - The question.
+ * @param readout - The state as last shown; null before the first.
+ * @returns The control; null for any other question.
+ */
+function rangedControl_make(question: TrekQuestion, readout: BridgeReadout | null): QuestionControl | null {
+  switch (question) {
+    case 'how-long': return { kind: 'slider', min: 0, max: Math.max(0.1, readout?.mission.timeLeft ?? 15), step: 0.1, commit: 'REST', cancel: '0' };
+    case 'units': return { kind: 'slider', min: 0, max: Math.max(10, readout?.ship.energy ?? 5000), step: 10, commit: 'FIRE', cancel: '0' };
+    case 'bank-units': return { kind: 'slider', min: 0, max: Math.max(10, readout?.ship.energy ?? 5000), step: 10, commit: 'SET', cancel: '0' };
+    default: return null;
+  }
+}
+
 /**
  * The control that answers a question, with its range read from the readout where the C reads it from the state.
  *
@@ -542,30 +650,9 @@ export interface QuestionControl {
  * @returns The control.
  */
 export function question_control(question: TrekQuestion, readout: BridgeReadout | null): QuestionControl {
-  switch (question) {
-    case 'return': return { kind: 'auto' };
-    case 'length': return { kind: 'pills', choices: [{ label: 'SHORT', line: 's' }, { label: 'MEDIUM', line: 'm' }, { label: 'LONG', line: 'l' }, { label: 'RESTART', line: 'restart' }] };
-    case 'skill': return { kind: 'pills', choices: [{ label: 'NOVICE', line: 'n' }, { label: 'FAIR', line: 'f' }, { label: 'GOOD', line: 'g' }, { label: 'EXPERT', line: 'e' }, { label: 'COMMODORE', line: 'c' }, { label: 'IMPOSSIBLE', line: 'i' }] };
-    case 'password': case 'tournament': case 'password-verify': return { kind: 'auto' };
-    case 'course': case 'torpedo-course': case 'direction': case 'bank-course': return { kind: 'wheel', min: 0, max: 360, step: 1, commit: 'SET COURSE', cancel: '-1' };
-    case 'distance': return { kind: 'slider', min: 0, max: 15, step: 0.1, commit: 'ENGAGE', cancel: '-1' };
-    case 'computer-distance': case 'range': return { kind: 'slider', min: 0, max: 15, step: 0.1, commit: 'SET' };
-    case 'warp-factor': return { kind: 'slider', min: 1, max: 10, step: 0.1, commit: 'SET WARP', cancel: '-1' };
-    case 'computer-warp': return { kind: 'slider', min: 1, max: 10, step: 0.1, commit: 'SET' };
-    case 'how-long': return { kind: 'slider', min: 0, max: Math.max(0.1, readout?.mission.timeLeft ?? 15), step: 0.1, commit: 'REST', cancel: '0' };
-    case 'manual-automatic': return { kind: 'pills', choices: [{ label: 'MANUAL', line: 'm' }, { label: 'AUTOMATIC', line: 'a' }] };
-    case 'units': return { kind: 'slider', min: 0, max: Math.max(10, readout?.ship.energy ?? 5000), step: 10, commit: 'FIRE', cancel: '0' };
-    case 'bank-units': return { kind: 'slider', min: 0, max: Math.max(10, readout?.ship.energy ?? 5000), step: 10, commit: 'SET', cancel: '0' };
-    case 'spread': return { kind: 'slider', min: 0, max: 1, step: 0.05, commit: 'SET' };
-    case 'burst': case 'status-report': case 'another': case 'yes-no': return { kind: 'yesno', choices: [{ label: 'YES', line: 'y' }, { label: 'NO', line: 'n' }] };
-    case 'burst-angle': return { kind: 'pills', choices: [1, 2, 3, 5, 8, 10, 12, 15].map((n: number) => ({ label: `${n}°`, line: String(n) })), cancel: '0' };
-    case 'up-down': return { kind: 'pills', choices: [{ label: 'UP', line: 'u' }, { label: 'DOWN', line: 'd' }] };
-    case 'request': return { kind: 'pills', choices: [
-      { label: 'CHART', line: 'ch' }, { label: 'TRAJECTORY', line: 't' }, { label: 'COURSE', line: 'c' }, { label: 'MOVE', line: 'm' }, { label: 'SCORE', line: 's' },
-      { label: 'PHASER EFFECT', line: 'p' }, { label: 'WARP COST', line: 'w' }, { label: 'IMPULSE COST', line: 'i' }, { label: 'DISTRESS LIST', line: 'd' },
-    ] };
-    case 'quadrant': case 'quadrant-y': return { kind: 'slider', min: 0, max: NQUADS - 1, step: 1, commit: 'SET' };
-    case 'sector': case 'sector-y': return { kind: 'slider', min: 0, max: NSECTS - 1, step: 1, commit: 'SET' };
-    case 'command': case 'unknown': default: return { kind: 'text' };
-  }
+  const ranged: QuestionControl | null = rangedControl_make(question, readout);
+  if (ranged !== null) return ranged;
+  const control: QuestionControl | undefined = QUESTION_CONTROLS.get(question);
+  // the Command: prompt, and a question the bridge does not know, are typed
+  return control === undefined ? { kind: 'text' } : control_copy(control);
 }

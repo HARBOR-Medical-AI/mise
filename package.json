@@ -53,7 +53,7 @@
     "lint:host-writes": "node scripts/host-writes.mjs",
     "test:host-writes": "node scripts/host-writes.test.mjs",
     "lint:modularity": "node scripts/eslint-ratchet.mjs --config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --extensions ts,mts,cts --concurrency off --sites",
-    "lint:shape": "node scripts/eslint-ratchet.mjs --config eslint.shape.config.mjs --baseline scripts/shape-baseline.json --extensions ts,mts,cts --concurrency off --sites --moved-from scripts/eslint-baseline.json:complexity,max-depth",
+    "lint:shape": "node scripts/eslint-ratchet.mjs --config eslint.shape.config.mjs --baseline scripts/shape-baseline.json --extensions ts,mts,cts --concurrency off --sites",
     "lint:clones": "node scripts/clone-check.mjs",
     "test:clones": "node scripts/clone-check.test.mjs"
   },

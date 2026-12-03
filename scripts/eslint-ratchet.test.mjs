@@ -26,14 +26,10 @@
  *   or by being in `.mts` or `.cts`; and the style guide's run, beside it,
  *   writing nothing of theirs.
  * - The shape checks, run as `npm run lint:shape` runs them, over a third
- *   tree: the rules that moved there (`--moved-from`) held, while the base
- *   has no shape baseline, to the style guide's baseline as it stood at
- *   the base (a rule or workspace not written down there at zero), so a
- *   moved ceiling raised in moving fails, as does a first baseline that
- *   would write one; the new rule is not compared; once the base has the
- *   shape baseline the old file is not read; every finding listed largest
- *   first by its score; no offender hidden by a disabling comment, by
- *   being in `.mts`, or by being written inside another function.
+ *   tree: a first baseline of their own; every finding listed largest
+ *   first by its score; a ceiling raised beside a new offender refused
+ *   against the base; no offender hidden by a disabling comment, by being
+ *   in `.mts`, or by being written inside another function.
  *
  * Run via `npm run test:lint`. What it makes is under one folder per run
  * in the runner's temporary folder (`RUNNER_TEMP`) or the system's, named
@@ -46,7 +42,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { baseline_read, baseline_write, ceilings_lower, ceilings_pick, ceilings_risen, counts_judge } from './lib/eslintCounts.mjs';
+import { baseline_read, baseline_write, ceilings_lower, ceilings_risen, counts_judge } from './lib/eslintCounts.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..');
@@ -80,8 +76,6 @@ expect_that('a rule and a workspace no longer found fall', JSON.stringify(judged
 const level = counts_judge({ 'packages/a': { 'no-empty': 2 } }, { 'packages/a': { 'no-empty': 2 } });
 expect_that('counts at their ceilings neither rise nor fall', level.risen.length === 0 && level.fallen.length === 0);
 expect_that('a ceiling raised, and one for a rule the base did not have, rose', ceilings_risen({ 'packages/a': { 'no-empty': 3, fresh: 1 } }, { 'packages/a': { 'no-empty': 2 } }).length === 2);
-expect_that('a rise is said with where the ceiling stood', ceilings_risen({ 'packages/a': { complexity: 2 } }, {}, 'in old.json at the base')[0] === 'packages/a: the ceiling of complexity is 2 here and was 0 in old.json at the base; a ceiling only falls');
-expect_that('picking rules keeps only those, and drops a workspace left with none', JSON.stringify(ceilings_pick({ 'packages/a': { complexity: 2, 'no-empty': 1 }, 'packages/b': { 'no-empty': 4 }, 'apps/c': { 'max-depth': 1 } }, ['complexity', 'max-depth'])) === JSON.stringify({ 'apps/c': { 'max-depth': 1 }, 'packages/a': { complexity: 2 } }));
 expect_that('ceilings equal or lower than the base\'s did not rise', ceilings_risen({ 'packages/a': { 'no-empty': 1 } }, { 'packages/a': { 'no-empty': 2, other: 5 } }).length === 0);
 expect_that('lowering takes the lower of count and ceiling, drops what reached zero, and adds nothing',
   JSON.stringify(ceilings_lower({ 'packages/a': { 'no-empty': 1, risen: 9, unlisted: 4 } }, { 'packages/a': { 'no-empty': 2, risen: 3, gone: 5 } })) === JSON.stringify({ 'packages/a': { 'no-empty': 1, risen: 3 } }));
@@ -418,7 +412,7 @@ expect_that('a disabling comment, an IIFE, and sources in .mts and .cts hide no 
 for (const made of ['packages/alpha/src/hidden.ts', 'apps/beta/src/module.mts', 'apps/beta/src/common.cts']) renameSync(join(mtree, made), join(run, `modularity-${made.split('/').pop()}`));
 expect_that('with those taken out it passes again', modularity_run(mWithBaseline, 'lint:modularity').status === 0);
 
-// ---- The shape checks: a baseline of their own, two of whose rules moved there from the style guide's.
+// ---- The shape checks: another config and a baseline of their own, over a tree of their own.
 const stree = join(run, 'shape');
 mkdirSync(join(stree, 'scripts', 'lib'), { recursive: true });
 for (const file of ['eslint-ratchet.mjs', 'lib/eslintCounts.mjs', 'lib/ratchetBase.mjs', 'lib/ratchetWrite.mjs']) copyFileSync(join(here, file), join(stree, 'scripts', file));
@@ -442,64 +436,33 @@ function shape_run(base, ...flags) {
   return { status: ran.status, said: `${ran.stdout}${ran.stderr}` };
 }
 const SBASELINE = join(stree, 'scripts/shape-baseline.json');
-const OLD = join(stree, 'scripts/eslint-baseline.json');
 const COG = 'sonarjs/cognitive-complexity';
-// A base with neither baseline: the moved rules stood at zero there, so a first shape baseline holding them is refused.
-const sNothing = scommit('sources, and no baseline of either kind');
-const sOrphan = shape_run(sNothing, '--bootstrap');
-expect_that('with no style-guide baseline at the base, a moved ceiling stood at zero: --bootstrap is refused and writes nothing',
-  sOrphan.status === 1 && sOrphan.said.includes('packages/alpha: the ceiling of complexity is 1 here and was 0 in scripts/eslint-baseline.json at the base') && !existsSync(SBASELINE), sOrphan.said);
-// The base as M-5.0 found it: the style guide's baseline held complexity and max-depth; no shape baseline.
-file_put(OLD, baseline_write({ 'packages/alpha': { complexity: 1, 'no-empty': 3 }, 'apps/beta': { 'max-depth': 1 } }));
-const sOld = scommit('the style guide\'s baseline, holding the rules that move');
-const sFirst = shape_run(sOld, '--bootstrap');
+const sNone = scommit('sources, and no shape baseline');
+const sFirst = shape_run(sNone, '--bootstrap');
 const sWritten = existsSync(SBASELINE) ? readFileSync(SBASELINE, 'utf8') : '';
-expect_that('--bootstrap writes the shape baseline: each rule counted, the moved ones at the ceilings they had',
+expect_that('--bootstrap writes the shape baseline, each rule counted',
   sFirst.status === 0 && sWritten === baseline_write({ 'packages/alpha': { complexity: 1, [COG]: 1 }, 'apps/beta': { 'max-depth': 1 } }), `${sFirst.said} ${sWritten}`);
-const sPass = shape_run(sOld);
-expect_that('at its ceilings it passes, the moved ones no higher than they stood, every finding listed largest first with its score',
+const sBase = scommit('the shape baseline');
+const sPass = shape_run(sBase);
+expect_that('at its ceilings it passes, every finding listed largest first with its score',
   sPass.status === 0 && /packages\/alpha\/src\/branchy\.ts:1-\d+ Function 'branchy' has a complexity of 17\.[^\n]*\n\s+packages\/alpha\/src\/branchy\.ts:1-\d+ Refactor this function to reduce its Cognitive Complexity from 16 to the 15 allowed/.test(sPass.said) && sPass.said.includes('Blocks are nested too deeply (4)'), sPass.said);
-// A second offender and every ceiling raised to hold it: the tree is at its ceilings, and nothing at the base
-// is a shape baseline. The moved rule's rise is caught against the file it moved from; the new rule's is not a fault.
+// A second offender and its ceilings raised beside it: the tree is at its ceilings, and the base says no.
 file_put(join(stree, 'packages/alpha/src/second.ts'), branchy_make('second', 16));
 writeFileSync(SBASELINE, baseline_write({ 'packages/alpha': { complexity: 2, [COG]: 2 }, 'apps/beta': { 'max-depth': 1 } }));
-const sRaised = shape_run(sOld);
-expect_that('a moved ceiling raised in moving fails against the file it moved from, at the base; the new rule\'s is not compared',
-  sRaised.status === 1 && sRaised.said.includes('packages/alpha: the ceiling of complexity is 2 here and was 1 in scripts/eslint-baseline.json at the base, where it stood until it moved to scripts/shape-baseline.json') && !sRaised.said.includes(`the ceiling of ${COG}`), sRaised.said);
-const sRaisedLower = shape_run(sOld, '--lower');
-expect_that('--lower over a moved ceiling raised in moving lowers nothing', sRaisedLower.status === 1 && sRaisedLower.said.includes('nothing lowered') && readFileSync(SBASELINE, 'utf8') === baseline_write({ 'packages/alpha': { complexity: 2, [COG]: 2 }, 'apps/beta': { 'max-depth': 1 } }), sRaisedLower.said);
-// Counted afresh with the second offender in: --bootstrap would write the risen count, and is refused.
-renameSync(SBASELINE, `${SBASELINE}.aside`);
-const sRaisedFirst = shape_run(sOld, '--bootstrap');
-expect_that('--bootstrap is refused when a moved rule\'s count is above where it stood, and writes nothing',
-  sRaisedFirst.status === 1 && sRaisedFirst.said.includes('packages/alpha: the ceiling of complexity is 2 here and was 1 in scripts/eslint-baseline.json') && !existsSync(SBASELINE), sRaisedFirst.said);
-renameSync(`${SBASELINE}.aside`, SBASELINE);
+const sRaised = shape_run(sBase);
+expect_that('a shape ceiling raised beside a new offender fails against the base',
+  sRaised.status === 1 && sRaised.said.includes('packages/alpha: the ceiling of complexity is 2 here and was 1 at the base') && sRaised.said.includes(`packages/alpha: the ceiling of ${COG} is 2 here and was 1 at the base`), sRaised.said);
+const sRaisedLower = shape_run(sBase, '--lower');
+expect_that('--lower over a raised shape ceiling lowers nothing', sRaisedLower.status === 1 && sRaisedLower.said.includes('nothing lowered'), sRaisedLower.said);
+writeFileSync(SBASELINE, sWritten);
 renameSync(join(stree, 'packages/alpha/src/second.ts'), join(run, 'shape-second.ts'));
-// A moved rule in a workspace the old file had no ceiling for: zero there, so a ceiling here fails.
-file_put(join(stree, 'packages/alpha/src/deep.ts'), deep_make('alsoDeep'));
-writeFileSync(SBASELINE, baseline_write({ 'packages/alpha': { complexity: 1, 'max-depth': 1, [COG]: 1 }, 'apps/beta': { 'max-depth': 1 } }));
-const sUnheld = shape_run(sOld);
-expect_that('a moved rule the old file did not hold in a workspace stood at zero there: a ceiling for it fails',
-  sUnheld.status === 1 && sUnheld.said.includes('packages/alpha: the ceiling of max-depth is 1 here and was 0 in scripts/eslint-baseline.json'), sUnheld.said);
-renameSync(join(stree, 'packages/alpha/src/deep.ts'), join(run, 'shape-deep.ts'));
-// The move lands: the shape baseline at its counts, the old file's rows gone. Against that base the old file
-// says zero, and nothing is compared with it any more: the shape baseline is held to its own.
-writeFileSync(SBASELINE, sWritten);
-file_put(OLD, baseline_write({ 'packages/alpha': { 'no-empty': 3 } }));
-const sMoved = scommit('the moved ceilings in the shape baseline, gone from the style guide\'s');
-const sAfter = shape_run(sMoved);
-expect_that('once the base has the shape baseline, the file the rules moved from is not read: at its ceilings it passes', sAfter.status === 0, sAfter.said);
-writeFileSync(SBASELINE, baseline_write({ 'packages/alpha': { complexity: 2, [COG]: 1 }, 'apps/beta': { 'max-depth': 1 } }));
-const sAfterRaised = shape_run(sMoved);
-expect_that('and a ceiling raised then fails against the shape baseline at the base', sAfterRaised.status === 1 && sAfterRaised.said.includes('packages/alpha: the ceiling of complexity is 2 here and was 1 at the base;'), sAfterRaised.said);
-writeFileSync(SBASELINE, sWritten);
 // Nothing hides an offender: a disabling comment, a source in .mts, a function written inside another.
 file_put(join(stree, 'apps/beta/src/hidden.mts'), `// eslint-disable-next-line complexity, sonarjs/cognitive-complexity\n${branchy_make('hidden', 16)}export function outer(): (x: number) => number {\n  return (x: number): number => {\n${Array.from({ length: 16 }, (_unused, at) => `    if (x === ${at}) return ${at};`).join('\n')}\n    return -1;\n  };\n}\n`);
-const sHidden = shape_run(sMoved);
+const sHidden = shape_run(sBase);
 expect_that('a disabling comment, a source in .mts, and a function inside another hide no offender',
   sHidden.status === 1 && sHidden.said.includes('apps/beta: 2 findings of complexity, its ceiling is 0') && sHidden.said.includes(`apps/beta: 2 findings of ${COG}, its ceiling is 0`) && sHidden.said.includes("apps/beta/src/hidden.mts:2:8 Function 'hidden' has a complexity of 17") && !sHidden.said.includes('noInlineConfig'), sHidden.said);
 renameSync(join(stree, 'apps/beta/src/hidden.mts'), join(run, 'shape-hidden.mts'));
-expect_that('with that taken out it passes again', shape_run(sMoved).status === 0);
+expect_that('with that taken out it passes again', shape_run(sBase).status === 0);
 
 console.log(failed === 0 ? `lint ratchet: its judging, and the ratchet over a made tree, hold (made in ${run})` : `lint ratchet test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);

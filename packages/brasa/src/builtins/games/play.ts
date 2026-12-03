@@ -192,20 +192,59 @@ export async function hangman_run(): Promise<CommandEnvelope> {
     while (misses < GALLOWS.length - 1) {
       const mask: string = word_mask(word, guessed);
       if (!mask.includes('_')) break;
-      sink_dataLine(`${(GALLOWS[misses] as ReadonlyArray<string>).join('\n')}\n\n  ${mask}    missed: ${[...guessed].filter((c: string): boolean => !word.includes(c)).join(' ') || '—'}`);
+      sink_dataLine(hangmanBoard_text(word, guessed, misses, mask));
       const answer: string = (await repl_question('letter (or the word, or q): ')).trim().toLowerCase();
       if (answer === 'q') return envelope_ok(`\nthe word was ${word}\n`, { kind: 'games.hangman', data: { word, won: false, quit: true } });
-      if (answer.length > 1) {
-        if (answer === word) { for (const c of word) guessed.add(c); break; }
-        misses++; continue;
-      }
-      if (!/^[a-z]$/.test(answer) || guessed.has(answer)) continue;
-      guessed.add(answer);
-      if (!word.includes(answer)) misses++;
+      misses += guess_take(answer, word, guessed);
     }
   } catch (error: unknown) {
     return envelope_error('', undefined, `hangman: cannot ask here (${error instanceof Error ? error.message : String(error)})\n`);
   }
+  return hangmanEnd_say(word, guessed, misses);
+}
+
+/**
+ * The gallows as they stand, the word's mask, and the letters missed so far.
+ *
+ * @param word - The word.
+ * @param guessed - The letters guessed.
+ * @param misses - The misses so far.
+ * @param mask - The word as guessed so far.
+ * @returns The board.
+ */
+function hangmanBoard_text(word: string, guessed: Set<string>, misses: number, mask: string): string {
+  return `${(GALLOWS[misses] as ReadonlyArray<string>).join('\n')}\n\n  ${mask}    missed: ${[...guessed].filter((c: string): boolean => !word.includes(c)).join(' ') || '—'}`;
+}
+
+/**
+ * Takes one answer: the whole word (every letter of it guessed when right), or one new letter; anything else
+ * is let pass.
+ *
+ * @param answer - The answer, trimmed and lowered.
+ * @param word - The word.
+ * @param guessed - The letters guessed, added to in place.
+ * @returns The misses it costs: 1 for a wrong word or a new letter not in the word, else 0.
+ */
+function guess_take(answer: string, word: string, guessed: Set<string>): number {
+  if (answer.length > 1) {
+    if (answer !== word) return 1;
+    for (const c of word) guessed.add(c);
+    return 0;
+  }
+  if (!/^[a-z]$/.test(answer) || guessed.has(answer)) return 0;
+  guessed.add(answer);
+  return word.includes(answer) ? 0 : 1;
+}
+
+/**
+ * How a game ended: saved with its misses, or hanged with the word shown.
+ *
+ * @param word - The word.
+ * @param guessed - The letters guessed.
+ * @param misses - The misses.
+ * @returns The ending.
+ */
+function hangmanEnd_say(word: string, guessed: Set<string>, misses: number): CommandEnvelope {
   const won: boolean = !word_mask(word, guessed).includes('_');
   const end: string = won ? chalk.green(`\n  ${word} — saved, with ${misses} miss${misses === 1 ? '' : 'es'}\n`) : `${(GALLOWS[GALLOWS.length - 1] as ReadonlyArray<string>).join('\n')}\n\n  ${chalk.red('hanged')} — the word was ${word}\n`;
   return envelope_ok(end, { kind: 'games.hangman', data: { word, won, misses } });

@@ -41,7 +41,7 @@ import { EMPTY, KLINGON, MAXKLQUAD, NQUADS, NSECTS, SRSCAN } from './consts.js';
 import type { Trek } from './context.js';
 import { damaged } from './damaged.js';
 import { ranf } from './rand.js';
-import type { Kling, TrekState } from './state.js';
+import type { Kling, TrekState, XY } from './state.js';
 
 /**
  * Moves the Klingons of the current quadrant.
@@ -92,39 +92,20 @@ export async function klmove(t: Trek, fl: number): Promise<void> {
 function klingon_shift(t: Trek, n: number, fl: number): void {
   const s: TrekState = t.s;
   let k: Kling | null;
-  let dx: number;
-  let dy: number;
   let nextx: number;
   let nexty: number;
   let lookx: number;
   let looky: number;
-  let motion: number;
-  let fudgex: number;
-  let fudgey: number;
-  let bigger: number;
   let i: number;
 
   k = s.Etc.klingon[n];
   i = 100;
   if (fl) i = Math.trunc(100.0 * k.power / s.Param.klingpwr);
   if (ranf(t.rnd, i) >= s.Param.moveprob[2 * s.Move.newquad + fl]) return;
-  /* compute distance to move */
-  motion = ranf(t.rnd, 75) - 25;
-  motion = Math.trunc(motion * (k.avgdist * s.Param.movefac[2 * s.Move.newquad + fl]));
-  /* compute direction */
-  dx = s.Ship.sectx - k.x + ranf(t.rnd, 3) - 1;
-  dy = s.Ship.secty - k.y + ranf(t.rnd, 3) - 1;
-  bigger = dx;
-  if (dy > bigger) bigger = dy;
-  if (bigger === 0.0) bigger = 1.0;
-  dx = dx / bigger + 0.5;
-  dy = dy / bigger + 0.5;
-  if (motion < 0) {
-    motion = -motion;
-    dx = -dx;
-    dy = -dy;
-  }
-  fudgex = fudgey = 1;
+  const course: KlingonCourse = klingonCourse_plan(t, k, fl);
+  let motion: number = course.motion;
+  const { dx, dy }: KlingonCourse = course;
+  const fudge: XY = { x: 1, y: 1 };
   /* try to move the klingon */
   nextx = k.x;
   nexty = k.y;
@@ -137,30 +118,103 @@ function klingon_shift(t: Trek, n: number, fl: number): void {
       if (klingonQuadrant_escape(t, n, k, lookx, looky) === 'escaped') k = null;
       break;
     }
-    if (s.Sect[lookx][looky] !== EMPTY) {
-      lookx = nextx + fudgex;
-      if (lookx < 0 || lookx >= NSECTS) lookx = Math.trunc(nextx + dx);
-      if (s.Sect[lookx][looky] !== EMPTY) {
-        fudgex = -fudgex;
-        looky = nexty + fudgey;
-        if (looky < 0 || looky >= NSECTS ||
-            s.Sect[lookx][looky] !== EMPTY) {
-          fudgey = -fudgey;
-          break;
-        }
-      }
-    }
-    nextx = lookx;
-    nexty = looky;
+    const step: XY | null = klingonStep_find(s, nextx, nexty, lookx, looky, dx, fudge);
+    if (step === null) break;
+    nextx = step.x;
+    nexty = step.y;
   }
-  if (k && (k.x !== nextx || k.y !== nexty)) {
-    if (!damaged(t, SRSCAN)) {
-      t.io.printf('Klingon at %d,%d moves to %d,%d\n',
-        k.x, k.y, nextx, nexty);
-    }
-    s.Sect[k.x][k.y] = EMPTY;
-    s.Sect[k.x = nextx][k.y = nexty] = KLINGON;
+  if (k) klingon_place(t, k, nextx, nexty);
+}
+
+/** How far and which way a Klingon tries to move. */
+interface KlingonCourse {
+  /** The sectors to move. */
+  motion: number;
+  /** The step in rows, toward the ship or (after an attack) away. */
+  dx: number;
+  /** The step in columns. */
+  dy: number;
+}
+
+/**
+ * Plans a Klingon's move: a distance by its average distance from the ship, and a direction toward the ship
+ * (away from it when the distance comes out negative).
+ *
+ * C: part of `klmove()` in klmove.c (compute distance to move, compute direction).
+ *
+ * @param t - The game.
+ * @param k - The Klingon.
+ * @param fl - 0 before an attack, 1 after an attack, 2 when leaving a quadrant.
+ * @returns The distance and the step.
+ */
+function klingonCourse_plan(t: Trek, k: Kling, fl: number): KlingonCourse {
+  const s: TrekState = t.s;
+  /* compute distance to move */
+  let motion: number = ranf(t.rnd, 75) - 25;
+  motion = Math.trunc(motion * (k.avgdist * s.Param.movefac[2 * s.Move.newquad + fl]));
+  /* compute direction */
+  let dx: number = s.Ship.sectx - k.x + ranf(t.rnd, 3) - 1;
+  let dy: number = s.Ship.secty - k.y + ranf(t.rnd, 3) - 1;
+  let bigger: number = dx;
+  if (dy > bigger) bigger = dy;
+  if (bigger === 0.0) bigger = 1.0;
+  dx = dx / bigger + 0.5;
+  dy = dy / bigger + 0.5;
+  if (motion < 0) {
+    motion = -motion;
+    dx = -dx;
+    dy = -dy;
   }
+  return { motion, dx, dy };
+}
+
+/**
+ * Finds the sector a Klingon steps into: the one ahead, else one beside it, the sidestep flipping each time it
+ * is tried.
+ *
+ * C: part of `klmove()` in klmove.c (the loop's step).
+ *
+ * @param s - The game state.
+ * @param nextx - The Klingon's row so far.
+ * @param nexty - The Klingon's column so far.
+ * @param lookx - The row ahead.
+ * @param looky - The column ahead.
+ * @param dx - The step in rows.
+ * @param fudge - The sidesteps (the C's fudgex, fudgey), flipped in place.
+ * @returns The sector stepped into, or null when the Klingon is boxed in.
+ */
+function klingonStep_find(s: TrekState, nextx: number, nexty: number, lookx: number, looky: number, dx: number, fudge: XY): XY | null {
+  if (s.Sect[lookx][looky] === EMPTY) return { x: lookx, y: looky };
+  lookx = nextx + fudge.x;
+  if (lookx < 0 || lookx >= NSECTS) lookx = Math.trunc(nextx + dx);
+  if (s.Sect[lookx][looky] === EMPTY) return { x: lookx, y: looky };
+  fudge.x = -fudge.x;
+  looky = nexty + fudge.y;
+  if (looky < 0 || looky >= NSECTS ||
+      s.Sect[lookx][looky] !== EMPTY) {
+    fudge.y = -fudge.y;
+    return null;
+  }
+  return { x: lookx, y: looky };
+}
+
+/**
+ * Moves a Klingon that went somewhere to its new sector, said when the short range scanners can see it.
+ *
+ * @param t - The game.
+ * @param k - The Klingon.
+ * @param nextx - Its new row.
+ * @param nexty - Its new column.
+ */
+function klingon_place(t: Trek, k: Kling, nextx: number, nexty: number): void {
+  const s: TrekState = t.s;
+  if (k.x === nextx && k.y === nexty) return;
+  if (!damaged(t, SRSCAN)) {
+    t.io.printf('Klingon at %d,%d moves to %d,%d\n',
+      k.x, k.y, nextx, nexty);
+  }
+  s.Sect[k.x][k.y] = EMPTY;
+  s.Sect[k.x = nextx][k.y = nexty] = KLINGON;
 }
 
 /**
