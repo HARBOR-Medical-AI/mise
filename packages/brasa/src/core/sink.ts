@@ -27,7 +27,7 @@ import { type ProgressEvent, type ProgressRenderer, NullProgressRenderer } from 
 // The sink interface is menu's (`@fnndsc/menu/surface`); the sinks themselves
 // and the installed instance stay here.
 import type { OutputSink } from '@fnndsc/menu/surface';
-import type { CommandEnvelope } from '@fnndsc/menu';
+import { AnsiPlainStream, type CommandEnvelope } from '@fnndsc/menu';
 export type { OutputSink } from '@fnndsc/menu/surface';
 
 
@@ -195,15 +195,64 @@ export class CaptureSink implements OutputSink {
 }
 
 /**
+ * What a data channel carried, kept plain: its text writes read as one
+ * stream by the escape grammar (a sequence cut across two writes is read
+ * whole), its binary writes byte for byte, in write order. A binary write
+ * ends the text stream before it: a sequence left open there is control and
+ * dropped, never words.
+ */
+class DataCapture {
+  private readonly chunks: Buffer[] = [];
+  private readonly plain: AnsiPlainStream = new AnsiPlainStream();
+
+  /**
+   * Keeps one write.
+   *
+   * @param chunk - Text, kept as its words; or binary, kept as it is.
+   */
+  public chunk_add(chunk: string | Buffer): void {
+    if (typeof chunk === 'string') {
+      this.text_add(this.plain.chunk_push(chunk));
+      return;
+    }
+    this.text_add(this.plain.stream_end());
+    this.chunks.push(chunk);
+  }
+
+  /**
+   * Everything kept so far, as a snapshot: reading it changes nothing, so a
+   * sequence or a character the writes are in the middle of is still read
+   * whole when they go on. A sequence open now is control and shows nothing;
+   * a high surrogate held for its other half shows as it would end.
+   *
+   * @returns The bytes.
+   */
+  public buffer_get(): Buffer {
+    const held: string = this.plain.heldText_peek();
+    return Buffer.concat(held === '' ? this.chunks : [...this.chunks, Buffer.from(held, 'utf-8')]);
+  }
+
+  /**
+   * Keeps words.
+   *
+   * @param text - The words.
+   */
+  private text_add(text: string): void {
+    if (text !== '') this.chunks.push(Buffer.from(text, 'utf-8'));
+  }
+}
+
+/**
  * Sink that captures the data channel for a pipe or redirect.
  *
  * Text writes (a command's rendered envelope output) are ANSI-stripped, the
- * documented plain-pipe deviation; binary writes (a raw `cat` of a DICOM file)
- * are kept byte-for-byte. The err channel passes through to stderr live, since
- * a pipe never carries the error stream. Status and progress are ephemeral.
+ * documented plain-pipe deviation, as programs behind a real shell pipe see
+ * no colour; binary writes (a raw `cat` of a DICOM file) are kept
+ * byte-for-byte. The err channel passes through to stderr live, since a
+ * pipe never carries the error stream. Status and progress are ephemeral.
  */
 export class PipeCaptureSink implements OutputSink {
-  private chunks: Buffer[] = [];
+  private readonly captured: DataCapture = new DataCapture();
 
   /**
    * Initializes a pipe capture sink.
@@ -216,9 +265,7 @@ export class PipeCaptureSink implements OutputSink {
 
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
-    this.chunks.push(typeof chunk === 'string'
-      ? Buffer.from(ansi_strip(chunk), 'utf-8')
-      : chunk);
+    this.captured.chunk_add(chunk);
   }
 
   /** @inheritdoc */
@@ -249,7 +296,7 @@ export class PipeCaptureSink implements OutputSink {
    * @returns The captured bytes (stripped text and raw binary, in write order).
    */
   public buffer_get(): Buffer {
-    return Buffer.concat(this.chunks);
+    return this.captured.buffer_get();
   }
 }
 
@@ -261,7 +308,7 @@ export class PipeCaptureSink implements OutputSink {
  * pipe keeps it.
  */
 export class TeeSink implements OutputSink {
-  private chunks: Buffer[] = [];
+  private readonly captured: DataCapture = new DataCapture();
 
   /**
    * Initializes a tee sink.
@@ -272,7 +319,7 @@ export class TeeSink implements OutputSink {
 
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
-    this.chunks.push(typeof chunk === 'string' ? Buffer.from(ansi_strip(chunk), 'utf-8') : chunk);
+    this.captured.chunk_add(chunk);
     this.live.data_write(chunk);
   }
 
@@ -302,7 +349,7 @@ export class TeeSink implements OutputSink {
    * @returns The kept text.
    */
   public text_get(): string {
-    return Buffer.concat(this.chunks).toString('utf-8');
+    return this.captured.buffer_get().toString('utf-8');
   }
 }
 
@@ -436,23 +483,4 @@ export function envelopeHandler_wrap(
     }
     envelope_deliver(envelope);
   };
-}
-
-/** Matches ANSI escape sequences (SGR colors, cursor movement, erase). */
-const ANSI_PATTERN: RegExp = /\x1b\[[0-9;?]*[a-zA-Z]/g;
-
-/**
- * Strips ANSI escape sequences from text.
- *
- * Applied at the pipe and redirect boundary so downstream consumers receive
- * plain text, the way programs behind a real shell pipe see no color. This
- * is a deliberate, documented deviation from the historical behavior, in
- * which escape bytes leaked into pipes because color detection saw the
- * terminal regardless of capture.
- *
- * @param text - Text possibly containing ANSI sequences.
- * @returns The text with all ANSI sequences removed.
- */
-export function ansi_strip(text: string): string {
-  return text.replace(ANSI_PATTERN, '');
 }

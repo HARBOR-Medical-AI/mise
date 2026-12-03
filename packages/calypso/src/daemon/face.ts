@@ -17,6 +17,7 @@
  *
  * @module
  */
+import { AnsiPlainStream } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { logo_frameRender, logoColumns_count, logoRows_count } from '@fnndsc/brasa/core';
 
@@ -48,8 +49,8 @@ export interface FaceOptions {
   telemetry_get?: () => FaceTelemetry;
 }
 
-/** Strips ANSI escapes for width math and log-strip storage. */
-const ESCAPE_PATTERN: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+/** The stream a hijacked write came from. */
+export type FaceChannel = 'out' | 'err';
 
 /** Log lines kept for the drop-to-text flush. */
 const RING_CAPACITY: number = 400;
@@ -65,6 +66,19 @@ const AMBIENT_STRIDE: number = 3;
 const FLARE_MS: number = 1500;
 
 /**
+ * What a line shows once its carriage returns have done their work: the
+ * words after the last one that new words followed (a spinner's last frame),
+ * as a redraw leaves it. A carriage return nothing is written after moves
+ * the cursor and discards nothing.
+ *
+ * @param line - The line, without its newline.
+ * @returns What stands on it.
+ */
+function lineText_read(line: string): string {
+  return line.replace(/\r+$/, '').split('\r').pop() ?? '';
+}
+
+/**
  * A bounded line buffer for output arriving while the face owns the screen.
  *
  * Everything a stray `console.log` (a retry warning, a background sweep
@@ -74,8 +88,11 @@ const FLARE_MS: number = 1500;
  */
 export class FaceLogRing {
   private lines: string[] = [];
-  private pending: string = '';
   private unflushed: number = 0;
+  /** Each hijacked stream read as its own text: a sequence or a character cut across its writes is read whole. */
+  private readonly streams: Record<FaceChannel, AnsiPlainStream> = { out: new AnsiPlainStream(), err: new AnsiPlainStream() };
+  /** The line on the screen not yet ended: both streams write onto it, as both write onto one terminal. */
+  private pending: string = '';
 
   /**
    * Absorbs one raw write, splitting it into stripped, stored lines.
@@ -84,14 +101,26 @@ export class FaceLogRing {
    * discards what preceded it on the line rather than appending, so a
    * thousand frames stay one line, not one enormous one.
    *
-   * @param chunk - The text a hijacked stdout/stderr write carried.
+   * @param chunk - The text (or UTF-8 bytes) a hijacked write carried.
+   * @param channel - Which stream wrote it.
    */
-  public push(chunk: string): void {
-    const text: string = this.pending + chunk.replace(ESCAPE_PATTERN, '');
-    const parts: string[] = text.split('\n');
-    this.pending = (parts.pop() ?? '').split('\r').pop() ?? '';
+  public push(chunk: string | Uint8Array, channel: FaceChannel = 'out'): void {
+    const stream: AnsiPlainStream = this.streams[channel];
+    this.words_take(typeof chunk === 'string' ? stream.chunk_push(chunk) : stream.bytes_push(chunk));
+  }
+
+  /**
+   * Puts words on the screen's lines: ended lines into the ring, the rest pending.
+   *
+   * @param words - The words, escapes already read out.
+   */
+  private words_take(words: string): void {
+    const parts: string[] = (this.pending + words).split('\n');
+    // The pending part keeps a carriage return it ends on: a `\n` after it makes `\r\n`, one line end, not a redraw.
+    const rest: string = parts.pop() ?? '';
+    this.pending = rest.endsWith('\r') ? `${lineText_read(rest)}\r` : lineText_read(rest);
     for (const part of parts) {
-      const line: string = part.split('\r').pop() ?? '';
+      const line: string = lineText_read(part);
       this.lines.push(line);
       this.unflushed += 1;
     }
@@ -115,9 +144,17 @@ export class FaceLogRing {
   /**
    * Returns and forgets the lines not yet replayed into the normal buffer.
    *
+   * @param final - True when the screen is handed back for good: the streams
+   *   end, and the line not yet ended is replayed too, so nothing visible is lost.
    * @returns The unflushed lines, oldest first.
    */
-  public drain(): string[] {
+  public drain(final: boolean = false): string[] {
+    if (final) {
+      this.words_take(this.streams.out.stream_end() + this.streams.err.stream_end());
+      // What stands on the line is replayed: a carriage return it ends on moved the cursor, not the words.
+      if (this.pending.endsWith('\r')) this.pending = this.pending.slice(0, -1);
+      if (this.pending !== '') this.words_take('\n');
+    }
     const drained: string[] = this.unflushed === 0 ? [] : this.lines.slice(-this.unflushed);
     this.unflushed = 0;
     return drained;
@@ -282,13 +319,12 @@ export function face_isActive(): boolean {
 function writes_hijack(): void {
   if (state === null) return;
   const active: FaceState = state;
-  const capture = ((chunk: string | Uint8Array): boolean => {
-    const text: string = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
-    active.ring.push(text);
+  const capture = (channel: FaceChannel): typeof process.stdout.write => (chunk: string | Uint8Array): boolean => {
+    active.ring.push(chunk, channel);
     return true;
-  }) as typeof process.stdout.write;
-  process.stdout.write = capture;
-  process.stderr.write = capture as typeof process.stderr.write;
+  };
+  process.stdout.write = capture('out');
+  process.stderr.write = capture('err');
 }
 
 /** Restores the terminal's own writes. */
@@ -357,7 +393,9 @@ function text_drop(): void {
   }
   writes_restore();
   state.realOut('\x1b[?1049l\x1b[?25h');
-  for (const line of state.ring.drain()) {
+  // The writers go back to the terminal: both captures end here, their visible part-line replayed, so no sequence or
+  // line stays open across the handoff to swallow what the face cages when it comes back.
+  for (const line of state.ring.drain(true)) {
     state.realOut(line + '\n');
   }
   state.realOut(chalk.gray('[face] any key returns to the console face; Ctrl-C stops the daemon\n'));
@@ -493,8 +531,8 @@ export function face_stop(): void {
   writes_restore();
   if (state.mode === 'face') state.realOut('\x1b[?1049l\x1b[?25h');
   // Lines still caged in the ring (a dying boot's abort reason, say) land
-  // in the normal buffer rather than vanishing with the face.
-  for (const line of state.ring.drain()) {
+  // in the normal buffer rather than vanishing with the face, a line not yet ended too.
+  for (const line of state.ring.drain(true)) {
     state.realOut(line + '\n');
   }
   process.stdin.off('data', state.keyHandler);

@@ -38,10 +38,6 @@
     "max-depth": 2,
     "sonarjs/cognitive-complexity": 4
   },
-  "packages/menu": {
-    "complexity": 1,
-    "sonarjs/cognitive-complexity": 1
-  },
   "packages/orrery": {
     "complexity": 9,
     "max-depth": 5,

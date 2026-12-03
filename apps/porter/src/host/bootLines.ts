@@ -7,6 +7,8 @@
  *
  * @module
  */
+import { ansi_strip } from '@fnndsc/menu';
+
 import type { BootLine, BootListener } from './sessionHost.js';
 
 /** How many lines a boot keeps for a late follower: a daemon writes for as long as it lives. */
@@ -34,8 +36,7 @@ const BOOT_ROW: RegExp = /^\[\s*(OK|RETRY|SKIP|FAIL|PENDING)\s*\]\s+(\S+)/;
  * bootRow_parse('[PENDING] Public  Warming /PUBLIC behind the prompt'); // { label: 'Public', open: true }
  */
 export function bootRow_parse(text: string): BootRow | null {
-  // eslint-disable-next-line no-control-regex
-  const plain: string = text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  const plain: string = ansi_strip(text);
   const match: RegExpExecArray | null = BOOT_ROW.exec(plain);
   if (match === null) return null;
   const tag: string = match[1] as string;

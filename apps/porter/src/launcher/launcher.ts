@@ -22,10 +22,11 @@
  * @module
  */
 import { berthKey_compute, identity_normalise } from '@fnndsc/calypso/berth';
-import { berthCapacity_derive, profileFloor_get, type ChrisProfileFloor, type HostSize } from '@fnndsc/menu';
+import { ansi_strip, berthCapacity_derive, profileFloor_get, type ChrisProfileFloor, type HostSize } from '@fnndsc/menu';
+
 import type { BerthAccess } from '../host/sessionHost.js';
 import { bootLine_redact } from '../host/bootLines.js';
-import type { DockerAnswer, DockerApi, LogFollow, LogLineSink } from './docker.js';
+import { DockerLogLines, type DockerAnswer, type DockerApi, type LogFollow, type LogLineSink } from './docker.js';
 import { capacityRefusal_words, type BerthPolicy, type BerthRoom } from './policy.js';
 
 /**
@@ -570,8 +571,7 @@ const LAST_WORDS_WAIT_MS: number = 1_000;
  * lastWords_join(['[ OK ] CUBE', '', '[FAIL] Plugins none']); // '[ OK ] CUBE / [FAIL] Plugins none'
  */
 export function lastWords_join(lines: ReadonlyArray<string>): string {
-  // eslint-disable-next-line no-control-regex
-  return lines.map((line: string): string => line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim()).filter((line: string): boolean => line !== '').slice(-3).join(' / ') || 'no words';
+  return lines.map((line: string): string => ansi_strip(line).trim()).filter((line: string): boolean => line !== '').slice(-3).join(' / ') || 'no words';
 }
 
 /** What the engine's pull stream says when the registry gave an image the host did not hold. */
@@ -1264,11 +1264,13 @@ export class BerthLauncher {
    * @returns The lines, joined.
    */
   private async logsTail_read(container: string): Promise<string> {
-    const docker: DockerApi = this.options.docker;
-    const answer: DockerAnswer = await docker.call('GET', `/containers/${container}/logs?stdout=true&stderr=true&tail=6`);
-    // The log is the engine's multiplexed stream: its frame headers are control bytes, taken out; the lines stay.
-    // eslint-disable-next-line no-control-regex
-    const text: string = typeof answer.body === 'string' ? answer.body.replace(/[\u0000-\u0009\u000b-\u001f]/g, '') : '';
-    return text.split('\n').map((line: string): string => line.trim()).filter((line: string): boolean => line !== '').slice(-3).join(' / ') || 'no words';
+    // The engine's multiplexed stream, read by its frames in their order (stdout and stderr interleaved as written),
+    // each stream decoded as its own text; the lines are said as the followed ones are, the token taken out.
+    const raw: Buffer = await this.options.docker.bytes_get(`/containers/${container}/logs?stdout=true&stderr=true&tail=6`);
+    const lines: string[] = [];
+    const reader: DockerLogLines = new DockerLogLines((line: string): void => { lines.push(bootLine_redact(line)); });
+    reader.chunk_take(raw);
+    reader.end();
+    return lastWords_join(lines);
   }
 }

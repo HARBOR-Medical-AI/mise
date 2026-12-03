@@ -10,7 +10,8 @@
  * A module of the host: the host hands in the catalogue bindings and RUN
  * as hooks; the module keeps the dive in progress.
  */
-import { DAG_MODEL_KINDS, PLUGIN_INFO_MODEL_KIND, pipelineDiagramModelSchema, pluginInfoModelSchema, type PipelineDiagramNode, type PluginInfoModel, type PluginParameter, path_quote, arg_quote } from '@fnndsc/menu';
+import { ansi_present, DAG_MODEL_KINDS, PLUGIN_INFO_MODEL_KIND, pipelineDiagramModelSchema, pluginInfoModelSchema, type PipelineDiagramNode, type PluginInfoModel, type PluginParameter, path_quote, arg_quote } from '@fnndsc/menu';
+
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { ansi_renderHtml, html_escape } from '../console/ansi.js';
 import type { FilesPanel } from '../features/files/panel.js';
@@ -86,7 +87,7 @@ export interface BinView {
  * @returns HTML.
  */
 export function binText_highlight(text: string): string {
-  if (/\x1b\[/.test(text)) return ansi_renderHtml(text);
+  if (ansi_present(text)) return ansi_renderHtml(text);
   return html_escape(text)
     .replace(/(&quot;[^&]*&quot;)/g, '<span class="man-str">$1</span>')
     .replace(/(^|\s)(--?[a-zA-Z][\w-]*)/g, '$1<span class="man-flag">$2</span>')

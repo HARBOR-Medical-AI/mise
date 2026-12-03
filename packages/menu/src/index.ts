@@ -417,3 +417,16 @@ export {
 } from './script.js';
 export { SERIES_FOLDER_PATTERN, PACS_TREE_ROOT, seriesFolder_is } from './seriesFolder.js';
 export { arg_quote, word_write, path_quote, path_write, home_path, line_split, line_tokens, script_lines, script_commands } from './line.js';
+export {
+  AnsiTokenizer,
+  ANSI_PAYLOAD_KEPT_BYTES,
+  ANSI_PARAMETERS_KEPT,
+  type AnsiToken,
+  type AnsiTextToken,
+  type AnsiSgrToken,
+  type AnsiCursorToken,
+  type AnsiControlToken,
+  type AnsiControlFamily,
+} from './ansi/grammar.js';
+export { AnsiPlainStream, ansi_tokenize, ansi_strip, ansi_width, ansi_present, ansiTokens_merge } from './ansi/plain.js';
+export { TERMINAL_STATE_OSC, TERMINAL_STATES, terminalState_isRunning, terminalState_render, terminalState_parse, type TerminalState } from './ansi/terminalState.js';

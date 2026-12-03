@@ -15,6 +15,7 @@
  * Exits 1 on any difference.
  */
 const { run_capture } = await import('@fnndsc/chili/run.js');
+const { ansi_strip } = await import('@fnndsc/menu');
 const { CHILI_HOST_WORDS, chiliLine_read } = await import('../dist/chris/chiliDelegate.js');
 
 /** The help chili prints for a command line, as text without colour. */
@@ -32,7 +33,7 @@ async function help_read(argv) {
     process.stdout.write = out;
     process.stderr.write = err;
   }
-  return `${said.out}${said.err}${written.join('')}`.replace(/\x1b\[[0-9;]*m/g, '');
+  return ansi_strip(`${said.out}${said.err}${written.join('')}`);
 }
 
 /** The entries of one section of a help page (`Commands:`, `Options:`): the first word of each entry's line. */

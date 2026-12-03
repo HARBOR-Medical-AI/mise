@@ -26,6 +26,21 @@ const CUBE: string = 'http://cube.example.org/api/v1/';
 const SECRET: string = 's'.repeat(40);
 
 /** An engine in memory: networks with their members, volumes with their labels, containers, the commands run in them and what they read on stdin. */
+/**
+ * One frame of the engine's multiplexed log: the stream, three zeros, the length, the bytes.
+ *
+ * @param stream - 1 stdout, 2 stderr.
+ * @param payload - The frame's text or bytes.
+ * @returns The frame.
+ */
+function dockerFrame_make(stream: number, payload: string | Buffer): Buffer {
+  const body: Buffer = typeof payload === 'string' ? Buffer.from(payload, 'utf-8') : payload;
+  const head: Buffer = Buffer.alloc(8);
+  head[0] = stream;
+  head.writeUInt32BE(body.length, 4);
+  return Buffer.concat([head, body]);
+}
+
 class FakeDocker implements DockerApi {
   networks: Map<string, { options: Record<string, string>; members: Set<string> }> = new Map();
   volumes: Map<string, Record<string, string>> = new Map();
@@ -59,6 +74,8 @@ class FakeDocker implements DockerApi {
   wireBodies: Map<string, unknown> = new Map();
   /** Each container's log, a line each; absent: nothing written. */
   logs: Map<string, string[]> = new Map();
+  /** A container's log as the engine would frame it, instead of its lines; absent: its lines, each a stdout frame. */
+  logFrames: Map<string, Buffer> = new Map();
   /** Who follows each container's log, and how each follow ends. */
   private followers: Map<string, Set<{ onLine: LogLineSink; settle: () => void }>> = new Map();
 
@@ -111,6 +128,15 @@ class FakeDocker implements DockerApi {
   /** What a pull that lands says last. */
   pullSays: string = 'Status: Image is up to date for the image';
   private serial: number = 2;
+
+  async bytes_get(path: string): Promise<Buffer> {
+    this.calls.push(`GET ${path.split('?')[0]}`);
+    const name: string = path.split('/')[2] ?? '';
+    const framed: Buffer | undefined = this.logFrames.get(name);
+    if (framed !== undefined) return framed;
+    const tail: number = Number(new URLSearchParams(path.split('?')[1] ?? '').get('tail') ?? '0');
+    return Buffer.concat((this.logs.get(name) ?? []).slice(-tail).map((line: string): Buffer => dockerFrame_make(1, `${line}\n`)));
+  }
 
   async call(method: string, path: string, body?: unknown): Promise<DockerAnswer> {
     const [route = '', query = ''] = path.split('?');
@@ -787,6 +813,29 @@ describe('the launcher over an engine', () => {
       docker.log_end(names.container);
     }, 40);
     await expect(launcher.start({ user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 'ana-token' })).rejects.toMatchObject({ status: 502, message: 'the berth stopped as it started: [!] could not reach CUBE' });
+  });
+
+  it('says a stopped berth\'s last words from its framed log: frames in order, a character cut across frames whole, colour and token out (SD8)', async () => {
+    const launcher: BerthLauncher = launcher_make(docker);
+    const names: BerthNames = berthNames_derive('mbw', ANA, 'ana');
+    docker.silent = true;
+    const long: string = `[ OK ]    Plugins      ${'p'.repeat(128 - 24)}\n`;
+    expect(Buffer.byteLength(long)).toBe(128);
+    const accented: Buffer = Buffer.from('[ OK ]    Café         ready\n', 'utf-8');
+    const cut: number = accented.indexOf(0xc3) + 1;
+    docker.logFrames.set(names.container, Buffer.concat([
+      dockerFrame_make(1, 'starting\n'),
+      dockerFrame_make(1, long),
+      dockerFrame_make(2, accented.subarray(0, cut)),
+      dockerFrame_make(1, '    token:     0123456789abcdef0123456789abcdef\n'),
+      dockerFrame_make(2, accented.subarray(cut)),
+      dockerFrame_make(2, '\x1b[31m[!]\x1b[0m could not reach CUBE\x1b]8;;https://x\x07\n'),
+    ]));
+    setTimeout((): void => { docker.containers.get(names.container)!.running = false; docker.log_end(names.container); }, 40);
+    await expect(launcher.start({ user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 'ana-token' })).rejects.toMatchObject({
+      status: 502,
+      message: 'the berth stopped as it started: token:     (held by the porter) / [ OK ]    Café         ready / [!] could not reach CUBE',
+    });
   });
 
   it('refuses a berth still writing at the ceiling that never answered, saying so', async () => {

@@ -26,7 +26,7 @@ import { listingCache_get } from '../../core/filesystem.js';
 import type { ListingCache } from '../../core/backend.js';
 import { session } from '../../session/index.js';
 import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
-import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
@@ -122,12 +122,12 @@ function longHandles_add(rendered: string, listings: ReadonlyArray<LsListing>): 
   const handles: NumberedHandle[] = answerNumbering_derive('fs.listing', listings) ?? [];
   if (handles.length === 0) return rendered;
   const lines: string[] = rendered.split('\n');
-  const entry = (line: string): boolean => /^[dl-] /.test(line.replace(/\x1b\[[0-9;]*m/g, ''));
-  if (lines.filter(entry).length !== handles.length) return rendered;
+  const entry_is = (line: string): boolean => /^[dl-] /.test(ansi_strip(line));
+  if (lines.filter(entry_is).length !== handles.length) return rendered;
   const width: number = Math.max(...handles.map((handle: NumberedHandle): number => handle_word(handle).length));
   let at: number = 0;
   const out: string[] = lines.map((line: string): string => {
-    if (!entry(line)) return line;
+    if (!entry_is(line)) return line;
     const handle: NumberedHandle | undefined = handles[at++];
     return `${chalk.cyan((handle === undefined ? '' : handle_word(handle)).padEnd(width))}  ${line}`;
   });

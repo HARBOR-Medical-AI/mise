@@ -37,7 +37,7 @@
  * @module
  */
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import { word_write } from '@fnndsc/menu';
+import { ansi_strip, AnsiPlainStream, word_write } from '@fnndsc/menu';
 import type { BuildCall } from '../cloud/builder.js';
 import { shWord_quote } from '../vm/quoting.js';
 import { vmRemote_open, type RemoteAnswer, type VmRemote } from '../vm/remote.js';
@@ -221,17 +221,6 @@ export function pluginPlanScript_render(ask: PluginSyncAsk, url: string): string
  */
 export function pluginApplyScript_render(plan: PluginPlanRead, url: string): string {
   return script_render('apply', applyLine_render(plan), `chris@${url}`, { source: plan.source, ...(plan.commit !== null ? { ref: plan.commit } : {}) });
-}
-
-/**
- * Text without its terminal colours.
- *
- * @param text - The text.
- * @returns It, plain.
- */
-function ansi_strip(text: string): string {
-  // eslint-disable-next-line no-control-regex -- the colour codes start with ESC
-  return text.replace(/\x1b\[[0-9;]*m/g, '');
 }
 
 /**
@@ -438,9 +427,11 @@ export function chrisPluginApplyRun_make(vm: string, url: string, plan: PluginPl
     const call: BuildCall = { log: (line: string): void => context.log_write(line), signal: context.signal };
     const remote: VmRemote = await remote_open(vm, deps, call);
     context.log_write(`syncing plugins on ${vm} from ${plan.label}${plan.commit !== null ? ` (${plan.commit})` : ''}`);
+    // One stream for the run's output: a colour code cut across two chunks is read whole, never as words.
+    const plain: AnsiPlainStream = new AnsiPlainStream();
     let pending: string = '';
     const watch = (chunk: string): void => {
-      pending += ansi_strip(chunk);
+      pending += plain.chunk_push(chunk);
       const lines: string[] = pending.split('\n');
       pending = lines.pop() ?? '';
       for (const line of lines) if (/^(added|failed)\s/.test(line.trim())) context.log_write(line.trim());

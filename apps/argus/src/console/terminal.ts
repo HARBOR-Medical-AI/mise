@@ -13,10 +13,12 @@
  *
  * @module
  */
-import { ansi_renderHtml, html_escape } from './ansi.js';
 import { type ProcPromptState, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
+
+import { ansi_renderHtml, html_escape } from './ansi.js';
 import { promptBar_fill, type SegmentColor } from './promptBar.js';
 import type { ExecuteOutcome, OutputChannel } from '../calypso/client.js';
+import { StreamLine } from './streamLine.js';
 
 /** A completion answer from the wire: candidates and the prefix they complete. */
 export interface CompletionAnswer {
@@ -195,10 +197,11 @@ export class ArgusTerminal {
   private streamBlock: HTMLElement | null = null;
   /** The trailing element holding the not-yet-completed stream line. */
   private streamPendingElement: HTMLElement | null = null;
-  /** Raw text of the current stream line, rewound by `\r` and cleared by `\n`. */
-  private streamPendingText: string = '';
-  /** The channel that opened the current stream line, for its styling. */
-  private streamPendingChannel: OutputChannel = 'data';
+  /** The live output's pending line, read through menu's escape grammar. */
+  private readonly streamLine: StreamLine = new StreamLine({
+    line_commit: (html: string): void => { this.streamPendingElement?.insertAdjacentHTML('beforebegin', `${html}\n`); },
+    pending_paint: (html: string): void => { if (this.streamPendingElement !== null) this.streamPendingElement.innerHTML = html; },
+  });
 
   /**
    * Builds the console into a container and wires its input events.
@@ -367,13 +370,9 @@ export class ArgusTerminal {
   }
 
   /**
-   * Writes one live output chunk from the executing command.
-   *
-   * A chunk is not a line. Progress output redraws itself by returning to
-   * column zero with `\r` and rewriting, so the stream is kept as completed
-   * lines plus one pending line: `\n` completes the pending line, `\r`
-   * discards it, and anything else extends it. Without this a spinner's
-   * every frame would append, turning one redrawing line into thousands.
+   * Writes one live output chunk from the executing command: completed
+   * lines go into the transcript, the pending one is repainted in place
+   * (`streamLine.ts` keeps them).
    *
    * @param channel - The producing channel; status renders dimmed.
    * @param chunk - The text chunk.
@@ -383,65 +382,8 @@ export class ArgusTerminal {
     // not part of the record a terminal console keeps.
     if (channel !== 'status') this.mirror_emit(chunk);
     this.stream_ensure();
-    let rest: string = chunk;
-    while (rest.length > 0) {
-      const breakAt: number = rest.search(/[\r\n]/);
-      if (breakAt === -1) {
-        this.pending_extend(channel, rest);
-        break;
-      }
-      this.pending_extend(channel, rest.slice(0, breakAt));
-      // A `\r\n` pair is one line ending, not a rewind followed by a blank
-      // line; only a lone `\r` means the line is about to be rewritten.
-      const isCrLf: boolean = rest[breakAt] === '\r' && rest[breakAt + 1] === '\n';
-      if (rest[breakAt] === '\n' || isCrLf) {
-        this.pending_commit();
-      } else {
-        this.streamPendingText = '';
-      }
-      rest = rest.slice(breakAt + (isCrLf ? 2 : 1));
-    }
-    this.pending_paint();
+    this.streamLine.chunk_write(channel, chunk);
     this.size_fit();
-  }
-
-  /**
-   * Extends the pending line, adopting the channel when the line is new.
-   *
-   * @param channel - The producing channel.
-   * @param text - The text to append (free of line breaks).
-   */
-  private pending_extend(channel: OutputChannel, text: string): void {
-    if (this.streamPendingText.length === 0) {
-      this.streamPendingChannel = channel;
-    }
-    this.streamPendingText += text;
-  }
-
-  /** Moves the pending line into the committed transcript above it. */
-  private pending_commit(): void {
-    this.streamPendingElement?.insertAdjacentHTML('beforebegin', `${this.pending_render()}\n`);
-    this.streamPendingText = '';
-  }
-
-  /** Repaints the pending line in place. */
-  private pending_paint(): void {
-    if (this.streamPendingElement !== null) {
-      this.streamPendingElement.innerHTML = this.pending_render();
-    }
-  }
-
-  /**
-   * Renders the pending line's text with its channel's styling.
-   *
-   * @returns The pending line's HTML, empty when the line is empty.
-   */
-  private pending_render(): string {
-    if (this.streamPendingText.length === 0) {
-      return '';
-    }
-    const html: string = ansi_renderHtml(this.streamPendingText);
-    return this.streamPendingChannel === 'status' ? `<span class="dim">${html}</span>` : html;
   }
 
   /**
@@ -950,8 +892,7 @@ export class ArgusTerminal {
       this.output.appendChild(block);
       this.streamBlock = block;
       this.streamPendingElement = pending;
-      this.streamPendingText = '';
-      this.streamPendingChannel = 'data';
+      this.streamLine.state_reset();
     }
     return this.streamBlock;
   }
@@ -964,12 +905,9 @@ export class ArgusTerminal {
    * already erased it, in which case there is nothing to keep.
    */
   private stream_close(): void {
-    if (this.streamPendingText.length > 0) {
-      this.pending_commit();
-    }
+    this.streamLine.stream_close();
     this.streamPendingElement?.remove();
     this.streamPendingElement = null;
-    this.streamPendingText = '';
     this.streamBlock = null;
   }
 

@@ -33,6 +33,13 @@ export interface ListingLook {
   readonly kinds: ReadonlyArray<ItemKindLook>;
   /** Colours one name by its type. */
   readonly name_colorize: (name: string, type: string) => string;
+  /**
+   * The columns a coloured name takes. The look that colours a name measures
+   * it: fond reads no escape sequence itself (the grammar is menu's, and fond
+   * depends on no `@fnndsc` package), so a look whose names carry escapes
+   * measures them with menu's `ansi_width`.
+   */
+  readonly name_width: (coloured: string) => number;
 }
 
 /** The kinds every listing knows. */
@@ -47,6 +54,7 @@ export const LISTING_CORE_KINDS: ReadonlyArray<ItemKindLook> = [
 export const LISTING_LOOK_PLAIN: ListingLook = {
   kinds: LISTING_CORE_KINDS,
   name_colorize: (name: string): string => name,
+  name_width: (coloured: string): number => coloured.length,
 };
 
 /** The narrowest the long view's owner column is. */
@@ -149,13 +157,18 @@ function name_format(item: VFSItem, look: ListingLook): string {
 }
 
 /**
- * A string's length on screen, its ANSI codes left out.
+ * The columns one item's name takes as a listing shows it: measured as the
+ * look coloured it, plus the `/` a container ends in and the version after
+ * it, which fond adds and counts itself.
  *
- * @param str - The string.
- * @returns How many columns it takes.
+ * @param item - The item.
+ * @param look - The listing's look.
+ * @returns The columns.
  */
-function string_lengthVisible(str: string): number {
-  return str.replace(/\u001b\[[0-9;]*m/g, '').length;
+function nameWidth_measure(item: VFSItem, look: ListingLook): number {
+  const container: number = kind_find(look, item.type)?.container === true ? 1 : 0;
+  const version: number = item.version ? item.version.length + 3 : 0;
+  return look.name_width(look.name_colorize(item.name, item.type)) + container + version;
 }
 
 /**
@@ -182,7 +195,8 @@ export function grid_render(items: VFSItem[], options: ListingViewOptions = {}, 
   const termWidth: number = process.stdout.columns || 80;
   const padding: number = 2;
 
-  const maxLen: number = Math.max(...formattedItems.map(string_lengthVisible));
+  const widths: number[] = items.map((item: VFSItem): number => nameWidth_measure(item, look));
+  const maxLen: number = Math.max(...widths);
   // Cap colWidth at termWidth so padding never causes a terminal line wrap.
   const colWidth: number = Math.min(maxLen + padding, termWidth);
   const cols: number = Math.max(1, Math.floor(termWidth / colWidth));
@@ -190,8 +204,7 @@ export function grid_render(items: VFSItem[], options: ListingViewOptions = {}, 
   let output: string = '';
   for (let i: number = 0; i < formattedItems.length; i++) {
     const item: string = formattedItems[i];
-    const visibleLen: number = string_lengthVisible(item);
-    const padLen: number = Math.max(0, colWidth - visibleLen);
+    const padLen: number = Math.max(0, colWidth - (widths[i] ?? 0));
 
     output += item + ' '.repeat(padLen);
 
@@ -217,10 +230,7 @@ export function long_render(items: VFSItem[], options: ListingViewOptions = {}, 
 
   // Calculate max name width for alignment
   const maxNameWidth: number = Math.max(
-    ...items.map((item: VFSItem): number => {
-      const visibleLen: number = string_lengthVisible(name_format(item, look));
-      return item.version ? visibleLen + item.version.length + 3 : visibleLen;
-    }),
+    ...items.map((item: VFSItem): number => nameWidth_measure(item, look)),
   );
 
   // Owners pad to the widest in the listing, never narrower than ten, so a
@@ -242,7 +252,7 @@ export function long_render(items: VFSItem[], options: ListingViewOptions = {}, 
     if (item.version) nameStr += ` (${item.version})`;
 
     // Pad name to max width for alignment
-    const nameVisibleLen: number = string_lengthVisible(nameStr);
+    const nameVisibleLen: number = nameWidth_measure(item, look);
     const namePadding: string = ' '.repeat(Math.max(0, maxNameWidth - nameVisibleLen));
 
     let line: string = `${typeChar} ${owner} ${sizeStr} ${dateStr} ${nameStr}${namePadding}`;

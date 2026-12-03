@@ -63,6 +63,19 @@ async function game_open(bridge: TrekBridge): Promise<void> {
 }
 
 describe('the bridge', () => {
+  it('reads the engine\'s text as one stream: a colour code cut across two writes never prints, the bell is not words', async () => {
+    const { bridge } = bridge_make();
+    const harness = bridge.harness_get();
+    harness.text_take('\x1b[3');
+    harness.text_take('1mKlingon\ud83d');
+    harness.text_take('\ude00\x1b[0m at 1,7 fires\x07\n');
+    await bridge.frames_settle();
+    const lines: string[] = [...bridge.root.querySelectorAll('.tb-log-line')].map((one: Element): string => one.textContent ?? '');
+    expect(lines.some((one: string): boolean => one.includes('Klingon😀 at 1,7 fires'))).toBe(true);
+    expect(lines.some((one: string): boolean => /\[3|1m|\x07/.test(one))).toBe(false);
+    bridge.root.remove();
+  });
+
   it('draws the shown state: the condition, the scan with one ship wearing its shield ring, the legend, the chart, the devices', async () => {
     const { bridge } = bridge_make();
     bridge.harness_get().event_take('games.trek.state', shown[0]);

@@ -3,12 +3,14 @@
  */
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { ansi_strip } from '@fnndsc/menu';
+import { textChunkings_list } from '@fnndsc/menu/ansi';
 import {
-  ansi_strip,
   StdoutSink,
   BufferSink,
   CaptureSink,
   PipeCaptureSink,
+  TeeSink,
   sink_get,
   sink_set,
   sink_dataLine,
@@ -295,16 +297,81 @@ describe('sinkScope_run', () => {
   });
 });
 
-describe('ansi_strip', () => {
-  it('removes SGR color sequences', () => {
-    expect(ansi_strip('\x1b[32mgreen\x1b[0m plain')).toBe('green plain');
+describe('the pipe and tee boundary reads text as one stream', () => {
+  const text: string = '\x1b[32mgreen\x1b[0m plain😀 \x1b]8;;https://x\x07link\x1b]8;;\x07 \x1b[K\x1b[2Jtext\x1b[1;31mred\x1bPq#0~\x1b\\é👩‍💻\n';
+  /** The words a reader sees: the oracle, written out, not the grammar's reading. */
+  const words: string = 'green plain😀 link textredé👩‍💻\n';
+
+  it('a pipe keeps the words whole however the writes cut the text', () => {
+    for (const chunks of textChunkings_list(text, 3)) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      for (const chunk of chunks) pipe.data_write(chunk);
+      // Bytes, not decoded text: a pair cut between its halves would encode as two U+FFFD and still decode to a string.
+      expect(pipe.buffer_get()).toEqual(Buffer.from(words, 'utf-8'));
+      expect(ansi_strip(text)).toBe(words);
+    }
   });
 
-  it('removes cursor and erase sequences', () => {
-    expect(ansi_strip('\x1b[K\x1b[2Jtext\x1b[1;31mred')).toBe('textred');
+  it('a tee keeps the same words and hands the live sink every write as it came', () => {
+    for (const chunks of textChunkings_list(text, 4)) {
+      const live: BufferSink = new BufferSink();
+      const handed: Array<string | Buffer> = [];
+      const write = live.data_write.bind(live);
+      live.data_write = (chunk: string | Buffer): void => { handed.push(chunk); write(chunk); };
+      const tee: TeeSink = new TeeSink(live);
+      for (const chunk of chunks) tee.data_write(chunk);
+      expect(tee.text_get()).toBe(words);
+      expect(handed).toEqual(chunks);
+    }
   });
 
-  it('leaves plain text untouched', () => {
-    expect(ansi_strip('just text\n')).toBe('just text\n');
+  it('a binary write ends the text before it: an open sequence is dropped, the bytes kept exactly', () => {
+    const pipe: PipeCaptureSink = new PipeCaptureSink();
+    const binary: Buffer = Buffer.from([0x1b, 0x5b, 0x33, 0x32, 0x6d, 0x00, 0xff]);
+    pipe.data_write('ok\x1b[3');
+    pipe.data_write(binary);
+    pipe.data_write('2mafter');
+    expect([...pipe.buffer_get()]).toEqual([...Buffer.from('ok'), ...binary, ...Buffer.from('2mafter')]);
+  });
+
+  it('a pair a sequence stands between is kept whole, the same bytes whatever the cut, across a snapshot too', () => {
+    const text: string = 'a\ud83d\x1b[31m\ude00b\ud83d\x1b]0;t\x07\ude00';
+    const words: Buffer = Buffer.from('a😀b😀', 'utf-8');
+    for (const chunks of textChunkings_list(text, 8)) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      const tee: TeeSink = new TeeSink(new BufferSink());
+      for (const chunk of chunks) {
+        pipe.data_write(chunk);
+        tee.data_write(chunk);
+        pipe.buffer_get();
+      }
+      expect(pipe.buffer_get()).toEqual(words);
+      expect(tee.text_get()).toBe('a😀b😀');
+    }
+  });
+
+  it('a binary write ends the text as whole text would: a lone half before it is U+FFFD either way', () => {
+    const binary: Buffer = Buffer.from([0xff]);
+    for (const chunks of [['a\ud83d\x1b[31m'], ['a\ud83d', '\x1b[31m'], ['a', '\ud83d\x1b[', '31m']]) {
+      const pipe: PipeCaptureSink = new PipeCaptureSink();
+      for (const chunk of chunks) pipe.data_write(chunk);
+      pipe.data_write(binary);
+      expect(pipe.buffer_get()).toEqual(Buffer.concat([Buffer.from('a\ufffd', 'utf-8'), binary]));
+    }
+  });
+
+  it('reading what was kept is a snapshot: it neither ends nor resets a sequence or a character the writes are in', () => {
+    const pipe: PipeCaptureSink = new PipeCaptureSink();
+    pipe.data_write('a\x1b[');
+    expect(pipe.buffer_get()).toEqual(Buffer.from('a'));
+    pipe.data_write('31mb\ud83d');
+    expect(pipe.buffer_get()).toEqual(Buffer.from('ab\ud83d', 'utf-8'));
+    pipe.data_write('\ude00');
+    expect(pipe.buffer_get()).toEqual(Buffer.from('ab😀', 'utf-8'));
+    const tee: TeeSink = new TeeSink(new BufferSink());
+    tee.data_write('x\x1b]8;;u');
+    expect(tee.text_get()).toBe('x');
+    tee.data_write('rl\x07y');
+    expect(tee.text_get()).toBe('xy');
   });
 });

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type JobContext, type LineStatusProvider, type PromptRequest } from '@fnndsc/brasa/core';
 import { LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
+import { textChunkings_list } from '@fnndsc/menu/ansi';
 import type { CloudDriver, CloudPrice, ResourceCounts, ServicePrices } from '../src/cloud/driver.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { FakeBuildWorld, FakeCloudBuilder } from '../src/cloud/fake/builder.js';
@@ -178,6 +179,18 @@ describe('the plugin sync script and what it prints', () => {
     expect(pluginSyncReceipt_parse('added  pl-a 1.0\n\x1b[32m1 added, 3 skipped, 1 reported, 0 failed.\x1b[39m\n')).toEqual({ added: 1, skipped: 3, reported: 1, failed: 0, stopped: false });
     expect(pluginSyncReceipt_parse('Stopped: 48 added, 0 skipped, 1 reported, 0 failed. 126 never sent; what was added stays\n')).toMatchObject({ added: 48, stopped: true });
     expect(pluginSyncReceipt_parse('nothing\n')).toBeNull();
+  });
+
+  it('reads the run\'s output as one stream: a colour code cut across two chunks never hides a row (Codex r2 #6)', async () => {
+    const said: string = '\x1b[32madded\x1b[0m  pl-a😀 1.0\n\x1b[31mfailed\x1b[0m pl-b: refused\nskipped pl-c\n\x1b[32m1 added, 0 skipped, 0 reported, 1 failed.\x1b[39m\n';
+    for (const chunks of textChunkings_list(said, 9)) {
+      const logged: string[] = [];
+      const job: JobContext = { signal: new AbortController().signal, data: {}, progress_set: (): void => undefined, log_write: (line: string): void => { logged.push(line); }, data_set: (): void => undefined };
+      const remote = { run: async (_line: string, _input?: string, watch?: (chunk: string) => void) => { for (const chunk of chunks) watch?.(chunk); return { code: 0, stdout: said, stderr: '' }; } };
+      const deps = { remote_open: async (): Promise<VmRemote> => remote as unknown as VmRemote } as unknown as DeployDeps;
+      await chrisPluginApplyRun_make('store', 'https://cube.example.org/api/v1/', PLAN, deps, {})(job);
+      expect(logged.slice(1)).toEqual(['added  pl-a😀 1.0', 'failed pl-b: refused', '1 added, 0 skipped, 0 reported, 1 failed']);
+    }
   });
 
   it('streams each plugin into the task\'s log as it lands', async () => {

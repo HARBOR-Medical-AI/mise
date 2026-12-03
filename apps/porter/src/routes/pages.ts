@@ -7,8 +7,9 @@
  * - `GET /device` — where a human types the code chell showed.
  * - `GET /greet/<key>` — the greeter: the brain awake and the boot rows arriving, until `ready` hands the browser
  *   to the session.
- * - `GET /greeter/brain.js`, `/greeter/ansi.js` — the wire package's own modules, served from where they are
- *   installed, so the greeter draws the brain and the rows from the same source the console does.
+ * - `GET /greeter/logo/brain.js`, `/greeter/ansi/ansi.js` — the wire package's own modules, served from where they
+ *   are installed, with the modules they import (`ansi/grammar.js`, `ansi/plain.js`, …) at the paths the package lays
+ *   them out in, so the greeter draws the brain and the rows from the same source the console does.
  *
  * Key components:
  * - pageRoutes_register: registers the pages on an application.
@@ -24,6 +25,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -71,16 +73,9 @@ function greeterRoutes_register(app: FastifyInstance, door: DoorContext): void {
     return greetPage_render(config.cubeUrl, key);
   });
 
-  // The greeter's two modules: the wire package's own, from where they are
-  // installed. Read once; a porter does not restart for a menu upgrade.
-  const greeterModules: Record<string, GreeterModule> = {
-    'brain.js': { type: 'text/javascript; charset=utf-8', source: readFileSync(fileURLToPath(import.meta.resolve('@fnndsc/menu/logo')), 'utf-8') },
-    'ansi.js': { type: 'text/javascript; charset=utf-8', source: readFileSync(fileURLToPath(import.meta.resolve('@fnndsc/menu/ansi')), 'utf-8') },
-    // The door wears the surface's own mark on its tab.
-    'favicon.svg': { type: 'image/svg+xml', source: FAVICON_SVG },
-  };
-  app.get('/greeter/:name', async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
-    const name: string = (request.params as { name: string }).name;
+  const greeterModules: Record<string, GreeterModule> = greeterModules_read();
+  app.get('/greeter/*', async (request: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+    const name: string = (request.params as Record<string, string>)['*'] ?? '';
     const served: GreeterModule | undefined = greeterModules[name];
     if (served === undefined) {
       return reply.code(404).send({ error: 'no such greeter module' });
@@ -88,6 +83,31 @@ function greeterRoutes_register(app: FastifyInstance, door: DoorContext): void {
     void reply.type(served.type);
     return served.source;
   });
+}
+
+/** The wire package's modules the greeter loads, and those they import, at their paths in its build. */
+const GREETER_MENU_MODULES: ReadonlyArray<string> = [
+  'logo/brain.js', 'ansi/ansi.js', 'ansi/grammar.js', 'ansi/plain.js', 'ansi/chunkings.js', 'ansi/terminalState.js',
+];
+
+/**
+ * The greeter's modules: the wire package's own, from where they are
+ * installed, each at its path in the package's build so the imports between
+ * them resolve in the browser as they do on disk; and the door's mark. Read
+ * once; a porter does not restart for a menu upgrade.
+ *
+ * @returns The modules, by their path under `/greeter/`.
+ */
+function greeterModules_read(): Record<string, GreeterModule> {
+  const built: string = dirname(dirname(fileURLToPath(import.meta.resolve('@fnndsc/menu/ansi'))));
+  const modules: Record<string, GreeterModule> = {
+    // The door wears the surface's own mark on its tab.
+    'favicon.svg': { type: 'image/svg+xml', source: FAVICON_SVG },
+  };
+  for (const module of GREETER_MENU_MODULES) {
+    modules[module] = { type: 'text/javascript; charset=utf-8', source: readFileSync(join(built, module), 'utf-8') };
+  }
+  return modules;
 }
 
 /**

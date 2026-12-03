@@ -91,8 +91,8 @@ function shell_render(shell: GreeterShell): string {
   ${shell.body}
 </main>
 <script type="module">
-import { logo_frameRender } from '${shell.root}greeter/brain.js';
-import { ansi_renderHtml } from '${shell.root}greeter/ansi.js';
+import { logo_frameRender } from '${shell.root}greeter/logo/brain.js';
+import { ansi_renderHtml } from '${shell.root}greeter/ansi/ansi.js';
 const brain = document.getElementById('brain');
 const brain_draw = (frame, resting) => { brain.innerHTML = ansi_renderHtml(logo_frameRender(frame, resting).join('\\n')); };
 ${shell.script}

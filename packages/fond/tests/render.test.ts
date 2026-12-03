@@ -63,6 +63,7 @@ describe('a listing with a backend look', () => {
   const look: ListingLook = {
     kinds: [...LISTING_CORE_KINDS, { type: 'job', mark: 'j', container: true, sizeColumn: (it: VFSItem): string | null => (it.status ? `<${it.status}>` : null) }],
     name_colorize: (name: string, type: string): string => (type === 'job' ? chalk.yellow(name) : name),
+    name_width: (coloured: string): number => plain(coloured).length,
   };
 
   it('uses its kinds: their marks, containers and size column', () => {
@@ -112,7 +113,7 @@ describe('itemType_isContainer', () => {
     expect(itemType_isContainer(LISTING_LOOK_PLAIN, 'vfs')).toBe(true);
     expect(itemType_isContainer(LISTING_LOOK_PLAIN, 'file')).toBe(false);
     expect(itemType_isContainer(LISTING_LOOK_PLAIN, 'compartment')).toBe(false);
-    const look = { kinds: [...LISTING_CORE_KINDS, { type: 'compartment', mark: 'c', container: true }, { type: 'shape', mark: 's' }], name_colorize: (name: string): string => name };
+    const look = { kinds: [...LISTING_CORE_KINDS, { type: 'compartment', mark: 'c', container: true }, { type: 'shape', mark: 's' }], name_colorize: (name: string): string => name, name_width: (coloured: string): number => coloured.length };
     expect(itemType_isContainer(look, 'compartment')).toBe(true);
     expect(itemType_isContainer(look, 'shape')).toBe(false);
   });

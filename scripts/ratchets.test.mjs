@@ -180,17 +180,40 @@ const scripts = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scr
 const NO_EXPECT = "test('nothing is expected', () => { const a = 1; void a; });\n";
 const SEAM = "import Client from '@fnndsc/chrisapi';\nexport const client = Client;\n";
 const CLEAN_TEST = "test('one is one', () => { expect(1).toBe(1); });\n";
+// An escape regex outside menu's grammar, an escape written raw, and one an inline comment tries to excuse; writing an
+// escape is clean.
+const ESCAPE_REGEX = "export const strip = (text) => text.replace(/\\x1b\\[[0-9;]*m/g, '');\n";
+const ESCAPE_RAW = "export const strip = (text) => text.replace(/\x1b\\[[0-9;]*m/g, '');\n";
+const ESCAPE_EXCUSED = `// eslint-disable-next-line no-restricted-syntax -- trying\n${ESCAPE_REGEX}`;
+const ESCAPE_CLEAN = "export const red = (text) => `\\x1b[31m${text}\\x1b[0m`;\n";
+const SEAM_CONFIGS = ['eslint.seam.config.mjs', 'eslint.escapes.config.mjs'];
+// The escape guard reaches the package and app scripts too: a clean one in each, so every pattern of the command matches.
+const SEAM_SCRIPTS = [['packages/alpha/scripts/clean.mjs', 'export const one = 1;\n'], ['apps/beta/scripts/clean.mjs', 'export const one = 1;\n']];
 const lints = [
-  { script: 'lint:tests', config: 'eslint.tests.config.mjs', rule: 'jest/expect-expect', text: NO_EXPECT, clean: CLEAN_TEST,
+  { script: 'lint:tests', configs: ['eslint.tests.config.mjs'], rule: 'jest/expect-expect', text: NO_EXPECT, clean: CLEAN_TEST, extra: [],
     planted: ['packages/alpha/tests/planted.test.ts', 'packages/alpha/test/planted.test.js', 'apps/beta/tests/unit/planted.test.ts', 'apps/beta/test/planted.test.js'] },
-  { script: 'lint:seam', config: 'eslint.seam.config.mjs', rule: 'no-restricted-imports', text: SEAM, clean: 'export const one = 1;\n',
+  { script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-imports', text: SEAM, clean: 'export const one = 1;\n', extra: SEAM_SCRIPTS,
     planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts'] },
+  ...[ESCAPE_REGEX, ESCAPE_RAW, ESCAPE_EXCUSED].map((text) => ({
+    script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-syntax', text, clean: ESCAPE_CLEAN, extra: SEAM_SCRIPTS,
+    planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts', 'packages/alpha/src/planted.mts', 'apps/beta/src/deep/planted.cts', 'packages/alpha/scripts/planted.mjs', 'apps/beta/scripts/planted.mjs'],
+  })),
+  // Each C1 control that opens or ends a sequence (CSI, OSC, DCS, SOS, PM, APC, ST), spelled as an escape and written raw.
+  ...['9b', '9d', '90', '98', '9e', '9f', '9c'].flatMap((code) => [
+    `export const cut = (text) => text.replace(/\\x${code}[^\\x07]*/g, '');\n`,
+    `export const cut = (text) => text.split(new RegExp('\\\\u00${code}'));\n`,
+    `export const cut = (text) => text.replace(/${String.fromCharCode(parseInt(code, 16))}[^a]*/g, '');\n`,
+  ]).map((text) => ({
+    script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-syntax', text, clean: ESCAPE_CLEAN,
+    extra: [...SEAM_SCRIPTS, ['apps/beta/src/deep/clean.ts', ESCAPE_CLEAN]],
+    planted: ['packages/alpha/src/planted.ts'],
+  })),
 ];
 for (const lint of lints) {
   /** Makes a tree with the config, the command, and the given files; runs the npm command there. */
   const lint_run = (files) => {
     const tree = folder_make(lint.script.replace(':', '-'));
-    copyFileSync(join(repo, lint.config), join(tree, lint.config));
+    for (const config of lint.configs) copyFileSync(join(repo, config), join(tree, config));
     file_put(join(tree, 'package.json'), JSON.stringify({ name: 'ratchets-test-tree', private: true, type: 'module', scripts: { [lint.script]: scripts[lint.script] } }));
     // The repository's own installed tools, so the command finds eslint and its plugins as it does there.
     symlinkSync(join(repo, 'node_modules'), join(tree, 'node_modules'), 'dir');
@@ -199,7 +222,7 @@ for (const lint of lints) {
     return { status: ran.status, said: `${ran.stdout}${ran.stderr}` };
   };
   // Every folder holds a clean file, so each pattern of the command matches something.
-  const cleanFiles = lint.planted.map((path) => [path.replace('planted', 'clean'), lint.clean]);
+  const cleanFiles = [...lint.extra, ...lint.planted.map((path) => [path.replace('planted', 'clean'), lint.clean])];
   const clean = lint_run(cleanFiles);
   expect_that(`npm run ${lint.script} passes a tree with nothing wrong`, clean.status === 0, clean.said);
   for (const path of lint.planted) {

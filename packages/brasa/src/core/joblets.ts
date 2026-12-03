@@ -29,7 +29,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
-import { envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
+import { ansi_strip, AnsiPlainStream, envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
 import type { OutputSink } from '@fnndsc/menu/surface';
 import type { ProgressEvent, TaskProgress } from '@fnndsc/menu';
 import { ambient_publish } from './ambient.js';
@@ -38,7 +38,7 @@ import { lineHolds_get } from './holds.js';
 import { jobletScope_run } from './jobletScope.js';
 import { lineOrigin_get } from './lineOrigin.js';
 import { JobRefusal, runner_get, type JobContext, type JobRecord, type JobRunner, type JobSource } from './runner.js';
-import { ansi_strip, sinkScope_run } from './sink.js';
+import { sinkScope_run } from './sink.js';
 import { surfaceInstalled_get, surfaceScope_run, type PromptRequest, type Surface } from './surface.js';
 import { variableScope_fork } from './variables.js';
 import { quoteOpen_find } from '../lib/quoting.js';
@@ -122,9 +122,44 @@ function notice_publish(origin: string, text: string, model?: { kind: string; da
   ambient_publish({ kind: 'envelope', envelope: envelope_ok(`${text}\n`, model), origin });
 }
 
-/** A sink that writes a joblet's output to its log, a line at a time. */
-class JobletLogSink implements OutputSink {
+/**
+ * One channel's text made into log lines: read as one stream by the escape
+ * grammar (a sequence cut across writes is read whole, a UTF-8 character cut
+ * across byte writes too), split into lines on its words alone.
+ */
+class ChannelLines {
+  private readonly plain: AnsiPlainStream = new AnsiPlainStream();
   private pending: string = '';
+
+  /**
+   * @param write - Writes one line to the log.
+   */
+  constructor(private readonly write: (line: string) => void) {}
+
+  /**
+   * Reads one write.
+   *
+   * @param chunk - Text, or UTF-8 bytes.
+   */
+  public chunk_take(chunk: string | Buffer): void {
+    const words: string = typeof chunk === 'string' ? this.plain.chunk_push(chunk) : this.plain.bytes_push(chunk);
+    const lines: string[] = (this.pending + words).split('\n');
+    this.pending = lines.pop() ?? '';
+    for (const line of lines) this.write(line);
+  }
+
+  /** Ends the channel: what is left of a line is written without its newline. */
+  public lines_flush(): void {
+    const rest: string = this.pending + this.plain.stream_end();
+    if (rest !== '') this.write(rest);
+    this.pending = '';
+  }
+}
+
+/** A sink that writes a joblet's output to its log, a line at a time, each channel its own stream. */
+class JobletLogSink implements OutputSink {
+  private readonly data: ChannelLines;
+  private readonly err: ChannelLines;
 
   /**
    * @param write - Writes one line to the log.
@@ -135,16 +170,19 @@ class JobletLogSink implements OutputSink {
     private readonly write: (line: string) => void,
     private readonly progress: (progress: TaskProgress) => void,
     private readonly relay: (event: ProgressEvent) => void,
-  ) {}
+  ) {
+    this.data = new ChannelLines(write);
+    this.err = new ChannelLines(write);
+  }
 
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
-    this.text_take(typeof chunk === 'string' ? chunk : chunk.toString('utf-8'));
+    this.data.chunk_take(chunk);
   }
 
   /** @inheritdoc */
   public err_write(chunk: string | Buffer): void {
-    this.text_take(typeof chunk === 'string' ? chunk : chunk.toString('utf-8'));
+    this.err.chunk_take(chunk);
   }
 
   /** @inheritdoc */
@@ -166,21 +204,10 @@ class JobletLogSink implements OutputSink {
     // An event is live by contract.
   }
 
-  /** Writes what is left of a line without its newline. */
+  /** Writes what is left of each channel's line without its newline. */
   public flush(): void {
-    if (this.pending !== '') this.write(this.pending);
-    this.pending = '';
-  }
-
-  /**
-   * Splits text into the log's lines, keeping a part-line for the next chunk.
-   *
-   * @param text - The text.
-   */
-  private text_take(text: string): void {
-    const lines: string[] = ansi_strip(this.pending + text).split('\n');
-    this.pending = lines.pop() ?? '';
-    for (const line of lines) this.write(line);
+    this.data.lines_flush();
+    this.err.lines_flush();
   }
 }
 

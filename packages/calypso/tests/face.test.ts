@@ -25,6 +25,7 @@ import {
   type FaceTelemetry,
 } from '../src/daemon/face.js';
 import { logoRows_count } from '@fnndsc/brasa';
+import { byteChunkings_list, textChunkings_list } from '@fnndsc/menu/ansi';
 
 const ESCAPES: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 const plain = (text: string): string => text.replace(ESCAPES, '');
@@ -58,6 +59,55 @@ describe('FaceLogRing', () => {
     const ring: FaceLogRing = new FaceLogRing();
     ring.push('\x1b[31mfailed\x1b[0m\n');
     expect(ring.tail(1)).toEqual(['failed']);
+  });
+
+  it('reads a stream whole however its writes cut it, as text or as bytes: escapes and astral characters split across writes', () => {
+    const text: string = '\x1b[32mOK😀\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x07\nnext\r\x1b[2Kdone👩‍💻\nwarn \x1bPq#0~\x1b\\ing\n';
+    const lines: string[] = ['OK😀 link', 'done👩‍💻', 'warn ing'];
+    for (const channel of ['out', 'err'] as const) {
+      for (const chunks of textChunkings_list(text, 5)) {
+        const ring: FaceLogRing = new FaceLogRing();
+        for (const chunk of chunks) ring.push(chunk, channel);
+        expect(ring.tail(5)).toEqual(lines);
+      }
+      for (const chunks of byteChunkings_list(new TextEncoder().encode(text), 6)) {
+        const ring: FaceLogRing = new FaceLogRing();
+        for (const chunk of chunks) ring.push(chunk, channel);
+        expect(ring.tail(5)).toEqual(lines);
+      }
+    }
+  });
+
+  it('keeps both streams on the one screen line they share, in the order written, and a final drain replays the line not yet ended', () => {
+    const ring: FaceLogRing = new FaceLogRing();
+    ring.push('warning', 'err');
+    ring.push('\n', 'out');
+    ring.push('\x1b[31mhalf', 'out');
+    ring.push(' done', 'err');
+    expect(ring.drain()).toEqual(['warning']);
+    expect(ring.drain(true)).toEqual(['half done']);
+    expect(ring.drain(true)).toEqual([]);
+  });
+
+  it('reads CR LF as one line end, not a redraw, written whole or cut before the LF', () => {
+    const whole: FaceLogRing = new FaceLogRing();
+    whole.push('load failed\r\n', 'err');
+    expect(whole.drain(true)).toEqual(['load failed']);
+    const cut: FaceLogRing = new FaceLogRing();
+    cut.push('load failed\r', 'err');
+    cut.push('\n', 'err');
+    expect(cut.drain(true)).toEqual(['load failed']);
+    // A run of carriage returns with nothing written after them discards nothing, in one chunk or cut.
+    for (const chunks of [['step failed\r', '\r\n'], ['step failed\r\r\n'], ['step failed\r\r', '\r'], ['step failed\r', '\r', '\n']]) {
+      const ring: FaceLogRing = new FaceLogRing();
+      for (const chunk of chunks) ring.push(chunk, 'err');
+      expect(ring.drain(true)).toEqual(['step failed']);
+    }
+    const redraw: FaceLogRing = new FaceLogRing();
+    redraw.push('[|] warming\r', 'out');
+    redraw.push('[+] warmed\r\n', 'out');
+    redraw.push('tail\r', 'out');
+    expect(redraw.drain(true)).toEqual(['[+] warmed', 'tail']);
   });
 
   it('forgets the oldest lines past its capacity', () => {
@@ -229,6 +279,20 @@ describe('face runtime', () => {
     expect(joined).toContain('\x1b[?1049l');
     expect(joined).toContain('Failed to fetch users for group 32; retrying.');
     expect(joined).toContain('any key returns');
+  });
+
+  it('ends both captures at the handoff to text: a sequence opened under the face swallows nothing after it comes back', () => {
+    face_start({ info: [] });
+    process.stderr.write('half a line \x1b]0;title opened under the face');
+    process.stdin.emit('data', Buffer.from('q'));
+    // The part-line was replayed at the handoff; the OSC's close is written in text mode, to the terminal itself.
+    expect(written.join('')).toContain('half a line \n');
+    process.stdout.write('\x07closed in text mode\n');
+    process.stdin.emit('data', Buffer.from(' '));
+    process.stderr.write('could not start\n');
+    process.stdin.emit('data', Buffer.from('q'));
+    const replayed: string = written.join('').split('any key returns')[1] ?? '';
+    expect(replayed).toContain('could not start\n');
   });
 
   it('returns to the face on any key from text mode', () => {

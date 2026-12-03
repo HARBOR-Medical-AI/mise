@@ -18,7 +18,7 @@
  *
  * @module
  */
-import type { ClusterSpecModel, ClusterSummary, PromptKind } from '@fnndsc/menu';
+import { AnsiPlainStream, type ClusterSpecModel, type ClusterSummary, type PromptKind } from '@fnndsc/menu';
 
 import { TdBuildRun } from './build.js';
 import type { TdFace } from './face.js';
@@ -27,7 +27,6 @@ import { askForm_derive, classBadge_render, conditionWhy_derive, CONTROLLER_VIEW
 import { TdSections } from './sections.js';
 import { TdSizing } from './size.js';
 import { TdTeardown } from './teardown.js';
-import { plain_extract } from '../../calypso/answerModel.js';
 import type { LineRefusal } from '../script/hooks.js';
 import { el } from '../takeover/el.js';
 import { takeoverFrame_build, type TakeoverFrame, type TakeoverView } from '../takeover/frame.js';
@@ -123,6 +122,8 @@ export class TdController {
   private busyDeclined: boolean = false;
   private ask: OpenAsk | null = null;
   private partial: string = '';
+  /** The running line's output read as one stream: an escape cut across two chunks is read whole, never as words. */
+  private readonly plain: AnsiPlainStream = new AnsiPlainStream();
   /** The lines of the build or plan running, for BUILD's log. */
   private stepLog: string[] = [];
   private stepLogLine: string | null = null;
@@ -297,7 +298,7 @@ export class TdController {
    * @param chunk - The text.
    */
   public output_take(chunk: string): void {
-    const text: string = this.partial + plain_extract(chunk);
+    const text: string = this.partial + this.plain.chunk_push(chunk).replace(/\r/g, '');
     const lines: string[] = text.split('\n');
     this.partial = lines.pop() ?? '';
     for (const one of lines) this.log_add(one, 'out');
@@ -353,6 +354,7 @@ export class TdController {
       if (spending !== null) this.spent = { cluster: spending[1] as string, at: new Date().toISOString(), said: this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(0, 12) };
       const planning: RegExpExecArray | null = /^cluster plan (\S+)/.exec(line);
       if (planning !== null) this.planned = { cluster: planning[1] as string, at: new Date().toISOString(), said: this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-8) };
+      this.partial += this.plain.stream_end().replace(/\r/g, '');
       if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
       // A refusal is said in the view its control stands in, with why, until that view sends again (a-change-is-a-loop, clauses 5 and 6).
       if (taken === false || this.busyDeclined) this.refusal = { view: seat, line, at: new Date().toISOString(), declined: this.busyDeclined, why: this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-2).join(' ') || 'the session refused it' };
@@ -362,6 +364,7 @@ export class TdController {
       this.draw();
       await this.hooks.refresh();
     } finally {
+      this.partial += this.plain.stream_end().replace(/\r/g, '');
       if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
       this.busy = null;
       this.reading = null;

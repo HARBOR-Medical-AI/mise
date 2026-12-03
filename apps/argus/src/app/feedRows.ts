@@ -15,7 +15,8 @@
  * A module of the host: the host builds the feed verbs once
  * (`feedVerbs_wire`) and hands them to every roster.
  */
-import type { FeedListEntry } from '@fnndsc/menu';
+import { ansi_strip, type FeedListEntry } from '@fnndsc/menu';
+
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { ListingAction } from '../features/roster/row.js';
 import { RUNS_ROW_ROSTER, type RunsRowFacts } from '../features/roster/verbs.js';
@@ -108,7 +109,7 @@ export function feedRowHandlers_make(context: Pick<HostContext, 'panels' | 'subj
       const quiet = { silent: true, observe: false };
       const text_extract = (outcome: ExecuteOutcome | null): string | null =>
         outcome !== null && outcome.envelopes.every((envelope): boolean => envelope.status === 'ok')
-          ? outcome.envelopes.map((envelope): string => envelope.rendered).join('').replace(/\x1b\[[0-9;]*m/g, '')
+          ? ansi_strip(outcome.envelopes.map((envelope): string => envelope.rendered).join(''))
           : null;
       void Promise.all([
         context.client.line_execute(`cat /proc/jobs/feed_${feedId}/note`, quiet).catch((): null => null),

@@ -17,6 +17,7 @@ import { lineOption_get, type RunEnd } from '../../src/features/script/model.js'
 import { args_tokenize } from '../../../../packages/brasa/src/lib/parser.js';
 import { askAbout_read, AskKeeper, type LineInFlight } from '../../src/app/lineRun.js';
 import type { SurfaceAsk } from '../../src/calypso/client.js';
+import { textChunkings_list } from '@fnndsc/menu/ansi';
 
 const STORE_TEXT: string = [
   'net new chrisproject-services --cidr 10.20.0.0/16',
@@ -92,6 +93,19 @@ const button_named = (root: HTMLElement, text: string): HTMLButtonElement | unde
 const settle = async (rounds: number = 6): Promise<void> => { for (let i: number = 0; i < rounds; i++) await new Promise((resolve) => { setTimeout(resolve, 0); }); };
 
 describe('the script screen', () => {
+  it('reads the running line\'s output as one stream: an escape or a CRLF cut across chunks is never words', () => {
+    const { screen } = screen_make();
+    const text: string = '\x1b[32mdownloading😀\x1b[0m 3 of 9\r\nal\x1b]8;;https://x\x07most\x1b]8;;\x07 there\n';
+    for (const chunks of textChunkings_list(text, 21)) {
+      const said: string[] = [];
+      (screen as unknown as { log_add: (text: string) => void }).log_add = (line: string): void => { said.push(line); };
+      for (const chunk of chunks) screen.output_take(chunk);
+      expect(said).toEqual(['downloading😀 3 of 9', 'almost there']);
+    }
+    screen.dispose();
+    screen.root.remove();
+  });
+
   it('opens on the library: the scripts listed with where each stands, and OPEN makes a script the rail', async () => {
     const { screen, asked } = screen_make();
     await screen.open('');

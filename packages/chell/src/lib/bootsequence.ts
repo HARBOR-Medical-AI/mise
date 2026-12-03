@@ -4,6 +4,7 @@
  * @module
  */
 
+import { ansi_width } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { streamRows_track, stdoutRows_ensure, stdoutRows_current, type RowStream, type StreamRows } from './terminalRows.js';
 
@@ -22,11 +23,6 @@ export interface BootInfoItem3 {
   app: string;
   name: string;
   version: string;
-}
-
-function text_visibleLength(text: string): number {
-  // Strip all ANSI escape sequences robustly to calculate correct visible width
-  return text.replace(/[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g, '').length;
 }
 
 /**
@@ -170,7 +166,7 @@ export function bootLogger_create(title: string, useAscii: boolean, options: Boo
     // never `?? 24`, which a real zero slips straight through.
     const screenRows: number = terminal.rows && terminal.rows > 0 ? terminal.rows : 24;
     if (up <= 0 || up >= screenRows) return false;
-    const needed: number = Math.max(1, Math.ceil(text_visibleLength(row) / (terminal.columns || 80)));
+    const needed: number = Math.max(1, Math.ceil(ansi_width(row) / (terminal.columns || 80)));
     if (needed > target.rows) return false;
     // One write: save the cursor, climb to the row, clear every row it took,
     // paint the outcome from its first row, and return — so a spinner
@@ -267,7 +263,7 @@ function boxFrame_wrap(title: string, rows: string[], innerWidth: number, useCol
 
 function box_minWidth(title: string, rows: BootInfoItem[]): number {
   const maxLabel: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, item.label.length), title.length);
-  const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, text_visibleLength(item.value)), 0);
+  const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, ansi_width(item.value)), 0);
   return Math.max(maxLabel + maxValue + 3, title.length + 2);
 }
 
@@ -308,14 +304,14 @@ function box_render3Col_withMin(
 function box_render_withMin(title: string, rows: BootInfoItem[], useColor: boolean, useAscii: boolean, minInner: number): string[] {
   if (rows.length === 0) return [];
   const maxLabel: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, item.label.length), title.length);
-  const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, text_visibleLength(item.value)), 0);
+  const maxValue: number = rows.reduce((max: number, item: BootInfoItem) => Math.max(max, ansi_width(item.value)), 0);
   const innerWidth: number = Math.max(maxLabel + maxValue + 3, title.length + 2, minInner);
 
   // Row by row as given; a hole in the rows is no row.
   const body: string[] = [];
   rows.forEach((item: BootInfoItem): void => {
     const rawContent: string = `${item.label.padEnd(maxLabel)} ${item.value}`;
-    const visLen: number = text_visibleLength(rawContent);
+    const visLen: number = ansi_width(rawContent);
     const padCount: number = Math.max(0, innerWidth - visLen);
 
     const label: string = useColor ? chalk.yellow(item.label.padEnd(maxLabel)) : item.label.padEnd(maxLabel);
@@ -363,9 +359,9 @@ export function bootsequence_printIntroPanels(
 ): void {
   const leftPad: string = '  ';
   const rightLinesRaw: string[] = panelStack_render(panels, useColor, useAscii);
-  const rightWidth: number = rightLinesRaw.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
+  const rightWidth: number = rightLinesRaw.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
   const rightLines: string[] = rightLinesRaw.map((line: string) => {
-    const currentLen: number = text_visibleLength(line);
+    const currentLen: number = ansi_width(line);
     if (currentLen >= rightWidth) return line;
     if (line.startsWith('┌') || line.startsWith('└') || line.startsWith('+') || line.startsWith('│') || line.startsWith('|')) {
       const padCount: number = rightWidth - currentLen;
@@ -376,13 +372,13 @@ export function bootsequence_printIntroPanels(
     return line.padEnd(line.length + (rightWidth - currentLen), ' ');
   });
 
-  const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
+  const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
   const paddingBetween: number = 3;
   const logoBlock: string[] = ['', ...logoLines, ''].map((l: string) => l.padEnd(logoWidth, ' '));
   const totalWidth: number = logoWidth + paddingBetween + rightWidth;
   const lineChar: string = useAscii ? '-' : '─';
   const titleText: string = useColor ? chalk.bold.cyan('ChELL neofetch') : 'ChELL neofetch';
-  const titleLine: string = `${leftPad}${titleText} ${lineChar.repeat(Math.max(0, totalWidth - text_visibleLength(titleText) - 1))}`;
+  const titleLine: string = `${leftPad}${titleText} ${lineChar.repeat(Math.max(0, totalWidth - ansi_width(titleText) - 1))}`;
   const rows: number = Math.max(logoBlock.length, rightLines.length);
 
   console.log(titleLine);
@@ -410,16 +406,16 @@ export function bootsequence_printIntroPanelsStacked(
 ): void {
   const leftPad: string = '  ';
   const stackLines: string[] = panelStack_render(panels, useColor, useAscii);
-  const boxesWidth: number = stackLines.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
-  const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, text_visibleLength(line)), 0);
+  const boxesWidth: number = stackLines.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
+  const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
   const contentWidth: number = Math.max(boxesWidth, logoWidth);
 
   const lineChar: string = useAscii ? '-' : '─';
   const titleText: string = useColor ? chalk.bold.cyan('ChELL neofetch') : 'ChELL neofetch';
-  const titleLine: string = `${leftPad}${titleText} ${lineChar.repeat(Math.max(0, contentWidth - text_visibleLength(titleText) - 1))}`;
+  const titleLine: string = `${leftPad}${titleText} ${lineChar.repeat(Math.max(0, contentWidth - ansi_width(titleText) - 1))}`;
 
   const padVisible = (line: string): string => {
-    const diff: number = contentWidth - text_visibleLength(line);
+    const diff: number = contentWidth - ansi_width(line);
     return diff > 0 ? `${line}${' '.repeat(diff)}` : line;
   };
 

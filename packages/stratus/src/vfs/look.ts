@@ -10,6 +10,7 @@
  *
  * @module
  */
+import { ansi_width } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { LISTING_CORE_KINDS, type ItemKindLook, type ListingLook, type VFSItem } from '@fnndsc/fond';
 
@@ -97,4 +98,5 @@ export function stratusName_colorize(name: string, type: string, status?: string
 export const stratusListingLook: ListingLook = {
   kinds: [...LISTING_CORE_KINDS, ...STRATUS_ITEM_KINDS],
   name_colorize: (name: string, type: string): string => stratusName_colorize(name, type),
+  name_width: (coloured: string): number => ansi_width(coloured),
 };

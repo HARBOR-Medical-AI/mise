@@ -46,7 +46,8 @@ jest.unstable_mockModule('@xterm/addon-unicode11', () => ({ Unicode11Addon: clas
 jest.unstable_mockModule('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }));
 jest.unstable_mockModule('@xterm/xterm/css/xterm.css', () => ({}));
 
-const { TerminalScreen, ctrl_apply, terminalTheme_build, terminalState_parse } = await import('../../src/console/terminalScreen.js');
+const { TerminalScreen, ctrl_apply, terminalTheme_build } = await import('../../src/console/terminalScreen.js');
+const { terminalState_parse } = await import('@fnndsc/menu/ansi');
 const { consoleMode_wire } = await import('../../src/app/consoleMode.js');
 
 /** The wire, recording what the screen sends. */

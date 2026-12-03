@@ -61,6 +61,13 @@ export interface DockerApi {
    */
   exec(container: string, cmd: ReadonlyArray<string>, user: string, stdin: string | null): Promise<ExecAnswer>;
   /**
+   * The raw bytes of a GET's answer: a container's log, framed as the engine frames it.
+   *
+   * @param path - The path under the API version, with its query.
+   * @returns The bytes.
+   */
+  bytes_get(path: string): Promise<Buffer>;
+  /**
    * Follows a container's log, a line at a time, as it is written.
    *
    * @param container - The container's name or id.
@@ -78,6 +85,8 @@ export interface DockerApi {
 export class DockerLogLines {
   private pending: Buffer = Buffer.alloc(0);
   private readonly partial: { out: string; err: string } = { out: '', err: '' };
+  /** Each stream decoded as one text: a character cut across two frames is read whole. */
+  private readonly decoders: Record<'out' | 'err', TextDecoder> = { out: new TextDecoder('utf-8'), err: new TextDecoder('utf-8') };
 
   /**
    * @param onLine - Told each whole line.
@@ -98,7 +107,7 @@ export class DockerLogLines {
       const size: number = this.pending.readUInt32BE(4);
       if (this.pending.length < 8 + size) break;
       const channel: 'out' | 'err' = this.pending[0] === 2 ? 'err' : 'out';
-      this.text_take(channel, this.pending.subarray(8, 8 + size).toString('utf-8'));
+      this.text_take(channel, this.decoders[channel].decode(this.pending.subarray(8, 8 + size), { stream: true }));
       this.pending = this.pending.subarray(8 + size);
     }
   }
@@ -106,11 +115,18 @@ export class DockerLogLines {
   /** Hands over what is left of a line that never ended, at the stream's end. */
   public end(): void {
     for (const channel of ['out', 'err'] as const) {
+      this.partial[channel] += this.decoders[channel].decode();
       if (this.partial[channel] !== '') this.onLine(this.partial[channel], channel);
       this.partial[channel] = '';
     }
   }
 
+  /**
+   * Splits one stream's text into lines, keeping a part-line for its next frame.
+   *
+   * @param channel - The stream.
+   * @param text - The text.
+   */
   private text_take(channel: 'out' | 'err', text: string): void {
     const lines: string[] = (this.partial[channel] + text).split('\n');
     this.partial[channel] = lines.pop() ?? '';

@@ -16,6 +16,8 @@
  * @module
  */
 
+import { terminalState_render, type TerminalState } from '@fnndsc/menu';
+
 import { terminalId_parse } from './terminalId.js';
 
 const typedAhead: string[] = [];
@@ -101,9 +103,6 @@ export function output_above(text: string, write: (chunk: string) => void = (chu
   redraw();
 }
 
-/** What a browser's terminal is doing, as it marks it for the page drawing it. */
-export type TerminalState = 'idle' | 'busy' | 'asking' | 'playing';
-
 /**
  * Marks what this shell is doing, for the browser that draws it: at its
  * prompt (idle), running a command (busy), or waiting on a question
@@ -117,7 +116,7 @@ export type TerminalState = 'idle' | 'busy' | 'asking' | 'playing';
  */
 export function terminalState_mark(state: TerminalState, write: (chunk: string) => void = (chunk: string): void => { process.stdout.write(chunk); }): void {
   if (terminalId_parse(process.env['CHELL_TERMINAL']) === null) return;
-  write(`\u001b]6677;state=${state}\u0007`);
+  write(terminalState_render(state));
 }
 
 /** Whether the operator pressed Ctrl-C during the command now running. */

@@ -4,6 +4,7 @@
  * @module
  */
 
+import { ansi_width } from "@fnndsc/menu";
 import { table, getBorderCharacters, TableUserConfig } from "table";
 import chalk from "chalk";
 import { chiliLog, chiliErrLog } from "./output.js";
@@ -703,7 +704,7 @@ export class Screen {
    * @returns The visible length of the string.
    */
   private visibleLength_get(str: string): number {
-    return str.replace(/\u001b\[[0-9;]*m/g, "").length;
+    return ansi_width(str);
   }
 
   /**
