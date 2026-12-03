@@ -28,25 +28,10 @@
     "max-depth": 6,
     "sonarjs/cognitive-complexity": 8
   },
-  "packages/cumin": {
-    "complexity": 16,
-    "max-depth": 12,
-    "sonarjs/cognitive-complexity": 15
-  },
-  "packages/fond": {
-    "complexity": 3,
-    "max-depth": 2,
-    "sonarjs/cognitive-complexity": 4
-  },
   "packages/orrery": {
     "complexity": 9,
     "max-depth": 5,
     "sonarjs/cognitive-complexity": 12
-  },
-  "packages/salsa": {
-    "complexity": 16,
-    "max-depth": 4,
-    "sonarjs/cognitive-complexity": 17
   },
   "packages/stratus": {
     "complexity": 69,
