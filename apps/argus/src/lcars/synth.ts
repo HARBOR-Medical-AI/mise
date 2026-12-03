@@ -310,6 +310,11 @@ export class SynthVoice {
     if (audio === null) return;
     void this.model_load(file).then((model: SynthModel | null): void => {
       if (model === null || this.muted) return;
+      // A context the browser holds suspended (no gesture yet, or audio refused) makes no sound and its clock
+      // stands still: every voice scheduled on it would wait for its stop time forever, each oscillator, gain
+      // and filter kept by the browser as pending, so a page that never ran its audio grew by every cue asked.
+      // The cue is let go instead, as unheard as it would have been.
+      if (audio.context.state !== 'running') return;
       // two cues asked for in the same instant play a little apart, so neither masks the other
       const now: number = audio.context.currentTime + 0.02;
       const at: number = Math.max(now, this.lastAt + 0.08);

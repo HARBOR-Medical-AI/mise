@@ -23,6 +23,8 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 
+import { CONSOLE_SCROLLBACK_LINES } from './terminal.js';
+
 /** What the screen asks of the session's wire. */
 export interface TerminalWire {
   /** Opens a terminal of this size, or the one named again. */
@@ -123,7 +125,7 @@ export class TerminalScreen {
       fontSize: Math.max(10, Math.floor(parseFloat(getComputedStyle(mount).fontSize) || 13)),
       theme: terminalTheme_build(foreground),
       cursorBlink: true,
-      scrollback: 5000,
+      scrollback: CONSOLE_SCROLLBACK_LINES,
       allowProposedApi: true,
     });
     this.term.loadAddon(this.fit);

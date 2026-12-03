@@ -21,6 +21,15 @@ import type { ExecuteOutcome, OutputChannel } from '../calypso/client.js';
 import { RAISE_PROSE, raiseTitle_derive } from '../features/takeover/raise.js';
 import { StreamLine } from './streamLine.js';
 
+/**
+ * The lines either console keeps: the terminal's scrollback, and the
+ * transcript's record, whose oldest line goes as each new one past this
+ * comes. Notes written while the terminal is the console land in the
+ * transcript too, so a switch back shows them; without a bound a long
+ * session's transcript grew by every note it was ever told.
+ */
+export const CONSOLE_SCROLLBACK_LINES: number = 5000;
+
 /** A completion answer from the wire: candidates and the prefix they complete. */
 export interface CompletionAnswer {
   candidates: string[];
@@ -313,6 +322,7 @@ export class ArgusTerminal {
       queued.echo.querySelector('.argus-queued-note')?.remove();
       queued.echo.classList.remove('argus-queued');
       this.output.appendChild(queued.echo);
+      this.output_trim();
       this.line_start(queued.line, queued.echo, queued.shown);
     }
     this.size_fit();
@@ -348,6 +358,7 @@ export class ArgusTerminal {
     greeting.className = 'argus-splash-greeting';
     splash.append(brain, greeting);
     this.output.appendChild(splash);
+    this.output_trim();
     this.splashGreeting = greeting;
   }
 
@@ -879,7 +890,13 @@ export class ArgusTerminal {
     block.className = `argus-line ${className}`;
     block.innerHTML = html;
     this.output.appendChild(block);
+    this.output_trim();
     return block;
+  }
+
+  /** Lets the transcript's oldest lines go past CONSOLE_SCROLLBACK_LINES, as the terminal's scrollback does. */
+  private output_trim(): void {
+    while (this.output.childElementCount > CONSOLE_SCROLLBACK_LINES) this.output.firstElementChild?.remove();
   }
 
   /**
@@ -896,6 +913,7 @@ export class ArgusTerminal {
       pending.className = 'argus-stream-pending';
       block.appendChild(pending);
       this.output.appendChild(block);
+      this.output_trim();
       this.streamBlock = block;
       this.streamPendingElement = pending;
       this.streamLine.state_reset();

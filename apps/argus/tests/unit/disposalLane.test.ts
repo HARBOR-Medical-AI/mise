@@ -39,7 +39,7 @@ interface Lane {
   TRACKER_INSTALL: string;
   sceneCycle_code: (scene: string, label: string, series: string, feed: string) => string;
   rounds_read: (said: string | undefined) => number | null;
-  heap_judge: (baseline: number, readings: number[]) => { withinBound: boolean; climbing: boolean };
+  heap_judge: (readings: number[]) => { withinBound: boolean; climbing: boolean };
   sceneDisposal_run: (ports: object) => Promise<void>;
 }
 
@@ -72,7 +72,7 @@ const SIBLING_SOUND: object = {
  */
 async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (scene: string, label: string) => CycleSeen } = {}): Promise<{ checks: Checked[]; heapReads: number }> {
   const checks: Checked[] = [];
-  const heaps: number[] = [...(options.heaps ?? Array.from({ length: 11 }, (): number => 100 * MIB))];
+  const heaps: number[] = [...(options.heaps ?? Array.from({ length: 21 }, (): number => 100 * MIB))];
   let heapReads: number = 0;
   const page = {
     cdp: async (method: string, params: { expression?: string } = {}): Promise<object> => {
@@ -106,10 +106,10 @@ async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (s
 const reds = (checks: Checked[]): string[] => checks.filter((one: Checked): boolean => !one.ok).map((one: Checked): string => one.name);
 
 describe('the lane\'s rounds and results', () => {
-  it('runs S12\'s ten rounds unless more are asked, and refuses fewer, none, or a word', () => {
-    expect(lane.rounds_read(undefined)).toBe(10);
-    expect(lane.rounds_read('12')).toBe(12);
-    for (const said of ['0', 'NaN', 'four', '9', '10.5', '-10']) expect(lane.rounds_read(said)).toBeNull();
+  it('runs twenty rounds unless more are asked, and refuses fewer, none, or a word', () => {
+    expect(lane.rounds_read(undefined)).toBe(20);
+    expect(lane.rounds_read('25')).toBe(25);
+    for (const said of ['0', 'NaN', 'four', '10', '19', '20.5', '-20']) expect(lane.rounds_read(said)).toBeNull();
   });
 
   it('a lane asked for no rounds is a red, not a pass with nothing measured', async () => {
@@ -121,7 +121,7 @@ describe('the lane\'s rounds and results', () => {
   it('a sound run is green throughout, its heap read after every round', async () => {
     const { checks, heapReads } = await lane_run();
     expect(reds(checks)).toEqual([]);
-    expect(heapReads).toBe(11);
+    expect(heapReads).toBe(21);
   });
 
   it('scenes that never open, in the first round or after, are red', async () => {
@@ -137,22 +137,33 @@ describe('the lane\'s rounds and results', () => {
 });
 
 describe('the heap', () => {
-  it('a steady leak of a megabyte a round is red, though the last reading stands within a tenth', async () => {
-    const heaps: number[] = Array.from({ length: 11 }, (_: unknown, round: number): number => 200 * MIB + round * MIB);
+  /** Twenty rounds' readings, in MB, from a function of the round (1-based). */
+  const rounds_of = (mb: (round: number) => number): number[] => Array.from({ length: 20 }, (_: unknown, at: number): number => mb(at + 1) * MIB);
+
+  it('a steady leak of a megabyte a round is red', async () => {
+    // The first reading is the warm-up round's; the twenty after it climb.
+    const heaps: number[] = [200 * MIB, ...rounds_of((round: number): number => 200 + round)];
     const { checks } = await lane_run({ heaps });
-    expect(reds(checks)).toEqual(['the heap is not climbing over the last 5 rounds (under 0.5 MB a round)']);
+    expect(reds(checks)).toEqual(['the heap is not climbing from round 9 on (under 0.1 MB a round)']);
   });
 
-  it('a heap that ends more than a tenth above the baseline is red', () => {
-    expect(lane.heap_judge(100 * MIB, [...Array.from({ length: 9 }, (): number => 100 * MIB), 111 * MIB]).withinBound).toBe(false);
-    expect(lane.heap_judge(100 * MIB, Array.from({ length: 10 }, (): number => 109 * MIB)).withinBound).toBe(true);
+  it('a bounded step in the first rounds that then holds flat, a spike among them, is green', async () => {
+    // Caches and compiled code fill over rounds 1–5, then the heap holds, noisy, with two rounds of a passing spike.
+    const step = (round: number): number => (round <= 5 ? 17.5 + round * 1.2 : 23.5 + ((round * 37) % 7) / 20) + (round === 12 || round === 13 ? 25 : 0);
+    const heaps: number[] = [17.5 * MIB, ...rounds_of(step)];
+    const { checks } = await lane_run({ heaps });
+    expect(reds(checks)).toEqual([]);
   });
 
-  it('noise and a console\'s few lines a round are not a climb', () => {
-    const noisy: number[] = [100, 100.4, 99.8, 100.3, 99.9, 100.2, 100.1, 99.7, 100.3, 100.05].map((m: number): number => m * MIB);
-    expect(lane.heap_judge(100 * MIB, noisy).climbing).toBe(false);
-    const scrollback: number[] = Array.from({ length: 10 }, (_: unknown, round: number): number => 100 * MIB + round * 40 * 1024);
-    expect(lane.heap_judge(100 * MIB, scrollback).climbing).toBe(false);
+  it('a heap whose last three rounds stand more than a tenth above rounds 6–8 is red', () => {
+    expect(lane.heap_judge(rounds_of((round: number): number => (round >= 18 ? 111 : 100))).withinBound).toBe(false);
+    expect(lane.heap_judge(rounds_of((round: number): number => (round >= 18 ? 109 : 100))).withinBound).toBe(true);
+  });
+
+  it('fewer than twenty readings are no verdict', () => {
+    const judged = lane.heap_judge(Array.from({ length: 10 }, (): number => 100 * MIB));
+    expect(judged.withinBound).toBe(false);
+    expect(judged.climbing).toBe(true);
   });
 });
 

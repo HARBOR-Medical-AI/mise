@@ -17,8 +17,11 @@
  * has drawn, none made anew; the lane never asks a canvas for its context,
  * which would make the very thing it certifies. After each round the
  * console's scrollback is cleared (the lines the lane typed are not a scene's),
- * the page's garbage is collected and its heap read: after the last, the heap stands within a tenth
- * of the first round's, it has not climbed over the last five rounds, and the
+ * the page's garbage is collected and its heap read. Twenty rounds are
+ * measured: the baseline is the median heap of rounds 6–8, once caches and
+ * compiled code are warm; the median of the last three stands within a tenth
+ * of it; the robust (Theil–Sen) climb from round 9 on is under a tenth of a
+ * megabyte a round, so one spike cannot swing it; and the
  * window and the document hold the listeners they held. Last, a viewer stays
  * open while a second one beside it closes, and must go on standing and
  * drawing.
@@ -43,18 +46,18 @@
  * @module
  */
 
-/** S12's rounds: the least the lane runs, and how many it runs unless more are asked. */
-const ROUNDS_LEAST = 10;
-/** The heap's trend is read over the last this many rounds (rounds 6–10 of ten). */
-const TREND_ROUNDS = 5;
-/** How far the heap after the last round may stand above the first round's, as a share of it. */
+/** The rounds measured: the least the lane runs, and how many it runs unless more are asked. */
+const ROUNDS_LEAST = 20;
+/** The rounds (1-based, inclusive) whose median heap is the baseline: the page's caches and compiled code are warm by then. */
+const BASELINE_ROUNDS = [6, 8];
+/** The last this many rounds' median heap is the final reading. */
+const FINAL_ROUNDS = 3;
+/** The first round of the trend; it runs to the last. */
+const TREND_FROM = 9;
+/** How far the final reading may stand above the baseline, as a share of it. */
 const HEAP_SLACK = 0.10;
-/**
- * The climb per round, fitted over the trend's rounds, from which the heap is
- * called rising: the console's own scrollback grows by a few lines a round, and
- * a leak of a megabyte a round is twice this.
- */
-const TREND_LIMIT_BYTES = 512 * 1024;
+/** The robust (Theil–Sen) climb per round over the trend's rounds from which the heap is called rising. */
+const TREND_LIMIT_BYTES = 0.1 * 1024 * 1024;
 /** One mebibyte, for the words. */
 const MIB = 1024 * 1024;
 
@@ -119,8 +122,19 @@ const HELPERS = `
       await sleep(200);
       await say('pane close', 600);
     }
-    return pane !== null && pane !== undefined && !pane.isConnected;
+    const closed = pane !== null && pane !== undefined && !pane.isConnected;
+    // A close that did not take says what the page stood as: which leaf was asked, which held the focus, what
+    // the console answered, and the stage's zoom.
+    window.__paneCloseSaid = closed ? null : { leaf: pane?.closest('.layout-leaf')?.dataset.leaf ?? null, ...page_said() };
+    return closed;
   };
+  // What the page stood as when an open or a close did not take: the panes on stage, the focus, the zoom and
+  // what the console last said, so a red says why.
+  const page_said = () => ({
+    leaves: [...document.querySelectorAll('.layout-leaf')].map((l) => (l.dataset.leaf ?? '') + (l.classList.contains('pane-focused') ? '*' : '') + ':' + (l.querySelector('.pane-state')?.textContent ?? '').trim().slice(0, 60)),
+    zoom: document.body.dataset.zoom ?? null,
+    console: (typeof console_text === 'function' ? console_text() : '').slice(-400),
+  });
   const shown = (selector) => [...document.querySelectorAll(selector)].filter((p) => p.offsetParent !== null);
   const lostAwait = async (label) => {
     let after = glCount(label);
@@ -215,10 +229,10 @@ const SCENES = {
 };
 
 /**
- * How many rounds the lane measures: S12's ten unless more are asked.
+ * How many rounds the lane measures: twenty unless more are asked.
  *
  * @param {string | undefined} said - SMOKE_DISPOSAL_ROUNDS, as the environment has it.
- * @returns {number | null} The rounds, or null when what was asked is not a whole number of at least ten.
+ * @returns {number | null} The rounds, or null when what was asked is not a whole number of at least twenty.
  */
 export function rounds_read(said) {
   if (said === undefined || said === '') return ROUNDS_LEAST;
@@ -227,35 +241,50 @@ export function rounds_read(said) {
 }
 
 /**
- * The climb per round of a run of readings, fitted by least squares.
+ * The middle of a list of numbers.
+ *
+ * @param {number[]} values - The numbers.
+ * @returns {number} Their median; NaN for none.
+ */
+function median_of(values) {
+  if (values.length === 0) return Number.NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * The climb per round of a run of readings, by Theil–Sen: the median of
+ * every pair's slope, so one spike cannot swing it.
  *
  * @param {number[]} readings - One reading a round.
  * @returns {number} Bytes per round.
  */
 function climb_fit(readings) {
-  const n = readings.length;
-  const meanX = (n - 1) / 2;
-  const meanY = readings.reduce((sum, y) => sum + y, 0) / n;
-  let across = 0;
-  let spread = 0;
-  readings.forEach((y, x) => { across += (x - meanX) * (y - meanY); spread += (x - meanX) ** 2; });
-  return spread === 0 ? 0 : across / spread;
+  const slopes = [];
+  for (let i = 0; i < readings.length; i++) {
+    for (let j = i + 1; j < readings.length; j++) slopes.push((readings[j] - readings[i]) / (j - i));
+  }
+  return slopes.length === 0 ? 0 : median_of(slopes);
 }
 
 /**
- * What the heap's readings say: the last within a tenth of the baseline, and
- * no climb over the last five rounds.
+ * What the heap's readings say: the baseline is the median of rounds 6–8,
+ * once the page's caches and compiled code are warm; the final reading, the
+ * median of the last three rounds, stands within a tenth of it; and the
+ * robust climb from round 9 to the last is under a tenth of a megabyte a
+ * round.
  *
- * @param {number} baseline - The heap after the first round.
  * @param {number[]} readings - The heap after each measured round, collected first.
- * @returns {{ complete: boolean, last: number, bound: number, withinBound: boolean, climb: number, climbing: boolean }} The verdicts.
+ * @returns {{ complete: boolean, baseline: number, final: number, bound: number, withinBound: boolean, climb: number, climbing: boolean }} The verdicts.
  */
-export function heap_judge(baseline, readings) {
-  const complete = readings.length >= TREND_ROUNDS && readings.every((one) => Number.isFinite(one));
-  const last = readings[readings.length - 1] ?? Number.NaN;
+export function heap_judge(readings) {
+  const complete = readings.length >= ROUNDS_LEAST && readings.every((one) => Number.isFinite(one));
+  const baseline = median_of(readings.slice(BASELINE_ROUNDS[0] - 1, BASELINE_ROUNDS[1]));
+  const final = median_of(readings.slice(-FINAL_ROUNDS));
   const bound = baseline * (1 + HEAP_SLACK);
-  const climb = complete ? climb_fit(readings.slice(-TREND_ROUNDS)) : Number.NaN;
-  return { complete, last, bound, withinBound: complete && last <= bound, climb, climbing: !complete || climb >= TREND_LIMIT_BYTES };
+  const climb = complete ? climb_fit(readings.slice(TREND_FROM - 1)) : Number.NaN;
+  return { complete, baseline, final, bound, withinBound: complete && final <= bound, climb, climbing: !complete || climb >= TREND_LIMIT_BYTES };
 }
 
 /**
@@ -283,7 +312,7 @@ export function sceneCycle_code(scene, label, series, feed) {
     const drawsAt = new Map(track.live.map((one) => [one, one.draws]));
     track.label = ${labelled};
     const held = await (async () => { ${spec.open(series, feed)} })();
-    if (held === null) { track.label = 'between'; track.release(); return { scene: ${named}, opened: false }; }
+    if (held === null) { track.label = 'between'; track.release(); return { scene: ${named}, opened: false, openSaid: page_said() }; }
     const open = glCount(${labelled});
     // A kept scene's canvas, and the context the watch saw made for it: never asked of the canvas, whose
     // getContext would make one where there was none.
@@ -313,7 +342,7 @@ export function sceneCycle_code(scene, label, series, feed) {
     // Disposal, not collection: the watch still holds every context this opening made.
     const after = await lostAwait(${labelled});
     track.release();
-    return { scene: ${named}, opened: true, closed, made: open.made, standingOpen: open.standing, drew: open.drew, standingClosed: after.standing, kept, by };
+    return { scene: ${named}, opened: true, closed, closeSaid: closed ? undefined : window.__paneCloseSaid, made: open.made, standingOpen: open.standing, drew: open.drew, standingClosed: after.standing, kept, by };
   } catch (error) {
     window.__glTrack?.release();
     return { scene: ${named}, opened: false, error: String(error), stack: String(error?.stack ?? '').slice(0, 600) };
@@ -516,17 +545,17 @@ async function rounds_run({ evalIn, page, probes, series, feed }, rounds) {
  * The heap and the listeners judged after the rounds.
  *
  * @param {(name: string, ok: boolean, detail?: string) => void} check - Records one check.
- * @param {{ heap: number, listeners: { window: number, document: number } }} before - The first round's reading.
+ * @param {{ heap: number, listeners: { window: number, document: number } }} before - The first round's reading, whose listeners the last must not exceed.
  * @param {Array<{ heap: number, listeners: { window: number, document: number } }>} readings - Each measured round's.
  * @param {number} rounds - How many rounds there were.
  */
 function page_judge(check, before, readings, rounds) {
   const heaps = readings.map((one) => one.heap);
-  const judged = heap_judge(before.heap, heaps);
-  const said = JSON.stringify({ baseline: before.heap, heaps, climbPerRound: Math.round(judged.climb) });
+  const judged = heap_judge(heaps);
+  const said = JSON.stringify({ baseline: judged.baseline, final: judged.final, heaps, climbPerRound: Math.round(judged.climb) });
   check('the heap is read after every round', readings.length === rounds && judged.complete, said);
-  check(`the heap after ${rounds} rounds stands within ${Math.round(HEAP_SLACK * 100)}% of the first round's`, readings.length === rounds && judged.withinBound, said);
-  check(`the heap is not climbing over the last ${TREND_ROUNDS} rounds (under ${TREND_LIMIT_BYTES / MIB} MB a round)`, readings.length === rounds && !judged.climbing, said);
+  check(`the heap of the last ${FINAL_ROUNDS} rounds stands within ${Math.round(HEAP_SLACK * 100)}% of rounds ${BASELINE_ROUNDS[0]}–${BASELINE_ROUNDS[1]}'s`, readings.length === rounds && judged.withinBound, said);
+  check(`the heap is not climbing from round ${TREND_FROM} on (under ${TREND_LIMIT_BYTES / MIB} MB a round)`, readings.length === rounds && !judged.climbing, said);
   const last = readings[readings.length - 1];
   check('the window and the document hold the listeners they held after the first round',
     last !== undefined && last.listeners.window <= before.listeners.window && last.listeners.document <= before.listeners.document,
