@@ -3,7 +3,7 @@
  * porter's greeter renders a boot the way the console renders a transcript.
  */
 import { describe, it, expect } from '@jest/globals';
-import { ansi_renderHtml, ansi_strip, html_escape, CONSOLE_PALETTE } from '../src/ansi/ansi';
+import { ansi_renderHtml, ansi_strip, AnsiStream, html_escape, CONSOLE_PALETTE } from '../src/ansi/ansi';
 
 describe('ansi_renderHtml', () => {
   it('leaves plain text alone, escaped', () => {
@@ -73,6 +73,8 @@ describe('ansi_strip', () => {
     ['nF: charset and DEC line forms', '\x1b(BA\x1b)0\x1b#8B'],
     ['Fp: cursor save and restore', '\x1b7A\x1b8B'],
     ['Fe and Fs: index, keypad, reset', '\x1bMA\x1b=\x1b>B\x1bc'],
+    ['DCS: a sixel image to ST', '\x1bPq#0;2;0;0;0#1;2;100;100;0#1~~@@vv@@~~$-\x1b\\AB'],
+    ['SOS, PM and APC to ST', '\x1bXstart of string\x1b\\A\x1b^privacy\x1b\\\x1b_app\x1b\\B'],
   ])('strips %s', (_kind: string, text: string) => {
     expect(ansi_strip(text)).toBe('AB');
   });
@@ -81,13 +83,49 @@ describe('ansi_strip', () => {
     expect(ansi_strip('plain [1m text\r\n\x07ok')).toBe('plain [1m text\r\n\x07ok');
   });
 
-  it('drops only the escape of an unfinished sequence, never the text after it', () => {
+  it('leaves a sequence the text ends in the middle of as it is: it is not whole yet', () => {
     expect(ansi_strip('tail\x1b')).toBe('tail\x1b');
-    expect(ansi_strip('a\x1b[')).toBe('a');
+    expect(ansi_strip('a\x1b[')).toBe('a\x1b[');
+    expect(ansi_strip('a\x1b]8;;https://cube/x')).toBe('a\x1b]8;;https://cube/x');
+    expect(ansi_strip('a\x1bPq#0')).toBe('a\x1bPq#0');
   });
 
   it('strips what chalk paints around a row', () => {
     expect(ansi_strip('\x1b[32m[ OK ]\x1b[39m \x1b[1mPlugins\x1b[22m Cached 2 plugins')).toBe('[ OK ] Plugins Cached 2 plugins');
+  });
+});
+
+describe('AnsiStream', () => {
+  it('keeps a sequence split across two chunks and strips it whole', () => {
+    const stream: AnsiStream = new AnsiStream();
+    expect(stream.chunk_strip('A\x1b[')).toBe('A');
+    expect(stream.chunk_strip('32mOK\n')).toBe('OK\n');
+  });
+
+  it('never lets a split OSC 8 link leak its address or its BEL', () => {
+    const stream: AnsiStream = new AnsiStream();
+    const said: string = stream.chunk_strip('see \x1b]8;;https://cube') + stream.chunk_strip('/api/v1/\x07link') + stream.chunk_strip('\x1b]8;;\x07 done');
+    expect(said).toBe('see link done');
+  });
+
+  it('keeps an unfinished string control (a sixel) until its ST arrives', () => {
+    const stream: AnsiStream = new AnsiStream();
+    expect(stream.chunk_strip('A\x1bPq#0;2;0;0;0')).toBe('A');
+    expect(stream.chunk_strip('#1~~@@\x1b')).toBe('');
+    expect(stream.chunk_strip('\\B')).toBe('B');
+  });
+
+  it('gives back at its end what nothing finished, as it is', () => {
+    const stream: AnsiStream = new AnsiStream();
+    expect(stream.chunk_strip('tail\x1b[3')).toBe('tail');
+    expect(stream.kept_flush()).toBe('\x1b[3');
+    expect(stream.kept_flush()).toBe('');
+  });
+
+  it('lets an endless unfinished sequence through rather than hold it without bound', () => {
+    const stream: AnsiStream = new AnsiStream();
+    const long: string = `\x1b]8;;${'x'.repeat(5000)}`;
+    expect(stream.chunk_strip(long)).toBe(long);
   });
 });
 

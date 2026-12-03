@@ -90,6 +90,20 @@ describe('a joblet', () => {
     expect(holds).toEqual(['take []', 'give']);
   });
 
+  it('logs a line whose colour escape was split across two writes as the words alone', async () => {
+    fake = async (): Promise<CommandEnvelope[]> => {
+      const sink = (await import('../src/core/sink.js')).sink_get();
+      sink.data_write('\x1b[');
+      sink.data_write('32mOK\n');
+      sink.data_write('see \x1b]8;;https://cube');
+      sink.data_write('/x\x07link\x1b]8;;\x07\n');
+      return [];
+    };
+    await lineOrigin_run('surface-a', () => joblet_start('look x'));
+    expect((await ended(1)).state).toBe('done');
+    expect(runner_get()!.log_read(JOBLETS_SOURCE_ID, '1')?.replace(/^\S+ /gm, '')).toBe('OK\nsee link\n');
+  });
+
   it('hands a model it answered with to its surface, and its progress too', async () => {
     fake = async (): Promise<CommandEnvelope[]> => {
       (await import('../src/core/sink.js')).sink_get().progress_write({ operation: 'pull', phase: 'watching', itemId: '1.2', status: 'done', current: 3, total: 3 } as never);

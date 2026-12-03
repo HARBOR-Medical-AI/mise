@@ -21,6 +21,14 @@ describe('RowCounter', () => {
     expect(counter.count(`${'y'.repeat(20)}\n`)).toBe(2);
   });
 
+  it('gives a colour split across two writes no column: ABC is three', () => {
+    const counter = new RowCounter({ columns: 40 });
+    counter.count('\x1b[1;');
+    counter.count('32mABC\x1b');
+    counter.count('[0m');
+    expect(counter.column_get()).toBe(3);
+  });
+
   it('treats a carriage return as a redraw: a spinner\'s frames never wrap', () => {
     const counter = new RowCounter({ columns: 40 });
     for (let frame: number = 0; frame < 50; frame++) counter.count(`\r${'-'.repeat(30)} ${frame}`);

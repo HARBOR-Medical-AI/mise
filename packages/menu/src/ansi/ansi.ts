@@ -259,21 +259,35 @@ export function ansi_renderHtml(text: string): string {
 }
 
 /**
- * Matches one terminal escape sequence of any class, for stripping: CSI
- * (`ESC [` or the one-byte C1 `0x9B`, with private, colon and intermediate
- * bytes: SGR, cursor, erase, `?25l`), OSC (`ESC ]` to BEL or to ST:
- * titles, hyperlinks), nF (`ESC` with intermediate bytes then a final:
- * `ESC ( B` charset designation, `ESC # 8`), and the two-byte Fp and Fe
- * forms (`ESC 7`, `ESC 8`, `ESC M`). OSC is tried before the two-byte
- * forms, whose range holds `]`.
+ * Matches one whole terminal escape sequence of any class, for stripping:
+ * CSI (`ESC [` or the one-byte C1 `0x9B`, with private, colon and
+ * intermediate bytes: SGR, cursor, erase, `?25l`); OSC (`ESC ]` to BEL or to
+ * ST: titles, hyperlinks); the string controls DCS, SOS, PM and APC (`ESC P`,
+ * `ESC X`, `ESC ^`, `ESC _`, each to ST: a sixel image is a DCS); nF (`ESC`
+ * with intermediate bytes then a final: `ESC ( B` charset designation,
+ * `ESC # 8`); and the two-byte Fp, Fe and Fs forms (`ESC 7`, `ESC M`,
+ * `ESC c`). The two-byte form leaves out the bytes that open a longer
+ * sequence (`[`, `]`, `P`, `X`, `^`, `_`), so a sequence not yet finished is
+ * never cut in two.
  */
-const ESCAPE_ANY: RegExp = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-~]/g;
+const ESCAPE_ANY: RegExp = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][\s\S]*?\x1b\\|\x1b[ -/]+[0-~]|\x1b[0-OQ-WYZ\\`-~]/g;
 
 /**
- * Strips every terminal escape sequence from text, leaving what a reader
- * sees: the one stripper for every surface and engine that needs plain
- * text (a pipe, a column width, a pane's words). Carriage returns, BEL and
- * other control characters outside an escape are left to the caller.
+ * Matches an escape sequence begun at the end of a text and not yet
+ * finished: what a stream keeps until its next chunk finishes it.
+ */
+const ESCAPE_UNFINISHED: RegExp = /(?:\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[PX^_][\s\S]*?\x1b?|[ -/]*)|\x9b[0-?]*[ -/]*)$/;
+
+/** The longest unfinished sequence a stream keeps: past it, the text is let through as it is. */
+const UNFINISHED_KEPT_MAX: number = 4096;
+
+/**
+ * Strips every whole terminal escape sequence from text, leaving what a
+ * reader sees: the one stripper for every surface and engine that needs plain
+ * text (a pane's words, a refusal's line). A sequence the text ends in the
+ * middle of is left as it is; text that arrives in chunks goes through an
+ * {@link AnsiStream}, which keeps it for the next chunk. Carriage returns,
+ * BEL and other control characters outside an escape are left to the caller.
  *
  * @param text - Text possibly holding escape sequences.
  * @returns The text without them.
@@ -285,4 +299,59 @@ const ESCAPE_ANY: RegExp = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(
  */
 export function ansi_strip(text: string): string {
   return text.replace(ESCAPE_ANY, '');
+}
+
+/**
+ * Strips escape sequences from text that arrives in chunks (a pipe, a log, a
+ * terminal's writes), where one sequence can be split across two: an
+ * unfinished sequence at a chunk's end is kept and stripped with the next.
+ *
+ * @example
+ * ```ts
+ * const stream: AnsiStream = new AnsiStream();
+ * stream.chunk_strip('\x1b['); // ''
+ * stream.chunk_strip('32mOK\n'); // 'OK\n'
+ * ```
+ */
+export class AnsiStream {
+  /** An unfinished sequence the last chunk ended in. */
+  private kept: string = '';
+
+  /**
+   * Strips one chunk, keeping an unfinished sequence at its end for the next.
+   *
+   * @param chunk - The chunk.
+   * @returns Its text without the sequences it finished.
+   *
+   * @example
+   * ```ts
+   * pipe.push(stream.chunk_strip(chunk));
+   * ```
+   */
+  public chunk_strip(chunk: string): string {
+    const plain: string = ansi_strip(this.kept + chunk);
+    const unfinished: RegExpExecArray | null = ESCAPE_UNFINISHED.exec(plain);
+    if (unfinished === null || unfinished[0].length > UNFINISHED_KEPT_MAX) {
+      this.kept = '';
+      return plain;
+    }
+    this.kept = unfinished[0];
+    return plain.slice(0, plain.length - this.kept.length);
+  }
+
+  /**
+   * Ends the stream: what it still keeps, as it is, since nothing will finish it.
+   *
+   * @returns The unfinished sequence, or nothing.
+   *
+   * @example
+   * ```ts
+   * log.write(pending + stream.kept_flush());
+   * ```
+   */
+  public kept_flush(): string {
+    const kept: string = this.kept;
+    this.kept = '';
+    return kept;
+  }
 }

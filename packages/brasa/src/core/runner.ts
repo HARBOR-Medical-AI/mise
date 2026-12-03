@@ -19,6 +19,7 @@
  *
  * @module
  */
+import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -137,8 +138,10 @@ export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = proc
 /**
  * Writes a file whole or not at all, readable by its owner only: the one
  * writer of the engine's own records (the runner's jobs, a backend's kept
- * folders). The text goes to a temporary of mode 0600 beside the name, then
- * is renamed over it; a write that fails leaves the old file as it was.
+ * folders). The text goes to a temporary beside the name, made new under a
+ * name of its own (never one already there, never through a link) and owner-only
+ * (0600) from its making, then is renamed over it; a write that fails leaves the
+ * old file as it was.
  *
  * @param file - Where.
  * @param text - What.
@@ -150,8 +153,9 @@ export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = proc
  * ```
  */
 export function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
+  // A name of its own, made new (never one standing there, never through a link), owner-only from its making.
+  const temporary: string = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
   fs.renameSync(temporary, file);
 }
 
@@ -325,10 +329,16 @@ export class JobRunner {
     const existing: JobEntry | undefined = this.entries.get(this.key_format(source, id));
     if (existing !== undefined && !taskState_isOver(existing.record.state)) throw new JobRefusal(`${id}: already running (/proc/${source}/${id})`);
     const folder: string = this.folder_make(source);
-    fs.rmSync(path.join(folder, `${id}.log`), { force: true });
     const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data } }, tail: [] };
+    // The new record is kept first: a save that fails leaves the job it would replace as it was, its log, its
+    // record on disk and in memory, and nothing is said to be running.
+    try {
+      this.record_save(entry);
+    } catch (error: unknown) {
+      throw new JobRefusal(`${id}: its record could not be saved (${error instanceof Error ? error.message : String(error)}); nothing was started, and the job it would replace is as it was`);
+    }
+    fs.rmSync(path.join(folder, `${id}.log`), { force: true });
     this.entries.set(this.key_format(source, id), entry);
-    this.record_save(entry);
     entry.done = this.work_run(entry, run);
     return { record: { ...entry.record }, finished: entry.done };
   }

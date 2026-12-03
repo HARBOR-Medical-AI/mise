@@ -243,6 +243,16 @@ describe('PipeCaptureSink', () => {
     expect(Array.from(buffer.subarray(6))).toEqual([0x00, 0x01, 0xff]);
   });
 
+  it('strips a sequence split across two writes whole, and keeps binary between texts byte for byte', () => {
+    const pipe: PipeCaptureSink = new PipeCaptureSink();
+    pipe.data_write('A\x1b[');
+    pipe.data_write('32mOK \x1b]8;;https://cube');
+    pipe.data_write('/x\x07link\x1b]8;;\x07 ');
+    pipe.data_write(Buffer.from([0x1b, 0x5b, 0x00, 0xff]));
+    pipe.data_write('end\x1b[3');
+    expect(Array.from(pipe.buffer_get())).toEqual([...Buffer.from('AOK link '), 0x1b, 0x5b, 0x00, 0xff, ...Buffer.from('end\x1b[3')]);
+  });
+
   it('hands the next segment plain text: cursor, erase and link escapes go with the colours', () => {
     const pipe: PipeCaptureSink = new PipeCaptureSink();
     pipe.data_write('\x1b[K\x1b[2Jtext\x1b[1;31mred \x1b]8;;https://cube/x\x07link\x1b]8;;\x07\n');

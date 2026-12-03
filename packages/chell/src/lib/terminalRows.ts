@@ -12,7 +12,7 @@
  * @module
  */
 
-import { ansi_strip } from '@fnndsc/menu';
+import { AnsiStream } from '@fnndsc/menu';
 
 
 /** Save-cursor sequences: what follows, up to the restore, moves nothing. */
@@ -30,6 +30,8 @@ export class RowCounter {
   private total: number = 0;
   private column: number = 0;
   private saved: { total: number; column: number } | null = null;
+  /** An escape sequence a write ended in the middle of: it occupies no column, now or when the next write ends it. */
+  private readonly escapes: AnsiStream = new AnsiStream();
 
   /**
    * @param terminal - The terminal whose width wraps lines.
@@ -52,7 +54,7 @@ export class RowCounter {
     const before: number = this.total;
     if (SAVE_CURSOR.test(text)) this.saved = { total: this.total, column: this.column };
     const columns: number = this.terminal.columns || 80;
-    const lines: string[] = ansi_strip(text).split('\n');
+    const lines: string[] = this.escapes.chunk_strip(text).split('\n');
     lines.forEach((line: string, index: number): void => {
       const parts: string[] = line.split('\r');
       // Text before a carriage return is overwritten in place; only the

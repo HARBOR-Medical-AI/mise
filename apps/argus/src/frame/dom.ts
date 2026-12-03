@@ -45,7 +45,8 @@ export function template_stamp(templateId: string): HTMLElement {
  *
  * @param mount - The pane element.
  * @param selector - The descendant's selector.
- * @param pane - Which pane's template, for the error (`image pane`).
+ * @param pane - Which pane, named in the error (`image pane: missing .image-field`); absent, the error says
+ *   the pane template is missing the part.
  * @returns The element.
  * @throws {Error} When absent: the template and its code disagree.
  *
@@ -54,10 +55,10 @@ export function template_stamp(templateId: string): HTMLElement {
  * const field: HTMLElement = pane_find(mount, '.image-field', 'image pane');
  * ```
  */
-export function pane_find(mount: HTMLElement, selector: string, pane: string = 'pane'): HTMLElement {
+export function pane_find(mount: HTMLElement, selector: string, pane?: string): HTMLElement {
   const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
   if (found === null) {
-    throw new Error(`${pane} template is missing ${selector}`);
+    throw new Error(pane === undefined ? `pane template is missing ${selector}` : `${pane}: missing ${selector}`);
   }
   return found;
 }

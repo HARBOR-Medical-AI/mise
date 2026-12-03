@@ -77,6 +77,29 @@ describe('the runner', () => {
     expect(heard).toEqual([expect.objectContaining({ kind: 'envelope', envelope: expect.objectContaining({ rendered: '/proc/steps/build: done\n' }) })]);
   });
 
+  it('restarts an ended job only once its new record is saved: a refused save leaves its log, disk and memory as they were', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    await runner.job_start('steps', 'build', 'build', async (context: JobContext): Promise<void> => { context.log_write('first run'); }).finished;
+    const folder: string = path.join(root, 'steps');
+    const savedBefore: string = fs.readFileSync(path.join(folder, 'build.json'), 'utf-8');
+    const heard: AmbientEvent[] = [];
+    const stop: () => void = ambient_listen((event: AmbientEvent): void => { heard.push(event); });
+    // The folder refuses new files: the restart's record cannot be written.
+    fs.chmodSync(folder, 0o500);
+    let ran: boolean = false;
+    try {
+      expect(() => runner.job_start('steps', 'build', 'build', async (): Promise<void> => { ran = true; })).toThrow(/build: its record could not be saved/);
+    } finally {
+      fs.chmodSync(folder, 0o700);
+      stop();
+    }
+    expect(ran).toBe(false);
+    expect(runner.log_read('steps', 'build')).toMatch(/first run/);
+    expect(fs.readFileSync(path.join(folder, 'build.json'), 'utf-8')).toBe(savedBefore);
+    expect(runner.job_get('steps', 'build')?.state).toBe('done');
+    expect(heard).toEqual([]);
+  });
+
   it('marks a job that throws failed, with its reason in the log', async () => {
     const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
     const record: JobRecord = await runner.job_start('steps', 'x', 'X', async () => { throw new Error('quota exceeded'); }).finished;

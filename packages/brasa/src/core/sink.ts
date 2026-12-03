@@ -24,7 +24,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ProgressEvent, type ProgressRenderer, NullProgressRenderer } from './progress.js';
-import { ansi_strip, type CommandEnvelope } from '@fnndsc/menu';
+import { AnsiStream, type CommandEnvelope } from '@fnndsc/menu';
 // The sink interface is menu's (`@fnndsc/menu/surface`); the sinks themselves
 // and the installed instance stay here.
 import type { OutputSink } from '@fnndsc/menu/surface';
@@ -195,6 +195,47 @@ export class CaptureSink implements OutputSink {
 }
 
 /**
+ * What a data channel carried, kept plain: text with its escape sequences
+ * stripped (one split across two writes is stripped whole, with the second),
+ * binary byte for byte, in write order.
+ */
+class PlainCapture {
+  private readonly chunks: Buffer[] = [];
+  /** An escape sequence a text write ended in the middle of. */
+  private readonly escapes: AnsiStream = new AnsiStream();
+
+  /**
+   * Keeps one write.
+   *
+   * @param chunk - Text, stripped; or binary, kept as it is.
+   */
+  public chunk_add(chunk: string | Buffer): void {
+    if (typeof chunk === 'string') {
+      this.chunks.push(Buffer.from(this.escapes.chunk_strip(chunk), 'utf-8'));
+      return;
+    }
+    this.kept_settle();
+    this.chunks.push(chunk);
+  }
+
+  /**
+   * Everything kept so far; a sequence left unfinished goes in as it is, since nothing will finish it now.
+   *
+   * @returns The bytes.
+   */
+  public buffer_get(): Buffer {
+    this.kept_settle();
+    return Buffer.concat(this.chunks);
+  }
+
+  /** Puts an unfinished sequence into the capture as it is, before what follows it. */
+  private kept_settle(): void {
+    const kept: string = this.escapes.kept_flush();
+    if (kept !== '') this.chunks.push(Buffer.from(kept, 'utf-8'));
+  }
+}
+
+/**
  * Sink that captures the data channel for a pipe or redirect.
  *
  * Text writes (a command's rendered envelope output) are ANSI-stripped, the
@@ -203,7 +244,7 @@ export class CaptureSink implements OutputSink {
  * a pipe never carries the error stream. Status and progress are ephemeral.
  */
 export class PipeCaptureSink implements OutputSink {
-  private chunks: Buffer[] = [];
+  private readonly captured: PlainCapture = new PlainCapture();
 
   /**
    * Initializes a pipe capture sink.
@@ -217,9 +258,7 @@ export class PipeCaptureSink implements OutputSink {
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
     // Plain text at the pipe and redirect boundary, as a program behind a real shell pipe sees no colour.
-    this.chunks.push(typeof chunk === 'string'
-      ? Buffer.from(ansi_strip(chunk), 'utf-8')
-      : chunk);
+    this.captured.chunk_add(chunk);
   }
 
   /** @inheritdoc */
@@ -250,7 +289,7 @@ export class PipeCaptureSink implements OutputSink {
    * @returns The captured bytes (stripped text and raw binary, in write order).
    */
   public buffer_get(): Buffer {
-    return Buffer.concat(this.chunks);
+    return this.captured.buffer_get();
   }
 }
 
@@ -262,7 +301,7 @@ export class PipeCaptureSink implements OutputSink {
  * pipe keeps it.
  */
 export class TeeSink implements OutputSink {
-  private chunks: Buffer[] = [];
+  private readonly captured: PlainCapture = new PlainCapture();
 
   /**
    * Initializes a tee sink.
@@ -273,7 +312,7 @@ export class TeeSink implements OutputSink {
 
   /** @inheritdoc */
   public data_write(chunk: string | Buffer): void {
-    this.chunks.push(typeof chunk === 'string' ? Buffer.from(ansi_strip(chunk), 'utf-8') : chunk);
+    this.captured.chunk_add(chunk);
     this.live.data_write(chunk);
   }
 
@@ -303,7 +342,7 @@ export class TeeSink implements OutputSink {
    * @returns The kept text.
    */
   public text_get(): string {
-    return Buffer.concat(this.chunks).toString('utf-8');
+    return this.captured.buffer_get().toString('utf-8');
   }
 }
 

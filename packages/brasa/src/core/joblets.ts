@@ -29,7 +29,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
-import { ansi_strip, type CommandEnvelope, envelope_error, envelope_ok, taskState_isOver } from '@fnndsc/menu';
+import { ansi_strip, AnsiStream, type CommandEnvelope, envelope_error, envelope_ok, taskState_isOver } from '@fnndsc/menu';
 import type { OutputSink } from '@fnndsc/menu/surface';
 import type { ProgressEvent, TaskProgress } from '@fnndsc/menu';
 import { ambient_publish } from './ambient.js';
@@ -125,6 +125,8 @@ function notice_publish(origin: string, text: string, model?: { kind: string; da
 /** A sink that writes a joblet's output to its log, a line at a time. */
 class JobletLogSink implements OutputSink {
   private pending: string = '';
+  /** An escape sequence a chunk ended in the middle of, stripped whole with the next. */
+  private readonly escapes: AnsiStream = new AnsiStream();
 
   /**
    * @param write - Writes one line to the log.
@@ -168,7 +170,8 @@ class JobletLogSink implements OutputSink {
 
   /** Writes what is left of a line without its newline. */
   public flush(): void {
-    if (this.pending !== '') this.write(this.pending);
+    const rest: string = this.pending + this.escapes.kept_flush();
+    if (rest !== '') this.write(rest);
     this.pending = '';
   }
 
@@ -178,7 +181,7 @@ class JobletLogSink implements OutputSink {
    * @param text - The text.
    */
   private text_take(text: string): void {
-    const lines: string[] = ansi_strip(this.pending + text).split('\n');
+    const lines: string[] = (this.pending + this.escapes.chunk_strip(text)).split('\n');
     this.pending = lines.pop() ?? '';
     for (const line of lines) this.write(line);
   }

@@ -753,7 +753,7 @@ export function ownFile_take(folder: string, name: string, maxBytes: number, uid
  * and `~name` is another account's home, which this does not look up.
  *
  * @param typed - The path as typed.
- * @param home - The home folder (a test's seam).
+ * @param home - Reads the home folder, asked only for a path that starts with `~` (a test's seam).
  * @returns The path, its `~` expanded.
  *
  * @example
@@ -762,7 +762,7 @@ export function ownFile_take(folder: string, name: string, maxBytes: number, uid
  * home_expand('keys/id.pub');           // 'keys/id.pub'
  * ```
  */
-export function home_expand(typed: string, home: string = homedir()): string {
-  if (typed === '~') return home;
-  return typed.startsWith('~/') ? path.join(home, typed.slice(2)) : typed;
+export function home_expand(typed: string, home: () => string = homedir): string {
+  if (typed === '~') return home();
+  return typed.startsWith('~/') ? path.join(home(), typed.slice(2)) : typed;
 }

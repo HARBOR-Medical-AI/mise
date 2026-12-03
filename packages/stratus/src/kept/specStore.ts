@@ -158,16 +158,33 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
    * @param spec - Its spec.
    * @param region - The region a new one is built in.
    * @returns Its record.
+   * @throws {Error} When its spec or its state cannot be written; a redeclaration's spec and state are then as
+   *   they were.
    */
   declare(name: string, spec: Spec, region: string): Record {
     const folder: string = this.folder_derive(name);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
     const now: string = new Date().toISOString();
     const kept: Record | null = this.record_read(name);
-    if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
-    const record = { name, created: now, region, declared: now } as Record;
+    const specFile: string = path.join(folder, 'spec.yaml');
+    if (kept === null) {
+      // A first declaration: its spec, then the state that makes it kept (a folder with no state is no one's).
+      file_writeAtomic(specFile, this.codec.render(name, spec));
+      const record = { name, created: now, region, declared: now } as Record;
+      this.record_write(record);
+      return record;
+    }
+    // A redeclaration keeps its two files a pair: the state first, so a state that cannot be written leaves
+    // both as they were; then the spec, and a spec that cannot be written puts the state found back.
+    const stateFound: string = fs.readFileSync(path.join(folder, 'state.json'), 'utf-8');
+    const record: Record = { ...kept, declared: now };
     this.record_write(record);
+    try {
+      file_writeAtomic(specFile, this.codec.render(name, spec));
+    } catch (error: unknown) {
+      file_writeAtomic(path.join(folder, 'state.json'), stateFound);
+      throw error;
+    }
     return record;
   }
 
