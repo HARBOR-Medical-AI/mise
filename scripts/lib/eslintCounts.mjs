@@ -93,16 +93,30 @@ export function counts_judge(counts, ceilings) {
  *
  * @param {Record<string, Record<string, number>>} here - The ceilings in this change.
  * @param {Record<string, Record<string, number>>} atBase - The ceilings at the base.
+ * @param {string} [where] - Where the base's ceilings stood, for the words.
  * @returns {string[]} One line per ceiling that is higher here than there; one not written down at the base was zero.
  */
-export function ceilings_risen(here, atBase) {
+export function ceilings_risen(here, atBase, where = 'at the base') {
   const lines = [];
   for (const [workspace, rule] of pairs_list(here)) {
     const now = here[workspace][rule];
     const was = atBase[workspace]?.[rule] ?? 0;
-    if (now > was) lines.push(`${workspace}: the ceiling of ${rule} is ${now} here and was ${was} at the base; a ceiling only falls`);
+    if (now > was) lines.push(`${workspace}: the ceiling of ${rule} is ${now} here and was ${was} ${where}; a ceiling only falls`);
   }
   return lines;
+}
+
+/**
+ * The ceilings of some rules only: those a baseline took over from another.
+ *
+ * @param {Record<string, Record<string, number>>} ceilings - Ceilings or counts.
+ * @param {string[]} rules - The rules kept.
+ * @returns {Record<string, Record<string, number>>} Those rules' ceilings, workspaces with none of them left out.
+ */
+export function ceilings_pick(ceilings, rules) {
+  const picked = {};
+  for (const [workspace, rule] of pairs_list(ceilings)) if (rules.includes(rule)) (picked[workspace] ??= {})[rule] = ceilings[workspace][rule];
+  return picked;
 }
 
 /**

@@ -1,0 +1,66 @@
+{
+  "apps/argus": {
+    "complexity": 112,
+    "max-depth": 12,
+    "sonarjs/cognitive-complexity": 103
+  },
+  "apps/porter": {
+    "complexity": 7,
+    "sonarjs/cognitive-complexity": 6
+  },
+  "packages/brasa": {
+    "complexity": 59,
+    "max-depth": 29,
+    "sonarjs/cognitive-complexity": 91
+  },
+  "packages/calypso": {
+    "complexity": 5,
+    "max-depth": 5,
+    "sonarjs/cognitive-complexity": 4
+  },
+  "packages/chell": {
+    "complexity": 14,
+    "max-depth": 9,
+    "sonarjs/cognitive-complexity": 14
+  },
+  "packages/chili": {
+    "complexity": 4,
+    "max-depth": 6,
+    "sonarjs/cognitive-complexity": 8
+  },
+  "packages/cumin": {
+    "complexity": 16,
+    "max-depth": 12,
+    "sonarjs/cognitive-complexity": 15
+  },
+  "packages/fond": {
+    "complexity": 3,
+    "max-depth": 2,
+    "sonarjs/cognitive-complexity": 4
+  },
+  "packages/menu": {
+    "complexity": 3,
+    "max-depth": 1,
+    "sonarjs/cognitive-complexity": 4
+  },
+  "packages/orrery": {
+    "complexity": 9,
+    "max-depth": 5,
+    "sonarjs/cognitive-complexity": 12
+  },
+  "packages/salsa": {
+    "complexity": 16,
+    "max-depth": 4,
+    "sonarjs/cognitive-complexity": 17
+  },
+  "packages/stratus": {
+    "complexity": 69,
+    "max-depth": 2,
+    "sonarjs/cognitive-complexity": 51
+  },
+  "packages/trek": {
+    "complexity": 12,
+    "max-depth": 15,
+    "sonarjs/cognitive-complexity": 22
+  }
+}

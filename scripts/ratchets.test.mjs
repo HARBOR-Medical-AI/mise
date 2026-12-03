@@ -218,6 +218,13 @@ for (const lint of lints) {
   const unexplained = modularity.MODULARITY_EXCLUDED.filter((one) => typeof one.reason !== 'string' || one.reason.length < 10 || !existsSync(join(repo, one.file)));
   expect_that('every file the modularity checks leave out is there and says why', unexplained.length === 0, JSON.stringify(unexplained));
   expect_that('the modularity config ignores exactly the files it names', JSON.stringify(modularity.default[0].ignores) === JSON.stringify(modularity.MODULARITY_EXCLUDED.map((one) => one.file)), JSON.stringify(modularity.default[0].ignores));
+  // The shape checks reach the same sources and leave none out: a data file has no branch to count.
+  const shape = (await import(join(repo, 'eslint.shape.config.mjs'))).default;
+  const shapeFiles = shape.map((block) => block.files).filter((files) => files !== undefined);
+  expect_that('the shape config reaches the modularity config\'s sources', shapeFiles.length === 1 && JSON.stringify(shapeFiles[0]) === JSON.stringify(modularityFiles[0]), `${JSON.stringify(shapeFiles)} ${JSON.stringify(modularityFiles)}`);
+  expect_that('the shape config leaves no file out and allows no comment to turn a rule off', shape.every((block) => block.ignores === undefined) && shape[0].linterOptions?.noInlineConfig === true, JSON.stringify(shape.map((block) => [block.ignores, block.linterOptions])));
+  const styleRules = styleGuide.find((block) => block.files?.includes('packages/*/src/**/*.ts'))?.rules ?? {};
+  expect_that('complexity and max-depth are held by the shape checks alone, not also by the style guide\'s lint', styleRules.complexity === undefined && styleRules['max-depth'] === undefined && JSON.stringify(shape[0].rules) === JSON.stringify({ 'sonarjs/cognitive-complexity': ['error', 15], complexity: ['error', 15], 'max-depth': ['error', 3] }), JSON.stringify(shape[0].rules));
 }
 
 // The coverage ratchet, over trees made here: a summary as jest writes it, and floors beside it.
@@ -930,5 +937,5 @@ for (const lint of lints) {
   expect_that('every test file in the repository as it stands is run by its jest', real.status === 0, `${real.stdout}${real.stderr}`.slice(-600));
 }
 
-console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the held ceilings and coverage thresholds, the host gate, the packed entry points, and the reach of the test, seam and modularity lints and of the jest roots all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
+console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the held ceilings and coverage thresholds, the host gate, the packed entry points, and the reach of the test, seam, modularity and shape lints and of the jest roots all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);
