@@ -66,9 +66,10 @@ function check(name, condition, detail = '') {
  * The whole suite drives a real browser against a live daemon, which is
  * minutes, not seconds — so a scenario nobody is working on is time spent
  * proving something already proven. `SMOKE_ONLY` runs just the named
- * scenarios (comma-separated, matched as substrings) and `SMOKE_SKIP`
- * leaves them out; neither is set in CI or in a release check, where the
- * whole suite is the point.
+ * scenarios (comma-separated, each a scenario's name or the start of it,
+ * never a pattern) and `SMOKE_SKIP` leaves them out; a name `SMOKE_ONLY`
+ * gives that no scenario ran is a red. Neither is set in CI or in a release
+ * check, where the whole suite is the point.
  *
  * Each scenario reports its own wall time, so the expensive ones are
  * visible rather than merely felt.
@@ -91,6 +92,16 @@ const DOC_ASCIIDOC = [
 
 const only = (process.env.SMOKE_ONLY ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const skip = (process.env.SMOKE_SKIP ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+// A selection is literal: a scenario's name or the start of it. A wildcard would be read as a letter and
+// match nothing, and a lane that matched nothing must never read as a pass.
+for (const named of [...only, ...skip]) {
+  if (/[*?[\]]/.test(named)) {
+    console.log(`SMOKE_ONLY and SMOKE_SKIP name scenarios by their names or the start of them, never a pattern: ${named}`);
+    process.exit(2);
+  }
+}
+/** The scenarios this run ran, for the selection's own check at the end. */
+const ran = [];
 const timings = [];
 let stageName = null;
 let stageAt = 0;
@@ -123,10 +134,10 @@ const TERMINAL_ONLY = ['terminal-asks'];
 async function stage(name) {
   if (stageName !== null) await stage_leaks(stageName);
   stage_close();
-  const selected = only.length === 0 || only.some((s) => name.includes(s));
+  const selected = only.length === 0 || only.some((s) => name.startsWith(s));
   if (!selected) return false;
   // Selected and then left out by SMOKE_SKIP: a skip, said by name, so the nightly's ledger has it.
-  const skippedBy = skip.find((s) => name.includes(s));
+  const skippedBy = skip.find((s) => name.startsWith(s));
   if (skippedBy !== undefined) {
     console.log(`${name}: skipped, SMOKE_SKIP names it (${skippedBy})`);
     return false;
@@ -142,6 +153,7 @@ async function stage(name) {
   console.log(name);
   stageName = name;
   stageAt = Date.now();
+  ran.push(name);
   return true;
 }
 
@@ -7775,6 +7787,12 @@ try {
     check('the restored desktop brings its domain back beside the viewer', restored.domainBack === true, JSON.stringify(restored));
   }
   }
+  if (await stage('scene-disposal')) {
+    // This run's own synthesized series and the feed rooted on it, never a series or feed the environment names.
+    const { SERIES_FOLDER } = await import('./fixtures/synth.mjs');
+    const { sceneDisposal_run } = await import('./disposal.mjs');
+    await sceneDisposal_run({ evalIn, page, check, series: fixtureFolder === null ? null : `${fixtureFolder}/${SERIES_FOLDER}`, feed: fixtureFeed });
+  }
 } catch (error) {
   // A crash is a red like any other: it is named with the scenario it
   // happened in, and the summary still prints. The first nightly ended
@@ -7816,6 +7834,10 @@ try {
   }
   stage_close();
   page.close();
+}
+// Every scenario the selection named ran: one named but never reached (a typo, a stage that moved) is a red.
+for (const named of only) {
+  if (!ran.some((name) => name.startsWith(named))) check(`SMOKE_ONLY named ${named}, and a scenario of that name ran`, false, `ran: ${ran.join(', ') || 'none'}`);
 }
 
 // The three slowest scenarios, named. A suite this expensive should say

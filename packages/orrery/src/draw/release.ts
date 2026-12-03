@@ -12,6 +12,7 @@
  * - {@link shared_mark}: marks a geometry or a texture as shared.
  * - {@link drawn_release}: disposes what one drawn object holds.
  * - {@link Made}: what one field made, added to the scene and released together.
+ * - {@link renderer_release}: a scene's renderer let go, its graphics context with it.
  *
  * Typical usage:
  * - `this.made.thing_add(this.parent, mesh)` where a field draws; `this.made.all_release()` in its `clear`.
@@ -155,4 +156,22 @@ export class Made {
     }
     this.things.clear();
   }
+}
+
+/**
+ * Lets a scene's renderer go: what it holds on the graphics card first, while
+ * its context still answers, then the context itself, then its canvas. A
+ * browser keeps only so many contexts (Chromium, sixteen) and drops the
+ * oldest when another is made; a closed scene that kept its context waiting
+ * for the collector counted against every scene opened after it.
+ *
+ * @param renderer - The renderer, as much of it as is let go.
+ *
+ * @example
+ * renderer_release(this.renderer);
+ */
+export function renderer_release(renderer: Pick<THREE.WebGLRenderer, 'dispose' | 'forceContextLoss' | 'domElement'>): void {
+  renderer.dispose();
+  renderer.forceContextLoss();
+  renderer.domElement.remove();
 }

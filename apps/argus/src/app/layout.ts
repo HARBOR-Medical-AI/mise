@@ -139,6 +139,8 @@ export class LayoutManager {
   private tree: LayoutNode | null = null;
   private focusedPane: string | null = null;
   private renderObserver: (() => void) | null = null;
+  /** The scaffold's owner: aborted when the next render replaces it, so its dividers' window listeners go with it. */
+  private scaffold: AbortController = new AbortController();
   /** The pane focused before the current one (tmux `;`). */
   private previousFocus: string | null = null;
 
@@ -464,6 +466,9 @@ export class LayoutManager {
     for (const mount of this.mounts.values()) {
       mount.remove();
     }
+    // The scaffold being replaced lets go of the window: each divider listens there for its drag.
+    this.scaffold.abort();
+    this.scaffold = new AbortController();
     this.root.replaceChildren(this.node_render(this.tree, ''));
     this.focus_reconcile();
     this.renderObserver?.();
@@ -537,6 +542,7 @@ export class LayoutManager {
       dragging = true;
       event.preventDefault();
     });
+    const signal: AbortSignal = this.scaffold.signal;
     window.addEventListener('mousemove', (event: MouseEvent): void => {
       if (!dragging) return;
       const bounds: DOMRect = split.getBoundingClientRect();
@@ -547,13 +553,13 @@ export class LayoutManager {
       node.ratio = Math.min(0.85, Math.max(0.15, along));
       first.style.flex = `${node.ratio} 1 0`;
       second.style.flex = `${1 - node.ratio} 1 0`;
-    });
+    }, { signal });
     window.addEventListener('mouseup', (): void => {
       if (!dragging) return;
       dragging = false;
       this.ratio_remember(path, node.ratio);
       this.renderObserver?.();
-    });
+    }, { signal });
   }
 
   /** Marks one pane focused and repaints the rings. */

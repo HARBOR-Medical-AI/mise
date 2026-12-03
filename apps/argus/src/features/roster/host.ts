@@ -35,6 +35,8 @@ export class ListingHost<T> {
   private readonly container: HTMLElement;
   private readonly order: RosterOrder<T>;
   private field: HTMLElement | null = null;
+  /** The field's owner: aborted when the next field replaces it, so the old field's chip lets go of what it observed. */
+  private fieldOwner: AbortController | null = null;
 
   /**
    * @param container - The pane's listing region.
@@ -55,13 +57,17 @@ export class ListingHost<T> {
    * @returns The element rows are appended to.
    */
   public field_open(): HTMLElement {
+    // The field this one replaces is let go first: every render makes a field, and each wiring holds two
+    // observers and its listeners for as long as nothing says it is over.
+    this.fieldOwner?.abort();
+    this.fieldOwner = new AbortController();
     this.order.host_prepare(this.container);
     const field: HTMLElement = document.createElement('div');
     field.className = 'listing-field';
     this.container.appendChild(field);
     this.field = field;
     // The field scrolls without a scrollbar and says what it holds.
-    more_wire(field, { rows: '.listing-row' });
+    more_wire(field, { rows: '.listing-row', signal: this.fieldOwner.signal });
     return field;
   }
 

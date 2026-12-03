@@ -66,6 +66,7 @@ import { PulseWave } from './wave.js';
 import { ReplayTrack, type ReplayStanding } from './replayTrack.js';
 import { GrabSession } from './grab.js';
 import { HoverTip } from './hover.js';
+import { renderer_release } from '../draw/release.js';
 
 export type { SpaceNode } from './node.js';
 export type { Approach, UnfoldPlan, Places } from './flights.js';
@@ -841,8 +842,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.clear();
     this.labels.clear();
     this.tubes.clear();
-    this.renderer.dispose();
-    this.renderer.domElement.remove();
+    renderer_release(this.renderer);
     this.spheres.dispose();
   }
 

@@ -1,6 +1,6 @@
 {
   "casts": {
-    "apps/argus": 27,
+    "apps/argus": 26,
     "apps/porter": 3,
     "packages/cumin": 2
   },
