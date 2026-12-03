@@ -354,14 +354,14 @@ describe('the door', () => {
     expect(page.headers['content-type']).toContain('text/html');
     expect(page.body).toContain('name="password"');
     expect(page.body).toContain('https://cube.example.org/api/v1/');
-    expect(page.body).toContain("./greeter/brain.js");
+    expect(page.body).toContain("./greeter/logo/brain.js");
     expect(page.body).toContain('brain_draw(0, true)');
     const refused = await built.app.inject({ method: 'GET', url: '/login?reason=CUBE%20refused%20the%20login' });
     expect(refused.body).toContain('CUBE refused the login');
   });
 
-  it('serves the greeter\'s two modules from the wire package, and nothing else', async () => {
-    const brain = await built.app.inject({ method: 'GET', url: '/greeter/brain.js' });
+  it('serves the greeter\'s modules from the wire package, and nothing else', async () => {
+    const brain = await built.app.inject({ method: 'GET', url: '/greeter/logo/brain.js' });
     expect(brain.statusCode).toBe(200);
     expect(brain.headers['content-type']).toContain('text/javascript');
     expect(brain.body).toContain('export function logo_frameRender');
@@ -371,9 +371,29 @@ describe('the door', () => {
     expect(icon.body).toMatch(/^<svg /);
     const door = await built.app.inject({ method: 'GET', url: '/login' });
     expect(door.body).toContain('./greeter/favicon.svg');
-    const ansi = await built.app.inject({ method: 'GET', url: '/greeter/ansi.js' });
+    const ansi = await built.app.inject({ method: 'GET', url: '/greeter/ansi/ansi.js' });
     expect(ansi.body).toContain('export function ansi_renderHtml');
     expect((await built.app.inject({ method: 'GET', url: '/greeter/other.js' })).statusCode).toBe(404);
+    expect((await built.app.inject({ method: 'GET', url: '/greeter/ansi/../../package.json' })).statusCode).toBe(404);
+  });
+
+  it('serves every module a greeter module imports, at the path the browser resolves it to', async () => {
+    const seen: Set<string> = new Set();
+    const pending: string[] = ['logo/brain.js', 'ansi/ansi.js'];
+    while (pending.length > 0) {
+      const module: string = pending.pop() as string;
+      if (seen.has(module)) continue;
+      seen.add(module);
+      const served = await built.app.inject({ method: 'GET', url: `/greeter/${module}` });
+      expect([module, served.statusCode]).toEqual([module, 200]);
+      // Every import and re-export the browser will fetch, relative to this module's own address.
+      for (const match of served.body.matchAll(/(?:^|\n)\s*(?:import|export)\b[^'";]*?from\s*['"]([^'"]+)['"]/g)) {
+        const url: URL = new URL(match[1] as string, `http://door/greeter/${module}`);
+        expect(url.pathname.startsWith('/greeter/')).toBe(true);
+        pending.push(url.pathname.slice('/greeter/'.length));
+      }
+    }
+    expect([...seen].sort()).toEqual(['ansi/ansi.js', 'ansi/chunkings.js', 'ansi/grammar.js', 'ansi/plain.js', 'ansi/terminalState.js', 'logo/brain.js']);
   });
 
   it('shows the greet to the browser whose cookie names the key, and the door to any other', async () => {
@@ -383,7 +403,7 @@ describe('the door', () => {
     expect(greet.statusCode).toBe(200);
     expect(greet.body).toContain(`new EventSource("../boot/${key}")`);
     expect(greet.body).toContain(`"../s/${key}/?door"`);
-    expect(greet.body).toContain("from '../greeter/brain.js'");
+    expect(greet.body).toContain("from '../greeter/logo/brain.js'");
     expect((await built.app.inject({ method: 'GET', url: `/greet/${key}` })).statusCode).toBe(302);
   });
 
