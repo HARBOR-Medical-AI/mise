@@ -11,8 +11,11 @@
  *
  * @module
  */
-import type { VerifyCheckModel } from '@fnndsc/menu';
+import { verifyCheckSchema, type VerifyCheckModel } from '@fnndsc/menu';
+import { z } from 'zod';
+
 import type { KubeApi } from '../kube/kube.js';
+import { json_read } from '../read.js';
 import type { ClusterRecord, ClusterStore } from './state.js';
 
 /** The file `verify` keeps its checks in, beside `plan.json`. */
@@ -22,6 +25,26 @@ export const VERIFY_FILE: string = 'verify.json';
 export interface VerifyKept {
   at: string;
   checks: VerifyCheckModel[];
+}
+
+/** The last verify's checks as this host keeps them, read back by their shape. */
+const verifyKeptSchema = z.object({ at: z.string(), checks: z.array(verifyCheckSchema) });
+
+/**
+ * Reads the last verify this host keeps, by its shape.
+ *
+ * @param text - The kept file's text.
+ * @param what - What it is, for the refusal (`trial: verify.json`).
+ * @returns The checks and when they ran.
+ * @throws {ReadRefusal} When it does not read as a verify.
+ *
+ * @example
+ * ```ts
+ * const verify: VerifyKept = verifyKept_read(text, `${name}: ${VERIFY_FILE}`);
+ * ```
+ */
+export function verifyKept_read(text: string, what: string): VerifyKept {
+  return json_read(text, verifyKeptSchema, what);
 }
 
 /** The storage class ChRIS's claims use. */

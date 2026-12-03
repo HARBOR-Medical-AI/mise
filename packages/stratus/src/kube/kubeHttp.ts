@@ -6,7 +6,13 @@
  * @module
  */
 import { request } from 'node:https';
+
+import { z } from 'zod';
+
 import { KubeError, type KubeAccess, type KubeApi } from './kube.js';
+
+/** A Kubernetes Status as a busy answer carries it: how long it asks to be waited. */
+const kubeStatusSchema = z.looseObject({ details: z.looseObject({ retryAfterSeconds: z.number().optional() }).optional() });
 
 /** How long one call may take, in milliseconds. */
 const KUBE_TIMEOUT_MS: number = 30_000;
@@ -23,8 +29,8 @@ const BUSY_TRIES: number = 10;
 export function busyWait_parse(text: string): number {
   let seconds: number = 2;
   try {
-    const asked: unknown = (JSON.parse(text) as { details?: { retryAfterSeconds?: unknown } }).details?.retryAfterSeconds;
-    if (typeof asked === 'number') seconds = asked;
+    const asked: number | undefined = kubeStatusSchema.safeParse(JSON.parse(text) as unknown).data?.details?.retryAfterSeconds;
+    if (asked !== undefined) seconds = asked;
   } catch {
     // Not a Status: the default.
   }

@@ -8,15 +8,21 @@
  *
  * @module
  */
-import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
-import { lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+import { z } from 'zod';
+
 import type { ClusterRecord, ClusterStore } from './state.js';
+import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
+import { keptLockSchema, lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+import { json_read } from '../read.js';
 
 /** What one cluster's secret holds. */
 export interface ClusterKept {
   readonly cluster: string;
   readonly lock?: KeptLock;
 }
+
+/** A cluster's keep as the vault holds it, read back by its shape: whose it is, and its lock. */
+const clusterKeptSchema = z.looseObject({ cluster: z.string(), lock: keptLockSchema.optional() });
 
 /**
  * The secret's name in the tenancy's vault.
@@ -41,7 +47,7 @@ export async function clusterKept_read(builder: CloudBuilder, name: string, regi
   if (builder.keep_read === undefined) return null;
   const content: string | null = await builder.keep_read({ region, name: clusterKeepName_derive(name) });
   if (content === null) return null;
-  const kept: ClusterKept = JSON.parse(content) as ClusterKept;
+  const kept: ClusterKept = json_read(content, clusterKeptSchema, clusterKeepName_derive(name));
   if (kept.cluster !== name) throw new Error(`${clusterKeepName_derive(name)}: the tenancy's secret is not a cluster's keep`);
   return kept;
 }

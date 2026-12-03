@@ -19,7 +19,11 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { z } from 'zod';
+
 import type { ClusterSpec } from '../cluster/spec.js';
+import { json_read } from '../read.js';
 
 /** The build's steps, in the order `just install` runs them. */
 export const HARBOR_STEPS: ReadonlyArray<string> = ['preflight', 'cluster', 'iso', 'infra-plan', 'infra-apply', 'dns', 'manifests', 'hosts', 'run', 'postinstall', 'verify'];
@@ -129,7 +133,7 @@ function state_read(root: string): Record<string, unknown> | null {
   const path: string = join(root, 'state', 'harbor.json');
   const text: string | null = text_read(path);
   if (text === null) return null;
-  const state: Record<string, unknown> = JSON.parse(text) as Record<string, unknown>;
+  const state: Record<string, unknown> = { ...json_read(text, z.record(z.string(), z.unknown()), path) };
   for (const field of SECRET_STATE_FIELDS) {
     if (state[field] !== undefined) state[field] = `withheld: a secret, on the host in ${path}`;
   }
@@ -140,8 +144,7 @@ function state_read(root: string): Record<string, unknown> | null {
 function terraformResources_count(stackDir: string): number | null {
   const text: string | null = text_read(join(stackDir, 'terraform.tfstate'));
   if (text === null) return null;
-  const resources: unknown = (JSON.parse(text) as { resources?: unknown }).resources;
-  return Array.isArray(resources) ? resources.length : 0;
+  return json_read(text, z.looseObject({ resources: z.array(z.unknown()).optional() }), join(stackDir, 'terraform.tfstate')).resources?.length ?? 0;
 }
 
 /**

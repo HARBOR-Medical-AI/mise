@@ -12,7 +12,16 @@
  */
 import * as common from 'oci-common';
 import * as resourcemanager from 'oci-resourcemanager';
+import { z } from 'zod';
+
 import { notFound } from './errors.js';
+import { json_read } from '../../read.js';
+
+/** A Terraform state as Resource Manager hands it, read for its resources and outputs; the rest kept. */
+const tfStateSchema = z.looseObject({
+  resources: z.array(z.looseObject({ mode: z.string().optional(), instances: z.array(z.unknown()).optional() })).optional(),
+  outputs: z.record(z.string(), z.looseObject({ value: z.unknown().optional() })).optional(),
+});
 
 /** The Terraform the stacks run: the newest Resource Manager offers. */
 export const RM_TERRAFORM_VERSION: string = '1.5.x';
@@ -191,11 +200,11 @@ function rmStackCalls_make(client: resourcemanager.ResourceManagerClient): RmSta
       return found;
     },
     async stackResources_count(stackId) {
-      const state = JSON.parse(await stream_text((await client.getStackTfState({ stackId })).value)) as { resources?: Array<{ mode?: string; instances?: unknown[] }> };
+      const state = json_read(await stream_text((await client.getStackTfState({ stackId })).value), tfStateSchema, `stack ${stackId}: its Terraform state`);
       return (state.resources ?? []).filter((resource): boolean => resource.mode !== 'data').reduce((sum: number, resource): number => sum + (resource.instances?.length ?? 1), 0);
     },
     async stackOutputs_read(stackId) {
-      const state = JSON.parse(await stream_text((await client.getStackTfState({ stackId })).value)) as { outputs?: Record<string, { value?: unknown }> };
+      const state = json_read(await stream_text((await client.getStackTfState({ stackId })).value), tfStateSchema, `stack ${stackId}: its Terraform state`);
       const outputs: Record<string, string> = {};
       for (const [name, output] of Object.entries(state.outputs ?? {})) {
         if (output.value !== undefined && output.value !== null) outputs[name] = typeof output.value === 'string' ? output.value : JSON.stringify(output.value);

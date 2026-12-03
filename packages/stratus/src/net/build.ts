@@ -10,10 +10,11 @@
  * @module
  */
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import type { CloudDriver, ResourceCounts } from '../cloud/driver.js';
-import { plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan } from '../cloud/builder.js';
-import { NET_TAG, type NetRecord, type NetStore } from './state.js';
+
 import type { NetSpec } from './spec.js';
+import { NET_TAG, type NetRecord, type NetStore } from './state.js';
+import { infraPlan_read, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan } from '../cloud/builder.js';
+import type { CloudDriver, ResourceCounts } from '../cloud/driver.js';
 
 /** What a network's jobs run over. */
 export interface NetDeps {
@@ -140,7 +141,7 @@ export function netApplyRun_make(name: string, deps: NetDeps): JobRun {
     const { record } = net_read(deps.store, name);
     const planText: string | null = deps.store.file_read(name, 'plan.json');
     if (planText === null || record.stackRef === undefined) throw new Error(`${name}: no plan to apply (net build ${name} makes one)`);
-    const plan: InfraPlan = JSON.parse(planText) as InfraPlan;
+    const plan: InfraPlan = infraPlan_read(planText, `${name}: plan.json`);
     const outputs: Record<string, string> = await builder.moduleApply_run({ region: record.region, stackRef: record.stackRef, plan, label: name }, call_make(context));
     const built = deps.store.spec_read(name);
     deps.store.record_update(name, (current: NetRecord): void => { current.outputs = outputs; current.built = new Date().toISOString(); if (built !== null && 'spec' in built) current.builtCidr = built.spec.cidr; delete current.gone; });

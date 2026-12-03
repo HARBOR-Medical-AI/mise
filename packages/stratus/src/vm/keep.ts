@@ -26,13 +26,17 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
-import type { ChrisSecrets } from '../chris/compose.js';
-import { KeepFault } from '../cloud/keepFault.js';
-import { secrets_read, secrets_write } from '../chris/secrets.js';
-import { lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+
+import { z } from 'zod';
+
 import type { VmSpec } from './spec.js';
 import type { VmRecord, VmStore } from './state.js';
+import { chrisSecretsSchema, type ChrisSecrets } from '../chris/compose.js';
+import { secrets_read, secrets_write } from '../chris/secrets.js';
+import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
+import { KeepFault } from '../cloud/keepFault.js';
+import { keptLockSchema, lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+
 
 /** What a verb says of a VM whose SSH key neither the tenancy nor this host keeps. */
 export const VM_KEYLESS: string = 'the tenancy keeps no SSH key for it, and this host holds none: it was built before stratus kept keys in the tenancy, so the machine is not reached from here (vm keep <name>, on the host that holds its key, keeps it in the tenancy)';
@@ -48,6 +52,23 @@ export interface VmKept {
   /** Whether teardown is refused, and when that was set. */
   readonly lock?: KeptLock;
 }
+
+/**
+ * Whether a part of a keep another module reads (a spec, a ChRIS record) is an object.
+ *
+ * @param value - The part.
+ * @returns True for an object.
+ */
+const object_is = (value: unknown): boolean => typeof value === 'object' && value !== null;
+
+/** A VM's keep as the vault holds it, read back by its shape: whose it is, its key, its ChRIS, its declaration, its lock. */
+const vmKeptSchema = z.looseObject({
+  vm: z.string(),
+  ssh: z.object({ privateKey: z.string(), publicKey: z.string() }).optional(),
+  chris: z.object({ record: z.custom<NonNullable<VmRecord['chris']>>(object_is), secrets: chrisSecretsSchema }).optional(),
+  declared: z.object({ spec: z.custom<VmSpec>(object_is), at: z.string() }).optional(),
+  lock: keptLockSchema.optional(),
+});
 
 /**
  * Two keeps of one VM as one: each part from whichever holds it, the
@@ -83,17 +104,17 @@ export async function vmKept_read(builder: CloudBuilder, name: string, region: s
   if (builder.keep_read === undefined) return null;
   const content: string | null = await builder.keep_read({ region, name: vmKeepName_derive(name) });
   if (content === null) return null;
-  let kept: VmKept;
+  let data: unknown;
   try {
-    kept = JSON.parse(content) as VmKept;
+    data = JSON.parse(content) as unknown;
   } catch {
     // The parser's own words quote what it could not parse, and that is a secret.
     throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a readable record`);
   }
-  if (kept === null || typeof kept !== 'object') throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
-  const sshBad: boolean = kept.ssh !== undefined && (typeof kept.ssh.privateKey !== 'string' || typeof kept.ssh.publicKey !== 'string');
-  if (kept.vm !== name || sshBad) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
-  return kept;
+  // Read by its shape; the refusal names the secret, never what it holds.
+  const read = vmKeptSchema.safeParse(data);
+  if (!read.success || read.data.vm !== name) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
+  return read.data;
 }
 
 /**

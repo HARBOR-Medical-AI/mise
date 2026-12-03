@@ -32,28 +32,30 @@
  * @module
  */
 import * as fs from 'fs';
-import chalk from 'chalk';
-import { berthCapacity_derive, CHRIS_PROFILE_OFFERS, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+
 import { command_declare, declaredCommand_run, hostDisk_refusal, repl_confirm, repl_questionHidden, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import type { CloudBuilder } from '../cloud/builder.js';
-import type { NetStore } from '../net/state.js';
-import type { VmSpec } from '../vm/spec.js';
-import type { BerthLimits, VmRecord, VmStore } from '../vm/state.js';
-import type { VmRemote } from '../vm/remote.js';
-import type { BuildCall } from '../cloud/builder.js';
-import { BERTH_LIMITS_DEFAULT, CHRIS_PROFILES, floor_short, type ChrisProfile } from '../chris/profiles.js';
-import { VM_KEYLESS, vmKeyless_is } from '../vm/keep.js';
-import { launcherSecret_ensure, porterSecret_ensure, secret_make, secrets_ensure, secrets_read } from '../chris/secrets.js';
-import { CHRIS_JOBS, chrisDeployRun_make, type DeployDeps } from '../chris/deploy.js';
-import { host_split, point_plan, pointPlan_words, POINT_TTL, type Registrar } from '../chris/registrar.js';
-import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, EMAIL, GROUP_NAME, USER_JOBS, USER_NAME, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
-import { CHRIS_ADMIN, chrisPasswdRun_make, PASSWD_JOBS, type PasswdResult } from '../chris/passwd.js';
+import { berthCapacity_derive, CHRIS_PROFILE_OFFERS, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+import chalk from 'chalk';
+
 import { job_runFollowed } from './build.js';
 import { flags_map } from './declared.js';
-import { tierRefusal_get } from '../tier.js';
+import { CHRIS_JOBS, chrisDeployRun_make, type DeployDeps } from '../chris/deploy.js';
 import { chrisLive_read, type ChrisLive, type HttpGet } from '../chris/live.js';
+import { CHRIS_ADMIN, chrisPasswdRun_make, PASSWD_JOBS, type PasswdResult } from '../chris/passwd.js';
 import { berthLimits_words, chrisPlan_derive, chrisPlan_words, type ChrisPlan } from '../chris/plan.js';
 import { chrisPluginApplyRun_make, chrisPluginPlanRun_make, PLUGIN_JOBS, PLUGIN_REF, PLUGIN_SOURCE, PLUGIN_SYNC_CHELL_MIN, pluginPlanAdds_count, pluginPlanStanding_words, pluginSyncQuestion_words, type PluginApplyResult, type PluginPlanRead, type PluginPlanResult, type PluginSyncAsk } from '../chris/plugins.js';
+import { BERTH_LIMITS_DEFAULT, CHRIS_PROFILES, floor_short, type ChrisProfile } from '../chris/profiles.js';
+import { host_split, point_plan, pointPlan_words, POINT_TTL, type Registrar } from '../chris/registrar.js';
+import { launcherSecret_ensure, porterSecret_ensure, secret_make, secrets_ensure, secrets_read } from '../chris/secrets.js';
+import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, EMAIL, GROUP_NAME, USER_JOBS, USER_NAME, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
+import type { BuildCall } from '../cloud/builder.js';
+import type { CloudBuilder } from '../cloud/builder.js';
+import type { NetStore } from '../net/state.js';
+import { tierRefusal_get } from '../tier.js';
+import { VM_KEYLESS, vmKeyless_is } from '../vm/keep.js';
+import type { VmRemote } from '../vm/remote.js';
+import type { VmSpec } from '../vm/spec.js';
+import type { BerthLimits, VmRecord, VmStore } from '../vm/state.js';
 
 /** What `chris` reads from the session. */
 export interface ChrisCommandContext {

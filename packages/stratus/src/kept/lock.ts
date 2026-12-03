@@ -10,12 +10,16 @@
  *
  * @module
  */
+import { z } from 'zod';
 
 /** A lock, with when it was set. */
 export interface KeptLock {
   readonly protected: boolean;
   readonly at: string;
 }
+
+/** A lock as a keep in the tenancy carries it, read back by its shape. */
+export const keptLockSchema = z.object({ protected: z.boolean(), at: z.string() });
 
 /** What a record keeps of its lock. */
 export interface LockedRecord {

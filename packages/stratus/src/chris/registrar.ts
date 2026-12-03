@@ -12,6 +12,17 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { elements_read } from '@fnndsc/menu';
+import { z } from 'zod';
+
+import { json_read } from '../read.js';
+
+/** One DNS record as GoDaddy lists it. */
+const godaddyRecordSchema = z.looseObject({ recordId: z.string(), type: z.string(), name: z.string(), data: z.string(), ttl: z.number() });
+
+/** GoDaddy's answer to a records listing: its items, each read on its own. */
+const godaddyRecordsSchema = z.looseObject({ items: z.array(z.unknown()).optional() });
+
 /** A record at the registrar. */
 export interface RegistrarRecord {
   readonly id: string;
@@ -119,8 +130,9 @@ export function goDaddy_make(tokenFile: string = goDaddyToken_path(), fetcher: t
     id: 'GoDaddy',
     serves: (nameservers: ReadonlyArray<string>): boolean => nameservers.length > 0 && nameservers.every((server: string): boolean => /\.domaincontrol\.com\.?$/i.test(server)),
     async records_list(zone: string, name: string): Promise<RegistrarRecord[]> {
-      const answer = await (await ask('GET', `${base}/${encodeURIComponent(zone)}/dns-records?name=${encodeURIComponent(name)}&pageSize=100`)).json() as { items?: Array<{ recordId: string; type: string; name: string; data: string; ttl: number }> };
-      return (answer.items ?? []).filter((item): boolean => item.name === name).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
+      const answer = json_read(await (await ask('GET', `${base}/${encodeURIComponent(zone)}/dns-records?name=${encodeURIComponent(name)}&pageSize=100`)).text(), godaddyRecordsSchema, `GoDaddy records of ${name}.${zone}`);
+      // Row by row: a record that does not read is left out, never matched.
+      return elements_read(answer.items ?? [], godaddyRecordSchema).kept.filter((item): boolean => item.name === name).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
     },
     async record_delete(zone: string, id: string): Promise<void> {
       await ask('DELETE', `${base}/${encodeURIComponent(zone)}/dns-records/${encodeURIComponent(id)}`);

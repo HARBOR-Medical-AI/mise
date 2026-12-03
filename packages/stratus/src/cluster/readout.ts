@@ -11,15 +11,16 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { taskState_isOver, type ClusterCondition, type ClusterSummary, type PlanSummary, type VerifyCheckModel } from '@fnndsc/menu';
+
 import { runner_get, type JobRecord } from '@fnndsc/brasa/core';
-import { plan_count, TEARDOWN_STEPS, type InfraPlan, type PlanRow, type TeardownStep } from '../cloud/builder.js';
-import { lastDone_find, type HarborCluster, type StepState } from '../checkout/harborOci.js';
-import { lock_read, lockKept_is } from '../kept/lock.js';
+import { taskState_isOver, type ClusterCondition, type ClusterSummary, type PlanSummary, type VerifyCheckModel } from '@fnndsc/menu';
+
 import type { ClusterRecord, ClusterStore } from './state.js';
 import { BUILD_STEPS, buildJob_id, FIRST_BILLING_STEP, stepNext_find, STEPS_SOURCE, teardownJob_id } from './steps.js';
-
-import { VERIFY_FILE, type VerifyKept } from './verify.js';
+import { VERIFY_FILE, verifyKept_read, type VerifyKept } from './verify.js';
+import { lastDone_find, type HarborCluster, type StepState } from '../checkout/harborOci.js';
+import { infraPlan_read, plan_count, TEARDOWN_STEPS, type InfraPlan, type PlanRow, type TeardownStep } from '../cloud/builder.js';
+import { lock_read, lockKept_is } from '../kept/lock.js';
 
 export { VERIFY_FILE, type VerifyKept };
 
@@ -194,7 +195,13 @@ export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore
   const runningStep: string | null = running === 'teardown' ? 'teardown' : cluster.steps.find((step: StepState): boolean => step.state === 'running')?.name ?? null;
   const planText: string | null = store?.file_read(cluster.name, 'plan.json') ?? null;
   const verifyText: string | null = store?.file_read(cluster.name, VERIFY_FILE) ?? null;
-  const verify: VerifyKept | null = verifyText === null ? null : JSON.parse(verifyText) as VerifyKept;
+  // A kept verify that does not read is said as none, never cast: the status of the cluster still reads.
+  let verify: VerifyKept | null = null;
+  try {
+    verify = verifyText === null ? null : verifyKept_read(verifyText, `${cluster.name}: ${VERIFY_FILE}`);
+  } catch {
+    verify = null;
+  }
   // Billing starts with the first resource the billing step makes: once it runs (or failed part way), not only once it is done.
   const billingState: string = stepState_read(cluster, FIRST_BILLING_STEP);
   const applied: boolean = billingState === 'done' || billingState === 'running' || billingState === 'failed' || record?.steps[FIRST_BILLING_STEP]?.started !== undefined || lastDone_find(cluster) !== null && (record === null || record.adopted !== undefined);
@@ -217,7 +224,7 @@ export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore
     next: record === null || record.adopted !== undefined || record.gone !== undefined ? null : stepNext_find(record),
     billingStep: FIRST_BILLING_STEP,
     running: running !== null ? { job: (job as JobRecord).id, step: runningStep, since: record?.steps[runningStep ?? '']?.started ?? (job as JobRecord).started } : null,
-    plan: planText === null || store === null ? null : planSummary_build(JSON.parse(planText) as InfraPlan, fileTime_read(store, cluster.name, 'plan.json')),
+    plan: planText === null || store === null ? null : planSummary_build(infraPlan_read(planText, `${cluster.name}: plan.json`), fileTime_read(store, cluster.name, 'plan.json')),
     verify: verify === null ? null : { at: verify.at, checks: verify.checks },
     asking,
   };

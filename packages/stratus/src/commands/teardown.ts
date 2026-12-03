@@ -5,20 +5,22 @@
  * @module
  */
 import { readFileSync } from 'node:fs';
-import chalk from 'chalk';
-import { envelope_error, envelope_ok, STRATUS_PROMPT_PURPOSES, type CommandEnvelope } from '@fnndsc/menu';
+
 import { repl_question, sink_dataLine } from '@fnndsc/brasa/core';
+import { envelope_error, envelope_ok, STRATUS_PROMPT_PURPOSES, type CommandEnvelope } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { clusterState_show, job_runFollowed, type BuildCommandContext } from './build.js';
+import { verifyReach_default } from './verify.js';
 import type { HarborCluster } from '../checkout/harborOci.js';
+import { TEARDOWN_STEPS, type TeardownStep } from '../cloud/builder.js';
 import { foundClusters_describe, foundRecord_make } from '../cluster/found.js';
 import { clusterLock_refresh } from '../cluster/keep.js';
 import { SPEC_DEFAULT } from '../cluster/spec.js';
-import { TEARDOWN_STEPS, type TeardownStep } from '../cloud/builder.js';
+import { HOURS_PER_MONTH, money_words, spend_read } from '../cluster/spend.js';
 import type { ClusterRecord, TeardownStepRecord } from '../cluster/state.js';
 import { teardownJob_id } from '../cluster/steps.js';
-import { HOURS_PER_MONTH, money_words, spend_read } from '../cluster/spend.js';
 import { clusterVolumes_read, teardownRun_make } from '../cluster/teardown.js';
-import { clusterState_show, job_runFollowed, type BuildCommandContext } from './build.js';
-import { verifyReach_default } from './verify.js';
 import { tierRefusal_get } from '../tier.js';
 
 /**

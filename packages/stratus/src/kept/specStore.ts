@@ -23,6 +23,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { z } from 'zod';
+
+import { json_read } from '../read.js';
+
 /** What every kept record carries. */
 export interface KeptRecord {
   name: string;
@@ -61,6 +65,12 @@ export function file_writeAtomic(file: string, text: string): void {
 const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
 
 /**
+ * What every kept `state.json` must read as before its store's own type is
+ * trusted: an object naming what it keeps. The rest is the store's, kept.
+ */
+const keptStateSchema = z.looseObject({ name: z.string() });
+
+/**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
  * per name, its record in `state.json` written whole and owner-only, its own
  * files beside it. A change to a record not kept is refused in the kind's noun.
@@ -95,11 +105,13 @@ export abstract class KeptFolders<Record extends { name: string }> {
    *
    * @param name - Its name.
    * @returns Its record, or null when none is kept.
+   * @throws {ReadRefusal} When its `state.json` is no JSON object naming what it keeps: refused by the file, never quoted.
    */
   record_read(name: string): Record | null {
     const file: string = path.join(this.folder_derive(name), 'state.json');
     if (!fs.existsSync(file)) return null;
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as Record;
+    // Read by shape: a state that does not read is refused by its file, not failing later as `undefined`.
+    return json_read(fs.readFileSync(file, 'utf-8'), keptStateSchema, file) as Record;
   }
 
   /**

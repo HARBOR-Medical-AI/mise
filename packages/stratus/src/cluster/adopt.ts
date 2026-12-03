@@ -17,14 +17,21 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import { envFile_parse, harborCluster_read, type HarborCluster } from '../checkout/harborOci.js';
-import type { CloudBuilder } from '../cloud/builder.js';
+import { z } from 'zod';
+
 import { specYaml_parse, SPEC_DEFAULT, type ClusterSpec } from './spec.js';
-import { smokeVerdict_words } from '../kube/chris.js';
+import type { ClusterRecord, ClusterStore, StepRecord } from './state.js';
 import { MACHINE_STEPS } from './steps.js';
 import { ADOPTED_COMPARTMENT } from './view.js';
-import type { ClusterRecord, ClusterStore, StepRecord } from './state.js';
+import { envFile_parse, harborCluster_read, type HarborCluster } from '../checkout/harborOci.js';
+import type { CloudBuilder } from '../cloud/builder.js';
+import { smokeVerdict_words } from '../kube/chris.js';
+import { json_read } from '../read.js';
+
+/** A Terraform state's outputs, as an adoption reads the load balancers' addresses from them. */
+const terraformOutputsSchema = z.looseObject({ outputs: z.record(z.string(), z.looseObject({ value: z.unknown().optional() })).optional() });
 
 /** What adoption reads from a checkout. */
 export interface CheckoutRead {
@@ -119,9 +126,10 @@ export function checkout_read(name: string, root: string, now: Date): CheckoutRe
     if (typeof harbor[field] === 'string') ids[key] = harbor[field] as string;
   }
   // The load balancers' addresses, from the state's outputs, for the DNS check.
-  const outputs: Record<string, { value?: unknown }> = (JSON.parse(readFileSync(stateFile, 'utf-8')) as { outputs?: Record<string, { value?: unknown }> }).outputs ?? {};
+  const outputs = json_read(readFileSync(stateFile, 'utf-8'), terraformOutputsSchema, stateFile).outputs ?? {};
   for (const [key, output] of [['apiIp', 'open_shift_api_lb_addr'], ['apiIntIp', 'open_shift_api_int_lb_addr'], ['appsIp', 'open_shift_apps_lb_addr']] as const) {
-    if (typeof outputs[output]?.value === 'string') ids[key] = outputs[output]!.value as string;
+    const value: unknown = outputs[output]?.value;
+    if (typeof value === 'string') ids[key] = value;
   }
   const record: ClusterRecord = {
     name, created: now.toISOString(), region, baseDomain, steps, ids, compartmentId,
@@ -130,7 +138,7 @@ export function checkout_read(name: string, root: string, now: Date): CheckoutRe
   const secrets = cluster.secrets.filter((secret): boolean => KEPT_SECRETS.includes(secret.name));
   return {
     cluster, record, spec: parsed.spec, stateFile, secrets,
-    variables: variables_stringify(JSON.parse(readFileSync(tfvarsFile, 'utf-8')) as Record<string, unknown>),
+    variables: variables_stringify(json_read(readFileSync(tfvarsFile, 'utf-8'), z.record(z.string(), z.unknown()), tfvarsFile)),
     stackVersion: settings['OCI_STACK_VERSION'] ?? '',
   };
 }

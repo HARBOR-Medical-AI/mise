@@ -13,28 +13,29 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import { hostDisk_refusal } from '@fnndsc/brasa/core';
-import { clusterLock_write } from '../cluster/keep.js';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, STRATUS_PROMPT_PURPOSES, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
 import {
   commandCancellation_enable, commandCancellation_signalGet, JobRefusal, repl_confirm, repl_question, repl_questionHidden, runner_get, sink_dataLine, sink_get,
   type JobRecord, type JobRunner,
 } from '@fnndsc/brasa/core';
-import type { CloudDriver, CloudPrice, CloudShape, FoundCluster } from '../cloud/driver.js';
-import { planCounts_alter, plan_count, planCounts_words, type CloudBuilder, type InfraPlan } from '../cloud/builder.js';
-import { adoption_keep, adoptRun_make, checkout_read, type CheckoutRead } from '../cluster/adopt.js';
-import { foundCluster_describe, foundRecord_make } from '../cluster/found.js';
-import type { InstallerAccountKeeper } from '../installer/account.js';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, STRATUS_PROMPT_PURPOSES, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
+import chalk from 'chalk';
+
 import type { VerifyReach } from './verify.js';
 import type { HarborCluster } from '../checkout/harborOci.js';
-import type { ClusterTree } from '../vfs/clusters.js';
-import { CLUSTER_NAME, CLUSTER_TAG, type ClusterRecord, type ClusterStore } from '../cluster/state.js';
-import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, type ClusterSpec } from '../cluster/spec.js';
-import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
+import { infraPlan_read, planCounts_alter, plan_count, planCounts_words, type CloudBuilder } from '../cloud/builder.js';
+import type { CloudDriver, CloudPrice, CloudShape, FoundCluster } from '../cloud/driver.js';
+import { adoption_keep, adoptRun_make, checkout_read, type CheckoutRead } from '../cluster/adopt.js';
+import { foundCluster_describe, foundRecord_make } from '../cluster/found.js';
+import { clusterLock_write } from '../cluster/keep.js';
 import { clusterSummary_read } from '../cluster/readout.js';
+import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
+import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, type ClusterSpec } from '../cluster/spec.js';
+import { CLUSTER_NAME, CLUSTER_TAG, type ClusterRecord, type ClusterStore } from '../cluster/state.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
+import type { InstallerAccountKeeper } from '../installer/account.js';
 import { TIER_HELD, TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
+import type { ClusterTree } from '../vfs/clusters.js';
 
 /** What the build verbs read from the session. */
 export interface BuildCommandContext {
@@ -283,7 +284,7 @@ export async function clusterPlan_run(context: BuildCommandContext, named: strin
   }
   const planText: string | null = context.store.file_read(cluster.name, 'plan.json');
   if (planText !== null) {
-    const counts = plan_count(JSON.parse(planText) as InfraPlan);
+    const counts = plan_count(infraPlan_read(planText, `${cluster.name}: plan.json`));
     lines.push(`plan  ${planCounts_words(counts)}${planCounts_alter(counts) ? chalk.red(' · an apply would touch what exists: refused unless allowed by name') : ''}`);
     if (record.adopted !== undefined) lines.push(chalk.gray(`      adopted from ${record.adopted.from}: planned against, never built on`));
   } else if (!tasks_granted() && record.adopted === undefined) {
@@ -345,7 +346,7 @@ export async function job_runFollowed(id: string, label: string, run: Parameters
  */
 async function billing_question(context: BuildCommandContext, name: string, record: ClusterRecord, spec: ClusterSpec): Promise<string> {
   const planText: string | null = context.store.file_read(name, 'plan.json');
-  const created: number = planText === null ? 0 : plan_count(JSON.parse(planText) as InfraPlan).create;
+  const created: number = planText === null ? 0 : plan_count(infraPlan_read(planText, `${name}: plan.json`)).create;
   const cost: SpecCost | null = await cost_read(context, record.region, spec);
   return `${FIRST_BILLING_STEP} creates ${created} resources. Billing starts at ${cost === null ? 'an unpriced rate' : cost_words(cost)}. Continue? [y/N]`;
 }
