@@ -23,6 +23,21 @@ const godaddyRecordSchema = z.looseObject({ recordId: z.string(), type: z.string
 /** GoDaddy's answer to a records listing: its items, each read on its own. */
 const godaddyRecordsSchema = z.looseObject({ items: z.array(z.unknown()).optional() });
 
+/** A record's name alone, to tell whether one that does not read could be the name asked for. */
+const godaddyNamedSchema = z.looseObject({ name: z.string() });
+
+/**
+ * Whether a listed record could be the name's: it names it, or names nothing readable.
+ *
+ * @param item - The listed record.
+ * @param name - The name asked for.
+ * @returns False only for a record that surely names another.
+ */
+function recordName_couldBe(item: unknown, name: string): boolean {
+  const named = godaddyNamedSchema.safeParse(item);
+  return !named.success || named.data.name === name;
+}
+
 /** A record at the registrar. */
 export interface RegistrarRecord {
   readonly id: string;
@@ -131,8 +146,11 @@ export function goDaddy_make(tokenFile: string = goDaddyToken_path(), fetcher: t
     serves: (nameservers: ReadonlyArray<string>): boolean => nameservers.length > 0 && nameservers.every((server: string): boolean => /\.domaincontrol\.com\.?$/i.test(server)),
     async records_list(zone: string, name: string): Promise<RegistrarRecord[]> {
       const answer = json_read(await (await ask('GET', `${base}/${encodeURIComponent(zone)}/dns-records?name=${encodeURIComponent(name)}&pageSize=100`)).text(), godaddyRecordsSchema, `GoDaddy records of ${name}.${zone}`);
-      // Row by row: a record that does not read is left out, never matched.
-      return elements_read(answer.items ?? [], godaddyRecordSchema).kept.filter((item): boolean => item.name === name).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
+      const items: unknown[] = answer.items ?? [];
+      // A record that does not read is left out only when it is surely another name's: one that could be this name's is refused, before anything is changed.
+      const unread: number = items.findIndex((item: unknown): boolean => !godaddyRecordSchema.safeParse(item).success && recordName_couldBe(item, name));
+      if (unread >= 0) throw new Error(`GoDaddy records of ${name}.${zone}: record #${String(unread + 1)} could be this name's and does not read, so nothing was changed`);
+      return elements_read(items, godaddyRecordSchema).kept.filter((item): boolean => item.name === name).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
     },
     async record_delete(zone: string, id: string): Promise<void> {
       await ask('DELETE', `${base}/${encodeURIComponent(zone)}/dns-records/${encodeURIComponent(id)}`);

@@ -49,7 +49,7 @@ export interface ChrisSecrets {
 }
 
 /** A deploy's secrets as they are kept, read back by their shape (a refusal never quotes them). */
-export const chrisSecretsSchema = z.object({
+export const chrisSecretsSchema = z.looseObject({
   djangoKey: z.string(),
   postgresPassword: z.string(),
   pfconSecretKey: z.string(),

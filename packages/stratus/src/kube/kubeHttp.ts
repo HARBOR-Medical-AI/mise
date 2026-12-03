@@ -10,6 +10,7 @@ import { request } from 'node:https';
 import { z } from 'zod';
 
 import { KubeError, type KubeAccess, type KubeApi } from './kube.js';
+import { json_read } from '../read.js';
 
 /** A Kubernetes Status as a busy answer carries it: how long it asks to be waited. */
 const kubeStatusSchema = z.looseObject({ details: z.looseObject({ retryAfterSeconds: z.number().optional() }).optional() });
@@ -91,9 +92,10 @@ export function kubeApi_make(access: KubeAccess): KubeApi {
     return answer.text;
   };
   return {
-    json_get: async (path: string): Promise<unknown> => JSON.parse(await ok('GET', path)) as unknown,
+    // Parsed by name: an answer that is no JSON is refused as `GET <path>`, never quoted (a secret's answer holds it).
+    json_get: async (path: string): Promise<unknown> => json_read(await ok('GET', path), z.unknown(), `GET ${path}`),
     text_get: (path: string): Promise<string> => ok('GET', path),
-    json_post: async (path: string, body: unknown): Promise<unknown> => JSON.parse(await ok('POST', path, body)) as unknown,
+    json_post: async (path: string, body: unknown): Promise<unknown> => json_read(await ok('POST', path, body), z.unknown(), `POST ${path}`),
     delete: async (path: string): Promise<void> => { await ok('DELETE', path); },
   };
 }

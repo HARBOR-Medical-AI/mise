@@ -19,7 +19,7 @@ export interface KeptLock {
 }
 
 /** A lock as a keep in the tenancy carries it, read back by its shape. */
-export const keptLockSchema = z.object({ protected: z.boolean(), at: z.string() });
+export const keptLockSchema = z.looseObject({ protected: z.boolean(), at: z.string() });
 
 /** What a record keeps of its lock. */
 export interface LockedRecord {

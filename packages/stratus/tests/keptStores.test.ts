@@ -12,7 +12,7 @@ import { ClusterStore, type ClusterRecord } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
 import { NetStore } from '../src/net/state.js';
 import { VmStore } from '../src/vm/state.js';
-import { SpecStore, type KeptRecord, type SpecCodec } from '../src/kept/specStore.js';
+import { keptRecordSchema, SpecStore, type KeptRecord, type SpecCodec } from '../src/kept/specStore.js';
 
 let root: string;
 
@@ -39,7 +39,7 @@ describe('a change to a record that is not kept', () => {
   it('reads the store\'s noun only when it refuses', () => {
     let reads: number = 0;
     const codec: SpecCodec<Record<string, never>> = { get noun(): string { reads += 1; return 'thing'; }, render: (): string => 'x: 1\n', parse: (): { spec: Record<string, never> } => ({ spec: {} }) };
-    const store: SpecStore<Record<string, never>, KeptRecord> = new SpecStore(join(root, 'things'), codec);
+    const store: SpecStore<Record<string, never>, KeptRecord> = new SpecStore(join(root, 'things'), codec, keptRecordSchema);
     store.declare('t', {}, 'r');
     store.declare('t', {}, 'r');
     store.record_update('t', (): void => undefined);

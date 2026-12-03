@@ -38,6 +38,9 @@ export class ReadRefusal extends Error {
   /** What the document is (`store: plan.json`, `GET /clusters/x`). */
   public readonly what: string;
 
+  /** Why it does not read (`rows.0.action: Invalid option`), its content never quoted. */
+  public readonly why: string;
+
   /**
    * @param what - What the document is.
    * @param why - Why it does not read.
@@ -46,6 +49,7 @@ export class ReadRefusal extends Error {
     super(`${what}: not readable as expected (${why})`);
     this.name = 'ReadRefusal';
     this.what = what;
+    this.why = why;
   }
 }
 
@@ -71,8 +75,10 @@ function json_parse(text: string, what: string): unknown {
  *
  * @param error - The refusal.
  * @returns `rows.0.action: Invalid option …`.
+ * @example
+ * issue_say(z.object({ a: z.string() }).safeParse({ a: 1 }).error!); // 'a: Invalid input: expected string, received number'
  */
-function issue_say(error: z.ZodError): string {
+export function issue_say(error: z.ZodError): string {
   const issue = error.issues[0];
   if (issue === undefined) return 'malformed';
   return issue.path.length === 0 ? issue.message : `${issue.path.join('.')}: ${issue.message}`;

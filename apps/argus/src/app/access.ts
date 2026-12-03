@@ -60,10 +60,11 @@ export interface AccessVerbs {
 export function holders_extract(outcome: ExecuteOutcome): FeedHolders | null {
   for (const envelope of outcome.envelopes as ReadonlyArray<WireEnvelope>) {
     if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsAcl) continue;
-    // Read by shape, block by block: the feed's block, or none when it does not read.
-    const block = elements_read(envelope.model.data, fsAclBlockSchema).kept[0];
-    if (block === undefined) return null;
-    return { users: block.usernames ?? [], groups: block.groups ?? [], public: block.public === true };
+    // Read by shape: the feed's block, or none (unread, never nobody) when any block does not read.
+    const read = elements_read(envelope.model.data, fsAclBlockSchema);
+    const block = read.kept[0];
+    if (block === undefined || read.skipped.length > 0) return null;
+    return { users: block.usernames, groups: block.groups, public: block.public };
   }
   return null;
 }

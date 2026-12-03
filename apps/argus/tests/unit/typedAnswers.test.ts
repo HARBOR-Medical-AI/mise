@@ -39,6 +39,20 @@ describe('a listing read by shape', () => {
     expect(answerListings_extract(outcome('fs.cwd', TWO_PATHS))).toEqual([]);
   });
 
+  it('carries whether a block was read afresh, what of it went unread, and the entries left out', () => {
+    const [block] = answerListings_extract(outcome('fs.listing', [{ path: '/a', fresh: false, unread: 'page 2 refused', items: [{ name: 'x', type: 'dir' }, { name: 3 }] }]));
+    expect(block).toMatchObject({ path: '/a', fresh: false, unread: 'page 2 refused' });
+    expect(block?.skipped).toHaveLength(1);
+  });
+
+  it('passes over a listing of which nothing reads for a later one that does', () => {
+    const two: ExecuteOutcome = { envelopes: [
+      { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: 'nonsense' } } as never,
+      { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: '/b', items: [{ name: 'y', type: 'file' }] }] } } as never,
+    ], liveChannels: new Set() };
+    expect(answerListings_extract(two).map((block) => block.path)).toEqual(['/b']);
+  });
+
   it('the tag names are the first block\'s entries that read', () => {
     expect(tagNames_extract(outcome('fs.listing', [{ path: '/proc/tags', items: [{ name: 'brain', type: 'dir' }, { name: null, type: 'dir' }, { name: 'lung', type: 'dir' }] }]))).toEqual(['brain', 'lung']);
     expect(tagNames_extract(outcome('fs.listing', 'nonsense'))).toEqual([]);
@@ -50,6 +64,13 @@ describe('a feed\'s access and tags read by shape', () => {
     expect(holders_extract(outcome('fs.acl', [{ path: 'feed_12', usernames: ['ann'], groups: [], public: false }]))).toEqual({ users: ['ann'], groups: [], public: false });
     expect(holders_extract(outcome('fs.acl', [{ usernames: 'ann' }]))).toBeNull();
     expect(holders_extract(outcome('fs.acl', { usernames: ['ann'] }))).toBeNull();
+  });
+
+  it('reads an ACL block that says nothing of its holders as unread, never as shared with nobody', () => {
+    expect(holders_extract(outcome('fs.acl', [{ path: 'feed_12' }]))).toBeNull();
+    expect(holders_extract(outcome('fs.acl', [{ path: 'feed_12', usernames: [], groups: [] }]))).toBeNull();
+    expect(holders_extract(outcome('fs.acl', [{ path: 'feed_12', usernames: [], groups: [], public: false }, { path: 'feed_12' }]))).toBeNull();
+    expect(holders_extract(outcome('fs.acl', [{ path: 'feed_12', usernames: ['ann'], groups: [], public: true }]))).toEqual({ users: ['ann'], groups: [], public: true });
   });
 
   it('reads the tags, and none from a block of the wrong shape', () => {

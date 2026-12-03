@@ -941,6 +941,14 @@ describe('rmApi_make', () => {
     expect(seen_take()).toStrictEqual([on('getJobTfPlan', { jobId: 'j1', tfPlanFormat: 'JSON' })]);
   });
 
+  it('jobPlan_read refuses a plan that is no JSON by the job, never quoting it', async () => {
+    answers_set({ getJobTfPlan: resolved({ value: '{"secret":"MARKER-PLAN-91c2"' }) });
+    const error: unknown = await rm.jobPlan_read('j1').catch((caught: unknown): unknown => caught);
+    expect((error as Error).message).toMatch(/^job j1: plan: /);
+    expect((error as Error).message).not.toContain('MARKER-PLAN');
+    seen_take();
+  });
+
   it('stackResources_count and stackOutputs_read read the state', async () => {
     const state: Row = {
       resources: [{ mode: 'managed', instances: [{}, {}] }, { mode: 'data', instances: [{}] }, { mode: 'managed' }],

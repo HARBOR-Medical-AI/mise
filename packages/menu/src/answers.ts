@@ -55,6 +55,8 @@ export type ListedItem = z.infer<typeof listedItemSchema>;
 const listingBlockSchema = z.looseObject({
   path: z.string(),
   items: z.array(z.unknown()),
+  fresh: z.boolean().optional(),
+  unread: z.string().optional(),
 });
 
 /**
@@ -70,6 +72,12 @@ export interface ListedBlock {
   readonly path: string;
   /** Its entries that read by shape. */
   readonly items: ReadonlyArray<ListedItem>;
+  /** Whether it was read afresh rather than from the cache, when the listing says. */
+  readonly fresh?: boolean;
+  /** What of the folder could not be read (a page refused), when a partial read kept the rest. */
+  readonly unread?: string;
+  /** Its entries left out for not reading, as `#<n>: why`; absent when none was. */
+  readonly skipped?: ReadonlyArray<string>;
 }
 
 /**
@@ -141,20 +149,27 @@ export interface FsListingsRead {
  */
 export function fsListings_read(data: unknown): FsListingsRead {
   const blocks = elements_read(data, listingBlockSchema);
-  const skipped: string[] = [...blocks.skipped];
+  const skipped: string[] = blocks.skipped.slice();
   const read: ListedBlock[] = blocks.kept.map((block): ListedBlock => {
     const items = elements_read(block.items, listedItemSchema);
-    skipped.push(...items.skipped.map((why: string): string => `${block.path}${why}`));
-    return { path: block.path, items: items.kept };
+    // One by one, never spread into a call: a listing of many malformed entries would overflow the call's arguments.
+    for (const why of items.skipped) skipped.push(`${block.path}${why}`);
+    return {
+      path: block.path,
+      items: items.kept,
+      ...(block.fresh === undefined ? {} : { fresh: block.fresh }),
+      ...(block.unread === undefined ? {} : { unread: block.unread }),
+      ...(items.skipped.length === 0 ? {} : { skipped: items.skipped }),
+    };
   });
   return { blocks: read, skipped };
 }
 
-/** One block of `getfacl`'s model: who holds a feed besides its owner. */
+/** One block of `getfacl`'s model: who holds a feed besides its owner, each part always said (a block missing one is unread, never nobody). */
 export const fsAclBlockSchema = z.looseObject({
-  usernames: z.array(z.string()).optional(),
-  groups: z.array(z.string()).optional(),
-  public: z.boolean().optional(),
+  usernames: z.array(z.string()),
+  groups: z.array(z.string()),
+  public: z.boolean(),
 });
 
 /** One block of `getfattr`'s model: the tags a feed wears. */
@@ -184,7 +199,11 @@ export const gamesChimeSchema = z.looseObject({
   text: z.string(),
 });
 
-/** Where a showpiece plays: `pane` true to play it in the GAMES pane. */
+/** A showpiece to play: its program, and `pane` true to play it in the GAMES pane. */
 export const gamesShowSchema = z.looseObject({
+  program: z.string(),
   pane: z.boolean().optional(),
 });
+
+/** A showpiece as a surface reads it. */
+export type GamesShow = z.infer<typeof gamesShowSchema>;

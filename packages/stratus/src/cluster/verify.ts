@@ -11,7 +11,7 @@
  *
  * @module
  */
-import { verifyCheckSchema, type VerifyCheckModel } from '@fnndsc/menu';
+import { elements_read, verifyCheckSchema, type VerifyCheckModel } from '@fnndsc/menu';
 import { z } from 'zod';
 
 import type { KubeApi } from '../kube/kube.js';
@@ -28,7 +28,20 @@ export interface VerifyKept {
 }
 
 /** The last verify's checks as this host keeps them, read back by their shape. */
-const verifyKeptSchema = z.object({ at: z.string(), checks: z.array(verifyCheckSchema) });
+const verifyKeptSchema = z.looseObject({ at: z.string(), checks: z.array(z.unknown()) });
+
+/**
+ * A check, or a part of a verify, that did not read, said as a check not run: what it is and why, never its content.
+ *
+ * @param name - What did not read (`#3`, `verify.json`).
+ * @param why - Why.
+ * @returns The check.
+ * @example
+ * verifyUnread_check('#3', 'name: expected string'); // { name: '#3', ok: null, detail: 'not readable: name: expected string', how: 'reads' }
+ */
+export function verifyUnread_check(name: string, why: string): VerifyCheckModel {
+  return { name, ok: null, detail: `not readable: ${why}`, how: 'reads' };
+}
 
 /**
  * Reads the last verify this host keeps, by its shape.
@@ -36,7 +49,7 @@ const verifyKeptSchema = z.object({ at: z.string(), checks: z.array(verifyCheckS
  * @param text - The kept file's text.
  * @param what - What it is, for the refusal (`trial: verify.json`).
  * @returns The checks and when they ran.
- * @throws {ReadRefusal} When it does not read as a verify.
+ * @throws {ReadRefusal} When it does not read as a verify (a check that does not read is kept as one not readable).
  *
  * @example
  * ```ts
@@ -44,7 +57,11 @@ const verifyKeptSchema = z.object({ at: z.string(), checks: z.array(verifyCheckS
  * ```
  */
 export function verifyKept_read(text: string, what: string): VerifyKept {
-  return json_read(text, verifyKeptSchema, what);
+  const kept = json_read(text, verifyKeptSchema, what);
+  // Check by check: one that does not read is said as not readable, the rest kept.
+  const read = elements_read(kept.checks, verifyCheckSchema);
+  const unread: VerifyCheckModel[] = read.skipped.map((why: string): VerifyCheckModel => verifyUnread_check(why.split(':')[0] ?? '#?', why.slice(why.indexOf(':') + 1).trim()));
+  return { at: kept.at, checks: [...read.kept, ...unread] };
 }
 
 /** The storage class ChRIS's claims use. */

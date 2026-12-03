@@ -17,10 +17,11 @@ import { taskState_isOver, type ClusterCondition, type ClusterSummary, type Plan
 
 import type { ClusterRecord, ClusterStore } from './state.js';
 import { BUILD_STEPS, buildJob_id, FIRST_BILLING_STEP, stepNext_find, STEPS_SOURCE, teardownJob_id } from './steps.js';
-import { VERIFY_FILE, verifyKept_read, type VerifyKept } from './verify.js';
+import { VERIFY_FILE, verifyKept_read, verifyUnread_check, type VerifyKept } from './verify.js';
 import { lastDone_find, type HarborCluster, type StepState } from '../checkout/harborOci.js';
 import { infraPlan_read, plan_count, TEARDOWN_STEPS, type InfraPlan, type PlanRow, type TeardownStep } from '../cloud/builder.js';
 import { lock_read, lockKept_is } from '../kept/lock.js';
+import { ReadRefusal } from '../read.js';
 
 export { VERIFY_FILE, type VerifyKept };
 
@@ -195,12 +196,12 @@ export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore
   const runningStep: string | null = running === 'teardown' ? 'teardown' : cluster.steps.find((step: StepState): boolean => step.state === 'running')?.name ?? null;
   const planText: string | null = store?.file_read(cluster.name, 'plan.json') ?? null;
   const verifyText: string | null = store?.file_read(cluster.name, VERIFY_FILE) ?? null;
-  // A kept verify that does not read is said as none, never cast: the status of the cluster still reads.
+  // A kept verify that does not read is said as kept and not readable, never as none and never cast: the status of the cluster still reads.
   let verify: VerifyKept | null = null;
   try {
     verify = verifyText === null ? null : verifyKept_read(verifyText, `${cluster.name}: ${VERIFY_FILE}`);
-  } catch {
-    verify = null;
+  } catch (error: unknown) {
+    verify = { at: '', checks: [verifyUnread_check(VERIFY_FILE, error instanceof ReadRefusal ? error.why : 'malformed')] };
   }
   // Billing starts with the first resource the billing step makes: once it runs (or failed part way), not only once it is done.
   const billingState: string = stepState_read(cluster, FIRST_BILLING_STEP);

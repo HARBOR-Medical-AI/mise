@@ -23,8 +23,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+
+import { z } from 'zod';
+
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
-import { file_writeAtomic, KeptFolders } from '../kept/specStore.js';
+import { file_writeAtomic, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';
@@ -128,13 +131,20 @@ export const CLUSTER_TAG: string = 'mise-cluster';
 /** A cluster name is a DNS label: lower-case letters, digits and hyphens, at most 54. */
 export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
 
+/** A cluster's `state.json` as it is read back: what every record carries, its domain, its steps and the handles a build reads; the rest kept. */
+const clusterRecordSchema = keptRecordSchema.extend({
+  baseDomain: z.string(),
+  steps: z.record(z.string(), z.looseObject({ state: z.enum(['not done', 'running', 'done', 'failed']) })),
+  ids: z.record(z.string(), z.string()),
+});
+
 /** The clusters this daemon builds, on its host. */
 export class ClusterStore extends KeptFolders<ClusterRecord> {
   /**
    * @param root - The folder the clusters live in.
    */
   constructor(root: string) {
-    super(root, (): string => 'cluster');
+    super(root, (): string => 'cluster', clusterRecordSchema);
   }
 
   /**

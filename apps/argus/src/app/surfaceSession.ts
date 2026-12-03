@@ -77,8 +77,10 @@ export function surfaceInstruments_wire(s: Pick<SurfaceState, 'attached' | 'buil
       // chell takes the screen); `--pane`, or the transcript, which has no
       // screen to play on, runs it in the GAMES pane.
       if (envelope.model?.kind === 'games.show') {
-        const pane: boolean = gamesShowSchema.safeParse(envelope.model.data).data?.pane === true;
-        if (pane || s.consoleMode === null || !s.consoleMode.terminal_is()) s.terminal.line_note(s.gamesPane.show(envelope.model.data));
+        // Only a show that reads is played: what the pane is handed is what was read.
+        const read = gamesShowSchema.safeParse(envelope.model.data);
+        if (!read.success) s.terminal.line_note('games: the show answered does not read');
+        else if (read.data.pane === true || s.consoleMode === null || !s.consoleMode.terminal_is()) s.terminal.line_note(s.gamesPane.show(read.data));
       }
     }
     // The panel is slaved to the working directory: any command that

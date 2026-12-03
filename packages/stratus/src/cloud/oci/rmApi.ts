@@ -248,7 +248,8 @@ function rmJobCalls_make(client: resourcemanager.ResourceManagerClient): RmJobCa
     },
     async jobPlan_read(jobId) {
       const response = await client.getJobTfPlan({ jobId, tfPlanFormat: resourcemanager.requests.GetJobTfPlanRequest.TfPlanFormat.Json });
-      return JSON.parse(await stream_text(response.value)) as unknown;
+      // Parsed by name: a plan that is no JSON is refused as the job's plan, never quoted (a plan carries what it sets).
+      return json_read(await stream_text(response.value), z.unknown(), `job ${jobId}: plan`);
     },
     async jobOutputs_read(jobId) {
       const outputs: Record<string, string> = {};

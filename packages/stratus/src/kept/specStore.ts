@@ -25,7 +25,7 @@ import * as path from 'path';
 
 import { z } from 'zod';
 
-import { json_read } from '../read.js';
+import { json_read, ReadRefusal } from '../read.js';
 
 /** What every kept record carries. */
 export interface KeptRecord {
@@ -65,10 +65,15 @@ export function file_writeAtomic(file: string, text: string): void {
 const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
 
 /**
- * What every kept `state.json` must read as before its store's own type is
- * trusted: an object naming what it keeps. The rest is the store's, kept.
+ * What every kept record's `state.json` must read as: what it keeps, when it
+ * was made, where, when last declared. The rest is the store's, kept.
  */
-const keptStateSchema = z.looseObject({ name: z.string() });
+export const keptRecordSchema = z.looseObject({
+  name: z.string(),
+  created: z.string(),
+  region: z.string(),
+  declared: z.string().optional(),
+});
 
 /**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
@@ -79,8 +84,9 @@ export abstract class KeptFolders<Record extends { name: string }> {
   /**
    * @param root - The folder they live in.
    * @param recordNoun - What is kept, in a word (`cluster`, `network`), for the refusals; read only when one is made.
+   * @param recordSchema - What its `state.json` must read as: every field the store reads, by type; the rest kept.
    */
-  constructor(readonly root: string, recordNoun: () => string) {
+  constructor(readonly root: string, recordNoun: () => string, readonly recordSchema: z.ZodType<Record>) {
     RECORD_NOUNS.set(this, recordNoun);
   }
 
@@ -105,13 +111,16 @@ export abstract class KeptFolders<Record extends { name: string }> {
    *
    * @param name - Its name.
    * @returns Its record, or null when none is kept.
-   * @throws {ReadRefusal} When its `state.json` is no JSON object naming what it keeps: refused by the file, never quoted.
+   * @throws {ReadRefusal} When its `state.json` does not read as the store's record, or names another: refused by the file, never quoted.
    */
   record_read(name: string): Record | null {
     const file: string = path.join(this.folder_derive(name), 'state.json');
     if (!fs.existsSync(file)) return null;
     // Read by shape: a state that does not read is refused by its file, not failing later as `undefined`.
-    return json_read(fs.readFileSync(file, 'utf-8'), keptStateSchema, file) as Record;
+    const record: Record = json_read(fs.readFileSync(file, 'utf-8'), this.recordSchema, file);
+    // A record naming another would be written back to that other's folder.
+    if (record.name !== name) throw new ReadRefusal(file, 'name: names another');
+    return record;
   }
 
   /**
@@ -168,10 +177,11 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
   /**
    * @param root - The folder they live in.
    * @param codec - How their spec is written and read.
+   * @param recordSchema - What a record's `state.json` must read as.
    */
-  constructor(root: string, protected readonly codec: SpecCodec<Spec>) {
+  constructor(root: string, protected readonly codec: SpecCodec<Spec>, recordSchema: z.ZodType<Record>) {
     // The codec's noun, read only when a refusal says it.
-    super(root, (): string => codec.noun);
+    super(root, (): string => codec.noun, recordSchema);
   }
 
   /**

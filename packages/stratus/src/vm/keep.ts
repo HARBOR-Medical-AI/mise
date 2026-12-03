@@ -36,6 +36,7 @@ import { secrets_read, secrets_write } from '../chris/secrets.js';
 import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
 import { KeepFault } from '../cloud/keepFault.js';
 import { keptLockSchema, lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+import { issue_say } from '../read.js';
 
 
 /** What a verb says of a VM whose SSH key neither the tenancy nor this host keeps. */
@@ -53,20 +54,41 @@ export interface VmKept {
   readonly lock?: KeptLock;
 }
 
-/**
- * Whether a part of a keep another module reads (a spec, a ChRIS record) is an object.
- *
- * @param value - The part.
- * @returns True for an object.
- */
-const object_is = (value: unknown): boolean => typeof value === 'object' && value !== null;
+/** A deploy's record as a keep holds it: the fields adoption hands the cache, by type; the rest kept. */
+const chrisRecordSchema = z.looseObject({
+  profile: z.string(),
+  compute: z.string(),
+  host: z.string().nullable(),
+  url: z.string(),
+  deployed: z.string(),
+  dns: z.enum(['waiting', 'seen']).optional(),
+  porter: z.string().optional(),
+  image: z.string().optional(),
+  porterVersion: z.string().optional(),
+  berths: z.literal('launcher').optional(),
+  berthImage: z.string().optional(),
+  berthLimits: z.looseObject({ cpus: z.number(), memoryGib: z.number() }).optional(),
+});
 
-/** A VM's keep as the vault holds it, read back by its shape: whose it is, its key, its ChRIS, its declaration, its lock. */
+/** A declaration as a keep holds it: every field the cache renders, by type; the rest kept. */
+const vmSpecSchema = z.looseObject({
+  net: z.string(),
+  open: z.array(z.number()),
+  vcpu: z.number(),
+  memory: z.number(),
+  disk: z.number(),
+  data: z.number(),
+  dataBackup: z.enum(['daily', 'none']),
+  os: z.string(),
+  ssh: z.looseObject({ port: z.number(), user: z.string(), key: z.string(), on: z.boolean() }).optional(),
+});
+
+/** A VM's keep as the vault holds it, read back by its shape: whose it is, its key, its ChRIS, its declaration, its lock; what it does not name kept, at every depth. */
 const vmKeptSchema = z.looseObject({
   vm: z.string(),
-  ssh: z.object({ privateKey: z.string(), publicKey: z.string() }).optional(),
-  chris: z.object({ record: z.custom<NonNullable<VmRecord['chris']>>(object_is), secrets: chrisSecretsSchema }).optional(),
-  declared: z.object({ spec: z.custom<VmSpec>(object_is), at: z.string() }).optional(),
+  ssh: z.looseObject({ privateKey: z.string(), publicKey: z.string() }).optional(),
+  chris: z.looseObject({ record: chrisRecordSchema, secrets: chrisSecretsSchema }).optional(),
+  declared: z.looseObject({ spec: vmSpecSchema, at: z.string() }).optional(),
   lock: keptLockSchema.optional(),
 });
 
@@ -88,7 +110,8 @@ export function vmKept_merge(vault: VmKept | null, here: VmKept): VmKept {
   const chris: VmKept['chris'] = here.chris === undefined ? vault?.chris : vault?.chris === undefined ? here.chris
     : here.chris.record.deployed >= vault.chris.record.deployed ? here.chris : vault.chris;
   const lock: KeptLock | undefined = lock_newer(here.lock, vault?.lock);
-  return { vm: here.vm, ...(ssh !== undefined ? { ssh } : {}), ...(chris !== undefined ? { chris } : {}), ...(declared !== undefined ? { declared } : {}), ...(lock !== undefined ? { lock } : {}) };
+  // What neither names is kept from both, this host's over the vault's: a field a newer stratus wrote survives an older one's round trip.
+  return { ...vault, ...here, vm: here.vm, ...(ssh !== undefined ? { ssh } : {}), ...(chris !== undefined ? { chris } : {}), ...(declared !== undefined ? { declared } : {}), ...(lock !== undefined ? { lock } : {}) };
 }
 
 /**
@@ -113,7 +136,8 @@ export async function vmKept_read(builder: CloudBuilder, name: string, region: s
   }
   // Read by its shape; the refusal names the secret, never what it holds.
   const read = vmKeptSchema.safeParse(data);
-  if (!read.success || read.data.vm !== name) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
+  if (!read.success) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (${issue_say(read.error)})`);
+  if (read.data.vm !== name) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (vm: names another VM)`);
   return read.data;
 }
 

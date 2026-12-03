@@ -50,6 +50,12 @@ export interface Listed {
   readonly path: string;
   /** What it holds. */
   readonly items: ReadonlyArray<{ name: string; type: string; status?: string; title?: string }>;
+  /** Whether it was read afresh, when the listing says. */
+  readonly fresh?: boolean;
+  /** What of the folder could not be read, when a partial read kept the rest. */
+  readonly unread?: string;
+  /** Its entries left out for not reading, as `#<n>: why`. */
+  readonly skipped?: ReadonlyArray<string>;
 }
 
 /**
@@ -107,7 +113,8 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
 /**
  * The listings an `ls` answered, each block and entry read by shape
  * (`fsListings_read`): a malformed block or entry is left out, every other
- * one kept.
+ * one kept, each block carrying its freshness, what of it went unread and
+ * the entries left out. A listing of which no block reads is passed over.
  *
  * @param answer - The answer.
  * @returns Them, or none.
@@ -120,7 +127,10 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
 export function answerListings_extract(answer: AnswerEnvelopes): Listed[] {
   for (const envelope of answer.envelopes) {
     if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsListing) continue;
-    return [...fsListings_read(envelope.model.data).blocks];
+    const read = fsListings_read(envelope.model.data);
+    // A listing none of whose blocks reads is passed over for a later one, as a model of the wrong shape is.
+    if (read.blocks.length === 0 && read.skipped.length > 0) continue;
+    return read.blocks.slice();
   }
   return [];
 }

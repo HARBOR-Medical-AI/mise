@@ -13,7 +13,7 @@ import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { SpecStore, type KeptRecord } from '../kept/specStore.js';
+import { keptRecordSchema, SpecStore, type KeptRecord } from '../kept/specStore.js';
 import type { VmHostState } from './host.js';
 import { vmSpecYaml_parse, vmSpecYaml_render, type VmSpec } from './spec.js';
 
@@ -117,7 +117,7 @@ export class VmStore extends SpecStore<VmSpec, VmRecord> {
    * @param root - The folder the VMs live in.
    */
   constructor(root: string) {
-    super(root, { noun: 'VM', render: vmSpecYaml_render, parse: vmSpecYaml_parse });
+    super(root, { noun: 'VM', render: vmSpecYaml_render, parse: vmSpecYaml_parse }, keptRecordSchema);
   }
 
   /**

@@ -27,7 +27,8 @@ export const ASSISTED_ANSWERS = {
   error: z.looseObject({ reason: z.string().nullish() }),
   pullSecret: z.looseObject({ auths: z.record(z.string(), z.unknown()).nullish() }),
   made: z.looseObject({ id: z.string() }),
-  clusterListed: z.looseObject({ id: z.string(), name: z.string(), base_dns_domain: z.string().nullish() }),
+  // Only what the duplicate check compares, of any type: a row is never left out of it for a field it does not read.
+  clusterListed: z.looseObject({ name: z.unknown().optional(), base_dns_domain: z.unknown().optional() }),
   image: z.looseObject({ url: z.string(), expires_at: z.string().nullish() }),
   manifestListed: z.looseObject({ folder: z.string(), file_name: z.string() }),
   host: z.looseObject({ id: z.string(), requested_hostname: z.string().nullish(), status: z.string(), role: z.string().nullish(), created_at: z.string().nullish() }),
@@ -127,9 +128,10 @@ export class AssistedInstaller implements Installer {
     });
     const text: string = await answer.text();
     if (!ok.includes(answer.status)) {
-      let reason: string = text.slice(0, 200);
-      try { reason = json_read(text, ASSISTED_ANSWERS.error, 'Red Hat refusal').reason ?? reason; } catch { /* not a refusal Red Hat words: its text */ }
-      throw new InstallerError(answer.status, `${method} ${url.replace(ASSISTED_API, '')}: HTTP ${answer.status}: ${reason}`);
+      // Red Hat's reason alone, when it words one: never the rest of the answer, which may carry what was sent.
+      let reason: string | null = null;
+      try { reason = json_read(text, ASSISTED_ANSWERS.error, 'Red Hat refusal').reason ?? null; } catch { /* no reason worded: the call and its status alone */ }
+      throw new InstallerError(answer.status, `${method} ${url.replace(ASSISTED_API, '')}: HTTP ${String(answer.status)}${reason === null ? '' : `: ${reason}`}`);
     }
     return text;
   }
@@ -143,7 +145,7 @@ export class AssistedInstaller implements Installer {
   }
 
   async cluster_create(request: { name: string; baseDomain: string; version: string; controlPlaneCount: number }): Promise<InstallerIds> {
-    // Row by row: a cluster Red Hat lists that does not read is left out, the rest compared.
+    // Row by row: every object Red Hat lists is compared, whatever else it carries.
     const existing = jsonRows_read(await this.call('GET', `${ASSISTED_API}/clusters`, [200]), ASSISTED_ANSWERS.clusterListed, 'GET /clusters').kept;
     if (existing.some((cluster): boolean => cluster.name === request.name && cluster.base_dns_domain === request.baseDomain)) {
       throw new Error(`a cluster ${request.name}.${request.baseDomain} already exists at Red Hat that this cluster did not record`);
