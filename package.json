@@ -53,6 +53,7 @@
     "lint:host-writes": "node scripts/host-writes.mjs",
     "test:host-writes": "node scripts/host-writes.test.mjs",
     "lint:modularity": "node scripts/eslint-ratchet.mjs --config eslint.modularity.config.mjs --baseline scripts/modularity-baseline.json --extensions ts,mts,cts --concurrency off --sites",
+    "lint:shape": "node scripts/eslint-ratchet.mjs --config eslint.shape.config.mjs --baseline scripts/shape-baseline.json --extensions ts,mts,cts --concurrency off --sites --moved-from scripts/eslint-baseline.json:complexity,max-depth",
     "lint:clones": "node scripts/clone-check.mjs",
     "test:clones": "node scripts/clone-check.test.mjs"
   },
@@ -66,6 +67,7 @@
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jest": "^29.15.4",
     "eslint-plugin-jsdoc": "^63.3.3",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "typedoc": "^0.28.20",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.62.1"

@@ -184,5 +184,10 @@ jobs:
       - run: npm run test:clones
       - if: matrix.node == 24
         run: npm run lint:modularity
+      # The shape checks: no function with a cognitive or cyclomatic complexity over 15 and no block nested
+      # more than 3 deep, each workspace's count held to a ceiling that only falls, every one over listed with
+      # its score (eslint.shape.config.mjs, scripts/shape-baseline.json).
+      - if: matrix.node == 24
+        run: npm run lint:shape
       - if: matrix.node == 24
         run: npm run lint:clones

@@ -25,7 +25,6 @@
     "@typescript-eslint/restrict-template-expressions": 717,
     "@typescript-eslint/typedef": 3,
     "@typescript-eslint/unbound-method": 10,
-    "complexity": 112,
     "eslint/unused-disable-directive": 2,
     "import/order": 140,
     "jsdoc/check-param-names": 62,
@@ -37,8 +36,7 @@
     "jsdoc/require-param": 480,
     "jsdoc/require-returns": 336,
     "jsdoc/require-throws": 8,
-    "local/file-overview-sections": 457,
-    "max-depth": 12
+    "local/file-overview-sections": 457
   },
   "apps/porter": {
     "@typescript-eslint/naming-convention": 161,
@@ -49,7 +47,6 @@
     "@typescript-eslint/require-await": 5,
     "@typescript-eslint/restrict-plus-operands": 1,
     "@typescript-eslint/restrict-template-expressions": 40,
-    "complexity": 7,
     "eslint/unused-disable-directive": 3,
     "import/order": 35,
     "jsdoc/check-param-names": 1,
@@ -82,7 +79,6 @@
     "@typescript-eslint/require-await": 67,
     "@typescript-eslint/restrict-template-expressions": 474,
     "@typescript-eslint/return-await": 2,
-    "complexity": 59,
     "import/first": 49,
     "import/order": 1013,
     "jsdoc/check-param-names": 57,
@@ -98,7 +94,6 @@
     "jsdoc/require-throws-type": 7,
     "jsdoc/tag-lines": 3,
     "local/file-overview-sections": 535,
-    "max-depth": 29,
     "prefer-const": 1
   },
   "packages/calypso": {
@@ -111,7 +106,6 @@
     "@typescript-eslint/no-unused-expressions": 1,
     "@typescript-eslint/restrict-template-expressions": 10,
     "@typescript-eslint/unbound-method": 4,
-    "complexity": 5,
     "import/order": 34,
     "jsdoc/check-param-names": 5,
     "jsdoc/check-tag-names": 50,
@@ -119,8 +113,7 @@
     "jsdoc/require-jsdoc": 226,
     "jsdoc/require-param": 17,
     "jsdoc/require-returns": 12,
-    "local/file-overview-sections": 72,
-    "max-depth": 5
+    "local/file-overview-sections": 72
   },
   "packages/chell": {
     "@typescript-eslint/explicit-function-return-type": 1,
@@ -142,7 +135,6 @@
     "@typescript-eslint/restrict-template-expressions": 48,
     "@typescript-eslint/unbound-method": 3,
     "@typescript-eslint/use-unknown-in-catch-callback-variable": 1,
-    "complexity": 14,
     "eslint/unused-disable-directive": 1,
     "import/order": 138,
     "jsdoc/check-param-names": 4,
@@ -153,7 +145,6 @@
     "jsdoc/require-returns": 36,
     "jsdoc/require-throws-type": 1,
     "local/file-overview-sections": 123,
-    "max-depth": 9,
     "prefer-const": 2
   },
   "packages/chili": {
@@ -187,7 +178,6 @@
     "@typescript-eslint/restrict-template-expressions": 90,
     "@typescript-eslint/typedef": 4,
     "@typescript-eslint/unbound-method": 1,
-    "complexity": 4,
     "import/order": 260,
     "jsdoc/check-param-names": 12,
     "jsdoc/check-tag-names": 67,
@@ -200,7 +190,6 @@
     "jsdoc/require-throws-type": 5,
     "jsdoc/tag-lines": 18,
     "local/file-overview-sections": 291,
-    "max-depth": 6,
     "prefer-const": 12
   },
   "packages/cumin": {
@@ -235,7 +224,6 @@
     "@typescript-eslint/typedef": 1,
     "@typescript-eslint/unbound-method": 4,
     "@typescript-eslint/use-unknown-in-catch-callback-variable": 1,
-    "complexity": 16,
     "import/first": 1,
     "import/order": 76,
     "jsdoc/check-param-names": 17,
@@ -250,7 +238,6 @@
     "jsdoc/require-yields": 2,
     "jsdoc/tag-lines": 58,
     "local/file-overview-sections": 182,
-    "max-depth": 12,
     "prefer-const": 7
   },
   "packages/fond": {
@@ -262,7 +249,6 @@
     "@typescript-eslint/require-await": 12,
     "@typescript-eslint/restrict-plus-operands": 1,
     "@typescript-eslint/return-await": 1,
-    "complexity": 3,
     "import/order": 11,
     "jsdoc/check-param-names": 11,
     "jsdoc/check-tag-names": 8,
@@ -272,8 +258,7 @@
     "jsdoc/require-returns": 7,
     "jsdoc/require-throws": 1,
     "jsdoc/tag-lines": 4,
-    "local/file-overview-sections": 36,
-    "max-depth": 2
+    "local/file-overview-sections": 36
   },
   "packages/menu": {
     "@typescript-eslint/naming-convention": 42,
@@ -285,7 +270,6 @@
     "@typescript-eslint/no-unnecessary-type-assertion": 21,
     "@typescript-eslint/no-unused-expressions": 1,
     "@typescript-eslint/restrict-template-expressions": 11,
-    "complexity": 3,
     "import/order": 4,
     "jsdoc/check-param-names": 4,
     "jsdoc/check-tag-names": 57,
@@ -293,8 +277,7 @@
     "jsdoc/require-jsdoc": 273,
     "jsdoc/require-param": 30,
     "jsdoc/require-returns": 16,
-    "local/file-overview-sections": 88,
-    "max-depth": 1
+    "local/file-overview-sections": 88
   },
   "packages/orrery": {
     "@typescript-eslint/explicit-function-return-type": 1,
@@ -306,7 +289,6 @@
     "@typescript-eslint/no-unsafe-assignment": 1,
     "@typescript-eslint/no-unused-vars": 1,
     "@typescript-eslint/restrict-template-expressions": 9,
-    "complexity": 9,
     "import/order": 49,
     "jsdoc/check-param-names": 1,
     "jsdoc/check-tag-names": 128,
@@ -314,8 +296,7 @@
     "jsdoc/require-jsdoc": 504,
     "jsdoc/require-param": 124,
     "jsdoc/require-returns": 48,
-    "local/file-overview-sections": 164,
-    "max-depth": 5
+    "local/file-overview-sections": 164
   },
   "packages/salsa": {
     "@typescript-eslint/naming-convention": 247,
@@ -331,7 +312,6 @@
     "@typescript-eslint/restrict-template-expressions": 102,
     "@typescript-eslint/return-await": 4,
     "@typescript-eslint/typedef": 3,
-    "complexity": 16,
     "import/first": 7,
     "import/order": 76,
     "jsdoc/check-param-names": 10,
@@ -341,8 +321,7 @@
     "jsdoc/require-param": 52,
     "jsdoc/require-returns": 47,
     "jsdoc/require-returns-check": 2,
-    "local/file-overview-sections": 176,
-    "max-depth": 4
+    "local/file-overview-sections": 176
   },
   "packages/stratus": {
     "@typescript-eslint/explicit-function-return-type": 52,
@@ -363,7 +342,6 @@
     "@typescript-eslint/restrict-template-expressions": 317,
     "@typescript-eslint/typedef": 69,
     "@typescript-eslint/unbound-method": 10,
-    "complexity": 69,
     "eslint/unused-disable-directive": 1,
     "import/first": 2,
     "import/order": 312,
@@ -375,8 +353,7 @@
     "jsdoc/require-returns": 88,
     "jsdoc/require-throws": 2,
     "jsdoc/require-throws-type": 31,
-    "local/file-overview-sections": 279,
-    "max-depth": 2
+    "local/file-overview-sections": 279
   },
   "packages/trek": {
     "@typescript-eslint/naming-convention": 239,
@@ -393,14 +370,12 @@
     "@typescript-eslint/no-unused-vars": 19,
     "@typescript-eslint/require-await": 13,
     "@typescript-eslint/restrict-template-expressions": 1,
-    "complexity": 12,
     "import/order": 21,
     "jsdoc/check-tag-names": 56,
     "jsdoc/require-example": 120,
     "jsdoc/require-returns": 1,
     "jsdoc/require-returns-check": 1,
     "jsdoc/require-throws": 1,
-    "local/file-overview-sections": 174,
-    "max-depth": 15
+    "local/file-overview-sections": 174
   }
 }

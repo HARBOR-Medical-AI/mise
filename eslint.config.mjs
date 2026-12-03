@@ -129,9 +129,9 @@ export default tseslint.config(
         { parameter: true, memberVariableDeclaration: true, propertyDeclaration: true },
       ],
 
-      // Function length: refactor on nesting and complexity, not line count
-      'max-depth': ['error', 3],
-      complexity: ['error', 15],
+      // Function length: refactor on nesting and complexity, not line count. The guide's `max-depth` (3) and
+      // `complexity` (15) are held here by the shape checks (eslint.shape.config.mjs, `npm run lint:shape`),
+      // beside SonarJS's cognitive complexity, where no comment in a source can turn them off.
 
       // Imports: node built-ins, third-party, local; ES modules only
       'import/order': [
