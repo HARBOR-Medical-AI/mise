@@ -191,13 +191,15 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
    * @param spec - Its spec.
    * @param region - The region a new one is built in.
    * @returns Its record.
+   * @throws {ReadRefusal} When its kept record does not read; its spec is then left as it was.
    */
   declare(name: string, spec: Spec, region: string): Record {
+    // The kept record is read first: one that does not read refuses the declaration before its spec is replaced.
+    const kept: Record | null = this.record_read(name);
     const folder: string = this.folder_derive(name);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
     const now: string = new Date().toISOString();
-    const kept: Record | null = this.record_read(name);
     if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
     const record = { name, created: now, region, declared: now } as Record;
     this.record_write(record);

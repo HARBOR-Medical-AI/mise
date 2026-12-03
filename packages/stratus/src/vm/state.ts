@@ -13,6 +13,8 @@ import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { z } from 'zod';
+
 import { keptRecordSchema, SpecStore, type KeptRecord } from '../kept/specStore.js';
 import type { VmHostState } from './host.js';
 import { vmSpecYaml_parse, vmSpecYaml_render, type VmSpec } from './spec.js';
@@ -111,13 +113,39 @@ export function vmsRoot_derive(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state'), 'stratus', 'vms');
 }
 
+/** A deploy's record as a keep holds it: the fields adoption hands the cache, by type; the rest kept. */
+export const chrisRecordSchema = z.looseObject({
+  profile: z.string(),
+  compute: z.string(),
+  host: z.string().nullable(),
+  url: z.string(),
+  deployed: z.string(),
+  dns: z.enum(['waiting', 'seen']).optional(),
+  porter: z.string().optional(),
+  image: z.string().optional(),
+  porterVersion: z.string().optional(),
+  berths: z.literal('launcher').optional(),
+  berthImage: z.string().optional(),
+  berthLimits: z.looseObject({ cpus: z.number(), memoryGib: z.number() }).optional(),
+});
+
+/** A VM's `state.json` as this host reads it: the fields its lock, its keep and its ChRIS are read from, by type; the rest kept. */
+const vmRecordSchema = keptRecordSchema.extend({
+  protected: z.boolean().optional(),
+  protectedAt: z.string().optional(),
+  lockKept: z.string().optional(),
+  keptDeclared: z.string().optional(),
+  takenFrom: z.string().optional(),
+  chris: chrisRecordSchema.optional(),
+});
+
 /** The VMs this daemon builds, on its host. */
 export class VmStore extends SpecStore<VmSpec, VmRecord> {
   /**
    * @param root - The folder the VMs live in.
    */
   constructor(root: string) {
-    super(root, { noun: 'VM', render: vmSpecYaml_render, parse: vmSpecYaml_parse }, keptRecordSchema);
+    super(root, { noun: 'VM', render: vmSpecYaml_render, parse: vmSpecYaml_parse }, vmRecordSchema);
   }
 
   /**

@@ -35,7 +35,20 @@ const godaddyNamedSchema = z.looseObject({ name: z.string() });
  */
 function recordName_couldBe(item: unknown, name: string): boolean {
   const named = godaddyNamedSchema.safeParse(item);
-  return !named.success || named.data.name === name;
+  return !named.success || name_same(named.data.name, name);
+}
+
+/**
+ * Whether two names in a zone are one: DNS names are the same in any case.
+ *
+ * @param one - A name.
+ * @param other - Another.
+ * @returns True when they are one name.
+ * @example
+ * name_same('CUBE', 'cube'); // true
+ */
+function name_same(one: string, other: string): boolean {
+  return one.toLowerCase() === other.toLowerCase();
 }
 
 /** A record at the registrar. */
@@ -150,7 +163,7 @@ export function goDaddy_make(tokenFile: string = goDaddyToken_path(), fetcher: t
       // A record that does not read is left out only when it is surely another name's: one that could be this name's is refused, before anything is changed.
       const unread: number = items.findIndex((item: unknown): boolean => !godaddyRecordSchema.safeParse(item).success && recordName_couldBe(item, name));
       if (unread >= 0) throw new Error(`GoDaddy records of ${name}.${zone}: record #${String(unread + 1)} could be this name's and does not read, so nothing was changed`);
-      return elements_read(items, godaddyRecordSchema).kept.filter((item): boolean => item.name === name).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
+      return elements_read(items, godaddyRecordSchema).kept.filter((item): boolean => name_same(item.name, name)).map((item): RegistrarRecord => ({ id: item.recordId, type: item.type, name: item.name, data: item.data, ttl: item.ttl }));
     },
     async record_delete(zone: string, id: string): Promise<void> {
       await ask('DELETE', `${base}/${encodeURIComponent(zone)}/dns-records/${encodeURIComponent(id)}`);

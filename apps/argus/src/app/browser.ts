@@ -14,6 +14,7 @@
  */
 import { ansi_strip, DAG_MODEL_KINDS, EDIT_CONFIRM_BYTES, path_isEditable, pipelineDiagramModelSchema, type PipelineDiagramNode, path_quote, arg_quote } from '@fnndsc/menu';
 
+import { holders_extract, type FeedHolders } from './access.js';
 import type { CatalogueBinding } from './desktop.js';
 import type { HostContext } from './hostContext.js';
 import { outcome_succeeded } from './lineRun.js';
@@ -85,28 +86,19 @@ export function path_isProjection(path: string): boolean {
 }
 
 /**
- * Reads an access list out of a silent `getfacl`: the envelope's own model
- * carries the users, the groups and the public flag. A feed shared with
- * nobody says so.
+ * Reads an access list out of a silent `getfacl`, through the ACL reader
+ * (`holders_extract`): its users, its groups and the public flag. A feed
+ * shared with nobody says so; an access list that does not read says so.
  *
  * @param outcome - What the silent command returned.
  * @returns The readout for the row.
  */
 export function shares_read(outcome: ExecuteOutcome): string {
-  for (const envelope of outcome.envelopes) {
-    const model: unknown = envelope.model;
-    if (typeof model !== 'object' || model === null) continue;
-    const data: unknown = (model as { kind?: unknown; data?: unknown }).data;
-    if ((model as { kind?: unknown }).kind !== 'fs.acl' || !Array.isArray(data)) continue;
-    const names: string[] = [];
-    for (const held of data as Array<{ usernames?: unknown; groups?: unknown; public?: unknown }>) {
-      if (Array.isArray(held.usernames)) names.push(...held.usernames.map(String));
-      if (Array.isArray(held.groups)) names.push(...held.groups.map((group: unknown): string => `group ${String(group)}`));
-      if (held.public === true) names.push('PUBLIC');
-    }
-    return names.length === 0 ? 'SHARED WITH NOBODY' : `SHARED WITH ${names.join(', ')}`;
-  }
-  return 'ACCESS UNREAD';
+  // The one ACL reader: a block that does not say its users, its groups and whether it is public is unread, never nobody.
+  const holders: FeedHolders | null = holders_extract(outcome);
+  if (holders === null) return 'ACCESS UNREAD';
+  const names: string[] = [...holders.users, ...holders.groups.map((group: string): string => `group ${group}`), ...(holders.public ? ['PUBLIC'] : [])];
+  return names.length === 0 ? 'SHARED WITH NOBODY' : `SHARED WITH ${names.join(', ')}`;
 }
 
 /** What the browser asks of the host. */

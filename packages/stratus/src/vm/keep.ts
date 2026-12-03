@@ -29,8 +29,8 @@ import * as path from 'path';
 
 import { z } from 'zod';
 
-import type { VmSpec } from './spec.js';
-import type { VmRecord, VmStore } from './state.js';
+import { vmSpecYaml_parse, vmSpecYaml_render, type VmSpec } from './spec.js';
+import { chrisRecordSchema, type VmRecord, type VmStore } from './state.js';
 import { chrisSecretsSchema, type ChrisSecrets } from '../chris/compose.js';
 import { secrets_read, secrets_write } from '../chris/secrets.js';
 import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
@@ -53,22 +53,6 @@ export interface VmKept {
   /** Whether teardown is refused, and when that was set. */
   readonly lock?: KeptLock;
 }
-
-/** A deploy's record as a keep holds it: the fields adoption hands the cache, by type; the rest kept. */
-const chrisRecordSchema = z.looseObject({
-  profile: z.string(),
-  compute: z.string(),
-  host: z.string().nullable(),
-  url: z.string(),
-  deployed: z.string(),
-  dns: z.enum(['waiting', 'seen']).optional(),
-  porter: z.string().optional(),
-  image: z.string().optional(),
-  porterVersion: z.string().optional(),
-  berths: z.literal('launcher').optional(),
-  berthImage: z.string().optional(),
-  berthLimits: z.looseObject({ cpus: z.number(), memoryGib: z.number() }).optional(),
-});
 
 /** A declaration as a keep holds it: every field the cache renders, by type; the rest kept. */
 const vmSpecSchema = z.looseObject({
@@ -138,7 +122,25 @@ export async function vmKept_read(builder: CloudBuilder, name: string, region: s
   const read = vmKeptSchema.safeParse(data);
   if (!read.success) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (${issue_say(read.error)})`);
   if (read.data.vm !== name) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (vm: names another VM)`);
+  const unread: string | null = read.data.declared === undefined ? null : declaredSpec_check(name, read.data.declared.spec);
+  if (unread !== null) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (declared.spec: ${unread})`);
   return read.data;
+}
+
+/**
+ * Why a kept declaration would not read back as the VM's `spec.yaml`, by the
+ * rules that file is read by, so none is adopted that this host could not
+ * read back.
+ *
+ * @param name - The VM.
+ * @param spec - The declaration.
+ * @returns Why, or null when it reads.
+ * @example
+ * declaredSpec_check('store', { ...spec, vcpu: 0 }); // why 0 vCPUs are refused
+ */
+function declaredSpec_check(name: string, spec: VmSpec): string | null {
+  const read = vmSpecYaml_parse(vmSpecYaml_render(name, spec));
+  return 'error' in read ? read.error.replace(/^spec\.yaml: /, '') : null;
 }
 
 /**

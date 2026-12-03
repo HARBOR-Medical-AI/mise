@@ -32,7 +32,7 @@
     "jsdoc/escape-inline-tags": 3,
     "jsdoc/multiline-blocks": 1,
     "jsdoc/require-example": 1120,
-    "jsdoc/require-jsdoc": 1724,
+    "jsdoc/require-jsdoc": 1718,
     "jsdoc/require-param": 476,
     "jsdoc/require-returns": 334,
     "jsdoc/require-throws": 8,

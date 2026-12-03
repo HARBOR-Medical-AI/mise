@@ -18,7 +18,8 @@ import { goDaddy_make } from '../src/chris/registrar.js';
 import { AssistedInstaller, ASSISTED_API, OCM_API, RED_HAT_SSO_URL, type InstallerFetch } from '../src/installer/assisted.js';
 import { smokeVerdict_words } from '../src/kube/chris.js';
 import { NetStore } from '../src/net/state.js';
-import { vmKept_merge, vmKept_read, type VmKept } from '../src/vm/keep.js';
+import { vmKept_merge, vmKept_read, vmKept_restore, vmKept_write, type VmKept } from '../src/vm/keep.js';
+import { VmStore } from '../src/vm/state.js';
 
 /** A cloud whose vault holds the content given. */
 const vault = (content: string): CloudBuilder => ({ keep_read: async (): Promise<string> => content }) as unknown as CloudBuilder;
@@ -66,6 +67,28 @@ describe('a VM\'s keep', () => {
     expect(read).toEqual(keep);
     expect(vmKept_merge(read, { vm: 'store' })).toEqual(keep);
   });
+
+  it('refuses a declaration its own spec.yaml could not read back, before the cache takes it', async () => {
+    const vms: VmStore = new VmStore(folder_make());
+    vms.declare('store', SPEC as never, 'r');
+    vms.record_update('store', (current): void => { current.declared = '2026-11-01T00:00:00Z'; });
+    const keep = { vm: 'store', declared: { spec: { ...SPEC, vcpu: 0 }, at: '2026-12-01T00:00:00Z' } };
+    await expect(vmKept_read(vault(JSON.stringify(keep)), 'store', 'r')).rejects.toThrow('(declared.spec: ');
+    await expect(vmKept_restore(vault(JSON.stringify(keep)), vms, 'store', 'r')).rejects.toThrow('(declared.spec: ');
+    const kept = vms.spec_read('store');
+    expect(kept !== null && 'spec' in kept ? kept.spec.vcpu : kept).toBe(2);
+  });
+
+  it('is never written from a record whose lock does not read, so the vault\'s lock stands', async () => {
+    const vms: VmStore = new VmStore(folder_make());
+    vms.declare('store', SPEC as never, 'r');
+    const file: string = join(vms.folder_derive('store'), 'state.json');
+    writeFileSync(file, JSON.stringify({ name: 'store', created: 'c', region: 'r', declared: 'd', protected: true, protectedAt: 42 }));
+    const writes: string[] = [];
+    const builder = { keep_read: async (): Promise<string> => JSON.stringify({ vm: 'store', lock: { protected: true, at: '2026-12-01T00:00:00Z' } }), keep_write: async (asked: { name: string }): Promise<void> => { writes.push(asked.name); } } as unknown as CloudBuilder;
+    await expect(vmKept_write(builder, vms, 'store', 'r', {} as never)).rejects.toThrow('(protectedAt: ');
+    expect(writes).toEqual([]);
+  });
 });
 
 describe('a record kept on this host', () => {
@@ -86,6 +109,14 @@ describe('a record kept on this host', () => {
     expect(() => nets.record_read('alpha')).toThrow('(name: names another)');
     expect(() => nets.record_update('alpha', (): void => undefined)).toThrow('(name: names another)');
     expect(nets.names_list()).toEqual(['alpha']);
+  });
+
+  it('refuses a declaration over a record that does not read, its spec left as it was', () => {
+    const nets: NetStore = new NetStore(folder_make());
+    nets.declare('lab', { cidr: '10.20.0.0/16' }, 'r');
+    writeFileSync(join(nets.folder_derive('lab'), 'state.json'), JSON.stringify({ name: 'lab', created: 'c' }));
+    expect(() => nets.declare('lab', { cidr: '10.30.0.0/16' }, 'r')).toThrow('(region: ');
+    expect(nets.spec_read('lab')).toEqual({ spec: { cidr: '10.20.0.0/16' } });
   });
 });
 
@@ -111,6 +142,19 @@ describe('Red Hat', () => {
     expect(calls).not.toContain(`POST ${OCM_API}/api/accounts_mgmt/v1/access_token`);
   });
 
+  it('refuses to make a cluster unless every listed row provably names another, in any case', async () => {
+    const asked = { name: 'trial', baseDomain: 'oci.example.org', version: '4.22', controlPlaneCount: 3 };
+    for (const row of [{ name: 'trial', base_dns_domain: { zone: 'oci.example.org' } }, { name: 'TRIAL', base_dns_domain: 'OCI.Example.org' }, { name: 7, base_dns_domain: 'oci.example.org' }]) {
+      const calls: string[] = [];
+      await expect(redHat({ ...TOKEN, [`GET ${ASSISTED_API}/clusters`]: { status: 200, body: [row] } }, calls).cluster_create(asked)).rejects.toThrow('already exists at Red Hat');
+      expect(calls).not.toContain(`POST ${ASSISTED_API}/clusters`);
+    }
+    const calls: string[] = [];
+    await redHat({ ...TOKEN, [`GET ${ASSISTED_API}/clusters`]: { status: 200, body: [{ name: 'other', base_dns_domain: { zone: 'x' } }, { name: 7, base_dns_domain: 'elsewhere.org' }] } }, calls).cluster_create(asked).catch((): void => undefined);
+    // Both rows surely name another: the check passes and the pull secret is asked for.
+    expect(calls).toContain(`POST ${OCM_API}/api/accounts_mgmt/v1/access_token`);
+  });
+
   it('words a refusal by its reason alone, never by the rest of what it answered', async () => {
     const installer = redHat({ ...TOKEN, [`POST ${ASSISTED_API}/clusters/c-1/actions/install`]: { status: 400, body: { reason: 7, other: 'MARKER-SECRET' } } }, []);
     const refused: Error = await installer.install_start({ clusterId: 'c-1', infraEnvId: 'ie-1' }).catch((error: Error) => error) as Error;
@@ -134,6 +178,11 @@ describe('GoDaddy', () => {
     expect(await goDaddy([ROW, { ...ROW, name: 'other', ttl: 'x' }])?.records_list('example.org', 'cube')).toEqual([{ id: 'r-1', type: 'A', name: 'cube', data: '10.0.0.2', ttl: 600 }]);
     await expect(goDaddy([ROW, { ...ROW, recordId: 'r-2', ttl: '600' }])?.records_list('example.org', 'cube')).rejects.toThrow('record #2 could be this name\'s and does not read');
     await expect(goDaddy([{ recordId: 'r-3' }])?.records_list('example.org', 'cube')).rejects.toThrow('record #1 could be this name\'s');
+  });
+
+  it('takes a name in any case as the same name', async () => {
+    await expect(goDaddy([{ recordId: 'r-4', type: 'CNAME', name: 'CUBE', ttl: 'x' }])?.records_list('example.org', 'cube')).rejects.toThrow('record #1 could be this name\'s');
+    expect(await goDaddy([{ ...ROW, name: 'CUBE' }])?.records_list('example.org', 'cube')).toEqual([{ id: 'r-1', type: 'A', name: 'CUBE', data: '10.0.0.2', ttl: 600 }]);
   });
 });
 

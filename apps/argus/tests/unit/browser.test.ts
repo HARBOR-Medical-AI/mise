@@ -41,8 +41,14 @@ describe('shares_read', () => {
   const outcome_make = (envelopes: unknown[]): ExecuteOutcome => ({ envelopes } as unknown as ExecuteOutcome);
 
   it('reads the identities out of the acl model, says nobody, or that it could not read', () => {
-    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [{ usernames: ['ann', 'bo'] }, { usernames: ['cy'] }] } }]))).toBe('SHARED WITH ann, bo, cy');
-    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [] } }]))).toBe('SHARED WITH NOBODY');
+    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [{ path: 'feed_1', usernames: ['ann', 'bo'], groups: ['lab'], public: true }] } }]))).toBe('SHARED WITH ann, bo, group lab, PUBLIC');
+    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [{ path: 'feed_1', usernames: [], groups: [], public: false }] } }]))).toBe('SHARED WITH NOBODY');
     expect(shares_read(outcome_make([{ model: { kind: 'fs.listing', data: [] } }, { rendered: 'x' }]))).toBe('ACCESS UNREAD');
+  });
+
+  it('says an access list that does not say its holders as unread, never as shared with nobody', () => {
+    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [{ path: 'feed_1' }] } }]))).toBe('ACCESS UNREAD');
+    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [{ path: 'feed_1', usernames: [], groups: [] }] } }]))).toBe('ACCESS UNREAD');
+    expect(shares_read(outcome_make([{ model: { kind: 'fs.acl', data: [] } }]))).toBe('ACCESS UNREAD');
   });
 });
