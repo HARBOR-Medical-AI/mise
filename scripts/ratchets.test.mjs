@@ -35,7 +35,7 @@
  * @module
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,6 +225,20 @@ for (const lint of lints) {
   expect_that('the shape config leaves no file out and allows no comment to turn a rule off', shape.every((block) => block.ignores === undefined) && shape[0].linterOptions?.noInlineConfig === true, JSON.stringify(shape.map((block) => [block.ignores, block.linterOptions])));
   const styleRules = styleGuide.find((block) => block.files?.includes('packages/*/src/**/*.ts'))?.rules ?? {};
   expect_that('complexity and max-depth are held by the shape checks alone, not also by the style guide\'s lint', styleRules.complexity === undefined && styleRules['max-depth'] === undefined && JSON.stringify(shape[0].rules) === JSON.stringify({ 'sonarjs/cognitive-complexity': ['error', 15], complexity: ['error', 15], 'max-depth': ['error', 3] }), JSON.stringify(shape[0].rules));
+  // Nothing under a src tree escapes those patterns: no source in another executable extension, and no symlink
+  // (ESLint does not follow one into a folder). Tracked or not, every entry on disk is read.
+  const escapes = [];
+  /** Walks a folder without following symlinks, noting each symlink and each source the patterns would miss. */
+  const tree_walk = (folder) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isSymbolicLink()) escapes.push(`${path.slice(repo.length + 1)} is a symlink`);
+      else if (entry.isDirectory()) tree_walk(path);
+      else if (/\.(js|mjs|cjs|jsx|tsx)$/.test(entry.name)) escapes.push(`${path.slice(repo.length + 1)} is a source the lints do not read (only .ts, .mts and .cts are)`);
+    }
+  };
+  for (const group of ['apps', 'packages']) for (const workspace of readdirSync(join(repo, group))) if (existsSync(join(repo, group, workspace, 'src'))) tree_walk(join(repo, group, workspace, 'src'));
+  expect_that('no src tree holds a symlink or a source in an extension the lints do not read', escapes.length === 0, escapes.join('; '));
 }
 
 // The coverage ratchet, over trees made here: a summary as jest writes it, and floors beside it.
