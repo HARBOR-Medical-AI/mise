@@ -224,14 +224,14 @@ function vmBuild_owed(record: VmRecord, keptSpec: VmSpec): string[] {
 /**
  * The standing of a built VM that has been declared again since its last build.
  *
- * @param record - The VM's record (with `built` defined).
+ * @param record - The VM's record.
+ * @param built - When the VM was last built.
  * @param keptSpec - The declared spec.
  * @returns Its standing.
  */
-function vmBuildDeclared_status(record: VmRecord, keptSpec: VmSpec): LineStatus {
+function vmBuildDeclared_status(record: VmRecord, built: string, keptSpec: VmSpec): LineStatus {
   const owed: string[] = vmBuild_owed(record, keptSpec);
-  const builtDate: string = (record.built ?? '').slice(0, 10);
-  if ((record.stands !== undefined || record.builtSpec !== undefined) && owed.length === 0) return { state: 'done', detail: `built ${builtDate}; declared again unchanged` };
+  if ((record.stands !== undefined || record.builtSpec !== undefined) && owed.length === 0) return { state: 'done', detail: `built ${built.slice(0, 10)}; declared again unchanged` };
   return { state: 'changed', detail: owed.length === 0 ? 'declared again since it was built; the build plans and asks' : `declared, not built: ${owed.join(', ')}; the build plans and asks` };
 }
 
@@ -252,7 +252,7 @@ function vmBuild_status(deps: LineStatusDeps, name: string, record: VmRecord | n
   if (record.gone !== undefined || record.machineGone !== undefined) return running_add({ state: 'ready', detail: record.gone !== undefined ? 'torn down; a build makes it anew' : 'its machine is torn down; a build brings it back over its data' }, running);
   if (record.built === undefined) return running_add({ state: 'ready', detail: '' }, running);
   if (record.declared === undefined || record.declared <= record.built) return running_add({ state: 'done', detail: `built ${record.built.slice(0, 10)}` }, running);
-  return running_add(vmBuildDeclared_status(record, keptSpec), running);
+  return running_add(vmBuildDeclared_status(record, record.built, keptSpec), running);
 }
 
 /**
@@ -422,8 +422,7 @@ function clusterPlan_status(deps: LineStatusDeps, store: ClusterStore, name: str
   const running: string | undefined = running_find(deps, [`${name}-plan`]);
   const planned: StepRecord | undefined = record.steps['infra-plan'];
   if (store.file_read(name, 'plan.json') === null) return running_add({ state: 'ready', detail: '' }, running);
-  const doneDetail: string = `planned${planned?.ended !== undefined ? ` ${planned.ended.slice(0, 10)}` : ''}`;
-  return running_add(clusterStep_isStale(record, planned) ? { state: 'changed', detail: 'declared again since it was planned' } : { state: 'done', detail: doneDetail }, running);
+  return running_add(clusterStep_isStale(record, planned) ? { state: 'changed', detail: 'declared again since it was planned' } : { state: 'done', detail: `planned${planned?.ended !== undefined ? ` ${planned.ended.slice(0, 10)}` : ''}` }, running);
 }
 
 /**

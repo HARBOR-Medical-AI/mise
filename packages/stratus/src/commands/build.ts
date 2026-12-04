@@ -426,7 +426,7 @@ async function resume_question(context: BuildCommandContext, name: string, recor
  * @param name - The cluster.
  * @param record - Its record.
  * @param spec - Its spec.
- * @returns Null when accepted or already past the start, or the declined envelope.
+ * @returns Null when accepted, or the declined envelope.
  */
 async function buildPrepare_confirm(
   context: BuildCommandContext,
@@ -434,7 +434,6 @@ async function buildPrepare_confirm(
   record: ClusterRecord,
   spec: ClusterSpec,
 ): Promise<CommandEnvelope | null> {
-  if (record.buildAccepted !== undefined || stepNext_find(record) !== BUILD_STEPS[0]) return null;
   const question: string = await makes_question(context, name, record, spec);
   clusterState_show(context, name, question);
   const yes: boolean = await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.clusterBuildPrepare, subject: { cluster: name } });
@@ -453,29 +452,47 @@ async function buildPrepare_confirm(
 }
 
 /**
- * Asks the operator to confirm resuming a build that has already accepted
- * billing and is not currently running.
+ * Checks synchronously whether a build that has already accepted billing needs
+ * to ask the operator before resuming.
  *
- * @param context - The session.
  * @param runner - The session's task runner.
  * @param name - The cluster.
  * @param record - Its record.
- * @param spec - Its spec.
  * @param through - The last step to run, if given.
- * @returns Null when confirmed or not applicable, or the declined envelope.
+ * @returns The next step to ask about, or null when no resume prompt is needed.
  */
-async function buildResume_confirm(
-  context: BuildCommandContext,
+function resumeStep_needed(
   runner: JobRunner,
   name: string,
   record: ClusterRecord,
-  spec: ClusterSpec,
   through: string | undefined,
-): Promise<CommandEnvelope | null> {
+): string | null {
   const resumeNext: string | null = stepNext_find(record);
   const runningNow: JobRecord | undefined = runner.job_get(STEPS_SOURCE, buildJob_id(name));
   if (record.billingAccepted === undefined || resumeNext === null || (runningNow !== undefined && !taskState_isOver(runningNow.state))) return null;
   if (through !== undefined && BUILD_STEPS.indexOf(through) < BUILD_STEPS.indexOf(resumeNext)) return null;
+  return resumeNext;
+}
+
+/**
+ * Asks the operator to confirm resuming a build at `resumeNext`.
+ *
+ * @param context - The session.
+ * @param name - The cluster.
+ * @param record - Its record.
+ * @param spec - Its spec.
+ * @param resumeNext - The step the build resumes at.
+ * @param through - The last step to run, if given.
+ * @returns Null when confirmed, or the declined envelope.
+ */
+async function buildResume_confirm(
+  context: BuildCommandContext,
+  name: string,
+  record: ClusterRecord,
+  spec: ClusterSpec,
+  resumeNext: string,
+  through: string | undefined,
+): Promise<CommandEnvelope | null> {
   const question: string = await resume_question(context, name, record, spec, resumeNext, through);
   clusterState_show(context, name, question);
   const yes: boolean = await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.clusterBuildResume, subject: { cluster: name } });
@@ -544,6 +561,7 @@ function buildEnd_summary(name: string, record: ClusterRecord): string {
  * @param runner - The session's task runner.
  * @param deps - The build dependencies.
  * @param name - The cluster.
+ * @param initialRecord - Its record before the loop starts.
  * @param spec - Its spec.
  * @param through - The last step to run, if given.
  * @returns The envelope.
@@ -553,9 +571,17 @@ async function buildLoop_run(
   runner: JobRunner,
   deps: BuildDeps,
   name: string,
+  initialRecord: ClusterRecord,
   spec: ClusterSpec,
   through: string | undefined,
 ): Promise<CommandEnvelope> {
+  // A resume past the billing step builds on, bills on and may make an account: it asks first, with what is left
+  // (a-change-is-a-loop, clause 4). A build already running is followed in the same turn, not asked again.
+  const resumeNext: string | null = resumeStep_needed(runner, name, initialRecord, through);
+  if (resumeNext !== null) {
+    const resumeDeclined: CommandEnvelope | null = await buildResume_confirm(context, name, initialRecord, spec, resumeNext, through);
+    if (resumeDeclined !== null) return resumeDeclined;
+  }
   for (;;) {
     const pass = await buildPass_follow(context, runner, deps, name, through);
     if ('envelope' in pass) return pass.envelope;
@@ -605,13 +631,11 @@ export async function clusterBuild_run(context: BuildCommandContext, named: stri
   // build makes before it bills (the compartment, the records at Red Hat, the discovery ISO and its public link, the
   // plan) are asked once, up front, with the rate the build would bill at; billing is asked again, with the plan's count.
   if (need.record.gone !== undefined) return envelope_error('', undefined, `cluster build: ${name} was torn down: cluster new makes another\n`);
-  const prepDeclined: CommandEnvelope | null = await buildPrepare_confirm(context, name, need.record, need.spec);
-  if (prepDeclined !== null) return prepDeclined;
-  // A resume past the billing step builds on, bills on and may make an account: it asks first, with what is left
-  // (a-change-is-a-loop, clause 4). A build already running is followed, not asked again.
-  const resumeDeclined: CommandEnvelope | null = await buildResume_confirm(context, runner, name, need.record, need.spec, through);
-  if (resumeDeclined !== null) return resumeDeclined;
-  return buildLoop_run(context, runner, context.deps, name, need.spec, through);
+  if (need.record.buildAccepted === undefined && stepNext_find(need.record) === BUILD_STEPS[0]) {
+    const prepDeclined: CommandEnvelope | null = await buildPrepare_confirm(context, name, need.record, need.spec);
+    if (prepDeclined !== null) return prepDeclined;
+  }
+  return buildLoop_run(context, runner, context.deps, name, need.record, need.spec, through);
 }
 
 /**

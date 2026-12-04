@@ -143,9 +143,16 @@ function costChange_line(before: VmCost, after: VmCost): string {
  *
  * @param context - The session.
  * @param names - The declared VMs.
- * @returns The lines and model rows.
+ * @param told - Prepends the price-list notice when this call read the price list.
+ * @param model - Wraps the rows and current `pricesRead` timestamp into the model payload.
+ * @returns The envelope.
  */
-async function vmCostAll_read(context: VmTenancyContext, names: ReadonlyArray<string>): Promise<{ /** Output lines. */ lines: string[]; /** Model rows. */ rows: VmCostRow[] }> {
+async function vmCostAll_run(
+  context: VmTenancyContext,
+  names: ReadonlyArray<string>,
+  told: (text: string) => string,
+  model: (rows: VmCostRow[]) => { /** Model kind. */ kind: string; /** Model data. */ data: { /** VM rows. */ vms: VmCostRow[]; /** When prices were read. */ pricesRead: string | null } },
+): Promise<CommandEnvelope> {
   const { notes, at } = await vmStands_refresh(context);
   const lines: string[] = notes.map((note: string): string => chalk.yellow(note));
   const rows: VmCostRow[] = [];
@@ -158,7 +165,7 @@ async function vmCostAll_read(context: VmTenancyContext, names: ReadonlyArray<st
     lines.push(`${chalk.bold(each)}: declared ${size_line(kept.spec)}: ${cost_line(cost)}${runsWords}`);
     rows.push({ name: each, declared: true, spec: kept.spec, cost, changes: [], before: null, runs });
   }
-  return { lines, rows };
+  return envelope_ok(told(`${lines.join('\n')}\n`), model(rows));
 }
 
 /**
@@ -187,8 +194,7 @@ export async function vmCost_run(context: VmTenancyContext, name: string | undef
   if (name === undefined) {
     const names: string[] = context.store.names_list();
     if (names.length === 0) return envelope_ok('no VM declared: vm cost <name> --vcpu <n> --memory <GiB> --disk <GB> --data <GB> --os <os> prices one without declaring it\n');
-    const all = await vmCostAll_read(context, names);
-    return envelope_ok(told(`${all.lines.join('\n')}\n`), model(all.rows));
+    return vmCostAll_run(context, names, told, model);
   }
   const before = context.store.spec_read(name);
   const keptSpec: VmSpec | null = before !== null && 'spec' in before ? before.spec : null;

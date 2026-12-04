@@ -246,13 +246,15 @@ function commandContext_make(
   const region = (): string | null => session.region;
   const clustersPath = (): string => `${session.tenancyPath}/clusters`;
   const builder = options.builder ?? null;
-  const defaultChrisReach = { resolve: publicAddresses_resolve, nameservers_get: publicNameservers_get, registrar: goDaddy_make(), status_get: urlStatus_get, http_get: httpGet_default };
   return {
     clusters, driver: options.driver, region, clustersPath,
     cache: new AnswerCache(CAPACITY_CACHE_LIFE_MS),
     net: { store: nets, driver: options.driver, builder, region, clientCidr_read: options.clientCidr_read ?? ((): Promise<string> => clientCidr_read()) },
     vm: { store: vms, nets, driver: options.driver, builder, region, ...(options.chrisReach?.remote_open !== undefined ? { remote_open: options.chrisReach.remote_open } : {}) },
-    chris: { vms, nets, builder, ...(options.chrisReach ?? defaultChrisReach) },
+    chris: {
+      vms, nets, builder,
+      ...(options.chrisReach ?? { resolve: publicAddresses_resolve, nameservers_get: publicNameservers_get, registrar: goDaddy_make(), status_get: urlStatus_get, http_get: httpGet_default }),
+    },
     scripts: { library },
     build: {
       clusters, store, driver: options.driver, region, deps, clustersPath, builder, baseDomain: options.baseDomain ?? null,

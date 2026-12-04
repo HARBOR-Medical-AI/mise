@@ -316,7 +316,7 @@
   },
   "packages/stratus": {
     "@typescript-eslint/explicit-function-return-type": 52,
-    "@typescript-eslint/naming-convention": 478,
+    "@typescript-eslint/naming-convention": 477,
     "@typescript-eslint/no-base-to-string": 5,
     "@typescript-eslint/no-confusing-void-expression": 26,
     "@typescript-eslint/no-dynamic-delete": 2,
@@ -329,7 +329,7 @@
     "@typescript-eslint/no-unsafe-enum-comparison": 9,
     "@typescript-eslint/no-unused-vars": 11,
     "@typescript-eslint/require-await": 88,
-    "@typescript-eslint/restrict-template-expressions": 310,
+    "@typescript-eslint/restrict-template-expressions": 309,
     "@typescript-eslint/typedef": 69,
     "@typescript-eslint/unbound-method": 10,
     "import/first": 2,

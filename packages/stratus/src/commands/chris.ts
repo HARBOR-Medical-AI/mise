@@ -111,20 +111,17 @@ function chrisLiveRow_make(live: ChrisLive | null): ChrisStatusRow['live'] {
 }
 
 /**
- * Reads one VM's `chris status` lines and model row.
+ * Formats one deployed VM's `chris status` lines and model row.
  *
- * @param context - The session.
- * @param record - The VM's record.
+ * @param name - The VM name.
+ * @param chris - The deployed ChRIS record.
+ * @param live - What was read over HTTPS, or null.
  * @returns The lines and model row for this VM.
  */
-async function chrisStatus_entry(context: ChrisCommandContext, record: VmRecord): Promise<{ /** Output lines. */ lines: string[]; /** Model row. */ row: ChrisStatusRow | null }> {
-  if (record.chris === undefined) return { lines: [`${chalk.bold(record.name)}  ${chalk.gray('no ChRIS')}`], row: null };
-  const chris = record.chris;
-  // What runs, read from it over HTTPS (AEGIS a-change-is-a-loop, clause 1): never the deploy's record standing in for it.
-  const live: ChrisLive | null = context.http_get === undefined ? null : await chrisLive_read(chris, secrets_read(context.vms, record.name), context.http_get);
-  const lines: string[] = [chrisHeader_line(record.name, chris), ...(live !== null ? chrisLive_lines(live) : [])];
+function chrisStatus_format(name: string, chris: NonNullable<VmRecord['chris']>, live: ChrisLive | null): { /** Output lines. */ lines: string[]; /** Model row. */ row: ChrisStatusRow } {
+  const lines: string[] = [chrisHeader_line(name, chris), ...(live !== null ? chrisLive_lines(live) : [])];
   const row: ChrisStatusRow = {
-    vm: record.name, profile: chris.profile, compute: chris.compute, url: chris.url, host: chris.host, porter: chris.porter ?? null, deployed: chris.deployed,
+    vm: name, profile: chris.profile, compute: chris.compute, url: chris.url, host: chris.host, porter: chris.porter ?? null, deployed: chris.deployed,
     image: chris.image ?? null, porterVersion: chris.porterVersion ?? null, berths: chris.berths === 'launcher', berthLimits: chris.berthLimits ?? null,
     live: chrisLiveRow_make(live),
   };
@@ -145,9 +142,13 @@ async function chrisStatus_run(context: ChrisCommandContext, names: ReadonlyArra
   const lines: string[] = [];
   const rows: ChrisStatusRow[] = [];
   for (const record of records) {
-    const entry = await chrisStatus_entry(context, record);
+    if (record.chris === undefined) { lines.push(`${chalk.bold(record.name)}  ${chalk.gray('no ChRIS')}`); continue; }
+    const chris = record.chris;
+    // What runs, read from it over HTTPS (AEGIS a-change-is-a-loop, clause 1): never the deploy's record standing in for it.
+    const live: ChrisLive | null = context.http_get === undefined ? null : await chrisLive_read(chris, secrets_read(context.vms, record.name), context.http_get);
+    const entry = chrisStatus_format(record.name, chris, live);
     lines.push(...entry.lines);
-    if (entry.row !== null) rows.push(entry.row);
+    rows.push(entry.row);
   }
   return envelope_ok(`${lines.join('\n')}\n`, { kind: STRATUS_CHRIS_STATUS_MODEL_KIND, data: { chris: rows } });
 }

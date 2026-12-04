@@ -322,8 +322,8 @@ function vmChrisRow_make(chris: VmRecord['chris']): VmStatusRow['chris'] {
  * @returns The model row's `teardown` summary, or null.
  */
 function vmTeardownRow_make(teardown: VmRecord['teardown']): VmStatusRow['teardown'] {
+  const steps = teardown?.steps ?? {};
   if (teardown === undefined) return null;
-  const steps = teardown.steps;
   return {
     started: teardown.started,
     steps: ['machine', 'data'].map((part: string) => ({ name: part, state: steps[part]?.state ?? 'not done', started: steps[part]?.started ?? null, ended: steps[part]?.ended ?? null, note: steps[part]?.note ?? null })),
@@ -482,18 +482,15 @@ async function vmStatus_run(context: VmCommandContext, names: ReadonlyArray<stri
 }
 
 /**
- * Checks that a newly declared VM has a connected region and does not collide
- * with a VM already running in the tenancy that is not kept on this host.
+ * Checks that a newly declared VM does not collide with a VM already running
+ * in the tenancy that is not kept on this host.
  *
  * @param context - The session.
  * @param name - The VM.
- * @param kept - Its record here, or null.
- * @param region - The session's region, or null.
+ * @param region - The session's region.
  * @returns Null when the declaration may proceed, or the refusal envelope.
  */
-async function vmNewTenancy_guard(context: VmCommandContext, name: string, kept: VmRecord | null, region: string | null): Promise<CommandEnvelope | null> {
-  if (kept === null && region === null) return envelope_error('', undefined, 'vm new: not connected: the region a VM is built in is the session\'s\n');
-  if (kept !== null || region === null) return null;
+async function vmNewTenancy_guard(context: VmCommandContext, name: string, region: string): Promise<CommandEnvelope | null> {
   // A name the tenancy already runs, kept by no record here (built by another session, or made outside stratus), is
   // refused: declaring it here would build a second machine beside the first, under the same tag.
   let running: FoundVm | undefined;
@@ -508,18 +505,22 @@ async function vmNewTenancy_guard(context: VmCommandContext, name: string, kept:
 }
 
 /**
- * Formats the trailing note when `vm new` modifies an existing VM's spec.
+ * Formats the closing envelope after `vm new` writes a declaration.
  *
  * @param name - The VM.
- * @param kept - Its record.
- * @param keptSpec - Its previous spec.
+ * @param kept - Its record before the declaration, or null.
+ * @param keptSpec - Its previous spec, or null.
  * @param nextSpec - Its new spec.
- * @returns The trailing note.
+ * @param targetRegion - The region it is declared in.
+ * @param changes - The spec diff phrases.
+ * @param where - The keeping status line.
+ * @returns The envelope.
  */
-function vmNewChange_note(name: string, kept: VmRecord, keptSpec: VmSpec, nextSpec: VmSpec): string {
+function vmNew_reply(name: string, kept: VmRecord | null, keptSpec: VmSpec | null, nextSpec: VmSpec, targetRegion: string, changes: ReadonlyArray<string>, where: string): CommandEnvelope {
+  if (kept === null || keptSpec === null) return envelope_ok(`${name}: declared, ${spec_line(nextSpec)}, in ${targetRegion}; protected; vm build ${name} builds it\n${where}`);
   const lost: string[] = kept.dataOutputs !== undefined ? vmSpec_dataLoss(keptSpec, nextSpec) : [];
-  if (lost.length > 0) return chalk.red(`; the build refuses this unless --allow-alter: it makes a new, empty data volume (${lost.join('; ')})`);
-  return kept.built !== undefined ? chalk.gray(`; built: vm build ${name} plans the change and asks`) : '';
+  const note: string = lost.length > 0 ? chalk.red(`; the build refuses this unless --allow-alter: it makes a new, empty data volume (${lost.join('; ')})`) : kept.built !== undefined ? chalk.gray(`; built: vm build ${name} plans the change and asks`) : '';
+  return envelope_ok(`${name}: ${changes.join(', ')}${note}\n${where}`);
 }
 
 /**
@@ -557,14 +558,18 @@ async function vmNew_run(context: VmCommandContext, name: string, options: Reado
   const { keptSpec, spec } = parsed;
   const region: string | null = context.region();
   const kept: VmRecord | null = context.store.record_read(name);
-  const guarded: CommandEnvelope | null = await vmNewTenancy_guard(context, name, kept, region);
-  if (guarded !== null) return guarded;
+  if (kept === null) {
+    const guarded: CommandEnvelope | null = region === null
+      ? envelope_error('', undefined, 'vm new: not connected: the region a VM is built in is the session\'s\n')
+      : await vmNewTenancy_guard(context, name, region);
+    if (guarded !== null) return guarded;
+  }
   const changes: string[] = keptSpec !== null ? vmSpec_diff(keptSpec, spec) : [];
   if (kept !== null && keptSpec !== null && changes.length === 0) return envelope_ok(`${name}: unchanged\n${tasks_granted() ? await declaration_keep(context, name) : ''}`);
-  context.store.declare(name, spec, kept?.region ?? (region as string));
+  const targetRegion: string = kept?.region ?? (region as string);
+  context.store.declare(name, spec, targetRegion);
   const where: string = await declaration_keep(context, name);
-  if (kept === null || keptSpec === null) return envelope_ok(`${name}: declared, ${spec_line(spec)}, in ${kept?.region ?? region}; protected; vm build ${name} builds it\n${where}`);
-  return envelope_ok(`${name}: ${changes.join(', ')}${vmNewChange_note(name, kept, keptSpec, spec)}\n${where}`);
+  return vmNew_reply(name, kept, keptSpec, spec, targetRegion, changes, where);
 }
 
 /**
@@ -888,20 +893,19 @@ function buildChanged_words(nowOpen: ReadonlyArray<number> | null | undefined, s
 }
 
 /**
- * Summarizes the disk growth, reboot warning, and online-growth note across
- * judged VM plans.
+ * Summarizes the reboot warning and online-growth note from a build's judged
+ * disk growth and reboot flags.
  *
  * @param name - The VM.
- * @param judged - Each part's plan judgement.
+ * @param reboot - Whether any judged plan reboots the machine.
+ * @param grow - Which disks the plans grow.
  * @param chrisUrl - The URL of the ChRIS on this VM, if any.
- * @returns The grown disks, reboot warning, and online-growth note.
+ * @returns The reboot warning and online-growth note.
  */
-function buildGrow_notes(name: string, judged: ReadonlyArray<[VmPart, VmPlanJudged]>, chrisUrl: string | undefined): { /** Grown disks. */ grow: DisksGrown; /** Reboot warning. */ warning: string; /** Online-growth note. */ growing: string } {
-  const reboot: boolean = judged.some(([, judge]): boolean => judge.reboot);
-  const grow: DisksGrown = { boot: judged.some(([, judge]): boolean => judge.bootGrow !== null), data: judged.some(([, judge]): boolean => judge.dataGrow !== null) };
+function buildGrow_notes(name: string, reboot: boolean, grow: DisksGrown, chrisUrl: string | undefined): { /** Reboot warning. */ warning: string; /** Online-growth note. */ growing: string } {
   const warning: string = reboot ? ` ${name} reboots to take its new shape: it${chrisUrl !== undefined ? `, and ChRIS at ${chrisUrl},` : ''} is down a few minutes.` : '';
   const growing: string = !reboot && (grow.boot || grow.data) ? ' Grown online, no reboot.' : '';
-  return { grow, warning, growing };
+  return { warning, growing };
 }
 
 /**
@@ -916,17 +920,21 @@ function buildGrow_notes(name: string, judged: ReadonlyArray<[VmPart, VmPlanJudg
  */
 function buildQuestion_compose(context: VmCommandContext, name: string, spec: VmSpec, plans: BuildPlans, hostOwed: string[]): BuildQuestion {
   const { judged, data, machine } = plans;
+  const reboot: boolean = judged.some(([, judge]): boolean => judge.reboot);
+  const grow: DisksGrown = { boot: judged.some(([, judge]): boolean => judge.bootGrow !== null), data: judged.some(([, judge]): boolean => judge.dataGrow !== null) };
   // A port opened or closed is named: the ports as the security group opens them now, and as declared.
-  const record: VmRecord | null = context.store.record_read(name);
-  const changed: string[] = buildChanged_words(record?.stands?.open, spec, judged);
-  const { grow, warning, growing } = buildGrow_notes(name, judged, record?.chris?.url);
+  const nowOpen = context.store.record_read(name)?.stands?.open;
+  const changed: string[] = buildChanged_words(nowOpen, spec, judged);
+  const chrisUrl: string | undefined = context.store.record_read(name)?.chris?.url;
+  const { warning, growing } = buildGrow_notes(name, reboot, grow, chrisUrl);
   const machineWords: string = machine === null ? `planned once its data stands (${spec.vcpu} vCPU, ${spec.memory} GiB, disk ${spec.disk} GB)` : planCounts_words(machine.counts);
   const hostWords: string[] = hostOwed.filter((word: string): boolean => word.startsWith('public SSH') || word.endsWith('SSH key replaced'));
   const what: string = changed.length > 0 || hostWords.length > 0 ? `${[...changed, ...hostWords].join(', ')}.` : `data ${planCounts_words(data.counts)}; machine ${machineWords}.`;
-  const made: string[] = record?.planMade ?? [];
+  const made: string[] = context.store.record_read(name)?.planMade ?? [];
   // A plan's free things are named, as they stand whatever the answer (a-change-is-a-loop, 4d).
   const already: string = made.length === 0 ? '' : ` Made to plan it, free, and kept on a NO: ${made.join(', ')}.`;
   // The declaration this build applies is written already (a BUILD declares, then builds): a NO keeps it.
+  const record: VmRecord | null = context.store.record_read(name);
   const declaredSince: boolean = record?.declared !== undefined && (record.built === undefined || record.declared > record.built);
   return { grow, what, warning, growing, made, already, record, declaredSince };
 }

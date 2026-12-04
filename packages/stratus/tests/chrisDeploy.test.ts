@@ -186,6 +186,7 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
 
   it('refuses an unknown profile, a VM not declared, and a VM below the floor', async () => {
     expect((await chris_run(context, ['deploy', 'store', '--profile', 'huge'])).renderedErr).toContain('--profile huge: one of minimal');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'constructor'])).renderedErr).toContain('--profile constructor: one of minimal');
     expect((await chris_run(context, ['deploy', 'store', '--profile', 'complete'])).renderedErr).toContain('--profile complete is not built yet; one of minimal');
     expect((await chris_run(context, ['deploy', 'store'])).renderedErr).toContain('--profile <profile>: one of minimal');
     expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal', '--host', 'bad_host'])).renderedErr).toBe('chris deploy: --host bad_host: not a host name\n');
@@ -924,6 +925,13 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     expect(await read('vm teardown store --all')).toBe('done (nothing of it stands)');
     vms.record_update('store', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; rec.declared = '2026-11-02T00:00:00Z'; rec.builtSpec = vms.spec_read('store') && 'spec' in vms.spec_read('store')! ? (vms.spec_read('store') as { spec: never }).spec : undefined; });
     expect(await read('vm build store')).toBe('done (built 2026-11-01; declared again unchanged)');
+    const origVmRecordRead = vms.record_read.bind(vms);
+    vms.record_read = ((name: string) => {
+      const rec = origVmRecordRead(name);
+      return rec === null ? null : { ...rec, builtSpec: undefined, stands: undefined, built: 100 as unknown as string, declared: 200 as unknown as string };
+    }) as typeof vms.record_read;
+    expect(await read('vm build store')).toBe('changed (declared again since it was built; the build plans and asks)');
+    vms.record_read = origVmRecordRead;
     vms.record_update('store', (rec): void => { delete rec.built; });
     expect(await read('vm build store')).toBe('ready');
     vms.record_update('store', (rec): void => { rec.machineGone = '2026-11-01T00:00:00Z'; });

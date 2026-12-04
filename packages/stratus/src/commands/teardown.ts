@@ -68,18 +68,17 @@ async function teardownLeftover_resolve(
   record: ClusterRecord | null,
 ): Promise<{ /** The cluster. */ cluster: ShownCluster; /** Its record. */ record: ClusterRecord } | { /** The envelope to answer. */ envelope: CommandEnvelope }> {
   const torn: string | undefined = record?.gone;
-  const missingReply = (): CommandEnvelope => torn !== undefined
-    ? envelope_ok(`${name}: already torn down (${torn.slice(0, 16)}); nothing of it is left in the tenancy\n`)
-    : envelope_error('', undefined, `cluster teardown: ${name}: no such cluster\n`);
+  const gone_reply = (): CommandEnvelope => envelope_ok(`${name}: already torn down (${(torn ?? '').slice(0, 16)}); nothing of it is left in the tenancy\n`);
+  const missing_reply = (): CommandEnvelope => torn !== undefined ? gone_reply() : envelope_error('', undefined, `cluster teardown: ${name}: no such cluster\n`);
   const region: string | null = context.region();
-  if (region === null) return { envelope: missingReply() };
+  if (region === null) return { envelope: missing_reply() };
   let found: ShownCluster | undefined;
   try {
     found = (await foundClusters_describe(context.driver, builder, region, context.store.names_list().filter((kept: string): boolean => kept !== name))).find((entry: ShownCluster): boolean => entry.name === name);
   } catch (error: unknown) {
     return { envelope: envelope_error('', undefined, `cluster teardown: ${name}: the tenancy was not searched: ${error instanceof Error ? error.message : String(error)}\n`) };
   }
-  if (found === undefined) return { envelope: missingReply() };
+  if (found === undefined) return { envelope: missing_reply() };
   if (found.found?.condition !== 'GONE') return { envelope: envelope_error('', undefined, `cluster teardown: ${name}: found in the tenancy, not adopted: cluster adopt ${name} first\n`) };
   return teardownLeftover_keep(context, name, found, record);
 }
@@ -199,17 +198,17 @@ async function teardownStops_words(context: BuildCommandContext, record: Cluster
  * the tenancy, and checks the session's tier.
  *
  * @param context - The session.
- * @param builder - The cloud's build half.
  * @param name - The cluster.
- * @returns The cluster and its record, or the envelope to answer.
+ * @returns The builder, the cluster, and its record, or the envelope to answer.
  */
 async function teardownTarget_prepare(
   context: BuildCommandContext,
-  builder: CloudBuilder,
   name: string,
-): Promise<{ /** The cluster. */ cluster: ShownCluster; /** Its record. */ record: ClusterRecord } | { /** The envelope to answer. */ envelope: CommandEnvelope }> {
+): Promise<{ /** The cloud builder. */ builder: CloudBuilder; /** The cluster. */ cluster: ShownCluster; /** Its record. */ record: ClusterRecord } | { /** The envelope to answer. */ envelope: CommandEnvelope }> {
   let cluster: ShownCluster | null = context.clusters.cluster_read(name);
   let record: ClusterRecord | null = context.store.record_read(name);
+  const builder = context.builder;
+  if (builder === null || builder.teardown_run === undefined) return { envelope: envelope_error('', undefined, 'cluster teardown: this cloud cannot tear a cluster down yet\n') };
   if (cluster === null || record === null || record.gone !== undefined) {
     const resolved = await teardownLeftover_resolve(context, builder, name, record);
     if ('envelope' in resolved) return resolved;
@@ -223,7 +222,7 @@ async function teardownTarget_prepare(
   }
   const refused: CommandEnvelope | null = tierRefusal_get('cluster teardown', name);
   if (refused !== null) return { envelope: refused };
-  return { cluster, record };
+  return { builder, cluster, record };
 }
 
 /**
@@ -234,11 +233,9 @@ async function teardownTarget_prepare(
  * @returns The envelope.
  */
 export async function clusterTeardown_run(context: BuildCommandContext, name: string): Promise<CommandEnvelope> {
-  const builder = context.builder;
-  if (builder === null || builder.teardown_run === undefined) return envelope_error('', undefined, 'cluster teardown: this cloud cannot tear a cluster down yet\n');
-  const prepared = await teardownTarget_prepare(context, builder, name);
+  const prepared = await teardownTarget_prepare(context, name);
   if ('envelope' in prepared) return prepared.envelope;
-  const { cluster, record } = prepared;
+  const { builder, cluster, record } = prepared;
   const stackRef: string | undefined = record.ids['stackRef'];
   const inStack: number | null = stackRef !== undefined && builder.stackResources_count !== undefined ? await builder.stackResources_count({ region: record.region, stackRef }) : null;
   const { kept, done } = teardownSteps_done(record, stackRef, inStack);

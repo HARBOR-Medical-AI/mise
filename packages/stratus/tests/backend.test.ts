@@ -111,6 +111,20 @@ describe('stratusBackend_make', () => {
     const savedState = process.env['XDG_STATE_HOME'];
     const savedConfig = process.env['XDG_CONFIG_HOME'];
     try {
+      process.env['XDG_CONFIG_HOME'] = '\0invalid';
+      // When chrisReach is supplied, stratusBackend_make does not call goDaddy_make() or probe XDG_CONFIG_HOME.
+      const withReach = stratusBackend_make({
+        ...keptRoots_isolate(),
+        configDir,
+        driver: new FakeDriver(fakeCloud_sample()),
+        chrisReach: {
+          resolve: async () => [],
+          nameservers_get: async () => [],
+          registrar: null,
+          status_get: async () => 200,
+        },
+      });
+      expect(withReach.backend.id).toBe('stratus');
       process.env['XDG_STATE_HOME'] = path.join(configDir, 'xdg-state');
       process.env['XDG_CONFIG_HOME'] = path.join(configDir, 'xdg-config');
       const defaults = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()) });

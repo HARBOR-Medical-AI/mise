@@ -400,6 +400,13 @@ describe('building a cluster over the fakes', () => {
       delete record.steps['infra-apply'];
     });
     expect(await read('cluster plan trial')).toBe('done (planned)');
+    const origClusterRecordRead = store.record_read.bind(store);
+    store.record_read = ((name: string) => {
+      const rec = origClusterRecordRead(name);
+      return rec === null ? null : { ...rec, declared: 200 as unknown as string, steps: { ...rec.steps, 'infra-plan': { state: 'done', ended: 100 as unknown as string } } };
+    }) as typeof store.record_read;
+    expect(await read('cluster plan trial')).toBe('changed (declared again since it was planned)');
+    store.record_read = origClusterRecordRead;
     expect(await read('cluster build trial')).toBe('ready (next: infra-apply (bills; asks first))');
     store.record_update('trial', (record: ClusterRecord): void => {
       for (const s of BUILD_STEPS) record.steps[s] = { state: 'done' };
@@ -622,6 +629,23 @@ describe('building a cluster over the fakes', () => {
     store.record_update('trial', (rec: ClusterRecord): void => { delete rec.teardown; });
     const badKubeReach = { ...fakeVerifyReach(() => []), kube_make: () => ({ json_get: async () => { throw new Error('kube down'); }, text_get: async () => '', json_post: async () => ({}), delete: async () => undefined }) };
     expect((await cluster_run({ ...context, build: { ...context.build!, builder: deps.builder, verifyReach: badKubeReach } }, ['teardown', 'trial'])).renderedErr).toContain('cannot read the cluster\'s volumes (kube down): refusing, they would be left billing');
+    // Teardown with null gone and disconnected region, and order of cluster/record reads before unsupported builder check:
+    const origRecordRead2 = store.record_read.bind(store);
+    store.record_read = ((name: string) => {
+      const rec = origRecordRead2(name);
+      return rec === null ? null : { ...rec, gone: null as unknown as string };
+    }) as typeof store.record_read;
+    expect(plain((await cluster_run({ ...context, build: { ...context.build!, builder: deps.builder, region: (): null => null } }, ['teardown', 'trial'])).rendered)).toBe('trial: already torn down (); nothing of it is left in the tenancy\n');
+    store.record_read = origRecordRead2;
+    const readOrder: string[] = [];
+    const tracedClusters = Object.assign(Object.create(context.clusters) as typeof context.clusters, {
+      cluster_read: (n: string) => { readOrder.push(`cluster:${n}`); return context.clusters.cluster_read(n); },
+    });
+    const tracedStore = Object.assign(Object.create(store) as ClusterStore, {
+      record_read: (n: string) => { readOrder.push(`record:${n}`); return store.record_read(n); },
+    });
+    expect((await cluster_run({ ...context, clusters: tracedClusters, build: { ...context.build!, clusters: tracedClusters, store: tracedStore, builder: null } }, ['teardown', 'trial'])).renderedErr).toBe('cluster teardown: this cloud cannot tear a cluster down yet\n');
+    expect(readOrder).toEqual(['cluster:trial', 'record:trial']);
     // Unbuilt / noBuilder / noRunner / noBuild checks last:
     const unbuildable: ClusterCommandContext = { ...context, build: { ...context.build!, deps: null } };
     expect((await cluster_run(unbuildable, ['build', 'trial'])).renderedErr).toContain('build steps are not written yet');

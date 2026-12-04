@@ -862,9 +862,27 @@ describe('vm, over the fake cloud', () => {
     expect((await vm_run({ ...context, region: () => null }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe("vm new: not connected: the region a VM is built in is the session's\n");
     const errDriver = { ...context.driver, instances_find: async (): Promise<never> => { throw new Error('search err'); } } as unknown as CloudDriver;
     expect((await vm_run({ ...context, driver: errDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe('vm new: store: the tenancy was not searched (search err): refusing, a VM by that name may already run\n');
+    const strErrDriver = { ...context.driver, instances_find: async (): Promise<never> => { throw 'raw search err'; } } as unknown as CloudDriver;
+    expect((await vm_run({ ...context, driver: strErrDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe('vm new: store: the tenancy was not searched (raw search err): refusing, a VM by that name may already run\n');
+    expect(plain((await vm_run({ ...context, driver: errDriver }, ['status'])).rendered)).toContain('the tenancy was not searched for VMs (search err)');
+    expect(plain((await vm_run({ ...context, driver: strErrDriver }, ['status'])).rendered)).toContain('the tenancy was not searched for VMs (raw search err)');
+    const untaggedCollisionDriver = {
+      ...context.driver,
+      instances_find: async () => [{ name: 'store', id: 'i-1', state: 'running', region: 'us-ashburn-1', created: '', tags: {}, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.0.0.2'], vcpus: 2, memoryGib: 8 }],
+      stacks_find: async () => [],
+    } as unknown as CloudDriver;
+    expect((await vm_run({ ...context, driver: untaggedCollisionDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toContain('the tenancy already runs a VM by that name (made outside stratus)');
     await vm_run(context, ['new', 'store', ...STORE_LINE]);
     expect((await vm_run(context, ['status', 'nope'])).renderedErr).toBe('vm: nope: no such VM (store)\n');
     expect(plain((await vm_run(context, ['status'])).rendered)).toContain('store  declared');
+    // A kept teardown record with started and no steps reports machine and data as not done:
+    store.record_update('store', (rec): void => { rec.teardown = { started: '2026-11-01T00:00:00Z' } as unknown as NonNullable<VmRecord['teardown']>; });
+    const statusWithTeardown = await vm_run(context, ['status']);
+    expect((statusWithTeardown.model as { data: { vms: Array<{ teardown: { steps: Array<{ name: string; state: string }> } }> } }).data.vms[0]?.teardown.steps).toEqual([
+      { name: 'machine', state: 'not done', started: null, ended: null, note: null },
+      { name: 'data', state: 'not done', started: null, ended: null, note: null },
+    ]);
+    store.record_update('store', (rec): void => { delete rec.teardown; });
     const badSpecStore = Object.assign(Object.create(store) as VmStore, { spec_read: () => ({ error: 'bad yaml' }) });
     expect(plain((await vm_run({ ...context, store: badSpecStore }, ['status'])).rendered)).toContain('spec.yaml does not read');
     expect(plain((await vm_run({ ...context, store: badSpecStore }, ['cost'])).rendered)).toContain('its spec cannot be read');
@@ -872,6 +890,7 @@ describe('vm, over the fake cloud', () => {
     const unpricedDriver = { ...context.driver, prices_list: async (): Promise<never> => { throw new Error('no prices'); } } as unknown as CloudDriver;
     expect(plain((await vm_run({ ...context, driver: unpricedDriver }, ['cost', 'store', '--memory', '16'])).rendered)).toContain('not priced');
     store.record_update('store', (rec): void => { rec.stands = { vcpu: 2, memory: 8, disk: 50, data: 50, open: [], backup: 'daily', os: 'ubuntu-26.04', at: '2026-11-01T12:00:00Z' }; });
+    expect(plain((await vm_run({ ...context, driver: unpricedDriver, region: () => null }, ['cost'])).rendered)).toContain('; runs not priced (read from the tenancy 12:00 UTC)');
     expect(plain((await vm_run({ ...context, region: () => null }, ['status'])).rendered)).toContain('open none');
     expect((await vm_run(context, ['build', 'nope'])).renderedErr).toContain('nope: no such VM');
     expect((await vm_run({ ...context, builder: null }, ['build', 'store'])).renderedErr).toBe('vm build: this cloud builds nothing yet\n');
