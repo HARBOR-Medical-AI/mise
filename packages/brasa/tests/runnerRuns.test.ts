@@ -166,6 +166,37 @@ describe('a job\'s runs', () => {
     expect(fs.readFileSync(path.join(root, 'steps', 'build.json'), 'utf-8')).toBe(before);
   });
 
+  it('refuses a restart whose logs folder cannot be written, the record and log it would replace untouched', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    await runner.job_start('steps', 'build', 'Build', job_saying('first')).finished;
+    const before: string = fs.readFileSync(path.join(root, 'steps', 'build.json'), 'utf-8');
+    const logs: string = path.join(root, 'steps', 'logs');
+    const firstLog: string = path.join(logs, `${record_read('build').log as string}.log`);
+    fs.chmodSync(logs, 0o500);
+    let ran: number = 0;
+    try {
+      expect(() => runner.job_start('steps', 'build', 'Build', async () => { ran += 1; })).toThrow(JobRefusal);
+    } finally {
+      fs.chmodSync(logs, 0o700);
+    }
+    expect(ran).toBe(0);
+    expect(fs.readFileSync(path.join(root, 'steps', 'build.json'), 'utf-8')).toBe(before);
+    expect(lines_of(fs.readFileSync(firstLog, 'utf-8'))).toEqual(['first']);
+    expect(fs.readdirSync(logs)).toEqual([path.basename(firstLog)]);
+  });
+
+  it('keeps the lines of a run picked up again whose logs folder is gone', async () => {
+    const run: string = '0123456789abcdef';
+    fs.mkdirSync(path.join(root, 'steps'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'steps', 'build.json'), JSON.stringify({ id: 'build', source: 'steps', label: 'Build', state: 'running', started: '2026-01-01T00:00:00.000Z', data: {}, log: run }));
+    const resuming: JobSource = { ...STEPS, resume: () => job_saying('went on') };
+    const runner: JobRunner = new JobRunner(root, [resuming], () => true);
+    expect(runner.jobs_resume()).toBe(1);
+    for (let tries = 0; record_read('build').state === 'running' && tries < 200; tries++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(record_read('build').state).toBe('done');
+    expect(lines_of(fs.readFileSync(path.join(root, 'steps', 'logs', `${run}.log`), 'utf-8'))).toEqual(['picked up again after a restart', 'went on']);
+  });
+
   it('records how a job ended though its log cannot be written', async () => {
     const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
     const logs: string = path.join(root, 'steps', 'logs');

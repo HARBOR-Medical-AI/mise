@@ -199,6 +199,10 @@
     "count": 1,
     "reason": "OWN-STATE: Job records and run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive) and its logs/ folder; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a previous run's log is removed only by the exact name its replaced record gave it."
   },
+  "packages/brasa/src/core/runner.ts::runLog_prepare::fs.appendFileSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/logs/ (jobsRoot_derive); source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; the run's log is opened for appending (created empty, 0600) before its record is committed, proving it writable."
+  },
   "packages/brasa/src/core/version.ts::packageVersion_load::require(computed)": {
     "count": 1,
     "reason": "loads a package's own package.json to say its version (a computed require of a known file)"

@@ -310,6 +310,21 @@ export class JobRunner {
   }
 
   /**
+   * Makes a run's log ready to be written: its folder made and the file itself opened for appending (created empty
+   * when new), so a log with nowhere to go (a logs folder that is not writable, a file in its place) is known before
+   * anything depends on it. A record whose log names no run has none to prepare.
+   *
+   * @param record - The job's record.
+   * @throws {Error} When the folder cannot be made or the log cannot be opened for appending.
+   */
+  private runLog_prepare(record: JobRecord): void {
+    const file: string | null = logPath_derive(this.root, record);
+    if (file === null) return;
+    this.folder_make(record.source, record.log !== undefined);
+    fs.appendFileSync(file, '', { mode: 0o600 });
+  }
+
+  /**
    * Saves a job's record, by fond's one writer.
    *
    * @param entry - The job.
@@ -406,8 +421,9 @@ export class JobRunner {
     const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data }, log: randomBytes(8).toString('hex') }, tail: [] };
     let saved: RecordWrite;
     try {
-      // Where its log goes is made first: a start whose log has nowhere to go is refused before anything is committed.
-      this.folder_make(source, true);
+      // Its log is made writable first: a start whose log has nowhere to go is refused before anything is committed,
+      // the record and log it would replace untouched.
+      this.runLog_prepare(entry.record);
       saved = this.record_save(entry);
     } catch (error: unknown) {
       throw new JobRefusal(`${id}: its record could not be saved (${error instanceof Error ? error.message : String(error)}); nothing was started, and the job it would replace is as it was`);
@@ -459,6 +475,12 @@ export class JobRunner {
         this.log_append(entry, `failed: ${entry.record.outcome}`);
         this.record_save(entry);
         continue;
+      }
+      try {
+        // A run picked up again may find its logs folder gone: made again, so its lines are kept.
+        this.runLog_prepare(entry.record);
+      } catch {
+        // Its lines still reach its tail and anyone following.
       }
       this.log_append(entry, 'picked up again after a restart');
       entry.done = this.work_run(entry, run);
