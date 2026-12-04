@@ -13,6 +13,9 @@ import { ClusterStore, type ClusterRecord } from '../src/cluster/state.js';
 import { SPEC_DEFAULT, specYaml_render } from '../src/cluster/spec.js';
 import { VmStore, type VmRecord } from '../src/vm/state.js';
 import { keptFolders_settle, type SettleReport } from '../src/kept/specStore.js';
+import { NetStore } from '../src/net/state.js';
+import { keptStores_settle, stratusBackend_make } from '../src/backend.js';
+import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { vmSpecYaml_render, type VmSpec } from '../src/vm/spec.js';
 
 let root: string;
@@ -193,5 +196,68 @@ describe('settling a folder kept before the spec moved in', () => {
     fs.writeFileSync(join(root, 'web', 'state.json'), '{"name": "we');
     expect(keptFolders_settle(new VmStore(root))).toEqual([expect.objectContaining({ folder: 'web', outcome: 'conflict' })]);
     expect(fs.readFileSync(join(root, 'web', 'state.json'), 'utf-8')).toBe('{"name": "we');
+  });
+  it('refuses a legacy spec.yaml whose bytes are not UTF-8 text, both files kept byte for byte', () => {
+    legacy_make('web', { name: 'web', created: 'c', region: 'r' }, '');
+    const bytes: Buffer = Buffer.concat([Buffer.from('os: ubuntu\nnote: '), Buffer.from([0xff, 0xfe, 0x80]), Buffer.from('\n')]);
+    fs.writeFileSync(join(root, 'web', 'spec.yaml'), bytes);
+    const state: string = fs.readFileSync(join(root, 'web', 'state.json'), 'utf-8');
+    expect(keptFolders_settle(new VmStore(root))).toEqual([{ folder: 'web', outcome: 'conflict', detail: 'spec.yaml is not UTF-8 text; both kept as they are' }]);
+    expect(fs.readFileSync(join(root, 'web', 'spec.yaml')).equals(bytes)).toBe(true);
+    expect(fs.readFileSync(join(root, 'web', 'state.json'), 'utf-8')).toBe(state);
+  });
+
+  it('a redeclaration retires a legacy spec.yaml once its write is confirmed, so the settle finds nothing to refuse', () => {
+    legacy_make('web', { name: 'web', created: 'c', region: 'r' }, 'stale: spec\n');
+    const vms: VmStore = new VmStore(root);
+    vms.declare('web', SPEC, 'r');
+    expect(files(join(root, 'web'))).toEqual(['state.json']);
+    expect(keptFolders_settle(vms)).toEqual([]);
+    const record: ClusterRecord = cluster('harbor');
+    legacy_make('harbor', record, 'stale: spec\n');
+    const clusters: ClusterStore = new ClusterStore(root);
+    clusters.spec_declare('harbor', SPEC_DEFAULT);
+    expect(files(join(root, 'harbor'))).toEqual(['state.json']);
+    expect(clusters.spec_read('harbor')).toEqual({ text: specYaml_render(SPEC_DEFAULT), spec: SPEC_DEFAULT });
+  });
+
+  it('a redeclaration whose commit is not confirmed keeps the legacy spec.yaml', () => {
+    legacy_make('web', { name: 'web', created: 'c', region: 'r' }, 'stale: spec\n');
+    const open = fs.openSync;
+    jest.spyOn(fs, 'openSync').mockImplementation(((file: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode): number => {
+      if (file === join(root, 'web')) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return open(file, flags, mode);
+    }) as typeof fs.openSync);
+    new VmStore(root).declare('web', SPEC, 'r');
+    expect(files(join(root, 'web'))).toEqual(['spec.yaml', 'state.json']);
+  });
+});
+
+describe('settling at daemon start', () => {
+  const SPEC_TEXT: string = vmSpecYaml_render('web', SPEC);
+  const legacy_put = (at: string, name: string): void => {
+    fs.mkdirSync(join(at, name), { recursive: true });
+    fs.writeFileSync(join(at, name, 'state.json'), JSON.stringify({ name, created: 'c', region: 'r' }));
+    fs.writeFileSync(join(at, name, 'spec.yaml'), SPEC_TEXT);
+  };
+
+  it('making the backend settles nothing; the daemon settles its stores once', () => {
+    legacy_put(join(root, 'vms'), 'web');
+    const vms: VmStore = new VmStore(join(root, 'vms'));
+    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir: join(root, 'config'), store: new ClusterStore(join(root, 'clusters')), nets: new NetStore(join(root, 'nets')), vms });
+    expect(files(join(root, 'vms', 'web'))).toEqual(['spec.yaml', 'state.json']);
+    keptStores_settle([made.store, made.nets, made.vms]);
+    expect(files(join(root, 'vms', 'web'))).toEqual(['state.json']);
+  });
+
+  it('a root that cannot be listed is said, and the other stores settle on', () => {
+    fs.writeFileSync(join(root, 'clusters'), 'not a folder');
+    legacy_put(join(root, 'vms'), 'web');
+    const said: string[] = [];
+    jest.spyOn(process.stderr, 'write').mockImplementation(((chunk: string): boolean => { said.push(String(chunk)); return true; }) as typeof process.stderr.write);
+    expect(() => keptStores_settle([new ClusterStore(join(root, 'clusters')), new VmStore(join(root, 'vms'))])).not.toThrow();
+    jest.restoreAllMocks();
+    expect(said.join('')).toContain(`${join(root, 'clusters')}/.: not listed (ENOTDIR)`);
+    expect(files(join(root, 'vms', 'web'))).toEqual(['state.json']);
   });
 });

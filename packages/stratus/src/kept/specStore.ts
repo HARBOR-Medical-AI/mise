@@ -161,6 +161,43 @@ export function keptDocument_write(folder: string, record: object, spec: string 
 }
 
 /**
+ * Removes a kept folder's legacy `spec.yaml`; one not there is no error.
+ *
+ * @param folder - The kept folder.
+ * @returns What was thrown, or null when it is gone.
+ */
+function legacySpec_retire(folder: string): unknown {
+  try {
+    fs.rmSync(path.join(folder, LEGACY_SPEC_FILE), { force: true });
+    return null;
+  } catch (error: unknown) {
+    return error;
+  }
+}
+
+/**
+ * Writes a declaration: the document whole with its new spec and, once that
+ * write is confirmed on disk, retires a legacy `spec.yaml` it supersedes, so
+ * the folder is never left holding two specs that disagree. A legacy file not
+ * removed (an unconfirmed commit, a failed removal) stays for the settle.
+ *
+ * @param folder - The kept folder.
+ * @param record - The record.
+ * @param spec - The spec's text.
+ * @returns Whether the write is confirmed on disk.
+ *
+ * @example
+ * ```ts
+ * keptDeclaration_write(store.folder_derive('harbor'), record, specYaml_render(spec));
+ * ```
+ */
+export function keptDeclaration_write(folder: string, record: object, spec: string): RecordWrite {
+  const written: RecordWrite = keptDocument_write(folder, record, spec);
+  if (written.durable) legacySpec_retire(folder);
+  return written;
+}
+
+/**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
  * per name, its document in `state.json` written whole and owner-only, its
  * own files beside it. A change to a record not kept is refused in the kind's noun.
@@ -349,7 +386,7 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
     const at: string = options.at ?? new Date().toISOString();
     const record = (kept !== null ? { ...kept, declared: at } : { name, created: at, region, declared: at }) as Record;
     options.record_change?.(record);
-    keptDocument_write(this.folder_derive(record.name), record, this.codec.render(name, spec));
+    keptDeclaration_write(this.folder_derive(record.name), record, this.codec.render(name, spec));
     return record;
   }
 
@@ -387,6 +424,24 @@ export interface SettleReport {
   readonly detail: string;
 }
 
+/** A legacy `spec.yaml` whose bytes are not UTF-8 text: folded, it would not hold them. */
+class LegacyBytesRefusal extends Error {}
+
+/**
+ * A legacy `spec.yaml`'s text, only when its bytes are exactly UTF-8 text:
+ * text that a fold would write back as other bytes is refused, never folded.
+ *
+ * @param file - The legacy file.
+ * @returns Its text.
+ * @throws {LegacyBytesRefusal} When its bytes do not survive a round trip through UTF-8.
+ */
+function legacyText_read(file: string): string {
+  const bytes: Buffer = fs.readFileSync(file);
+  const text: string = bytes.toString('utf-8');
+  if (!Buffer.from(text, 'utf-8').equals(bytes)) throw new LegacyBytesRefusal(file);
+  return text;
+}
+
 /**
  * Why a settle left a folder as it was, in words that never quote it.
  *
@@ -395,8 +450,41 @@ export interface SettleReport {
  */
 function settleWhy_say(error: unknown): string {
   if (error instanceof ReadRefusal) return `${STATE_FILE} does not read (${error.why})`;
+  if (error instanceof LegacyBytesRefusal) return `${LEGACY_SPEC_FILE} is not UTF-8 text`;
   const code: unknown = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   return typeof code === 'string' ? code : 'an error';
+}
+
+/**
+ * After a fold confirmed on disk, removes the folder's legacy `spec.yaml`
+ * only when the document, read back, holds its exact bytes as they stand on
+ * disk now.
+ *
+ * @param store - The store.
+ * @param folder - The folder's name, as enumerated.
+ * @param outcome - What the fold was, when the legacy file goes.
+ * @returns What was done.
+ */
+function foldedLegacy_retire<Record extends NamedRecord>(store: KeptFolders<Record>, folder: string, outcome: 'folded' | 'cleared'): SettleReport {
+  const legacyPath: string = path.join(store.root, folder, LEGACY_SPEC_FILE);
+  // Only bytes the document now holds exactly are removed, read back from it.
+  let settled: string | undefined;
+  try {
+    settled = keptDocument_read(path.join(store.root, folder), folder, store.recordSchema)?.spec;
+  } catch (error: unknown) {
+    return { folder, outcome: 'conflict', detail: `${settleWhy_say(error)} after the fold; ${LEGACY_SPEC_FILE} kept` };
+  }
+  // The legacy bytes as they stand on disk now, against the spec the document holds, encoded as it is written.
+  let onDisk: Buffer;
+  try {
+    onDisk = fs.readFileSync(legacyPath);
+  } catch (error: unknown) {
+    return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}; ${LEGACY_SPEC_FILE} not read again (${settleWhy_say(error)}), kept` };
+  }
+  if (settled === undefined || !onDisk.equals(Buffer.from(settled, 'utf-8'))) return { folder, outcome: 'conflict', detail: `${STATE_FILE} does not hold ${LEGACY_SPEC_FILE}'s bytes; both kept` };
+  const kept: unknown = legacySpec_retire(path.join(store.root, folder));
+  if (kept !== null) return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}; ${LEGACY_SPEC_FILE} not removed (${settleWhy_say(kept)}), cleared at the next start` };
+  return { folder, outcome, detail: `${LEGACY_SPEC_FILE} folded into ${STATE_FILE}` };
 }
 
 /**
@@ -415,7 +503,7 @@ function folder_settle<Record extends NamedRecord>(store: KeptFolders<Record>, f
   try {
     // Read as the store reads it, by the folder's own name: a document that would not read now is never rewritten.
     document = keptDocument_read(path.join(store.root, folder), folder, store.recordSchema);
-    legacy = fs.readFileSync(legacyPath, 'utf-8');
+    legacy = legacyText_read(legacyPath);
   } catch (error: unknown) {
     return { folder, outcome: 'conflict', detail: `${settleWhy_say(error)}; both kept as they are` };
   }
@@ -430,20 +518,7 @@ function folder_settle<Record extends NamedRecord>(store: KeptFolders<Record>, f
     return { folder, outcome: 'failed', detail: `spec not folded (${settleWhy_say(error)}); both kept as they were, tried again at the next start` };
   }
   if (!written.durable) return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}, but the commit is not confirmed on disk; ${LEGACY_SPEC_FILE} kept` };
-  // Only bytes the document now holds exactly are removed, read back from it.
-  let settled: string | undefined;
-  try {
-    settled = keptDocument_read(path.join(store.root, folder), folder, store.recordSchema)?.spec;
-  } catch (error: unknown) {
-    return { folder, outcome: 'conflict', detail: `${settleWhy_say(error)} after the fold; ${LEGACY_SPEC_FILE} kept` };
-  }
-  if (settled !== legacy) return { folder, outcome: 'conflict', detail: `${STATE_FILE} does not hold ${LEGACY_SPEC_FILE}'s bytes; both kept` };
-  try {
-    fs.rmSync(legacyPath, { force: true });
-  } catch (error: unknown) {
-    return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}; ${LEGACY_SPEC_FILE} not removed (${settleWhy_say(error)}), cleared at the next start` };
-  }
-  return { folder, outcome: document.spec === undefined ? 'folded' : 'cleared', detail: `${LEGACY_SPEC_FILE} folded into ${STATE_FILE}` };
+  return foldedLegacy_retire(store, folder, document.spec === undefined ? 'folded' : 'cleared');
 }
 
 /**
@@ -466,7 +541,14 @@ function folder_settle<Record extends NamedRecord>(store: KeptFolders<Record>, f
 export function keptFolders_settle<Record extends NamedRecord>(store: KeptFolders<Record>): SettleReport[] {
   if (!fs.existsSync(store.root)) return [];
   const reports: SettleReport[] = [];
-  for (const entry of fs.readdirSync(store.root, { withFileTypes: true })) {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(store.root, { withFileTypes: true });
+  } catch (error: unknown) {
+    // A root that cannot be listed is said, and nothing in it is touched; the other stores settle on.
+    return [{ folder: '.', outcome: 'failed', detail: `not listed (${settleWhy_say(error)}); nothing settled here` }];
+  }
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const report: SettleReport | null = folder_settle(store, entry.name);
     if (report !== null) reports.push(report);

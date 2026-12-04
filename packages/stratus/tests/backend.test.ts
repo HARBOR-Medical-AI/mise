@@ -8,6 +8,8 @@ import path from 'node:path';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { stratusBackend_make } from '../src/backend.js';
 import { ClusterStore } from '../src/cluster/state.js';
+import { NetStore } from '../src/net/state.js';
+import { VmStore } from '../src/vm/state.js';
 import { ScriptLibrary } from '../src/scripts/library.js';
 import { FileReadRefusal, type JobRecord } from '@fnndsc/brasa/core';
 import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
@@ -16,10 +18,20 @@ import { STRATUS_ITEM_KINDS, stratusName_colorize, CONTAINER_TYPES, stateTone_pa
 import { commandHolds_get, envelopeHandler_get } from '@fnndsc/brasa/core';
 import { harborCheckout_make } from './support/harborCheckout.js';
 
+/**
+ * A network and a VM store in a fresh folder: a backend made here never reads or writes this host's.
+ *
+ * @returns The stores, for the backend's options.
+ */
+function keptRoots_isolate(): { nets: NetStore; vms: VmStore } {
+  const root: string = mkdtempSync(path.join(tmpdir(), 'stratus-kept-'));
+  return { nets: new NetStore(path.join(root, 'nets')), vms: new VmStore(path.join(root, 'vms')) };
+}
+
 describe('stratusBackend_make', () => {
   it('is the stratus backend over the driver, with the tenancy mounted and the look installed', async () => {
     const configDir = mkdtempSync(path.join(tmpdir(), 'stratus-backend-'));
-    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, cacheLifeMs: 1000, store: new ClusterStore(path.join(configDir, 'clusters')) });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, cacheLifeMs: 1000, store: new ClusterStore(path.join(configDir, 'clusters')) });
     expect(made.backend.id).toBe('stratus');
     expect(made.backend.vfs?.structural).toEqual(['/', '/net', '/net/oci', '/scripts']);
     expect(made.backend.completion?.rootWords).toEqual(['net']);
@@ -39,7 +51,7 @@ describe('stratusBackend_make', () => {
 
   it('prompts with the user, the tenancy, the working directory or home, and the last command', async () => {
     const configDir = mkdtempSync(path.join(tmpdir(), 'stratus-backend-'));
-    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store: new ClusterStore(path.join(configDir, 'clusters')) });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store: new ClusterStore(path.join(configDir, 'clusters')) });
     await made.backend.session.init();
     expect(await made.backend.prompt!()).toEqual({
       user: 'rudolph', uri: 'fnndsc', cwd: '/net/oci/fnndsc/clusters', pacsserver: null, physicalMode: false, lastExitCode: 0, lastCommandDurationMs: 0,
@@ -56,7 +68,7 @@ describe('stratusBackend_make', () => {
     mkdirSync(mine, { recursive: true });
     writeFileSync(path.join(mine, 'there.mise'), 'net new n\n');
     mkdirSync(path.join(mine, 'folder'));
-    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store: new ClusterStore(path.join(configDir, 'clusters')), library });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store: new ClusterStore(path.join(configDir, 'clusters')), library });
     const files = made.backend.files!;
     expect((await files.read('/scripts/mine/there.mise')).toString()).toBe('net new n\n');
     /** How a read was refused: its class, status and words. */
@@ -80,13 +92,13 @@ describe('stratusBackend_make', () => {
     const library = new ScriptLibrary(configDir, path.join(configDir, 'state', 'scripts'));
     const world = new FakeBuildWorld(0);
     const record = (data: Record<string, unknown>): JobRecord => ({ data } as unknown as JobRecord);
-    const building = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world), installer: new FakeInstaller(world) });
+    const building = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world), installer: new FakeInstaller(world) });
     const resume = building.backend.jobs?.[0]?.resume;
     expect(building.backend.jobs?.[0]?.id).toBe(STEPS_SOURCE);
     expect(typeof resume?.(record({ cluster: 'c' }))).toBe('function');
     expect(typeof resume?.(record({ cluster: 'c', through: 'install' }))).toBe('function');
     expect(resume?.(record({}))).toBeNull();
-    const reading = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world) });
+    const reading = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world) });
     expect(reading.backend.jobs?.[0]?.resume?.(record({ cluster: 'c' }))).toBeNull();
   });
 
@@ -94,7 +106,7 @@ describe('stratusBackend_make', () => {
     const broken = new (class extends FakeDriver {
       override async identity_get(): Promise<never> { throw new Error('no key'); }
     })(fakeCloud_sample());
-    const made = stratusBackend_make({ driver: broken, configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), store: new ClusterStore(mkdtempSync(path.join(tmpdir(), 'stratus-clusters-'))) });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: broken, configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), store: new ClusterStore(mkdtempSync(path.join(tmpdir(), 'stratus-clusters-'))) });
     await made.backend.session.init();
     expect(await made.backend.prompt!()).toMatchObject({ user: 'disconnected', uri: '', cwd: '/net/oci', segments: [{ key: 'cloud', value: 'OCI ✗', tone: 'alert' }, { key: 'cwd', value: '/net/oci' }] });
   });
@@ -103,7 +115,7 @@ describe('stratusBackend_make', () => {
 describe('the backend\'s clusters', () => {
   it('shows the daemon\'s clusters under the tenancy and registers cluster', async () => {
     const root = harborCheckout_make();
-    const made = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()), configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), clusters: [{ name: 'harbor', root }], store: new ClusterStore(mkdtempSync(path.join(tmpdir(), 'stratus-clusters-'))) });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), clusters: [{ name: 'harbor', root }], store: new ClusterStore(mkdtempSync(path.join(tmpdir(), 'stratus-clusters-'))) });
     await made.backend.session.init();
     const listing = await made.backend.vfs!.dispatcher.list('/net/oci/fnndsc/clusters');
     expect(listing.ok && listing.value.map((item) => [item.name, item.owner])).toEqual([['harbor', 'rudolph'], ['tenant.mise', 'rudolph']]);

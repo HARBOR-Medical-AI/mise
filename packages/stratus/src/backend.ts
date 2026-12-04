@@ -46,7 +46,7 @@ import type { ChrisCommandContext } from './commands/chris.js';
 import { clientCidr_read } from './net/address.js';
 import { stratusKinds_make } from './commands/declared.js';
 import { CHRIS_PROFILES } from './chris/profiles.js';
-import { keptFolders_settle, type KeptFolders, type NamedRecord } from './kept/specStore.js';
+import { keptFolders_settle, type KeptFolders, type NamedRecord, type SettleReport } from './kept/specStore.js';
 
 /** How the backend is made. */
 export interface StratusBackendOptions {
@@ -182,16 +182,41 @@ function backendPrompt_make(session: StratusSession): NonNullable<Backend['promp
 }
 
 /**
+ * Names why a store did not settle: the system's code, never what it held.
+ *
+ * @param error - What settling threw.
+ * @returns The code, or `an error`.
+ */
+function settleFault_name(error: unknown): string {
+  const code: unknown = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  return typeof code === 'string' ? code : 'an error';
+}
+
+/**
  * Folds each kept folder's legacy `spec.yaml` into its `state.json`, once, at
  * daemon start (one way); a folder it leaves as it was is said on the
- * daemon's error stream, by name and why.
+ * daemon's error stream, by name and why. Called by the daemon, never by the
+ * backend's construction: a backend made over stores a caller chose never
+ * touches this host's. A store whose root cannot be settled is said and the
+ * others settle on; nothing here throws.
  *
- * @param stores - The stores this daemon keeps (null: a store a caller handed in, not this host's).
+ * @param stores - The stores this daemon keeps.
+ *
+ * @example
+ * ```ts
+ * keptStores_settle([made.store, made.nets, made.vms]);
+ * ```
  */
-function keptStores_settle(stores: ReadonlyArray<KeptFolders<NamedRecord> | null>): void {
+export function keptStores_settle(stores: ReadonlyArray<KeptFolders<NamedRecord>>): void {
   for (const store of stores) {
-    if (store === null) continue;
-    for (const report of keptFolders_settle(store)) {
+    let reports: SettleReport[];
+    try {
+      reports = keptFolders_settle(store);
+    } catch (error: unknown) {
+      process.stderr.write(`stratus: ${store.root}: not settled (${settleFault_name(error)})\n`);
+      continue;
+    }
+    for (const report of reports) {
       if (report.outcome !== 'folded' && report.outcome !== 'cleared') process.stderr.write(`stratus: ${store.root}/${report.folder}: ${report.detail}\n`);
     }
   }
@@ -220,7 +245,6 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
   const region = (): string | null => session.region;
   const nets: NetStore = options.nets ?? new NetStore(netsRoot_derive());
   const vms: VmStore = options.vms ?? new VmStore(vmsRoot_derive());
-  keptStores_settle([options.store === undefined ? store : null, options.nets === undefined ? nets : null, options.vms === undefined ? vms : null]);
   const library: ScriptLibrary = options.library ?? new ScriptLibrary(options.configDir ?? configDir_default());
   commands_register(stratusCommands_make({
     clusters, driver: options.driver, region, clustersPath: (): string => `${session.tenancyPath}/clusters`,

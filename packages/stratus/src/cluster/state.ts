@@ -28,7 +28,7 @@ import { recordFile_write } from '@fnndsc/fond';
 import { z } from 'zod';
 
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
-import { keptDocument_write, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
+import { keptDeclaration_write, keptDocument_write, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';
@@ -198,7 +198,7 @@ export class ClusterStore extends KeptFolders<ClusterRecord> {
     const kept: ClusterRecord | null = this.record_read(name);
     if (kept === null) throw new Error(`${name}: no such cluster`);
     const record: ClusterRecord = { ...kept, declared: at };
-    keptDocument_write(this.folder_derive(record.name), record, specYaml_render(spec));
+    keptDeclaration_write(this.folder_derive(record.name), record, specYaml_render(spec));
     return record;
   }
 
