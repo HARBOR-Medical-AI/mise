@@ -134,13 +134,16 @@ export async function vmKept_read(builder: CloudBuilder, name: string, region: s
  *
  * @param name - The VM.
  * @param spec - The declaration.
- * @returns Why, or null when it reads.
+ * @returns The field and a fixed reason (never the value), or null when it reads.
  * @example
- * declaredSpec_check('store', { ...spec, vcpu: 0 }); // why 0 vCPUs are refused
+ * declaredSpec_check('store', { ...spec, vcpu: 0 }); // 'vcpu does not read by the rules of spec.yaml'
  */
 function declaredSpec_check(name: string, spec: VmSpec): string | null {
   const read = vmSpecYaml_parse(vmSpecYaml_render(name, spec));
-  return 'error' in read ? read.error.replace(/^spec\.yaml: /, '') : null;
+  // The option word alone names the field: the parser's words go on to quote the value, which is never shown.
+  if (!('error' in read)) return null;
+  const word: string | undefined = /^spec\.yaml: --([a-z-]+)/.exec(read.error)?.[1];
+  return `${word ?? 'it'} does not read by the rules of spec.yaml`;
 }
 
 /**

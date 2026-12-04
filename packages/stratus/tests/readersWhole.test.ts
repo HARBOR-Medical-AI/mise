@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach } from '@jest/globals';
 import type { CloudBuilder } from '../src/cloud/builder.js';
+import { KeepFault, keepFailure_describe } from '../src/cloud/keepFault.js';
 import { ClusterStore } from '../src/cluster/state.js';
 import { verifyKept_read } from '../src/cluster/verify.js';
 import { goDaddy_make } from '../src/chris/registrar.js';
@@ -79,6 +80,18 @@ describe('a VM\'s keep', () => {
     expect(kept !== null && 'spec' in kept ? kept.spec.vcpu : kept).toBe(2);
   });
 
+  it('names the declaration\'s field that does not read and a fixed reason, never the value nor the parser\'s words', async () => {
+    const declared = [{ ...SPEC, os: 'MARKER-OS-1' }, { ...SPEC, ssh: { port: 22, user: 'MARKER-USER-2', key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA x', on: true } }];
+    for (const spec of declared) {
+      const error: unknown = await vmKept_read(vault(JSON.stringify({ vm: 'store', declared: { spec, at: '2026-12-01T00:00:00Z' } })), 'store', 'r').catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(KeepFault);
+      for (const said of [(error as Error).message, keepFailure_describe(error)]) {
+        expect(said).toContain('(declared.spec: ');
+        expect(said).not.toMatch(/MARKER/);
+      }
+    }
+  });
+
   it('is never written from a record whose lock does not read, so the vault\'s lock stands', async () => {
     const vms: VmStore = new VmStore(folder_make());
     vms.declare('store', SPEC as never, 'r');
@@ -140,6 +153,13 @@ describe('Red Hat', () => {
     await expect(installer.cluster_create({ name: 'trial', baseDomain: 'oci.example.org', version: '4.22', controlPlaneCount: 3 })).rejects.toThrow('already exists at Red Hat');
     expect(calls.filter((call: string): boolean => call.startsWith('POST ') && call !== `POST ${RED_HAT_SSO_URL}`)).toEqual([]);
     expect(calls).not.toContain(`POST ${OCM_API}/api/accounts_mgmt/v1/access_token`);
+  });
+
+  it('makes nothing when a listed row does not read: no pull secret is asked and nothing is posted', async () => {
+    const calls: string[] = [];
+    const installer = redHat({ ...TOKEN, [`GET ${ASSISTED_API}/clusters`]: { status: 200, body: [null] } }, calls);
+    await expect(installer.cluster_create({ name: 'trial', baseDomain: 'oci.example.org', version: '4.22', controlPlaneCount: 3 })).rejects.toThrow('GET /clusters');
+    expect(calls.filter((call: string): boolean => call.startsWith('POST ') && call !== `POST ${RED_HAT_SSO_URL}`)).toEqual([]);
   });
 
   it('refuses to make a cluster unless every listed row provably names another, in any case', async () => {

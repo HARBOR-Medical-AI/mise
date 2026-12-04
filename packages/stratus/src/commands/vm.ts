@@ -31,7 +31,7 @@ import { flags_map } from './declared.js';
 import { cost_line, cost_read, costChange_words, vmCost_run } from './vmCost.js';
 import { infraPlan_read, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
 import type { CloudShape } from '../cloud/driver.js';
-import { keepFailure_describe } from '../cloud/keepFault.js';
+import { KeepFault, keepFailure_describe } from '../cloud/keepFault.js';
 import { STEPS_SOURCE } from '../cluster/steps.js';
 import { lock_read, lock_where, lockKept_is } from '../kept/lock.js';
 import { tasks_granted, tierRefusal_get } from '../tier.js';
@@ -1012,14 +1012,16 @@ async function lock_keep(context: VmCommandContext, name: string): Promise<strin
  *
  * @param context - The session.
  * @param name - The VM.
- * @returns Its record after the read; this host's as it was when the vault does not answer.
+ * @returns Its record after the read; this host's as it was when the vault does not answer; the refusal when its keep does not read whole.
  */
-async function lock_refresh(context: VmCommandContext, name: string): Promise<VmRecord> {
+async function lock_refresh(context: VmCommandContext, name: string): Promise<VmRecord | string> {
   const record: VmRecord = context.store.record_read(name) as VmRecord;
   if (context.builder?.keep_read === undefined) return record;
   try {
     vmLock_adopt(context.store, name, await vmKept_read(context.builder, name, record.region));
-  } catch {
+  } catch (error: unknown) {
+    // A keep that does not read whole stops it: its lock is not known, and this host's is not taken for it.
+    if (error instanceof KeepFault) return error.message;
     // The vault did not answer: the lock stays as last read.
   }
   return context.store.record_read(name) as VmRecord;
@@ -1039,7 +1041,9 @@ async function vmTeardown_run(context: VmCommandContext, named: string, all: boo
   const { name, record, spec } = need;
   if (need.said !== '') sink_dataLine(need.said.trimEnd());
   if (record.machineStackRef === undefined && (!all || record.dataStackRef === undefined)) return envelope_ok(`${name}: nothing of it ${all ? 'is built' : 'but its kept data is built (vm teardown --all takes that)'}\n`);
-  if ((await lock_refresh(context, name)).protected === true) return envelope_error('', undefined, `vm teardown: ${name}: protected (vm protect ${name} off)\n`);
+  const locked: VmRecord | string = await lock_refresh(context, name);
+  if (typeof locked === 'string') return envelope_error('', undefined, `vm teardown: ${name}: ${locked}\n`);
+  if (locked.protected === true) return envelope_error('', undefined, `vm teardown: ${name}: protected (vm protect ${name} off)\n`);
   const refused: CommandEnvelope | null = tierRefusal_get('vm teardown');
   if (refused !== null) return refused;
   const deps = deps_make(context);

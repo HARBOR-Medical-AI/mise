@@ -721,6 +721,23 @@ describe('vm, over the fake cloud', () => {
     expect(there.store.record_read('store')?.chris).toMatchObject({ deployed: '2026-11-05T14:51:00.000Z', image: 'ghcr.io/fnndsc/cube:6.11.0', porterVersion: '0.9.11' });
   });
 
+  it('stops a teardown when the tenancy\'s keep does not read whole, never falling back to this host\'s lock', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    surface.answers = ['y', 'y'];
+    await vm_run(context, ['build', 'store']);
+    await vm_run(context, ['protect', 'store', 'off']);
+    expect(store.record_read('store')?.protected).toBe(false);
+    // Locked since on another host, beside a declaration this host could not read back.
+    const keep = JSON.parse(world.kept.get('mise-vm-store') as string);
+    const spec = (store.spec_read('store') as { spec: VmSpec }).spec;
+    world.kept.set('mise-vm-store', JSON.stringify({ ...keep, vm: 'store', lock: { protected: true, at: '2099-01-01T00:00:00.000Z' }, declared: { spec: { ...spec, vcpu: 0 }, at: '2099-01-01T00:00:00.000Z' } }));
+    const asked: number = requests.length;
+    surface.answers = ['y', 'store'];
+    expect((await vm_run(context, ['teardown', 'store'])).renderedErr).toMatch(/^vm teardown: store: mise-vm-store: the tenancy's secret is not a VM's keep \(declared\.spec: vcpu /);
+    expect(requests.length).toBe(asked);
+    expect(store.record_read('store')?.machineStackRef).toBeDefined();
+  });
+
   it('lists the VMs the tenancy runs beside those kept here, and refuses to declare over one (the tenancy is the truth)', async () => {
     const instance = (name: string, tags: Record<string, string>, state: string = 'running'): FoundInstance => ({
       name, id: `ocid1.instance.${name}`, state, region: 'us-ashburn-1', created: '', tags, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1',

@@ -146,7 +146,10 @@ export class AssistedInstaller implements Installer {
 
   async cluster_create(request: { name: string; baseDomain: string; version: string; controlPlaneCount: number }): Promise<InstallerIds> {
     // Row by row: every object Red Hat lists is compared, whatever else it carries.
-    const existing = jsonRows_read(await this.call('GET', `${ASSISTED_API}/clusters`, [200]), ASSISTED_ANSWERS.clusterListed, 'GET /clusters').kept;
+    const listed = jsonRows_read(await this.call('GET', `${ASSISTED_API}/clusters`, [200]), ASSISTED_ANSWERS.clusterListed, 'GET /clusters');
+    // A row that does not read could be this very cluster: nothing is asked or made over it.
+    if (listed.skipped.length > 0) throw new Error(`GET /clusters: ${String(listed.skipped.length)} listed row(s) do not read, so it is not known that ${request.name}.${request.baseDomain} is free; nothing was made`);
+    const existing = listed.kept;
     // A row is passed over only when it provably names another cluster: a name or a domain that reads, and differs in any case (DNS labels).
     if (existing.some((cluster): boolean => !((typeof cluster.name === 'string' && cluster.name.toLowerCase() !== request.name.toLowerCase())
       || (typeof cluster.base_dns_domain === 'string' && cluster.base_dns_domain.toLowerCase() !== request.baseDomain.toLowerCase())))) {
