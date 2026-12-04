@@ -135,9 +135,6 @@ export const L_DSTRCT: number = 11;
 export const L_CAPTURED: number = 12;
 export const L_NOCREW: number = 13;
 
-/** Trace compilation option, kept as in the original. */
-export const xTRACE: number = 1;
-
 /** A number larger than any distance: DBL_MAX / 2. */
 export const TOOLARGE: number = Number.MAX_VALUE / 2;
 

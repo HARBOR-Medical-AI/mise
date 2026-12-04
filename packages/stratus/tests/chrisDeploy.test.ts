@@ -26,9 +26,8 @@ import { remoteRetried_make, sshArgs_build, type RemoteAnswer, type VmRemote } f
 import { VmStore } from '../src/vm/state.js';
 import { NetStore } from '../src/net/state.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
-import { net_run } from '../src/commands/net.js';
-import { vm_run, type VmCommandContext } from '../src/commands/vm.js';
-import { chris_run, type ChrisCommandContext } from '../src/commands/chris.js';
+import { type VmCommandContext } from '../src/commands/vm.js';
+import { type ChrisCommandContext } from '../src/commands/chris.js';
 import { CUBE_PYTHON_LINE, userAnswer_parse } from '../src/chris/users.js';
 import { PASSWD_JOBS } from '../src/chris/passwd.js';
 import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
@@ -37,6 +36,7 @@ import { USER_JOBS } from '../src/chris/users.js';
 import type { LineStatusProvider } from '@fnndsc/brasa/core';
 import { chrisReach_fake, FakeChrisFleet, FakeChrisVm as FakeVm } from '../src/cloud/fake/chris.js';
 import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
+import { chris_run, net_run, vm_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const SECRETS: ChrisSecrets = { djangoKey: 'dk', postgresPassword: 'pg', pfconSecretKey: 'ps', pfconPassword: 'pp', adminPassword: 'admin-pass' };

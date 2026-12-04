@@ -10,9 +10,10 @@ import { envFile_parse, harborCluster_read, lastDone_find, HARBOR_STEPS } from '
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { TenancyProvider } from '../src/vfs/tenancy.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
-import { cluster_run, stratusCommands_make } from '../src/commands/cluster.js';
+import { stratusCommands_make } from '../src/commands/cluster.js';
 import type { CloudDriver, ResourceCounts } from '../src/cloud/driver.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
+import { cluster_run } from './support/commandRun.js';
 
 const NOW = new Date('2026-10-21T12:00:00Z');
 

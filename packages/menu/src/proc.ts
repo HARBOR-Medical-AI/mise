@@ -72,14 +72,6 @@ export interface ProcPromptJobGroup {
   parent: number | null;
 }
 
-/** A warm-up step that failed behind the prompt and has not since succeeded. */
-export interface WarmupFailureReport {
-  /** The boot-step label, as the readout named it. */
-  label: string;
-  /** What the failure said. */
-  message: string;
-}
-
 /**
  * Prompt-facing progress of one feed's topology load.
  *

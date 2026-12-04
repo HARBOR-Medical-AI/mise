@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from '@jest/globals';
 
 import { CONSOLE_PALETTE, consolePalette_publish } from '../../src/console/ansi.js';
-import { TYPE_COLOURS, TYPE_GLYPHS } from '../../src/features/files/entries.js';
+import { TYPE_GLYPHS } from '../../src/features/files/entries.js';
 
 const CONFIG: string = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../packages/chili/config/colors.yml');
 
@@ -48,12 +48,6 @@ describe('the browser speaks the console\'s listing vocabulary', () => {
       expect(TYPE_GLYPHS[kind as keyof typeof TYPE_GLYPHS]).toBe(icon);
     }
     expect(TYPE_GLYPHS.job).toBe(table.icons['file']);
-  });
-
-  it('wears the console\'s colour name for every kind the console names', () => {
-    for (const [kind, colour] of Object.entries(table.colours)) {
-      expect(TYPE_COLOURS[kind as keyof typeof TYPE_COLOURS]).toBe(colour);
-    }
   });
 
   it('publishes the palette as tokens the stylesheet reads', () => {

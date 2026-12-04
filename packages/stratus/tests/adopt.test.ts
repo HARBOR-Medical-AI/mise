@@ -21,8 +21,9 @@ import { ClusterStore, type ClusterRecord } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
 import { STEPS_SOURCE, type BuildDeps } from '../src/cluster/steps.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
-import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster.js';
+import { type ClusterCommandContext } from '../src/commands/cluster.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
+import { cluster_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 

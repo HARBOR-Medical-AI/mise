@@ -22,7 +22,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { BerthRefusal, type BerthAsk, type BerthLauncher, type BerthState } from './launcher.js';
+import { BerthRefusal, cohort_refusal, type BerthAsk, type BerthLauncher, type BerthState } from './launcher.js';
 
 const startSchema = z.object({
   user: z.string().min(1),
@@ -30,7 +30,7 @@ const startSchema = z.object({
   gid: z.number().int(),
   cubeUrl: z.string().min(1),
   token: z.string().min(1).nullable(),
-  cohort: z.number().int().positive().nullable().optional(),
+  cohort: z.number().nullable().optional(),
 }).strict();
 
 const stopSchema = z.object({ user: z.string().min(1), cubeUrl: z.string().min(1), restart: z.boolean().optional() }).strict();
@@ -126,6 +126,8 @@ export function launcherServer_create(launcher: BerthLauncher, secret: string, l
         if (req.method === 'POST' && url.pathname === '/berths/start') {
           const ask = startSchema.safeParse(await body_read(req));
           if (!ask.success) throw new BerthRefusal(400, 'start wants {user, uid, gid, cubeUrl, token} and at most a cohort');
+          const cohortRefused: BerthRefusal | null = cohort_refusal(ask.data.cohort);
+          if (cohortRefused !== null) throw cohortRefused;
           if (url.searchParams.get('follow') === 'lines') { await start_follow(launcher, ask.data, res, log); return; }
           const berth: BerthState = await launcher.start(ask.data);
           log(`${berth.user}: berth running at ${berth.url ?? '?'} (cohort ${berth.cohort})`);

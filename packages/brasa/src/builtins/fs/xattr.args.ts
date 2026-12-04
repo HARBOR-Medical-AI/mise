@@ -18,9 +18,6 @@
 /** The one attribute a feed carries. */
 export const XATTR_TAG: string = 'tag';
 
-/** The names that attribute answers to: `tag`, and `user.tag` as Linux namespaces it. */
-export const XATTR_NAMES: readonly ['tag', 'user.tag'] = ['tag', 'user.tag'];
-
 /**
  * Renders a feed's tags the way `getfattr` dumps attributes: a `# file:`
  * line, then one `tag="…"` line per value; nothing under it when bare.

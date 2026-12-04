@@ -6,11 +6,22 @@
  * received view runs only view lines, and it asks before it runs.
  */
 import { describe, it, expect } from '@jest/globals';
-import { path_write } from '@fnndsc/menu';
-import { argusLine_run, viewLine_refusal, viewScript_run, type ArgusHost, type SessionAnswer } from '../../src/console/argusLang.js';
+import { line_split, path_write } from '@fnndsc/menu';
+import { argusLine_run, viewScript_run, viewWords_refusal, type ArgusHost, type SessionAnswer } from '../../src/console/argusLang.js';
 import { viewLink_compose, viewLink_parse, viewScript_compose, viewSheet_ask, VIEW_QUOTED_MARK } from '../../src/app/shareView.js';
 
-describe('viewLine_refusal', () => {
+/**
+ * Judges one line as a received view would: split once, quotes honoured.
+ *
+ * @param line - The line.
+ * @returns The refusal, or null.
+ */
+function viewLine_refusal(line: string): string | null {
+  const words: string[] | null = line_split(line);
+  return words === null ? 'a quote is left open' : viewWords_refusal(words);
+}
+
+describe('viewWords_refusal', () => {
   it('lets a view through: panes, folders shown, a graph\'s view, the baseline', () => {
     for (const line of ['desktop clear', 'view runs', 'pane %1 split right', 'dag %1 census on', 'dag %2 select pl-x_7', 'file %2 open /home/a/b', 'node enter', 'header dag']) {
       expect(viewLine_refusal(line)).toBeNull();
@@ -77,7 +88,6 @@ describe('a view\'s line is split once, quotes honoured', () => {
     expect(viewLine_refusal(`file open ${path_write('/home/u/x delete')}`)).toBeNull();
     expect(viewLine_refusal("file 'delete'")).toBe('file delete is not part of a view');
     expect(viewLine_refusal("'rm' -r /x")).toBe('not a view line: it would run in your session');
-    expect(viewLine_refusal("file open '/never closed")).toBe('a quote is left open');
   });
 
   it('a line with a quote left open stops the view there, and runs nothing after it', async () => {

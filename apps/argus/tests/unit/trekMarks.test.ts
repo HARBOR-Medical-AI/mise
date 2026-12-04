@@ -8,12 +8,12 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import {
-  KLINGON_MARKS, KlingonTracker, LEGEND, MARK_GLYPHS, mark_use, markDefs_make, markIcon_make, shieldRing_build, symbolId_format, symbolNames_list,
+  KLINGON_MARKS, KlingonTracker, LEGEND, MARK_GLYPHS, mark_use, markDefs_make, markIcon_make, shieldRing_build, symbolId_format,
 } from '../../src/features/trek/marks.js';
 
 describe('the symbol table', () => {
   it('holds one symbol per kind and one per Klingon mark, and the legend names every kind with the C\'s glyph', () => {
-    const names: ReadonlyArray<string> = symbolNames_list();
+    const names: ReadonlyArray<string> = Array.from((markDefs_make() as SVGElement).querySelectorAll('symbol'), (one: Element): string => one.id.replace(/^tm-/, ''));
     for (const kind of ['ship', 'base', 'inhabited', 'star', 'hole', 'supernova']) expect(names).toContain(kind);
     for (const mark of KLINGON_MARKS) expect(names).toContain(`klingon-${mark}`);
     expect(LEGEND.map((row): string => row.kind)).toEqual(['ship', 'klingon', 'base', 'inhabited', 'star', 'hole', 'supernova']);
@@ -40,7 +40,7 @@ describe('the symbol table', () => {
     const defs: SVGElement | null = markDefs_make();
     expect(defs).not.toBeNull();
     document.body.append(defs as SVGElement);
-    expect(document.querySelectorAll('symbol')).toHaveLength(symbolNames_list().length);
+    expect(document.querySelectorAll('symbol')).toHaveLength(defs?.querySelectorAll('symbol').length ?? -1);
     expect(markDefs_make()).toBeNull();
     (defs as SVGElement).remove();
   });

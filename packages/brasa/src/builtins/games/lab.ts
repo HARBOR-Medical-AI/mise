@@ -115,21 +115,6 @@ export const uptimeCommand = command_declare({
 });
 
 /**
- * `uptime` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `uptime`: none.
- * @returns The uptime, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_uptime([]);
- * ```
- */
-export async function builtin_uptime(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(uptimeCommand, args);
-}
-
-/**
  * Says how long this process has been up, and who is here.
  *
  * @returns The uptime.

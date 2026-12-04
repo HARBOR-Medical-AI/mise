@@ -24,13 +24,14 @@ import type { HarborCluster } from '../src/checkout/harborOci.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { FakeKube, fakeChrisWork, fakeVerifyReach } from '../src/kube/fakeKube.js';
 import type { KubeApi } from '../src/kube/kube.js';
-import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster.js';
+import { type ClusterCommandContext } from '../src/commands/cluster.js';
 import { options_read, spec_line, type BuildCommandContext } from '../src/commands/build.js';
 import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
 import { NetStore } from '../src/net/state.js';
 import { VmStore } from '../src/vm/state.js';
 import type { LineStatusProvider } from '@fnndsc/brasa/core';
 import { ansi_strip, STRATUS_CLUSTER_SIZE_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, type ClusterSizeModel, type ClusterSummary, type ClustersModel } from '@fnndsc/menu';
+import { cluster_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 

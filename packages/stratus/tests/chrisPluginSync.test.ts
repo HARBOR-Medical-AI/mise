@@ -22,9 +22,8 @@ import { VmStore } from '../src/vm/state.js';
 import { NetStore } from '../src/net/state.js';
 import type { VmRemote } from '../src/vm/remote.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
-import { net_run } from '../src/commands/net.js';
-import { vm_run, type VmCommandContext } from '../src/commands/vm.js';
-import { chris_run, type ChrisCommandContext } from '../src/commands/chris.js';
+import { type VmCommandContext } from '../src/commands/vm.js';
+import { type ChrisCommandContext } from '../src/commands/chris.js';
 import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
 import { FAKE_INDEX_COMMIT, FakeChrisVm } from '../src/cloud/fake/chris.js';
 import {
@@ -32,6 +31,7 @@ import {
 } from '../src/chris/plugins.js';
 import { shWord_quote } from '../src/vm/quoting.js';
 import type { DeployDeps } from '../src/chris/deploy.js';
+import { chris_run, net_run, vm_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const VM_LINE: string[] = ['new', 'store', '--net', 'scratch', '--open', '80,443', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--os', 'ubuntu-26.04'];

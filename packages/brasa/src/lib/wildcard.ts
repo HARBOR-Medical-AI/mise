@@ -9,7 +9,7 @@ import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
 import type { ListingItem } from '@fnndsc/menu';
 import { Minimatch, minimatch } from 'minimatch';
 
-import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
+import { ShellWord, shellWord_literal } from './parser.js';
 import { folderListing_keep, folderListing_read, type FolderListing } from './vfs/folderListing.js';
 import type { KeptListing, ListingCache } from '../core/backend.js';
 import { error_stripDebugPrefix } from '../core/errorText.js';
@@ -17,16 +17,6 @@ import { listingCache_get } from '../core/filesystem.js';
 import { itemType_isContainer } from '../core/itemKinds.js';
 import { path_resolve, storePath_resolve } from '../core/paths.js';
 import { session } from '../session/index.js';
-
-/**
- * Checks if a string contains wildcard characters.
- *
- * @param arg - The argument to check.
- * @returns True if the argument contains wildcards.
- */
-export function string_checkHasWildcard(arg: string): boolean {
-  return /[*?[\]]/.test(arg);
-}
 
 /** A VFS item selected by wildcard expansion. */
 export interface WildcardMatch {
@@ -166,49 +156,4 @@ export async function shellWords_expand(
     expanded.push(...result.value);
   }
   return Ok(expanded);
-}
-
-/**
- * Expands a wildcard pattern against the current directory with item type.
- *
- * @param pattern - The glob pattern (e.g., "*.ts", "test*.json").
- * @returns A Promise resolving to Result<WildcardMatch[]>.
- *          Ok([]) = no matches (not an error).
- *          Err(...) = couldn't expand (API failure, permission denied, etc.).
- */
-export async function wildcard_expandMatches(pattern: string): Promise<Result<WildcardMatch[]>> {
-  if (!string_checkHasWildcard(pattern)) return Ok([{ path: pattern, type: 'file' }]);
-  return wildcardMatches_expand(pattern, pattern);
-}
-
-/**
- * Expands a wildcard pattern against the current directory.
- *
- * @param pattern - The glob pattern (e.g., "*.ts", "test*.json").
- * @returns A Promise resolving to Result<string[]>.
- *          Ok([]) = no matches (not an error).
- *          Err(...) = couldn't expand (API failure, permission denied, etc.).
- */
-export async function wildcard_expand(pattern: string): Promise<Result<string[]>> {
-  if (!string_checkHasWildcard(pattern)) return Ok([pattern]);
-  const word: ShellWord = shellWord_unquoted(pattern);
-  const result: Result<ShellWord[]> = await shellWord_expand(word);
-  if (!result.ok) return result;
-  if (result.value.length === 1 && result.value[0] === word) return Ok([]);
-  return Ok(result.value.map((match: ShellWord) => match.value));
-}
-
-/**
- * Expands all wildcards in an argument list.
- *
- * @param args - The argument list potentially containing wildcards.
- * @returns A Promise resolving to Result<string[]>.
- *          On error expanding any pattern, returns the error.
- *          Empty matches return the original pattern.
- */
-export async function wildcards_expandAll(args: string[]): Promise<Result<string[]>> {
-  const words: ShellWord[] = args.map((arg: string): ShellWord => shellWord_unquoted(arg));
-  const result: Result<ShellWord[]> = await shellWords_expand(words, (): boolean => true);
-  if (!result.ok) return result;
-  return Ok(result.value.map((word: ShellWord): string => word.value));
 }

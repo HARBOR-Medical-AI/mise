@@ -21,7 +21,6 @@ export default {
     '!<rootDir>/src/**/*.d.ts',
     '!<rootDir>/src/cli.ts', // CLI entry/bootstrap
     '!<rootDir>/src/cache/index.ts', // barrel
-    '!<rootDir>/src/jobs/index.ts', // barrel
     '!<rootDir>/src/io/io.ts', // IStorageProvider interface + re-export
     '!<rootDir>/src/io/node_io.ts', // raw device IO
     '!<rootDir>/src/io/browser_io.ts', // raw device IO

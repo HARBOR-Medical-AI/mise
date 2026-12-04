@@ -7,7 +7,7 @@
  * closes before it is answered.
  */
 import { describe, it, expect, afterEach } from '@jest/globals';
-import { addressManual_derive, addressSame_check, AttachWiredError, attachStart_make, attachSubmit_allowed, failReason_keep, failReason_take, surfaceStart_run, bootChoice_derive, retryPlace_name, retryToken_keep, retryToken_take, type AttachStartPorts } from '../../src/app/attachStart.js';
+import { addressManual_derive, addressSame_check, AttachWiredError, attachStart_make, attachSubmit_allowed, failReason_keep, failReason_take, surfaceStart_run, bootChoice_derive, retryPlace_name, retryToken_take, type AttachStartPorts } from '../../src/app/attachStart.js';
 import { ArgusClient, type AttachedSession } from '../../src/calypso/client.js';
 import type { SurfaceWired } from '../../src/app/attachStart.js';
 
@@ -80,6 +80,8 @@ describe('the page\'s start', () => {
 
   it('the reason goes with the move, for that one load and that page only', () => {
     const tab = (): Storage => window.sessionStorage;
+  /** What a page before this one would have left for it: the token, for one page. */
+  const handoff_put = (token: string, page: string): void => window.sessionStorage.setItem('argus.attach.retry', JSON.stringify({ token, page }));
     window.sessionStorage.clear();
     expect(failReason_keep(tab, 'wiring threw', '/s/abc/')).toBe(true);
     expect(failReason_take(tab, '/s/other/')).toBeNull();
@@ -102,14 +104,16 @@ describe('the page\'s start', () => {
   });
 
   const tab = (): Storage => window.sessionStorage;
+  /** What a page before this one would have left for it: the token, for one page. */
+  const handoff_put = (token: string, page: string): void => window.sessionStorage.setItem('argus.attach.retry', JSON.stringify({ token, page }));
 
   it('carries the token over the reload in the tab\'s own storage, for one load only and for its own page only', () => {
     expect(retryToken_take(tab, '/s/abc/')).toBeNull();
-    expect(retryToken_keep(tab, 'good', '/s/abc/')).toBe(true);
+    handoff_put('good', '/s/abc/');
     expect(retryToken_take(tab, '/s/abc/')).toBe('good');
     expect(retryToken_take(tab, '/s/abc/')).toBeNull();
     // Another mount on the same origin in this tab does not take it, and it does not wait for a later load.
-    expect(retryToken_keep(tab, 'good', '/s/abc/')).toBe(true);
+    handoff_put('good', '/s/abc/');
     expect(retryToken_take(tab, '/s/other/')).toBeNull();
     expect(retryToken_take(tab, '/s/abc/')).toBeNull();
     // Something else under that name is not a handoff.
@@ -118,25 +122,23 @@ describe('the page\'s start', () => {
     expect(window.sessionStorage.getItem('argus.attach.retry')).toBeNull();
   });
 
-  it('a tab whose storage is refused keeps nothing and takes nothing, and says so: reaching it, reading it or writing it', () => {
+  it('a tab whose storage is refused takes nothing: reaching it or writing it', () => {
     // Reaching the storage is itself refused (a browser set to block site data throws from the getter).
     const unreachable = (): Storage => { throw new Error('The operation is insecure.'); };
     expect(retryToken_take(unreachable, '/s/abc/')).toBeNull();
-    expect(retryToken_keep(unreachable, 'good', '/s/abc/')).toBe(false);
-    // It can be reached and read, and a write is refused.
+    // It can be reached and read, and the write that removes what was taken is refused.
     const readOnly = (): Storage => ({ setItem: (): void => { throw new Error('QuotaExceededError'); }, getItem: (): string | null => null, removeItem: (): void => undefined }) as unknown as Storage;
     expect(retryToken_take(readOnly, '/s/abc/')).toBeNull();
-    expect(retryToken_keep(readOnly, 'good', '/s/abc/')).toBe(false);
   });
 
   it('a handoff is for one page and one daemon: the same page pointed at another socket does not take it, and it is gone', () => {
     const here: string = retryPlace_name('/s/abc/', 'ws://127.0.0.1:9000');
     const elsewhere: string = retryPlace_name('/s/abc/', 'ws://127.0.0.1:9001');
     expect(here).not.toBe(elsewhere);
-    expect(retryToken_keep(tab, 'good', here)).toBe(true);
+    handoff_put('good', here);
     expect(retryToken_take(tab, elsewhere)).toBeNull();
     expect(retryToken_take(tab, here)).toBeNull();
-    expect(retryToken_keep(tab, 'good', here)).toBe(true);
+    handoff_put('good', here);
     expect(retryToken_take(tab, here)).toBe('good');
   });
 
@@ -169,11 +171,8 @@ describe('the page\'s start', () => {
     first.start('');
     await first.settle(false, 'the door\'s token was refused');
     expect(first.shown).toEqual(['the door\'s token was refused']);
-    // A token is typed. It cannot be kept, so the page is sent to its form at an address that says so.
-    let went: string | null = null;
-    const kept: boolean = retryToken_keep(unreachable, 'typed', place);
-    expect(kept).toBe(false);
-    went = addressManual_derive('/s/abc/', '?door=1', '#view=dag');
+    // A token is typed, and the page is sent to its form at an address that says so.
+    const went: string = addressManual_derive('/s/abc/', '?door=1', '#view=dag');
     expect(went).toBe('/s/abc/?door=1&attach=manual#view=dag');
     // The fresh page: it shows its form and does not try the door again.
     const second = bench_make();
@@ -200,7 +199,6 @@ describe('the page\'s start', () => {
     bench.start('wrong');
     await bench.settle(false);
     // Another is typed. It cannot be kept, and the address the fallback would go to is the page's own.
-    expect(retryToken_keep(unreachable, 'good', retryPlace_name(path, 'ws://127.0.0.1:9000'))).toBe(false);
     const address: string = addressManual_derive(path, search, hash);
     expect(address).toBe('/s/abc/?door=1&attach=manual#view=dag');
     expect(addressSame_check(address, path, search)).toBe(true);
@@ -221,7 +219,7 @@ describe('the page\'s start', () => {
     const first = bench_make();
     first.start('wrong');
     await first.settle(false);
-    retryToken_keep(tab, 'good', '/s/abc/');
+    handoff_put('good', '/s/abc/');
     const second = bench_make();
     const kept: string | null = retryToken_take(tab, '/s/abc/');
     expect(kept).toBe('good');

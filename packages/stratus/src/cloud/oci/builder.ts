@@ -66,6 +66,9 @@ const MODULES: Readonly<Record<StackModule, { zip: () => Buffer; digest: () => s
   },
 };
 
+/** How long a discovery image's link lasts, in days. */
+const ISO_LINK_DAYS: number = 7;
+
 /** The job states that will not change again. */
 const JOB_OVER: ReadonlyArray<string> = ['SUCCEEDED', 'FAILED', 'CANCELED'];
 
@@ -93,8 +96,6 @@ export interface OciBuilderOptions {
   readonly iso_fetch?: (url: string) => Promise<{ body: Readable; length?: number }>;
   /** The bucket the discovery images live in. */
   readonly bucket?: string;
-  /** How long the image's link lasts, in days. */
-  readonly linkDays?: number;
 }
 
 /** The bucket the discovery images live in, one object per cluster. */
@@ -409,7 +410,7 @@ export class OciBuilder implements CloudBuilder {
       call.log(`copying the discovery image into ${bucket}/${object}${image.length !== undefined ? ` (${Math.round(image.length / 1_048_576)} MiB)` : ''}`);
       await api.object_put(bucket, object, image.body, image.length);
     }, `${bucket} is not yet usable`, call);
-    const expires: Date = new Date(Date.now() + (this.options.linkDays ?? 7) * 24 * 3600 * 1000);
+    const expires: Date = new Date(Date.now() + ISO_LINK_DAYS * 24 * 3600 * 1000);
     const link = await api.link_create(bucket, object, `${object}-link`, expires);
     call.log(`linked until ${expires.toISOString().slice(0, 10)}`);
     return { object, expires: expires.toISOString(), link: link.url, linkId: link.id };

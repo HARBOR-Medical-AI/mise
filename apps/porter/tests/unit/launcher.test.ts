@@ -542,6 +542,8 @@ describe('the launcher over an engine', () => {
     // The volumes were given once, at the first start.
     expect(docker.made.filter((one) => one.name.endsWith('-own'))).toHaveLength(1);
     await expect(launcher.start({ user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't', cohort: -1 })).rejects.toThrow('a cohort is a feed\'s id');
+    await expect(launcher.start({ user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't', cohort: 0 })).rejects.toThrow('0: a cohort is a feed\'s id');
+    await expect(launcher.start({ user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't', cohort: 1.5 })).rejects.toThrow('1.5: a cohort is a feed\'s id');
   });
 
   it('reads a container\'s places from either list the engine names its mounts in, and knows the cohort volume\'s places as not the work volume\'s', () => {
@@ -999,6 +1001,17 @@ describe('the launcher\'s API and porter\'s host over it', () => {
     expect(refused.status).toBe(401);
     const unknown = await launcher_call({ listen: join(dir, 'launcher.sock'), secret: SECRET }, 'POST', '/berths/exec', {});
     expect(unknown.status).toBe(404);
+  });
+
+  it('refuses a cohort that is no feed\'s id with a 400, a followed start before its stream begins', async () => {
+    const reach = { listen: join(dir, 'launcher.sock'), secret: SECRET };
+    for (const path of ['/berths/start', '/berths/start?follow=lines']) {
+      for (const cohort of [0, 1.5, -1]) {
+        const refused = await launcher_call(reach, 'POST', path, { user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't', cohort });
+        expect(refused.status).toBe(400);
+      }
+    }
+    expect(docker.containers.size).toBe(0);
   });
 
   it('which berth is up, for a decision: an engine that does not list, or a running berth whose file cannot be read, is not "none"; an empty engine is', async () => {

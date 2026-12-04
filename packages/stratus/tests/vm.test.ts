@@ -29,10 +29,11 @@ import { secrets_write } from '../src/chris/secrets.js';
 import type { CloudBuilder, InfraPlan, PlanRow } from '../src/cloud/builder.js';
 import { NetStore } from '../src/net/state.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
-import { net_run, type NetCommandContext } from '../src/commands/net.js';
-import { sshLine_build, vm_run, type VmCommandContext } from '../src/commands/vm.js';
+import { type NetCommandContext } from '../src/commands/net.js';
+import { sshLine_build, type VmCommandContext } from '../src/commands/vm.js';
 import { ansi_strip, LINE_DECLINED_MODEL_KIND, STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
 import { TIER_REFUSAL } from '../src/tier.js';
+import { net_run, vm_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const STORE_LINE: string[] = ['--net', 'scratch', '--open', '443,80', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--data-backup', 'daily', '--os', 'ubuntu-26.04'];

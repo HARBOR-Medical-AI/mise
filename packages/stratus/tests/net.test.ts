@@ -25,8 +25,9 @@ import { cidr_read, netSpec_diff, netSpecYaml_parse, netSpecYaml_render, subnet_
 import { NET_TAG, NetStore } from '../src/net/state.js';
 import { echoAnswer_read } from '../src/net/address.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
-import { net_run, type NetCommandContext } from '../src/commands/net.js';
+import { type NetCommandContext } from '../src/commands/net.js';
 import { TIER_REFUSAL } from '../src/tier.js';
+import { net_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const call: BuildCall = { log: (): void => {}, signal: new AbortController().signal };

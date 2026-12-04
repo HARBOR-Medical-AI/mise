@@ -2,7 +2,7 @@
  * @file The session's numbering of rows: which listing the session's numbers count (`@N`), and the index pills every listing paints from it.
  *
  * Key components:
- * - `listingNumbering_set`, `listingNumbering_get`: the numbering, as the session last said it.
+ * - `listingNumbering_set`: the numbering, as the session last said it.
  * - `handle_render`: a numbered handle as a pill says it.
  * - `listingPills_paint`: every listing's index pills repainted from it.
  *
@@ -30,9 +30,6 @@ export interface NumberedHandle {
   address: string;
 }
 
-/** Which listing the session's numbers currently count. */
-let numbering: { source: string; handles: ReadonlyArray<NumberedHandle> } | null = null;
-
 /** Address to the handle that reaches it, rebuilt whenever the numbering changes. */
 let handleByAddress: Map<string, NumberedHandle> = new Map();
 
@@ -52,7 +49,6 @@ let widthByKind: Map<string, number> = new Map();
 export function listingNumbering_set(
   held: { source: string; handles: ReadonlyArray<NumberedHandle> } | null,
 ): void {
-  numbering = held;
   handleByAddress = new Map();
   widthByKind = new Map();
   if (held !== null) {
@@ -64,18 +60,6 @@ export function listingNumbering_set(
     }
   }
   listingPills_paint();
-}
-
-/**
- * What the surface believes is numbered, for a readout that says so.
- *
- * @example
- * ```ts
- * const numbering = listingNumbering_get();
- * ```
- */
-export function listingNumbering_get(): { source: string; handles: ReadonlyArray<NumberedHandle> } | null {
-  return numbering;
 }
 
 /**

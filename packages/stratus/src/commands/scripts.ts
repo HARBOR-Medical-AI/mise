@@ -13,7 +13,7 @@
  */
 import chalk from 'chalk';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import { command_declare, declaredCommand_run, hostDisk_refusal, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, hostDisk_refusal, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import { MINE, ScriptLibrary, type GitAnswer, type ScriptSource } from '../scripts/library.js';
 import { SCRIPTS_PREFIX } from '../vfs/scripts.js';
 
@@ -123,20 +123,4 @@ export function scriptsCommand_make(context: ScriptsCommandContext): CommandDecl
     },
     handler: (args): Promise<CommandEnvelope> => scriptsLine_run(context, args),
   });
-}
-
-/**
- * `scripts` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The words after `scripts`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await scripts_run(context, ['pull']);
- * ```
- */
-export async function scripts_run(context: ScriptsCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(scriptsCommand_make(context), [...args]);
 }

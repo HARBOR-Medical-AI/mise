@@ -94,7 +94,10 @@ export interface GrepAsk {
  *
  * @example
  * ```ts
- * const layout: GrepLayout = { ...GREP_LAYOUT_PLAIN, lineNumber: true, after: 2 };
+ * const layout: GrepLayout = {
+ *   lineNumber: true, filesWithMatches: false, onlyMatching: false, noFilename: false, withFilename: false, recursive: false,
+ *   after: 2, before: undefined, context: undefined, color: undefined,
+ * };
  * ```
  */
 export interface GrepLayout {
@@ -119,19 +122,6 @@ export interface GrepLayout {
   /** -C N, as given. */
   context: number | undefined;
 }
-
-/**
- * The layout of a grep line that asks none: lines as they are.
- *
- * @example
- * ```ts
- * const layout: GrepLayout = { ...GREP_LAYOUT_PLAIN, onlyMatching: true };
- * ```
- */
-export const GREP_LAYOUT_PLAIN: GrepLayout = {
-  lineNumber: false, filesWithMatches: false, onlyMatching: false, noFilename: false, withFilename: false, recursive: false,
-  after: undefined, before: undefined, context: undefined, color: undefined,
-};
 
 /** The switches of a grep line, as the line writes them back. */
 const GREP_SWITCHES: ReadonlyArray<{ readonly letter: string; readonly on: (ask: GrepAsk, layout: GrepLayout) => boolean }> = [
@@ -440,7 +430,7 @@ interface GrepAnswer {
  *
  * @example
  * ```ts
- * textSources_grep(/b/, ask, GREP_LAYOUT_PLAIN, [{ name: null, text: 'a\nb\n' }], false).text; // 'b\n'
+ * textSources_grep(/b/, ask, layout, [{ name: null, text: 'a\nb\n' }], false).text; // 'b\n'
  * ```
  */
 export function textSources_grep(

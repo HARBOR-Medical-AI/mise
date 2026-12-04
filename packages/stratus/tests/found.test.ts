@@ -22,7 +22,8 @@ import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surfa
 import { ansi_strip } from '@fnndsc/menu';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { foundCluster_describe } from '../src/cluster/found.js';
-import { cluster_run, foundCluster_make, type ClusterCommandContext } from '../src/commands/cluster.js';
+import { foundCluster_make, type ClusterCommandContext } from '../src/commands/cluster.js';
+import { cluster_run } from './support/commandRun.js';
 
 const REGION: string = 'us-ashburn-1';
 const QUAY_COMPARTMENT: string = 'ocid1.compartment.oc1..quay';

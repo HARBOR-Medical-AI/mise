@@ -27,30 +27,16 @@ cuminMock_install(() => ({
   }),
 }));
 
-const { shellWords_expand, wildcard_expandMatches, wildcard_expand, wildcards_expandAll } = await import('../src/builtins/wildcard.js');
+const { shellWords_expand } = await import('../src/lib/wildcard.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 await (await import('./support/chrisPieces.js')).chrisPieces_install({ vfs: true });
 
-describe('wildcard_expandMatches()', () => {
+describe('shellWords_expand()', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCacheGet.mockReturnValue(undefined);
     mockGetCWD.mockResolvedValue('/home/testuser');
     mockResolveChrisFs.mockImplementation(async (value: string): Promise<string> => value);
-  });
-
-  it('preserves a CFS link match for target classification', async () => {
-    mockVfsList.mockResolvedValue({
-      ok: true,
-      value: [{ name: 'shared', type: 'link', target: '/PUBLIC/shared' }],
-    });
-
-    const result = await wildcard_expandMatches('/PUBLIC/*');
-
-    expect(result).toEqual({
-      ok: true,
-      value: [{ path: '/PUBLIC/shared', type: 'link' }],
-    });
   });
 
   it('expands an unquoted CFS/VFS word without a command allow-list', async () => {
@@ -152,7 +138,7 @@ describe('wildcard_expandMatches()', () => {
   });
 });
 
-describe('wildcard_expand()', () => {
+describe('shellWords_expand() over typed words', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetCWD.mockResolvedValue('/home/chris');
@@ -160,8 +146,19 @@ describe('wildcard_expand()', () => {
     mockCacheGet.mockReturnValue(null);
   });
 
-  it('returns a literal pattern untouched when it has no wildcard', async () => {
-    const r = await wildcard_expand('plain.txt');
+  /**
+   * Expands a typed line's words, every one eligible, to their values.
+   *
+   * @param line - The words as typed.
+   * @returns Their expansion, or a refusal.
+   */
+  async function values_expand(line: string): Promise<{ ok: true; value: string[] } | { ok: false }> {
+    const result = await shellWords_expand(shellWords_tokenize(line), (): boolean => true);
+    return result.ok ? { ok: true, value: result.value.map((word: { value: string }): string => word.value) } : { ok: false };
+  }
+
+  it('returns a literal word untouched when it has no wildcard', async () => {
+    const r = await values_expand('plain.txt');
     expect(r.ok && r.value).toEqual(['plain.txt']);
     expect(mockVfsList).not.toHaveBeenCalled();
   });
@@ -172,60 +169,40 @@ describe('wildcard_expand()', () => {
       { name: 'b.log', type: 'file' },
       { name: 'c.txt', type: 'file' },
     ] });
-    const r = await wildcard_expand('*.txt');
+    const r = await values_expand('*.txt');
     expect(r.ok && r.value).toEqual(['a.txt', 'c.txt']);
-  });
-
-  it('returns an empty match list when nothing matches', async () => {
-    mockVfsList.mockResolvedValue({ ok: true, value: [{ name: 'a.log', type: 'file' }] });
-    const r = await wildcard_expand('*.txt');
-    expect(r.ok && r.value).toEqual([]);
-  });
-
-  it('propagates a listing failure as Err', async () => {
-    mockVfsList.mockResolvedValue({ ok: false });
-    expect((await wildcard_expand('*.txt')).ok).toBe(false);
   });
 
   it('serves matches from the listing cache without hitting the dispatcher', async () => {
     mockCacheGet.mockReturnValue({ data: [{ name: 'hit.txt', type: 'file' }], fresh: true });
-    const r = await wildcard_expand('*.txt');
+    const r = await values_expand('*.txt');
     expect(r.ok && r.value).toEqual(['hit.txt']);
     expect(mockVfsList).not.toHaveBeenCalled();
   });
 
   it('prefixes matches with their directory for pathed patterns', async () => {
     mockVfsList.mockResolvedValue({ ok: true, value: [{ name: 'x.dcm', type: 'file' }] });
-    const r = await wildcard_expand('data/*.dcm');
+    const r = await values_expand('data/*.dcm');
     expect(r.ok && r.value).toEqual(['/home/chris/data/x.dcm']);
   });
-});
 
-describe('wildcards_expandAll()', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetCWD.mockResolvedValue('/home/chris');
-    mockResolveChrisFs.mockImplementation(async (p: string) => p);
-    mockCacheGet.mockReturnValue(null);
-  });
-
-  it('expands wildcard args and passes literals through in order', async () => {
+  it('expands wildcard words and passes literals through in order', async () => {
     mockVfsList.mockResolvedValue({ ok: true, value: [
       { name: 'a.txt', type: 'file' },
       { name: 'b.txt', type: 'file' },
     ] });
-    const r = await wildcards_expandAll(['keep-me', '*.txt']);
+    const r = await values_expand('keep-me *.txt');
     expect(r.ok && r.value).toEqual(['keep-me', 'a.txt', 'b.txt']);
   });
 
-  it('keeps the original pattern when nothing matches', async () => {
+  it('keeps the word as typed when nothing matches', async () => {
     mockVfsList.mockResolvedValue({ ok: true, value: [] });
-    const r = await wildcards_expandAll(['*.nope']);
+    const r = await values_expand('*.nope');
     expect(r.ok && r.value).toEqual(['*.nope']);
   });
 
   it('propagates the first expansion failure', async () => {
     mockVfsList.mockResolvedValue({ ok: false });
-    expect((await wildcards_expandAll(['*.txt', 'literal'])).ok).toBe(false);
+    expect((await values_expand('*.txt literal')).ok).toBe(false);
   });
 });

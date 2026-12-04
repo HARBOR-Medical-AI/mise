@@ -59,11 +59,6 @@ export interface PaneAskRequest {
 /** The questions open on the surface, oldest first; Esc abandons the last. */
 const open: Array<() => void> = [];
 
-/** @returns Whether any pane is carrying a question. */
-export function paneAsk_isOpen(): boolean {
-  return open.length > 0;
-}
-
 /**
  * Abandons the most recent question a pane carries.
  *

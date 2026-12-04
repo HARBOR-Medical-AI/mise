@@ -253,8 +253,6 @@ export interface StoreHooks {
   publish_after?: () => void | Promise<void>;
   /** After a reader found no version, before it reads the legacy file. */
   legacy_before?: () => void | Promise<void>;
-  /** While a read holds the store, for a test that holds it there. */
-  read_during?: () => void | Promise<void>;
   /** After a reader listed the versions, before it reads the mark. */
   listed_after?: () => void | Promise<void>;
   /** Told when upkeep after a publication failed (the version stands): the door logs it. */
@@ -554,9 +552,7 @@ export class TokenStore {
    */
   private async current_get(): Promise<StoreVersion> {
     return this.held_run(async (root: HeldFolder): Promise<StoreVersion> => {
-      const current: StoreVersion = await this.current_read(root);
-      await this.hooks.read_during?.();
-      return current;
+      return this.current_read(root);
     });
   }
 

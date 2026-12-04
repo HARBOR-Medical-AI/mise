@@ -169,18 +169,3 @@ export async function cow_run(name: string, words: ReadonlyArray<string>, though
 export async function builtin_cowsay(args: string[]): Promise<CommandEnvelope> {
   return declaredCommand_run(cowsayCommand, args);
 }
-
-/**
- * `cowthink` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cowthink`.
- * @returns The picture, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_cowthink(['hmm']);
- * ```
- */
-export async function builtin_cowthink(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(cowthinkCommand, args);
-}

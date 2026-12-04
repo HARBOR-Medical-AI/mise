@@ -13,7 +13,7 @@
  *
  * @module
  */
-import { command_declare, declaredCommand_run, repl_confirm, repl_question, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, repl_confirm, repl_question, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_NET_STATUS_MODEL_KIND, STRATUS_PROMPT_PURPOSES, type CommandEnvelope, type NetStatusRow } from '@fnndsc/menu';
 import chalk from 'chalk';
 
@@ -395,20 +395,4 @@ export function netCommand_make(context: NetCommandContext): CommandDeclaration<
     },
     handler: (args): Promise<CommandEnvelope> => netLine_run(context, args),
   });
-}
-
-/**
- * `net` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The words after `net`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await net_run(context, ['plan', 'scratch']);
- * ```
- */
-export async function net_run(context: NetCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(netCommand_make(context), [...args]);
 }

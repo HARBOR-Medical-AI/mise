@@ -272,6 +272,25 @@ export interface BerthNames {
 }
 
 /**
+ * Why a cohort is refused: one named is a feed's id, a whole number above
+ * zero. The launcher's API asks this before a followed start begins its
+ * stream, so a bad cohort is answered 400 there as everywhere.
+ *
+ * @param cohort - The cohort asked for, or null or absent for none.
+ * @returns The refusal, or null when the cohort is one.
+ *
+ * @example
+ * ```ts
+ * cohort_refusal(1.5)?.status; // 400
+ * cohort_refusal(7);           // null
+ * ```
+ */
+export function cohort_refusal(cohort: number | null | undefined): BerthRefusal | null {
+  if (cohort === null || cohort === undefined || (Number.isInteger(cohort) && cohort > 0)) return null;
+  return new BerthRefusal(400, `${String(cohort)}: a cohort is a feed's id`);
+}
+
+/**
  * A cohort as the berth's label carries it: a feed's id, or `none`.
  *
  * @param cohort - The feed's id, or null.
@@ -743,7 +762,8 @@ export class BerthLauncher {
   public start(given: BerthAsk, onLine?: LogLineSink): Promise<BerthState> {
     if (!USER_NAME.test(given.user)) return Promise.reject(new BerthRefusal(400, `${given.user}: not a CUBE user name`));
     try { new URL(given.cubeUrl); } catch { return Promise.reject(new BerthRefusal(400, `${given.cubeUrl}: not a URL`)); }
-    if (given.cohort !== null && given.cohort !== undefined && (!Number.isInteger(given.cohort) || given.cohort <= 0)) return Promise.reject(new BerthRefusal(400, `${String(given.cohort)}: a cohort is a feed's id`));
+    const cohortRefused: BerthRefusal | null = cohort_refusal(given.cohort);
+    if (cohortRefused !== null) return Promise.reject(cohortRefused);
     // No token: a restart on the one the launcher holds from the last start, with its ids.
     const kept = given.token === null ? this.held.get(identity_normalise(given.user, given.cubeUrl)) : undefined;
     if (given.token === null && kept === undefined) return Promise.reject(new BerthRefusal(409, `${given.user}: no token to start a berth on; log in again`));

@@ -790,18 +790,3 @@ export function localPath_kind(local: string): LocalKind {
     return null;
   }
 }
-
-/**
- * Whether a token is one fond made (for callers that hold one from elsewhere).
- *
- * @param token - What was given.
- * @returns True when fond made it.
- *
- * @example
- * ```ts
- * if (!placed_isOwn(token)) refuse();
- * ```
- */
-export function placed_isOwn(token: unknown): token is PlacedPath {
-  return typeof token === 'object' && token !== null && RECORDS.has(token as PlacedPath);
-}

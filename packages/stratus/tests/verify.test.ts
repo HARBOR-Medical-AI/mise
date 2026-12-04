@@ -15,9 +15,10 @@ import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { ClusterStore } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
-import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster.js';
+import { type ClusterCommandContext } from '../src/commands/cluster.js';
 import { checkout_read } from '../src/cluster/adopt.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
+import { cluster_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const NODES: FakeNode[] = [0, 1, 2].map((n: number): FakeNode => ({ name: `harbor-cp-${n}`, zone: `AD-${n + 1}`, shape: 'VM.Standard.E5.Flex' }));

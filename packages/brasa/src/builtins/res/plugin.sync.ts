@@ -26,7 +26,7 @@
  *
  * Typical usage:
  * ```ts
- * const envelope: CommandEnvelope = await pluginSync_run(commandArgs_process(args, { booleanLongOptions: PLUGIN_BOOLEAN_FLAGS }), args);
+ * const envelope: CommandEnvelope = await pluginSync_run(commandArgs_process(args, { booleanLongOptions: ['plan', 'yes', 'offline', 'reset'] }), args);
  * ```
  *
  * Dependencies: salsa's plugin modules, the engine's question and sink, the
@@ -86,9 +86,6 @@ type Salsa = typeof import('@fnndsc/salsa');
 function salsa_load(): Promise<Salsa> {
   return import('@fnndsc/salsa');
 }
-
-/** Long flags of the plugin verbs that take no value. */
-export const PLUGIN_BOOLEAN_FLAGS: readonly string[] = ['plan', 'yes', 'offline', 'reset'];
 
 /** What each plan group reads as, in the order a plan lists them. */
 const GROUP_TITLES: Readonly<Record<SyncGroup, string>> = {
@@ -172,7 +169,7 @@ export async function plugin_addInteractive(parsed: ParsedArgs): Promise<Command
  *
  * @example
  * ```ts
- * await pluginSync_run(commandArgs_process(['sync', '--plan'], { booleanLongOptions: PLUGIN_BOOLEAN_FLAGS }), ['sync', '--plan']);
+ * await pluginSync_run(commandArgs_process(['sync', '--plan'], { booleanLongOptions: ['plan', 'yes', 'offline', 'reset'] }), ['sync', '--plan']);
  * ```
  */
 export async function pluginSync_run(parsed: ParsedArgs, words: readonly string[], seamsGiven?: SyncSeams): Promise<CommandEnvelope> {
@@ -253,7 +250,7 @@ export async function pluginSync_run(parsed: ParsedArgs, words: readonly string[
  *
  * @example
  * ```ts
- * await pluginValidate_run(commandArgs_process(['validate', './plugins', '--offline'], { booleanLongOptions: PLUGIN_BOOLEAN_FLAGS }));
+ * await pluginValidate_run(commandArgs_process(['validate', './plugins', '--offline'], { booleanLongOptions: ['plan', 'yes', 'offline', 'reset'] }));
  * ```
  */
 export async function pluginValidate_run(parsed: ParsedArgs, fetcher: typeof fetch = fetch): Promise<CommandEnvelope> {

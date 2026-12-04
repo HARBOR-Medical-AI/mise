@@ -212,21 +212,6 @@ export const stardateCommand = command_declare({
 });
 
 /**
- * `stardate` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `stardate`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_stardate(['2366-01-01']);
- * ```
- */
-export async function builtin_stardate(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(stardateCommand, args);
-}
-
-/**
  * Runs `stardate` on a date.
  *
  * @param words - The date's words, none for today.

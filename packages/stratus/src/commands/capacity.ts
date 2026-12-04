@@ -18,7 +18,7 @@
  */
 import chalk from 'chalk';
 import { envelope_error, envelope_ok, STRATUS_CAPACITY_MODEL_KIND, type CapacityModel, type CapacityRow, type CommandEnvelope } from '@fnndsc/menu';
-import { command_declare, declaredCommand_run, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import type { CloudAvailability, CloudDriver, CloudLimit, CloudShape } from '../cloud/driver.js';
 import { AnswerCache } from '../cache.js';
 import type { HarborCluster } from '../checkout/harborOci.js';
@@ -161,20 +161,4 @@ export function capacityCommand_make(context: CapacityCommandContext): CommandDe
     holds: [],
     handler: (args): Promise<CommandEnvelope> => capacity_answer(context, args.operands.families),
   });
-}
-
-/**
- * `capacity` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - Families, or none for the clusters' own.
- * @returns The envelope, with the `stratus.capacity` model, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await capacity_run(context, ['E5']);
- * ```
- */
-export async function capacity_run(context: CapacityCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(capacityCommand_make(context), [...args]);
 }

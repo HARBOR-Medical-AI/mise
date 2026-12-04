@@ -12,7 +12,6 @@
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** Data codewords per version at level L (1..10). */
 const DATA_CODEWORDS: ReadonlyArray<number> = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232, 274];
@@ -457,21 +456,6 @@ export const qrCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof QR_GRAMMAR>): Promise<CommandEnvelope> => qr_run(args.operands.text),
 });
-
-/**
- * `qr` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `qr`.
- * @returns The code, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_qr(['https://example.org']);
- * ```
- */
-export async function builtin_qr(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(qrCommand, args);
-}
 
 /**
  * Draws a QR code of the piped text, else the words.
