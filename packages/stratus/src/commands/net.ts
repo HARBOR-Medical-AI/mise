@@ -13,17 +13,18 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_NET_STATUS_MODEL_KIND, STRATUS_PROMPT_PURPOSES, type CommandEnvelope, type NetStatusRow } from '@fnndsc/menu';
 import { command_declare, declaredCommand_run, repl_confirm, repl_question, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import { plan_count, planCounts_alter, planCounts_words, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_NET_STATUS_MODEL_KIND, STRATUS_PROMPT_PURPOSES, type CommandEnvelope, type NetStatusRow } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { job_runFollowed } from './build.js';
+import { infraPlan_read, plan_count, planCounts_alter, planCounts_words, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
 import type { CloudDriver } from '../cloud/driver.js';
+import { NET_JOBS, netApplyRun_make, netPlanRun_make, netTeardownRun_make, standing_words, type NetDeps } from '../net/build.js';
 import { cidr_read, NET_RESOURCES, netSpec_diff, subnet_derive, type NetSpec } from '../net/spec.js';
 import { NET_NAME, type NetRecord, type NetStore } from '../net/state.js';
-import { netsFound_read, type FoundNet } from '../vm/found.js';
-import { NET_JOBS, netApplyRun_make, netPlanRun_make, netTeardownRun_make, standing_words, type NetDeps } from '../net/build.js';
-import { job_runFollowed } from './build.js';
 import { TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
+import { netsFound_read, type FoundNet } from '../vm/found.js';
 
 /** What `net` reads from the session. */
 export interface NetCommandContext {
@@ -230,7 +231,7 @@ function netNew_run(context: NetCommandContext, name: string, cidrText: string |
 function planKept_read(context: NetCommandContext, name: string): { plan: InfraPlan; counts: PlanCounts } | null {
   const text: string | null = context.store.file_read(name, 'plan.json');
   if (text === null) return null;
-  const plan: InfraPlan = JSON.parse(text) as InfraPlan;
+  const plan: InfraPlan = infraPlan_read(text, `${name}: plan.json`);
   return { plan, counts: plan_count(plan) };
 }
 

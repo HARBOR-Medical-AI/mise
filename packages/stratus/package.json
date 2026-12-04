@@ -73,6 +73,7 @@
     "oci-resourcemanager": "2.144.0",
     "oci-resourcesearch": "2.144.0",
     "oci-secrets": "2.144.0",
-    "oci-vault": "2.144.0"
+    "oci-vault": "2.144.0",
+    "zod": "^4.6.7"
   }
 }

@@ -26,13 +26,18 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
-import type { ChrisSecrets } from '../chris/compose.js';
-import { KeepFault } from '../cloud/keepFault.js';
+
+import { z } from 'zod';
+
+import { vmSpecYaml_parse, vmSpecYaml_render, type VmSpec } from './spec.js';
+import { chrisRecordSchema, type VmRecord, type VmStore } from './state.js';
+import { chrisSecretsSchema, type ChrisSecrets } from '../chris/compose.js';
 import { secrets_read, secrets_write } from '../chris/secrets.js';
-import { lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
-import type { VmSpec } from './spec.js';
-import type { VmRecord, VmStore } from './state.js';
+import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
+import { KeepFault } from '../cloud/keepFault.js';
+import { keptLockSchema, lock_adopt, lock_newer, lock_read, type KeptLock } from '../kept/lock.js';
+import { issue_say } from '../read.js';
+
 
 /** What a verb says of a VM whose SSH key neither the tenancy nor this host keeps. */
 export const VM_KEYLESS: string = 'the tenancy keeps no SSH key for it, and this host holds none: it was built before stratus kept keys in the tenancy, so the machine is not reached from here (vm keep <name>, on the host that holds its key, keeps it in the tenancy)';
@@ -48,6 +53,28 @@ export interface VmKept {
   /** Whether teardown is refused, and when that was set. */
   readonly lock?: KeptLock;
 }
+
+/** A declaration as a keep holds it: every field the cache renders, by type; the rest kept. */
+const vmSpecSchema = z.looseObject({
+  net: z.string(),
+  open: z.array(z.number()),
+  vcpu: z.number(),
+  memory: z.number(),
+  disk: z.number(),
+  data: z.number(),
+  dataBackup: z.enum(['daily', 'none']),
+  os: z.string(),
+  ssh: z.looseObject({ port: z.number(), user: z.string(), key: z.string(), on: z.boolean() }).optional(),
+});
+
+/** A VM's keep as the vault holds it, read back by its shape: whose it is, its key, its ChRIS, its declaration, its lock; what it does not name kept, at every depth. */
+const vmKeptSchema = z.looseObject({
+  vm: z.string(),
+  ssh: z.looseObject({ privateKey: z.string(), publicKey: z.string() }).optional(),
+  chris: z.looseObject({ record: chrisRecordSchema, secrets: chrisSecretsSchema }).optional(),
+  declared: z.looseObject({ spec: vmSpecSchema, at: z.string() }).optional(),
+  lock: keptLockSchema.optional(),
+});
 
 /**
  * Two keeps of one VM as one: each part from whichever holds it, the
@@ -67,7 +94,8 @@ export function vmKept_merge(vault: VmKept | null, here: VmKept): VmKept {
   const chris: VmKept['chris'] = here.chris === undefined ? vault?.chris : vault?.chris === undefined ? here.chris
     : here.chris.record.deployed >= vault.chris.record.deployed ? here.chris : vault.chris;
   const lock: KeptLock | undefined = lock_newer(here.lock, vault?.lock);
-  return { vm: here.vm, ...(ssh !== undefined ? { ssh } : {}), ...(chris !== undefined ? { chris } : {}), ...(declared !== undefined ? { declared } : {}), ...(lock !== undefined ? { lock } : {}) };
+  // What neither names is kept from both, this host's over the vault's: a field a newer stratus wrote survives an older one's round trip.
+  return { ...vault, ...here, vm: here.vm, ...(ssh !== undefined ? { ssh } : {}), ...(chris !== undefined ? { chris } : {}), ...(declared !== undefined ? { declared } : {}), ...(lock !== undefined ? { lock } : {}) };
 }
 
 /**
@@ -83,17 +111,39 @@ export async function vmKept_read(builder: CloudBuilder, name: string, region: s
   if (builder.keep_read === undefined) return null;
   const content: string | null = await builder.keep_read({ region, name: vmKeepName_derive(name) });
   if (content === null) return null;
-  let kept: VmKept;
+  let data: unknown;
   try {
-    kept = JSON.parse(content) as VmKept;
+    data = JSON.parse(content) as unknown;
   } catch {
     // The parser's own words quote what it could not parse, and that is a secret.
     throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a readable record`);
   }
-  if (kept === null || typeof kept !== 'object') throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
-  const sshBad: boolean = kept.ssh !== undefined && (typeof kept.ssh.privateKey !== 'string' || typeof kept.ssh.publicKey !== 'string');
-  if (kept.vm !== name || sshBad) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep`);
-  return kept;
+  // Read by its shape; the refusal names the secret, never what it holds.
+  const read = vmKeptSchema.safeParse(data);
+  if (!read.success) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (${issue_say(read.error)})`);
+  if (read.data.vm !== name) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (vm: names another VM)`);
+  const unread: string | null = read.data.declared === undefined ? null : declaredSpec_check(name, read.data.declared.spec);
+  if (unread !== null) throw new KeepFault(`${vmKeepName_derive(name)}: the tenancy's secret is not a VM's keep (declared.spec: ${unread})`);
+  return read.data;
+}
+
+/**
+ * Why a kept declaration would not read back as the VM's `spec.yaml`, by the
+ * rules that file is read by, so none is adopted that this host could not
+ * read back.
+ *
+ * @param name - The VM.
+ * @param spec - The declaration.
+ * @returns The field and a fixed reason (never the value), or null when it reads.
+ * @example
+ * declaredSpec_check('store', { ...spec, vcpu: 0 }); // 'vcpu does not read by the rules of spec.yaml'
+ */
+function declaredSpec_check(name: string, spec: VmSpec): string | null {
+  const read = vmSpecYaml_parse(vmSpecYaml_render(name, spec));
+  // The option word alone names the field: the parser's words go on to quote the value, which is never shown.
+  if (!('error' in read)) return null;
+  const word: string | undefined = /^spec\.yaml: --([a-z-]+)/.exec(read.error)?.[1];
+  return `${word ?? 'it'} does not read by the rules of spec.yaml`;
 }
 
 /**

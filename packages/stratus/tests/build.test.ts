@@ -631,6 +631,14 @@ describe('the controller readout', () => {
     expect(clusterRun_derive({ ...job, id: 'd-build' } as JobRecord)).toBe('build');
   });
 
+  it('says a kept verify that does not read as kept and unread, never as none', () => {
+    const store_with = (verifyText: string | null): ClusterStore => ({ record_read: (): ClusterRecord => record_of(), file_read: (_name: string, file: string): string | null => (file === 'verify.json' ? verifyText : null), spec_read: (): null => null, folder_derive: (): string => '/nowhere' }) as unknown as ClusterStore;
+    const unread = clusterReadout_build(cluster_with({ run: 'done' }), store_with('{"at":"x","checks":{}}'), undefined).verify;
+    expect(unread?.checks).toEqual([expect.objectContaining({ name: 'verify.json', ok: null, how: 'reads' })]);
+    expect(unread?.checks[0]?.detail).toMatch(/^not readable: checks: /);
+    expect(clusterReadout_build(cluster_with({ run: 'done' }), store_with(null), undefined).verify).toBeNull();
+  });
+
   it('names what is refused on each kind of cluster', () => {
     expect(refusals_derive(cluster_with({}, 'checkout'), null)).toEqual({ build: 'read from a harbor-oci checkout, not built here', teardown: 'read from a harbor-oci checkout, not built here' });
     // An adopted cluster is torn down as a built one is: the lock is its only guard.

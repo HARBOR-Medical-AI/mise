@@ -10,7 +10,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import { netSpecYaml_parse, netSpecYaml_render, type NetSpec } from './spec.js';
-import { SpecStore, type KeptRecord } from '../kept/specStore.js';
+import { keptRecordSchema, SpecStore, type KeptRecord } from '../kept/specStore.js';
 
 /**
  * What `state.json` holds: the network's name (and its place's, an OCI
@@ -60,6 +60,6 @@ export class NetStore extends SpecStore<NetSpec, NetRecord> {
    * @param root - The folder the networks live in.
    */
   constructor(root: string) {
-    super(root, { noun: 'network', render: netSpecYaml_render, parse: netSpecYaml_parse });
+    super(root, { noun: 'network', render: netSpecYaml_render, parse: netSpecYaml_parse }, keptRecordSchema);
   }
 }

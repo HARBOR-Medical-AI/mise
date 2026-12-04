@@ -9,8 +9,11 @@
  *
  * @module
  */
+import { z } from 'zod';
+
 import type { ClusterSpec } from '../cluster/spec.js';
 import type { PlatformManifest } from '../installer/installer.js';
+import { json_read } from '../read.js';
 
 /** One check the build makes before it starts. */
 export interface PreflightCheck {
@@ -33,17 +36,49 @@ export interface PlanRow {
   changes?: ReadonlyArray<{ path: string; before: string | null; after: string | null }>;
 }
 
-/**
- * An infrastructure plan, as the operator is asked about it.
- *
- * @property ref - The cloud's handle on it, for the apply (OCI: the plan job's id).
- * @property rows - Each change.
- */
+/** An infrastructure plan, as the operator is asked about it. */
 export interface InfraPlan {
+  /** The cloud's handle on it, for the apply (OCI: the plan job's id). */
   ref: string;
+  /** Each change. */
   rows: ReadonlyArray<PlanRow>;
   /** The stack the plan was made in, when the plan made one. */
   stackRef?: string;
+}
+
+/** One change of a plan as stratus reads it back from where it kept it; anything else the plan carries is kept. */
+const planRowSchema = z.looseObject({
+  action: z.enum(['create', 'change', 'destroy']),
+  kind: z.string(),
+  name: z.string(),
+  drift: z.boolean().optional(),
+  type: z.string().optional(),
+  changes: z.array(z.looseObject({ path: z.string(), before: z.string().nullable(), after: z.string().nullable() })).optional(),
+});
+
+/** A plan as stratus reads it back: its handle, its rows, and the stack it was made in. */
+const infraPlanSchema = z.looseObject({
+  ref: z.string(),
+  rows: z.array(planRowSchema),
+  stackRef: z.string().optional(),
+});
+
+/**
+ * Reads a plan kept on this host (`plan.json`) by its shape, whole: a plan
+ * with one malformed row is refused, never counted short.
+ *
+ * @param text - The kept plan's text.
+ * @param what - What it is, for the refusal (`store: plan.json`).
+ * @returns The plan.
+ * @throws {ReadRefusal} When it does not read as a plan.
+ *
+ * @example
+ * ```ts
+ * const plan: InfraPlan = infraPlan_read(planText, `${name}: plan.json`);
+ * ```
+ */
+export function infraPlan_read(text: string, what: string): InfraPlan {
+  return json_read(text, infraPlanSchema, what);
 }
 
 /** A plan's counts: a resource both destroyed and created is replaced, drift is apart from real change. */

@@ -22,29 +22,30 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, taskState_isOver, STRATUS_VM_LIMITS_MODEL_KIND, STRATUS_VM_STATE_EVENT, STRATUS_VM_STATUS_MODEL_KIND, type CommandEnvelope, type VmState, type VmStatusRow, STRATUS_PROMPT_PURPOSES, STRATUS_VM_STEP_EVENT, type VmStepEvent } from '@fnndsc/menu';
 import { command_declare, declaredCommand_run, hostProcess_refusal, repl_confirm, repl_question, runner_get, sink_dataLine, sink_get, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import { plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
-import { keepFailure_describe } from '../cloud/keepFault.js';
-import type { VmRemote } from '../vm/remote.js';
-import { sshArgs_build } from '../vm/remote.js';
-import { vmPorts_open as vmPorts_openOf, vmLimits_derive, vmLimits_lines, vmSpec_dataLoss, vmSpec_diff, vmSpec_read, vmSsh_words, sshKeyFile_resolve, type VmSpec } from '../vm/spec.js';
-import { VM_HOST_JOB, vmHost_current, vmHost_owed, vmHostRun_make } from '../vm/host.js';
-import type { CloudShape } from '../cloud/driver.js';
-import { CHRIS_PORTER_TAG, CHRIS_URL_TAG, VM_NAME, type VmRecord, type VmStore } from '../vm/state.js';
-import { vmsFound_read, vmTakeover_run, type FoundVm } from '../vm/found.js';
-import { VM_KEYLESS, vmKey_held, vmKeyless_is, vmKept_read, vmKept_write, vmLock_adopt } from '../vm/keep.js';
-import { lock_read, lock_where, lockKept_is } from '../kept/lock.js';
-import { cost_words, planFile_derive, VM_JOBS, vmApplyRun_make, vmNet_read, vmPlanRun_make, vmTeardownRun_make, type VmCost, type VmDeps, type VmPart } from '../vm/build.js';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, taskState_isOver, STRATUS_VM_LIMITS_MODEL_KIND, STRATUS_VM_STATE_EVENT, STRATUS_VM_STATUS_MODEL_KIND, type CommandEnvelope, type VmState, type VmStatusRow, STRATUS_PROMPT_PURPOSES, STRATUS_VM_STEP_EVENT, type VmStepEvent } from '@fnndsc/menu';
+import chalk from 'chalk';
+
 import { job_runFollowed } from './build.js';
 import { flags_map } from './declared.js';
-import { STEPS_SOURCE } from '../cluster/steps.js';
-import { VM_GROW_JOB, vmGrowRun_make, vmPlan_judge, type VmPlanJudged } from '../vm/resize.js';
-import { tasks_granted, tierRefusal_get } from '../tier.js';
-import { shWord_write } from '../vm/quoting.js';
-import { vmCache_reconcile, vmStands_refresh, type VmTenancyContext } from '../vm/truth.js';
 import { cost_line, cost_read, costChange_words, vmCost_run } from './vmCost.js';
+import { infraPlan_read, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan, type PlanCounts } from '../cloud/builder.js';
+import type { CloudShape } from '../cloud/driver.js';
+import { KeepFault, keepFailure_describe } from '../cloud/keepFault.js';
+import { STEPS_SOURCE } from '../cluster/steps.js';
+import { lock_read, lock_where, lockKept_is } from '../kept/lock.js';
+import { tasks_granted, tierRefusal_get } from '../tier.js';
+import { cost_words, planFile_derive, VM_JOBS, vmApplyRun_make, vmNet_read, vmPlanRun_make, vmTeardownRun_make, type VmCost, type VmDeps, type VmPart } from '../vm/build.js';
+import { vmsFound_read, vmTakeover_run, type FoundVm } from '../vm/found.js';
+import { VM_HOST_JOB, vmHost_current, vmHost_owed, vmHostRun_make } from '../vm/host.js';
+import { VM_KEYLESS, vmKey_held, vmKeyless_is, vmKept_read, vmKept_write, vmLock_adopt } from '../vm/keep.js';
+import { shWord_write } from '../vm/quoting.js';
+import type { VmRemote } from '../vm/remote.js';
+import { sshArgs_build } from '../vm/remote.js';
+import { VM_GROW_JOB, vmGrowRun_make, vmPlan_judge, type VmPlanJudged } from '../vm/resize.js';
+import { vmPorts_open as vmPorts_openOf, vmLimits_derive, vmLimits_lines, vmSpec_dataLoss, vmSpec_diff, vmSpec_read, vmSsh_words, sshKeyFile_resolve, type VmSpec } from '../vm/spec.js';
+import { CHRIS_PORTER_TAG, CHRIS_URL_TAG, VM_NAME, type VmRecord, type VmStore } from '../vm/state.js';
+import { vmCache_reconcile, vmStands_refresh, type VmTenancyContext } from '../vm/truth.js';
 
 /** What `vm` reads from the session: the tenancy's, and how a VM is reached. */
 export interface VmCommandContext extends VmTenancyContext {
@@ -521,7 +522,7 @@ async function vmPlan_run(context: VmCommandContext, named: string | undefined):
 function planKept_read(context: VmCommandContext, name: string, part: VmPart): { plan: InfraPlan; counts: PlanCounts } | null {
   const text: string | null = context.store.file_read(name, planFile_derive(part));
   if (text === null) return null;
-  const plan: InfraPlan = JSON.parse(text) as InfraPlan;
+  const plan: InfraPlan = infraPlan_read(text, `${name}: ${planFile_derive(part)}`);
   return { plan, counts: plan_count(plan) };
 }
 
@@ -1011,14 +1012,16 @@ async function lock_keep(context: VmCommandContext, name: string): Promise<strin
  *
  * @param context - The session.
  * @param name - The VM.
- * @returns Its record after the read; this host's as it was when the vault does not answer.
+ * @returns Its record after the read; this host's as it was when the vault does not answer; the refusal when its keep does not read whole.
  */
-async function lock_refresh(context: VmCommandContext, name: string): Promise<VmRecord> {
+async function lock_refresh(context: VmCommandContext, name: string): Promise<VmRecord | string> {
   const record: VmRecord = context.store.record_read(name) as VmRecord;
   if (context.builder?.keep_read === undefined) return record;
   try {
     vmLock_adopt(context.store, name, await vmKept_read(context.builder, name, record.region));
-  } catch {
+  } catch (error: unknown) {
+    // A keep that does not read whole stops it: its lock is not known, and this host's is not taken for it.
+    if (error instanceof KeepFault) return error.message;
     // The vault did not answer: the lock stays as last read.
   }
   return context.store.record_read(name) as VmRecord;
@@ -1038,7 +1041,9 @@ async function vmTeardown_run(context: VmCommandContext, named: string, all: boo
   const { name, record, spec } = need;
   if (need.said !== '') sink_dataLine(need.said.trimEnd());
   if (record.machineStackRef === undefined && (!all || record.dataStackRef === undefined)) return envelope_ok(`${name}: nothing of it ${all ? 'is built' : 'but its kept data is built (vm teardown --all takes that)'}\n`);
-  if ((await lock_refresh(context, name)).protected === true) return envelope_error('', undefined, `vm teardown: ${name}: protected (vm protect ${name} off)\n`);
+  const locked: VmRecord | string = await lock_refresh(context, name);
+  if (typeof locked === 'string') return envelope_error('', undefined, `vm teardown: ${name}: ${locked}\n`);
+  if (locked.protected === true) return envelope_error('', undefined, `vm teardown: ${name}: protected (vm protect ${name} off)\n`);
   const refused: CommandEnvelope | null = tierRefusal_get('vm teardown');
   if (refused !== null) return refused;
   const deps = deps_make(context);

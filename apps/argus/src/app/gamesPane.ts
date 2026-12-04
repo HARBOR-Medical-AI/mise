@@ -6,6 +6,8 @@
  * A module of the host, shaped as the HELP pane's: the host hands in its
  * spawn and placement verbs.
  */
+import type { GamesShow } from '@fnndsc/menu';
+
 import { GamesPanel, program_isName } from '../features/games/panel.js';
 import type { HostContext } from './hostContext.js';
 import type { HelpPaneHooks } from './helpPane.js';
@@ -16,7 +18,7 @@ export interface GamesPaneModule {
   /** Builds one GAMES pane. */
   instance_build: (id: string) => PaneInstance;
   /** Runs a program the kernel named, on the GAMES pane on stage or a new one beside the focused pane; returns what happened, for the console. */
-  show: (data: unknown) => string;
+  show: (data: GamesShow) => string;
 }
 
 /**
@@ -45,9 +47,9 @@ export function gamesPane_wire(context: Pick<HostContext, 'layout' | 'panels' | 
     };
   };
 
-  const show = (data: unknown): string => {
-    const program: unknown = typeof data === 'object' && data !== null ? (data as { program?: unknown }).program : undefined;
-    if (typeof program !== 'string' || !program_isName(program)) return `games: no program named ${String(program)}`;
+  const show = (data: GamesShow): string => {
+    const program: string = data.program;
+    if (!program_isName(program)) return `games: no program named ${program}`;
     const standing: string | undefined = panels.ids('games').find((id: string): boolean => layout.panes_shown().includes(id));
     if (standing !== undefined) {
       layout.focus_set(standing);

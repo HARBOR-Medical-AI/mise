@@ -18,14 +18,16 @@
  * @module
  */
 import { join } from 'node:path';
+
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import { CHRIS_RELEASE, CHRIS_WAITS, chrisWork_cluster, hostRun_spawn, type ChrisCall, type ChrisWaits, type ChrisWork, type HostRun } from '../kube/chris.js';
-import type { VerifyReach } from '../commands/verify.js';
-import { planCounts_alter, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraOutputs, type InfraPlan, type PreflightCheck } from '../cloud/builder.js';
-import type { Installer, InstallerHost, InstallerIds, InstallStatus, PlatformManifest } from '../installer/installer.js';
+
 import { specNodes_build, type ClusterSpec, type SpecNode } from './spec.js';
 import type { ClusterRecord, ClusterStore, StepRecord } from './state.js';
 import { verify_run, verifyChecks_keep, type VerifyCheck } from './verify.js';
+import { infraPlan_read, planCounts_alter, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraOutputs, type InfraPlan, type PreflightCheck } from '../cloud/builder.js';
+import type { VerifyReach } from '../commands/verify.js';
+import { platformManifests_read, type Installer, type InstallerHost, type InstallerIds, type InstallStatus, type PlatformManifest } from '../installer/installer.js';
+import { CHRIS_RELEASE, CHRIS_WAITS, chrisWork_cluster, hostRun_spawn, type ChrisCall, type ChrisWaits, type ChrisWork, type HostRun } from '../kube/chris.js';
 
 /** The build's steps, in order: the machine, then ChRIS on it. */
 export const BUILD_STEPS: ReadonlyArray<string> = ['compartment', 'preflight', 'cluster', 'iso', 'infra-plan', 'infra-apply', 'dns', 'manifests', 'hosts', 'run', 'postinstall', 'verify', 'chris-deploy', 'chris-seed', 'smoke'];
@@ -246,7 +248,7 @@ const STEP_WORK: Readonly<Record<string, (call: StepCall) => Promise<string>>> =
     if (record.ids['appliedAt'] !== undefined) return `already applied: ${record.ids['stackRef'] ?? ''}`;
     const text: string | null = call.deps.store.file_read(call.name, 'plan.json');
     if (text === null) throw new Error('no plan recorded: infra-plan has not been done');
-    const plan: InfraPlan = JSON.parse(text) as InfraPlan;
+    const plan: InfraPlan = infraPlan_read(text, `${call.name}: plan.json`);
     const outputs: InfraOutputs = await call.deps.builder.infra_apply({ cluster: call.name, plan, region: record.region, ...(record.ids['stackRef'] !== undefined ? { stackRef: record.ids['stackRef'] } : {}) }, call);
     call.remember({ stackRef: outputs.stackRef, apiIp: outputs.apiIp, apiIntIp: outputs.apiIntIp, appsIp: outputs.appsIp, appliedAt: new Date().toISOString() });
     // The manifests the stack made, for the manifests step, kept with the cluster.
@@ -262,7 +264,7 @@ const STEP_WORK: Readonly<Record<string, (call: StepCall) => Promise<string>>> =
   manifests: async (call: StepCall): Promise<string> => {
     const text: string | null = call.deps.store.file_read(call.name, 'manifests.json');
     if (text === null) throw new Error('no manifests recorded: infra-apply has not been done');
-    const manifests: PlatformManifest[] = JSON.parse(text) as PlatformManifest[];
+    const manifests: PlatformManifest[] = platformManifests_read(text, `${call.name}: manifests.json`);
     await call.deps.installer.manifests_upload(ids_need(call.record()), manifests);
     call.log(`sent ${manifests.map((manifest: PlatformManifest): string => manifest.name).join(', ')}`);
     return `${manifests.length} platform manifests sent`;

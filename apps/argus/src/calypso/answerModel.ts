@@ -22,7 +22,7 @@
  * @module
  */
 
-import { ansi_strip } from '@fnndsc/menu';
+import { ansi_strip, ANSWER_MODEL_KINDS, fsListings_read } from '@fnndsc/menu';
 
 /**
  * An answer as these readings see it: its envelopes, each with what it rendered and the model it carries.
@@ -50,6 +50,12 @@ export interface Listed {
   readonly path: string;
   /** What it holds. */
   readonly items: ReadonlyArray<{ name: string; type: string; status?: string; title?: string }>;
+  /** Whether it was read afresh, when the listing says. */
+  readonly fresh?: boolean;
+  /** What of the folder could not be read, when a partial read kept the rest. */
+  readonly unread?: string;
+  /** Its entries left out for not reading, as `#<n>: why`. */
+  readonly skipped?: ReadonlyArray<string>;
 }
 
 /**
@@ -105,7 +111,10 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
 }
 
 /**
- * The listings an `ls` answered.
+ * The listings an `ls` answered, each block and entry read by shape
+ * (`fsListings_read`): a malformed block or entry is left out, every other
+ * one kept, each block carrying its freshness, what of it went unread and
+ * the entries left out. A listing of which no block reads is passed over.
  *
  * @param answer - The answer.
  * @returns Them, or none.
@@ -117,8 +126,11 @@ export function answerModel_extract<T>(answer: AnswerEnvelopes, kind: string, pa
  */
 export function answerListings_extract(answer: AnswerEnvelopes): Listed[] {
   for (const envelope of answer.envelopes) {
-    if (envelope.model?.kind !== 'fs.listing' || !Array.isArray(envelope.model.data)) continue;
-    return (envelope.model.data as unknown[]).filter((one: unknown): one is Listed => typeof one === 'object' && one !== null && typeof (one as { path?: unknown }).path === 'string' && Array.isArray((one as { items?: unknown }).items));
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsListing) continue;
+    const read = fsListings_read(envelope.model.data);
+    // A listing none of whose blocks reads is passed over for a later one, as a model of the wrong shape is.
+    if (read.blocks.length === 0 && read.skipped.length > 0) continue;
+    return read.blocks.slice();
   }
   return [];
 }

@@ -23,8 +23,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+
+import { z } from 'zod';
+
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
-import { file_writeAtomic, KeptFolders } from '../kept/specStore.js';
+import { file_writeAtomic, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';
@@ -47,8 +50,6 @@ export interface StepRecord {
  * @property baseDomain - The DNS zone its cluster's names live under.
  * @property steps - Each step's history, by name.
  * @property ids - What the build recorded for later steps (the installer's ids, the stack's, the ISO object).
- * @property billingAccepted - When the operator answered yes to the cost of the first billing step.
- * @property buildAccepted - When the operator answered yes to what a build makes before it bills (the compartment, the records at Red Hat, the discovery ISO and its link, the plan).
  * @property compartmentId - The compartment its resources live in, when known.
  * @property adopted - Where it was adopted from, and when: built elsewhere, never built on here.
  * @property gone - When its teardown removed what it built.
@@ -63,7 +64,9 @@ export interface ClusterRecord {
   baseDomain: string;
   steps: Record<string, StepRecord>;
   ids: Record<string, string>;
+  /** When the operator answered yes to the cost of the first billing step. */
   billingAccepted?: string;
+  /** When the operator answered yes to what a build makes before it bills (the compartment, the records at Red Hat, the discovery ISO and its link, the plan). */
   buildAccepted?: string;
   compartmentId?: string;
   /** When its spec was last declared again (`cluster new` on a kept cluster); after a build, the build has a change to plan. */
@@ -128,13 +131,20 @@ export const CLUSTER_TAG: string = 'mise-cluster';
 /** A cluster name is a DNS label: lower-case letters, digits and hyphens, at most 54. */
 export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
 
+/** A cluster's `state.json` as it is read back: what every record carries, its domain, its steps and the handles a build reads; the rest kept. */
+const clusterRecordSchema = keptRecordSchema.extend({
+  baseDomain: z.string(),
+  steps: z.record(z.string(), z.looseObject({ state: z.enum(['not done', 'running', 'done', 'failed']) })),
+  ids: z.record(z.string(), z.string()),
+});
+
 /** The clusters this daemon builds, on its host. */
 export class ClusterStore extends KeptFolders<ClusterRecord> {
   /**
    * @param root - The folder the clusters live in.
    */
   constructor(root: string) {
-    super(root, (): string => 'cluster');
+    super(root, (): string => 'cluster', clusterRecordSchema);
   }
 
   /**

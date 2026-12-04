@@ -8,9 +8,9 @@
 import type { SessionNotes } from '@fnndsc/menu';
 
 import type { GroupSnapshot } from './dormant.js';
+import { answerListings_extract, type Listed } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { DRAWER_CHORDS, VERB_LINES, type DrawerChord } from '../console/argusLang.js';
-import type { FsListingEntry } from '../features/files/entries.js';
 import { TILE_ABOUT, type TileAbout } from '../features/launcher/about.js';
 import type { LauncherRow, LauncherTile } from '../features/launcher/panel.js';
 
@@ -62,24 +62,17 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
       hooks.notes_latest(),
       hooks.contribution?.() ?? Promise.resolve({ afterFiles: [], afterPanes: [] }),
     ]);
-    let entries: FsListingEntry[] = [];
-    let homePath: string = '~';
-    for (const envelope of home.envelopes) {
-      if (envelope.model?.kind !== 'fs.listing') continue;
-      const listings = envelope.model.data as Array<{ path?: unknown; items?: unknown }>;
-      const first = listings[0];
-      if (first !== undefined && Array.isArray(first.items)) {
-        entries = first.items as FsListingEntry[];
-        if (typeof first.path === 'string') homePath = first.path;
-      }
-    }
-    const folders: FsListingEntry[] = entries.filter((entry: FsListingEntry): boolean => entry.type === 'dir');
+    // The home listing read by shape: a malformed entry is left out, never cast.
+    const first: Listed | undefined = answerListings_extract(home)[0];
+    const entries: Listed['items'] = first?.items ?? [];
+    const homePath: string = first?.path ?? '~';
+    const folders: Listed['items'] = entries.filter((entry): boolean => entry.type === 'dir');
     const desktops: GroupSnapshot[] = hooks.desktops();
 
     const files: LauncherTile = {
       key: 'files', name: 'FILES', hue: '--harvestgold', numeral: '2',
       figures: [{ text: `${entries.length} ENTRIES` }],
-      rows: folders.slice(0, 5).map((entry: FsListingEntry): LauncherRow => ({
+      rows: folders.slice(0, 5).map((entry): LauncherRow => ({
         text: entry.name,
         open: (): void => hooks.home_cd(homePath.endsWith('/') ? `${homePath}${entry.name}` : `${homePath}/${entry.name}`),
       })),

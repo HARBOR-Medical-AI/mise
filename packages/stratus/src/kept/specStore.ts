@@ -23,6 +23,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { z } from 'zod';
+
+import { json_read, ReadRefusal } from '../read.js';
+
 /** What every kept record carries. */
 export interface KeptRecord {
   name: string;
@@ -61,6 +65,17 @@ export function file_writeAtomic(file: string, text: string): void {
 const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
 
 /**
+ * What every kept record's `state.json` must read as: what it keeps, when it
+ * was made, where, when last declared. The rest is the store's, kept.
+ */
+export const keptRecordSchema = z.looseObject({
+  name: z.string(),
+  created: z.string(),
+  region: z.string(),
+  declared: z.string().optional(),
+});
+
+/**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
  * per name, its record in `state.json` written whole and owner-only, its own
  * files beside it. A change to a record not kept is refused in the kind's noun.
@@ -69,8 +84,9 @@ export abstract class KeptFolders<Record extends { name: string }> {
   /**
    * @param root - The folder they live in.
    * @param recordNoun - What is kept, in a word (`cluster`, `network`), for the refusals; read only when one is made.
+   * @param recordSchema - What its `state.json` must read as: every field the store reads, by type; the rest kept.
    */
-  constructor(readonly root: string, recordNoun: () => string) {
+  constructor(readonly root: string, recordNoun: () => string, readonly recordSchema: z.ZodType<Record>) {
     RECORD_NOUNS.set(this, recordNoun);
   }
 
@@ -95,11 +111,16 @@ export abstract class KeptFolders<Record extends { name: string }> {
    *
    * @param name - Its name.
    * @returns Its record, or null when none is kept.
+   * @throws {ReadRefusal} When its `state.json` does not read as the store's record, or names another: refused by the file, never quoted.
    */
   record_read(name: string): Record | null {
     const file: string = path.join(this.folder_derive(name), 'state.json');
     if (!fs.existsSync(file)) return null;
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as Record;
+    // Read by shape: a state that does not read is refused by its file, not failing later as `undefined`.
+    const record: Record = json_read(fs.readFileSync(file, 'utf-8'), this.recordSchema, file);
+    // A record naming another would be written back to that other's folder.
+    if (record.name !== name) throw new ReadRefusal(file, 'name: names another');
+    return record;
   }
 
   /**
@@ -156,10 +177,11 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
   /**
    * @param root - The folder they live in.
    * @param codec - How their spec is written and read.
+   * @param recordSchema - What a record's `state.json` must read as.
    */
-  constructor(root: string, protected readonly codec: SpecCodec<Spec>) {
+  constructor(root: string, protected readonly codec: SpecCodec<Spec>, recordSchema: z.ZodType<Record>) {
     // The codec's noun, read only when a refusal says it.
-    super(root, (): string => codec.noun);
+    super(root, (): string => codec.noun, recordSchema);
   }
 
   /**
@@ -169,13 +191,15 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
    * @param spec - Its spec.
    * @param region - The region a new one is built in.
    * @returns Its record.
+   * @throws {ReadRefusal} When its kept record does not read; its spec is then left as it was.
    */
   declare(name: string, spec: Spec, region: string): Record {
+    // The kept record is read first: one that does not read refuses the declaration before its spec is replaced.
+    const kept: Record | null = this.record_read(name);
     const folder: string = this.folder_derive(name);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
     const now: string = new Date().toISOString();
-    const kept: Record | null = this.record_read(name);
     if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
     const record = { name, created: now, region, declared: now } as Record;
     this.record_write(record);

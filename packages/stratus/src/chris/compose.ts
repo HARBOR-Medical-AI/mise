@@ -30,6 +30,8 @@
  * @module
  */
 import * as yaml from 'js-yaml';
+import { z } from 'zod';
+
 import { CHRIS_IMAGES, PORTER_DIST_TAG, type ChrisProfile } from './profiles.js';
 
 /** What a deploy keeps secret, generated once and reused by every replay. */
@@ -45,6 +47,17 @@ export interface ChrisSecrets {
   /** What porter carries to the berth launcher; made by the first deploy with berths. */
   launcherSecret?: string;
 }
+
+/** A deploy's secrets as they are kept, read back by their shape (a refusal never quotes them). */
+export const chrisSecretsSchema = z.looseObject({
+  djangoKey: z.string(),
+  postgresPassword: z.string(),
+  pfconSecretKey: z.string(),
+  pfconPassword: z.string(),
+  adminPassword: z.string(),
+  porterSecret: z.string().optional(),
+  launcherSecret: z.string().optional(),
+});
 
 /** Berths behind porter, as a deploy puts them up. */
 export interface ChrisBerths {

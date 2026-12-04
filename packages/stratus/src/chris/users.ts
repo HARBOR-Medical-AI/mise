@@ -10,10 +10,15 @@
  * @module
  */
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import type { BuildCall } from '../cloud/builder.js';
-import { vmRemote_open, type RemoteAnswer, type VmRemote } from '../vm/remote.js';
-import type { DeployDeps } from './deploy.js';
+import { z } from 'zod';
+
 import { CHRIS_DIR } from './compose.js';
+import type { DeployDeps } from './deploy.js';
+import type { BuildCall } from '../cloud/builder.js';
+import { json_read } from '../read.js';
+import { vmRemote_open, type RemoteAnswer, type VmRemote } from '../vm/remote.js';
+
+
 
 /** The account asked for, with the groups it joins beside `all_users` (every account's). */
 export interface UserAsk {
@@ -204,11 +209,11 @@ export function userAnswer_parse(stdout: string): UserAnswer | null {
   const [, kind = '', ...rest] = line.split(' ');
   const value: string = rest.join(' ');
   if (kind === 'added') return { kind: 'added' };
-  if (kind === 'exists') return { kind: 'exists', email: JSON.parse(value) as string };
-  if (kind === 'email-taken') return { kind: 'emailTaken', username: JSON.parse(value) as string };
+  if (kind === 'exists') return { kind: 'exists', email: json_read(value, z.string(), 'chris user: the email it holds') };
+  if (kind === 'email-taken') return { kind: 'emailTaken', username: json_read(value, z.string(), 'chris user: who holds the email') };
   if (kind === 'changed') return { kind: 'changed' };
   if (kind === 'absent') return { kind: 'absent' };
-  if (kind === 'no-group') return { kind: 'noGroup', groups: JSON.parse(value) as string[] };
+  if (kind === 'no-group') return { kind: 'noGroup', groups: json_read(value, z.array(z.string()), 'chris user: the groups missing') };
   return null;
 }
 

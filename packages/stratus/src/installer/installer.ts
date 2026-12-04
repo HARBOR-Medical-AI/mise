@@ -11,6 +11,9 @@
  *
  * @module
  */
+import { z } from 'zod';
+
+import { json_read } from '../read.js';
 
 /** The installer's handles on a cluster. */
 export interface InstallerIds {
@@ -48,6 +51,24 @@ export interface InstallStatus {
 export interface PlatformManifest {
   name: string;
   content: string;
+}
+
+/**
+ * Reads the platform manifests a cluster keeps on this host, whole: one that
+ * does not read refuses them all, so none is sent short.
+ *
+ * @param text - The kept file's text.
+ * @param what - What it is, for the refusal (`trial: manifests.json`).
+ * @returns The manifests.
+ * @throws {ReadRefusal} When they do not read.
+ *
+ * @example
+ * ```ts
+ * const manifests: PlatformManifest[] = platformManifests_read(text, `${name}: manifests.json`);
+ * ```
+ */
+export function platformManifests_read(text: string, what: string): PlatformManifest[] {
+  return json_read(text, z.array(z.object({ name: z.string(), content: z.string() })), what);
 }
 
 /** The cluster's administrator sign-in, kept on the host only. */

@@ -12,7 +12,29 @@
  *
  * @module
  */
+import { z } from 'zod';
+
 import type { Installer, InstallerCredentials, InstallerHost, InstallerIds, InstallStatus, PlatformManifest } from './installer.js';
+import { json_read, jsonRows_read } from '../read.js';
+
+/**
+ * What Red Hat's answers read as: the fields stratus reads, the rest kept.
+ * A field Red Hat answers as null today is taken as absent (a cluster's
+ * `status_info`, its `progress` and `total_percentage` while it is new).
+ */
+export const ASSISTED_ANSWERS = {
+  token: z.looseObject({ access_token: z.string(), expires_in: z.number() }),
+  error: z.looseObject({ reason: z.string().nullish() }),
+  pullSecret: z.looseObject({ auths: z.record(z.string(), z.unknown()).nullish() }),
+  made: z.looseObject({ id: z.string() }),
+  // Only what the duplicate check compares, of any type: a row is never left out of it for a field it does not read.
+  clusterListed: z.looseObject({ name: z.unknown().optional(), base_dns_domain: z.unknown().optional() }),
+  image: z.looseObject({ url: z.string(), expires_at: z.string().nullish() }),
+  manifestListed: z.looseObject({ folder: z.string(), file_name: z.string() }),
+  host: z.looseObject({ id: z.string(), requested_hostname: z.string().nullish(), status: z.string(), role: z.string().nullish(), created_at: z.string().nullish() }),
+  cluster: z.looseObject({ status: z.string(), status_info: z.string().nullish(), progress: z.looseObject({ total_percentage: z.number().nullish() }).nullish() }),
+  credentials: z.looseObject({ username: z.string(), password: z.string(), console_url: z.string() }),
+};
 
 /** Red Hat's token endpoint. */
 export const RED_HAT_SSO_URL: string = 'https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token';
@@ -84,7 +106,7 @@ export class AssistedInstaller implements Installer {
     const answer = await this.fetchFn(RED_HAT_SSO_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
     const text: string = await answer.text();
     if (answer.status !== 200) throw new InstallerError(answer.status, `Red Hat token: HTTP ${answer.status}`);
-    const json = JSON.parse(text) as { access_token: string; expires_in: number };
+    const json = json_read(text, ASSISTED_ANSWERS.token, 'Red Hat token');
     this.token = { value: json.access_token, until: Date.now() + json.expires_in * 1000 };
     return this.token.value;
   }
@@ -106,9 +128,10 @@ export class AssistedInstaller implements Installer {
     });
     const text: string = await answer.text();
     if (!ok.includes(answer.status)) {
-      let reason: string = text.slice(0, 200);
-      try { reason = (JSON.parse(text) as { reason?: string }).reason ?? reason; } catch { /* not JSON */ }
-      throw new InstallerError(answer.status, `${method} ${url.replace(ASSISTED_API, '')}: HTTP ${answer.status}: ${reason}`);
+      // Red Hat's reason alone, when it words one: never the rest of the answer, which may carry what was sent.
+      let reason: string | null = null;
+      try { reason = json_read(text, ASSISTED_ANSWERS.error, 'Red Hat refusal').reason ?? null; } catch { /* no reason worded: the call and its status alone */ }
+      throw new InstallerError(answer.status, `${method} ${url.replace(ASSISTED_API, '')}: HTTP ${String(answer.status)}${reason === null ? '' : `: ${reason}`}`);
     }
     return text;
   }
@@ -116,38 +139,44 @@ export class AssistedInstaller implements Installer {
   /** The account's pull secret, fetched now and never kept. */
   private async pullSecret_get(): Promise<string> {
     const text: string = await this.call('POST', `${OCM_API}/api/accounts_mgmt/v1/access_token`, [200], {});
-    const secret = JSON.parse(text) as { auths?: Record<string, unknown> };
-    if (secret.auths === undefined || Object.keys(secret.auths).length === 0) throw new Error('Red Hat gave no pull secret for this account');
+    const secret = json_read(text, ASSISTED_ANSWERS.pullSecret, 'Red Hat pull secret');
+    if (secret.auths === undefined || secret.auths === null || Object.keys(secret.auths).length === 0) throw new Error('Red Hat gave no pull secret for this account');
     return text;
   }
 
   async cluster_create(request: { name: string; baseDomain: string; version: string; controlPlaneCount: number }): Promise<InstallerIds> {
-    const existing = JSON.parse(await this.call('GET', `${ASSISTED_API}/clusters`, [200])) as Array<{ id: string; name: string; base_dns_domain: string }>;
-    if (existing.some((cluster): boolean => cluster.name === request.name && cluster.base_dns_domain === request.baseDomain)) {
+    // Row by row: every object Red Hat lists is compared, whatever else it carries.
+    const listed = jsonRows_read(await this.call('GET', `${ASSISTED_API}/clusters`, [200]), ASSISTED_ANSWERS.clusterListed, 'GET /clusters');
+    // A row that does not read could be this very cluster: nothing is asked or made over it.
+    if (listed.skipped.length > 0) throw new Error(`GET /clusters: ${String(listed.skipped.length)} listed row(s) do not read, so it is not known that ${request.name}.${request.baseDomain} is free; nothing was made`);
+    const existing = listed.kept;
+    // A row is passed over only when it provably names another cluster: a name or a domain that reads, and differs in any case (DNS labels).
+    if (existing.some((cluster): boolean => !((typeof cluster.name === 'string' && cluster.name.toLowerCase() !== request.name.toLowerCase())
+      || (typeof cluster.base_dns_domain === 'string' && cluster.base_dns_domain.toLowerCase() !== request.baseDomain.toLowerCase())))) {
       throw new Error(`a cluster ${request.name}.${request.baseDomain} already exists at Red Hat that this cluster did not record`);
     }
     const pullSecret: string = await this.pullSecret_get();
     const sshPublicKey: string = this.options.sshPublicKey().trim();
-    const cluster = JSON.parse(await this.call('POST', `${ASSISTED_API}/clusters`, [201], {
+    const cluster = json_read(await this.call('POST', `${ASSISTED_API}/clusters`, [201], {
       name: request.name, base_dns_domain: request.baseDomain, openshift_version: request.version,
       cpu_architecture: 'x86_64', high_availability_mode: 'Full', control_plane_count: request.controlPlaneCount, user_managed_networking: true,
       platform: { type: 'external', external: { platform_name: 'oci', cloud_controller_manager: 'External' } },
       pull_secret: pullSecret, ssh_public_key: sshPublicKey,
-    })) as { id: string };
-    const infraEnv = JSON.parse(await this.call('POST', `${ASSISTED_API}/infra-envs`, [201], {
+    }), ASSISTED_ANSWERS.made, 'POST /clusters');
+    const infraEnv = json_read(await this.call('POST', `${ASSISTED_API}/infra-envs`, [201], {
       name: `${request.name}-infra-env`, cluster_id: cluster.id, pull_secret: pullSecret, ssh_authorized_key: sshPublicKey,
       image_type: 'minimal-iso', cpu_architecture: 'x86_64', openshift_version: request.version,
-    })) as { id: string };
+    }), ASSISTED_ANSWERS.made, 'POST /infra-envs');
     return { clusterId: cluster.id, infraEnvId: infraEnv.id };
   }
 
   async isoUrl_get(ids: InstallerIds): Promise<{ url: string; expires: string }> {
-    const image = JSON.parse(await this.call('GET', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/downloads/image-url`, [200])) as { url: string; expires_at: string };
-    return { url: image.url, expires: image.expires_at };
+    const image = json_read(await this.call('GET', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/downloads/image-url`, [200]), ASSISTED_ANSWERS.image, 'GET /infra-envs/…/image-url');
+    return { url: image.url, expires: image.expires_at ?? '' };
   }
 
   async manifests_upload(ids: InstallerIds, manifests: ReadonlyArray<PlatformManifest>): Promise<void> {
-    const existing = JSON.parse(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}/manifests`, [200])) as Array<{ folder: string; file_name: string }>;
+    const existing = jsonRows_read(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}/manifests`, [200]), ASSISTED_ANSWERS.manifestListed, 'GET /clusters/…/manifests').kept;
     for (const manifest of manifests) {
       if (existing.some((entry): boolean => entry.folder === 'manifests' && entry.file_name === manifest.name)) {
         await this.call('DELETE', `${ASSISTED_API}/clusters/${ids.clusterId}/manifests?folder=manifests&file_name=${encodeURIComponent(manifest.name)}`, [200, 204, 404]);
@@ -157,7 +186,8 @@ export class AssistedInstaller implements Installer {
   }
 
   async hosts_list(ids: InstallerIds): Promise<InstallerHost[]> {
-    const hosts = JSON.parse(await this.call('GET', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/hosts`, [200])) as Array<{ id: string; requested_hostname?: string; status: string; role?: string; created_at?: string }>;
+    // Row by row: a host that does not read is left out, the hosts that do are drawn.
+    const hosts = jsonRows_read(await this.call('GET', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/hosts`, [200]), ASSISTED_ANSWERS.host, 'GET /infra-envs/…/hosts').kept;
     return hosts.map((host): InstallerHost => ({
       id: host.id,
       name: (host.requested_hostname ?? host.id).split('.')[0] as string,
@@ -177,7 +207,7 @@ export class AssistedInstaller implements Installer {
   }
 
   async install_status(ids: InstallerIds): Promise<InstallStatus> {
-    const cluster = JSON.parse(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}`, [200])) as { status: string; status_info?: string; progress?: { total_percentage?: number } };
+    const cluster = json_read(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}`, [200]), ASSISTED_ANSWERS.cluster, 'GET /clusters/…');
     const percent: number = cluster.progress?.total_percentage ?? 0;
     const note: string = cluster.status_info ?? cluster.status;
     if (cluster.status === 'installed') return { state: 'installed', percent: 100, note };
@@ -192,7 +222,7 @@ export class AssistedInstaller implements Installer {
   }
 
   async credentials_get(ids: InstallerIds): Promise<InstallerCredentials> {
-    const credentials = JSON.parse(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}/credentials`, [200])) as { username: string; password: string; console_url: string };
+    const credentials = json_read(await this.call('GET', `${ASSISTED_API}/clusters/${ids.clusterId}/credentials`, [200]), ASSISTED_ANSWERS.credentials, 'GET /clusters/…/credentials');
     return { username: credentials.username, password: credentials.password, consoleUrl: credentials.console_url };
   }
 
@@ -202,7 +232,8 @@ export class AssistedInstaller implements Installer {
     // infra-env, then the cluster. Each is gone already when it answers 404,
     // which is what lets a teardown that stopped part way run again.
     const listed: string = await this.call('GET', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/hosts`, [200, 404]);
-    const hosts = (listed.trim().startsWith('[') ? JSON.parse(listed) : []) as Array<{ id: string }>;
+    // Gone already (404) lists none; a host that does not read is left out, the rest removed.
+    const hosts = listed.trim().startsWith('[') ? jsonRows_read(listed, ASSISTED_ANSWERS.made, 'GET /infra-envs/…/hosts').kept : [];
     for (const host of hosts) await this.call('DELETE', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}/hosts/${host.id}`, [204, 404]);
     await this.call('DELETE', `${ASSISTED_API}/infra-envs/${ids.infraEnvId}`, [204, 404]);
     await this.call('DELETE', `${ASSISTED_API}/clusters/${ids.clusterId}`, [204, 404]);

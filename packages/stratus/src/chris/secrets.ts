@@ -11,7 +11,8 @@ import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { VmStore } from '../vm/state.js';
-import type { ChrisSecrets } from './compose.js';
+import { chrisSecretsSchema, type ChrisSecrets } from './compose.js';
+import { json_read } from '../read.js';
 
 /**
  * A secret: 32 random bytes, URL-safe.
@@ -42,7 +43,7 @@ function secretsFile_derive(store: VmStore, name: string): string {
  */
 export function secrets_read(store: VmStore, name: string): ChrisSecrets | null {
   const file: string = secretsFile_derive(store, name);
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) as ChrisSecrets : null;
+  return fs.existsSync(file) ? json_read(fs.readFileSync(file, 'utf-8'), chrisSecretsSchema, file) : null;
 }
 
 /**

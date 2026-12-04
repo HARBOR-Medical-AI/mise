@@ -12,14 +12,16 @@
  * @module
  */
 import * as path from 'path';
+
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import type { CloudDriver, CloudPrice, ServicePrices } from '../cloud/driver.js';
-import { plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan, type StackModule } from '../cloud/builder.js';
-import { HOURS_PER_MONTH } from '../cluster/spend.js';
-import type { NetRecord, NetStore } from '../net/state.js';
+
+import { vmKeepName_derive, vmKept_write } from './keep.js';
 import { vmPorts_open, type VmSpec } from './spec.js';
 import { VM_TAG, type VmRecord, type VmStore } from './state.js';
-import { vmKeepName_derive, vmKept_write } from './keep.js';
+import { infraPlan_read, plan_count, planCounts_words, type BuildCall, type CloudBuilder, type InfraPlan, type StackModule } from '../cloud/builder.js';
+import type { CloudDriver, CloudPrice, ServicePrices } from '../cloud/driver.js';
+import { HOURS_PER_MONTH } from '../cluster/spend.js';
+import type { NetRecord, NetStore } from '../net/state.js';
 
 /** What a VM's jobs run over. */
 export interface VmDeps {
@@ -181,7 +183,7 @@ export function vmApplyRun_make(name: string, part: VmPart, deps: VmDeps): JobRu
     const planText: string | null = deps.store.file_read(name, planFile_derive(part));
     const stackRef: string | undefined = part === 'data' ? record.dataStackRef : record.machineStackRef;
     if (planText === null || stackRef === undefined) throw new Error(`${name}: no ${part} plan to apply (vm build ${name} makes one)`);
-    const plan: InfraPlan = JSON.parse(planText) as InfraPlan;
+    const plan: InfraPlan = infraPlan_read(planText, `${name}: ${planFile_derive(part)}`);
     // The machine admits only the VM's own key: kept in the tenancy before the machine is made with it, so any
     // session on any host reaches the machine, and a key that cannot be kept stops the build before it bills.
     if (part === 'machine' && deps.builder.keep_write !== undefined) {

@@ -11,12 +11,13 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import type { ClusterRecord } from '../cluster/state.js';
-import { clusterLock_refresh, clusterLock_write } from '../cluster/keep.js';
-import { lock_where } from '../kept/lock.js';
+import chalk from 'chalk';
+
 import type { BuildCommandContext } from './build.js';
+import { clusterLock_refresh, clusterLock_write } from '../cluster/keep.js';
+import type { ClusterRecord } from '../cluster/state.js';
+import { lock_where } from '../kept/lock.js';
 import { tasks_granted } from '../tier.js';
 
 /**

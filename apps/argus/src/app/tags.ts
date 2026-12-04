@@ -11,8 +11,8 @@
  * A module of the host: the host hands in the pane question and a way to
  * show the roster again once a tag changed.
  */
-import type { WireEnvelope } from '@fnndsc/menu';
 import { arg_quote } from '@fnndsc/menu';
+import { answerListings_extract } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { PaneAskChoice, PaneAskRequest } from '../features/ask/paneAsk.js';
 import type { HostContext } from './hostContext.js';
@@ -41,12 +41,7 @@ export interface TagVerbs {
  * @returns The names, in the kernel's order.
  */
 export function tagNames_extract(outcome: ExecuteOutcome): string[] {
-  for (const envelope of outcome.envelopes as ReadonlyArray<WireEnvelope>) {
-    if (envelope.model?.kind !== 'fs.listing') continue;
-    const listings = envelope.model.data as Array<{ items?: Array<{ name?: unknown }> }>;
-    return (listings[0]?.items ?? []).map((item): string => String(item.name ?? '')).filter((name: string): boolean => name !== '');
-  }
-  return [];
+  return (answerListings_extract(outcome)[0]?.items ?? []).map((item): string => item.name).filter((name: string): boolean => name !== '');
 }
 
 /**

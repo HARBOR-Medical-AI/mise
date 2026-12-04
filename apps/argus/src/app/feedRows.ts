@@ -15,7 +15,7 @@
  * A module of the host: the host builds the feed verbs once
  * (`feedVerbs_wire`) and hands them to every roster.
  */
-import { ansi_strip, type FeedListEntry } from '@fnndsc/menu';
+import { ansi_strip, ANSWER_MODEL_KINDS, elements_read, fsXattrBlockSchema, type FeedListEntry } from '@fnndsc/menu';
 
 import type { ExecuteOutcome } from '../calypso/client.js';
 import type { ListingAction } from '../features/roster/row.js';
@@ -63,9 +63,9 @@ export interface FeedRowHandlers {
  */
 export function feedTags_extract(outcome: ExecuteOutcome): string[] {
   for (const envelope of outcome.envelopes) {
-    if (envelope.model?.kind !== 'fs.xattr') continue;
-    const blocks = envelope.model.data as Array<{ tags?: unknown }>;
-    return (blocks[0]?.tags as string[] | undefined) ?? [];
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.fsXattr) continue;
+    // Read by shape: the feed's block's tags, or none when it does not read.
+    return [...(elements_read(envelope.model.data, fsXattrBlockSchema).kept[0]?.tags ?? [])];
   }
   return [];
 }

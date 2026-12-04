@@ -21,9 +21,12 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { z } from 'zod';
+
 import { KubeError, type KubeApi } from './kube.js';
-import { cpuFree_read } from '../cluster/verify.js';
 import type { ClusterSpec } from '../cluster/spec.js';
+import { cpuFree_read } from '../cluster/verify.js';
 
 /** What is installed, and as whom the smoke journey logs in; `harbor-oci`'s pins. */
 export interface ChrisRelease {
@@ -449,13 +452,13 @@ export function seedJob_build(release: ChrisRelease, timeoutSeconds: number): un
   };
 }
 
-/** The verdict `chris_smoke` prints last, as far as it is read. */
-interface SmokeVerdict {
-  verdict?: string;
-  failed_step?: string | null;
-  duration_s?: number;
-  steps?: Array<{ name: string; ok: boolean }>;
-}
+/** The verdict `chris_smoke` prints last: its verdict read by type, the rest only when it is of the type the words use (a null timing is no timing). */
+const smokeVerdictSchema = z.looseObject({
+  verdict: z.string(),
+  failed_step: z.unknown().optional(),
+  duration_s: z.unknown().optional(),
+  steps: z.unknown().optional(),
+});
 
 /**
  * The journey's last line in a few words: `chris_smoke` ends with its verdict
@@ -466,14 +469,17 @@ interface SmokeVerdict {
  * @returns The words.
  */
 export function smokeVerdict_words(line: string): string {
-  let verdict: SmokeVerdict;
+  let data: unknown;
   try {
-    verdict = JSON.parse(line) as SmokeVerdict;
+    data = JSON.parse(line) as unknown;
   } catch {
     return line;
   }
-  if (typeof verdict !== 'object' || verdict === null || typeof verdict.verdict !== 'string') return line;
-  const steps: number = verdict.steps?.length ?? 0;
+  // Read by its shape: a line that is no verdict is kept as it is.
+  const read = smokeVerdictSchema.safeParse(data);
+  if (!read.success) return line;
+  const verdict = read.data;
+  const steps: number = Array.isArray(verdict.steps) ? verdict.steps.length : 0;
   const failed: string = typeof verdict.failed_step === 'string' ? ` · failed at ${verdict.failed_step}` : '';
   const seconds: string = typeof verdict.duration_s === 'number' ? ` · ${Math.round(verdict.duration_s)} s` : '';
   return `${verdict.verdict} · ${steps} step${steps === 1 ? '' : 's'}${failed}${seconds}`;
