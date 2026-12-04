@@ -17,6 +17,7 @@ import { NetStore } from '../src/net/state.js';
 import { keptStores_settle, stratusBackend_make } from '../src/backend.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { vmSpecYaml_render, type VmSpec } from '../src/vm/spec.js';
+import { vmDeclared_adopt, type VmKept } from '../src/vm/keep.js';
 
 let root: string;
 
@@ -219,6 +220,24 @@ describe('settling a folder kept before the spec moved in', () => {
     clusters.spec_declare('harbor', SPEC_DEFAULT);
     expect(files(join(root, 'harbor'))).toEqual(['state.json']);
     expect(clusters.spec_read('harbor')).toEqual({ text: specYaml_render(SPEC_DEFAULT), spec: SPEC_DEFAULT });
+  });
+
+  it('a declaration adopted from the vault never removes a legacy spec.yaml: a refused folder keeps both for the operator', () => {
+    const declared = (spec: VmSpec): string => vmSpecYaml_render('web', spec);
+    const specA: VmSpec = { ...SPEC, vcpu: 2 };
+    const specB: VmSpec = { ...SPEC, vcpu: 4 };
+    const specC: VmSpec = { ...SPEC, vcpu: 8 };
+    fs.mkdirSync(join(root, 'web'));
+    fs.writeFileSync(join(root, 'web', 'state.json'), JSON.stringify({ name: 'web', created: 'c', region: 'r', declared: '2026-01-01T00:00:00.000Z', spec: declared(specA) }));
+    fs.writeFileSync(join(root, 'web', 'spec.yaml'), declared(specB));
+    const vms: VmStore = new VmStore(root);
+    // At start, A against B: refused, both kept.
+    expect(keptFolders_settle(vms).map((report: SettleReport): string => report.outcome)).toEqual(['conflict']);
+    // A status reads C from the vault, newer: the cache takes it, and B stays where the operator left it.
+    expect(vmDeclared_adopt(vms, 'web', { declared: { at: '2026-06-01T00:00:00.000Z', spec: specC } } as unknown as VmKept)).toBe(true);
+    expect(fs.readFileSync(join(root, 'web', 'spec.yaml'), 'utf-8')).toBe(declared(specB));
+    expect(vms.spec_read('web')).toMatchObject({ spec: specC });
+    expect(keptFolders_settle(vms).map((report: SettleReport): string => report.outcome)).toEqual(['conflict']);
   });
 
   it('a redeclaration whose commit is not confirmed keeps the legacy spec.yaml', () => {

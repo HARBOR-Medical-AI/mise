@@ -109,7 +109,7 @@ async function netTakeover_run(deps: VmTakeoverDeps, found: FoundNet): Promise<{
     .find((one: ModuleStackRead): boolean => one.module === 'net');
   if (stack === undefined || stack.inputs['cidr'] === undefined || stack.inputs['cidr'] === '') return { error: `the network ${found.name}: no stack of it was found in its place` };
   if (stack.outputs['subnet_id'] === undefined) return { error: `the network ${found.name}: its stack was never applied` };
-  deps.nets.declare(found.name, { cidr: stack.inputs['cidr'] }, deps.region);
+  deps.nets.declare(found.name, { cidr: stack.inputs['cidr'] }, deps.region, { adopted: true });
   const placeId: string = found.compartmentId;
   deps.nets.record_update(found.name, (current: NetRecord): void => {
     current.placeId = placeId;
@@ -253,7 +253,7 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
   const builtAt: string = found.instance?.created || now;
   // The declaration and what the tenancy says of the VM, one record, one write: a takeover never leaves half a record.
   const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words, data, machine, instance: found.instance };
-  deps.store.declare(name, spec, deps.region, { at: builtAt, record_change: (current: VmRecord): void => { takenRecord_fill(current, facts); } });
+  deps.store.declare(name, spec, deps.region, { at: builtAt, adopted: true, record_change: (current: VmRecord): void => { takenRecord_fill(current, facts); } });
   const keyed: boolean = await vmKept_restore(deps.builder, deps.store, name, deps.region);
   return { taken: deps.store.record_read(name) as VmRecord, keyed };
 }

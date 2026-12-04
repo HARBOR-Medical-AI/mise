@@ -350,6 +350,11 @@ export interface DeclareOptions<Record> {
   readonly at?: string;
   /** What else the same write changes (a found VM's built spec, its lock). */
   readonly record_change?: (record: Record) => void;
+  /**
+   * True for a declaration read from elsewhere (the tenancy, the vault) rather than made here: it never removes a
+   * legacy `spec.yaml`, which stays for the operator and the settle; only a declaration made here retires one.
+   */
+  readonly adopted?: boolean;
 }
 
 /** The things of one kind this daemon declares and builds, on its host. */
@@ -386,7 +391,9 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
     const at: string = options.at ?? new Date().toISOString();
     const record = (kept !== null ? { ...kept, declared: at } : { name, created: at, region, declared: at }) as Record;
     options.record_change?.(record);
-    keptDeclaration_write(this.folder_derive(record.name), record, this.codec.render(name, spec));
+    const folder: string = this.folder_derive(record.name);
+    if (options.adopted === true) keptDocument_write(folder, record, this.codec.render(name, spec));
+    else keptDeclaration_write(folder, record, this.codec.render(name, spec));
     return record;
   }
 
