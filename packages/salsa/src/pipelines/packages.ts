@@ -25,7 +25,6 @@ import { dirname, join, resolve } from 'path';
 import {
   chrisConnection,
   listCache_get,
-  NodeStorageProvider,
   identityCache_usable,
   identityChange_listen,
   identityEpoch_get,
@@ -37,6 +36,7 @@ import {
   type PipelineRegistryRead,
   type Result,
 } from '@fnndsc/cumin';
+import { recordFile_writeAsync } from '@fnndsc/fond';
 import { pipelineManifestForPipeline_get, type PipelineManifest } from './manifest.js';
 
 /** One durably cached registered pipeline: identity plus manifest. */
@@ -272,9 +272,6 @@ async function packagesStore_fill(holding: StoreHolding, root: string): Promise<
   holding.dirty = !file.whole;
 }
 
-/** Counts saves in this process, so two saves at once never share a temporary file. */
-let savesStarted: number = 0;
-
 /**
  * Writes the store durably, atomically, keyed by its identity.
  *
@@ -284,8 +281,6 @@ let savesStarted: number = 0;
 async function packages_save(key: string, root: string = packagesRoot_get()): Promise<void> {
   // One absolute path for the write, the rename and the cleanup alike, whatever the working directory does meanwhile.
   const path: string = resolve(pipelinePackagesPath_get(key, root));
-  savesStarted += 1;
-  const temporaryPath: string = `${path}.${process.pid}.${String(savesStarted)}.tmp`;
   const file: PackagesFile = {
     schema: PACKAGES_SCHEMA,
     identity: key,
@@ -293,14 +288,8 @@ async function packages_save(key: string, root: string = packagesRoot_get()): Pr
     packages: Array.from(packages.values()),
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  try {
-    await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(temporaryPath, path);
-  } catch (error: unknown) {
-    // Nothing of a failed write is left behind (through the connection's own store, which removes its files); what failed is what is said.
-    await new NodeStorageProvider().remove(temporaryPath).catch((): void => undefined);
-    throw error;
-  }
+  // The one writer of a session's records: a failed write leaves the old file and no temporary.
+  await recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /**

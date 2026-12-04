@@ -33,8 +33,10 @@
  *
  * @module
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { recordFile_write } from '@fnndsc/fond';
 
 /** The environment variable naming a berth's anchors folder. */
 export const BERTH_ANCHORS_ENV: string = 'MISE_BERTH_ANCHORS';
@@ -306,9 +308,8 @@ export function berthState_read(anchorsDir: string): BerthState {
  */
 export function berthState_write(anchorsDir: string, state: BerthState): void {
   const file: string = join(anchorsDir, BERTH_STATE_FILE);
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...state, version: BERTH_STATE_VERSION }, null, 2)}\n`, { mode: 0o644 });
-  renameSync(temporary, file);
+  // Readable by the berth's other readers (its mode is 0644 under the umask, as it always was), written by the one writer.
+  recordFile_write(file, `${JSON.stringify({ ...state, version: BERTH_STATE_VERSION }, null, 2)}\n`, { mode: 0o644, exact: false });
 }
 
 /**

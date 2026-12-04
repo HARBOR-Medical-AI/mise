@@ -24,10 +24,13 @@
  *
  * @module
  */
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
+
+import { recordFile_writeAsync } from '@fnndsc/fond';
+
 import {
   procCache_get,
   status_isTerminal,
@@ -437,10 +440,7 @@ function shardReadFault_name(error: unknown): string {
 
 /** Writes one mode-0600 JSON file through a same-directory atomic rename. */
 async function json_write(path: string, value: unknown): Promise<void> {
-  const temporaryPath: string = `${path}.${process.pid}-${randomUUID()}.tmp`;
-  await fs.writeFile(temporaryPath, `${JSON.stringify(value)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.rename(temporaryPath, path);
-  await fs.chmod(path, 0o600);
+  await recordFile_writeAsync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
 }
 
 /** Ensures the checkpoint directory exists, private to the user. */
