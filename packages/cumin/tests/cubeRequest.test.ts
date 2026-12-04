@@ -8,7 +8,7 @@
  */
 
 import { Readable } from 'node:stream';
-import { cube_send, cube_sendOk, cubeBody_bytes, cubeBody_stream, type CubeAnswer } from '../src/chrisapi/cubeRequest';
+import { cube_send, cube_sendOk, cubeBody_bytes, cubeBody_readable, cubeBody_text, type CubeAnswer } from '../src/chrisapi/cubeRequest';
 
 const ROOT: URL = new URL('https://cube/api/v1/');
 const fetchReal: typeof fetch = global.fetch;
@@ -53,7 +53,11 @@ function fetch_paced(plan: { beginMs: number; everyMs: number; chunks: number; e
           resolve();
         }, plan.everyMs);
       }),
-      cancel: (): void => { watch.cancelled = true; },
+      cancel: (): void => {
+        // A piece still due is never handed to a body already cancelled.
+        if (timer !== null) clearTimeout(timer);
+        watch.cancelled = true;
+      },
     });
     return new Response(body, { status: plan.status ?? 200, headers: plan.status === 302 ? { Location: 'https://elsewhere/' } : {} });
   }) as typeof fetch;
@@ -94,11 +98,41 @@ describe('a reader that stops', () => {
   it('abandons the request when the stream is destroyed', async () => {
     global.fetch = fetch_paced({ beginMs: 1, everyMs: 5, chunks: 100, ends: false }, watch);
     const answer: CubeAnswer = await cube_send({ root: ROOT, address: 'x/', token: 'T', what: 'the file', headerWaitMs: 0 });
-    const stream: Readable = Readable.from(cubeBody_stream(answer));
+    const stream: Readable = cubeBody_readable(answer);
     await new Promise<void>((resolve: () => void): void => { stream.once('data', (): void => resolve()); });
     stream.destroy();
     await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 20); });
     expect(watch.signal?.aborted).toBe(true);
+  });
+
+  it('abandons the request and cancels the body when destroyed while a read waits on a body gone silent', async () => {
+    global.fetch = fetch_paced({ beginMs: 1, everyMs: 1, chunks: 1, ends: false }, watch);
+    const answer: CubeAnswer = await cube_send({ root: ROOT, address: 'x/', token: 'T', what: 'the file', headerWaitMs: 0 });
+    const stream: Readable = cubeBody_readable(answer);
+    await new Promise<void>((resolve: () => void): void => { stream.once('data', (): void => resolve()); });
+    // The next read is pending now, and nothing more will come.
+    await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 10); });
+    stream.destroy();
+    await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 20); });
+    expect(watch.signal?.aborted).toBe(true);
+    expect(watch.cancelled).toBe(true);
+  });
+
+  it('leaves the request alone when the body was read to its end', async () => {
+    global.fetch = fetch_paced({ beginMs: 1, everyMs: 1, chunks: 3, ends: true }, watch);
+    const answer: CubeAnswer = await cube_send({ root: ROOT, address: 'x/', token: 'T', what: 'the file', headerWaitMs: 0 });
+    const chunks: Buffer[] = [];
+    for await (const chunk of cubeBody_readable(answer)) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks).toString()).toBe('AAA');
+    expect(watch.signal?.aborted).toBe(false);
+  });
+});
+
+describe('a body read as text', () => {
+  it('is decoded whole, under the same watch for silence', async () => {
+    global.fetch = fetch_paced({ beginMs: 1, everyMs: 1, chunks: 2, ends: true }, watch);
+    const answer: CubeAnswer = await cube_send({ root: ROOT, address: 'x/', token: 'T', what: 'the login', headerWaitMs: 0 });
+    expect(await cubeBody_text(answer, 'the login')).toBe('AA');
   });
 });
 

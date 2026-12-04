@@ -10,8 +10,6 @@ const mockGetAuthToken = jest.fn();
 const mockRetrieveDelete = jest.fn();
 const clientConstructorArgs: Array<[string, { token: string }]> = [];
 const retrieveConstructorArgs: Array<[string, Record<string, unknown>]> = [];
-const mockRequestGet = jest.fn();
-const requestConstructorArgs: Array<[Record<string, unknown>, string, number]> = [];
 
 jest.mock('@fnndsc/chrisapi', () => {
   class MockClient {
@@ -31,18 +29,11 @@ jest.mock('@fnndsc/chrisapi', () => {
       retrieveConstructorArgs.push([url, auth]);
     }
   }
-  class MockRequest {
-    get = mockRequestGet;
-    constructor(auth: Record<string, unknown>, contentType: string, timeout: number) {
-      requestConstructorArgs.push([auth, contentType, timeout]);
-    }
-  }
   return {
     __esModule: true,
     default: MockClient,
     ListResource: MockListResource,
     PACSRetrieve: MockPACSRetrieve,
-    Request: MockRequest,
   };
 });
 
@@ -73,7 +64,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   clientConstructorArgs.length = 0;
   retrieveConstructorArgs.length = 0;
-  requestConstructorArgs.length = 0;
 });
 
 describe('lifecycle', () => {
@@ -327,15 +317,30 @@ describe('rootLinks_share', () => {
 });
 
 describe('token_verify', () => {
-  it('asks users/ with the token, not the API root', async () => {
-    mockRequestGet.mockResolvedValue({ data: {} });
+  let fetchSpy: jest.SpyInstance | undefined;
+  afterEach(() => { fetchSpy?.mockRestore(); fetchSpy = undefined; });
+
+  it('asks users/ with the token, not the API root, following no redirect', async () => {
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response('{}', { status: 200 }));
     await token_verify('https://cube/api/v1/', 'TOKEN');
-    expect(requestConstructorArgs).toEqual([[{ token: 'TOKEN' }, 'application/vnd.collection+json', TOKEN_CHECK_TIMEOUT_MS]]);
-    expect(mockRequestGet).toHaveBeenCalledWith('https://cube/api/v1/users/');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://cube/api/v1/users/');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Token TOKEN');
+    expect(init.redirect).toBe('manual');
+    expect(TOKEN_CHECK_TIMEOUT_MS).toBeGreaterThan(0);
   });
 
-  it('passes CUBE\'s refusal through', async () => {
-    mockRequestGet.mockRejectedValue(Object.assign(new Error('Invalid token.'), { response: { status: 401 } }));
-    await expect(token_verify('https://cube/api/v1/', 'BAD')).rejects.toThrow('Invalid token.');
+  it('passes CUBE\'s refusal through, its status on the error', async () => {
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response('{"detail":"Invalid token."}', { status: 401 }));
+    const refused: unknown = await token_verify('https://cube/api/v1/', 'BAD').catch((error: unknown) => error);
+    expect((refused as { response?: { status?: number } }).response?.status).toBe(401);
+    // CUBE's own words are not echoed.
+    expect((refused as Error).message).toBe('CUBE refused the token check (HTTP 401)');
+  });
+
+  it('passes a failed connection through as fetch reports it, its cause kept', async () => {
+    const failure: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) });
+    fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValue(failure);
+    await expect(token_verify('https://cube/api/v1/', 'TOKEN')).rejects.toBe(failure);
   });
 });

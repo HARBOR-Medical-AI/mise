@@ -1,14 +1,11 @@
 /**
- * @file chrisapi's own requests (axios, with the follow-redirects bundled in
- * chrisapi) drop the token when CUBE redirects them to another host (#1562).
+ * @file The token check (`token_verify`) asks CUBE through cumin's guarded
+ * request, not chrisapi's: a redirect is never followed, to another host or
+ * to a subdomain (where chrisapi's follow-redirects would keep the token),
+ * and counts as an answer that is not a yes (#1562).
  *
  * Two loopback servers stand for CUBE and for somewhere else: the same
- * address on two ports, which follow-redirects counts as two hosts (it
- * compares `host`, the port with it). Nothing leaves the machine.
- *
- * follow-redirects keeps the token on a redirect to a subdomain of the
- * current host (cube.example to evil.cube.example), which loopback cannot
- * stand for; that is written down, not proved here.
+ * address on two ports. Nothing leaves the machine.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -69,6 +66,8 @@ beforeAll(async () => {
   cube = loopback_make((request: IncomingMessage, response: ServerResponse): void => {
     if (request.url === '/api/v1/users/') response.writeHead(302, { Location: `${elsewhere.origin}/steal/` }).end();
     else if (request.url === '/same/api/v1/users/') response.writeHead(302, { Location: '/same/landed/' }).end();
+    else if (request.url === '/refuse/api/v1/users/') response.writeHead(401).end();
+    else if (request.url === '/silent/api/v1/users/') setTimeout((): void => { response.writeHead(200).end(USERS); }, 300);
     else response.writeHead(200, { 'Content-Type': 'application/vnd.collection+json' }).end(USERS);
   });
   await loopback_listen(cube);
@@ -85,18 +84,27 @@ beforeEach(() => {
   elsewhere.seen.length = 0;
 });
 
-describe('chrisapi requests redirected by CUBE', () => {
-  it('a redirect to another host reaches it without the token', async () => {
-    await token_verify(`${cube.origin}/api/v1/`, 'TOK');
+describe('the token check, redirected by CUBE', () => {
+  it('follows no redirect to another host: the token reaches nobody else, and the check fails as an answer', async () => {
+    const failed: unknown = await token_verify(`${cube.origin}/api/v1/`, 'TOK').catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect((failed as { response?: unknown }).response).toBeDefined();
     expect(cube.seen).toEqual([{ path: '/api/v1/users/', authorization: 'Token TOK' }]);
-    expect(elsewhere.seen).toEqual([{ path: '/steal/', authorization: undefined }]);
+    expect(elsewhere.seen).toEqual([]);
   });
 
-  it('a redirect within the same host keeps the token, so the test above would see one sent', async () => {
-    await token_verify(`${cube.origin}/same/api/v1/`, 'TOK');
-    expect(cube.seen).toEqual([
-      { path: '/same/api/v1/users/', authorization: 'Token TOK' },
-      { path: '/same/landed/', authorization: 'Token TOK' },
-    ]);
+  it('follows no redirect within the same host either', async () => {
+    await expect(token_verify(`${cube.origin}/same/api/v1/`, 'TOK')).rejects.toThrow('redirect');
+    expect(cube.seen).toEqual([{ path: '/same/api/v1/users/', authorization: 'Token TOK' }]);
+  });
+
+  it('passes a token CUBE answers for, and carries CUBE\'s status when it refuses one', async () => {
+    await expect(token_verify(`${elsewhere.origin}/api/v1/`, 'TOK')).resolves.toBeUndefined();
+    const refused: unknown = await token_verify(`${cube.origin}/refuse/api/v1/`, 'TOK').catch((error: unknown) => error);
+    expect((refused as { response?: { status?: number } }).response?.status).toBe(401);
+  });
+
+  it('says there was no server response when CUBE does not answer in time', async () => {
+    await expect(token_verify(`${cube.origin}/silent/api/v1/`, 'TOK', 50)).rejects.toThrow(/^No server response!$/);
   });
 });

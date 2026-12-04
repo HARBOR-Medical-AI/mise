@@ -25,14 +25,12 @@ import {
   client_userFileUpload,
   filebrowserFile_get,
   itemData_get,
-  resource_call,
   resource_invoke,
-  sdkFile_guard,
+  fileById_read,
   type FileBytesSource,
   type Client,
   type FileBrowserFolder,
   type UserFile,
-  shape_nullable,
   shape_build,
   type Shape,
 } from "../chrisapi/adapter.js";
@@ -57,9 +55,6 @@ interface UserFileData {
 const USER_FILE_DATA_SHAPE: Shape<UserFileData> = shape_build<UserFileData>('a file')(
   ['fname', 'string?|null'],
 );
-
-/** A file resource that can be downloaded: its bytes are fetched by calling it, as a stream or as a blob. */
-const DOWNLOADABLE_FILE_SHAPE: Shape<UserFile> = shape_build<UserFile>('a file resource')(['getFileStream', 'function'], ['getFileBlob', 'function']);
 
 /**
  * Response from getFileStream method.
@@ -227,9 +222,10 @@ export class ChrisIO {
     // lookups under way at once each say their own reason.
     let refusal: number | null = null;
     try {
-      const userFile: UserFile | null = await client.getUserFile(fileId);
-      // Its bytes are read through cumin's guarded request, never chrisapi's, which follows CUBE's link anywhere.
-      if (userFile) return { file: sdkFile_guard(client, userFile), refusal: null };
+      // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
+      // whatever collection CUBE's root advertises and follows its links anywhere.
+      const userFile: FileBytesSource | null = await fileById_read(client, 'userfiles', fileId);
+      if (userFile) return { file: userFile, refusal: null };
     } catch (error: unknown) {
       // A refusal is not an absence. CUBE answers 403 for a file this
       // identity may see listed but not read — the shape a shared feed
@@ -238,8 +234,8 @@ export class ChrisIO {
       refusal = httpStatus_extract(error);
     }
     try {
-      const pacsFile: UserFile | null = await resource_call(client, shape_nullable(DOWNLOADABLE_FILE_SHAPE), 'getPACSFile', fileId);
-      if (pacsFile) return { file: sdkFile_guard(client, pacsFile), refusal: null };
+      const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacsfiles', fileId);
+      if (pacsFile) return { file: pacsFile, refusal: null };
     } catch (error: unknown) {
       refusal ??= httpStatus_extract(error);
     }

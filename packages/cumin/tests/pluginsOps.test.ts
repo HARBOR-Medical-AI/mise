@@ -156,15 +156,15 @@ describe('ChRISPlugin.plugin_getComputeResources', () => {
 describe('ChRISPlugin.plugin_registerWithAdmin', () => {
   const descriptor: Record<string, unknown> = { name: 'pl-new', dock_image: 'org/pl-new' };
   const ADMIN: string = 'https://cube/chris-admin/api/v1/';
-  const created = (fields: Record<string, unknown>): { ok: boolean; status: number; text: () => Promise<string> } =>
-    ({ ok: true, status: 201, text: async () => JSON.stringify(cjBody([cjItem(fields, `${ADMIN}9/`)])) });
+  const created = (fields: Record<string, unknown>): Response =>
+    new Response(JSON.stringify(cjBody([cjItem(fields, `${ADMIN}9/`)])), { status: 201 });
   const adminClient = (adminUrl?: string): Record<string, unknown> =>
     ({ url: 'https://cube/api/v1/', adminUrl, auth: { token: 'TOK' }, setUrls: jest.fn(async () => undefined) });
 
   it('registers via an explicit admin token, through cumin\'s administrative upload', async () => {
     mockUrlGet.mockResolvedValue('https://cube/api/v1/');
     mockClientCreate.mockReturnValue(adminClient(ADMIN));
-    mockFetch.mockResolvedValue(created({ id: 9, name: 'pl-new' }));
+    mockFetch.mockImplementation(async () => created({ id: 9, name: 'pl-new' }));
     const registered = await new ChRISPlugin().plugin_registerWithAdmin(descriptor, ['host', 'gpu'], 'ADMIN');
     expect(registered).toMatchObject({ id: 9 });
     expect(mockClientCreate).toHaveBeenCalledWith('https://cube/api/v1/', 'ADMIN');
@@ -176,7 +176,7 @@ describe('ChRISPlugin.plugin_registerWithAdmin', () => {
 
   it('registers via the session client when no token is given', async () => {
     mockClientGet.mockResolvedValue(adminClient(ADMIN));
-    mockFetch.mockResolvedValue(created({ id: 10 }));
+    mockFetch.mockImplementation(async () => created({ id: 10 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toMatchObject({ id: 10 });
   });
 
@@ -188,14 +188,14 @@ describe('ChRISPlugin.plugin_registerWithAdmin', () => {
 
   it('maps a 403 into an admin-credentials error', async () => {
     mockClientGet.mockResolvedValue(adminClient(ADMIN));
-    mockFetch.mockResolvedValue({ ok: false, status: 403, text: async () => '{"detail":"You do not have permission."}' });
+    mockFetch.mockImplementation(async () => new Response('{"detail":"You do not have permission."}', { status: 403 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Admin credentials required'));
   });
 
   it('a redirect is refused and an advertised admin address on another origin is never sent to', async () => {
     mockClientGet.mockResolvedValue(adminClient(ADMIN));
-    mockFetch.mockResolvedValue({ ok: false, status: 302, text: async () => '' });
+    mockFetch.mockImplementation(async () => new Response('', { status: 302 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('redirect (HTTP 302)'));
     expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -207,7 +207,7 @@ describe('ChRISPlugin.plugin_registerWithAdmin', () => {
 
   it('fails when CUBE answers with no fields', async () => {
     mockClientGet.mockResolvedValue(adminClient(ADMIN));
-    mockFetch.mockResolvedValue({ ok: true, status: 201, text: async () => '{}' });
+    mockFetch.mockImplementation(async () => new Response('{}', { status: 201 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('No data in response'));
   });

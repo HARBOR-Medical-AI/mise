@@ -121,23 +121,44 @@ describe('whose client a transfer uses', () => {
   });
 });
 
+/**
+ * Stands in for CUBE by address: each request answered by the route that
+ * names its address, anything else 404.
+ *
+ * @param routes - The answers, by address.
+ * @returns The requests seen, by address and the Authorization they carried.
+ */
+function cube_route(routes: Record<string, () => Promise<Response> | Response>): Array<{ url: string; token: string }> {
+  const asked: Array<{ url: string; token: string }> = [];
+  fetchSpy?.mockRestore();
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    asked.push({ url: String(input), token: new Headers(init?.headers).get('Authorization') ?? '' });
+    const route = routes[String(input)];
+    return route === undefined ? new Response(null, { status: 404 }) : route();
+  });
+  return asked;
+}
+
+/** CUBE's listing of one file, its bytes at `href`. */
+function listing_answer(fields: Record<string, unknown>, href: string): Response {
+  const data = Object.entries(fields).map(([name, value]) => ({ name, value }));
+  return new Response(JSON.stringify({ collection: { items: [{ data, links: [{ rel: 'file_resource', href }] }] } }), { status: 200 });
+}
+
 describe('why a file could not be read', () => {
   it('is said of each download for itself when two are under way at once', async () => {
-    const refusal = (status: number): Error => Object.assign(new Error(String(status)), { response: { status } });
     let firstPacs: (reason: Error) => void = (): void => undefined;
-    const client = {
-      url: '',
+    const at = 'https://cube/api/v1/';
+    cube_route({
       // File 1 is refused (403) at once; file 2 is not there (404).
-      getUserFile: jest.fn(async (id: number) => { throw refusal(id === 1 ? 403 : 404); }),
+      [`${at}userfiles/?id=1`]: () => new Response(null, { status: 403 }),
       // File 1's second look is still out while file 2 is looked for from start to end.
-      getPACSFile: jest.fn((id: number): Promise<never> => id === 1
-        ? new Promise((_resolve: (value: never) => void, reject: (reason: Error) => void): void => { firstPacs = reject; })
-        : Promise.reject(refusal(404))),
-    };
-    mockClientGet.mockResolvedValue(client);
+      [`${at}pacsfiles/?id=1`]: () => new Promise<Response>((_resolve, reject: (reason: Error) => void): void => { firstPacs = reject; }),
+    });
+    mockClientGet.mockResolvedValue(rootClient());
     const one: ChrisIO = io();
     const first: Promise<Buffer | null> = one.file_download(1);
-    await Promise.resolve(); await Promise.resolve();
+    for (let tick: number = 0; tick < 10; tick++) await Promise.resolve();
     expect(await one.file_download(2)).toBeNull();
     firstPacs(new Error('no status'));
     expect(await first).toBeNull();
@@ -150,22 +171,24 @@ describe('why a file could not be read', () => {
 
 describe('what CUBE is asked when a lookup comes back with nothing', () => {
   it('is asked as the user the lookup was made as: with that client\'s own address and token', async () => {
-    const asked: Array<{ url: string; token: string }> = [];
-    fetchSpy?.mockRestore();
-    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const token: string = new Headers(init?.headers).get('Authorization') ?? '';
-      asked.push({ url: String(input), token });
-      // CUBE refuses the admin and has never heard of the file for the user: two answers, told apart by who asks.
-      return { status: token === 'Token ADMIN' ? 403 : 404 } as Response;
+    const at = 'https://cube.admin/api/v1/';
+    // CUBE refuses the admin everywhere.
+    const asked = cube_route({
+      [`${at}userfiles/?id=41`]: () => new Response(null, { status: 403 }),
+      [`${at}pacsfiles/?id=41`]: () => new Response(null, { status: 403 }),
+      [`${at}filebrowser/files/41/`]: () => new Response(null, { status: 403 }),
     });
     // A lookup made with one client (a sudo's, say) while the connection's current client is another's.
-    const lookupClient = { url: 'https://cube.admin/api/v1/', auth: { token: 'ADMIN' }, getUserFile: jest.fn(async () => null), getPACSFile: jest.fn(async () => null) };
-    mockClientGet.mockResolvedValue(lookupClient);
+    mockClientGet.mockResolvedValue({ url: at, auth: { token: 'ADMIN' } });
     expect(await io().file_download(41)).toBeNull();
     const said: string = pushSpy.mock.calls.map((call: unknown[]): string => String(call[1])).find((line: string): boolean => line.includes('File ID 41')) ?? '';
     expect(said).toContain('refused access (403)');
-    // The file browser's own lookup now asks directly, and its 403 answers before any probe is needed.
-    expect(asked).toEqual([{ url: 'https://cube.admin/api/v1/filebrowser/files/41/', token: 'Token ADMIN' }]);
+    // Every lookup asks at that client's own address with its token, and the 403s answer before any probe is needed.
+    expect(asked).toEqual([
+      { url: `${at}userfiles/?id=41`, token: 'Token ADMIN' },
+      { url: `${at}pacsfiles/?id=41`, token: 'Token ADMIN' },
+      { url: `${at}filebrowser/files/41/`, token: 'Token ADMIN' },
+    ]);
   });
 });
 
@@ -211,19 +234,20 @@ describe('folder_deleteByPath', () => {
 });
 
 /**
- * A client whose user file chrisapi finds, its bytes at CUBE's own address,
- * which the stand-in CUBE answers with `body`.
+ * A client whose user file CUBE lists at its own address, its bytes there
+ * too, which the stand-in CUBE answers with `body`.
  *
  * @param body - The bytes, or null for CUBE answering 500.
  * @param data - The file's fields.
  * @returns The client.
  */
 function bytesClient_make(body: string | null, data: Record<string, unknown> = { fname: 'home/chris/a.txt' }): Record<string, unknown> {
-  fetchSpy?.mockRestore();
-  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> =>
-    (body === null ? new Response('no', { status: 500 }) : new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })));
-  const userFile: Record<string, unknown> = { data, collection: { items: [{ links: [{ rel: 'file_resource', href: 'https://cube/api/v1/files/1/a.txt' }] }] } };
-  return { ...rootClient(), getUserFile: jest.fn(async () => userFile) };
+  const href = 'https://cube/api/v1/files/1/a.txt';
+  cube_route({
+    'https://cube/api/v1/userfiles/?id=1': () => listing_answer({ id: 1, ...data }, href),
+    [href]: () => (body === null ? new Response('no', { status: 500 }) : new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })),
+  });
+  return rootClient();
 }
 
 describe('file_downloadStream', () => {
@@ -240,9 +264,8 @@ describe('file_downloadStream', () => {
   });
 
   it('errors on a missing file, or a refused read', async () => {
-    mockClientGet.mockResolvedValue({ ...rootClient(), getUserFile: jest.fn(async () => null), getPACSFile: jest.fn(async () => null) });
-    fetchSpy?.mockRestore();
-    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response(null, { status: 404 }));
+    mockClientGet.mockResolvedValue(rootClient());
+    cube_route({});
     expect((await io().file_downloadStream(1)).ok).toBe(false);
 
     mockClientGet.mockResolvedValue(bytesClient_make(null));

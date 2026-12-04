@@ -98,40 +98,45 @@ afterEach(() => {
 });
 
 /**
- * Stands CUBE in for a file's bytes at its own address.
+ * Stands CUBE in at its own address: a listing (an address with a query) is
+ * answered with `files`, and a file's bytes with `body`.
  *
  * @param body - The bytes, or null for CUBE answering 500.
+ * @param files - The files listed, by their fields; null for CUBE answering 404.
+ * @param href - Each file's `file_resource` link.
+ * @returns The addresses asked.
  */
-function bytes_serve(body: string | null): void {
+function cube_serve(body: string | null, files: Array<Record<string, unknown>> | null, href: string = 'https://cube/api/v1/files/1/f'): string[] {
+  const asked: string[] = [];
   fetchSpy?.mockRestore();
-  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> =>
-    (body === null ? new Response('no', { status: 500 }) : new Response(Buffer.from(body, 'binary'), { status: 200 })));
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request): Promise<Response> => {
+    asked.push(String(input));
+    if (new URL(String(input)).search !== '') {
+      if (files === null) return new Response(null, { status: 404 });
+      const items = files.map((fields: Record<string, unknown>) =>
+        ({ data: Object.entries(fields).map(([name, value]) => ({ name, value })), links: [{ rel: 'file_resource', href }] }));
+      return new Response(JSON.stringify({ collection: { items } }), { status: 200 });
+    }
+    return body === null ? new Response('no', { status: 500 }) : new Response(Buffer.from(body, 'binary'), { status: 200 });
+  });
+  return asked;
 }
 
-/**
- * A file resource as chrisapi hands one back, its bytes at CUBE's own address.
- *
- * @param data - The file's fields.
- * @param href - The `file_resource` link.
- * @returns The resource.
- */
-const fileResource_make = (data: Record<string, unknown> = {}, href: string = 'https://cube/api/v1/files/1/f'): Record<string, unknown> =>
-  ({ data, collection: { items: [{ links: [{ rel: 'file_resource', href }] }] } });
-
-/** A client on CUBE's API root, with the lookups given. */
-const fileClient_make = (lookups: Record<string, unknown>): Record<string, unknown> => ({ url: 'https://cube/api/v1/', auth: { token: 'T' }, ...lookups });
+/** A client on CUBE's API root. */
+const fileClient_make = (): Record<string, unknown> => ({ url: 'https://cube/api/v1/', auth: { token: 'T' } });
 
 describe('pacsFile_getBlob / pacsFile_getText', () => {
-  const withPacsBytes = (body: string | null): void => {
-    bytes_serve(body);
-    mockClientGet.mockResolvedValue(fileClient_make({ getPACSFile: jest.fn(async () => fileResource_make()) }));
+  const withPacsBytes = (body: string | null): string[] => {
+    mockClientGet.mockResolvedValue(fileClient_make());
+    return cube_serve(body, [{ id: 1 }]);
   };
 
-  it('preserves binary content', async () => {
-    withPacsBytes('DICM\x00\x01\xff');
+  it('preserves binary content, the file looked up at CUBE\'s own address', async () => {
+    const asked: string[] = withPacsBytes('DICM\x00\x01\xff');
     const result = await pacsFile_getBlob(1);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.toString('binary')).toBe('DICM\x00\x01\xff');
+    expect(asked).toEqual(['https://cube/api/v1/pacsfiles/?id=1', 'https://cube/api/v1/files/1/f']);
   });
 
   it('gives CUBE ten minutes to begin sending a PACS file, not the client\'s 30 s', () => {
@@ -142,7 +147,7 @@ describe('pacsFile_getBlob / pacsFile_getText', () => {
     withPacsBytes(null);
     expect((await pacsFile_getBlob(1)).ok).toBe(false);
 
-    mockClientGet.mockResolvedValue(fileClient_make({ getPACSFile: jest.fn(async () => null) }));
+    cube_serve('x', []);
     expect((await pacsFile_getBlob(1)).ok).toBe(false);
 
     mockClientGet.mockResolvedValue(null);
@@ -163,19 +168,17 @@ describe('pacsFile_getBlob / pacsFile_getText', () => {
 });
 
 describe('pipelineFile_getByPath / pipelineFile_getTextByPath', () => {
-  const sourceFileList = (fnames: string[], href?: string): Record<string, unknown> => ({
-    getItems: (): unknown[] => fnames.map((fname: string) => fileResource_make({ fname }, href)),
-  });
-  const withSources = (fnames: string[], href?: string): void => {
-    bytes_serve('yaml: content');
-    mockClientGet.mockResolvedValue(fileClient_make({ getPipelineSourceFiles: jest.fn(async () => sourceFileList(fnames, href)) }));
+  const withSources = (fnames: string[], href?: string): string[] => {
+    mockClientGet.mockResolvedValue(fileClient_make());
+    return cube_serve('yaml: content', fnames.map((fname: string) => ({ fname })), href);
   };
 
   it('finds the file by full fname and returns its content', async () => {
-    withSources(['PIPELINES/u/other.yml', 'PIPELINES/u/target.yml']);
+    const asked: string[] = withSources(['PIPELINES/u/other.yml', 'PIPELINES/u/target.yml']);
     const result = await pipelineFile_getByPath('/PIPELINES/u/target.yml');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.toString()).toBe('yaml: content');
+    expect(asked[0]).toBe('https://cube/api/v1/pipelines/sourcefiles/?fname=PIPELINES%2Fu%2Ftarget.yml&limit=1000');
   });
 
   it('errors when no fname matches', async () => {
@@ -185,7 +188,8 @@ describe('pipelineFile_getByPath / pipelineFile_getTextByPath', () => {
   });
 
   it('errors on a null list, a blank link or disconnect', async () => {
-    mockClientGet.mockResolvedValue(fileClient_make({ getPipelineSourceFiles: jest.fn(async () => null) }));
+    mockClientGet.mockResolvedValue(fileClient_make());
+    cube_serve('x', null);
     expect((await pipelineFile_getByPath('/x.yml')).ok).toBe(false);
 
     withSources(['x.yml'], '');

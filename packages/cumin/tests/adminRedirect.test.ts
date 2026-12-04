@@ -95,6 +95,21 @@ describe('client_adminRequest', () => {
   });
 });
 
+describe('an advertised administrative address', () => {
+  it('held from an earlier read is held to the API root\'s origin itself, whatever path is asked below it', async () => {
+    global.fetch = transport_make({ [`${ROOT}users/`]: { status: 201, body: ITEM } });
+    await expect(client_adminRequest(client_make('https://elsewhere/chris-admin/api/v1/'), `${ROOT}users/`, 'get')).rejects.toThrow('outside its own origin (https://cube)');
+    expect(seen).toEqual([]);
+  });
+
+  it('that is blank is refused, never read as the API root', async () => {
+    global.fetch = transport_make({ [ROOT]: { status: 201, body: ITEM }, [`${ROOT}users/`]: { status: 201, body: ITEM } });
+    await expect(client_adminPluginUpload(client_make('   '), ['host'], { descriptor: '{}' })).rejects.toThrow('outside its own origin (https://cube)');
+    await expect(client_adminRequest(client_make('   '), 'users/', 'get')).rejects.toThrow('outside its own origin (https://cube)');
+    expect(seen).toEqual([]);
+  });
+});
+
 describe('client_adminPluginUpload', () => {
   it('a 302 to another origin is refused, and the token never goes there', async () => {
     global.fetch = transport_make({ [ADMIN]: { status: 302, location: 'https://elsewhere/steal' }, 'https://elsewhere/steal': { status: 201, body: ITEM } });
@@ -143,6 +158,11 @@ describe('an administrative endpoint not yet known', () => {
     expect(tokenOrigins_read()).toEqual(['https://cube']);
   });
 
+  it('is none when the root names a blank one', async () => {
+    global.fetch = transport_make({ [`${ROOT}?limit=1`]: { status: 200, body: rootListing('   ') } });
+    expect(await client_adminUrlEnsure(fresh_make())).toBeNull();
+  });
+
   it('is not learnt through a redirect of the root: the token never goes to its target', async () => {
     global.fetch = transport_make({
       [`${ROOT}?limit=1`]: { status: 302, location: 'https://elsewhere/api/v1/' },
@@ -185,8 +205,15 @@ describe('a login', () => {
     expect([...new Set(seen.filter((one: Seen): boolean => one.body?.includes('pw-secret') ?? false).map((one: Seen): string => new URL(one.url).origin))]).toEqual(['https://cube']);
   });
 
-  it('refused carries CUBE\'s status and reason', async () => {
-    global.fetch = transport_make({ [AUTH]: { status: 400, body: '{"non_field_errors":["Unable to log in with provided credentials."]}' } });
-    await expect(authToken_get(AUTH, 'ada', 'bad')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Unable to log in') });
+  it('refused carries CUBE\'s status, and repeats nothing CUBE answered', async () => {
+    global.fetch = transport_make({ [AUTH]: { status: 400, body: '{"non_field_errors":["Unable to log in as ada with bad"]}' } });
+    const refusal: unknown = await authToken_get(AUTH, 'ada', 'bad').catch((error: unknown): unknown => error);
+    expect(refusal).toMatchObject({ status: 400, message: 'CUBE refused the login (HTTP 400)' });
+  });
+
+  it('goes only to the origin of the root it is given', async () => {
+    global.fetch = transport_make({ 'https://elsewhere/auth-token/': { status: 200, body: '{"token":"X"}' } });
+    await expect(authToken_get('https://elsewhere/auth-token/', 'ada', 'pw-secret', new URL(ROOT))).rejects.toThrow('outside its own origin (https://cube)');
+    expect(seen).toEqual([]);
   });
 });

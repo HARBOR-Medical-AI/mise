@@ -31,7 +31,34 @@ export type TokenMint =
   };
 
 /** The shape of `fetch` this module needs, so a test can stand one in. */
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'manual' }) => Promise<MintAnswer>;
+export type FetchLike = (url: string, init: MintInit) => Promise<MintAnswer>;
+
+/**
+ * What a login sends.
+ *
+ * @example
+ * const init: MintInit = { method: 'POST', headers: {}, body: '{}', redirect: 'manual', signal: AbortSignal.timeout(MINT_TIMEOUT_MS) };
+ */
+export interface MintInit {
+  /** The HTTP method. */
+  method: string;
+  /** The request's headers. */
+  headers: Record<string, string>;
+  /** The name and password, as JSON. */
+  body: string;
+  /** Never followed: a redirect is refused. */
+  redirect: 'manual';
+  /** Ends a login CUBE does not answer in time. */
+  signal: AbortSignal;
+}
+
+/**
+ * How long a login waits for CUBE, as the admin check does.
+ *
+ * @example
+ * const signal: AbortSignal = AbortSignal.timeout(MINT_TIMEOUT_MS);
+ */
+export const MINT_TIMEOUT_MS: number = 15_000;
 
 /** An answer to a login: the admin check's answer, with whether it was a success. */
 export type MintAnswer = AdminAnswer & {
@@ -68,6 +95,8 @@ export async function cubeToken_mint(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
       redirect: 'manual',
+      // A CUBE that never answers is reported as not answering, not waited on for ever.
+      signal: AbortSignal.timeout(MINT_TIMEOUT_MS),
     });
   } catch (error: unknown) {
     // fetch nests the network's word under `cause`: an untrusted certificate

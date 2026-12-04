@@ -48,8 +48,6 @@ interface ClientDouble {
   looked: number[];
   /** The ids of the files whose bytes were read through it. */
   read: number[];
-  /** The SDK's file lookup: the item, its `file_resource` link on CUBE's own origin. */
-  getUserFile: (id: number) => Promise<object>;
 }
 
 /** Every double made, by its token: the transport serves bytes as the double the token names. */
@@ -70,21 +68,19 @@ function double_make(who: string, token: string): ClientDouble {
     auth: { token },
     looked,
     read,
-    getUserFile: async (id: number): Promise<object> => {
-      looked.push(id);
-      return { data: { id }, collection: { items: [{ links: [{ rel: 'file_resource', href: `https://cube/api/v1/files/${String(id)}/` }] }] } };
-    },
   };
   doubles.set(token, { who, double });
   return double;
 }
 
 /**
- * CUBE's bytes, served to whichever double's token asks.
+ * CUBE's file lookups and bytes, served to whichever double's token asks:
+ * a lookup (`userfiles/?id=N`) lists the file, its `file_resource` link on
+ * CUBE's own origin.
  *
  * @param input - The address asked.
  * @param init - The request.
- * @returns The bytes, saying whom they were served to.
+ * @returns The listing or the bytes, the bytes saying whom they were served to.
  */
 async function bytes_serve(input: unknown, init?: RequestInit): Promise<Response> {
   const headers: Headers = new Headers(init?.headers);
@@ -92,6 +88,13 @@ async function bytes_serve(input: unknown, init?: RequestInit): Promise<Response
   const asker: { who: string; double: ClientDouble } | undefined = doubles.get(token);
   const id: number = Number(/files\/(\d+)\//.exec(String(input))?.[1]);
   if (asker === undefined) return new Response('', { status: 401 });
+  const lookup: RegExpExecArray | null = /userfiles\/\?id=(\d+)$/.exec(String(input));
+  if (lookup !== null) {
+    const asked: number = Number(lookup[1]);
+    asker.double.looked.push(asked);
+    const links = [{ rel: 'file_resource', href: `https://cube/api/v1/files/${String(asked)}/` }];
+    return new Response(JSON.stringify({ collection: { items: [{ data: [{ name: 'id', value: asked }], links }] } }), { status: 200 });
+  }
   asker.double.read.push(id);
   return new Response(`file ${String(id)} as served to ${asker.who}`, { status: 200 });
 }

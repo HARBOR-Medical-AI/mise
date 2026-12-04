@@ -100,24 +100,26 @@ function page_read(body: unknown): { results: unknown[]; next: string | null } {
 }
 
 /**
- * The address of the next page on the configured origin: only the path and
- * query of the link CUBE returned are kept, set on a copy of the API root, so
- * the admin's credentials never go to another host.
+ * The address of the next page on the configured origin: the link CUBE
+ * returned is read against the page it came on (a query-only link names the
+ * same path), then only its path and query are kept, set on a copy of the
+ * API root, so the admin's credentials never go to another host.
  *
  * @param api - CUBE's API root, ending in `/`.
  * @param next - The next page's address as CUBE returned it.
+ * @param current - The page the link came on; the API root when not given.
  * @returns The address on the API root's origin, or null when it would leave that origin or carry credentials.
  *
  * @example
  * pageNext_resolve('https://cube.example.org/api/v1/', 'http://cube.example.org/api/v1/groups/?offset=100');
  * // 'https://cube.example.org/api/v1/groups/?offset=100'
  */
-export function pageNext_resolve(api: string, next: string): string | null {
+export function pageNext_resolve(api: string, next: string, current: string = api): string | null {
   let base: URL;
   let returned: URL;
   try {
     base = new URL(api);
-    returned = new URL(next, api);
+    returned = new URL(next, new URL(current, api));
   } catch {
     return null;
   }
@@ -149,8 +151,9 @@ async function pages_walk(api: string, first: string, auth: { user: string; pass
     // CUBE names its next page by the address it was asked at, which behind the proxy may be plain http: the path is
     // kept and the origin is the one the public reaches.
     if (read.next === null) { next = null; continue; }
-    const resolved: string | null = pageNext_resolve(api, read.next);
-    if (resolved === null) return { why: `CUBE named a next page off its own origin: ${read.next}` };
+    const resolved: string | null = pageNext_resolve(api, read.next, next);
+    // The link is not repeated: it may carry a user, or name another host.
+    if (resolved === null) return { why: `CUBE named a next page off its own origin (${new URL(api).origin})` };
     next = resolved;
   }
   return { results };

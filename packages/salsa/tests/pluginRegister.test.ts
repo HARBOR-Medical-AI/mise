@@ -65,7 +65,7 @@ describe('plugin_registerWithAdmin', () => {
 
     const created = await plugin_registerWithAdmin(descriptor, ['host'], { username: 'a', password: 'p' });
     expect(created).toMatchObject({ id: 9 });
-    expect(mockGetAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'a', 'p');
+    expect(mockGetAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'a', 'p', new URL('https://cube/api/v1/'));
     expect(mockRegisterWithAdmin).toHaveBeenCalledWith(descriptor, ['host'], 'ADMIN_TOKEN');
   });
 

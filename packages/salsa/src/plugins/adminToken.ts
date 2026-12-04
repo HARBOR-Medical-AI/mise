@@ -74,12 +74,14 @@ export async function adminToken_fetch(chrisPlugin: ChRISPlugin, adminCreds: Adm
   let adminToken: string | undefined;
   const client: Client | null = await chrisPlugin.client_get();
   if (client) {
-    const authUrl: string = client.url + 'auth-token/';
     try {
+      // Resolved below the root, never joined as text: a root given without its slash could otherwise name another host.
+      const root: URL = new URL(client.url.endsWith('/') ? client.url : `${client.url}/`);
       const token: string = await authToken_get(
-        authUrl,
+        new URL('auth-token/', root).href,
         adminCreds.username,
-        adminCreds.password
+        adminCreds.password,
+        root,
       );
       if (token) {
         adminToken = token;

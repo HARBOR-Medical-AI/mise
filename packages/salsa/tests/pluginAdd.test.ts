@@ -113,7 +113,7 @@ describe('plugin_addDescriptor', () => {
     expect(mockUpload).toHaveBeenLastCalledWith({ descriptor: '{"a":1}' }, ['host'], undefined);
     mockAuthToken.mockResolvedValueOnce('TOKEN');
     await plugin_addDescriptor('{}', ['host'], { username: 'chris', password: 'p' });
-    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'p');
+    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'p', new URL('https://cube/api/v1/'));
     expect(mockUpload).toHaveBeenLastCalledWith({ descriptor: '{}' }, ['host'], 'TOKEN');
   });
 

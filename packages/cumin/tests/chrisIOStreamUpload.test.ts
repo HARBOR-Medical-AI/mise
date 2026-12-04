@@ -12,8 +12,9 @@ jest.mock('../src/connect/chrisConnection', () => ({
 jest.mock('../src/chrisapi/adapter', () => ({
   ...jest.requireActual('../src/chrisapi/adapter'),
   client_userFileUpload: jest.fn(),
-  // The file's own answer is what these read; the guarded read of its bytes is fileGuard.test.ts's.
-  sdkFile_guard: (_client: unknown, resource: unknown): unknown => resource,
+  // The file's own answer is what these read; the guarded lookup and read of its bytes are fileGuard.test.ts's.
+  fileById_read: async (client: { getUserFile: (id: number) => Promise<unknown> }, collection: string, id: number): Promise<unknown> =>
+    collection === 'userfiles' ? client.getUserFile(id) : null,
 }));
 
 import { PassThrough } from 'node:stream';

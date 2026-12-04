@@ -8,7 +8,7 @@
  * @module
  */
 
-import { sdkFile_guard, type Client, type PACSFile } from "../chrisapi/adapter.js";
+import { fileById_read, type Client, type FileBytesSource } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import { errorStack } from "../error/errorStack.js";
 import { Result, Ok, Err } from "../utils/result.js";
@@ -48,15 +48,16 @@ export async function pacsFile_getBlob(fileId: number): Promise<Result<Buffer>> 
   }
 
   try {
-    const pacsFile: PACSFile | null = await client.getPACSFile(fileId);
+    // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
+    // whatever collection CUBE's root advertises; the bytes too, never chrisapi's, which follow CUBE's link anywhere.
+    const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacsfiles', fileId);
 
     if (!pacsFile) {
       errorStack.stack_push("error", `Could not retrieve PACSFile resource for ID ${fileId}`);
       return Err();
     }
 
-    // Read through cumin's guarded request, never chrisapi's, which sends the token wherever CUBE's link points.
-    const bytes: ArrayBuffer = await sdkFile_guard(client, pacsFile).getFileBlob(PACS_FILE_FETCH_MS);
+    const bytes: ArrayBuffer = await pacsFile.getFileBlob(PACS_FILE_FETCH_MS);
     return Ok(Buffer.from(bytes));
 
   } catch (error: unknown) {

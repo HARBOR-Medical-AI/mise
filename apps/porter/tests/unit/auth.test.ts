@@ -2,7 +2,7 @@
  * @file The door's one use of a password: CUBE trades it for a token.
  */
 import { describe, it, expect, jest } from '@jest/globals';
-import { cubeToken_mint, type FetchLike } from '../../src/cube/auth.js';
+import { cubeToken_mint, MINT_TIMEOUT_MS, type FetchLike } from '../../src/cube/auth.js';
 
 const answer = (status: number, body: unknown): FetchLike =>
   jest.fn(async () => ({ ok: status >= 200 && status < 300, status, json: async () => body })) as unknown as FetchLike;
@@ -16,6 +16,14 @@ describe('cubeToken_mint', () => {
     expect(url).toBe('https://cube/api/v1/auth-token/');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ username: 'chris', password: 'pw' });
+  });
+
+  it('waits a bounded time for CUBE, as the admin check does', async () => {
+    const fetchLike: FetchLike = answer(200, { token: 'MINTED' });
+    await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', fetchLike);
+    const [, init] = (fetchLike as unknown as jest.Mock).mock.calls[0] as [string, { signal?: unknown }];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(MINT_TIMEOUT_MS).toBe(15_000);
   });
 
   it('says CUBE refused on a 400 or 401', async () => {

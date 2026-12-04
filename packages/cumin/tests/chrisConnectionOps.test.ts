@@ -139,6 +139,26 @@ describe('a token on disk is its owner\'s alone', () => {
 });
 
 describe('connection_connect', () => {
+  it.each([
+    ['https://cube', 'https://cube/auth-token/', 'https://cube/'],
+    ['https://cube/', 'https://cube/auth-token/', 'https://cube/'],
+    ['https://cube/api/v1', 'https://cube/api/v1/auth-token/', 'https://cube/api/v1/'],
+    ['https://cube/api/v1/', 'https://cube/api/v1/auth-token/', 'https://cube/api/v1/'],
+  ])('logs in at the endpoint below the root %p, on its host, with or without its slash', async (url: string, auth: string, root: string) => {
+    const conn: ChRISConnection = connection_make({ files: {} });
+    mockAuthToken.mockResolvedValue('TOKEN');
+    await conn.connection_connect({ user: 'chris', password: 'pw', url });
+    expect(mockAuthToken).toHaveBeenCalledWith(auth, 'chris', 'pw', new URL(root));
+  });
+
+  it('never joins a root without its slash into another host', async () => {
+    const conn: ChRISConnection = connection_make({ files: {} });
+    mockAuthToken.mockResolvedValue('TOKEN');
+    await conn.connection_connect({ user: 'chris', password: 'pw', url: 'https://cube.example.org' });
+    const [asked]: unknown[] = mockAuthToken.mock.calls[0] as unknown[];
+    expect(new URL(String(asked)).host).toBe('cube.example.org');
+  });
+
   it('authenticates, saves the token, and returns it', async () => {
     const store: FakeStore = { files: {} };
     const conn: ChRISConnection = connection_make(store);
@@ -147,7 +167,7 @@ describe('connection_connect', () => {
       user: 'chris', password: 'pw', url: 'https://cube/api/v1/',
     });
     expect(token).toBe('TOKEN');
-    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'pw');
+    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'pw', new URL('https://cube/api/v1/'));
     expect(store.files['/cfg/token']).toBe('TOKEN');
     expect(conn.connection_isConnected()).toBe(true);
   });
@@ -375,7 +395,7 @@ describe('elevation_runWithCredentials', () => {
       async (): Promise<object | null> => await conn.client_get(),
     )).resolves.toBe(elevatedClient);
 
-    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'admin', 'secret');
+    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'admin', 'secret', new URL('https://cube/api/v1/'));
     expect(await conn.client_get()).toBe(normalClient);
     expect(store.files['/cfg/token']).toBe('NORMAL');
   });

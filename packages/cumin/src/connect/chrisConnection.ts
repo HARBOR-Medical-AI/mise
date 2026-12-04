@@ -12,7 +12,7 @@
 import { identityElevatedClient_get, identityElevated_run, identityEpoch_raise, identityName_spell } from "./identityEpoch.js";
 import { folderLookup_memoize } from '../filebrowser/folderMemo';
 import { requestLedger_start } from '../net/requestLedger';
-import { Client, authToken_get as adapterAuthToken_get, client_create, token_verify, TOKEN_CHECK_TIMEOUT_MS } from "../chrisapi/adapter.js";
+import { Client, apiRoot_parse, authToken_get as adapterAuthToken_get, client_create, token_verify, TOKEN_CHECK_TIMEOUT_MS } from "../chrisapi/adapter.js";
 import { loginFailure_diagnose, loginFailure_lines, url_probe, type LoginFailure } from "./loginFailure.js";
 import { ConnectionConfig, config_init, connectionConfig, type SavedLogin } from "../config/config.js";
 import {
@@ -217,14 +217,16 @@ export class ChRISConnection {
       this._config = connectionConfig;
     }
 
-    const authUrl: string = url + "auth-token/";
+    // Resolved below the root, never joined as text: a root given without its slash could otherwise name another host.
+    const root: URL = apiRoot_parse(url);
+    const authUrl: string = new URL('auth-token/', root).href;
     console.log(`Connecting to ${url} with user ${user}`);
     const answer: LoginAnswer = { superseded: false };
     try {
       // Nothing of the connection is changed until CUBE has answered: while the password is being
       // exchanged, and if it is refused, whoever was connected is still wholly connected (their user, their
       // CUBE, their token and their client together).
-      const token: string | null = await adapterAuthToken_get(authUrl, user, password);
+      const token: string | null = await adapterAuthToken_get(authUrl, user, password, root);
       if (!token) {
         console.log("Failed to receive auth token");
         return null;
@@ -266,8 +268,8 @@ export class ChRISConnection {
    *
    * @param url - Base URL of the CUBE API, ending in `/`.
    * @param token - The token to prove.
-   * @throws {Error} chrisapi's error: carrying CUBE's response when it
-   *   refused, "No server response!" when nothing came back.
+   * @throws {Error} Carrying CUBE's response when it refused or
+   *   redirected, "No server response!" when nothing came back.
    */
   async token_check(url: string, token: string): Promise<void> {
     await token_verify(url, token);
@@ -606,13 +608,15 @@ export class ChRISConnection {
     const url: string | null = await this.chrisURL_get();
     if (!url) throw new Error('Not connected to ChRIS. Run connect first.');
 
+    const root: URL = apiRoot_parse(url);
+    const authUrl: string = new URL('auth-token/', root).href;
     let token: string;
     try {
-      token = await adapterAuthToken_get(`${url}auth-token/`, credentials.username, credentials.password);
+      token = await adapterAuthToken_get(authUrl, credentials.username, credentials.password, root);
     } catch (error: unknown) {
       // A refusal is the credentials' to answer for; a certificate or a
       // network failure says what it is instead (#965).
-      const failure: LoginFailure = await loginFailure_diagnose(error, `${url}auth-token/`, this.loginProbe);
+      const failure: LoginFailure = await loginFailure_diagnose(error, authUrl, this.loginProbe);
       if (failure.kind === 'tls' || failure.kind === 'network') throw new Error(loginFailure_lines(failure, url).join(' '));
       throw error;
     }

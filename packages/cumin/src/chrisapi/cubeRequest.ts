@@ -13,7 +13,7 @@
  * Key components:
  * - `cubeAddress_hold`: an address a credential may go to, or a refusal.
  * - `cube_send` / `cube_sendOk`: one credentialed request, no redirect followed.
- * - `cubeBody_bytes` / `cubeBody_stream`: a body read with a stall watchdog, or streamed so cancelling ends the request.
+ * - `cubeBody_bytes` / `cubeBody_text` / `cubeBody_readable`: a body read with a stall watchdog, or streamed so destroying ends the request.
  *
  * Typical usage:
  * ```ts
@@ -21,10 +21,13 @@
  * const bytes: ArrayBuffer = await cubeBody_bytes(answer, 'the file');
  * ```
  *
- * Dependencies: none beyond Node's fetch, AbortController and web streams.
+ * Dependencies: none beyond Node's fetch, AbortController, web streams and `node:stream`.
  *
  * @module
  */
+
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 /** How long a body may fall silent before the request is abandoned. */
 export const BODY_STALL_MS: number = 120_000;
@@ -292,19 +295,31 @@ export async function cubeBody_bytes(answer: CubeAnswer, what: string, stallMs: 
 }
 
 /**
- * A body as a stream whose cancelling abandons the request: a reader that
- * stops (a watchdog that fails the stream, an operator who interrupts)
- * closes CUBE's connection rather than leaving it to drain.
+ * Reads a body whole as text, abandoning the request when it falls silent.
  *
  * @param answer - CUBE's answer.
- * @returns The body, cancelling the request when cancelled.
+ * @param what - The request, in an operator's words.
+ * @returns The body, decoded as UTF-8.
+ * @throws {Error} When the body falls silent too long, or the connection fails.
  *
  * @example
  * ```ts
- * const body: ReadableStream<Uint8Array> = cubeBody_stream(answer);
+ * const text: string = await cubeBody_text(answer, 'the login');
  * ```
  */
-export function cubeBody_stream(answer: CubeAnswer): ReadableStream<Uint8Array> {
+export async function cubeBody_text(answer: CubeAnswer, what: string): Promise<string> {
+  return new TextDecoder().decode(await cubeBody_bytes(answer, what));
+}
+
+/**
+ * A body as a web stream whose cancelling abandons the request, even while
+ * a read is pending: the body is cancelled first, which ends the read
+ * pending on it, then the request is abandoned.
+ *
+ * @param answer - CUBE's answer.
+ * @returns The body.
+ */
+function cubeBody_web(answer: CubeAnswer): ReadableStream<Uint8Array> {
   const body: ReadableStream<Uint8Array> | null = answer.response.body;
   if (body === null) return new Blob([]).stream();
   const reader: ReadableStreamDefaultReader<Uint8Array> = body.getReader();
@@ -315,8 +330,27 @@ export function cubeBody_stream(answer: CubeAnswer): ReadableStream<Uint8Array> 
       else controller.enqueue(read.value);
     },
     cancel: async (reason: unknown): Promise<void> => {
+      const cancelled: Promise<void> = reader.cancel(reason).catch((): void => undefined);
       answer.request_abort(reason instanceof Error ? reason : new Error('the reader stopped'));
-      await reader.cancel(reason).catch((): void => undefined);
+      await cancelled;
     },
   });
+}
+
+/**
+ * A body as a Node stream whose destroying abandons the request, even while
+ * a read is pending.
+ *
+ * @param answer - CUBE's answer.
+ * @returns The body, abandoning the request when destroyed before its end.
+ *
+ * @example
+ * ```ts
+ * const body: Readable = cubeBody_readable(answer);
+ * ```
+ */
+export function cubeBody_readable(answer: CubeAnswer): Readable {
+  // Node cancels the web stream when this is destroyed, a read pending or not.
+  // The DOM's and Node's typings of the one web stream differ only in name.
+  return Readable.fromWeb(cubeBody_web(answer) as NodeReadableStream<Uint8Array>);
 }
