@@ -197,6 +197,15 @@ describe('cat — syntax highlighting on a TTY', (): void => {
     expect((await cat_words(['config.json'])).rendered.length).toBeGreaterThan(0);
   });
 
+  it('emits the binary notice on a TTY when auto-detecting a binary file and refuses empty filePaths in cat_run', async (): Promise<void> => {
+    mockCatBinary.mockResolvedValue(ok(Buffer.from('DICOM')));
+    const env = await cat_words(['scan.dcm']);
+    expect(env.status).toBe('ok');
+    const { cat_run } = await import('../src/builtins/fs/cat.js');
+    const emptyEnv = await cat_run({ filePaths: [], binaryMode: false, highlightMode: 'auto' });
+    expect(emptyEnv.status).toBe('error');
+  });
+
   it('renders malformed JSON without failing', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('{not json'));
     const envelope = await cat_words(['broken.json']);

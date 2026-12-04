@@ -107,6 +107,31 @@ describe('runs_awaitSettled', () => {
     expect(settlement.outcome).toBe('settled');
     expect(asked).toBe(0);
   });
+
+  it('uses the default brisk and slow poll intervals when cadence omits pollMs', async () => {
+    jest.useFakeTimers();
+    const nowSpy = jest.spyOn(Date, 'now');
+    try {
+      let currentNow = 1000;
+      nowSpy.mockImplementation(() => currentNow);
+      answers = [
+        answer({ 7: 'started' }),
+        answer({ 7: 'started' }),
+        answer({ 7: 'finishedSuccessfully' }),
+      ];
+      const pending = runs_awaitSettled([7], 'pl-dcm2niix');
+      await Promise.resolve();
+      await Promise.resolve();
+      currentNow = 1000 + 60_000;
+      await jest.advanceTimersByTimeAsync(2000);
+      await jest.advanceTimersByTimeAsync(5000);
+      const settled = await pending;
+      expect(settled.outcome).toBe('settled');
+    } finally {
+      nowSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('elapsed_render', () => {

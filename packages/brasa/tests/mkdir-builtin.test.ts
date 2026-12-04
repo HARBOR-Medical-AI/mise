@@ -217,4 +217,20 @@ describe('mkdir inside a projection (/proc/tags)', () => {
     const existing: CommandEnvelope = await mkdir_words(['-p', '/proc/tags/qc']);
     expect(existing.status).toBe('ok');
   });
+
+  it('refuses empty paths in mkdir_run and reports Error and non-Error throws from mkdir', async () => {
+    const { mkdir_run } = await import('../src/builtins/fs/mkdir.js');
+    const empty = await mkdir_run({ paths: [] });
+    expect(empty.status).toBe('error');
+    expect(empty.renderedErr).toContain('Usage: mkdir');
+
+    (state.store as Partial<VFSProvider>).mkdir = async (p: string) => {
+      if (p.endsWith('/err')) throw new Error('disk full');
+      throw 'raw fault';
+    };
+    const thrown = await mkdir_words(['err', 'raw']);
+    expect(thrown.status).toBe('error');
+    expect(thrown.renderedErr).toContain('mkdir: err: disk full');
+    expect(thrown.renderedErr).toContain('mkdir: raw: raw fault');
+  });
 });

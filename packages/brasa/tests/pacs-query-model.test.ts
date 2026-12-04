@@ -28,6 +28,8 @@ jest.unstable_mockModule('../src/lib/spinner.js', () => ({
 }));
 
 const { pacsQueryModel_build, pulledFilters_build } = await import('../src/builtins/net/query.js');
+const { modelPulledState_fill } = await import('../src/builtins/net/query.held.js');
+const { pacsAnswer_render } = await import('../src/builtins/net/query.view.js');
 
 describe('pacsQueryModel_build', () => {
   it('projects studies and series with UIDs and pullable VFS paths', () => {
@@ -73,6 +75,109 @@ describe('pacsQueryModel_build', () => {
       queryId: 7, vfsPath: '/net/pacs/queries/7_x', pacsName: 'P', expression: 'PatientID:0',
     });
     expect(model.studies).toEqual([]);
+  });
+
+  it('handles non-array single-study payloads, Series/results arrays, null entries, and missing tag values', () => {
+    const singleModel = pacsQueryModel_build({
+      raw: '',
+      json: {
+        StudyInstanceUID: { value: null },
+        Series: [null, { SeriesInstanceUID: '1.2.3' }],
+      },
+    }, {
+      queryId: 8, vfsPath: '/net/pacs/queries/8_x', pacsName: 'P', expression: 'PatientID:1',
+    });
+    expect(singleModel.studies).toHaveLength(1);
+    expect(singleModel.studies[0]?.series).toEqual([{ seriesUID: '1.2.3', description: '', modality: '' }]);
+
+    const resultsModel = pacsQueryModel_build({
+      raw: '',
+      json: [
+        null,
+        {
+          StudyInstanceUID: '2.3',
+          results: [{ SeriesInstanceUID: '2.3.1', Modality: 'CT' }],
+        },
+      ],
+    }, {
+      queryId: 9, vfsPath: '/net/pacs/queries/9_x', pacsName: 'P', expression: 'PatientID:2',
+    });
+    expect(resultsModel.studies).toHaveLength(1);
+    expect(resultsModel.studies[0]?.series[0]?.modality).toBe('CT');
+  });
+});
+
+describe('modelPulledState_fill and pacsAnswer_render', () => {
+  it('skips series without UIDs in bulk mode and falls back to one-by-one when bulk resolution fails', async () => {
+    const cumin = await import('@fnndsc/cumin');
+    const resolveMany = cumin.seriesStorage_resolveMany as jest.Mock;
+    resolveMany.mockResolvedValueOnce({
+      ok: true,
+      value: new Map([['1.2.3', { folderPath: '/SERVICES/PACS/s', fileCount: 3 }]]),
+    });
+    const model = {
+      queryId: 1,
+      vfsPath: '/net/pacs/queries/1_q',
+      pacsName: 'P',
+      expression: 'PatientID:1',
+      studies: [{
+        studyUID: '1.2',
+        description: 'S',
+        patientName: '',
+        patientId: 'P1',
+        date: '',
+        modalities: '',
+        accession: '',
+        series: [
+          { seriesUID: undefined as unknown as string, description: '', modality: '' },
+          { seriesUID: '1.2.3', description: 'T1', modality: 'MR' },
+        ],
+      }],
+    };
+    await modelPulledState_fill(model);
+    expect(model.studies[0]?.series[1]?.pulled).toBe(true);
+
+    resolveMany.mockResolvedValueOnce({ ok: false });
+    await modelPulledState_fill(model);
+    expect(resolveMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders patients across server matches, empty studies for a patient, missing names, and empty modalities', () => {
+    const rendered = pacsAnswer_render({
+      queryId: 1,
+      vfsPath: '/net/pacs/queries/1_q',
+      pacsName: 'P',
+      expression: 'PatientID:1',
+      patients: [
+        { patientId: 'P0', server: 'ORTHANC', status: 'none', studyCount: 0, seriesCount: 0 },
+        { patientId: 'P1', server: 'ORTHANC', status: 'found', studyCount: 2, seriesCount: 1 },
+      ],
+      studies: [
+        {
+          studyUID: '1.1',
+          description: '',
+          patientName: undefined as unknown as string,
+          patientId: 'P1',
+          date: '',
+          modalities: '',
+          accession: '',
+          series: [{ seriesUID: '1.1.1', description: '', modality: '' }],
+        },
+        {
+          studyUID: '1.2',
+          server: 'ORTHANC',
+          description: 'Brain',
+          patientName: '',
+          patientId: 'P1',
+          date: '20260101',
+          modalities: 'MR',
+          accession: 'A1',
+          series: [],
+        },
+      ],
+    });
+    expect(rendered).toContain('(no name)');
+    expect(rendered).toContain('(no description)');
   });
 });
 

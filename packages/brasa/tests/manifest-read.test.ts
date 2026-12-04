@@ -149,6 +149,9 @@ describe('with the files tier on', () => {
     disk.set(AT, Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
     backend_set(null);
     expect(await manifestText_read(AT, disk_read)).toEqual({ ok: false, reason: `cannot read ${AT} — ${AT} is not in the session's filesystem, and beside the engine it could not be read (EACCES)` });
+    disk.set(AT, new Error('plain error without code'));
+    expect(await manifestText_read(AT, disk_read)).toEqual({ ok: false, reason: `cannot read ${AT} — ${AT} is not in the session's filesystem, and beside the engine it could not be read (plain error without code)` });
+    expect(await manifestText_read(AT, async () => { throw 'raw string error'; })).toEqual({ ok: false, reason: `cannot read ${AT} — ${AT} is not in the session's filesystem, and beside the engine it could not be read (raw string error)` });
   });
 });
 

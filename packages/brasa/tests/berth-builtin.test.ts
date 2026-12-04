@@ -850,4 +850,26 @@ describe('berth: subcommands', () => {
     expect(strip(result.renderedErr)).toBe("berth: unknown subcommand 'sail' (anchor, close, drop, clear); usage: berth [anchor [-y] [--refresh] [--jobs <N>] <path> [name] | close [-f] [--newfeed] [--infeed <anchor>] [--name <feed>] [--title <text>] | drop <name> | clear]\n");
     expect(process.exitCode).toBe(1);
   });
+
+  it('holds the pending state across return await and catches a delayed non-Error rejection in berth_run', async () => {
+    writeFileSync(join(outgoing, 'unclosed.txt'), 'unclosed');
+    let rejectConfirm: ((reason?: unknown) => void) | undefined;
+    mockConfirm.mockImplementationOnce(() => new Promise<boolean>((_resolve, reject) => {
+      rejectConfirm = reject;
+    }));
+    let settled: boolean = false;
+    const pending = berth_words(['clear']).then((envelope) => {
+      settled = true;
+      return envelope;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(existsSync(join(outgoing, 'unclosed.txt'))).toBe(true);
+    rejectConfirm?.('surface lost');
+    const result = await pending;
+    expect(settled).toBe(true);
+    expect(result.status).toBe('error');
+    expect(strip(result.renderedErr)).toBe('berth: clear: surface lost\n');
+    expect(existsSync(join(outgoing, 'unclosed.txt'))).toBe(true);
+  });
 });

@@ -20,16 +20,25 @@ const mockStorePath = jest.fn(async (input: string): Promise<string> => {
   return link === undefined ? at : `${OUTPUTS[link]}${at.slice(link.length)}`;
 });
 
+const mockSurfaceGet = jest.fn(() => ({
+  capabilities: { engineFilesystem: true, localFilesystem: true, fileDelivery: false },
+  fileDeliver: jest.fn(async () => ({ location: '/local/out', bytes: 10 })),
+}));
+const mockIsDirectory = jest.fn(async (_p?: string): Promise<boolean> => false);
+const mockDeliveryRowsList = jest.fn(async (_p?: string) => ({ rows: [] as Array<{ path: string; relative: string; size?: number }>, refused: [] as Array<{ remote: string; reason: string }> }));
+const mockDirectoryArchive = jest.fn(async (_p?: string): Promise<unknown> => null);
+const mockStackGetAll = jest.fn((): unknown[] => []);
+
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ storePath_resolve: mockStorePath }));
-jest.unstable_mockModule('../src/core/surface.js', () => ({ surface_get: () => ({ capabilities: { engineFilesystem: true, localFilesystem: true, fileDelivery: false } }) }));
+jest.unstable_mockModule('../src/core/surface.js', () => ({ surface_get: mockSurfaceGet }));
 jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_get: () => ({ status_write: jest.fn(), err_write: jest.fn(), progress_write: jest.fn() }) }));
 jest.unstable_mockModule('../src/core/question.js', () => ({ repl_confirm: async (): Promise<boolean> => true }));
-jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: async (): Promise<boolean> => false, download_one: mockDownloadOne, download_many: mockDownloadMany, deliveryRows_list: async () => ({ rows: [], refused: [] }) }));
-jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({ directory_archive: async () => null }));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({ files_path_isDirectory: mockIsDirectory, download_one: mockDownloadOne, download_many: mockDownloadMany, deliveryRows_list: mockDeliveryRowsList }));
+jest.unstable_mockModule('../src/builtins/fs/archive.js', () => ({ directory_archive: mockDirectoryArchive }));
 cuminMock_install(() => ({
   envelope_ok: (rendered: string) => ({ status: 'ok', rendered }),
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => ({ status: 'error', rendered, renderedErr }),
-  errorStack: { stack_pop: () => undefined, stack_getAll: () => [] },
+  errorStack: { stack_pop: () => undefined, stack_getAll: mockStackGetAll },
 }));
 
 const { downloadCommand } = await import('../src/builtins/fs/download.js');
@@ -133,5 +142,53 @@ describe('download: files at once', () => {
     expect(result.rendered).toContain('  failed: /home/chris/uploads/study/b.dcm\n');
     expect(result.rendered).toContain('  failed: /home/chris/uploads/study/c.dcm\n');
     expect(result.rendered).toContain('  cancelled: 1 file(s) not downloaded\n');
+  });
+
+  it('delivers files through the surface when engineFilesystem is false, covering archive failures, duplicate names, and empty directories', async () => {
+    // 1. Browser surface (localFilesystem: false) where directory_archive fails with mixed stack entries
+    mockSurfaceGet.mockReturnValue({
+      capabilities: { engineFilesystem: false, localFilesystem: false, fileDelivery: true },
+      fileDeliver: jest.fn(async () => ({ location: '/dl/x', bytes: 5 })),
+    });
+    mockIsDirectory.mockResolvedValueOnce(true);
+    mockDirectoryArchive.mockResolvedValueOnce(null);
+    mockStackGetAll.mockReturnValueOnce(['plain error', { message: 'object error' }, 42]);
+    const archFail = await download_words(['/home/chris/dir', '/tmp/dl']);
+    expect(archFail.status).toBe('error');
+    expect(archFail.renderedErr).toContain('plain error');
+    expect(archFail.renderedErr).toContain('object error');
+
+    // 2. Remote shell surface (localFilesystem: true) with empty directory (0 delivered, 0 failed)
+    mockSurfaceGet.mockReturnValue({
+      capabilities: { engineFilesystem: false, localFilesystem: true, fileDelivery: true },
+      fileDeliver: jest.fn(async () => ({ location: '/dl/x', bytes: 5 })),
+    });
+    mockIsDirectory.mockResolvedValueOnce(true);
+    mockDeliveryRowsList.mockResolvedValueOnce({ rows: [], refused: [] });
+    const emptyDir = await download_words(['/home/chris/empty', '/tmp/dl']);
+    expect(emptyDir.status).toBe('ok');
+    expect(emptyDir.rendered).toContain('Delivered 0 file(s)');
+
+    // 3. Root source '/', directory row without size, duplicate filename, and non-Error rejection from fileDeliver
+    const mockDeliver = jest.fn<() => Promise<{ location: string; bytes: number }>>()
+      .mockResolvedValueOnce({ location: '/dl/download', bytes: 1 })
+      .mockRejectedValueOnce('transport broke');
+    mockSurfaceGet.mockReturnValue({
+      capabilities: { engineFilesystem: false, localFilesystem: true, fileDelivery: true },
+      fileDeliver: mockDeliver,
+    });
+    mockStorePath.mockImplementationOnce(async () => '/');
+    mockIsDirectory
+      .mockResolvedValueOnce(false) // '/'
+      .mockResolvedValueOnce(true)  // '/home/chris/dir'
+      .mockResolvedValueOnce(false); // '/home/chris/other/download'
+    mockDeliveryRowsList.mockResolvedValueOnce({
+      rows: [{ path: '/home/chris/dir/sub.txt', relative: 'sub.txt' }],
+      refused: [{ remote: '/home/chris/dir/bad', reason: 'bad name' }],
+    });
+    const mixed = await download_words(['/', '/home/chris/dir', '/home/chris/other/download', '/tmp/dl']);
+    expect(mixed.status).toBe('error');
+    expect(mixed.rendered).toContain('another file of this download already goes to download');
+    expect(mixed.rendered).toContain('sub.txt: transport broke');
   });
 });

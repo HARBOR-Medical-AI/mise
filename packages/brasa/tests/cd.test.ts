@@ -60,11 +60,14 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
     },
   },
 }));
+const vfsLinkResolve = jest.fn<(path: string) => Promise<{ ok: boolean; value?: string }>>();
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   vfsDispatcher: {
     list: vfsList,
+    linkTarget_resolve: vfsLinkResolve,
+    path_isVirtual: (p: string): boolean => p.startsWith('/proc') || p.startsWith('/net'),
     providers_get: (): Array<{ prefix: string }> => [{ prefix: '/proc' }],
-    provider_get: (): { prefix: string } => ({ prefix: '' }),
+    provider_get: (p: string): { prefix: string } => ({ prefix: p.startsWith('/proc') ? '/proc' : '' }),
   },
 }));
 
@@ -94,6 +97,44 @@ describe('cd through a CFS link', () => {
     expect(result.status).toBe('error');
     expect(result.renderedErr).toContain('link target /home/u/uploads/x');
     expect(directoryChange).not.toHaveBeenCalled();
+  });
+
+  it('handles structural paths, virtual links without inline targets, failed parent listings, and failed child listings', async () => {
+    const structRes = await cd_run({ path: '/proc' });
+    expect(structRes.status).toBe('ok');
+    expect(directoryChange).toHaveBeenCalledWith('/proc');
+
+    // Parent listing fails, child listing succeeds
+    vfsList.mockImplementation(async (target: string) => {
+      if (target === '/proc/jobs') return { ok: false };
+      return { ok: true, value: [] };
+    });
+    const childOk = await cd_run({ path: '/proc/jobs/feed_5' });
+    expect(childOk.status).toBe('ok');
+
+    // Virtual link without inline target: linkTarget_resolve fails -> No such file or directory
+    vfsList.mockImplementation(async (target: string) => {
+      if (target === '/proc/tags/urgent') return { ok: true, value: [{ name: 'feed_1', type: 'link', size: 0, owner: 'u', date: '' }] };
+      return { ok: true, value: [] };
+    });
+    vfsLinkResolve.mockResolvedValueOnce({ ok: false });
+    const brokenVirtLink = await cd_run({ path: '/proc/tags/urgent/feed_1' });
+    expect(brokenVirtLink.status).toBe('error');
+    expect(brokenVirtLink.renderedErr).toContain('No such file or directory');
+
+    // Virtual link without inline target: linkTarget_resolve succeeds -> enters virtual target
+    vfsLinkResolve.mockResolvedValueOnce({ ok: true, value: '/proc/jobs' });
+    const resolvedVirtLink = await cd_run({ path: '/proc/tags/urgent/feed_1' });
+    expect(resolvedVirtLink.status).toBe('ok');
+
+    // Child listing fails, with and without an errorStack message
+    vfsList.mockResolvedValue({ ok: false });
+    const { errorStack } = await import('@fnndsc/fond');
+    errorStack.stack_push('error', 'custom vfs error');
+    const failedWithMsg = await cd_run({ path: '/proc/jobs/missing' });
+    expect(failedWithMsg.renderedErr).toContain('custom vfs error');
+    const failedNoMsg = await cd_run({ path: '/proc/jobs/missing' });
+    expect(failedNoMsg.renderedErr).toContain('No such file or directory');
   });
 });
 

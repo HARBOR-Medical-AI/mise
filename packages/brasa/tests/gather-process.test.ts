@@ -129,6 +129,21 @@ describe('gather process', () => {
     expect((await gather_process(asked('x'))).renderedErr).toContain('names both a plugin and a pipeline');
     expect(mockFeedCreate).not.toHaveBeenCalled();
   });
+
+  it('refuses a blank title, summarizes >5 unpulled series, defaults title to cohort, and surfaces feed creation refusals', async () => {
+    expect((await gather_process(asked('pl-x', { title: '   ' }))).renderedErr).toContain('--title needs a title');
+
+    cohort.series = Array.from({ length: 6 }, (_u, i) => ({ vfsPath: `/net/pacs/q/S${i}`, kind: 'series', description: `S${i}` }));
+    const waitingEnv = await gather_process(asked('pl-x'));
+    expect(waitingEnv.renderedErr).toContain('6 series are not pulled yet');
+    expect(waitingEnv.renderedErr).toContain('and 1 more');
+
+    cohort.name = null;
+    cohort.series = [{ vfsPath: '/d', kind: 'dir' }];
+    mockFeedCreate.mockResolvedValueOnce(null);
+    const feedFail = await gather_process(asked('pl-x'));
+    expect(feedFail.status).toBe('error');
+  });
 });
 
 describe('gather feed', () => {

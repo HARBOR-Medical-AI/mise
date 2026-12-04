@@ -151,6 +151,12 @@ describe('pacs', () => {
     expect(mockServersList).toHaveBeenCalled();
   });
 
+  it('returns a plain ok envelope from list when registered servers lack identifiers', async () => {
+    mockServersList.mockResolvedValue(ok([{ id: 1 }]));
+    const env = await pacs_words(['list']);
+    expect(env).toEqual({ status: 'ok', rendered: '' });
+  });
+
   it('routes query to the query handler, with the line query parses', async () => {
     await pacs_words(['query', 'PatientID:X', '--table']);
     expect(mockQuery).toHaveBeenCalledWith(expect.objectContaining({

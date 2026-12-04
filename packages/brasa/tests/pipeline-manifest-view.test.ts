@@ -102,4 +102,34 @@ describe('pipelineManifest_render', () => {
     expect(rendered).toContain('--@481.threshold');
     expect(rendered).not.toContain('--segmentation stage.threshold');
   });
+
+  it('renders nodes without parameterDefinitions and marks non-optional parameters as required', () => {
+    const rendered = pipelineParameters_render({
+      pipelineID: 28,
+      name: 'minimal-pipe',
+      rootIDs: [1, 2],
+      nodes: [
+        {
+          pipingID: 1,
+          title: 'dup',
+          pluginName: 'pl-a',
+          pluginVersion: '1.0.0',
+          parentID: null,
+          computeResourceName: 'host',
+          parameterDefaults: [],
+        },
+        {
+          pipingID: 2,
+          title: 'dup',
+          pluginName: 'pl-b',
+          pluginVersion: '1.0.0',
+          parentID: 1,
+          computeResourceName: 'host',
+          parameterDefaults: [],
+          parameterDefinitions: [{ name: 'input', type: 'string', optional: false }],
+        },
+      ],
+    });
+    expect(rendered).toContain('--@2.input  string  required  (unset)');
+  });
 });

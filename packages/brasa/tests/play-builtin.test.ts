@@ -140,6 +140,8 @@ let runningStore: string | null = null;
     verb: 'vm',
     read: async (words: ReadonlyArray<string>) => {
       statusAsked.push([...words]);
+      if (words[1] === 'throw-err') throw new Error('status error');
+      if (words[1] === 'throw-str') throw 'status string fault';
       if (words[1] === 'cost') return null;
       if (words[2] !== 'store') return { state: 'not yet' as const, detail: `${words[2]}: not declared` };
       if (words[1] === 'build' && runningStore !== null) return { state: 'ready' as const, detail: '', running: runningStore };
@@ -514,5 +516,36 @@ describe('a play judges its own lines', () => {
     expect(envelope.status).toBe('ok');
     expect(ran).toEqual(['pwd', 'ls']);
     expect(process.exitCode).toBe(1);
+  });
+
+  it('covers bare directives, plain assignments, sudo verbs, status provider throws, constructor verb lookup, multi-line @answers, and non-Error setCWD failures', async () => {
+    const statusText = [
+      '@name Flow Title',
+      '@description Flow Summary',
+      '@unknown',
+      'FOO=bar',
+      'sudo',
+      'sudo gather clear',
+      '""',
+      'constructor arg',
+      'vm throw-err',
+      'vm throw-str',
+    ].join('\n');
+    const statusEnv = await play_words(['f.mise', '--status', '--text', statusText]);
+    expect(statusEnv.status).toBe('ok');
+    expect(output.some((l) => l.includes('Flow Title'))).toBe(true);
+    expect(output.some((l) => l.includes('Flow Summary'))).toBe(true);
+    expect(output.some((l) => l.includes('status error'))).toBe(true);
+    expect(output.some((l) => l.includes('status string fault'))).toBe(true);
+
+    const stepRefused = await play_words(['f.mise', '--step']);
+    expect(stepRefused.status).toBe('error');
+
+    stored = ['@answers C', 'cd /home/chris/other', 'C=$(pl-dcm2niix)'].join('\n');
+    mockSetCwd.mockRejectedValueOnce('cwd locked');
+    const multiAns = await play_words(['f.mise']);
+    expect(multiAns.status).toBe('ok');
+    expect(multiAns.rendered).toContain('played 2 lines of f.mise');
+    expect(output.some((l) => l.includes('cwd locked'))).toBe(true);
   });
 });

@@ -122,4 +122,14 @@ describe('builtin_cubepath', () => {
     await builtin_cubepath(['/net/pacs/queries/s', '--pacsserver', '3']);
     expect(mockServerResolve).toHaveBeenCalledWith('3');
   });
+
+  it('resolves relative paths and attaches non-PACS path warnings alongside valid results', async () => {
+    mockServerResolve.mockResolvedValue('PACSDCM');
+    mockSeriesCollect.mockResolvedValue([{ seriesUID: '1.2', seriesLabel: 'AX_T2' }]);
+    mockCubePathGet.mockResolvedValue({ folderPath: '/cube/x', fileCount: 2 });
+    const envelope: CommandEnvelope = await builtin_cubepath(['relative/non-pacs', '/net/pacs/queries/s']);
+    expect(envelope.status).toBe('ok');
+    expect(envelope.rendered).toContain('/cube/x');
+    expect(envelope.renderedErr).toContain('Not a PACS VFS path: relative/non-pacs');
+  });
 });

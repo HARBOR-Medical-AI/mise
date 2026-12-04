@@ -504,6 +504,19 @@ describe('group membership', () => {
     expect(envelope.rendered).toContain('Removed peter.hong');
     expect(envelope.rendered).toContain('joe.schmo was not a member');
   });
+
+  it('reports groupMembers_fetch failure and non-authorization removeuser failure in groupMembership_batch', async () => {
+    mockGroupMembers.mockResolvedValueOnce({ ok: false, error: 'Failed to fetch group members.' });
+    const fetchErr = await group_words(['adduser', 'pacs_users', 'peter.hong']);
+    expect(fetchErr.status).toBe('error');
+    expect(fetchErr.renderedErr).toContain('Failed to fetch group members.');
+
+    mockGroupMembers.mockResolvedValueOnce({ ok: true, value: [{ id: 12, username: 'peter.hong' }] });
+    mockGroupUserRemove.mockResolvedValueOnce({ ok: false, error: 'Database locked.' });
+    const removeErr = await group_words(['removeuser', 'pacs_users', 'peter.hong']);
+    expect(removeErr.status).toBe('error');
+    expect(removeErr.renderedErr).toContain('Could not remove peter.hong from pacs_users (7): Database locked.');
+  });
 });
 
 describe('compute', () => {

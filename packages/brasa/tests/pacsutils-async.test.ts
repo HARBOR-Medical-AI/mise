@@ -163,6 +163,34 @@ describe('pacs_seriesCollect', () => {
     expect(infos).toHaveLength(1);
     expect(infos[0].pacsName).toBe('FALLBACK');
   });
+
+  it('falls back to uid fields, default labels, and 0 expectedFiles when descriptions or counts are missing', async () => {
+    mockDecode.mockResolvedValue(ok({
+      json: [
+        null,
+        {
+          uid: '1.2.9',
+          Series: [
+            null,
+            { uid: '1.2.9.1' },
+          ],
+        },
+      ],
+    }));
+    const infos = await pacs_seriesCollect('/net/pacs/queries/q_qid:1', 'FALLBACK');
+    expect(infos).toEqual([
+      {
+        label: 'q|Study|Series',
+        seriesLabel: 'Series',
+        studyLabel: 'Study',
+        queryLabel: 'q',
+        seriesUID: '1.2.9.1',
+        studyUID: '1.2.9',
+        pacsName: 'FALLBACK',
+        expectedFiles: 0,
+      },
+    ]);
+  });
 });
 
 interface FakeList { getItems(): Array<unknown>; totalCount: number }

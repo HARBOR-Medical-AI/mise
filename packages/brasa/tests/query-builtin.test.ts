@@ -849,4 +849,19 @@ describe('an abandoned ask keeps the answer', () => {
     const model = (envelope as { model?: { data?: { studies?: unknown[] } } }).model;
     expect(model?.data?.studies).toHaveLength(1);
   });
+
+  it('falls back to "just now" in cohort rendering when a replayed timestamp is unparseable', async () => {
+    mockIndexFind.mockReturnValue({
+      queryId: 602,
+      vfsPath: '/net/pacs/queries/602',
+      hasResult: true,
+      criteria: { PatientID: '1234' },
+      owner: 'chris',
+      answeredAt: 'not-a-date',
+    });
+    mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
+    mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
+    const envelope = await query_words(['--patients', '1234,5678']);
+    expect((envelope as { rendered: string }).rendered).toContain('just now');
+  });
 });

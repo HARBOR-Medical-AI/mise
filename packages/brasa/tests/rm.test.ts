@@ -287,5 +287,16 @@ describe('a question does not move what rm removes', () => {
     expect(await home_names()).not.toContain('c');
     expect(await home_names()).not.toContain('d');
   });
+
+  it('refuses empty paths in rm_run and records non-Error throws during target resolution', async () => {
+    const empty = await rm_run({ recursive: false, force: false, interactive: false, once: false, paths: [] });
+    expect(empty.status).toBe('error');
+    expect(empty.renderedErr).toContain('Usage: rm');
+
+    mockResolve.mockRejectedValueOnce('string path fault');
+    const failed = await rm_run({ recursive: false, force: false, interactive: false, once: false, paths: ['bad'] });
+    expect(failed.status).toBe('error');
+    expect(failed.renderedErr).toContain('string path fault');
+  });
 });
 

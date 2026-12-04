@@ -125,5 +125,7 @@ describe('setfattr', () => {
     expect((await setfattr_words(['-n', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: x: No such tag (mkdir /proc/tags/x)\n');
     mockList.mockResolvedValueOnce({ ok: false });
     expect((await setfattr_words(['-x', 'tag', 'feed_12'])).rendered).toBe('setfattr: could not read the tags of feed 12\n');
+    mockRemove.mockResolvedValueOnce({ ok: false });
+    expect((await setfattr_words(['-x', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: could not remove tag x\n');
   });
 });

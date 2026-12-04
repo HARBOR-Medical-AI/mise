@@ -23,6 +23,7 @@ describe('access control entries', () => {
 
   it('refuses a malformed entry', () => {
     expect(aclEntry_parse('someone')).toBeNull();
+    expect(aclEntry_parse('u:someone')).toBeNull();
     expect(aclEntry_parse('u::r')).toBeNull();
     expect(aclEntry_parse('u:someone:zz')).toBeNull();
     expect(aclEntry_parse('o:x:r')).toBeNull();
