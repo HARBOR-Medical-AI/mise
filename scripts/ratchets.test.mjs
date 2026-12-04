@@ -7,8 +7,8 @@
  *   with no source is not a pass; a ceiling that is not a count is refused.
  * - The size ratchet: comments and blank lines are not lines of code, a
  *   string that holds `/*` is; in the repository made here, comments
- *   added pass, a line of code added fails, a ceiling raised beside it
- *   fails against the base, and code taken out fails until `--lower`.
+ *   added pass, a line of code added fails until its ceiling is raised
+ *   (and the raise is named), and code taken out fails until `--update`.
  * - The base a ratchet's ceilings are compared with, for each way a check
  *   is run, in a repository made here: it resolves, or the check fails;
  *   the one case with nothing to compare is a base whose tree has no
@@ -750,17 +750,19 @@ for (const lint of lints) {
   const sized = code_count(clone).counts;
   const cumin = sized['packages/cumin'];
   const firstSize = size_run(CODE, sized, { RATCHET_BASE: withBaseline });
-  expect_that('a base from before the size ratchet has nothing to compare with: the first ceilings stand', firstSize.status === 0, firstSize.said);
+  expect_that('at its ceilings the size ratchet passes', firstSize.status === 0, firstSize.said);
   const sizeBase = commit('a baseline with a code section');
   expect_that('comments and blank lines added pass', size_run(COMMENTS, sized, { RATCHET_BASE: sizeBase }).status === 0);
   const grown = size_run(`${CODE}export const three = '/* code */';\n`, sized, { RATCHET_BASE: sizeBase });
   expect_that('a line of code added fails, naming the workspace, its count and its ceiling', grown.status === 1 && grown.said.includes(`packages/cumin: ${cumin + 1} lines of code, its ceiling is ${cumin}`), grown.said);
   const raisedSize = size_run(`${CODE}export const three = 3;\n`, { ...sized, 'packages/cumin': cumin + 1 }, { RATCHET_BASE: sizeBase });
-  expect_that('a line of code added with its ceiling raised to admit it fails against the base', raisedSize.status === 1 && raisedSize.said.includes(`code: packages/cumin is ${cumin + 1} here and was ${cumin} at the base`), raisedSize.said);
+  expect_that('a line of code added with its ceiling raised to match passes, and the raise is named', raisedSize.status === 0 && raisedSize.said.includes('ceilings raised against the base') && raisedSize.said.includes('packages/cumin +1'), raisedSize.said);
   const shrunk = size_run('export const one = 1;\n', sized, { RATCHET_BASE: sizeBase });
-  expect_that('code taken out fails until the ceiling is lowered, and says how', shrunk.status === 1 && shrunk.said.includes(`packages/cumin: lines of code fell to ${cumin - 3}`) && shrunk.said.includes('--lower'), shrunk.said);
-  const lowerSize = size_run('export const one = 1;\n', sized, { RATCHET_BASE: sizeBase }, ['--lower']);
-  expect_that('--lower writes the lower count and passes against the base', lowerSize.status === 0 && lowerSize.kept['packages/cumin'] === cumin - 3, lowerSize.said);
+  expect_that('code taken out fails until the ceiling is lowered, and says how', shrunk.status === 1 && shrunk.said.includes(`packages/cumin: lines of code fell to ${cumin - 3}`) && shrunk.said.includes('--update'), shrunk.said);
+  const lowerSize = size_run('export const one = 1;\n', sized, { RATCHET_BASE: sizeBase }, ['--update']);
+  expect_that('--update writes the lower count, and the tree passes after', lowerSize.status === 0 && lowerSize.kept['packages/cumin'] === cumin - 3 && !lowerSize.said.includes('raised'), lowerSize.said);
+  const growSize = size_run(`${CODE}export const three = 3;\nexport const four = 4;\n`, sized, { RATCHET_BASE: sizeBase }, ['--update']);
+  expect_that('--update writes a higher count too, and names the raise', growSize.status === 0 && growSize.kept['packages/cumin'] === cumin + 2 && growSize.said.includes('packages/cumin +2'), growSize.said);
   const realSize = spawnSync('node', [join(here, 'size-ratchet.mjs')], { encoding: 'utf8' });
   expect_that('the repository as it stands passes the size ratchet', realSize.status === 0, `${realSize.stdout}${realSize.stderr}`.slice(-300));
   // The packed entry points.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * @file The size ratchet: each workspace's lines of code may only fall.
+ * @file The size ratchet: each workspace's lines of code are held to a
+ * ceiling, and a change that moves them writes the new ceiling in its diff.
  *
  * Counts the lines of code in the sources of every workspace
  * (`packages/<name>/src` and `apps/<name>/src`: `.ts`, `.js`, `.mjs` and
@@ -16,22 +17,23 @@
  * template that holds `//` or `/*` is code, and each line of a template
  * that runs over several is code.
  *
- * A count above its ceiling fails. A count below it fails too, with the
- * instruction to lower the ceiling in the same change (`--lower` writes
- * it), so what was taken out cannot quietly be put back elsewhere. The
- * ceilings themselves cannot rise: they are compared with the same
- * section as it stood at the change's base (`scripts/lib/ratchetBase.mjs`),
- * and one higher here than there fails. A base whose baseline file has no
- * `code` section is from before this ratchet, and holds nothing to compare
- * with.
+ * A count above its ceiling fails, and so does a count below it: either
+ * way the ceiling must be written to the count in the same change
+ * (`--update` writes every workspace's exact count), so growth shows in
+ * the pull request's diff as a raised ceiling, where review can see and
+ * judge it, and a deletion is recorded so it cannot quietly be spent
+ * elsewhere. A ceiling may be raised: what holds it is review, not this
+ * check. To help review, each run names the workspaces whose ceiling is
+ * higher than at the change's base (`scripts/lib/ratchetBase.mjs`), with
+ * by how much; a base that cannot be read only leaves that line out.
  *
- * Usage: node scripts/size-ratchet.mjs [--root <dir>] [--lower]
+ * Usage: node scripts/size-ratchet.mjs [--root <dir>] [--update]
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { base_resolve, ceilings_compare, ceilings_read, fileAtCommit_read } from './lib/ratchetBase.mjs';
+import { base_resolve, ceilings_read, fileAtCommit_read } from './lib/ratchetBase.mjs';
 
 /** The baseline file, from the repository's root. */
 const BASELINE_FILE = 'scripts/ratchet-baseline.json';
@@ -128,17 +130,37 @@ export function code_judge(counts, ceilings) {
   for (const workspace of [...new Set([...Object.keys(counts), ...Object.keys(ceilings)])].sort()) {
     const count = counts[workspace] ?? 0;
     const ceiling = ceilings[workspace] ?? 0;
-    if (count > ceiling) risen.push(`${workspace}: ${count} lines of code, its ceiling is ${ceiling} (+${count - ceiling}). Code may not grow: take out as much as is put in. Comments and blank lines are not counted.`);
-    else if (count < ceiling) fallen.push(`${workspace}: lines of code fell to ${count} (ceiling ${ceiling}) — good. Lower it in ${BASELINE_FILE} as part of this change (npm run lint:size -- --lower), so the improvement locks in.`);
+    if (count > ceiling) risen.push(`${workspace}: ${count} lines of code, its ceiling is ${ceiling} (+${count - ceiling}). Take out as much as is put in, or raise the ceiling in this change (npm run lint:size -- --update) so the growth is in the diff for review. Comments and blank lines are not counted.`);
+    else if (count < ceiling) fallen.push(`${workspace}: lines of code fell to ${count} (ceiling ${ceiling}) — good. Lower it in ${BASELINE_FILE} as part of this change (npm run lint:size -- --update), so the improvement locks in.`);
   }
   return { risen, fallen };
+}
+
+/**
+ * The workspaces whose ceiling is higher than at the change's base, each with by how much.
+ *
+ * @param {Record<string, number>} ceilings - The ceilings as they stand in this change.
+ * @param {string} root - The repository.
+ * @returns {string | null} One line naming them; null when none is raised or the base cannot be read.
+ */
+function raised_describe(ceilings, root) {
+  try {
+    const base = base_resolve(process.env, root);
+    const text = fileAtCommit_read(base.sha, BASELINE_FILE, root);
+    if (text === null || JSON.parse(text)[SECTION] === undefined) return null;
+    const atBase = ceilings_read(text, SECTION, `${BASELINE_FILE} at the base (${base.sha.slice(0, 8)})`);
+    const raised = Object.entries(ceilings).filter(([workspace, ceiling]) => ceiling > (atBase[workspace] ?? 0)).map(([workspace, ceiling]) => `${workspace} +${ceiling - (atBase[workspace] ?? 0)}`);
+    return raised.length === 0 ? null : `size-ratchet: ceilings raised against the base (${base.how}, ${base.sha.slice(0, 8)}): ${raised.join(', ')}.`;
+  } catch {
+    return null;
+  }
 }
 
 /** Runs the check; the exit status is whether it passed. */
 function main() {
   const argv = process.argv.slice(2);
   const root = resolve(argv.includes('--root') ? argv[argv.indexOf('--root') + 1] : fileURLToPath(new URL('..', import.meta.url)));
-  const lowering = argv.includes('--lower');
+  const updating = argv.includes('--update');
   const baselinePath = join(root, BASELINE_FILE);
   let kept;
   let ceilings;
@@ -151,39 +173,31 @@ function main() {
     process.exit(2);
   }
   const { counts, files } = code_count(root);
-  const { risen, fallen } = code_judge(counts, ceilings);
-  const faults = [...risen];
   // A walk that read nothing has checked nothing.
-  if (files === 0) faults.push(`no source file was found under ${root}: nothing was counted`);
-  // The ceilings as they would stand: as committed, or (for --lower) lowered to what was counted.
-  const next = lowering ? Object.fromEntries(Object.entries(ceilings).map(([workspace, ceiling]) => [workspace, Math.min(ceiling, counts[workspace] ?? 0)]).filter(([, ceiling]) => ceiling > 0)) : ceilings;
-  if (!lowering) faults.push(...fallen);
-  // Against the base: a ceiling raised in the same change as the code it admits is no ceiling.
-  try {
-    const base = base_resolve(process.env, root);
-    const text = fileAtCommit_read(base.sha, BASELINE_FILE, root);
-    if (text !== null && JSON.parse(text)[SECTION] !== undefined) {
-      const atBase = ceilings_read(text, SECTION, `${BASELINE_FILE} at the base (${base.sha.slice(0, 8)})`);
-      faults.push(...ceilings_compare(next, atBase, SECTION).map((line) => `${line} (base: ${base.how}, ${base.sha.slice(0, 8)})`));
-    }
-  } catch (error) {
-    faults.push(`the ceilings could not be compared with the base's: ${error.message}`);
+  if (files === 0) {
+    console.error(`size-ratchet: no source file was found under ${root}: nothing was counted`);
+    process.exit(1);
   }
+  const listed = Object.entries(counts).map(([workspace, count]) => `${workspace} ${count}`).join(', ');
+  if (updating) {
+    kept[SECTION] = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
+    writeFileSync(baselinePath, `${JSON.stringify(kept, null, 2)}\n`);
+    console.log(`size-ratchet: the ceilings are written to the counts: ${listed}.`);
+    const raised = raised_describe(kept[SECTION], root);
+    if (raised !== null) console.log(raised);
+    return;
+  }
+  const { risen, fallen } = code_judge(counts, ceilings);
+  const faults = [...risen, ...fallen];
   if (faults.length > 0) {
     console.error(`size-ratchet: ${faults.length} fault(s):`);
     for (const fault of faults) console.error(`  ${fault}`);
-    if (lowering) console.error('size-ratchet: nothing lowered: the tree does not pass as it is.');
     process.exit(1);
   }
   const total = Object.values(counts).reduce((sum, one) => sum + one, 0);
-  const listed = Object.entries(counts).map(([workspace, count]) => `${workspace} ${count}`).join(', ');
-  if (lowering) {
-    kept[SECTION] = next;
-    writeFileSync(baselinePath, `${JSON.stringify(kept, null, 2)}\n`);
-    console.log(`size-ratchet: the ceilings are lowered to the counts, none raised: ${listed}.`);
-    return;
-  }
   console.log(`size-ratchet: ${total} lines of code over ${Object.keys(counts).length} workspaces (${files} files), each at its ceiling: ${listed}.`);
+  const raised = raised_describe(ceilings, root);
+  if (raised !== null) console.log(raised);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
