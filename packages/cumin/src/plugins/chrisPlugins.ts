@@ -50,11 +50,6 @@ import { Result, Ok, Err } from "../utils/result.js";
 /** Upper bound on pages fetched from a peer store's link-following walk. */
 const PEER_STORE_MAX_PAGES: number = 500;
 
-/** Plugin descriptor uploaded as a JSON blob under the `fname` field. */
-interface PluginUploadFile {
-  fname: Blob;
-}
-
 
 /**
  * Group handler for ChRIS plugins.
@@ -549,21 +544,12 @@ export class ChRISPlugin {
         return null;
       }
 
-      // Create plugin representation as JSON string (ChRIS expects a file upload)
-      const pluginJson: string = JSON.stringify(pluginData, null, 2);
-      const pluginBlob: Blob = new Blob([pluginJson], { type: 'application/json' });
-
-      const computeNames: string = computeResources.join(',');
-      const pluginFileObj: PluginUploadFile = { fname: pluginBlob };
-
-      const pluginAdmin = await client.adminUploadPlugin(
-        { compute_names: computeNames },
-        pluginFileObj
-      );
-
-      const pluginAdminData: Record<string, unknown> | null =
-        itemData_get(pluginAdmin, PLUGIN_RECORD_SHAPE);
-      if (pluginAdminData) {
+      // Through cumin's own administrative upload: the advertised endpoint is
+      // held to the API root's origin and no redirect is followed, so the
+      // administrator's token goes to this CUBE alone (#1562).
+      const pluginAdminData: Record<string, unknown> =
+        await client_adminPluginUpload(client, computeResources, { descriptor: JSON.stringify(pluginData, null, 2) });
+      if (Object.keys(pluginAdminData).length > 0) {
         return pluginAdminData;
       }
 

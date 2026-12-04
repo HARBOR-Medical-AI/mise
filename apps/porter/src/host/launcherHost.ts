@@ -43,14 +43,20 @@ export type CubeUserRead = (cubeUrl: string, token: string) => Promise<number>;
 
 /**
  * The CUBE id of the token's user: the `user` link of the API's root names it (`…/users/<id>/`).
+ * A redirect is not followed, so the token goes to the one CUBE and nowhere
+ * it points (as `cubeAdmin_check` asks); it counts as CUBE not saying.
  *
  * @param cubeUrl - The CUBE API base.
  * @param token - The user's token.
  * @returns The id.
- * @throws {Error} When CUBE does not say.
+ * @throws {Error} When CUBE does not say, or answers with a redirect.
  */
 export const cubeUserId_read: CubeUserRead = async (cubeUrl: string, token: string): Promise<number> => {
-  const answer: Response = await fetch(cubeUrl, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+  const answer: Response = await fetch(cubeUrl, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+  if (answer.type === 'opaqueredirect' || (answer.status >= 300 && answer.status < 400)) {
+    await answer.body?.cancel().catch((): void => undefined);
+    throw new Error(`CUBE answered the user's own record with a redirect (HTTP ${String(answer.status)}), which was not followed`);
+  }
   if (!answer.ok) throw new Error(`CUBE answered ${answer.status} for the user's own record`);
   const body: unknown = await answer.json();
   const link: unknown = typeof body === 'object' && body !== null ? (body as { collection_links?: { user?: unknown } }).collection_links?.user : undefined;

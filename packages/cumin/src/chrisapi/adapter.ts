@@ -199,6 +199,134 @@ export async function client_adminUrlEnsure(client: Client): Promise<string | nu
 }
 
 /**
+ * The API root a client was made with, as a URL: http or https, with no
+ * query or fragment.
+ *
+ * @param client - The client.
+ * @returns The root, ending in a slash; null when the client holds none usable.
+ *
+ * @example
+ * ```ts
+ * apiRoot_read(client)?.origin; // 'https://cube'
+ * ```
+ */
+export function apiRoot_read(client: Client): URL | null {
+  const raw: unknown = Reflect.get(client, 'url');
+  if (typeof raw !== 'string' || raw === '') return null;
+  try {
+    const root: URL = new URL(raw.endsWith('/') ? raw : `${raw}/`);
+    if (root.protocol !== 'https:' && root.protocol !== 'http:') return null;
+    root.search = '';
+    root.hash = '';
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuses an answer that is a redirect: a request carrying the token goes to
+ * one address of CUBE's own and is never sent on, so a redirect is not
+ * followed (the request asked for `redirect: 'manual'`) and ends it.
+ *
+ * @param response - What CUBE answered.
+ * @param what - The request, in an operator's words (`the upload`).
+ * @param origin - CUBE's own origin, which the request went to.
+ * @throws {Error} When the answer is a redirect; its target is never named, as it may carry a user, a query or a fragment.
+ */
+function redirectAnswer_refuse(response: Response, what: string, origin: string): void {
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    throw new Error(`CUBE answered ${what} with a redirect (HTTP ${String(response.status)}), which was not followed; ${what} goes only to CUBE's own address, at ${origin}`);
+  }
+}
+
+/**
+ * The address of one administrative request: the administrative endpoint
+ * CUBE's root advertised, with the path below it, held to the origin of the
+ * API root the client was made with. The admin link is not trusted for more:
+ * CUBE's root names it, and the administrator's token goes with every
+ * request there.
+ *
+ * @param client - Connected CUBE client whose token authorizes the request.
+ * @param path - Relative path below the endpoint; empty for the endpoint itself.
+ * @returns The address.
+ * @throws {Error} When the client has no administrative endpoint, no usable
+ *   API root, or the address is outside the API root's origin.
+ */
+async function adminAddress_build(client: Client, path: string): Promise<URL> {
+  const advertised: string | null = await client_adminUrlEnsure(client);
+  if (!advertised) throw new Error('Administrator privileges are required.');
+  const root: URL | null = apiRoot_read(client);
+  if (root === null) throw new Error("the client holds no API root of CUBE's own to hold the administrative address to; nothing was sent");
+  let address: URL | null = null;
+  try {
+    address = new URL(path, new URL(advertised.endsWith('/') || path === '' ? advertised : `${advertised}/`, root));
+  } catch {
+    address = null;
+  }
+  if (address === null || address.origin !== root.origin || address.username !== '' || address.password !== '') {
+    // The foreign address is never named: it may carry a user, a query or a fragment.
+    throw new Error(`CUBE advertised an administrative address outside its own origin (${root.origin}); the administrator's token goes only there, so nothing was sent`);
+  }
+  return address;
+}
+
+/** What one administrative request was answered with: where it went, and CUBE's answer. */
+interface AdminAnswer {
+  /** The address asked. */
+  readonly url: string;
+  /** The HTTP status. */
+  readonly status: number;
+  /** Whether the status is a success. */
+  readonly ok: boolean;
+  /** The body, as text. */
+  readonly text: string;
+}
+
+/** What one administrative request sends, beside the token and `Accept`. */
+interface AdminInit {
+  /** The HTTP method. */
+  readonly method: 'GET' | 'POST';
+  /** The body, for a POST. */
+  readonly body?: BodyInit;
+  /** Headers beside the token and `Accept`. */
+  readonly headers?: Record<string, string>;
+}
+
+/** One field of a Collection+JSON template. */
+interface AdminTemplateField {
+  /** The field's name. */
+  readonly name: string;
+  /** Its value. */
+  readonly value: string;
+}
+
+/**
+ * One administrative request, with the client's token, at an address held
+ * to CUBE's own origin, following no redirect.
+ *
+ * Sent directly rather than through chrisapi's Request: that follows
+ * redirects, and on a refusal whose body is not Collection+JSON (Django
+ * REST's field errors are plain JSON) chrisapi replaces CUBE's reason with
+ * "Bad server response!".
+ *
+ * @param client - Connected CUBE client whose token authorizes the request.
+ * @param path - Relative path below the administrative endpoint; empty for the endpoint itself.
+ * @param init - The method, the body and any headers beside the token and `Accept`.
+ * @returns The answer's status and body text, the answer not a redirect.
+ * @throws {Error} When the address is refused, or CUBE answers with a redirect.
+ */
+async function admin_send(client: Client, path: string, init: AdminInit): Promise<AdminAnswer> {
+  const address: URL = await adminAddress_build(client, path);
+  const headers: Headers = new Headers(init.headers);
+  headers.set('Authorization', `Token ${client_authGet(client).token}`);
+  headers.set('Accept', 'application/vnd.collection+json');
+  const response: Response = await fetch(address.href, { method: init.method, headers, body: init.body, redirect: 'manual' });
+  redirectAnswer_refuse(response, 'the administrative request', address.origin);
+  return { url: address.href, status: response.status, ok: response.ok, text: await response.text() };
+}
+
+/**
  * Executes a collection+json request against an administrative CUBE child URL.
  *
  * @param client - Connected CUBE client whose token authorizes the request.
@@ -206,7 +334,13 @@ export async function client_adminUrlEnsure(client: Client): Promise<string | nu
  * @param method - Supported HTTP method.
  * @param data - Optional Collection+JSON template fields for a POST request.
  * @returns The decoded HTTP response document.
- * @throws {Error} When the client has no advertised administrative endpoint.
+ * @throws {Error} When the client has no administrative endpoint, the endpoint
+ *   is outside the API root's origin, CUBE answers with a redirect, or refuses.
+ *
+ * @example
+ * ```ts
+ * const created: unknown = await client_adminRequest(client, 'users/', 'post', { username: 'ada', email: 'ada@x', password: 'pw' });
+ * ```
  */
 export async function client_adminRequest(
   client: Client,
@@ -214,31 +348,16 @@ export async function client_adminRequest(
   method: 'get' | 'post',
   data?: Record<string, string>,
 ): Promise<unknown> {
-  const adminURL: string | null = await client_adminUrlEnsure(client);
-  if (!adminURL) throw new Error('Administrator privileges are required.');
-  const request: Request = new Request(client_authGet(client), 'application/vnd.collection+json');
-  const url: string = new URL(path, adminURL.endsWith('/') ? adminURL : `${adminURL}/`).toString();
-  if (method === 'get') return (await request.get(url)).data;
-  const template = { template: { data: Object.entries(data ?? {}).map(([name, value]) => ({ name, value })) } };
-  // Posted directly rather than through chrisapi's Request: on a refusal
-  // whose body is not Collection+JSON (Django REST's field errors are plain
-  // JSON), chrisapi replaces the message with "Bad server response!" and
-  // overwrites the body with it, so CUBE's reason never reached anyone.
-  const response: Response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${client_authGet(client).token}`,
-      'Content-Type': 'application/vnd.collection+json',
-      Accept: 'application/vnd.collection+json',
-    },
-    body: JSON.stringify(template),
-  });
-  const text: string = await response.text();
-  if (!response.ok) throw new Error(`CUBE refused POST ${url} (HTTP ${response.status}): ${refusalReason_extract(text)}`);
+  const fields: AdminTemplateField[] = Object.entries(data ?? {}).map(([name, value]: [string, string]): AdminTemplateField => ({ name, value }));
+  const template: string = JSON.stringify({ template: { data: fields } });
+  const answer: AdminAnswer = method === 'get'
+    ? await admin_send(client, path, { method: 'GET' })
+    : await admin_send(client, path, { method: 'POST', headers: { 'Content-Type': 'application/vnd.collection+json' }, body: template });
+  if (!answer.ok) throw new Error(`CUBE refused ${method.toUpperCase()} ${answer.url} (HTTP ${answer.status}): ${refusalReason_extract(answer.text)}`);
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(answer.text) as unknown;
   } catch {
-    throw new Error(`CUBE answered HTTP ${response.status} with a body that is not JSON`);
+    throw new Error(`CUBE answered HTTP ${answer.status} with a body that is not JSON`);
   }
 }
 
@@ -251,7 +370,8 @@ export type PluginAdminSource =
   | { readonly storeUrl: string };
 
 /**
- * Registers one plugin through CUBE's administrative upload.
+ * Registers one plugin through CUBE's administrative upload, at the
+ * advertised endpoint held to the API root's origin, following no redirect.
  *
  * Posted as multipart directly rather than through chrisapi: on a refusal
  * whose body is not Collection+JSON (Django REST's field errors are plain
@@ -262,15 +382,20 @@ export type PluginAdminSource =
  * @param computeNames - Compute resources to register the plugin on.
  * @param source - The descriptor text (field `fname`) or a store URL (field `plugin_store_url`).
  * @returns The registered plugin's fields, decoded from the Collection+JSON item.
- * @throws {Error} When the client has no administrative endpoint, or CUBE refuses (its reason in the message).
+ * @throws {Error} When the client has no administrative endpoint, the endpoint
+ *   is outside the API root's origin, CUBE answers with a redirect, or CUBE
+ *   refuses (its reason in the message).
+ *
+ * @example
+ * ```ts
+ * const plugin: Record<string, unknown> = await client_adminPluginUpload(client, ['host'], { descriptor: json });
+ * ```
  */
 export async function client_adminPluginUpload(
   client: Client,
   computeNames: string[],
   source: PluginAdminSource,
 ): Promise<Record<string, unknown>> {
-  const adminURL: string | null = await client_adminUrlEnsure(client);
-  if (!adminURL) throw new Error('Administrator privileges are required.');
   const form: FormData = new FormData();
   form.append('compute_names', computeNames.join(','));
   if ('descriptor' in source) {
@@ -278,17 +403,9 @@ export async function client_adminPluginUpload(
   } else {
     form.append('plugin_store_url', source.storeUrl);
   }
-  const response: Response = await fetch(adminURL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${client_authGet(client).token}`,
-      Accept: 'application/vnd.collection+json',
-    },
-    body: form,
-  });
-  const text: string = await response.text();
-  if (!response.ok) throw new Error(`CUBE refused the plugin (HTTP ${response.status}): ${refusalReason_extract(text)}`);
-  return collectionItemFields_decode(text);
+  const answer: AdminAnswer = await admin_send(client, '', { method: 'POST', body: form });
+  if (!answer.ok) throw new Error(`CUBE refused the plugin (HTTP ${answer.status}): ${refusalReason_extract(answer.text)}`);
+  return collectionItemFields_decode(answer.text);
 }
 
 /**
@@ -377,10 +494,7 @@ export async function client_userFileUpload(client: Client, upload: UserFileUplo
     throw error;
   }
   sent?.();
-  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-    // The redirect's target is never named: it may carry a user, a query or a fragment.
-    throw new Error(`CUBE answered the upload with a redirect (HTTP ${String(response.status)}), which was not followed; the upload goes only to CUBE's own address for user files, at ${new URL(upload.url).origin}`);
-  }
+  redirectAnswer_refuse(response, 'the upload', new URL(upload.url).origin);
   const text: string = await response.text();
   if (!response.ok) throw new Error(`CUBE refused the upload (HTTP ${response.status}): ${refusalReason_extract(text)}`);
   return collectionItemFields_decode(text);

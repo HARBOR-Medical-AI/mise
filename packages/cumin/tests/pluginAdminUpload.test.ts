@@ -30,7 +30,7 @@ const ITEM: string = JSON.stringify({ collection: { items: [{ data: [{ name: 'na
  * @returns The fake client.
  */
 function client_fake(adminUrl?: string): Record<string, unknown> {
-  return { adminUrl, auth: { token: 'TOK' }, setUrls: async (): Promise<void> => undefined };
+  return { url: 'https://cube/api/v1/', adminUrl, auth: { token: 'TOK' }, setUrls: async (): Promise<void> => undefined };
 }
 
 beforeEach(() => {
@@ -46,7 +46,8 @@ describe('client_adminPluginUpload', () => {
     expect(fields).toEqual({ name: 'pl-x', version: '1.0' });
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://cube/chris-admin/api/v1/');
-    expect((init.headers as Record<string, string>)['Authorization']).toBe('Token TOK');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Token TOK');
+    expect(init.redirect).toBe('manual');
     const form: FormData = init.body as FormData;
     expect(form.get('compute_names')).toBe('host,gpu');
     expect(await (form.get('fname') as Blob).text()).toBe('{"name":"pl-x"}');
