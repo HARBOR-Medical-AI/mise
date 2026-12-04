@@ -195,13 +195,17 @@
     "count": 1,
     "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
+  "packages/brasa/src/core/runner.ts::logFile_open::fs.fchmodSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive): a run's logs/<run>.log, or on resume a record written before runs were named's legacy <source>/<id>.log; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a log this call created is set to 0600 through its own descriptor, whatever the umask; an existing log keeps its mode."
+  },
+  "packages/brasa/src/core/runner.ts::logFile_open::fs.openSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive): a run's logs/<run>.log, or on resume a record written before runs were named's legacy <source>/<id>.log; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; the log is opened for appending before its record is committed (created exclusively, ax, when not there), proving it writable."
+  },
   "packages/brasa/src/core/runner.ts::previousLog_retire::fs.rmSync": {
     "count": 1,
     "reason": "OWN-STATE: Job records and run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive) and its logs/ folder; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a previous run's log is removed only by the exact name its replaced record gave it."
-  },
-  "packages/brasa/src/core/runner.ts::runLog_prepare::fs.appendFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/logs/ (jobsRoot_derive); source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; the run's log is opened for appending (created empty, 0600) before its record is committed, proving it writable."
   },
   "packages/brasa/src/core/version.ts::packageVersion_load::require(computed)": {
     "count": 1,

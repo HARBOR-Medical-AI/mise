@@ -197,6 +197,20 @@ describe('a job\'s runs', () => {
     expect(lines_of(fs.readFileSync(path.join(root, 'steps', 'logs', `${run}.log`), 'utf-8'))).toEqual(['picked up again after a restart', 'went on']);
   });
 
+  it('writes a restarted run\'s lines to disk under a umask that takes the owner\'s write, its log made 0600', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    await runner.job_start('steps', 'build', 'Build', job_saying('first')).finished;
+    const previous: number = process.umask(0o200);
+    try {
+      await runner.job_start('steps', 'build', 'Build', job_saying('under the umask')).finished;
+    } finally {
+      process.umask(previous);
+    }
+    const log: string = path.join(root, 'steps', 'logs', `${record_read('build').log as string}.log`);
+    expect(fs.statSync(log).mode & 0o777).toBe(0o600);
+    expect(lines_of(new JobRunner(root, [STEPS], () => true).log_read('steps', 'build'))).toEqual(['under the umask']);
+  });
+
   it('records how a job ended though its log cannot be written', async () => {
     const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
     const logs: string = path.join(root, 'steps', 'logs');

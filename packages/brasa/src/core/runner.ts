@@ -171,6 +171,29 @@ function logPath_derive(root: string, record: JobRecord): string | null {
 }
 
 /**
+ * Opens a run's log for appending: a log this call creates (`ax`) is set to
+ * 0600 through its descriptor, whatever the umask; one already there is
+ * opened as it stands, its mode left alone.
+ *
+ * @param file - The log's path.
+ * @returns The open descriptor, for the caller to close.
+ * @throws {Error} When the log can be neither created nor opened for appending.
+ */
+function logFile_open(file: string): number {
+  // Created only when not there (`ax`, so one made meanwhile refuses rather than being taken for this call's).
+  const fresh: boolean = !fs.existsSync(file);
+  const fd: number = fs.openSync(file, fresh ? 'ax' : 'a', 0o600);
+  if (!fresh) return fd;
+  try {
+    fs.fchmodSync(fd, 0o600);
+  } catch (error: unknown) {
+    fs.closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
+/**
  * Whether a record read back from `<source>/<id>.json` is that job's: its
  * source the folder it was found in, its id the file's name, its log (when
  * it names one) text. Any other is no job of this runner's, and its files are
@@ -312,7 +335,9 @@ export class JobRunner {
   /**
    * Makes a run's log ready to be written: its folder made and the file itself opened for appending (created empty
    * when new), so a log with nowhere to go (a logs folder that is not writable, a file in its place) is known before
-   * anything depends on it. A record whose log names no run has none to prepare.
+   * anything depends on it. A log this call creates is given 0600 through its descriptor, so no umask leaves it
+   * unwritable; a log already there (a run picked up again) keeps its mode. A record whose log names no run has none
+   * to prepare.
    *
    * @param record - The job's record.
    * @throws {Error} When the folder cannot be made or the log cannot be opened for appending.
@@ -321,7 +346,8 @@ export class JobRunner {
     const file: string | null = logPath_derive(this.root, record);
     if (file === null) return;
     this.folder_make(record.source, record.log !== undefined);
-    fs.appendFileSync(file, '', { mode: 0o600 });
+    const fd: number = logFile_open(file);
+    fs.closeSync(fd);
   }
 
   /**
