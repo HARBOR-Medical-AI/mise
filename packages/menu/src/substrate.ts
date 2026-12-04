@@ -115,8 +115,8 @@ export const clusterSummarySchema = z.object({
   condition: z.enum(CLUSTER_CONDITIONS).optional(),
   /** Whether money runs: its machines are made and not torn down. */
   billing: z.boolean().optional(),
-  /** `built` here, `adopted` (built elsewhere, planned against only), or `found` (in the tenancy by its tag, not adopted: reads only). */
-  origin: z.enum(['built', 'adopted', 'found']).optional(),
+  /** `built` here, `adopted` (built elsewhere, planned against only), or `found` (in the tenancy by its tag, not adopted: reads only); one this surface does not know (an older daemon's `checkout`) reads as absent, the cluster kept. */
+  origin: z.enum(['built', 'adopted', 'found']).optional().catch(undefined),
   /** Whether teardown is refused until `cluster protect <name> off`. */
   protected: z.boolean().optional(),
   /** When the lock was set, and whether the tenancy holds it (false: this host only); null for a cluster kept nowhere here; absent from an older daemon. */

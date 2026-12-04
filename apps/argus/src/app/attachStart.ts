@@ -261,8 +261,8 @@ export function retryPlace_name(path: string, socket: string): string {
 export const MANUAL_PARAM: string = 'attach';
 
 /**
- * The address a retry goes to when the token for it could not be kept: this
- * page, with no token in it and marked for its form. The fresh page then
+ * The address a retry goes to: this page, with no token in it and marked
+ * for its form. The fresh page then
  * attaches with nothing of its own accord (not a token the daemon has
  * already refused, and not a door that has), and the token typed there is
  * that page's first attempt. Everything else of the address is kept, the

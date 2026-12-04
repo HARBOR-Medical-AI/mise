@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import { posixIdentityModelSchema } from '../src/identity.js';
+import { clustersModelSchema } from '../src/substrate.js';
 import { STRATUS_ACTING_VERBS, STRATUS_PROMPT_PURPOSES, STRATUS_PROMPTS, stratusActingVerb_find, stratusLine_acts, promptEffect_get } from '../src/script.js';
 
 describe('the forms that only read, and the words as the engine splits them', () => {
@@ -74,5 +75,14 @@ describe('id\'s model', () => {
     const model = { uid: 42, user: 'me', gid: 42, group: 'me', groups: [{ gid: 42, group: 'me' }, { gid: 3, group: 'lab' }], memberships: [{ gid: 3, group: 'lab' }] };
     expect(posixIdentityModelSchema.parse(model).memberships).toEqual([{ gid: 3, group: 'lab' }]);
     expect(posixIdentityModelSchema.safeParse({ ...model, memberships: undefined }).success).toBe(false);
+  });
+});
+
+describe('cluster status from an older daemon', () => {
+  it('keeps a cluster whose origin this surface does not know, its origin read as absent', () => {
+    const cluster = (name: string, origin: string): Record<string, unknown> => ({ name, path: `/net/oci/t/clusters/${name}`, cluster: null, lastDone: null, steps: [], resources: null, origin });
+    const parsed = clustersModelSchema.safeParse({ clusters: [cluster('old', 'checkout'), cluster('new', 'built')] });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.clusters.map((entry) => [entry.name, entry.origin])).toEqual([['old', undefined], ['new', 'built']]);
   });
 });
