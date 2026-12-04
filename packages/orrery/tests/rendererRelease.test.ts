@@ -150,4 +150,23 @@ describe('renderer_release', () => {
     expect(() => { renderer_release(released_make(said)); }).toThrow('listener failed');
     expect(said).toEqual(['dispose', 'forceContextLoss', 'remove']);
   });
+
+  it('one page-wide thing that throws as it goes keeps none of the others from going', () => {
+    const said: string[] = [];
+    let thrown: boolean = false;
+    const first: THREE.Texture = pageWide_mark(new THREE.Texture());
+    first.addEventListener('dispose', (): void => {
+      if (thrown) return;
+      thrown = true;
+      throw new Error('first failed');
+    });
+    const second: THREE.Texture = pageWide_mark(new THREE.Texture());
+    const heard = (): void => {
+      said.push('second');
+      second.removeEventListener('dispose', heard);
+    };
+    second.addEventListener('dispose', heard);
+    expect(() => { renderer_release(released_make(said)); }).toThrow('first failed');
+    expect(said).toEqual(['second', 'dispose', 'forceContextLoss', 'remove']);
+  });
 });

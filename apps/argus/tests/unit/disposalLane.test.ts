@@ -22,6 +22,7 @@ interface CycleSeen {
   standingOpen?: number;
   drew?: number;
   standingClosed?: number;
+  drewShown?: boolean | null;
   kept?: { same: boolean; observed?: boolean; live: boolean; drew?: boolean } | null;
 }
 
@@ -38,6 +39,7 @@ interface Probes {
 interface Lane {
   TRACKER_INSTALL: string;
   sceneCycle_code: (scene: string, label: string, series: string, feed: string) => string;
+  siblingProbe_code: (series: string, volume: string) => string;
   rounds_read: (said: string | undefined) => number | null;
   heap_judge: (readings: number[]) => { withinBound: boolean; climbing: boolean };
   sceneDisposal_run: (ports: object) => Promise<void>;
@@ -54,7 +56,7 @@ const KEPT: ReadonlySet<string> = new Set(['dag', 'universe']);
 function cycle_sound(scene: string): CycleSeen {
   return KEPT.has(scene)
     ? { scene, opened: true, closed: true, made: 0, standingOpen: 0, drew: 0, standingClosed: 0, kept: { same: true, observed: true, live: true, drew: true } }
-    : { scene, opened: true, closed: true, made: 1, standingOpen: 1, drew: 4, standingClosed: 0, kept: null };
+    : { scene, opened: true, closed: true, made: 1, standingOpen: 1, drew: 4, standingClosed: 0, drewShown: true, kept: null };
 }
 
 /** The sibling probe as a sound pair of viewers answers it. */
@@ -70,7 +72,7 @@ const SIBLING_SOUND: object = {
  * @param options - The rounds asked, each heap reading in turn, and the probes' answers.
  * @returns Every check made, and how many heap readings were asked for.
  */
-async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (scene: string, label: string) => CycleSeen } = {}): Promise<{ checks: Checked[]; heapReads: number }> {
+async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (scene: string, label: string) => CycleSeen; evalIn?: (body: string) => Promise<unknown> } = {}): Promise<{ checks: Checked[]; heapReads: number }> {
   const checks: Checked[] = [];
   const heaps: number[] = [...(options.heaps ?? Array.from({ length: 21 }, (): number => 100 * MIB))];
   let heapReads: number = 0;
@@ -90,7 +92,7 @@ async function lane_run(options: { rounds?: string; heaps?: number[]; cycle?: (s
     sibling: async () => SIBLING_SOUND,
   };
   await lane.sceneDisposal_run({
-    evalIn: async (): Promise<unknown[]> => [],
+    evalIn: options.evalIn ?? (async (): Promise<unknown[]> => []),
     page,
     check: (name: string, ok: boolean, detail: string = ''): void => { checks.push({ name, ok, detail }); },
     series: '/home/e2e/uploads/fixture/series',
@@ -176,11 +178,13 @@ interface World {
   asked: Map<HTMLCanvasElement, number>;
   /** Set, every WeakRef answers as the collector would once it took what it held. */
   collected: boolean;
+  /** Set, every context's own draw throws, as one lost mid-draw does. */
+  drawThrows: boolean;
   /** What a typed line does. */
   line: (said: string) => void;
 }
 
-const world: World = { asked: new Map(), collected: false, line: (): void => undefined };
+const world: World = { asked: new Map(), collected: false, drawThrows: false, line: (): void => undefined };
 let focused: Element | null = null;
 
 const contextMade = (canvas: HTMLCanvasElement): FakeContext => {
@@ -189,7 +193,7 @@ const contextMade = (canvas: HTMLCanvasElement): FakeContext => {
     lost: false,
     isContextLost: (): boolean => context.lost,
     getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext: (): void => { context.lost = true; } } : null),
-    drawArrays: (): void => undefined,
+    drawArrays: (): void => { if (world.drawThrows) throw new Error('context lost mid-draw'); },
   };
   return context;
 };
@@ -242,10 +246,12 @@ beforeEach((): void => {
   const page = window as unknown as Record<string, unknown>;
   delete page['__glTrack'];
   delete page['__sceneKept'];
+  delete page['__keptEntries'];
   HTMLCanvasElement.prototype.getContext = canvasContext_get as unknown as typeof HTMLCanvasElement.prototype.getContext;
   (globalThis as Record<string, unknown>)['WeakRef'] = CollectableRef;
   world.asked = new Map();
   world.collected = false;
+  world.drawThrows = false;
   focused = null;
   document.addEventListener('mousedown', (event: Event): void => { focused = (event.target as Element).closest('.layout-leaf'); });
   Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get(this: HTMLElement): Element | null { return this.isConnected ? document.body : null; } });
@@ -315,14 +321,47 @@ describe('a kept scene is certified on what was already there', () => {
     expect(world.asked.get(canvas)).toBe(1);
     expect(seen).toMatchObject({ opened: true, made: 0, kept: { same: true, observed: true, live: true, drew: true } });
   });
+
+  it('a kept scene whose close makes a context it leaves standing is counted, and red', async () => {
+    const canvas: HTMLCanvasElement = dag_world();
+    await body_run(`${lane.TRACKER_INSTALL}; return true;`);
+    canvas.getContext('webgl2');
+    const dismissed = world.line;
+    // The dismissal makes a context of its own, once, and never lets it go.
+    let farewell: HTMLCanvasElement | null = null;
+    world.line = (said: string): void => {
+      dismissed(said);
+      if (said === 'pane close' && farewell === null) { farewell = document.createElement('canvas'); farewell.getContext('webgl2'); }
+    };
+    const seen = await body_run(lane.sceneCycle_code('dag', 'dag-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, made: 0, standingClosed: 1, kept: { same: true, observed: true, live: true, drew: true } });
+    const { checks } = await lane_run({ cycle: (scene: string): CycleSeen => (scene === 'dag' ? { ...cycle_sound(scene), standingClosed: 1 } : cycle_sound(scene)) });
+    expect(reds(checks)).toEqual(['dag: closed, any context its close made is lost while still held, before any collection']);
+  });
+
+  it('the last scan spares only the kept scene\'s first context: another under its label is still standing', async () => {
+    const canvas: HTMLCanvasElement = dag_world();
+    await body_run(`${lane.TRACKER_INSTALL}; return true;`);
+    await body_run("window.__glTrack.label = 'dag-0'; return true;");
+    canvas.getContext('webgl2');
+    await body_run(lane.sceneCycle_code('dag', 'dag-1', '/series', '12'));
+    await body_run("window.__glTrack.label = 'dag-3:closing'; return true;");
+    document.createElement('canvas').getContext('webgl2');
+    const { checks } = await lane_run({ evalIn: body_run });
+    const last: Checked | undefined = checks.find((one: Checked): boolean => one.name === 'no context a closed scene made still stands');
+    expect(last?.ok).toBe(false);
+    expect(last?.detail).toContain('dag-3:closing');
+    expect(last?.detail).not.toContain('"dag-0"');
+  });
 });
 
 describe('a SLAB is judged on its own contexts, the stack it was switched from on its own', () => {
   /**
    * A viewer opened by `image`, its stack drawing; `image layout slab` switches it to a SLAB on a context
-   * of its own, which draws as given; `pane close` loses every context in the pane, or all but the stack's.
+   * of its own, which draws as given (and a helper canvas off the page, if asked, draws); `pane close` loses
+   * every context in the pane, or all but the stack's.
    */
-  function slab_world(slabDraws: boolean, stackLost: boolean = true): void {
+  function slab_world(slabDraws: boolean, stackLost: boolean = true, helperDraws: boolean = false): void {
     world.line = (said: string): void => {
       if (said.startsWith('image /')) {
         const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><span class="pane-mode">STACK</span><canvas class="stack"></canvas>');
@@ -334,6 +373,7 @@ describe('a SLAB is judged on its own contexts, the stack it was switched from o
         pane?.append(canvas);
         const context: FakeContext = canvas.getContext('webgl2') as unknown as FakeContext;
         if (slabDraws) context.drawArrays();
+        if (helperDraws) (document.createElement('canvas').getContext('webgl2') as unknown as FakeContext).drawArrays();
         const mode: Element | null | undefined = pane?.querySelector('.pane-mode');
         if (mode) mode.textContent = 'SLAB';
       }
@@ -355,7 +395,15 @@ describe('a SLAB is judged on its own contexts, the stack it was switched from o
   it('a SLAB that draws on its own context is green', async () => {
     slab_world(true);
     const seen = await body_run(lane.sceneCycle_code('slab', 'slab-1', '/series', '12')) as CycleSeen;
-    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingOpen: 1, drew: 1, standingClosed: 0 });
+    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingOpen: 1, drew: 1, standingClosed: 0, drewShown: true });
+  });
+
+  it('a SLAB judged on the canvas it shows: a helper canvas off the page drawing is not the SLAB drawing', async () => {
+    slab_world(false, true, true);
+    const seen = await body_run(lane.sceneCycle_code('slab', 'slab-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, closed: true, drew: 1, drewShown: false });
+    const { checks } = await lane_run({ cycle: (scene: string): CycleSeen => (scene === 'slab' ? { ...cycle_sound(scene), drewShown: false } : cycle_sound(scene)) });
+    expect(reds(checks)).toEqual(['slab: its WebGL context stands and draws while it does']);
   });
 
   it('a stack left standing under a closed SLAB is counted standing', async () => {
@@ -367,11 +415,12 @@ describe('a SLAB is judged on its own contexts, the stack it was switched from o
 
 describe('the watch counts what completed and what the close made', () => {
   it('a draw that throws is not counted as one', async () => {
+    // The context's own draw throws, beneath the watch's count.
+    world.drawThrows = true;
     world.line = (said: string): void => {
       if (!said.startsWith('image ')) return;
       const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><canvas></canvas>');
-      const context: FakeContext = pane.querySelector('canvas')?.getContext('webgl2') as unknown as FakeContext;
-      context.drawArrays = (): void => { throw new Error('context lost mid-draw'); };
+      pane.querySelector('canvas')?.getContext('webgl2');
     };
     await body_run(`${lane.TRACKER_INSTALL}; return true;`);
     const seen = await body_run(`${lane.TRACKER_INSTALL}
@@ -400,5 +449,24 @@ describe('the watch counts what completed and what the close made', () => {
     };
     const seen = await body_run(lane.sceneCycle_code('stack', 'stack-1', '/series', '12')) as CycleSeen;
     expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingClosed: 1 });
+  });
+
+  it('a sibling\'s close is watched under its own label: a context it makes and leaves standing is counted', async () => {
+    world.line = (said: string): void => {
+      if (said.startsWith('image ')) {
+        const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><canvas></canvas>');
+        (pane.querySelector('canvas')?.getContext('webgl2') as unknown as FakeContext).drawArrays();
+      }
+      if (said === 'pane close' && focused !== null) {
+        contexts.get(focused.querySelector('canvas') as HTMLCanvasElement)?.getExtension('WEBGL_lose_context')?.loseContext();
+        focused.remove();
+        // Each close draws a farewell on a canvas of its own, never let go.
+        document.createElement('canvas').getContext('webgl2');
+      }
+    };
+    const probe = await body_run(lane.siblingProbe_code('/series', '/volume')) as { opened: boolean; stays: { standingClosed: number }; goes: { standingClosed: number } };
+    expect(probe.opened).toBe(true);
+    expect(probe.goes.standingClosed).toBe(1);
+    expect(probe.stays.standingClosed).toBe(1);
   });
 });

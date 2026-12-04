@@ -58,12 +58,33 @@ describe('the transcript\'s bound', () => {
     const block: Element | null = output.querySelector('.argus-stream');
     for (let line = 1; line <= CONSOLE_SCROLLBACK_LINES; line++) terminal.line_note(`note ${line}`);
     terminal.output_write('stdout', 'second line\n');
-    expect(output.childElementCount).toBe(CONSOLE_SCROLLBACK_LINES);
     expect(block?.isConnected).toBe(true);
     expect(output.querySelector('.argus-stream')).toBe(block);
-    expect(block?.textContent).toContain('first line');
     expect(block?.textContent).toContain('second line');
+    // The oldest go first: the stream's first line, then the first note.
+    expect(block?.textContent).not.toContain('first line');
     expect(output.firstElementChild).toBe(block);
+    expect(output.children[1]?.textContent).toBe('note 2');
     expect(output.lastElementChild?.textContent).toBe(`note ${CONSOLE_SCROLLBACK_LINES}`);
+  });
+
+  it('counts each line a running command completes: one write of more lines than the bound keeps the newest, the block and the notes after it', () => {
+    const { terminal, output } = console_make();
+    const lines: number = CONSOLE_SCROLLBACK_LINES + 2;
+    terminal.output_write('stdout', Array.from({ length: lines }, (_: unknown, at: number): string => `out ${at + 1}\n`).join(''));
+    const block: Element | null = output.querySelector('.argus-stream');
+    expect(block?.textContent).not.toContain('out 2\n');
+    expect(block?.textContent).toContain(`out ${lines}\n`);
+    terminal.line_note('a newer note');
+    terminal.output_write('stdout', 'still streaming');
+    expect(output.lastElementChild?.textContent).toBe('a newer note');
+    expect(block?.isConnected).toBe(true);
+    expect(block?.textContent).not.toContain('out 3\n');
+    expect(block?.textContent).toContain(`out ${lines}\n`);
+    // The line still being written stays where the next output lands.
+    expect(block?.lastElementChild?.className).toBe('argus-stream-pending');
+    expect(block?.lastElementChild?.textContent).toBe('still streaming');
+    const kept: number = (block?.textContent?.match(/\n/g) ?? []).length + (output.childElementCount - 1);
+    expect(kept).toBe(CONSOLE_SCROLLBACK_LINES);
   });
 });

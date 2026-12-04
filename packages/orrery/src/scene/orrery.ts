@@ -432,6 +432,9 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.frame(now);
     this.labels.declutter(this.camera);
     this.renderer.render(this.scene, this.camera);
+    // A molecule zoomed into is drawn lit until it shrinks back to stars;
+    // what it drew with is noted while it stands, before it is let go.
+    if (this.handoffField.solidCount() > 0) pageWide_gather(this.renderer, this.scene);
   }
 
   /** Sets physics terms and re-settles (warm-started, so it morphs). */

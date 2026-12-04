@@ -261,9 +261,10 @@ export function litTable_find(renderer: Pick<THREE.WebGLRenderer, 'properties'>,
 /**
  * Notes what of the page-wide things a scene draws with that only three.js
  * knows of: its lit-surface table and its sprite shape. Called while the
- * scene still holds what it drew (before a redraw clears it, and on close),
- * so a scene that drew lit spheres, then stars, then closed, still takes its
- * hold off the table.
+ * scene still holds what it drew (before a redraw clears it, after each
+ * frame a zoomed-into molecule is drawn lit, and on close), so a scene that
+ * drew lit spheres, then stars, then closed, still takes its hold off the
+ * table.
  *
  * @param renderer - The scene's renderer, as far as what it keeps per material.
  * @param root - What it drew.
@@ -272,7 +273,7 @@ export function litTable_find(renderer: Pick<THREE.WebGLRenderer, 'properties'>,
  * pageWide_gather(this.renderer, this.scene);
  */
 export function pageWide_gather(renderer: Pick<THREE.WebGLRenderer, 'properties'>, root: THREE.Object3D): void {
-  root.traverse((one: THREE.Object3D): void => {
+  if (spriteShape === null) root.traverse((one: THREE.Object3D): void => {
     if (spriteShape !== null || !(one instanceof THREE.Sprite)) return;
     spriteShape = one.geometry;
     pageWide.add(spriteShape);
@@ -291,19 +292,28 @@ export function pageWide_gather(renderer: Pick<THREE.WebGLRenderer, 'properties'
  *
  * Letting a page-wide thing go takes every renderer's copy and listener off
  * it; a scene still open uploads the small thing again on its next frame.
- * Whatever happens there, the renderer, its context and its canvas are let go.
+ * One that fails as it goes keeps none of the rest from going, nor the
+ * renderer, its context and its canvas; the first failure is passed on once
+ * all of that is done.
  *
  * @param renderer - The renderer, as much of it as is let go.
+ *
+ * @throws {unknown} The first failure a page-wide thing met as it went, once the renderer is let go.
  *
  * @example
  * renderer_release(this.renderer);
  */
 export function renderer_release(renderer: Pick<THREE.WebGLRenderer, 'dispose' | 'forceContextLoss' | 'domElement'>): void {
-  try {
-    for (const thing of pageWide) thing.dispose();
-  } finally {
-    renderer.dispose();
-    renderer.forceContextLoss();
-    renderer.domElement.remove();
+  const failures: unknown[] = [];
+  for (const thing of pageWide) {
+    try {
+      thing.dispose();
+    } catch (failure: unknown) {
+      failures.push(failure);
+    }
   }
+  renderer.dispose();
+  renderer.forceContextLoss();
+  renderer.domElement.remove();
+  if (failures.length > 0) throw failures[0];
 }
