@@ -1,8 +1,8 @@
 /**
  * @file A cluster's own state, kept on the daemon's host (docs/stratus.adoc,
- * D4): `$XDG_STATE_HOME/stratus/clusters/<name>/` holds `spec.yaml`,
- * `state.json` (the ids the build recorded and each step's history, written
- * whole, mode 600) and `auth/` (the secrets the build fetched, mode 600,
+ * D4): `$XDG_STATE_HOME/stratus/clusters/<name>/` holds `state.json` (the
+ * spec as declared, the ids the build recorded and each step's history, one
+ * document written whole, mode 600) and `auth/` (the secrets the build fetched, mode 600,
  * never served). The tree's `clusters/<name>/` is a view of that folder.
  *
  * Key components:
@@ -24,10 +24,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { recordFile_write } from '@fnndsc/fond';
 import { z } from 'zod';
 
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
-import { file_writeAtomic, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
+import { keptDocument_write, KeptFolders, keptRecordSchema } from '../kept/specStore.js';
 
 /** Where a step stands in a cluster this session builds. */
 export type BuiltStepState = 'not done' | 'running' | 'done' | 'failed';
@@ -138,6 +139,23 @@ const clusterRecordSchema = keptRecordSchema.extend({
   ids: z.record(z.string(), z.string()),
 });
 
+/**
+ * A cluster's spec as written and as read: its text, kept even when it does not parse.
+ *
+ * @example
+ * ```ts
+ * const read: ClusterSpecRead = { text: 'family: E5\n', spec: null, error: 'line 2: …' };
+ * ```
+ */
+export interface ClusterSpecRead {
+  /** The spec's text, as declared. */
+  readonly text: string;
+  /** The spec, or null when the text does not parse. */
+  readonly spec: ClusterSpec | null;
+  /** Why it does not parse. */
+  readonly error?: string;
+}
+
 /** The clusters this daemon builds, on its host. */
 export class ClusterStore extends KeptFolders<ClusterRecord> {
   /**
@@ -158,20 +176,46 @@ export class ClusterStore extends KeptFolders<ClusterRecord> {
     const folder: string = this.folder_derive(record.name);
     if (fs.existsSync(path.join(folder, 'state.json'))) throw new Error(`${record.name}: a cluster of that name is already kept (${folder})`);
     fs.mkdirSync(path.join(folder, 'auth'), { recursive: true, mode: 0o700 });
-    file_writeAtomic(path.join(folder, 'spec.yaml'), specYaml_render(spec));
-    this.record_write(record);
+    // The spec and the first state, one document, one write.
+    keptDocument_write(this.folder_derive(record.name), record, specYaml_render(spec));
+  }
+
+  /**
+   * Declares a kept cluster's spec again: the spec and its `declared` in one write.
+   *
+   * @param name - The cluster.
+   * @param spec - Its spec.
+   * @param at - When it was declared.
+   * @returns The record as saved.
+   * @throws {Error} When none is kept.
+   *
+   * @example
+   * ```ts
+   * store.spec_declare('harbor', resized);
+   * ```
+   */
+  spec_declare(name: string, spec: ClusterSpec, at: string = new Date().toISOString()): ClusterRecord {
+    const kept: ClusterRecord | null = this.record_read(name);
+    if (kept === null) throw new Error(`${name}: no such cluster`);
+    const record: ClusterRecord = { ...kept, declared: at };
+    keptDocument_write(this.folder_derive(record.name), record, specYaml_render(spec));
+    return record;
   }
 
   /**
    * A cluster's spec, as written and as read.
    *
    * @param name - The cluster.
-   * @returns The text and the spec (or why it does not read), or null when there is no file.
+   * @returns The text and the spec (or why it does not read, the text kept), or null when none is kept.
+   *
+   * @example
+   * ```ts
+   * const read: ClusterSpecRead | null = store.spec_read('harbor');
+   * ```
    */
-  spec_read(name: string): { text: string; spec: ClusterSpec | null; error?: string } | null {
-    const file: string = path.join(this.folder_derive(name), 'spec.yaml');
-    if (!fs.existsSync(file)) return null;
-    const text: string = fs.readFileSync(file, 'utf-8');
+  spec_read(name: string): ClusterSpecRead | null {
+    const text: string | null = this.specText_read(name);
+    if (text === null) return null;
     const parsed = specYaml_parse(text);
     return 'spec' in parsed ? { text, spec: parsed.spec } : { text, spec: null, error: parsed.error };
   }
@@ -186,7 +230,7 @@ export class ClusterStore extends KeptFolders<ClusterRecord> {
   secret_write(name: string, file: string, text: string): void {
     const folder: string = path.join(this.folder_derive(name), 'auth');
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    file_writeAtomic(path.join(folder, file), text);
+    recordFile_write(path.join(folder, file), text);
   }
 
   /**

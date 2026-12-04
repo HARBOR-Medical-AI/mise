@@ -167,12 +167,11 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
     os: words['os'] !== undefined && words['os'] !== '' ? words['os'] : 'ubuntu-26.04',
   };
   const now: string = new Date().toISOString();
-  deps.store.declare(name, spec, deps.region);
   // The stacks hold what was last applied: that is what was built, and declared as of the build, so a newer declaration
   // the vault keeps (from another session or host) reads as declared since, not lost.
   const builtAt: string = found.instance?.created || now;
-  // Born protected here as of the build too: a lock the vault keeps, set since, is the newer and is taken.
-  deps.store.record_update(name, (current: VmRecord): void => { current.declared = builtAt; current.builtSpec = spec; current.protectedAt = builtAt; });
+  // Born protected here as of the build too: a lock the vault keeps, set since, is the newer and is taken. One write.
+  deps.store.declare(name, spec, deps.region, { at: builtAt, record_change: (current: VmRecord): void => { current.builtSpec = spec; current.protectedAt = builtAt; } });
   const [inside, ...outside] = found.instance?.ips ?? [];
   const placeId: string = found.placeId;
   deps.store.record_update(name, (current: VmRecord): void => {

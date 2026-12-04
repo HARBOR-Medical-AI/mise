@@ -15,7 +15,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { z } from 'zod';
 
-import { keptRecordSchema, SpecStore, type KeptRecord } from '../kept/specStore.js';
+import { keptRecordSchema, SpecStore, type DeclareOptions, type KeptRecord } from '../kept/specStore.js';
 import type { VmHostState } from './host.js';
 import { vmSpecYaml_parse, vmSpecYaml_render, type VmSpec } from './spec.js';
 
@@ -154,13 +154,19 @@ export class VmStore extends SpecStore<VmSpec, VmRecord> {
    * @param name - The VM.
    * @param spec - Its spec.
    * @param region - The region a new one is built in.
+   * @param options - When it was declared, and what else the one write changes.
    * @returns Its record.
    */
-  override declare(name: string, spec: VmSpec, region: string): VmRecord {
+  override declare(name: string, spec: VmSpec, region: string, options: DeclareOptions<VmRecord> = {}): VmRecord {
     const fresh: boolean = this.record_read(name) === null;
-    const record: VmRecord = super.declare(name, spec, region);
-    if (!fresh) return record;
-    return this.record_update(name, (current: VmRecord): void => { current.protected = true; current.protectedAt = current.created; });
+    // A new VM is born protected, in the same one write as its spec and first state.
+    return super.declare(name, spec, region, {
+      ...options,
+      record_change: (current: VmRecord): void => {
+        if (fresh) { current.protected = true; current.protectedAt = current.created; }
+        options.record_change?.(current);
+      },
+    });
   }
 
   /**

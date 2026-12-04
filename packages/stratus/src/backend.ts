@@ -46,6 +46,7 @@ import type { ChrisCommandContext } from './commands/chris.js';
 import { clientCidr_read } from './net/address.js';
 import { stratusKinds_make } from './commands/declared.js';
 import { CHRIS_PROFILES } from './chris/profiles.js';
+import { keptFolders_settle, type KeptFolders, type NamedRecord } from './kept/specStore.js';
 
 /** How the backend is made. */
 export interface StratusBackendOptions {
@@ -181,6 +182,22 @@ function backendPrompt_make(session: StratusSession): NonNullable<Backend['promp
 }
 
 /**
+ * Folds each kept folder's legacy `spec.yaml` into its `state.json`, once, at
+ * daemon start (one way); a folder it leaves as it was is said on the
+ * daemon's error stream, by name and why.
+ *
+ * @param stores - The stores this daemon keeps (null: a store a caller handed in, not this host's).
+ */
+function keptStores_settle(stores: ReadonlyArray<KeptFolders<NamedRecord> | null>): void {
+  for (const store of stores) {
+    if (store === null) continue;
+    for (const report of keptFolders_settle(store)) {
+      if (report.outcome !== 'folded' && report.outcome !== 'cleared') process.stderr.write(`stratus: ${store.root}/${report.folder}: ${report.detail}\n`);
+    }
+  }
+}
+
+/**
  * Makes the stratus backend over a driver.
  *
  * @param options - The driver and the session's settings.
@@ -203,6 +220,7 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
   const region = (): string | null => session.region;
   const nets: NetStore = options.nets ?? new NetStore(netsRoot_derive());
   const vms: VmStore = options.vms ?? new VmStore(vmsRoot_derive());
+  keptStores_settle([options.store === undefined ? store : null, options.nets === undefined ? nets : null, options.vms === undefined ? vms : null]);
   const library: ScriptLibrary = options.library ?? new ScriptLibrary(options.configDir ?? configDir_default());
   commands_register(stratusCommands_make({
     clusters, driver: options.driver, region, clustersPath: (): string => `${session.tenancyPath}/clusters`,

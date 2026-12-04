@@ -1,31 +1,44 @@
 /**
  * @file What a `new` line declares, kept on the host (docs/stratus.adoc,
- * D16): one folder per name, holding `spec.yaml` (the line's record, written
- * by `new`, never by hand), `state.json` (what was built, and the cloud's
- * handles on it) and the files a build leaves (`plan.json`). Networks and
- * VMs keep theirs the same way, each under its own root.
+ * D16): one folder per name, holding `state.json` (what was built, the
+ * cloud's handles on it, and the spec the line declared, one document) and
+ * the files a build leaves (`plan.json`). Networks, VMs and clusters keep
+ * theirs the same way, each under its own root.
+ *
+ * The spec and the state are one document, so a declaration is one write:
+ * there is no moment at which a spec and its `declared` disagree, and no
+ * second write to roll back. Every writer of a record carries the spec the
+ * document holds forward: a record written whole (a teardown's leftover, a
+ * build's step) never drops it. Folders kept before the spec moved in hold
+ * it in `spec.yaml`; `keptFolders_settle` folds it in at daemon start (one
+ * way), and until a folder is settled its `spec.yaml` is read when the
+ * document has no spec.
  *
  * Key components:
- * - KeptFolders: one folder per name, its record and its own files; a cluster's store is one.
- * - SpecStore: the same, with the spec a `new` line declares.
- * - file_writeAtomic: a file written whole or not at all, owner-only.
+ * - KeptFolders: one folder per name, its document and its own files; a cluster's store is one.
+ * - SpecStore: the same, with the spec a `new` line declares and its codec.
+ * - keptFolders_settle: the one-way fold of a legacy `spec.yaml` into its document.
+ * - KeptFileName: the files a kept folder holds beside its document.
  *
  * Typical usage:
  * ```ts
  * const nets: NetStore = new NetStore(netsRoot_derive());
- * nets.record_update('scratch', (record: NetRecord): void => { record.declared = now; });
+ * nets.declare('scratch', { cidr: '10.0.0.0/16' }, 'ca-toronto-1');
  * ```
  *
- * Dependencies: the host's file system.
+ * Dependencies: the host's file system; fond's one record writer; zod and
+ * stratus's reader, so a document that does not read is refused by its file,
+ * never quoted.
  *
  * @module
  */
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { recordFile_write, type RecordWrite } from '@fnndsc/fond';
 import { z } from 'zod';
 
-import { json_read, ReadRefusal } from '../read.js';
+import { issue_say, json_read, ReadRefusal } from '../read.js';
 
 /** What every kept record carries. */
 export interface KeptRecord {
@@ -36,33 +49,6 @@ export interface KeptRecord {
   /** When its spec was last declared; after `built`, the build has a change to plan. */
   declared?: string;
 }
-
-/** How a spec is written and read. */
-export interface SpecCodec<Spec> {
-  /** What is kept, in a word (`network`), for the refusals. */
-  readonly noun: string;
-  render(name: string, spec: Spec): string;
-  parse(text: string): { spec: Spec } | { error: string };
-}
-
-/**
- * Writes a file whole or not at all, readable by its owner only.
- *
- * @param file - Where.
- * @param text - What.
- */
-export function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
-  fs.renameSync(temporary, file);
-}
-
-/**
- * Each store's noun for its refusals, read only when one is made. Held beside
- * the store rather than on it: a store's type is its public members alone, so
- * an object holding them is a store (`ClusterStore` is taken by its shape).
- */
-const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
 
 /**
  * What every kept record's `state.json` must read as: what it keeps, when it
@@ -75,10 +61,114 @@ export const keptRecordSchema = z.looseObject({
   declared: z.string().optional(),
 });
 
+/** What a document carries beside its record: the spec as its codec's text, when it holds one; the rest is the record's. */
+const keptDocumentSchema = z.looseObject({ spec: z.string().optional() });
+
+/** What every kept folder's record carries at least: the name it is kept under. */
+export interface NamedRecord {
+  /** The name it is kept under: its folder's. */
+  name: string;
+}
+
+/** How a spec is written and read. */
+export interface SpecCodec<Spec> {
+  /** What is kept, in a word (`network`), for the refusals. */
+  readonly noun: string;
+  render(name: string, spec: Spec): string;
+  parse(text: string): { spec: Spec } | { error: string };
+}
+
+/**
+ * The files a kept folder holds beside its document: never `state.json`
+ * (written only as the document) nor `spec.yaml` (a legacy file, folded in).
+ */
+export type KeptFileName = 'plan.json' | 'manifests.json' | 'verify.json' | `plan-${string}.json` | `ssh/${string}`;
+
+/** The document's file. */
+const STATE_FILE: string = 'state.json';
+
+/** Where a folder kept before the spec moved in held it. */
+export const LEGACY_SPEC_FILE: string = 'spec.yaml';
+
+/** A kept document: the record, and the spec it carries as its codec's text. */
+interface KeptDocument<Record> {
+  /** The record. */
+  readonly record: Record;
+  /** The spec as declared, or undefined for a document that carries none (not yet settled, or never declared). */
+  readonly spec: string | undefined;
+}
+
+/**
+ * Each store's noun for its refusals, read only when one is made. Held beside
+ * the store rather than on it: a store's type is its public members alone, so
+ * an object holding them is a store (`ClusterStore` is taken by its shape).
+ */
+const RECORD_NOUNS: WeakMap<object, () => string> = new WeakMap();
+
+/**
+ * A kept folder's document, read by shape: its record (through the store's
+ * schema, named by its folder) and the spec it carries. Module functions, not
+ * members: a store is taken by its public shape, and a protected member would
+ * make it nominal.
+ *
+ * @param folder - The kept folder.
+ * @param name - The name it is kept under.
+ * @param schema - What its record must read as.
+ * @returns The document, or null when none is kept.
+ * @throws {ReadRefusal} When it is not JSON, its spec is not text, its record does not read, or it names another: by its file, never quoted.
+ */
+function keptDocument_read<Record extends NamedRecord>(folder: string, name: string, schema: z.ZodType<Record>): KeptDocument<Record> | null {
+  const file: string = path.join(folder, STATE_FILE);
+  if (!fs.existsSync(file)) return null;
+  const { spec, ...rest } = json_read(fs.readFileSync(file, 'utf-8'), keptDocumentSchema, file);
+  const read = schema.safeParse(rest);
+  if (!read.success) throw new ReadRefusal(file, issue_say(read.error));
+  // A record naming another would be written back to that other's folder.
+  if (read.data.name !== name) throw new ReadRefusal(file, 'name: names another');
+  return { record: read.data, spec };
+}
+
+/**
+ * The spec a kept folder's document carries, read only as far as a whole
+ * record written over it needs: the spec it must carry forward.
+ *
+ * @param folder - The kept folder.
+ * @returns The spec's text, or undefined when there is no document or it carries none.
+ * @throws {ReadRefusal} When the document is not JSON or its spec is not text: a write over it would drop what it holds.
+ */
+function keptSpec_read(folder: string): string | undefined {
+  const file: string = path.join(folder, STATE_FILE);
+  if (!fs.existsSync(file)) return undefined;
+  return json_read(fs.readFileSync(file, 'utf-8'), keptDocumentSchema, file).spec;
+}
+
+/**
+ * Writes a kept folder's document whole: the record with the spec it carries, by fond's one writer.
+ *
+ * @param folder - The kept folder.
+ * @param record - The record.
+ * @param spec - The spec's text, or undefined for none.
+ * @returns Whether the write is confirmed on disk.
+ *
+ * @example
+ * ```ts
+ * keptDocument_write(store.folder_derive('harbor'), record, specYaml_render(spec));
+ * ```
+ */
+export function keptDocument_write(folder: string, record: object, spec: string | undefined): RecordWrite {
+  const value: object = spec === undefined ? record : { ...record, spec };
+  return recordFile_write(path.join(folder, STATE_FILE), `${JSON.stringify(value, null, 2)}\n`);
+}
+
 /**
  * The folders a daemon keeps one kind of thing in, on its host: one folder
- * per name, its record in `state.json` written whole and owner-only, its own
- * files beside it. A change to a record not kept is refused in the kind's noun.
+ * per name, its document in `state.json` written whole and owner-only, its
+ * own files beside it. A change to a record not kept is refused in the kind's noun.
+ *
+ * @example
+ * ```ts
+ * class LogStore extends KeptFolders<KeptRecord> { constructor(root: string) { super(root, (): string => 'log', keptRecordSchema); } }
+ * ```
  */
 export abstract class KeptFolders<Record extends { name: string }> {
   /**
@@ -103,7 +193,7 @@ export abstract class KeptFolders<Record extends { name: string }> {
   /** The names kept, sorted. */
   names_list(): string[] {
     if (!fs.existsSync(this.root)) return [];
-    return fs.readdirSync(this.root).filter((name: string): boolean => fs.existsSync(path.join(this.root, name, 'state.json'))).sort();
+    return fs.readdirSync(this.root).filter((name: string): boolean => fs.existsSync(path.join(this.root, name, STATE_FILE))).sort();
   }
 
   /**
@@ -114,22 +204,24 @@ export abstract class KeptFolders<Record extends { name: string }> {
    * @throws {ReadRefusal} When its `state.json` does not read as the store's record, or names another: refused by the file, never quoted.
    */
   record_read(name: string): Record | null {
-    const file: string = path.join(this.folder_derive(name), 'state.json');
-    if (!fs.existsSync(file)) return null;
-    // Read by shape: a state that does not read is refused by its file, not failing later as `undefined`.
-    const record: Record = json_read(fs.readFileSync(file, 'utf-8'), this.recordSchema, file);
-    // A record naming another would be written back to that other's folder.
-    if (record.name !== name) throw new ReadRefusal(file, 'name: names another');
-    return record;
+    return keptDocument_read(this.folder_derive(name), name, this.recordSchema)?.record ?? null;
   }
 
   /**
-   * Saves one's state.
+   * Saves one's state, carrying forward the spec its document holds: a record
+   * written whole (a teardown's leftover, a build's step) never drops it.
    *
    * @param record - Its record.
+   * @returns Whether the write is confirmed on disk.
+   * @throws {ReadRefusal} When the document it replaces is not JSON or its spec is not text: left as it is.
+   *
+   * @example
+   * ```ts
+   * store.record_write({ ...leftover, created: kept.created });
+   * ```
    */
-  record_write(record: Record): void {
-    file_writeAtomic(path.join(this.folder_derive(record.name), 'state.json'), `${JSON.stringify(record, null, 2)}\n`);
+  record_write(record: Record): RecordWrite {
+    return keptDocument_write(this.folder_derive(record.name), record, keptSpec_read(this.folder_derive(record.name)));
   }
 
   /**
@@ -139,13 +231,34 @@ export abstract class KeptFolders<Record extends { name: string }> {
    * @param change - What to change.
    * @returns The record as saved.
    * @throws Error - When none is kept.
+   * @throws {ReadRefusal} When its document does not read: left as it is.
    */
   record_update(name: string, change: (record: Record) => void): Record {
-    const record: Record | null = this.record_read(name);
-    if (record === null) throw new Error(`${name}: no such ${RECORD_NOUNS.get(this)?.() ?? 'record'}`);
+    const kept: KeptDocument<Record> | null = keptDocument_read(this.folder_derive(name), name, this.recordSchema);
+    if (kept === null) throw new Error(`${name}: no such ${RECORD_NOUNS.get(this)?.() ?? 'record'}`);
+    const record: Record = kept.record;
     change(record);
-    this.record_write(record);
+    keptDocument_write(this.folder_derive(record.name), record, kept.spec);
     return record;
+  }
+
+  /**
+   * The text of one's spec: the document's, or, in a folder not yet settled, its `spec.yaml`.
+   *
+   * @param name - Its name.
+   * @returns The text, or null when none is kept.
+   * @throws {ReadRefusal} When its document does not read.
+   *
+   * @example
+   * ```ts
+   * const text: string | null = store.specText_read('web');
+   * ```
+   */
+  specText_read(name: string): string | null {
+    const document: KeptDocument<Record> | null = keptDocument_read(this.folder_derive(name), name, this.recordSchema);
+    if (document?.spec !== undefined) return document.spec;
+    const legacy: string = path.join(this.folder_derive(name), LEGACY_SPEC_FILE);
+    return fs.existsSync(legacy) ? fs.readFileSync(legacy, 'utf-8') : null;
   }
 
   /**
@@ -155,8 +268,8 @@ export abstract class KeptFolders<Record extends { name: string }> {
    * @param file - The file's name in its folder.
    * @param text - Its content.
    */
-  file_write(name: string, file: string, text: string): void {
-    file_writeAtomic(path.join(this.folder_derive(name), file), text);
+  file_write(name: string, file: KeptFileName, text: string): void {
+    recordFile_write(path.join(this.folder_derive(name), file), text);
   }
 
   /**
@@ -166,10 +279,40 @@ export abstract class KeptFolders<Record extends { name: string }> {
    * @param file - The file's name in its folder.
    * @returns Its content, or null when it is not there.
    */
-  file_read(name: string, file: string): string | null {
+  file_read(name: string, file: KeptFileName): string | null {
     const where: string = path.join(this.folder_derive(name), file);
     return fs.existsSync(where) ? fs.readFileSync(where, 'utf-8') : null;
   }
+
+  /**
+   * Removes one of its own files; one not there is no error.
+   *
+   * @param name - Its name.
+   * @param file - The file's name in its folder.
+   *
+   * @example
+   * ```ts
+   * store.file_remove('web', 'plan.json');
+   * ```
+   */
+  file_remove(name: string, file: KeptFileName): void {
+    fs.rmSync(path.join(this.folder_derive(name), file), { force: true });
+  }
+}
+
+/**
+ * How a declaration is kept: when it was made, and what else its one write carries.
+ *
+ * @example
+ * ```ts
+ * const how: DeclareOptions<VmRecord> = { at: kept.declared.at };
+ * ```
+ */
+export interface DeclareOptions<Record> {
+  /** When it was declared (now, by default); a declaration adopted from elsewhere keeps its own. */
+  readonly at?: string;
+  /** What else the same write changes (a found VM's built spec, its lock). */
+  readonly record_change?: (record: Record) => void;
 }
 
 /** The things of one kind this daemon declares and builds, on its host. */
@@ -185,24 +328,28 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
   }
 
   /**
-   * Declares one: writes its spec, and its first state when it has none.
+   * Declares one: its spec and its state in one write, its first state when it has none.
    *
    * @param name - Its name.
    * @param spec - Its spec.
    * @param region - The region a new one is built in.
+   * @param options - When it was declared, and what else the write changes.
    * @returns Its record.
-   * @throws {ReadRefusal} When its kept record does not read; its spec is then left as it was.
+   * @throws {ReadRefusal} When its kept record does not read; its document is then left as it was.
+   *
+   * @example
+   * ```ts
+   * nets.declare('scratch', { cidr: '10.0.0.0/16' }, 'ca-toronto-1');
+   * ```
    */
-  declare(name: string, spec: Spec, region: string): Record {
-    // The kept record is read first: one that does not read refuses the declaration before its spec is replaced.
+  declare(name: string, spec: Spec, region: string, options: DeclareOptions<Record> = {}): Record {
+    // The kept record is read first: one that does not read refuses the declaration before anything is written.
     const kept: Record | null = this.record_read(name);
-    const folder: string = this.folder_derive(name);
-    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    file_writeAtomic(path.join(folder, 'spec.yaml'), this.codec.render(name, spec));
-    const now: string = new Date().toISOString();
-    if (kept !== null) return this.record_update(name, (current: Record): void => { current.declared = now; });
-    const record = { name, created: now, region, declared: now } as Record;
-    this.record_write(record);
+    fs.mkdirSync(this.folder_derive(name), { recursive: true, mode: 0o700 });
+    const at: string = options.at ?? new Date().toISOString();
+    const record = (kept !== null ? { ...kept, declared: at } : { name, created: at, region, declared: at }) as Record;
+    options.record_change?.(record);
+    keptDocument_write(this.folder_derive(record.name), record, this.codec.render(name, spec));
     return record;
   }
 
@@ -210,21 +357,119 @@ export class SpecStore<Spec, Record extends KeptRecord> extends KeptFolders<Reco
    * One's spec.
    *
    * @param name - Its name.
-   * @returns The spec, or why it does not read, or null when there is no file.
-   */
-  spec_read(name: string): { spec: Spec } | { error: string } | null {
-    const file: string = path.join(this.folder_derive(name), 'spec.yaml');
-    if (!fs.existsSync(file)) return null;
-    return this.codec.parse(fs.readFileSync(file, 'utf-8'));
-  }
-
-  /**
-   * Removes one of its own files; one not there is no error.
+   * @returns The spec, or why it does not read, or null when none is kept.
    *
-   * @param name - Its name.
-   * @param file - The file's name in its folder.
+   * @example
+   * ```ts
+   * const read = vms.spec_read('web');
+   * ```
    */
-  file_remove(name: string, file: string): void {
-    fs.rmSync(path.join(this.folder_derive(name), file), { force: true });
+  spec_read(name: string): ReturnType<SpecCodec<Spec>['parse']> | null {
+    const text: string | null = this.specText_read(name);
+    return text === null ? null : this.codec.parse(text);
   }
+}
+
+/**
+ * What settling one folder found: what it did, or why it left the folder as it was.
+ *
+ * @example
+ * ```ts
+ * const report: SettleReport = { folder: 'web', outcome: 'conflict', detail: 'spec.yaml differs from the spec state.json holds; both kept' };
+ * ```
+ */
+export interface SettleReport {
+  /** The folder's name. */
+  readonly folder: string;
+  /** What happened. */
+  readonly outcome: 'folded' | 'cleared' | 'unconfirmed' | 'failed' | 'conflict';
+  /** In words, for the daemon's log. */
+  readonly detail: string;
+}
+
+/**
+ * Why a settle left a folder as it was, in words that never quote it.
+ *
+ * @param error - What was thrown.
+ * @returns The words.
+ */
+function settleWhy_say(error: unknown): string {
+  if (error instanceof ReadRefusal) return `${STATE_FILE} does not read (${error.why})`;
+  const code: unknown = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  return typeof code === 'string' ? code : 'an error';
+}
+
+/**
+ * Settles one folder (see {@link keptFolders_settle}).
+ *
+ * @param store - The store.
+ * @param folder - The folder's name, as enumerated.
+ * @returns What was done, or null when there was nothing to settle.
+ */
+function folder_settle<Record extends NamedRecord>(store: KeptFolders<Record>, folder: string): SettleReport | null {
+  const statePath: string = path.join(store.root, folder, STATE_FILE);
+  const legacyPath: string = path.join(store.root, folder, LEGACY_SPEC_FILE);
+  if (!fs.existsSync(statePath) || !fs.existsSync(legacyPath)) return null;
+  let document: KeptDocument<Record> | null;
+  let legacy: string;
+  try {
+    // Read as the store reads it, by the folder's own name: a document that would not read now is never rewritten.
+    document = keptDocument_read(path.join(store.root, folder), folder, store.recordSchema);
+    legacy = fs.readFileSync(legacyPath, 'utf-8');
+  } catch (error: unknown) {
+    return { folder, outcome: 'conflict', detail: `${settleWhy_say(error)}; both kept as they are` };
+  }
+  if (document === null) return null;
+  if (document.spec !== undefined && document.spec !== legacy) return { folder, outcome: 'conflict', detail: `${LEGACY_SPEC_FILE} differs from the spec ${STATE_FILE} holds; both kept` };
+  let written: RecordWrite;
+  try {
+    // The document as it stands, every field kept, with the legacy text; a folder already folded is written again only to confirm its commit.
+    const raw: z.infer<typeof keptDocumentSchema> = json_read(fs.readFileSync(statePath, 'utf-8'), keptDocumentSchema, statePath);
+    written = recordFile_write(statePath, `${JSON.stringify({ ...raw, spec: legacy }, null, 2)}\n`);
+  } catch (error: unknown) {
+    return { folder, outcome: 'failed', detail: `spec not folded (${settleWhy_say(error)}); both kept as they were, tried again at the next start` };
+  }
+  if (!written.durable) return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}, but the commit is not confirmed on disk; ${LEGACY_SPEC_FILE} kept` };
+  // Only bytes the document now holds exactly are removed, read back from it.
+  let settled: string | undefined;
+  try {
+    settled = keptDocument_read(path.join(store.root, folder), folder, store.recordSchema)?.spec;
+  } catch (error: unknown) {
+    return { folder, outcome: 'conflict', detail: `${settleWhy_say(error)} after the fold; ${LEGACY_SPEC_FILE} kept` };
+  }
+  if (settled !== legacy) return { folder, outcome: 'conflict', detail: `${STATE_FILE} does not hold ${LEGACY_SPEC_FILE}'s bytes; both kept` };
+  try {
+    fs.rmSync(legacyPath, { force: true });
+  } catch (error: unknown) {
+    return { folder, outcome: 'unconfirmed', detail: `spec folded into ${STATE_FILE}; ${LEGACY_SPEC_FILE} not removed (${settleWhy_say(error)}), cleared at the next start` };
+  }
+  return { folder, outcome: document.spec === undefined ? 'folded' : 'cleared', detail: `${LEGACY_SPEC_FILE} folded into ${STATE_FILE}` };
+}
+
+/**
+ * Folds every legacy `spec.yaml` under a store's folder into its document,
+ * once, at daemon start (one way). Each folder is settled by the name it is
+ * enumerated under and read as the store reads it: a document that names
+ * another, that does not read as the store's record, or whose spec differs
+ * from the legacy file, is reported (never quoted) and left as it is, both
+ * files kept. A legacy file is removed only when the document, read back
+ * after a commit confirmed on disk, holds its exact bytes.
+ *
+ * @param store - The store.
+ * @returns One report per folder it did or refused something in.
+ *
+ * @example
+ * ```ts
+ * for (const report of keptFolders_settle(vms)) console.warn(`${report.folder}: ${report.detail}`);
+ * ```
+ */
+export function keptFolders_settle<Record extends NamedRecord>(store: KeptFolders<Record>): SettleReport[] {
+  if (!fs.existsSync(store.root)) return [];
+  const reports: SettleReport[] = [];
+  for (const entry of fs.readdirSync(store.root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const report: SettleReport | null = folder_settle(store, entry.name);
+    if (report !== null) reports.push(report);
+  }
+  return reports;
 }

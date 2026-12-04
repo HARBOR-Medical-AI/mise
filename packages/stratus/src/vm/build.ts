@@ -11,8 +11,6 @@
  *
  * @module
  */
-import * as path from 'path';
-
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
 
 import { vmKeepName_derive, vmKept_write } from './keep.js';
@@ -50,7 +48,7 @@ const PART_MODULE: Readonly<Record<VmPart, StackModule>> = { data: 'vmData', mac
  * @param part - The part.
  * @returns `plan-data.json` or `plan-machine.json`.
  */
-export function planFile_derive(part: VmPart): string {
+export function planFile_derive(part: VmPart): `plan-${VmPart}.json` {
   return `plan-${part}.json`;
 }
 
@@ -201,7 +199,7 @@ export function vmApplyRun_make(name: string, part: VmPart, deps: VmDeps): JobRu
     const privateIpId: string | undefined = outputs['private_ip_id'];
     if (publicIpId !== undefined && privateIpId !== undefined) await builder.address_point({ region: record.region, publicIpId, privateIpId }, call);
     // A new machine has a new host key: the old one, kept for the old machine, would refuse it.
-    deps.store.file_remove(name, path.join('ssh', 'known_hosts'));
+    deps.store.file_remove(name, 'ssh/known_hosts');
     const { spec } = vm_read(deps.store, name);
     deps.store.record_update(name, (current: VmRecord): void => {
       current.machineOutputs = outputs;

@@ -585,7 +585,7 @@ describe('vm, over the fake cloud', () => {
     expect(store.record_read('store')?.teardown?.steps['data']?.state).toBe('done');
     expect(store.record_read('store')).toMatchObject({ gone: expect.any(String) });
     expect(store.record_read('store')?.image).toBeUndefined();
-    expect(existsSync(join(store.folder_derive('store'), 'spec.yaml'))).toBe(true);
+    expect(store.spec_read('store')).toMatchObject({ spec: expect.any(Object) });
   });
 
   it('reads a VM another session built from the tenancy, whole: its stacks, its network, its SSH key and ChRIS from the vault; any host then resizes it', async () => {

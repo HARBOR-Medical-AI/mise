@@ -7,7 +7,7 @@
  * verify whose unread checks are said, and every JSON answer parsed by name.
  * Synthetic values throughout.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach } from '@jest/globals';
@@ -127,8 +127,15 @@ describe('a record kept on this host', () => {
   it('refuses a declaration over a record that does not read, its spec left as it was', () => {
     const nets: NetStore = new NetStore(folder_make());
     nets.declare('lab', { cidr: '10.20.0.0/16' }, 'r');
-    writeFileSync(join(nets.folder_derive('lab'), 'state.json'), JSON.stringify({ name: 'lab', created: 'c' }));
+    const state: string = join(nets.folder_derive('lab'), 'state.json');
+    const kept: { spec: string } = JSON.parse(readFileSync(state, 'utf-8')) as { spec: string };
+    const broken: string = JSON.stringify({ name: 'lab', created: 'c', spec: kept.spec });
+    writeFileSync(state, broken);
     expect(() => nets.declare('lab', { cidr: '10.30.0.0/16' }, 'r')).toThrow('(region: ');
+    // The spec rides in the document: it is left byte for byte, and read only once the record reads again.
+    expect(readFileSync(state, 'utf-8')).toBe(broken);
+    expect(() => nets.spec_read('lab')).toThrow('(region: ');
+    writeFileSync(state, JSON.stringify({ name: 'lab', created: 'c', region: 'r', spec: kept.spec }));
     expect(nets.spec_read('lab')).toEqual({ spec: { cidr: '10.20.0.0/16' } });
   });
 });
