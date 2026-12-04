@@ -11,6 +11,7 @@
 export * from './result.js';
 export * from './errorStack.js';
 export * from './hostPlace.js';
+export { recordFile_write, recordFile_writeAsync, type RecordWrite, type RecordWriteOptions } from './recordFile.js';
 // The capabilities seam (placedCapabilities_set) is a test's, imported from the module itself, never the index.
 export { PUBLICATION_UNCONFIRMED, UnconfirmedPublication, publication_isUnconfirmed } from './publication.js';
 export { aclListing_inheritableAllow, localPath_kind, operatorFile_place, operatorFolder_place, PART_PREFIX, placed_child, placed_isOwn, placed_parent, placedFile_write, placedFolder_make, type LocalKind, type PlacedCapabilities, type PlacedOk, type PlacedPath, type PlacedRefusal, type PlacedWrite, type Placing } from './placedPath.js';

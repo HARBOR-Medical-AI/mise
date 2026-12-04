@@ -11,12 +11,27 @@
  * two; it closes what a name can ask for, not a race with a second program
  * on the same host.
  *
+ * Key components:
+ * - wireName_place: a name from elsewhere placed inside its folder, or why not.
+ * - ownFolder_settle, ownFile_read, ownFile_write, ownFile_take: owner-only folders and files of this account.
+ * - privateTemp_write: a private temporary file for an edit.
+ *
+ * Typical usage:
+ * ```ts
+ * const placed: HostPlace = wireName_place(folder, name);
+ * if (placed.ok) ownFile_write(held.path, 'berth-1.json', text);
+ * ```
+ *
+ * Dependencies: node:fs, node:path; fond's one record writer for owner-only files.
+ *
  * @module
  */
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+
+import { recordFile_write } from './recordFile.js';
 
 /** Where a name belongs under a folder, or why it has no place there. */
 export type HostPlace =
@@ -704,26 +719,15 @@ export function ownFile_write(folder: string, name: string, text: string, uid: n
   const target: string = path.join(folder, name);
   const standing: OwnRefusal | null = standing_judge(target, uid);
   if (standing !== null) return standing;
-  const temporary: string = path.join(folder, `.${name}.${randomBytes(6).toString('hex')}.tmp`);
-  let handle: number;
+  // The one writer of a program's own records, after this function's own checks of what stands at the name.
   try {
-    handle = openSync(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600);
-  } catch (error: unknown) {
-    return { ok: false, reason: `${target}: could not be written (${errorCode_read(error)})` };
-  }
-  try {
-    try {
-      bytes_writeAll(handle, Buffer.from(text, 'utf8'), write);
-      fsyncSync(handle);
-    } finally {
-      closeSync(handle);
-    }
-    chmodSync(temporary, 0o600);
-    renameSync(temporary, target);
+    recordFile_write(target, text, write === undefined ? { mode: 0o600 } : {
+      mode: 0o600,
+      bytes_write(handle: number, bytes: Uint8Array, offset: number, length: number): number { return write(handle, bytes, offset, length); },
+    });
     return { ok: true };
   } catch (error: unknown) {
-    rmSync(temporary, { force: true });
-    return { ok: false, reason: `${target}: could not be written (${error instanceof Error ? error.message : errorCode_read(error)})` };
+    return { ok: false, reason: `${target}: could not be written (${error instanceof Error && !('code' in error) ? error.message : errorCode_read(error)})` };
   }
 }
 

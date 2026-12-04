@@ -136,6 +136,9 @@
     "packages/fond/src/heldWriter.ts": {
       "fs": "OWN-STATE: the placed writer's Linux backend: holds the destination and each folder below it as O_PATH|O_DIRECTORY|O_NOFOLLOW descriptors (root checked by identity), makes folders 0700 and creates, pins, writes, renames and removes the temporary file only relative to the held folder through /proc/self/fd, with the held folder's place checked before the commit and at confirmation"
     },
+    "packages/fond/src/recordFile.ts": {
+      "fs": "OWN-STATE: fond's one writer of a program's own records (job records, kept stratus documents, door tokens, checkpoints, berth state, porter identity files): a fresh temporary beside the record its caller names in that caller's own state or cache folder, opened O_EXCL|O_NOFOLLOW, written, synced, renamed over, the folder synced; it removes only a temporary it made itself."
+    },
     "packages/fond/src/placedPath.ts": {
       "fs": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery).",
       "child_process": "OWN-STATE: on macOS only, /bin/ls -lde <folder> (argument array, no shell) to read whether a destination folder holds an inheritable ACL allow entry before a file is written there."
