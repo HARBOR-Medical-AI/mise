@@ -74,6 +74,8 @@ describe('shellWords_tokenize references', () => {
     expect(shellWords_tokenize('@SER2-4')[0]?.segments).toEqual([{ text: '', ref: '@SER2-4', quoted: false }]);
     expect(shellWords_tokenize('user@SER2')[0]?.segments).toBeUndefined();
     expect(shellWords_tokenize('"@SER2"')[0]?.segments).toBeUndefined();
+    expect(shellWords_tokenize('@notanindex')[0]?.segments).toBeUndefined();
+    expect(shellWords_tokenize('$')[0]?.segments).toBeUndefined();
   });
 
   it('keeps an escaped wildcard literal in the pattern, and an empty quoted word', () => {

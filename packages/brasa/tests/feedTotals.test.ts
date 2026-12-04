@@ -27,8 +27,10 @@ describe('feedTotals_derive', () => {
     const totals = feedTotals_derive(cache_of(true, [
       inst({ id: 1, outputBytes: 100, startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:01:00Z' }),
       inst({ id: 2, outputBytes: 50, startedAt: '2026-01-01T00:00:30Z', finishedAt: '2026-01-01T00:03:30Z' }),
+      inst({ id: 3, outputBytes: 10, startedAt: '2026-01-01T00:01:00Z', finishedAt: '2026-01-01T00:02:00Z' }),
+      inst({ id: 4 }),
     ]), 7);
-    expect(totals).toEqual({ sizeBytes: 150, wallSeconds: 210 });
+    expect(totals).toEqual({ sizeBytes: 160, wallSeconds: 210 });
   });
 
   it('skips nodes the cache no longer holds, and ends that were never started', () => {

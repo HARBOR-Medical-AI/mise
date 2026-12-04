@@ -161,6 +161,24 @@ describe('help in a session that has the verbs', () => {
     expect(envelope.rendered).toContain('--parameters');
     expect((await help_words(['nosuch'])).rendered).toContain("No help available for 'nosuch'");
   });
+
+  it('renders variables, games, notes, POSIX, Games section, and shell topics', async () => {
+    expect((await help_words(['variables'])).rendered).toContain('VARIABLES');
+    const prev = (await import('../src/core/backend.js')).backend_get();
+    backend_install({
+      ...prev,
+      fallback: { help: async (name: string) => (name === 'variables' ? 'BACKEND VARIABLES PAGE\n' : null) },
+    });
+    expect((await help_words(['variables'])).rendered).toBe('BACKEND VARIABLES PAGE\n');
+    backend_install({ ...prev, fallback: undefined });
+    expect((await help_words(['variables'])).rendered).toContain('VARIABLES');
+    backend_install(prev);
+    expect((await help_words(['games'])).rendered).toContain('/usr/games');
+    expect((await help_words(['Games'])).rendered).toContain('/usr/games');
+    expect((await help_words(['POSIX'])).rendered).toContain('POSIX');
+    expect((await help_words(['pipes'])).rendered).toContain('PIPES');
+    expect((await help_words(['notes'])).status).toBe('ok');
+  });
 });
 
 describe('help metadata accessors', () => {

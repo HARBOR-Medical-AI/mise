@@ -77,6 +77,22 @@ describe('kill and wait', () => {
     expect((await wait_words(['f'])).renderedErr).toBe('wait: /proc/steps/f: failed (quota)\n');
     expect((await wait_words(['zz'])).renderedErr).toBe('wait: zz: no such task\n');
     expect((await wait_words(['-n'])).renderedErr).toBe("wait: invalid option -- 'n'; usage: wait [task…]\n");
+    const origFollow = runner.job_followAside.bind(runner);
+    runner.job_start('steps', 'vanished', 'V', job_held().run);
+    runner.job_followAside = async () => undefined;
+    expect((await wait_words(['vanished'])).renderedErr).toBe('wait: vanished: no such task\n');
+    runner.job_followAside = async () => ({ source: 'steps', id: 'still', label: 'S', state: 'running', startedAt: 'now' });
+    expect((await wait_words(['vanished'])).renderedErr).toBe('wait: stopped following; /proc/steps/still goes on\n');
+    runner.job_followAside = async () => ({ source: 'steps', id: 'no-outcome', label: 'N', state: 'cancelled', startedAt: 'now' });
+    expect((await wait_words(['vanished'])).renderedErr).toBe('wait: /proc/steps/no-outcome: cancelled\n');
+    const { commandCancellation_abort } = await import('../src/core/cancellation.js');
+    runner.job_start('steps', 'v2', 'V2', job_held().run);
+    runner.job_followAside = async () => {
+      commandCancellation_abort();
+      return { source: 'steps', id: 'vanished', label: 'V', state: 'done', startedAt: 'now' };
+    };
+    expect((await wait_words(['vanished', 'v2'])).status).toBe('ok');
+    runner.job_followAside = origFollow;
   });
 
   it('bare wait waits for every running job', async () => {

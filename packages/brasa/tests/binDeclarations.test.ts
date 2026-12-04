@@ -198,10 +198,18 @@ describe('a plugin\'s declaration, from its parameters', () => {
   it('leaves a run field\'s name to a parameter that claims it, whose value goes to CUBE as the parameter', async () => {
     const clashing = pluginDeclaration_make({
       name: 'pl-titled', version: '1.0.0', kind: 'ds',
-      parameters: [{ name: 'title', type: 'int', optional: true, help: 'A numbered title', flag: '--title' }, { name: 'compute', type: 'str', optional: true, flag: '--compute' }],
+      parameters: [
+        { name: 'title', type: 'int', optional: true, help: 'A numbered title', flag: '--title' },
+        { name: 'compute', type: 'str', optional: true, flag: '--compute' },
+        { name: 'shortOnly', type: 'str', optional: true, flag: '-x', shortFlag: '-s' },
+        { name: 'noFlags', type: 'str', optional: true, flag: '-y', shortFlag: '-h' },
+      ],
     }, run);
     const options = clashing.grammar.options ?? {};
     expect(options['title']?.value?.kind).toBe('int');
+    expect(options['shortOnly']?.short).toBe('s');
+    expect(options['shortOnly']?.long).toBeUndefined();
+    expect(options['noFlags']).toBeUndefined();
     expect(options['run.title']).toBeUndefined();
     expect(options['run.compute']).toBeUndefined();
     expect(options['run.compute_resource_name']?.long).toBe('compute_resource_name');
@@ -262,9 +270,15 @@ describe('a pipeline\'s declaration, from its manifest', () => {
     expect(diagram.ok && [diagram.line.look, diagram.line.signalflow]).toEqual(['diagram', true]);
   });
 
-  it('refuses a node or field the manifest does not have', async () => {
+  it('refuses a node or field the manifest does not have, and skips duplicate node selector keys', async () => {
     const refused = await pipelineWords_parse(declaration, ['--segment.nosuch', '1']);
     expect(!refused.ok && refused.refusal).toContain("Brain_segmentation_id12: unrecognized option '--segment.nosuch'");
+    const dupNodeManifest = {
+      ...PIPELINE,
+      nodes: [...PIPELINE.nodes, { ...PIPELINE.nodes[0] }],
+    };
+    const dupDecl = pipelineDeclaration_make('dup_id13', dupNodeManifest as never, run);
+    expect(dupDecl.grammar.options?.['@41.threshold']).toBeDefined();
   });
 });
 

@@ -44,6 +44,15 @@ describe('the rows of each kind', () => {
       { kind: 'SER', values: ['/q/S3/A'], label: 'AP', text: 'AP [XR]' },
     ]);
     expect(answerRows_derive('pacs.query', { studies: 'none' })).toBeNull();
+    // Study with no matching patient and non-array series
+    const orphanStudy = {
+      ...pacsAnswer,
+      patients: [{ patientId: '999', status: 'found', studyCount: 1, seriesCount: 0 }],
+      studies: [{ description: 'Orphan', patientId: '1', date: '20240101', modalities: 'MR', vfsPath: '/q/Orphan', series: null as unknown as never[] }],
+    };
+    expect(answerRows_derive('pacs.query', orphanStudy)).toEqual([
+      { kind: 'STD', values: ['/q/Orphan'], label: 'Orphan', text: 'Orphan   20240101   MR' },
+    ]);
   });
 
   it('takes an answer that names its patients at its word, a server telling two of one MRN apart', () => {

@@ -69,6 +69,7 @@ describe('every splitter agrees with the words', () => {
     expect(substitution_end("$(printf '%s)' x) tail", 0)).toBe("$(printf '%s)' x)".length - 1);
     expect(substitution_end("$(echo 'a\\') tail", 0)).toBe("$(echo 'a\\')".length - 1);
     expect(substitution_end('$(echo "a\\")") tail', 0)).toBe('$(echo "a\\")")'.length - 1);
+    expect(substitution_end('$(echo \\) (nested)) tail', 0)).toBe('$(echo \\) (nested))'.length - 1);
   });
 });
 

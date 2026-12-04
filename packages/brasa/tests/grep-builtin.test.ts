@@ -100,6 +100,14 @@ describe('grep over a numbered listing', () => {
     const dropped: string = ansi_strip((await grep_words(['-vi', 'brain'])).rendered);
     expect(dropped).toContain('1 of 4 series kept');
     expect(dropped).toMatch(/@SER4 +AXIAL/);
+
+    // Direct listingRows_grep pin for a row without text (falls back to label) and a childless root group under -v
+    const { listingRows_grep } = await import('../src/builtins/sys/grep.js');
+    const customRows = [
+      { kind: 'PAT', values: ['/p1'], label: 'LabelOnly' },
+      { kind: 'PAT', values: ['/p2'], label: 'OtherGroup', text: 'OtherText' },
+    ];
+    expect(listingRows_grep(customRows, (t: string) => t.includes('LabelOnly'), true)).toEqual([customRows[1]]);
   });
 
   it('filters the held listing when nothing is piped, and -c counts without changing it', async () => {
@@ -139,6 +147,10 @@ describe('grep on text', () => {
     expect((await grep_words(['--line-number', 'b'])).rendered).toBe('2:b\n');
     stdin_set('hello all\nnone\n');
     expect((await grep_words(['-o', 'l\\+'])).rendered).toBe('ll\nll\n');
+    stdin_set('hello\n');
+    expect((await grep_words(['-o', 'l*'])).rendered).toBe('ll\n');
+    stdin_set('hello\n');
+    expect((await grep_words(['-vo', 'z'])).rendered).toBe('');
     stdin_set('a\nb\n');
     expect((await grep_words(['-l', 'b'])).rendered).toBe('(standard input)\n');
     stdin_set('a\nb\n');

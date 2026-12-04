@@ -403,7 +403,11 @@ describe('Tab Completion', () => {
       input_complete('ls "Patient ', (err, result) => {
         expect(err).toBeNull();
         expect(result).toEqual([['"Patient Data/'], '"Patient ']);
-        done();
+        input_complete("ls 'one' \"it's\" 'Patient ", (err2, result2) => {
+          expect(err2).toBeNull();
+          expect(result2).toEqual([["'Patient Data/"], "'Patient "]);
+          done();
+        });
       });
     });
   });

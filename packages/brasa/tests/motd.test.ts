@@ -83,6 +83,8 @@ describe('motd_render', () => {
   it('says so far while warming, and leaves out what it does not have', () => {
     const warming: SessionMotd = { ...base, surface: '', jobs: { ...base.jobs, running: 0, scheduled: 0 }, failureRate: null, index: { state: 'warming', loaded: 4700, total: 210012 }, fortune: '' };
     expect(motd_render(warming)).toBe('Welcome, chris.\n412 feeds · 4,700 of 210,012 jobs indexed so far\n');
+    const oneFeedZeroIndexTotal: SessionMotd = { ...warming, feeds: { ...base.feeds, total: 1 }, index: { state: 'warming', loaded: 0, total: 0 } };
+    expect(motd_render(oneFeedZeroIndexTotal)).toBe('Welcome, chris.\n1 feed · 210,012 jobs indexed so far\n');
   });
   it('says a cold index is cold', () => {
     const cold: SessionMotd = { ...base, feeds: { total: 0, own: 0, shared: 0, public: 0 }, index: { state: 'cold', loaded: 0, total: 0 }, fortune: '' };

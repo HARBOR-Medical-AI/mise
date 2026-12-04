@@ -71,6 +71,8 @@ describe('argvRoles_read', () => {
     expect([...argvRoles_read(['-nf', '/etc/passwd', 'x'], ['f']).options.entries()]).toEqual([['-n', true], ['-f', '/etc/passwd']]);
     expect([...argvRoles_read(['-f/etc/passwd', 'x'], ['f']).options.entries()]).toEqual([['-f', '/etc/passwd']]);
     expect(argvRoles_read(['-nf', '/etc/passwd', 'x'], ['f']).operands).toEqual(['x']);
+    expect([...argvRoles_read(['--filter'], ['--filter']).options.entries()]).toEqual([['--filter', '']]);
+    expect(chiliHostWord_refusal('a=b', [])).toBeNull();
   });
 });
 

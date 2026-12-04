@@ -50,10 +50,10 @@ describe('commandArgs_process', () => {
     expect(result['h']).toBe(true);
   });
 
-  it('should handle mixed args', () => {
-    const args = ['ls', '-l', '/home/user', '--color', 'auto'];
+  it('should handle mixed args and -- end of options', () => {
+    const args = ['ls', '-l', '/home/user', '--color', 'auto', '--', '--not-a-flag', '-x'];
     const result = commandArgs_process(args);
-    expect(result._).toEqual(['ls', '/home/user']);
+    expect(result._).toEqual(['ls', '/home/user', '--not-a-flag', '-x']);
     expect(result['l']).toBe(true);
     expect(result['color']).toBe('auto');
   });

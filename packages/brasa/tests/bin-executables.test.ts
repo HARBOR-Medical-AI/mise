@@ -44,9 +44,14 @@ describe('binExecutableMatches_get', () => {
 
 describe('pluginVersions_compare', () => {
   it('orders dotted versions as numbers, a missing segment as 0, a pre-release word below the bare version', () => {
-    const sorted: string[] = ['1.9.9', '1.10.0', '1.0.4-rc1', '1.0.4', '1.0', '0.9', '1.0.1'].sort(pluginVersions_compare);
-    expect(sorted).toEqual(['0.9', '1.0', '1.0.1', '1.0.4-rc1', '1.0.4', '1.9.9', '1.10.0']);
+    const sorted: string[] = ['1.9.9', '1.10.0', '1.0.4-rc2', '1.0.4-rc1', '1.0.4', '1.0', '0.9', '1.0.1'].sort(pluginVersions_compare);
+    expect(sorted).toEqual(['0.9', '1.0', '1.0.1', '1.0.4-rc1', '1.0.4-rc2', '1.0.4', '1.9.9', '1.10.0']);
     expect(pluginVersions_compare('2.1.2', '2.1.2')).toBe(0);
+    expect(pluginVersions_compare('1.0.4-rc1', '1.0.4-rc1')).toBe(0);
+    expect(pluginVersions_compare('1.0.4-rc2', '1.0.4-rc1')).toBe(1);
+    expect(pluginVersions_compare('1.0.4-rc1', '1.0.4-rc2')).toBe(-1);
+    expect(pluginVersions_compare('1.0.4', '1.0.4-rc1')).toBe(1);
+    expect(pluginVersions_compare('1.0.4-rc1', '1.0.4')).toBe(-1);
   });
 });
 

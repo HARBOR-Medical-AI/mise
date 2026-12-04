@@ -85,6 +85,29 @@ describe('warming every layout', () => {
     expect(order).not.toContain('spokes');
     expect(laid).toBe(order.length);
   }, 30000);
+
+  it('skips incrementing laid when galaxy is small, or when data has no nodes or fails', async () => {
+    const { errorStack } = await import('@fnndsc/fond');
+    errorStack.stack_clear();
+    const run = async (_engine: string, nodes: Array<{ id: string }>) =>
+      Object.fromEntries(nodes.map((n) => [n.id, [0, 0, 0]])) as Record<string, [number, number, number]>;
+    // Empty feeds -> universeLayout_lay returns false for both non-data and data layouts
+    const warmEmpty = universeLayouts_warm(() => [], run as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    factsSettled();
+    expect(await warmEmpty).toBe(0);
+    expect(kept.has('galaxy')).toBe(false);
+    expect(kept.has('data')).toBe(false);
+
+    // Data layout throws an error -> caught in the second try/catch
+    for (const l of ['galaxy', 'spokes', 'clumps', 'rings', 'constellations', 'horizon']) kept.set(l, { a: [0, 0, 0] });
+    const failRun = async () => { throw new Error('data layout failed'); };
+    const warmFailData = universeLayouts_warm(() => lab(3), failRun as never);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    factsSettled();
+    expect(await warmFailData).toBe(0);
+    expect(kept.has('data')).toBe(false);
+  }, 30000);
 });
 
 describe('a layout the session could not lay out', () => {

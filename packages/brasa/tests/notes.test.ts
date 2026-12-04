@@ -83,6 +83,8 @@ describe('notes', () => {
     expect(text).toMatch(/argus\s+sl flies the Enterprise\./);
     expect(text).toContain('A GAMES pane runs the showpieces.');
     expect(text).toContain('internal changes only');
+    const withAll = ansi_strip(notes_render(notes_select(releases, { since: 2, all: true, long: true }), { since: 2, all: true, long: true }));
+    expect(withAll).toContain('Internal: the smoke reads the last ask block.');
     expect(ansi_strip(notes_render([], ask))).toContain('no release notes installed here');
   });
 
