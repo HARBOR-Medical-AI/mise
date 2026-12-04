@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import * as THREE from 'three';
-import { litTable_find, renderer_release } from '../src/draw/release.js';
+import { litTable_find, pageWide_gather, pageWide_mark, renderer_release } from '../src/draw/release.js';
 import { gl_stub, GL_SAMPLER_2D, type GlStub } from './support/glStub.js';
 
 /**
@@ -65,34 +65,30 @@ describe('three.js as release reads it', () => {
   });
 });
 
-describe('renderer_release', () => {
-  it('disposes, then loses the context, then takes the canvas away, each once', () => {
-    const said: string[] = [];
-    const renderer = {
-      dispose: (): void => { said.push('dispose'); },
-      forceContextLoss: (): void => { said.push('forceContextLoss'); },
-      domElement: { remove: (): void => { said.push('remove'); } } as unknown as HTMLCanvasElement,
-    };
-    renderer_release(renderer);
-    expect(said).toEqual(['dispose', 'forceContextLoss', 'remove']);
-  });
-
-  it('lets the page-wide lit-surface table go first, so it no longer holds the renderer', () => {
-    const said: string[] = [];
-    const table: THREE.Texture = new THREE.Texture();
-    table.addEventListener('dispose', (): void => { said.push('table'); });
-    const renderer = {
-      dispose: (): void => { said.push('dispose'); },
-      forceContextLoss: (): void => { said.push('forceContextLoss'); },
-      domElement: { remove: (): void => { said.push('remove'); } } as unknown as HTMLCanvasElement,
-    };
-    renderer_release(renderer, table);
-    expect(said).toEqual(['table', 'dispose', 'forceContextLoss', 'remove']);
-  });
-});
+/**
+ * A renderer as far as renderer_release reads it, saying what is done to it.
+ *
+ * @param said - Where it says so.
+ * @returns The renderer.
+ */
+function released_make(said: string[]): Pick<THREE.WebGLRenderer, 'dispose' | 'forceContextLoss' | 'domElement'> {
+  return {
+    dispose: (): void => { said.push('dispose'); },
+    forceContextLoss: (): void => { said.push('forceContextLoss'); },
+    domElement: { remove: (): void => { said.push('remove'); } } as unknown as HTMLCanvasElement,
+  };
+}
 
 describe('litTable_find', () => {
   // The table is remembered once seen, for the whole module: these run in order.
+  it('finds nothing, and throws nothing, from a renderer with no store or a store of another shape', () => {
+    const scene: THREE.Scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()));
+    for (const renderer of [{ properties: undefined }, { properties: {} }, { properties: { has: true, get: true } }, null, undefined]) {
+      expect(litTable_find(renderer as unknown as Pick<THREE.WebGLRenderer, 'properties'>, scene)).toBeNull();
+    }
+  });
+
   it('finds nothing, and throws nothing, while nothing lit was drawn', () => {
     const scene: THREE.Scene = new THREE.Scene();
     const material: THREE.MeshStandardMaterial = new THREE.MeshStandardMaterial();
@@ -111,18 +107,47 @@ describe('litTable_find', () => {
     const shared: THREE.Texture = table as THREE.Texture;
     expect(listeners_count(shared)).toBe(2);
 
-    renderer_release(one.renderer, shared);
+    pageWide_gather(one.renderer, one.scene);
+    renderer_release(one.renderer);
     expect(listeners_count(shared)).toBe(0);
 
     const before: number = two.gl.uploads;
     two.renderer.render(two.scene, two.camera);
     expect(two.gl.uploads).toBeGreaterThan(before);
     expect(listeners_count(shared)).toBe(1);
-    renderer_release(two.renderer, shared);
+    renderer_release(two.renderer);
     expect(listeners_count(shared)).toBe(0);
   });
 
-  it('remembers the table once seen: a later scene with nothing lit still lets it go', () => {
+  it('remembers the table once seen: a later scene with nothing lit, or nothing readable, still finds it', () => {
     expect(litTable_find(properties_make(new Map<object, unknown>()), new THREE.Scene())?.name).toBe('DFG_LUT');
+    expect(litTable_find({ properties: undefined } as unknown as Pick<THREE.WebGLRenderer, 'properties'>, new THREE.Scene())?.name).toBe('DFG_LUT');
+  });
+});
+
+describe('renderer_release', () => {
+  it('lets the page-wide things go first, then disposes, loses the context and takes the canvas away, each once', () => {
+    const said: string[] = [];
+    const glow: THREE.Texture = pageWide_mark(new THREE.Texture());
+    const heard = (): void => {
+      said.push('glow');
+      glow.removeEventListener('dispose', heard);
+    };
+    glow.addEventListener('dispose', heard);
+    renderer_release(released_make(said));
+    expect(said).toEqual(['glow', 'dispose', 'forceContextLoss', 'remove']);
+  });
+
+  it('lets the renderer, its context and its canvas go even when a page-wide thing throws as it goes', () => {
+    const said: string[] = [];
+    let thrown: boolean = false;
+    const shape: THREE.BufferGeometry = pageWide_mark(new THREE.BufferGeometry());
+    shape.addEventListener('dispose', (): void => {
+      if (thrown) return;
+      thrown = true;
+      throw new Error('listener failed');
+    });
+    expect(() => { renderer_release(released_make(said)); }).toThrow('listener failed');
+    expect(said).toEqual(['dispose', 'forceContextLoss', 'remove']);
   });
 });

@@ -51,4 +51,19 @@ describe('the transcript\'s bound', () => {
     expect(Math.max(...counts)).toBe(CONSOLE_SCROLLBACK_LINES);
     expect(counts.slice(-100).every((count: number): boolean => count === CONSOLE_SCROLLBACK_LINES)).toBe(true);
   });
+
+  it('never lets go of the block a running command streams into: five thousand notes later, its output still lands on the page', () => {
+    const { terminal, output } = console_make();
+    terminal.output_write('stdout', 'first line\n');
+    const block: Element | null = output.querySelector('.argus-stream');
+    for (let line = 1; line <= CONSOLE_SCROLLBACK_LINES; line++) terminal.line_note(`note ${line}`);
+    terminal.output_write('stdout', 'second line\n');
+    expect(output.childElementCount).toBe(CONSOLE_SCROLLBACK_LINES);
+    expect(block?.isConnected).toBe(true);
+    expect(output.querySelector('.argus-stream')).toBe(block);
+    expect(block?.textContent).toContain('first line');
+    expect(block?.textContent).toContain('second line');
+    expect(output.firstElementChild).toBe(block);
+    expect(output.lastElementChild?.textContent).toBe(`note ${CONSOLE_SCROLLBACK_LINES}`);
+  });
 });

@@ -66,7 +66,7 @@ import { PulseWave } from './wave.js';
 import { ReplayTrack, type ReplayStanding } from './replayTrack.js';
 import { GrabSession } from './grab.js';
 import { HoverTip } from './hover.js';
-import { litTable_find, renderer_release } from '../draw/release.js';
+import { pageWide_gather, renderer_release } from '../draw/release.js';
 
 export type { SpaceNode } from './node.js';
 export type { Approach, UnfoldPlan, Places } from './flights.js';
@@ -832,8 +832,16 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    // Read before the fields let their materials go: the renderer forgets them then.
-    const litSurfaces: THREE.Texture | null = litTable_find(this.renderer, this.scene);
+    try {
+      // Read before the fields let their materials go: the renderer forgets them then.
+      pageWide_gather(this.renderer, this.scene);
+    } finally {
+      this.scene_teardown();
+    }
+  }
+
+  /** What dispose lets go, whatever the reading before it met: the fields, then the renderer and its context. */
+  private scene_teardown(): void {
     this.hierarchy.dispose();
     this.frames.frames_dispose();
     this.gestures?.detach();
@@ -845,7 +853,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.clear();
     this.labels.clear();
     this.tubes.clear();
-    renderer_release(this.renderer, litSurfaces);
+    renderer_release(this.renderer);
     this.spheres.dispose();
   }
 
@@ -1168,6 +1176,9 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
    * @returns The palette this draw paints with.
    */
   private drawn_clear(placed: PlacedNode[]): Palette {
+    // What the last draw drew with, noted while it still stands: a lit
+    // graph redrawn as stars no longer shows the renderer's lit table.
+    pageWide_gather(this.renderer, this.scene);
     this.group.clear();
     this.spheres.clear();
     this.censusField.clear();

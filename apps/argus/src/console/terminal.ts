@@ -894,9 +894,18 @@ export class ArgusTerminal {
     return block;
   }
 
-  /** Lets the transcript's oldest lines go past CONSOLE_SCROLLBACK_LINES, as the terminal's scrollback does. */
+  /**
+   * Lets the transcript's oldest lines go past CONSOLE_SCROLLBACK_LINES, as
+   * the terminal's scrollback does: all but the block a running command is
+   * streaming into, which stays on the page, its place kept, until it closes.
+   */
   private output_trim(): void {
-    while (this.output.childElementCount > CONSOLE_SCROLLBACK_LINES) this.output.firstElementChild?.remove();
+    let oldest: Element | null = this.output.firstElementChild;
+    while (oldest !== null && this.output.childElementCount > CONSOLE_SCROLLBACK_LINES) {
+      const next: Element | null = oldest.nextElementSibling;
+      if (oldest !== this.streamBlock) oldest.remove();
+      oldest = next;
+    }
   }
 
   /**

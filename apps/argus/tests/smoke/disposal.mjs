@@ -65,7 +65,8 @@ const MIB = 1024 * 1024;
  * The watch, as a script of its own: put on the page before its first script
  * runs, and again (where it is absent) at the head of every in-page body.
  * Every WebGL context made is listed with the label of the scene opening when
- * it was made, its canvas, and a count of its draws; the list holds each
+ * it was made, its canvas, and a count of its draws, each counted once the
+ * draw has returned (a draw that throws is not one); the list holds each
  * context strongly until `release()` lets the collector have it.
  */
 export const TRACKER_INSTALL = `
@@ -86,7 +87,7 @@ export const TRACKER_INSTALL = `
       for (const name of DRAWS) {
         const draw = context[name];
         if (typeof draw !== 'function') continue;
-        context[name] = function (...args) { entry.draws += 1; return draw.apply(this, args); };
+        context[name] = function (...args) { const drawn = draw.apply(this, args); entry.draws += 1; return drawn; };
       }
       live.push(entry);
     };
@@ -136,9 +137,11 @@ const HELPERS = `
     console: (typeof console_text === 'function' ? console_text() : '').slice(-400),
   });
   const shown = (selector) => [...document.querySelectorAll(selector)].filter((p) => p.offsetParent !== null);
-  const lostAwait = async (label) => {
-    let after = glCount(label);
-    for (let i = 0; i < 20 && after.standing > 0; i++) { await sleep(100); after = glCount(label); }
+  // Every context made under any of the labels, counted together.
+  const glCounts = (labels) => labels.map(glCount).reduce((n, one) => ({ made: n.made + one.made, standing: n.standing + one.standing, drew: n.drew + one.drew }), { made: 0, standing: 0, drew: 0 });
+  const lostAwait = async (...labels) => {
+    let after = glCounts(labels);
+    for (let i = 0; i < 20 && after.standing > 0; i++) { await sleep(100); after = glCounts(labels); }
     return after;
   };
 `;
@@ -173,11 +176,18 @@ const SCENES = {
   },
   slab: {
     kept: false,
-    open: (series) => `${IMAGE_OPEN(series)}
+    // The stack the SLAB is switched from is watched under a label of its own: the SLAB is judged on the
+    // contexts made after the switch, and on a draw one of them completed, not on the stack's.
+    open: (series, _feed, label) => `
+    track.label = ${JSON.stringify(`${label}:stack`)};
+    ${IMAGE_OPEN(series)}
+    track.label = ${JSON.stringify(label)};
     if (pane === null) return null;
     await say('image layout slab', 800);
     for (let i = 0; i < 120; i++) { await sleep(250); if (pane.querySelector('.pane-mode')?.textContent === 'SLAB') break; }
-    return pane.querySelector('.pane-mode')?.textContent === 'SLAB' ? pane : null;`,
+    if (pane.querySelector('.pane-mode')?.textContent !== 'SLAB') return null;
+    for (let i = 0; i < 40 && glCount(${JSON.stringify(label)}).drew === 0; i++) await sleep(250);
+    return pane;`,
     close: 'return paneClose(held);',
   },
   bin: {
@@ -311,7 +321,7 @@ export function sceneCycle_code(scene, label, series, feed) {
     const track = window.__glTrack;
     const drawsAt = new Map(track.live.map((one) => [one, one.draws]));
     track.label = ${labelled};
-    const held = await (async () => { ${spec.open(series, feed)} })();
+    const held = await (async () => { ${spec.open(series, feed, label)} })();
     if (held === null) { track.label = 'between'; track.release(); return { scene: ${named}, opened: false, openSaid: page_said() }; }
     const open = glCount(${labelled});
     // A kept scene's canvas, and the context the watch saw made for it: never asked of the canvas, whose
@@ -339,10 +349,13 @@ export function sceneCycle_code(scene, label, series, feed) {
     track.label = ${JSON.stringify(`${label}:closing`)};
     const closed = await (async () => { ${spec.close} })();
     track.label = 'between';
-    // Disposal, not collection: the watch still holds every context this opening made.
-    const after = await lostAwait(${labelled});
+    // Disposal, not collection: the watch still holds every context this opening made, the stack a SLAB
+    // was switched from, and any the close itself made; each must be lost.
+    const groups = [${labelled}, ${JSON.stringify(`${label}:stack`)}, ${JSON.stringify(`${label}:closing`)}];
+    const after = await lostAwait(...groups);
+    const standingBy = Object.fromEntries(groups.map((group) => [group, glCount(group).standing]));
     track.release();
-    return { scene: ${named}, opened: true, closed, closeSaid: closed ? undefined : window.__paneCloseSaid, made: open.made, standingOpen: open.standing, drew: open.drew, standingClosed: after.standing, kept, by };
+    return { scene: ${named}, opened: true, closed, closeSaid: closed ? undefined : window.__paneCloseSaid, made: open.made, standingOpen: open.standing, drew: open.drew, standingClosed: after.standing, standingBy, kept, by };
   } catch (error) {
     window.__glTrack?.release();
     return { scene: ${named}, opened: false, error: String(error), stack: String(error?.stack ?? '').slice(0, 600) };
@@ -629,8 +642,13 @@ export async function sceneDisposal_run({ evalIn, page, check, series, volume, f
     // A kept scene's one context stands for the page's life; every other context the lane made is lost.
     const keptPrefixes = JSON.stringify(scenes.filter((scene) => SCENES[scene].kept).map((scene) => `${scene}-`));
     const stillStanding = await evalIn(`const kept = ${keptPrefixes};
-      window.__glTrack.release();
-      return window.__glTrack.live.filter((one) => one.label !== 'before' && !kept.some((prefix) => one.label.startsWith(prefix)) && one.ref.deref() !== undefined && !one.ref.deref().isContextLost()).map((one) => ({ label: one.label, size: one.size, by: one.by.slice(0, 400) }));`);
+      const track = window.__glTrack;
+      const standing = track.live.filter((one) => one.label !== 'before' && !kept.some((prefix) => one.label.startsWith(prefix))).filter((one) => {
+        const context = track.context(one);
+        return context !== undefined && context !== null && !context.isContextLost();
+      }).map((one) => ({ label: one.label, size: one.size, by: one.by.slice(0, 400) }));
+      track.release();
+      return standing;`);
     check('no context a closed scene made still stands', Array.isArray(stillStanding) && stillStanding.length === 0, JSON.stringify(stillStanding));
   } finally {
     await probes.remove(page, installed.identifier);

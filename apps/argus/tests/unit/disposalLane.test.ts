@@ -316,3 +316,89 @@ describe('a kept scene is certified on what was already there', () => {
     expect(seen).toMatchObject({ opened: true, made: 0, kept: { same: true, observed: true, live: true, drew: true } });
   });
 });
+
+describe('a SLAB is judged on its own contexts, the stack it was switched from on its own', () => {
+  /**
+   * A viewer opened by `image`, its stack drawing; `image layout slab` switches it to a SLAB on a context
+   * of its own, which draws as given; `pane close` loses every context in the pane, or all but the stack's.
+   */
+  function slab_world(slabDraws: boolean, stackLost: boolean = true): void {
+    world.line = (said: string): void => {
+      if (said.startsWith('image /')) {
+        const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><span class="pane-mode">STACK</span><canvas class="stack"></canvas>');
+        (pane.querySelector('canvas')?.getContext('webgl2') as unknown as FakeContext).drawArrays();
+      }
+      if (said === 'image layout slab') {
+        const pane: Element | null = document.querySelector('.pane-image');
+        const canvas: HTMLCanvasElement = document.createElement('canvas');
+        pane?.append(canvas);
+        const context: FakeContext = canvas.getContext('webgl2') as unknown as FakeContext;
+        if (slabDraws) context.drawArrays();
+        const mode: Element | null | undefined = pane?.querySelector('.pane-mode');
+        if (mode) mode.textContent = 'SLAB';
+      }
+      if (said === 'pane close' && focused !== null) {
+        for (const canvas of focused.querySelectorAll('canvas')) {
+          if (stackLost || !canvas.classList.contains('stack')) contexts.get(canvas)?.getExtension('WEBGL_lose_context')?.loseContext();
+        }
+        focused.remove();
+      }
+    };
+  }
+
+  it('a SLAB whose own context never completes a draw is red, though the stack beneath it drew', async () => {
+    slab_world(false);
+    const seen = await body_run(lane.sceneCycle_code('slab', 'slab-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingOpen: 1, drew: 0, standingClosed: 0 });
+  });
+
+  it('a SLAB that draws on its own context is green', async () => {
+    slab_world(true);
+    const seen = await body_run(lane.sceneCycle_code('slab', 'slab-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingOpen: 1, drew: 1, standingClosed: 0 });
+  });
+
+  it('a stack left standing under a closed SLAB is counted standing', async () => {
+    slab_world(true, false);
+    const seen = await body_run(lane.sceneCycle_code('slab', 'slab-1', '/series', '12')) as CycleSeen;
+    expect(seen.standingClosed).toBe(1);
+  });
+});
+
+describe('the watch counts what completed and what the close made', () => {
+  it('a draw that throws is not counted as one', async () => {
+    world.line = (said: string): void => {
+      if (!said.startsWith('image ')) return;
+      const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><canvas></canvas>');
+      const context: FakeContext = pane.querySelector('canvas')?.getContext('webgl2') as unknown as FakeContext;
+      context.drawArrays = (): void => { throw new Error('context lost mid-draw'); };
+    };
+    await body_run(`${lane.TRACKER_INSTALL}; return true;`);
+    const seen = await body_run(`${lane.TRACKER_INSTALL}
+      window.__glTrack.label = 'probe';
+      console_input().value = 'image /series';
+      console_input().dispatchEvent(new KeyboardEvent('keydown'));
+      const one = window.__glTrack.live.find((entry) => entry.label === 'probe');
+      try { window.__glTrack.context(one).drawArrays(); } catch { /* the draw failed */ }
+      return one.draws;`);
+    expect(seen).toBe(0);
+  });
+
+  it('a context the close itself makes and leaves standing is counted standing, judged while the watch holds it', async () => {
+    world.line = (said: string): void => {
+      if (said.startsWith('image ')) {
+        const pane: HTMLElement = pane_add('pane-image', '<span class="pane-state">SLICE 1 OF 3</span><canvas></canvas>');
+        (pane.querySelector('canvas')?.getContext('webgl2') as unknown as FakeContext).drawArrays();
+      }
+      if (said === 'pane close' && focused !== null) {
+        contexts.get(focused.querySelector('canvas') as HTMLCanvasElement)?.getExtension('WEBGL_lose_context')?.loseContext();
+        focused.remove();
+        // The close draws a farewell on a canvas of its own, never let go; the collector takes it while the lane waits.
+        document.createElement('canvas').getContext('webgl2');
+        world.collected = true;
+      }
+    };
+    const seen = await body_run(lane.sceneCycle_code('stack', 'stack-1', '/series', '12')) as CycleSeen;
+    expect(seen).toMatchObject({ opened: true, closed: true, made: 1, standingClosed: 1 });
+  });
+});

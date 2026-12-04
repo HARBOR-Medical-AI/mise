@@ -14,6 +14,7 @@ describe('Orrery.dispose', () => {
     // The scene's own state, as much of it as its dispose reaches.
     const scene = {
       disposed: false,
+      scene_teardown: (Orrery.prototype as unknown as { scene_teardown: () => void }).scene_teardown,
       hierarchy: { dispose: (): void => { said.push('hierarchy'); } },
       frames: { frames_dispose: quiet },
       gestures: { detach: quiet },
