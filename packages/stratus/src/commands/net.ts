@@ -87,16 +87,29 @@ function net_need(context: NetCommandContext, name: string | undefined, verb: st
 }
 
 /**
+ * Paints a network's state word in its status tone.
+ *
+ * @param state - `declared`, `planned`, `built` or `gone`.
+ * @returns The painted state word.
+ */
+function netState_paint(state: string): string {
+  if (state === 'built') return chalk.cyan(state);
+  if (state === 'gone') return chalk.gray(state);
+  return chalk.yellow(state);
+}
+
+/**
  * One network's lines.
  *
  * @param record - Its state.
  * @param spec - Its spec, or null when it does not read.
+ * @param stands - What stands in the tenancy, or null.
  * @returns The lines.
  */
 function netStatus_lines(record: NetRecord, spec: NetSpec | null, stands: NetStands | null): string[] {
   const state: string = netState_word(record);
-  const tone = state === 'built' ? chalk.cyan : state === 'gone' ? chalk.gray : chalk.yellow;
-  const lines: string[] = [`${chalk.bold(record.name)}  ${tone(state)}  ${spec === null ? chalk.red('spec.yaml does not read') : `${spec.cidr} (subnet ${subnet_derive(spec.cidr)})`}  ${record.region}`];
+  const specWords: string = spec === null ? chalk.red('spec.yaml does not read') : `${spec.cidr} (subnet ${subnet_derive(spec.cidr)})`;
+  const lines: string[] = [`${chalk.bold(record.name)}  ${netState_paint(state)}  ${specWords}  ${record.region}`];
   if (record.placeId !== undefined) lines.push(`  place    ${record.placeId}${record.placeMade === false ? chalk.gray(' (adopted)') : ''}`);
   if (record.stackRef !== undefined) lines.push(`  stack    ${record.stackRef}`);
   if (stands !== null) lines.push(`  vcn      ${stands.cidr ?? chalk.yellow('the tenancy holds no VCN of it')}${chalk.gray(`  (read from the tenancy ${stands.at.slice(11, 16)} UTC)`)}`);
@@ -134,6 +147,99 @@ async function netStands_read(context: NetCommandContext, record: NetRecord): Pr
 }
 
 /**
+ * Searches the tenancy for networks carrying stratus's tag.
+ *
+ * @param context - The session.
+ * @param kept - The network names kept in this session.
+ * @returns The tenancy's networks, those not kept here, when it was read, and why not when unsearched.
+ */
+async function netTenancy_search(
+  context: NetCommandContext,
+  kept: ReadonlyArray<string>,
+): Promise<{ /** Networks not kept here. */ found: FoundNet[]; /** All networks found. */ tenancy: FoundNet[]; /** Read timestamp. */ read: string | null; /** Why not searched. */ unsearched: string | null }> {
+  const region: string | null = context.region();
+  if (region === null) return { found: [], tenancy: [], read: null, unsearched: 'not connected' };
+  try {
+    const tenancy: FoundNet[] = await netsFound_read(context.driver, region);
+    const read: string = new Date().toISOString();
+    const found: FoundNet[] = tenancy.filter((net: FoundNet): boolean => !kept.includes(net.name));
+    return { found, tenancy, read, unsearched: null };
+  } catch (error: unknown) {
+    return { found: [], tenancy: [], read: null, unsearched: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * One network's status block in `net status`: found in the tenancy or kept here.
+ *
+ * @param context - The session.
+ * @param name - The network.
+ * @param foundBy - Found networks by name.
+ * @param standing - What stands in the tenancy by name.
+ * @returns The formatted block.
+ */
+function netStatus_block(
+  context: NetCommandContext,
+  name: string,
+  foundBy: ReadonlyMap<string, FoundNet>,
+  standing: ReadonlyMap<string, NetStands | null>,
+): string {
+  const seen: FoundNet | undefined = foundBy.get(name);
+  if (seen !== undefined) {
+    return [
+      `${chalk.bold(name)}  ${chalk.magenta('found')}  ${chalk.gray('built by stratus, not kept in this session')}`,
+      `  ${seen.stack !== null ? `stack ${seen.stack.id} (${seen.stack.state})` : 'no stack'}${seen.compartmentId !== null ? `, compartment ${seen.compartmentId}` : ''}`,
+    ].join('\n');
+  }
+  const read = context.store.spec_read(name);
+  return netStatus_lines(context.store.record_read(name) as NetRecord, read !== null && 'spec' in read ? read.spec : null, standing.get(name) ?? null).join('\n');
+}
+
+/**
+ * A network record's status state for the model row.
+ *
+ * @param record - The network's record, or null when found in the tenancy only.
+ * @returns Its state label.
+ */
+function netRecordState_read(record: NetRecord | null): NetStatusRow['state'] {
+  if (record === null) return 'found';
+  if (record.gone !== undefined) return 'gone';
+  return record.built !== undefined ? 'built' : 'declared';
+}
+
+/**
+ * One network's status model row.
+ *
+ * @param context - The session.
+ * @param name - The network.
+ * @param stacks - The tenancy's network stacks by name.
+ * @param standing - What stands in the tenancy by name.
+ * @returns The model row.
+ */
+function netStatusRow_make(
+  context: NetCommandContext,
+  name: string,
+  stacks: ReadonlyMap<string, FoundNet>,
+  standing: ReadonlyMap<string, NetStands | null>,
+): NetStatusRow {
+  const record: NetRecord | null = context.store.record_read(name);
+  const spec = context.store.spec_read(name);
+  const stack = stacks.get(name)?.stack ?? null;
+  const outputs: Readonly<Record<string, string>> = record?.outputs ?? {};
+  return {
+    name,
+    state: netRecordState_read(record),
+    cidr: spec !== null && 'spec' in spec ? spec.spec.cidr : null,
+    builtCidr: record?.builtCidr ?? null,
+    stands: standing.get(name) ?? null,
+    stack: stack === null ? null : { id: stack.id, state: stack.state },
+    bastion: outputs['bastion_id'] ?? null,
+    admits: record?.clientCidr ?? null,
+    subnet: outputs['subnet_id'] ?? null,
+  };
+}
+
+/**
  * `net status [<name>…]`.
  *
  * @param context - The session.
@@ -144,20 +250,7 @@ async function netStatus_run(context: NetCommandContext, names: ReadonlyArray<st
   // The tenancy is the truth about which networks stand (docs/stratus.adoc, D16): one carrying stratus's tag that
   // this session keeps no record of is listed as found, from the cloud.
   const kept: string[] = context.store.names_list();
-  const region: string | null = context.region();
-  let found: FoundNet[] = [];
-  let tenancy: FoundNet[] = [];
-  let read: string | null = null;
-  let unsearched: string | null = region === null ? 'not connected' : null;
-  if (region !== null) {
-    try {
-      tenancy = await netsFound_read(context.driver, region);
-      read = new Date().toISOString();
-      found = tenancy.filter((net: FoundNet): boolean => !kept.includes(net.name));
-    } catch (error: unknown) {
-      unsearched = error instanceof Error ? error.message : String(error);
-    }
-  }
+  const { found, tenancy, read, unsearched } = await netTenancy_search(context, kept);
   const unsearchedLine: string = unsearched === null ? '' : `${chalk.yellow(`the tenancy was not searched for networks (${unsearched}): only those this session keeps are listed`)}\n`;
   const all: string[] = [...kept, ...found.map((net: FoundNet): string => net.name)];
   if (all.length === 0) return envelope_ok(`${unsearchedLine}no networks${unsearched === null ? ' here or in the tenancy' : ''}: net new <name> --cidr <range> declares one\n`, { kind: STRATUS_NET_STATUS_MODEL_KIND, data: { read, nets: [] } });
@@ -168,30 +261,43 @@ async function netStatus_run(context: NetCommandContext, names: ReadonlyArray<st
   for (const name of names.length === 0 ? kept : names.filter((one: string): boolean => kept.includes(one))) {
     standing.set(name, await netStands_read(context, context.store.record_read(name) as NetRecord));
   }
-  const blocks: string[] = (names.length === 0 ? all : [...names]).map((name: string): string => {
-    const seen: FoundNet | undefined = foundBy.get(name);
-    if (seen !== undefined) {
-      return [
-        `${chalk.bold(name)}  ${chalk.magenta('found')}  ${chalk.gray('built by stratus, not kept in this session')}`,
-        `  ${seen.stack !== null ? `stack ${seen.stack.id} (${seen.stack.state})` : 'no stack'}${seen.compartmentId !== null ? `, compartment ${seen.compartmentId}` : ''}`,
-      ].join('\n');
-    }
-    const read = context.store.spec_read(name);
-    return netStatus_lines(context.store.record_read(name) as NetRecord, read !== null && 'spec' in read ? read.spec : null, standing.get(name) ?? null).join('\n');
-  });
-  // The same as a model: what is declared, what its last build made, and its stack as the tenancy answers it, with when it was read.
+  const chosen: string[] = names.length === 0 ? all : [...names];
+  const blocks: string[] = chosen.map((name: string): string => netStatus_block(context, name, foundBy, standing));
   const stacks: Map<string, FoundNet> = new Map(tenancy.map((net: FoundNet): [string, FoundNet] => [net.name, net]));
-  const rows: NetStatusRow[] = (names.length === 0 ? all : [...names]).map((name: string): NetStatusRow => {
-    const record: NetRecord | null = context.store.record_read(name);
-    const spec = context.store.spec_read(name);
-    const stack = stacks.get(name)?.stack ?? null;
-    return {
-      name, state: record === null ? 'found' : record.gone !== undefined ? 'gone' : record.built !== undefined ? 'built' : 'declared',
-      cidr: spec !== null && 'spec' in spec ? spec.spec.cidr : null, builtCidr: record?.builtCidr ?? null, stands: standing.get(name) ?? null,
-      stack: stack === null ? null : { id: stack.id, state: stack.state }, bastion: record?.outputs?.['bastion_id'] ?? null, admits: record?.clientCidr ?? null, subnet: record?.outputs?.['subnet_id'] ?? null,
-    };
-  });
+  const rows: NetStatusRow[] = chosen.map((name: string): NetStatusRow => netStatusRow_make(context, name, stacks, standing));
   return envelope_ok(`${unsearchedLine}${blocks.join('\n\n')}\n`, { kind: STRATUS_NET_STATUS_MODEL_KIND, data: { read, nets: rows } });
+}
+
+/**
+ * The note appended when `net new` changes a built network's spec.
+ *
+ * @param name - The network.
+ * @param kept - Its record.
+ * @param beforeCidr - Its previous CIDR.
+ * @param nextCidr - Its newly declared CIDR.
+ * @returns The note to append.
+ */
+function netNew_builtNote(name: string, kept: NetRecord, beforeCidr: string, nextCidr: string): string {
+  if (kept.built === undefined) return '';
+  if ((kept.builtCidr ?? beforeCidr) !== nextCidr) {
+    return chalk.red('; a new CIDR on a built network replaces its VCN and subnet, and every machine on them: net build refuses it unless --allow-alter');
+  }
+  return chalk.gray(`; built: net build ${name} plans the change and asks`);
+}
+
+/**
+ * Validates the network name and CIDR option for `net new`.
+ *
+ * @param name - The network name.
+ * @param cidrText - Its range as typed, if given.
+ * @returns The validated spec, or the refusal envelope.
+ */
+function netNewSpec_read(name: string, cidrText: string | undefined): { /** The validated spec. */ spec: NetSpec } | { /** The refusal envelope. */ envelope: CommandEnvelope } {
+  if (!NET_NAME.test(name)) return { envelope: envelope_error('', undefined, `net new: ${name}: a network's name is lower-case letters, digits and hyphens, starting with a letter\n`) };
+  if (cidrText === undefined) return { envelope: envelope_error('', undefined, 'net new: --cidr <range> is needed (10.20.0.0/16)\n') };
+  const cidr = cidr_read(cidrText);
+  if ('error' in cidr) return { envelope: envelope_error('', undefined, `net new: --cidr ${cidr.error}\n`) };
+  return { spec: { cidr: cidr.cidr } };
 }
 
 /**
@@ -203,21 +309,19 @@ async function netStatus_run(context: NetCommandContext, names: ReadonlyArray<st
  * @returns The envelope.
  */
 function netNew_run(context: NetCommandContext, name: string, cidrText: string | undefined): CommandEnvelope {
-  if (!NET_NAME.test(name)) return envelope_error('', undefined, `net new: ${name}: a network's name is lower-case letters, digits and hyphens, starting with a letter\n`);
-  if (cidrText === undefined) return envelope_error('', undefined, 'net new: --cidr <range> is needed (10.20.0.0/16)\n');
-  const cidr = cidr_read(cidrText);
-  if ('error' in cidr) return envelope_error('', undefined, `net new: --cidr ${cidr.error}\n`);
-  const spec: NetSpec = { cidr: cidr.cidr };
+  const parsed = netNewSpec_read(name, cidrText);
+  if ('envelope' in parsed) return parsed.envelope;
+  const { spec } = parsed;
   const region: string | null = context.region();
   const kept: NetRecord | null = context.store.record_read(name);
   if (kept === null && region === null) return envelope_error('', undefined, 'net new: not connected: the region a network is built in is the session\'s\n');
   const before = context.store.spec_read(name);
-  const changes: string[] = before !== null && 'spec' in before ? netSpec_diff(before.spec, spec) : [];
-  if (kept !== null && before !== null && 'spec' in before && changes.length === 0) return envelope_ok(`${name}: unchanged\n`);
+  const beforeSpec: NetSpec | null = before !== null && 'spec' in before ? before.spec : null;
+  const changes: string[] = beforeSpec !== null ? netSpec_diff(beforeSpec, spec) : [];
+  if (kept !== null && beforeSpec !== null && changes.length === 0) return envelope_ok(`${name}: unchanged\n`);
   context.store.declare(name, spec, kept?.region ?? (region as string));
   if (kept === null) return envelope_ok(`${name}: declared, ${spec.cidr} in ${region}; net build ${name} builds it\n`);
-  const replaces: boolean = kept.built !== undefined && (kept.builtCidr ?? (before !== null && 'spec' in before ? before.spec.cidr : spec.cidr)) !== spec.cidr;
-  const built: string = replaces ? chalk.red('; a new CIDR on a built network replaces its VCN and subnet, and every machine on them: net build refuses it unless --allow-alter') : kept.built !== undefined ? chalk.gray(`; built: net build ${name} plans the change and asks`) : '';
+  const built: string = netNew_builtNote(name, kept, beforeSpec !== null ? beforeSpec.cidr : spec.cidr, spec.cidr);
   return envelope_ok(`${name}: ${changes.join(', ')}${built}\n`);
 }
 
@@ -261,6 +365,25 @@ async function netPlan_run(context: NetCommandContext, named: string | undefined
 }
 
 /**
+ * Asks the operator to confirm a network's build plan before applying it.
+ *
+ * @param name - The network.
+ * @param counts - The plan's counts.
+ * @param made - Free resources already made to plan it.
+ * @returns Null when confirmed, or the declined envelope when stopped.
+ */
+async function netBuild_confirm(name: string, counts: PlanCounts, made: ReadonlyArray<string>): Promise<CommandEnvelope | null> {
+  const pronoun: string = made.length === 1 ? 'it' : 'them';
+  const already: string = made.length === 0 ? '' : ` Already made to plan it, free: ${made.join(', ')}; STOP leaves ${pronoun}, and a later build reuses ${pronoun}.`;
+  const yes: boolean = await repl_confirm(`net build ${name}: ${planCounts_words(counts)}. Nothing a network is made of bills.${already} Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.netBuild, subject: { network: name } });
+  if (yes) return null;
+  const stopped: string = made.length === 0
+    ? `stopped before the apply; nothing changed (net build ${name} plans and asks again)`
+    : `stopped before the apply; nothing else was made (made to plan it, free: ${made.join(', ')}; net build ${name} reuses ${pronoun})`;
+  return envelope_ok(`${chalk.gray(stopped)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
+}
+
+/**
  * `net build <name> [--allow-alter]`: plans as a task, asks, applies.
  *
  * @param context - The session.
@@ -286,10 +409,8 @@ async function netBuild_run(context: NetCommandContext, named: string | undefine
     return envelope_ok(`${name}: built, and the plan reads nothing to do\n`);
   }
   if (planCounts_alter(kept.counts) && !allowAlter) return envelope_error('', undefined, `net build: ${name}: the plan ${planCounts_words(kept.counts)}: it touches what exists, refused unless net build ${name} --allow-alter\n`);
-  const made: string[] = context.store.record_read(name)?.planMade ?? [];
-  const already: string = made.length === 0 ? '' : ` Already made to plan it, free: ${made.join(', ')}; STOP leaves ${made.length === 1 ? 'it' : 'them'}, and a later build reuses ${made.length === 1 ? 'it' : 'them'}.`;
-  const yes: boolean = await repl_confirm(`net build ${name}: ${planCounts_words(kept.counts)}. Nothing a network is made of bills.${already} Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.netBuild, subject: { network: name } });
-  if (!yes) return envelope_ok(`${chalk.gray(made.length === 0 ? `stopped before the apply; nothing changed (net build ${name} plans and asks again)` : `stopped before the apply; nothing else was made (made to plan it, free: ${made.join(', ')}; net build ${name} reuses ${made.length === 1 ? 'it' : 'them'})`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: 'build' } });
+  const declined: CommandEnvelope | null = await netBuild_confirm(name, kept.counts, context.store.record_read(name)?.planMade ?? []);
+  if (declined !== null) return declined;
   const applied = await job_runFollowed(NET_JOBS.apply(name), `apply ${name}`, netApplyRun_make(name, deps));
   if ('error' in applied) return envelope_error('', undefined, `net build: ${applied.error}\n`);
   // The receipt is what stands, read back: the VCN's range as the tenancy holds it after the apply.

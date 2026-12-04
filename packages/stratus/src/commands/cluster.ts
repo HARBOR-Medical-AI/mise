@@ -160,6 +160,36 @@ function teardownLines_make(cluster: ShownCluster, width: number): string[] {
   ];
 }
 
+/**
+ * A tenancy-found cluster's origin line in `cluster status`.
+ *
+ * @param cluster - The cluster.
+ * @returns The second line of its status block.
+ */
+function foundOrigin_line(cluster: ShownCluster): string {
+  const found = cluster.found;
+  const stackPart: string = found?.stack !== null && found?.stack !== undefined ? `stack ${found.stack.id} (${found.stack.state})` : 'no stack';
+  const compartmentPart: string = found?.compartmentId !== null && found?.compartmentId !== undefined ? `, compartment ${found.compartmentId}` : '';
+  const onward: string = found?.condition === 'GONE'
+    ? `nothing of it is left but its tag: cluster teardown ${cluster.name} removes that`
+    : `not adopted: cluster adopt ${cluster.name} keeps it here`;
+  return `found        ${stackPart}${compartmentPart}; ${onward}`;
+}
+
+/**
+ * A cluster's origin line in `cluster status`: found in the tenancy, adopted,
+ * torn down, or built here.
+ *
+ * @param cluster - The cluster.
+ * @returns The second line of its status block.
+ */
+function clusterOrigin_line(cluster: ShownCluster): string {
+  if (cluster.origin === 'found') return foundOrigin_line(cluster);
+  const state = cluster.state as { /** When adopted. */ adopted?: unknown; /** When torn down. */ gone?: unknown } | null;
+  const tag: string = state?.adopted !== undefined ? 'adopted    ' : state?.gone !== undefined ? 'torn down  ' : 'built here ';
+  return `${tag}  ${cluster.root}`;
+}
+
 export async function clusterStatus_read(context: ClusterCommandContext, cluster: ShownCluster): Promise<{ lines: string[]; summary: ClusterSummary }> {
   const width: number = Math.max(0, ...cluster.steps.map((step: StepState): number => step.folder.length));
   const found = cluster.found;
@@ -169,17 +199,9 @@ export async function clusterStatus_read(context: ClusterCommandContext, cluster
   if (cluster.origin === 'built' && context.build !== undefined && context.build.store.record_read(cluster.name) !== null) await clusterLock_refresh(context.build.builder, context.build.store, cluster.name);
   const [compartment, cost] = await Promise.all([compartment_count(context, compartmentId, found?.resources ?? null), clusterCost_read(context, cluster)]);
   const countedAt: string = new Date().toISOString();
-  // A found cluster's line: what carries its tag, what the cloud makes of it, and the one line that moves it on.
-  const foundLine = (): string => {
-    const carried: string = `${found?.stack !== null && found?.stack !== undefined ? `stack ${found.stack.id} (${found.stack.state})` : 'no stack'}${found?.compartmentId !== null && found?.compartmentId !== undefined ? `, compartment ${found.compartmentId}` : ''}`;
-    const onward: string = found?.condition === 'GONE' ? `nothing of it is left but its tag: cluster teardown ${cluster.name} removes that` : `not adopted: cluster adopt ${cluster.name} keeps it here`;
-    return `found        ${carried}; ${onward}`;
-  };
   const lines: string[] = [
     `${chalk.bold(cluster.name)}  ${cluster.cluster ?? '(no cluster name in its settings)'}`,
-    cluster.origin === 'found'
-      ? foundLine()
-      : `${(cluster.state as { adopted?: unknown } | null)?.adopted !== undefined ? 'adopted    ' : (cluster.state as { gone?: unknown } | null)?.gone !== undefined ? 'torn down  ' : 'built here '}  ${cluster.root}`,
+    clusterOrigin_line(cluster),
     ...cluster.steps.map((step: StepState): string => `  ${step.folder.padEnd(width)}  ${stateTone_paint(step.state, step.state.padEnd(8))}  ${chalk.gray(step.evidence)}`),
     ...teardownLines_make(cluster, width),
     compartment.line,
@@ -195,6 +217,48 @@ export async function clusterStatus_read(context: ClusterCommandContext, cluster
 }
 
 /**
+ * The summary rows for clusters torn down whole and gone from the tenancy.
+ *
+ * @param context - The session.
+ * @param history - The clusters torn down whole.
+ * @returns Their model summaries, with zero cost and no live resources.
+ */
+function clusterHistory_rows(context: ClusterCommandContext, history: ReadonlyArray<ShownCluster>): ClusterSummary[] {
+  return history.map((cluster: ShownCluster): ClusterSummary => ({
+    ...clusterSummary_read(context.build?.store ?? null, context.clustersPath(), cluster),
+    resources: null,
+    resourcesAt: null,
+    cost: { hourly: 0, soFar: 0, currency: 'USD' },
+  }));
+}
+
+/**
+ * Answers `cluster <name>` or `cluster status <name>` when the sole named
+ * cluster was torn down whole and is no longer in the tenancy.
+ *
+ * @param context - The session.
+ * @param names - The clusters named.
+ * @param history - The clusters torn down whole.
+ * @param all - The clusters standing or found.
+ * @returns The envelope when a gone cluster was asked by name, else null.
+ */
+function goneCluster_answer(
+  context: ClusterCommandContext,
+  names: ReadonlyArray<string>,
+  history: ReadonlyArray<ShownCluster>,
+  all: ReadonlyArray<ShownCluster>,
+): CommandEnvelope | null {
+  const wentNamed: string | undefined = names.length === 1 ? names[0] : undefined;
+  const went: ShownCluster | undefined = history.find((cluster: ShownCluster): boolean => cluster.name === wentNamed);
+  if (went === undefined || all.some((cluster: ShownCluster): boolean => cluster.name === went.name)) return null;
+  const gone: string = ((went.state as { /** When torn down. */ gone?: string } | null)?.gone ?? '').slice(0, 16).replace('T', ' ');
+  return envelope_ok(
+    `${chalk.bold(went.name)}  torn down whole ${gone}; nothing of it stands or bills (the record stays in ${went.root})\n`,
+    { kind: STRATUS_CLUSTERS_MODEL_KIND, data: { clusters: clusterHistory_rows(context, history).filter((row: ClusterSummary): boolean => row.name === went.name) } },
+  );
+}
+
+/**
  * The status of every cluster, or of those named: those kept here and those
  * the tenancy holds, a cluster torn down whole said in a line of its own.
  *
@@ -205,9 +269,6 @@ export async function clusterStatus_read(context: ClusterCommandContext, cluster
  */
 async function clusterStatus_answer(context: ClusterCommandContext, names: ReadonlyArray<string>, byName: boolean): Promise<CommandEnvelope> {
   const kept: ShownCluster[] = context.clusters.clusters_read();
-  // A cluster torn down here is the tenancy's to list again: found by what still carries its tag, it stands as found
-  // (GONE until that is removed, D15); with nothing of it left it is history, not a cluster: its record stays on disk,
-  // it is listed nowhere, and the status says so in a line at the end.
   const torn = (cluster: ShownCluster): boolean => (cluster.state as { gone?: unknown } | null)?.gone !== undefined;
   const standing: ShownCluster[] = kept.filter((cluster: ShownCluster): boolean => !torn(cluster));
   const found = await foundClusters_read(context, standing);
@@ -215,21 +276,12 @@ async function clusterStatus_answer(context: ClusterCommandContext, names: Reado
   const history: ShownCluster[] = kept.filter((cluster: ShownCluster): boolean => torn(cluster) && !foundNames.has(cluster.name));
   const all: ShownCluster[] = [...standing, ...found.clusters];
   const historyLine: string = history.length === 0 ? '' : `\n${chalk.gray(`torn down and gone: ${history.map((cluster: ShownCluster): string => cluster.name).join(', ')} (the record stays in ${history.map((cluster: ShownCluster): string => cluster.root).join(', ')})`)}`;
-  // A cluster torn down whole is history in the text, but the model carries it as GONE, so a screen coming back shows
-  // where its loop ended (its teardown's blocks, nothing billing), as the VM list keeps a VM torn down whole.
-  const historyRows = (): ClusterSummary[] => history.map((cluster: ShownCluster): ClusterSummary => ({ ...clusterSummary_read(context.build?.store ?? null, context.clustersPath(), cluster), resources: null, resourcesAt: null, cost: { hourly: 0, soFar: 0, currency: 'USD' } }));
-  // A cluster torn down whole answers too: where its loop ended (torn down, when; nothing bills), never 'no such cluster'.
-  const wentNamed: string | undefined = names.length === 1 ? names[0] : undefined;
-  const went: ShownCluster | undefined = history.find((cluster: ShownCluster): boolean => cluster.name === wentNamed);
-  if (went !== undefined && !all.some((cluster: ShownCluster): boolean => cluster.name === went.name)) {
-    const gone: string = ((went.state as { gone?: string } | null)?.gone ?? '').slice(0, 16).replace('T', ' ');
-    return envelope_ok(`${chalk.bold(went.name)}  torn down whole ${gone}; nothing of it stands or bills (the record stays in ${went.root})\n`, { kind: STRATUS_CLUSTERS_MODEL_KIND, data: { clusters: historyRows().filter((row: ClusterSummary): boolean => row.name === went.name) } });
-  }
-  // `cluster <name>` is that cluster's status (the line the TD controller opens on); a word naming none is no verb either.
+  const wentAnswer: CommandEnvelope | null = goneCluster_answer(context, names, history, all);
+  if (wentAnswer !== null) return wentAnswer;
   if (byName && !all.some((cluster: ShownCluster): boolean => cluster.name === names[0])) {
     return envelope_error('', undefined, `cluster: ${names[0] ?? ''}: not a verb this session has yet (cluster status, new, size, plan, build, adopt, verify, protect, teardown)\n`);
   }
-  if (all.length === 0) return envelope_ok(`no clusters${found.unsearched === null ? ' here or in the tenancy' : ` here (the tenancy was not searched: ${found.unsearched})`}: cluster new <name> makes one${historyLine}\n`, { kind: STRATUS_CLUSTERS_MODEL_KIND, data: { clusters: names.length === 0 ? historyRows() : [] } });
+  if (all.length === 0) return envelope_ok(`no clusters${found.unsearched === null ? ' here or in the tenancy' : ` here (the tenancy was not searched: ${found.unsearched})`}: cluster new <name> makes one${historyLine}\n`, { kind: STRATUS_CLUSTERS_MODEL_KIND, data: { clusters: names.length === 0 ? clusterHistory_rows(context, history) : [] } });
   const chosen: ShownCluster[] = names.length === 0 ? all : all.filter((cluster: ShownCluster): boolean => names.includes(cluster.name));
   const missing: string[] = names.filter((name: string): boolean => !all.some((cluster: ShownCluster): boolean => cluster.name === name));
   if (missing.length > 0) return envelope_error('', undefined, `cluster: ${missing.join(', ')}: no such cluster (${all.map((cluster: ShownCluster): string => cluster.name).join(', ')})\n`);
@@ -241,7 +293,7 @@ async function clusterStatus_answer(context: ClusterCommandContext, names: Reado
     model.clusters.push(read.summary);
   }
   if (found.unsearched !== null && names.length === 0) blocks.push(chalk.gray(`the tenancy was not searched for clusters: ${found.unsearched}`));
-  if (names.length === 0) model.clusters.push(...historyRows());
+  if (names.length === 0) model.clusters.push(...clusterHistory_rows(context, history));
   return envelope_ok(`${blocks.join('\n\n')}${historyLine}\n`, { kind: STRATUS_CLUSTERS_MODEL_KIND, data: model });
 }
 

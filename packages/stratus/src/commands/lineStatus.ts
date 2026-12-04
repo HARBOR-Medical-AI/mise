@@ -25,8 +25,8 @@ import { NET_JOBS } from '../net/build.js';
 import { cidr_read, netSpec_diff, type NetSpec } from '../net/spec.js';
 import type { NetRecord, NetStore } from '../net/state.js';
 import { VM_JOBS } from '../vm/build.js';
-import { sshKeyFile_resolve, VM_OPTIONS, vmSpec_diff, vmSpec_read, vmStands_diff } from '../vm/spec.js';
-import type { VmRecord, VmStore } from '../vm/state.js';
+import { sshKeyFile_resolve, VM_OPTIONS, vmSpec_diff, vmSpec_read, vmStands_diff, type VmSpec } from '../vm/spec.js';
+import type { VmRecord, VmStands, VmStore } from '../vm/state.js';
 import { NEW_OPTIONS, options_read, sizingOptions_pick } from './build.js';
 
 /** What the providers read. */
@@ -73,6 +73,44 @@ function options_parse(words: ReadonlyArray<string>, from: number, known: Readon
 }
 
 /**
+ * `net new <name> …`, from the kept record and spec.
+ *
+ * @param words - The line's words.
+ * @param record - The network's record, or null.
+ * @param keptSpec - The network's kept spec, or null.
+ * @returns Its standing.
+ */
+function netNew_status(words: ReadonlyArray<string>, record: NetRecord | null, keptSpec: NetSpec | null): LineStatus {
+  const read = options_parse(words, 3, ['--cidr']);
+  const cidrText: string | undefined = read?.options.get('--cidr');
+  const cidr = cidrText === undefined ? null : cidr_read(cidrText);
+  if (cidr === null || 'error' in cidr) return { state: 'ready', detail: cidr === null ? '--cidr <range> is needed' : `--cidr ${cidr.error}` };
+  const spec: NetSpec = { cidr: cidr.cidr };
+  if (keptSpec === null || record === null) return { state: 'ready', detail: '' };
+  const changes: string[] = netSpec_diff(keptSpec, spec);
+  // What the change does to what stands, said with it: a built network's CIDR is its VCN's and its subnet's.
+  const replaces: string = record.built !== undefined && (record.builtCidr ?? keptSpec.cidr) !== spec.cidr ? '; a new CIDR on a built network replaces its VCN and subnet, and every machine on them: net build refuses it unless --allow-alter' : '';
+  return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: `${changes.join(', ')}${replaces}` };
+}
+
+/**
+ * `net build <name>`, from the kept record and spec.
+ *
+ * @param deps - The stores.
+ * @param name - The network.
+ * @param record - The network's record, or null.
+ * @param keptSpec - The network's kept spec, or null.
+ * @returns Its standing.
+ */
+function netBuild_status(deps: LineStatusDeps, name: string, record: NetRecord | null, keptSpec: NetSpec | null): LineStatus {
+  const running: string | undefined = running_find(deps, [NET_JOBS.plan(name), NET_JOBS.apply(name)]);
+  if (record === null || keptSpec === null) return running_add({ state: 'not yet', detail: `${name}: not declared (net new ${name})` }, running);
+  if (record.gone !== undefined) return running_add({ state: 'ready', detail: 'torn down; a build brings it back' }, running);
+  if (record.built === undefined) return running_add({ state: 'ready', detail: '' }, running);
+  return running_add(record.declared !== undefined && record.declared > record.built ? { state: 'changed', detail: 'declared again since it was built' } : { state: 'done', detail: `built ${record.built.slice(0, 10)}` }, running);
+}
+
+/**
  * `net new <name> …` and `net build <name>`.
  *
  * @param deps - The stores.
@@ -85,26 +123,136 @@ async function net_read(deps: LineStatusDeps, words: ReadonlyArray<string>): Pro
   const record: NetRecord | null = deps.nets.record_read(name);
   const kept = deps.nets.spec_read(name);
   const keptSpec = kept !== null && 'spec' in kept ? kept.spec : null;
-  if (verb === 'new') {
-    const read = options_parse(words, 3, ['--cidr']);
-    const cidrText: string | undefined = read?.options.get('--cidr');
-    const cidr = cidrText === undefined ? null : cidr_read(cidrText);
-    if (cidr === null || 'error' in cidr) return { state: 'ready', detail: cidr === null ? '--cidr <range> is needed' : `--cidr ${cidr.error}` };
-    const spec: NetSpec = { cidr: cidr.cidr };
-    if (keptSpec === null || record === null) return { state: 'ready', detail: '' };
-    const changes: string[] = netSpec_diff(keptSpec, spec);
-    // What the change does to what stands, said with it: a built network's CIDR is its VCN's and its subnet's.
-    const replaces: string = record.built !== undefined && (record.builtCidr ?? keptSpec.cidr) !== spec.cidr ? '; a new CIDR on a built network replaces its VCN and subnet, and every machine on them: net build refuses it unless --allow-alter' : '';
-    return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: `${changes.join(', ')}${replaces}` };
-  }
-  if (verb === 'build') {
-    const running: string | undefined = running_find(deps, [NET_JOBS.plan(name), NET_JOBS.apply(name)]);
-    if (record === null || keptSpec === null) return running_add({ state: 'not yet', detail: `${name}: not declared (net new ${name})` }, running);
-    if (record.gone !== undefined) return running_add({ state: 'ready', detail: 'torn down; a build brings it back' }, running);
-    if (record.built === undefined) return running_add({ state: 'ready', detail: '' }, running);
-    return running_add(record.declared !== undefined && record.declared > record.built ? { state: 'changed', detail: 'declared again since it was built' } : { state: 'done', detail: `built ${record.built.slice(0, 10)}` }, running);
-  }
+  if (verb === 'new') return netNew_status(words, record, keptSpec);
+  if (verb === 'build') return netBuild_status(deps, name, record, keptSpec);
   return null;
+}
+
+/**
+ * `vm new <name> …`, from the kept record and spec.
+ *
+ * @param deps - The stores.
+ * @param words - The line's words.
+ * @param record - The VM's record, or null.
+ * @param keptSpec - The VM's kept spec, or null.
+ * @returns Its standing.
+ */
+function vmNew_status(deps: LineStatusDeps, words: ReadonlyArray<string>, record: VmRecord | null, keptSpec: VmSpec | null): LineStatus {
+  const read = options_parse(words, 3, [...VM_OPTIONS]);
+  if (read === null) return { state: 'ready', detail: '' };
+  const keyRead: string | null = sshKeyFile_resolve(read.options);
+  if (keyRead !== null) return { state: 'ready', detail: keyRead };
+  const spec = vmSpec_read(read.options, keptSpec);
+  if ('error' in spec) return { state: 'ready', detail: spec.error };
+  if (keptSpec === null || record === null) {
+    const net: NetRecord | null = deps.nets.record_read(spec.spec.net);
+    return net === null ? { state: 'not yet', detail: `the network ${spec.spec.net} is not declared (net new ${spec.spec.net})` } : { state: 'ready', detail: '' };
+  }
+  const changes: string[] = vmSpec_diff(keptSpec, spec.spec);
+  return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: changes.join(', ') };
+}
+
+/**
+ * `vm protect <name> on|off`, from the kept record.
+ *
+ * @param name - The VM.
+ * @param setting - The setting word.
+ * @param record - The VM's record, or null.
+ * @returns Its standing, or null when the setting is neither `on` nor `off`.
+ */
+function vmProtect_status(name: string, setting: string | undefined, record: VmRecord | null): LineStatus | null {
+  if (record === null) return { state: 'not yet', detail: `${name}: not declared (vm new ${name})` };
+  if (setting !== 'on' && setting !== 'off') return null;
+  const want: boolean = setting === 'on';
+  const where: string = record.lockKept !== undefined && record.lockKept === (record.protectedAt ?? record.created) ? 'kept in the tenancy' : 'this host only';
+  const set: string = (record.protectedAt ?? record.created).slice(0, 16).replace('T', ' ');
+  return (record.protected === true) === want ? { state: 'done', detail: `${want ? 'protected' : 'unprotected'} (${where}, set ${set} UTC)` } : { state: 'ready', detail: `${record.protected === true ? 'protected' : 'unprotected'} now (${where}, set ${set} UTC); this line ${want ? 'locks it' : 'lifts the lock (the teardown after it still asks)'}` };
+}
+
+/**
+ * `vm teardown <name> [--all]`, from the kept record.
+ *
+ * @param deps - The stores.
+ * @param words - The line's words.
+ * @param name - The VM.
+ * @param record - The VM's record, or null.
+ * @returns Its standing.
+ */
+function vmTeardown_status(deps: LineStatusDeps, words: ReadonlyArray<string>, name: string, record: VmRecord | null): LineStatus {
+  const all: boolean = words.includes('--all');
+  const running: string | undefined = running_find(deps, [VM_JOBS.teardown(name)]);
+  if (record === null) return running_add({ state: 'not yet', detail: `${name}: not declared (vm new ${name})` }, running);
+  const stands = record.stands;
+  const machine: boolean = stands !== undefined ? stands.vcpu !== null : record.built !== undefined;
+  const data: boolean = stands !== undefined ? stands.data !== null : record.dataOutputs !== undefined && record.gone === undefined;
+  const at: string = stands !== undefined ? ` (read from the tenancy ${stands.at.slice(11, 16)} UTC)` : '';
+  if (all ? !machine && !data : !machine) return running_add({ state: 'done', detail: `${all ? 'nothing of it stands' : 'its machine is gone'}${at}` }, running);
+  const standingWords: string = all ? (machine ? 'its machine and data stand' : 'its machine is gone; its data stands') : 'its machine stands';
+  return running_add({ state: record.protected === true ? 'not yet' : 'ready', detail: `${standingWords}${at}${record.protected === true ? `; protected (vm protect ${name} off first)` : ''}` }, running);
+}
+
+/**
+ * The spec fields a tenancy listing read on a running VM.
+ *
+ * @param stands - What the listing read, or undefined.
+ * @returns The field names read from the tenancy.
+ */
+function vmStands_keys(stands: VmStands | undefined): ReadonlySet<string> {
+  if (stands === undefined) return new Set();
+  return new Set([
+    ...(['vcpu', 'memory', 'disk', 'data'] as const).filter((key): boolean => stands[key] !== null),
+    ...(stands.open !== undefined && stands.open !== null ? ['open'] : []),
+    ...(stands.backup !== undefined && stands.backup !== null ? ['dataBackup'] : []),
+    ...(stands.os !== undefined && stands.os !== null ? ['os'] : []),
+  ]);
+}
+
+/**
+ * What a VM build owes between what runs (or was last applied) and what is declared.
+ *
+ * @param record - The VM's record.
+ * @param keptSpec - The declared spec.
+ * @returns The changes owed.
+ */
+function vmBuild_owed(record: VmRecord, keptSpec: VmSpec): string[] {
+  const sizes: string[] | null = record.stands !== undefined ? vmStands_diff(record.stands, keptSpec) : null;
+  const applied: string[] = record.builtSpec === undefined ? [] : vmSpec_diff(record.builtSpec, keptSpec);
+  const read: ReadonlySet<string> = vmStands_keys(record.stands);
+  return sizes === null ? applied : [...sizes, ...applied.filter((change: string): boolean => !read.has(change.split(' ')[0] ?? ''))];
+}
+
+/**
+ * The standing of a built VM that has been declared again since its last build.
+ *
+ * @param record - The VM's record (with `built` defined).
+ * @param keptSpec - The declared spec.
+ * @returns Its standing.
+ */
+function vmBuildDeclared_status(record: VmRecord, keptSpec: VmSpec): LineStatus {
+  const owed: string[] = vmBuild_owed(record, keptSpec);
+  const builtDate: string = (record.built ?? '').slice(0, 10);
+  if ((record.stands !== undefined || record.builtSpec !== undefined) && owed.length === 0) return { state: 'done', detail: `built ${builtDate}; declared again unchanged` };
+  return { state: 'changed', detail: owed.length === 0 ? 'declared again since it was built; the build plans and asks' : `declared, not built: ${owed.join(', ')}; the build plans and asks` };
+}
+
+/**
+ * `vm build <name>`, from the kept record and spec.
+ *
+ * @param deps - The stores.
+ * @param name - The VM.
+ * @param record - The VM's record, or null.
+ * @param keptSpec - The VM's kept spec, or null.
+ * @returns Its standing.
+ */
+function vmBuild_status(deps: LineStatusDeps, name: string, record: VmRecord | null, keptSpec: VmSpec | null): LineStatus {
+  const running: string | undefined = running_find(deps, [VM_JOBS.plan(name, 'data'), VM_JOBS.plan(name, 'machine'), VM_JOBS.apply(name, 'data'), VM_JOBS.apply(name, 'machine')]);
+  if (record === null || keptSpec === null) return running_add({ state: 'not yet', detail: `${name}: not declared (vm new ${name})` }, running);
+  const net: NetRecord | null = deps.nets.record_read(keptSpec.net);
+  if (net === null || net.built === undefined || net.gone !== undefined) return running_add({ state: 'not yet', detail: `the network ${keptSpec.net} is not built (net build ${keptSpec.net})` }, running);
+  if (record.gone !== undefined || record.machineGone !== undefined) return running_add({ state: 'ready', detail: record.gone !== undefined ? 'torn down; a build makes it anew' : 'its machine is torn down; a build brings it back over its data' }, running);
+  if (record.built === undefined) return running_add({ state: 'ready', detail: '' }, running);
+  if (record.declared === undefined || record.declared <= record.built) return running_add({ state: 'done', detail: `built ${record.built.slice(0, 10)}` }, running);
+  return running_add(vmBuildDeclared_status(record, keptSpec), running);
 }
 
 /**
@@ -120,65 +268,62 @@ async function vm_read(deps: LineStatusDeps, words: ReadonlyArray<string>): Prom
   const record: VmRecord | null = deps.vms.record_read(name);
   const kept = deps.vms.spec_read(name);
   const keptSpec = kept !== null && 'spec' in kept ? kept.spec : null;
-  if (verb === 'new') {
-    const read = options_parse(words, 3, [...VM_OPTIONS]);
-    if (read === null) return { state: 'ready', detail: '' };
-    const keyRead: string | null = sshKeyFile_resolve(read.options);
-    if (keyRead !== null) return { state: 'ready', detail: keyRead };
-    const spec = vmSpec_read(read.options, keptSpec);
-    if ('error' in spec) return { state: 'ready', detail: spec.error };
-    if (keptSpec === null || record === null) {
-      const net: NetRecord | null = deps.nets.record_read(spec.spec.net);
-      return net === null ? { state: 'not yet', detail: `the network ${spec.spec.net} is not declared (net new ${spec.spec.net})` } : { state: 'ready', detail: '' };
-    }
-    const changes: string[] = vmSpec_diff(keptSpec, spec.spec);
-    return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: changes.join(', ') };
-  }
-  // The lock line: done when the lock stands as the line sets it, said with where it is kept (the tenancy's, as last read).
-  if (verb === 'protect') {
-    const setting: string | undefined = words[3];
-    if (record === null || (setting !== 'on' && setting !== 'off')) return record === null ? { state: 'not yet', detail: `${name}: not declared (vm new ${name})` } : null;
-    const want: boolean = setting === 'on';
-    const where: string = record.lockKept !== undefined && record.lockKept === (record.protectedAt ?? record.created) ? 'kept in the tenancy' : 'this host only';
-    const set: string = (record.protectedAt ?? record.created).slice(0, 16).replace('T', ' ');
-    return (record.protected === true) === want ? { state: 'done', detail: `${want ? 'protected' : 'unprotected'} (${where}, set ${set} UTC)` } : { state: 'ready', detail: `${record.protected === true ? 'protected' : 'unprotected'} now (${where}, set ${set} UTC); this line ${want ? 'locks it' : 'lifts the lock (the teardown after it still asks)'}` };
-  }
-  // The teardown line: done when what it removes is gone as the tenancy last answered; ready while it stands.
-  if (verb === 'teardown') {
-    const all: boolean = words.includes('--all');
-    const running: string | undefined = running_find(deps, [VM_JOBS.teardown(name)]);
-    if (record === null) return running_add({ state: 'not yet', detail: `${name}: not declared (vm new ${name})` }, running);
-    const stands = record.stands;
-    const machine: boolean = stands !== undefined ? stands.vcpu !== null : record.built !== undefined;
-    const data: boolean = stands !== undefined ? stands.data !== null : record.dataOutputs !== undefined && record.gone === undefined;
-    const at: string = stands !== undefined ? ` (read from the tenancy ${stands.at.slice(11, 16)} UTC)` : '';
-    if (all ? !machine && !data : !machine) return running_add({ state: 'done', detail: `${all ? 'nothing of it stands' : 'its machine is gone'}${at}` }, running);
-    return running_add({ state: record.protected === true ? 'not yet' : 'ready', detail: `${all ? (machine ? 'its machine and data stand' : 'its machine is gone; its data stands') : 'its machine stands'}${at}${record.protected === true ? `; protected (vm protect ${name} off first)` : ''}` }, running);
-  }
-  if (verb === 'build') {
-    const running: string | undefined = running_find(deps, [VM_JOBS.plan(name, 'data'), VM_JOBS.plan(name, 'machine'), VM_JOBS.apply(name, 'data'), VM_JOBS.apply(name, 'machine')]);
-    if (record === null || keptSpec === null) return running_add({ state: 'not yet', detail: `${name}: not declared (vm new ${name})` }, running);
-    const net: NetRecord | null = deps.nets.record_read(keptSpec.net);
-    if (net === null || net.built === undefined || net.gone !== undefined) return running_add({ state: 'not yet', detail: `the network ${keptSpec.net} is not built (net build ${keptSpec.net})` }, running);
-    if (record.gone !== undefined || record.machineGone !== undefined) return running_add({ state: 'ready', detail: record.gone !== undefined ? 'torn down; a build makes it anew' : 'its machine is torn down; a build brings it back over its data' }, running);
-    if (record.built === undefined) return running_add({ state: 'ready', detail: '' }, running);
-    if (record.declared === undefined || record.declared <= record.built) return running_add({ state: 'done', detail: `built ${record.built.slice(0, 10)}` }, running);
-    // What a build would change, when the record keeps what the last build made; a record from before that says only that it was declared again.
-    // What runs, read from the tenancy, is the truth to compare with; the spec the last build kept stands in when the cloud was not read.
-    // Each part from what runs when the listing read it (the sizes, the open ports, the backups, the OS); the spec the last build applied for a part it could not.
-    const sizes: string[] | null = record.stands !== undefined ? vmStands_diff(record.stands, keptSpec) : null;
-    const applied: string[] = record.builtSpec === undefined ? [] : vmSpec_diff(record.builtSpec, keptSpec);
-    // A size the listing read is compared with what runs; one it could not read keeps the applied spec's word.
-    const stands = record.stands;
-    const read: ReadonlySet<string> = new Set(stands === undefined ? [] : [
-      ...(['vcpu', 'memory', 'disk', 'data'] as const).filter((key): boolean => stands[key] !== null),
-      ...(stands.open !== undefined && stands.open !== null ? ['open'] : []), ...(stands.backup !== undefined && stands.backup !== null ? ['dataBackup'] : []), ...(stands.os !== undefined && stands.os !== null ? ['os'] : []),
-    ]);
-    const owed: string[] = sizes === null ? applied : [...sizes, ...applied.filter((change: string): boolean => !read.has(change.split(' ')[0] ?? ''))];
-    if ((record.stands !== undefined || record.builtSpec !== undefined) && owed.length === 0) return running_add({ state: 'done', detail: `built ${record.built.slice(0, 10)}; declared again unchanged` }, running);
-    return running_add({ state: 'changed', detail: owed.length === 0 ? 'declared again since it was built; the build plans and asks' : `declared, not built: ${owed.join(', ')}; the build plans and asks` }, running);
-  }
+  if (verb === 'new') return vmNew_status(deps, words, record, keptSpec);
+  if (verb === 'protect') return vmProtect_status(name, words[3], record);
+  if (verb === 'teardown') return vmTeardown_status(deps, words, name, record);
+  if (verb === 'build') return vmBuild_status(deps, name, record, keptSpec);
   return null;
+}
+
+/**
+ * The VMs with a ChRIS deployed on them: the one `--on` names, or every one kept.
+ *
+ * @param deps - The stores.
+ * @param on - `--on`, when given.
+ * @returns The VMs with ChRIS deployed.
+ */
+function chrisDeployed_list(deps: LineStatusDeps, on: string | undefined): VmRecord[] {
+  return (on !== undefined ? [on] : deps.vms.names_list())
+    .map((name: string): VmRecord | null => deps.vms.record_read(name))
+    .filter((record): record is VmRecord => record !== null && record.chris !== undefined);
+}
+
+/**
+ * `chris user add <name> …`, from the records.
+ *
+ * @param deps - The stores.
+ * @param words - The line's words.
+ * @returns Its standing.
+ */
+function chrisUserAdd_status(deps: LineStatusDeps, words: ReadonlyArray<string>): LineStatus {
+  const read = options_parse(words, 4, ['--email', '--password-file', '--on']);
+  const on: string | undefined = read?.options.get('--on');
+  const username: string | undefined = words[3];
+  const deployed: VmRecord[] = chrisDeployed_list(deps, on);
+  // One add job serves a VM's every user line; the job's label names the user it adds.
+  const running: string | undefined = username === undefined ? undefined : running_find(deps, (on !== undefined ? [on] : deps.vms.names_list()).map((name: string): string => USER_JOBS.add(name)), `add ${username} `);
+  if (deployed.length === 0) return running_add({ state: 'not yet', detail: on !== undefined ? `no ChRIS on ${on} (chris deploy ${on})` : 'no ChRIS deployed (chris deploy)' }, running);
+  if (on === undefined && deployed.length > 1) return running_add({ state: 'ready', detail: `stratus runs ${deployed.length} ChRIS; the line needs --on` }, running);
+  return running_add({ state: 'ready', detail: 'asks CUBE when it runs; a name already there is left as it is' }, running);
+}
+
+/**
+ * `chris plugin sync …`, from the records.
+ *
+ * @param deps - The stores.
+ * @param words - The line's words.
+ * @returns Its standing.
+ */
+function chrisPluginSync_status(deps: LineStatusDeps, words: ReadonlyArray<string>): LineStatus {
+  const read = options_parse(words.filter((word: string): boolean => word !== '--plan'), 3, ['--ref', '--on']);
+  const on: string | undefined = read?.options.get('--on');
+  const deployed: VmRecord[] = chrisDeployed_list(deps, on);
+  const running: string | undefined = running_find(deps, deployed.map((record: VmRecord): string => PLUGIN_JOBS.sync(record.name)));
+  if (deployed.length === 0) return running_add({ state: 'not yet', detail: on !== undefined ? `no ChRIS on ${on} (chris deploy ${on})` : 'no ChRIS deployed (chris deploy)' }, running);
+  if (on === undefined && deployed.length > 1) return running_add({ state: 'ready', detail: `stratus runs ${deployed.length} ChRIS; the line needs --on` }, running);
+  const [only] = deployed;
+  if (only?.chris?.porter === undefined) return running_add({ state: 'not yet', detail: `no porter on ${only?.name ?? on ?? '?'}; plugin sync runs in porter's chell (chris deploy --porter)` }, running);
+  return running_add({ state: 'ready', detail: 'reads the plan on the VM when it runs; nothing to add asks nothing' }, running);
 }
 
 /**
@@ -194,28 +339,8 @@ async function chris_read(deps: LineStatusDeps, words: ReadonlyArray<string>): P
     if (third === undefined) return null;
     return running_add(chrisDeploy_read(deps, words, third), running_find(deps, [CHRIS_JOBS.deploy(third)]));
   }
-  if (verb === 'user' && third === 'add') {
-    const read = options_parse(words, 4, ['--email', '--password-file', '--on']);
-    const on: string | undefined = read?.options.get('--on');
-    const username: string | undefined = words[3];
-    const deployed: VmRecord[] = (on !== undefined ? [on] : deps.vms.names_list()).map((name: string): VmRecord | null => deps.vms.record_read(name)).filter((record): record is VmRecord => record !== null && record.chris !== undefined);
-    // One add job serves a VM's every user line; the job's label names the user it adds.
-    const running: string | undefined = username === undefined ? undefined : running_find(deps, (on !== undefined ? [on] : deps.vms.names_list()).map((name: string): string => USER_JOBS.add(name)), `add ${username} `);
-    if (deployed.length === 0) return running_add({ state: 'not yet', detail: on !== undefined ? `no ChRIS on ${on} (chris deploy ${on})` : 'no ChRIS deployed (chris deploy)' }, running);
-    if (on === undefined && deployed.length > 1) return running_add({ state: 'ready', detail: `stratus runs ${deployed.length} ChRIS; the line needs --on` }, running);
-    return running_add({ state: 'ready', detail: 'asks CUBE when it runs; a name already there is left as it is' }, running);
-  }
-  if (verb === 'plugin' && third === 'sync') {
-    const read = options_parse(words.filter((word: string): boolean => word !== '--plan'), 3, ['--ref', '--on']);
-    const on: string | undefined = read?.options.get('--on');
-    const deployed: VmRecord[] = (on !== undefined ? [on] : deps.vms.names_list()).map((name: string): VmRecord | null => deps.vms.record_read(name)).filter((record): record is VmRecord => record !== null && record.chris !== undefined);
-    const running: string | undefined = running_find(deps, deployed.map((record: VmRecord): string => PLUGIN_JOBS.sync(record.name)));
-    if (deployed.length === 0) return running_add({ state: 'not yet', detail: on !== undefined ? `no ChRIS on ${on} (chris deploy ${on})` : 'no ChRIS deployed (chris deploy)' }, running);
-    if (on === undefined && deployed.length > 1) return running_add({ state: 'ready', detail: `stratus runs ${deployed.length} ChRIS; the line needs --on` }, running);
-    const [only] = deployed;
-    if (only?.chris?.porter === undefined) return running_add({ state: 'not yet', detail: `no porter on ${only?.name ?? on ?? '?'}; plugin sync runs in porter's chell (chris deploy --porter)` }, running);
-    return running_add({ state: 'ready', detail: 'reads the plan on the VM when it runs; nothing to add asks nothing' }, running);
-  }
+  if (verb === 'user' && third === 'add') return chrisUserAdd_status(deps, words);
+  if (verb === 'plugin' && third === 'sync') return chrisPluginSync_status(deps, words);
   return null;
 }
 
@@ -252,6 +377,88 @@ function chrisDeploy_read(deps: LineStatusDeps, words: ReadonlyArray<string>, th
 }
 
 /**
+ * Whether a cluster's spec was declared again after a step ended.
+ *
+ * @param record - The cluster's record, or null.
+ * @param step - The step's record, or undefined.
+ * @returns True when the step has a change to plan.
+ */
+function clusterStep_isStale(record: ClusterRecord | null, step: StepRecord | undefined): boolean {
+  return record?.declared !== undefined && (step?.ended === undefined || record.declared > step.ended);
+}
+
+/**
+ * `cluster new <name> …`, from the kept record and spec.
+ *
+ * @param words - The line's words.
+ * @param record - The cluster's record, or null.
+ * @param keptSpec - The cluster's kept spec, or null.
+ * @returns Its standing.
+ */
+function clusterNew_status(words: ReadonlyArray<string>, record: ClusterRecord | null, keptSpec: ClusterSpec | null): LineStatus {
+  const read = options_parse(words, 3, NEW_OPTIONS);
+  if (read === null || record === null || keptSpec === null) return { state: 'ready', detail: '' };
+  const zone: string | undefined = read.options.get('--base-domain');
+  if (zone !== undefined && zone !== record.baseDomain) return { state: 'ready', detail: `--base-domain ${zone}: its names live under ${record.baseDomain}; the line is refused` };
+  const compartment: string | undefined = read.options.get('--compartment');
+  if (compartment !== undefined && compartment !== record.compartmentId) return { state: 'ready', detail: `--compartment ${compartment}: it lives in ${record.compartmentId ?? 'a compartment of its own'}; the line is refused` };
+  const sized = specOptions_apply(keptSpec, sizingOptions_pick(read.options));
+  if ('error' in sized) return { state: 'ready', detail: sized.error };
+  const changes: string[] = clusterSpec_diff(keptSpec, sized.spec);
+  return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: changes.join(', ') };
+}
+
+/**
+ * `cluster plan <name>`, from the kept record.
+ *
+ * @param deps - The stores.
+ * @param store - The cluster store.
+ * @param name - The cluster.
+ * @param record - The cluster's record, or null.
+ * @returns Its standing.
+ */
+function clusterPlan_status(deps: LineStatusDeps, store: ClusterStore, name: string, record: ClusterRecord | null): LineStatus {
+  if (record === null) return { state: 'not yet', detail: `${name}: not declared (cluster new ${name})` };
+  const running: string | undefined = running_find(deps, [`${name}-plan`]);
+  const planned: StepRecord | undefined = record.steps['infra-plan'];
+  if (store.file_read(name, 'plan.json') === null) return running_add({ state: 'ready', detail: '' }, running);
+  const doneDetail: string = `planned${planned?.ended !== undefined ? ` ${planned.ended.slice(0, 10)}` : ''}`;
+  return running_add(clusterStep_isStale(record, planned) ? { state: 'changed', detail: 'declared again since it was planned' } : { state: 'done', detail: doneDetail }, running);
+}
+
+/**
+ * `cluster build <name>`, from the kept record.
+ *
+ * @param deps - The stores.
+ * @param name - The cluster.
+ * @param record - The cluster's record, or null.
+ * @returns Its standing.
+ */
+function clusterBuild_status(deps: LineStatusDeps, name: string, record: ClusterRecord | null): LineStatus {
+  if (record === null) return { state: 'not yet', detail: `${name}: not declared (cluster new ${name})` };
+  const running: string | undefined = running_find(deps, [buildJob_id(name)]);
+  const next: string | null = stepNext_find(record);
+  if (next === null) return running_add(clusterStep_isStale(record, record.steps['run']) ? { state: 'changed', detail: 'declared again since it was built; the build plans and asks' } : { state: 'done', detail: 'every step done' }, running);
+  if (record.adopted !== undefined) return running_add({ state: 'ready', detail: `adopted from ${record.adopted.from}: building on it is refused until it is allowed by name` }, running);
+  return running_add({ state: 'ready', detail: `next: ${next}${next === FIRST_BILLING_STEP ? ' (bills; asks first)' : ''}` }, running);
+}
+
+/**
+ * `cluster verify <name>`, from the kept record.
+ *
+ * @param name - The cluster.
+ * @param record - The cluster's record, or null.
+ * @returns Its standing.
+ */
+function clusterVerify_status(name: string, record: ClusterRecord | null): LineStatus {
+  if (record === null) return { state: 'not yet', detail: `${name}: not declared (cluster new ${name})` };
+  if (record.steps['run']?.state !== 'done') return { state: 'not yet', detail: `${name}: not installed (cluster build ${name})` };
+  const verified: StepRecord | undefined = record.steps['verify'];
+  if (verified?.state === 'done') return clusterStep_isStale(record, verified) ? { state: 'changed', detail: 'declared again since it was verified' } : { state: 'done', detail: verified.note ?? '' };
+  return { state: 'ready', detail: verified?.state === 'failed' ? `last verify failed: ${verified.note ?? ''}` : '' };
+}
+
+/**
  * `cluster new <name> …`, `cluster plan <name>`, `cluster build <name>` and
  * `cluster verify <name>`, from the kept record: a spec declared again after
  * a plan, a build or a verify leaves that line changed.
@@ -266,44 +473,10 @@ async function cluster_read(deps: LineStatusDeps, words: ReadonlyArray<string>):
   const store: ClusterStore = deps.clusters;
   const record: ClusterRecord | null = store.record_read(name);
   const keptSpec: ClusterSpec | null = store.spec_read(name)?.spec ?? null;
-  const notDeclared: LineStatus = { state: 'not yet', detail: `${name}: not declared (cluster new ${name})` };
-  // Declared again after a step ended: that step has a change to plan.
-  const since = (step: StepRecord | undefined): boolean => record?.declared !== undefined && (step?.ended === undefined || record.declared > step.ended);
-  if (verb === 'new') {
-    const read = options_parse(words, 3, NEW_OPTIONS);
-    if (read === null) return { state: 'ready', detail: '' };
-    if (record === null || keptSpec === null) return { state: 'ready', detail: '' };
-    const zone: string | undefined = read.options.get('--base-domain');
-    if (zone !== undefined && zone !== record.baseDomain) return { state: 'ready', detail: `--base-domain ${zone}: its names live under ${record.baseDomain}; the line is refused` };
-    const compartment: string | undefined = read.options.get('--compartment');
-    if (compartment !== undefined && compartment !== record.compartmentId) return { state: 'ready', detail: `--compartment ${compartment}: it lives in ${record.compartmentId ?? 'a compartment of its own'}; the line is refused` };
-    const sized = specOptions_apply(keptSpec, sizingOptions_pick(read.options));
-    if ('error' in sized) return { state: 'ready', detail: sized.error };
-    const changes: string[] = clusterSpec_diff(keptSpec, sized.spec);
-    return changes.length === 0 ? { state: 'done', detail: 'unchanged' } : { state: 'changed', detail: changes.join(', ') };
-  }
-  if (verb === 'plan') {
-    if (record === null) return notDeclared;
-    const running: string | undefined = running_find(deps, [`${name}-plan`]);
-    const planned: StepRecord | undefined = record.steps['infra-plan'];
-    if (store.file_read(name, 'plan.json') === null) return running_add({ state: 'ready', detail: '' }, running);
-    return running_add(since(planned) ? { state: 'changed', detail: 'declared again since it was planned' } : { state: 'done', detail: `planned${planned?.ended !== undefined ? ` ${planned.ended.slice(0, 10)}` : ''}` }, running);
-  }
-  if (verb === 'build') {
-    if (record === null) return notDeclared;
-    const running: string | undefined = running_find(deps, [buildJob_id(name)]);
-    const next: string | null = stepNext_find(record);
-    if (next === null) return running_add(since(record.steps['run']) ? { state: 'changed', detail: 'declared again since it was built; the build plans and asks' } : { state: 'done', detail: 'every step done' }, running);
-    if (record.adopted !== undefined) return running_add({ state: 'ready', detail: `adopted from ${record.adopted.from}: building on it is refused until it is allowed by name` }, running);
-    return running_add({ state: 'ready', detail: `next: ${next}${next === FIRST_BILLING_STEP ? ' (bills; asks first)' : ''}` }, running);
-  }
-  if (verb === 'verify') {
-    if (record === null) return notDeclared;
-    if (record.steps['run']?.state !== 'done') return { state: 'not yet', detail: `${name}: not installed (cluster build ${name})` };
-    const verified: StepRecord | undefined = record.steps['verify'];
-    if (verified?.state === 'done') return since(verified) ? { state: 'changed', detail: 'declared again since it was verified' } : { state: 'done', detail: verified.note ?? '' };
-    return { state: 'ready', detail: verified?.state === 'failed' ? `last verify failed: ${verified.note ?? ''}` : '' };
-  }
+  if (verb === 'new') return clusterNew_status(words, record, keptSpec);
+  if (verb === 'plan') return clusterPlan_status(deps, store, name, record);
+  if (verb === 'build') return clusterBuild_status(deps, name, record);
+  if (verb === 'verify') return clusterVerify_status(name, record);
   return null;
 }
 
