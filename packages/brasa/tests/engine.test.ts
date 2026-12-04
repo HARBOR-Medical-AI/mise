@@ -87,26 +87,14 @@ jest.unstable_mockModule('fs', () => ({ ...mockFs, default: mockFs }));
 const mockDataGet = jest.fn();
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: mockDataGet } }));
 
-// Built-in command table. Every name is a jest.fn() so COMMAND_HANDLERS is
-// fully populated; the ones asserted on are captured by reference.
+// Built-in commands the tests assert on, captured by reference. Each stub is
+// keyed `builtin_<command>`: coreBuiltins_mock hands it to that command's
+// declaration stand-in; every other export stands in as a fresh jest.fn().
 const mockLs = jest.fn();
 const mockWhoami = jest.fn();
 const mockPipeline = jest.fn();
-const BUILTIN_NAMES = [
-  'builtin_config', 'builtin_cd', 'builtin_ls', 'builtin_pwd', 'builtin_connect', 'builtin_logout',
-  'builtin_cat', 'builtin_cp', 'builtin_mv', 'builtin_upload', 'builtin_pacs',
-  'builtin_pipeline', 'builtin_pull', 'builtin_query', 'builtin_cubepath', 'builtin_dcm', 'builtin_image',
-  'builtin_rm', 'builtin_touch', 'builtin_mkdir', 'builtin_rmdir', 'builtin_chmod', 'builtin_plugin', 'builtin_feed',
-  'builtin_compute', 'builtin_tag', 'builtin_expect', 'builtin_play', 'builtin_record', 'builtin_gather', 'builtin_group', 'builtin_user', 'builtin_pluginmeta',
-  'builtin_plugininstance', 'builtin_workflow', 'builtin_download', 'builtin_edit',
-  'builtin_files', 'builtin_links', 'builtin_dirs', 'builtin_context',
-  'builtin_parametersofplugin', 'builtin_physicalmode', 'builtin_prompt',
-  'builtin_timing', 'builtin_id', 'builtin_whoami', 'builtin_whereami', 'builtin_version', 'builtin_fortune', 'builtin_weather', 'builtin_motd', 'builtin_date', 'builtin_cal',
-  'builtin_debug', 'builtin_help', 'builtin_tree', 'builtin_du', 'builtin_store', 'builtin_setfacl', 'builtin_getfacl', 'builtin_setfattr', 'builtin_getfattr',
-];
 function builtinStubs_make(): Record<string, unknown> {
   const exports: Record<string, unknown> = {};
-  for (const name of BUILTIN_NAMES) exports[name] = jest.fn();
   exports.builtin_ls = mockLs;
   exports.builtin_whoami = mockWhoami;
   exports.builtin_pipeline = mockPipeline;

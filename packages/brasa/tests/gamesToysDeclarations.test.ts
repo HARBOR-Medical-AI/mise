@@ -13,7 +13,7 @@ const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { CORE_KIND_NAMES } = await import('../src/core/argumentKinds.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 const { revCommand, tacCommand, yesCommand, seqCommand, shufCommand, rot13Command } = await import('../src/builtins/games/text.js');
-const { factorCommand, primesCommand, rollCommand, calcCommand, unitsCommand, builtin_calc } = await import('../src/builtins/games/numbers.js');
+const { factorCommand, primesCommand, rollCommand, calcCommand, unitsCommand, calc_run } = await import('../src/builtins/games/numbers.js');
 const units_words = words_run(unitsCommand);
 const { cowsayCommand, cowthinkCommand } = await import('../src/builtins/games/cowsay.js');
 const { figletCommand, bannerCommand } = await import('../src/builtins/games/figlet.js');
@@ -238,9 +238,9 @@ describe('each refuses a bad line before its handler runs', () => {
 describe('calc and morse take their words as they come', () => {
   it('calc reads a leading dash as arithmetic', async () => {
     expect(calcCommand.grammar).toBe('expression');
-    expect((await builtin_calc(['-3+4'])).rendered).toBe('1\n');
-    expect((await builtin_calc(['2', '+', '3'])).rendered).toBe('5\n');
-    expect((await builtin_calc(['2', '+'])).status).toBe('error');
+    expect((await calc_run(['-3+4'])).rendered).toBe('1\n');
+    expect((await calc_run(['2', '+', '3'])).rendered).toBe('5\n');
+    expect((await calc_run(['2', '+'])).status).toBe('error');
   });
 
   it('morse reads a line of dashes as code, and -d at the front as the switch', async () => {

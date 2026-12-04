@@ -348,21 +348,6 @@ export const calcCommand: ExpressionDeclaration = {
 };
 
 /**
- * `calc` over words already split.
- *
- * @param args - The words after `calc`.
- * @returns The value, or the refusal of a malformed expression.
- *
- * @example
- * ```ts
- * await builtin_calc(['2^10']);
- * ```
- */
-export async function builtin_calc(args: string[]): Promise<CommandEnvelope> {
-  return calc_run(args);
-}
-
-/**
  * Evaluates the piped expression, else the words joined.
  *
  * @param words - The words of the expression.

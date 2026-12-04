@@ -17,7 +17,7 @@ const rev_words = words_run(revCommand);
 const tac_words = words_run(tacCommand);
 const shuf_words = words_run(shufCommand);
 const rot13_words = words_run(rot13Command);
-const { factors_compute, primes_between, dice_roll, calc_evaluate, units_convert, unitsCommand, rollCommand, factorCommand, primesCommand, builtin_calc } = await import('../src/builtins/games/numbers.js');
+const { factors_compute, primes_between, dice_roll, calc_evaluate, units_convert, unitsCommand, rollCommand, factorCommand, primesCommand, calc_run } = await import('../src/builtins/games/numbers.js');
 const units_words = words_run(unitsCommand);
 const roll_words = words_run(rollCommand);
 const factor_words = words_run(factorCommand);
@@ -209,10 +209,10 @@ describe('the toys as commands', () => {
     expect((await primes_words(['10', '20'])).rendered).toBe('11 13 17 19\n');
     expect((await primes_words([])).status).toBe('error');
     expect((await primes_words(['a'])).status).toBe('error');
-    expect((await builtin_calc(['2^10'])).rendered).toBe('1024\n');
-    expect((await builtin_calc(['1/3'])).rendered).toBe('0.333333333333\n');
-    expect((await builtin_calc([])).status).toBe('error');
-    expect((await builtin_calc(['2 +'])).status).toBe('error');
+    expect((await calc_run(['2^10'])).rendered).toBe('1024\n');
+    expect((await calc_run(['1/3'])).rendered).toBe('0.333333333333\n');
+    expect((await calc_run([])).status).toBe('error');
+    expect((await calc_run(['2 +'])).status).toBe('error');
   });
 
   it('figlet and banner set the words; lolcat paints them, with its two flags', async () => {
