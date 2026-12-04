@@ -13,10 +13,13 @@
  *
  * @module
  */
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
+
+import { recordFile_writeAsync } from '@fnndsc/fond';
+
 import { checkpointWatch_start } from './checkpointWatch';
 import {
   queryIndex_get,
@@ -220,7 +223,6 @@ function holder_write(whose: CheckpointHolder, snapshot: QueryIndexSnapshot): Pr
  */
 async function snapshot_write(identity: string, root: string, snapshot: QueryIndexSnapshot, merged: boolean): Promise<void> {
   const path: string = queryIndexCheckpointPath_get(identity, root);
-  const temporaryPath: string = `${path}.${process.pid}-${randomUUID()}.tmp`;
   let entries: QueryIndexEntrySnapshot[] = snapshot.entries;
   let floor: string | null = snapshot.floor;
   if (merged) {
@@ -240,9 +242,7 @@ async function snapshot_write(identity: string, root: string, snapshot: QueryInd
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await fs.chmod(dirname(path), 0o700);
-  await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.rename(temporaryPath, path);
-  await fs.chmod(path, 0o600);
+  await recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /**

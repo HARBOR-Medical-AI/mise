@@ -20,7 +20,7 @@ process.env.CORE_BOOT_LOADS = join(scratch, 'chris-loads.txt');
 register(new URL('./stratusBoot.hook.mjs', import.meta.url));
 
 const { engine_create } = await import('@fnndsc/brasa/core');
-const { stratusBackend_make, FakeDriver, fakeCloud_sample, ClusterStore } = await import('../dist/index.js');
+const { stratusBackend_make, FakeDriver, fakeCloud_sample, ClusterStore, NetStore, VmStore } = await import('../dist/index.js');
 
 const cloud = fakeCloud_sample('fnndsc');
 // A second compartment named like the first, so the duplicate rule is exercised.
@@ -28,7 +28,10 @@ const twin = { ...cloud.containers[2], id: 'ocid1.compartment.oc1..twin00', desc
 const made = stratusBackend_make({
   driver: new FakeDriver({ ...cloud, containers: [...cloud.containers, twin] }),
   configDir: join(scratch, 'config'),
+  // Every kept root in the scratch folder: the boot never reads or writes this host's stratus state.
   store: new ClusterStore(join(scratch, 'clusters')),
+  nets: new NetStore(join(scratch, 'nets')),
+  vms: new VmStore(join(scratch, 'vms')),
 });
 const engine = await engine_create(made.backend);
 engine.sink_install({ data_write: () => undefined, err_write: () => undefined, progress_write: () => undefined });

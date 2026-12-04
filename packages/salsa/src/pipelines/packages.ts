@@ -25,7 +25,6 @@ import { dirname, join, resolve } from 'path';
 import {
   chrisConnection,
   listCache_get,
-  NodeStorageProvider,
   identityCache_usable,
   identityChange_listen,
   identityEpoch_get,
@@ -37,6 +36,7 @@ import {
   type PipelineRegistryRead,
   type Result,
 } from '@fnndsc/cumin';
+import { recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
 import { pipelineManifestForPipeline_get, type PipelineManifest } from './manifest.js';
 
 /** One durably cached registered pipeline: identity plus manifest. */
@@ -272,20 +272,16 @@ async function packagesStore_fill(holding: StoreHolding, root: string): Promise<
   holding.dirty = !file.whole;
 }
 
-/** Counts saves in this process, so two saves at once never share a temporary file. */
-let savesStarted: number = 0;
-
 /**
  * Writes the store durably, atomically, keyed by its identity.
  *
  * @param key - The identity.
  * @param root - Store directory override (tests).
+ * @returns Whether the commit is confirmed on disk.
  */
-async function packages_save(key: string, root: string = packagesRoot_get()): Promise<void> {
+async function packages_save(key: string, root: string = packagesRoot_get()): Promise<RecordWrite> {
   // One absolute path for the write, the rename and the cleanup alike, whatever the working directory does meanwhile.
   const path: string = resolve(pipelinePackagesPath_get(key, root));
-  savesStarted += 1;
-  const temporaryPath: string = `${path}.${process.pid}.${String(savesStarted)}.tmp`;
   const file: PackagesFile = {
     schema: PACKAGES_SCHEMA,
     identity: key,
@@ -293,14 +289,8 @@ async function packages_save(key: string, root: string = packagesRoot_get()): Pr
     packages: Array.from(packages.values()),
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  try {
-    await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(temporaryPath, path);
-  } catch (error: unknown) {
-    // Nothing of a failed write is left behind (through the connection's own store, which removes its files); what failed is what is said.
-    await new NodeStorageProvider().remove(temporaryPath).catch((): void => undefined);
-    throw error;
-  }
+  // The one writer of a session's records: a failed write leaves the old file and no temporary.
+  return recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /**
@@ -376,8 +366,10 @@ async function store_publish(holding: StoreHolding, pass: Map<number, PipelinePa
   }
   holding.whole = true;
   if (!holding.dirty) return;
-  await packages_save(holding.key, root);
-  holding.dirty = false;
+  const written: RecordWrite = await packages_save(holding.key, root);
+  // A file in place but not confirmed on disk may come back as the one before after a crash: the store stays
+  // dirty, and the next sweep writes it again.
+  holding.dirty = !written.durable;
 }
 
 /**

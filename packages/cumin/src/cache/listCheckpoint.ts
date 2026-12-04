@@ -11,10 +11,13 @@
  *
  * @module
  */
-import { createHash, randomUUID } from 'crypto';
+import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
+
+import { recordFile_writeAsync } from '@fnndsc/fond';
+
 import { checkpointWatch_start } from './checkpointWatch';
 import { listCache_get, type ListCacheEntrySnapshot, type ListCacheSnapshot } from './listCache';
 import { identityCache_usable, identityEpoch_get } from '../connect/identityEpoch';
@@ -133,7 +136,6 @@ export async function listCheckpoint_save(
   // Written only by the session's own identity's work.
   if (!identityCache_usable()) return;
   const path: string = listCheckpointPath_get(identity, root);
-  const temporaryPath: string = `${path}.${process.pid}-${randomUUID()}.tmp`;
   const file: ListCheckpointFile = {
     schemaVersion: LIST_CHECKPOINT_SCHEMA,
     identity,
@@ -142,9 +144,7 @@ export async function listCheckpoint_save(
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await fs.chmod(dirname(path), 0o700);
-  await fs.writeFile(temporaryPath, `${JSON.stringify(file)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await fs.rename(temporaryPath, path);
-  await fs.chmod(path, 0o600);
+  await recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /**

@@ -17,10 +17,10 @@
  * @module
  */
 import { spawn as childSpawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, existsSync, realpathSync, renameSync, rmSync, writeSync, type Dirent, type Stats } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, existsSync, realpathSync, type Dirent, type Stats } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { berthFolder_read, berthInstance_probe, berthKey_compute, closing_write, trustedRoot_settle, type BerthLiveness, type LocatedBerth, type OwnFolder, type OwnRefusal } from '@fnndsc/calypso/berth';
+import { recordFile_write } from '@fnndsc/fond';
 import { sessionEnv_build } from './sessionEnv.js';
 import { restartLine_render, type Berth, type BootLine, type BootListener, type BootReport, type RestartWhy, type SessionHost, type SessionSighting } from './sessionHost.js';
 import { bootLine_note } from './bootLines.js';
@@ -275,22 +275,8 @@ const SETTLE_FS: SettleFs = {
  * ```
  */
 export function identityFile_write(path: string, identity: string): void {
-  const fresh: string = `${path}.${String(process.pid)}.${randomBytes(6).toString('hex')}.tmp`;
-  const handle: number = openSync(fresh, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  let placed: boolean = false;
-  try {
-    try {
-      const bytes: Buffer = Buffer.from(`${identity}\n`, 'utf-8');
-      for (let written: number = 0; written < bytes.length;) written += writeSync(handle, bytes, written, bytes.length - written);
-    } finally {
-      closeSync(handle);
-    }
-    renameSync(fresh, path);
-    placed = true;
-  } finally {
-    // The fresh file never outlives a write that did not land: a refused start leaves nothing behind.
-    if (!placed) rmSync(fresh, { force: true });
-  }
+  // The one writer: a fresh temporary, never outliving a write that did not land, so a refused start leaves nothing.
+  recordFile_write(path, `${identity}\n`, { mode: 0o600 });
 }
 
 /** The most an identity file holds: an identity is a short line. */

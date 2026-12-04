@@ -5,6 +5,7 @@
  * behavior, identity/schema rejection, graph validation, orphan shards,
  * legacy migration, and the per-shard throttled writer.
  */
+import fs from 'node:fs';
 import { mkdtemp, readFile, readdir, stat, writeFile, mkdir, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -13,6 +14,8 @@ import {
   procCheckpointDir_get,
   procCheckpointPath_get,
   procCheckpoint_restore,
+  procCheckpointFeed_save,
+  procCheckpointRoster_save,
   procCheckpoint_save,
   procCheckpoint_watch,
 } from '../src/cache/procCheckpoint';
@@ -240,6 +243,68 @@ it('refuses to write a roster that lost feeds whose topology is loaded', async (
   procCache_get().topologyLoaded_mark(5);
   await procCheckpoint_save(identity, root);
   expect(await readFile(join(dir, 'roster.json'), 'utf8')).toBe(before);
+});
+
+it('an unconfirmed roster removes no shard and leaves the cache not called checkpointed', async () => {
+  for (const id of [5, 6]) {
+    procCache_get().feed_add(feed_create(id));
+    procCache_get().instance_add({ id: id * 10, feedID: id, parentID: null, pluginName: 'pl-root', params: null, status: 'finishedSuccessfully' });
+    procCache_get().topologyLoaded_mark(id);
+  }
+  await procCheckpoint_save(identity, root);
+  const checkpointAt: string | undefined = procCache_get().lifecycle_get().checkpointAt;
+  expect(await shardNames()).toEqual(['feed-5.json', 'feed-6.json']);
+
+  // Feed 6 leaves; the roster saying so is renamed into place but its folder will not sync.
+  procCache_get().feeds_reconcile([feed_create(5)]);
+  const open = fs.promises.open.bind(fs.promises);
+  const folderSync = jest.spyOn(fs.promises, 'open').mockImplementation(async (at: fs.PathLike, ...rest: unknown[]) => {
+    if (String(at) === dir) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+    return open(at, ...(rest as [string, number]));
+  });
+  try {
+    await sleep(5);
+    expect(await procCheckpointRoster_save(identity, root)).toBe(false);
+    expect(procCache_get().lifecycle_get().checkpointAt).toBe(checkpointAt);
+    await procCheckpoint_save(identity, root);
+  } finally {
+    folderSync.mockRestore();
+  }
+  // The roster before (which may be what a crash brings back) still names feed 6: its shard stays.
+  expect(await shardNames()).toContain('feed-6.json');
+  expect(procCache_get().lifecycle_get().checkpointAt).toBe(checkpointAt);
+
+  // Confirmed, the next save marks the cache and removes what the roster no longer names.
+  await procCheckpoint_save(identity, root);
+  expect(await shardNames()).toEqual(['feed-5.json']);
+  expect(procCache_get().lifecycle_get().checkpointAt).not.toBe(checkpointAt);
+});
+
+it('a feed removed keeps its shard while the roster saying so does not land, and the checkpoint restores whole', async () => {
+  for (const id of [5, 6]) {
+    procCache_get().feed_add(feed_create(id));
+    procCache_get().instance_add({ id: id * 10, feedID: id, parentID: null, pluginName: 'pl-root', params: null, status: 'finishedSuccessfully' });
+    procCache_get().topologyLoaded_mark(id);
+  }
+  await procCheckpoint_save(identity, root);
+
+  procCache_get().feed_remove(6);
+  const rename = jest.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+  try {
+    // What the watcher writes for the change: the roster (refused) and the departed feed's shard.
+    await expect(procCheckpointRoster_save(identity, root)).rejects.toThrow('ENOSPC');
+    await procCheckpointFeed_save(identity, 6, root);
+  } finally {
+    rename.mockRestore();
+  }
+  expect(await shardNames()).toEqual(['feed-5.json', 'feed-6.json']);
+
+  // The roster on disk still names feed 6, and its shard is there: nothing torn, nothing lost.
+  procCache_get().cache_clear();
+  const restored = await procCheckpoint_restore(identity, root);
+  expect(restored).toMatchObject({ restored: true, count: 2 });
+  expect(restored).not.toHaveProperty('torn');
+  expect(procCache_get().instance_get(60)?.feedID).toBe(6);
 });
 
 it('the watcher writes the whole checkpoint when the sweep makes the cache current', async () => {

@@ -1,8 +1,8 @@
 /**
  * @file A network's own state, kept on the daemon's host beside the clusters'
  * (docs/stratus.adoc, D4, D16): `$XDG_STATE_HOME/stratus/nets/<name>/` holds
- * `spec.yaml` (the `net new` line's record), `state.json` (where it is built
- * and what the build left, written whole, mode 600) and `plan.json` (the
+ * `state.json` (the `net new` line's spec, where it is built and what the
+ * build left, one document written whole, mode 600) and `plan.json` (the
  * last plan, for the question before the apply).
  *
  * @module

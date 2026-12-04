@@ -17,9 +17,11 @@
  *
  * @module
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
+import { recordFile_write } from '@fnndsc/fond';
 
 /** What the file holds. */
 export interface DoorFile {
@@ -82,10 +84,8 @@ export function doorFile_write(file: DoorFile, env: NodeJS.ProcessEnv = process.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const path: string = doorFile_path(file.door, env);
-  const temporary: string = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  renameSync(temporary, path);
-  chmodSync(path, 0o600);
+  // A token: 0600 exactly, whatever the umask, written whole by the one writer.
+  recordFile_write(path, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   return path;
 }
 

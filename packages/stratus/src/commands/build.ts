@@ -30,7 +30,7 @@ import { foundCluster_describe, foundRecord_make } from '../cluster/found.js';
 import { clusterLock_write } from '../cluster/keep.js';
 import { clusterSummary_read } from '../cluster/readout.js';
 import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
-import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, specYaml_render, type ClusterSpec } from '../cluster/spec.js';
+import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, type ClusterSpec } from '../cluster/spec.js';
 import { CLUSTER_NAME, CLUSTER_TAG, type ClusterRecord, type ClusterStore } from '../cluster/state.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
 import type { InstallerAccountKeeper } from '../installer/account.js';
@@ -179,7 +179,7 @@ export async function clusterNew_run(context: BuildCommandContext, name: string,
   const record: ClusterRecord = { name, created: new Date().toISOString(), region, baseDomain, steps: {}, ids: {}, protected: true, ...(compartmentId !== undefined ? { compartmentId } : {}) };
   context.store.create(record, sized.spec);
   const lines: string[] = [
-    `${chalk.bold(name)}  ${name}.${baseDomain}  spec written: ${context.store.folder_derive(name)}/spec.yaml`,
+    `${chalk.bold(name)}  ${name}.${baseDomain}  spec written: ${context.store.folder_derive(name)}/state.json`,
     `  ${spec_line(sized.spec)}`,
     chalk.gray(`Nothing is made in the tenancy until cluster build ${name}; cluster plan ${name} says what it takes and costs.`),
   ];
@@ -210,8 +210,8 @@ function clusterNew_replay(context: BuildCommandContext, kept: ClusterRecord, op
   if ('error' in sized) return envelope_error('', undefined, `cluster new: ${sized.error}\n`);
   const changes: string[] = clusterSpec_diff(keptSpec, sized.spec);
   if (changes.length === 0) return envelope_ok(`${name}: unchanged\n`);
-  context.store.file_write(name, 'spec.yaml', specYaml_render(sized.spec));
-  context.store.record_update(name, (current: ClusterRecord): void => { current.declared = new Date().toISOString(); });
+  // The spec and its `declared`, one write.
+  context.store.spec_declare(name, sized.spec);
   const note: string = kept.adopted !== undefined
     ? chalk.gray(`; adopted from ${kept.adopted.from}: building on it is refused until it is allowed by name`)
     : kept.steps[FIRST_BILLING_STEP]?.state === 'done' ? chalk.gray(`; built: cluster build ${name} plans the change and asks`) : '';

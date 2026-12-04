@@ -46,6 +46,7 @@ import type { ChrisCommandContext } from './commands/chris.js';
 import { clientCidr_read } from './net/address.js';
 import { stratusKinds_make } from './commands/declared.js';
 import { CHRIS_PROFILES } from './chris/profiles.js';
+import { keptFolders_settle, type KeptFolders, type NamedRecord, type SettleReport } from './kept/specStore.js';
 
 /** How the backend is made. */
 export interface StratusBackendOptions {
@@ -178,6 +179,47 @@ function backendPrompt_make(session: StratusSession): NonNullable<Backend['promp
       segments: stratusSegments_build(session, cwd),
     };
   };
+}
+
+/**
+ * Names why a store did not settle: the system's code, never what it held.
+ *
+ * @param error - What settling threw.
+ * @returns The code, or `an error`.
+ */
+function settleFault_name(error: unknown): string {
+  const code: unknown = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  return typeof code === 'string' ? code : 'an error';
+}
+
+/**
+ * Folds each kept folder's legacy `spec.yaml` into its `state.json`, once, at
+ * daemon start (one way); a folder it leaves as it was is said on the
+ * daemon's error stream, by name and why. Called by the daemon, never by the
+ * backend's construction: a backend made over stores a caller chose never
+ * touches this host's. A store whose root cannot be settled is said and the
+ * others settle on; nothing here throws.
+ *
+ * @param stores - The stores this daemon keeps.
+ *
+ * @example
+ * ```ts
+ * keptStores_settle([made.store, made.nets, made.vms]);
+ * ```
+ */
+export function keptStores_settle(stores: ReadonlyArray<KeptFolders<NamedRecord>>): void {
+  for (const store of stores) {
+    let reports: SettleReport[];
+    try {
+      reports = keptFolders_settle(store);
+    } catch (error: unknown) {
+      process.stderr.write(`stratus: ${store.root}: not settled (${settleFault_name(error)})\n`);
+      continue;
+    }
+    for (const report of reports) {
+      if (report.outcome !== 'folded' && report.outcome !== 'cleared') process.stderr.write(`stratus: ${store.root}/${report.folder}: ${report.detail}\n`);
+    }
+  }
 }
 
 /**

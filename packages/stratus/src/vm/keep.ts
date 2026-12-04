@@ -161,8 +161,8 @@ export function vmDeclared_adopt(store: VmStore, name: string, kept: VmKept | nu
   if (record === null || kept?.declared === undefined) return false;
   if (record.declared !== undefined && record.declared >= kept.declared.at) return false;
   const at: string = kept.declared.at;
-  store.declare(name, kept.declared.spec, record.region);
-  store.record_update(name, (current: VmRecord): void => { current.declared = at; });
+  // The vault's spec and its own `declared`, one write.
+  store.declare(name, kept.declared.spec, record.region, { at, adopted: true });
   return true;
 }
 

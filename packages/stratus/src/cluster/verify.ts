@@ -19,7 +19,7 @@ import { json_read } from '../read.js';
 import type { ClusterRecord, ClusterStore } from './state.js';
 
 /** The file `verify` keeps its checks in, beside `plan.json`. */
-export const VERIFY_FILE: string = 'verify.json';
+export const VERIFY_FILE = 'verify.json' as const;
 
 /** What `verify.json` holds. */
 export interface VerifyKept {

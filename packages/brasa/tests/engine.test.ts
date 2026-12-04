@@ -73,13 +73,15 @@ const mockWriteFile = jest.fn();
 const mockAppendFile = jest.fn();
 const enoent = (): never => { const e: NodeJS.ErrnoException = new Error('nope'); e.code = 'ENOENT'; throw e; };
 const mockStatSync = jest.fn(enoent);
-jest.unstable_mockModule('fs', () => ({
+const mockFs = {
   statSync: mockStatSync,
   writeFileSync: mockWriteFile,
   appendFileSync: mockAppendFile,
   // Every session's runner looks for joblets kept by an earlier one.
   existsSync: (): boolean => false,
-}));
+};
+// The runner reads the module object (its default), so a spy sees it: both faces are the mock.
+jest.unstable_mockModule('fs', () => ({ ...mockFs, default: mockFs }));
 
 // VFS — command dispatch consults /bin for plugin/pipeline names.
 const mockDataGet = jest.fn();

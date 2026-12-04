@@ -17,12 +17,24 @@
  * aborts the job's signal and the job ends when its current operation does;
  * it is never forced.
  *
+ * A job's record is `<source>/<id>.json`, written whole by fond's one
+ * writer; each run of a job writes its own log, `<source>/logs/<run>.log`,
+ * which the record names (`log`). A restart makes a new run: its record is
+ * saved first (the one commit), and only once that commit is confirmed on
+ * disk is the previous run's log removed, by the exact name the replaced
+ * record gave it. Nothing else is ever removed: no sweep at start, and a
+ * record or log that does not read is left as it is. A record written before
+ * runs were named reads its log at `<source>/<id>.log`.
+ *
  * @module
  */
+import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
-import * as fs from 'fs';
+// The module object, read at each call, so a test's spy on a removal sees the runner.
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { recordFile_write, type RecordWrite } from '@fnndsc/fond';
 import { envelope_ok, taskState_isOver, type Task, type TaskProgress, type TaskState } from '@fnndsc/menu';
 import { ambient_publish } from './ambient.js';
 import { aside_await, surface_get } from './surface.js';
@@ -57,6 +69,8 @@ export interface JobRecord {
   ended?: string;
   data: Record<string, unknown>;
   outcome?: string;
+  /** This run's log, `logs/<log>.log` beside the record; absent on a record written before runs were named. */
+  log?: string;
 }
 
 /** What a running job is handed. */
@@ -134,16 +148,91 @@ export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = proc
   return path.join(state, backendId, 'jobs');
 }
 
+/** The folder each source keeps its runs' logs in, beside the records. */
+const LOGS_FOLDER: string = 'logs';
+
+/** A run's name: what its log is called, fresh for each start. */
+const RUN_NAME: RegExp = /^[0-9a-f]{16}$/;
+
+/** A job's id: one path segment, never `.` or `..`, never a separator. */
+const JOB_ID: RegExp = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /**
- * Writes a file whole or not at all.
+ * Where a job's log is, as its record names it.
  *
- * @param file - Where.
- * @param text - What.
+ * @param root - The runner's folder.
+ * @param record - The job's record.
+ * @returns The log's path: the run's; for a record written before runs were named (no `log` at all), `<id>.log`;
+ * null when its `log` is not a run's name, a log the runner neither reads, writes nor removes.
  */
-function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
-  fs.renameSync(temporary, file);
+function logPath_derive(root: string, record: JobRecord): string | null {
+  if (record.log === undefined) return path.join(root, record.source, `${record.id}.log`);
+  return typeof record.log === 'string' && RUN_NAME.test(record.log) ? path.join(root, record.source, LOGS_FOLDER, `${record.log}.log`) : null;
+}
+
+/**
+ * Opens a run's log for appending: a log this call creates (`ax`) is set to
+ * 0600 through its descriptor, whatever the umask; one already there is
+ * opened as it stands, its mode left alone.
+ *
+ * @param file - The log's path.
+ * @returns The open descriptor, for the caller to close.
+ * @throws {Error} When the log can be neither created nor opened for appending.
+ */
+function logFile_open(file: string): number {
+  // Created only when not there (`ax`, so one made meanwhile refuses rather than being taken for this call's).
+  const fresh: boolean = !fs.existsSync(file);
+  const fd: number = fs.openSync(file, fresh ? 'ax' : 'a', 0o600);
+  if (!fresh) return fd;
+  try {
+    fs.fchmodSync(fd, 0o600);
+  } catch (error: unknown) {
+    fs.closeSync(fd);
+    throw error;
+  }
+  return fd;
+}
+
+/**
+ * Whether a record read back from `<source>/<id>.json` is that job's: its
+ * source the folder it was found in, its id the file's name, its log (when
+ * it names one) text. Any other is no job of this runner's, and its files are
+ * left as they are.
+ *
+ * @param value - What the file held.
+ * @param source - The folder's source.
+ * @param id - The file's name, without `.json`.
+ * @returns Whether it is that job's record.
+ */
+function record_fits(value: unknown, source: string, id: string): value is JobRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const record: Partial<JobRecord> = value;
+  return record.source === source && record.id === id && (record.log === undefined || typeof record.log === 'string');
+}
+
+/** A log that read: its lines (none for a log not yet written). */
+interface LogLines {
+  /** Its lines. */
+  readonly lines: string[];
+}
+
+/** A log that did not read: why, never the empty log it is not. */
+interface LogUnread {
+  /** Why it did not read (the system's code). */
+  readonly unread: string;
+}
+
+/** A log read back: its lines, or why it did not read. */
+type LogRead = LogLines | LogUnread;
+
+/**
+ * The line a log that did not read stands as, in its tail and when served.
+ *
+ * @param why - Why it did not read.
+ * @returns The line.
+ */
+function logUnread_say(why: string): string {
+  return `(its log did not read: ${why})`;
 }
 
 /** The runner: every job source of one session. */
@@ -187,13 +276,14 @@ export class JobRunner {
   }
 
   /**
-   * A source's folder, made when missing.
+   * A source's folder, or its logs folder, made when missing.
    *
    * @param source - Its id.
+   * @param logs - Its logs folder rather than the source's.
    * @returns The folder.
    */
-  private folder_make(source: string): string {
-    const folder: string = path.join(this.root, source);
+  private folder_make(source: string, logs: boolean = false): string {
+    const folder: string = logs ? path.join(this.root, source, LOGS_FOLDER) : path.join(this.root, source);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     return folder;
   }
@@ -207,47 +297,85 @@ export class JobRunner {
     const folder: string = path.join(this.root, source);
     if (!fs.existsSync(folder)) return;
     for (const name of fs.readdirSync(folder).filter((file: string): boolean => file.endsWith('.json'))) {
+      const id: string = name.slice(0, -'.json'.length);
+      if (!JOB_ID.test(id)) continue;
+      let value: unknown;
       try {
-        const record: JobRecord = JSON.parse(fs.readFileSync(path.join(folder, name), 'utf-8')) as JobRecord;
-        const tail: string[] = this.logLines_read(source, record.id).slice(-JOB_LOG_TAIL_LINES);
-        this.entries.set(this.key_format(source, record.id), { record, tail });
+        value = JSON.parse(fs.readFileSync(path.join(folder, name), 'utf-8'));
       } catch {
         // A torn record is no job; the next start of that id replaces it.
+        continue;
       }
+      // A record naming another source or id is no job of this folder's: never loaded, so nothing is read or removed by it.
+      if (!record_fits(value, source, id)) continue;
+      const read: LogRead = this.logLines_read(value);
+      const tail: string[] = 'lines' in read ? read.lines.slice(-JOB_LOG_TAIL_LINES) : [logUnread_say(read.unread)];
+      this.entries.set(this.key_format(source, id), { record: value, tail });
     }
   }
 
   /**
-   * A job's log, as lines.
+   * A job's log, as lines: the one its record names.
    *
-   * @param source - Its source.
-   * @param id - Its id.
-   * @returns The lines (none when it has no log).
+   * @param record - The job's record.
+   * @returns The lines (none when the run wrote none), or why the log did not read: never removed for it.
    */
-  private logLines_read(source: string, id: string): string[] {
-    const file: string = path.join(this.root, source, `${id}.log`);
-    if (!fs.existsSync(file)) return [];
-    return fs.readFileSync(file, 'utf-8').split('\n').filter((line: string): boolean => line !== '');
+  private logLines_read(record: JobRecord): LogRead {
+    const file: string | null = logPath_derive(this.root, record);
+    if (file === null) return { unread: 'its record names no run log' };
+    try {
+      return { lines: fs.readFileSync(file, 'utf-8').split('\n').filter((line: string): boolean => line !== '') };
+    } catch (error: unknown) {
+      const code: unknown = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      // A log not there is a run that wrote nothing; any other failure is said, not taken for an empty log.
+      return code === 'ENOENT' ? { lines: [] } : { unread: typeof code === 'string' ? code : 'an error' };
+    }
   }
 
   /**
-   * Saves a job's record.
+   * Makes a run's log ready to be written: its folder made and the file itself opened for appending (created empty
+   * when new), so a log with nowhere to go (a logs folder that is not writable, a file in its place) is known before
+   * anything depends on it. A log this call creates is given 0600 through its descriptor, so no umask leaves it
+   * unwritable; a log already there (a run picked up again) keeps its mode. A record whose log names no run has none
+   * to prepare.
+   *
+   * @param record - The job's record.
+   * @throws {Error} When the folder cannot be made or the log cannot be opened for appending.
+   */
+  private runLog_prepare(record: JobRecord): void {
+    const file: string | null = logPath_derive(this.root, record);
+    if (file === null) return;
+    this.folder_make(record.source, record.log !== undefined);
+    const fd: number = logFile_open(file);
+    fs.closeSync(fd);
+  }
+
+  /**
+   * Saves a job's record, by fond's one writer.
    *
    * @param entry - The job.
+   * @returns Whether the save is confirmed on disk.
    */
-  private record_save(entry: JobEntry): void {
-    file_writeAtomic(path.join(this.folder_make(entry.record.source), `${entry.record.id}.json`), `${JSON.stringify(entry.record, null, 2)}\n`);
+  private record_save(entry: JobEntry): RecordWrite {
+    return recordFile_write(path.join(this.folder_make(entry.record.source), `${entry.record.id}.json`), `${JSON.stringify(entry.record, null, 2)}\n`);
   }
 
   /**
-   * Adds a line to a job's log, on disk and in its tail, and tells anyone following.
+   * Adds a line to a job's log, on disk and in its tail, and tells anyone following; a failed write to disk is
+   * no failure of the job.
    *
    * @param entry - The job.
    * @param line - The line.
    */
   private log_append(entry: JobEntry, line: string): void {
     const stamped: string = `${new Date().toISOString().slice(11, 19)} ${line}`;
-    fs.appendFileSync(path.join(this.folder_make(entry.record.source), `${entry.record.id}.log`), `${stamped}\n`, { mode: 0o600 });
+    const file: string | null = logPath_derive(this.root, entry.record);
+    try {
+      // The folder was made before the run's record was committed; a log that cannot be written never stops the job's record.
+      if (file !== null) fs.appendFileSync(file, `${stamped}\n`, { mode: 0o600 });
+    } catch {
+      // The line is still in the tail and heard by anyone following.
+    }
     entry.tail.push(stamped);
     if (entry.tail.length > JOB_LOG_TAIL_LINES) entry.tail.shift();
     this.events.emit(`log:${this.key_format(entry.record.source, entry.record.id)}`, stamped);
@@ -312,16 +440,43 @@ export class JobRunner {
     const kind: JobSource | undefined = this.source_find(source);
     if (kind === undefined) throw new JobRefusal(`${id}: no task source ${source}`);
     if (kind.ungated !== true && !this.allowed()) throw new JobRefusal(`${id}: Operation not permitted: starting a task needs the tasks tier (calypso --host-control tasks)`);
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) throw new JobRefusal(`${id}: a task's name is letters, digits, '.', '_' and '-'`);
+    if (!JOB_ID.test(id)) throw new JobRefusal(`${id}: a task's name is letters, digits, '.', '_' and '-'`);
     const existing: JobEntry | undefined = this.entries.get(this.key_format(source, id));
     if (existing !== undefined && !taskState_isOver(existing.record.state)) throw new JobRefusal(`${id}: already running (/proc/${source}/${id})`);
-    const folder: string = this.folder_make(source);
-    fs.rmSync(path.join(folder, `${id}.log`), { force: true });
-    const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data } }, tail: [] };
+    // A new run, its own log: the record saved first is the one commit, and nothing is removed before it.
+    const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data }, log: randomBytes(8).toString('hex') }, tail: [] };
+    let saved: RecordWrite;
+    try {
+      // Its log is made writable first: a start whose log has nowhere to go is refused before anything is committed,
+      // the record and log it would replace untouched.
+      this.runLog_prepare(entry.record);
+      saved = this.record_save(entry);
+    } catch (error: unknown) {
+      throw new JobRefusal(`${id}: its record could not be saved (${error instanceof Error ? error.message : String(error)}); nothing was started, and the job it would replace is as it was`);
+    }
     this.entries.set(this.key_format(source, id), entry);
-    this.record_save(entry);
+    if (existing !== undefined) this.previousLog_retire(existing.record, saved);
     entry.done = this.work_run(entry, run);
     return { record: { ...entry.record }, finished: entry.done };
+  }
+
+  /**
+   * Removes the log of the run a new one replaced, by the exact name its record gave it, once the new record's
+   * commit is confirmed on disk. An unconfirmed commit keeps it (the old record may be what a restart finds); a
+   * removal that fails is no failure of the start: the log stays, and nothing else is ever removed for it.
+   *
+   * @param replaced - The record the new run replaced.
+   * @param saved - The new record's save.
+   */
+  private previousLog_retire(replaced: JobRecord, saved: RecordWrite): void {
+    const file: string | null = logPath_derive(this.root, replaced);
+    // A log its record names no run of, or one that does not read, is not known to be the runner's: kept.
+    if (!saved.durable || file === null || 'unread' in this.logLines_read(replaced)) return;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // Left as it is: a stale log is harmless, and only this exact name was ever the runner's to remove.
+    }
   }
 
   /**
@@ -346,6 +501,12 @@ export class JobRunner {
         this.log_append(entry, `failed: ${entry.record.outcome}`);
         this.record_save(entry);
         continue;
+      }
+      try {
+        // A run picked up again may find its logs folder gone: made again, so its lines are kept.
+        this.runLog_prepare(entry.record);
+      } catch {
+        // Its lines still reach its tail and anyone following.
       }
       this.log_append(entry, 'picked up again after a restart');
       entry.done = this.work_run(entry, run);
@@ -469,8 +630,10 @@ export class JobRunner {
    * @returns The log, or null when there is none.
    */
   log_read(source: string, id: string): string | null {
-    const lines: string[] = this.logLines_read(source, id);
-    return lines.length === 0 && !this.entries.has(this.key_format(source, id)) ? null : lines.map((line: string): string => `${line}\n`).join('');
+    const entry: JobEntry | undefined = this.entries.get(this.key_format(source, id));
+    if (entry === undefined) return null;
+    const read: LogRead = this.logLines_read(entry.record);
+    return 'lines' in read ? read.lines.map((line: string): string => `${line}\n`).join('') : `${logUnread_say(read.unread)}\n`;
   }
 
   /**

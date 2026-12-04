@@ -72,7 +72,7 @@ describe('the kept folders', () => {
     expect(store.secrets_list('a')).toStrictEqual([{ name: 'kubeconfig', hostPath: join(root, 'clusters', 'a', 'auth', 'kubeconfig') }]);
     expect(store.spec_read('a')?.spec).toStrictEqual(SPEC_DEFAULT);
     // Nothing temporary is left beside what was written.
-    expect(readdirSync(join(root, 'clusters', 'a')).sort()).toStrictEqual(['auth', 'plan.json', 'spec.yaml', 'state.json']);
+    expect(readdirSync(join(root, 'clusters', 'a')).sort()).toStrictEqual(['auth', 'plan.json', 'state.json']);
   });
 
   it('a network: declared, declared again, its own files written, read and removed', () => {
@@ -90,6 +90,6 @@ describe('the kept folders', () => {
     store.file_remove('n', 'plan.json');
     expect(store.file_read('n', 'plan.json')).toBeNull();
     expect(store.spec_read('gone')).toBeNull();
-    expect(readdirSync(join(root, 'nets', 'n')).sort()).toStrictEqual(['spec.yaml', 'state.json']);
+    expect(readdirSync(join(root, 'nets', 'n')).sort()).toStrictEqual(['state.json']);
   });
 });

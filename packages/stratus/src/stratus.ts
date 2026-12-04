@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { engine_create, type BrasaEngine } from '@fnndsc/brasa/core';
 import { daemon_launch, daemonConsole_run, hostControl_parseArgv, packageWebRoot_find, type DaemonLaunchInfo, type HostControlPolicy } from '@fnndsc/calypso';
 import { fileAccount_make } from './installer/account.js';
-import { stratusBackend_make, type StratusBackend, type StratusBackendOptions } from './backend.js';
+import { keptStores_settle, stratusBackend_make, type StratusBackend, type StratusBackendOptions } from './backend.js';
 import type { CloudDriver } from './cloud/driver.js';
 import { FakeDriver, fakeCloud_foundAdd, fakeCloud_sample } from './cloud/fake/driver.js';
 import { SPEC_DEFAULT } from './cluster/spec.js';
@@ -142,6 +142,8 @@ async function stratus_start(): Promise<void> {
       // OCI builds through Resource Manager and Red Hat's Assisted Installer; the credentials stay files on this host.
       : oci_buildParts(driver, parsed.args)),
   });
+  // The daemon's own stores, settled once before anything reads them: legacy spec.yaml files folded in, one way.
+  keptStores_settle([made.store, made.nets, made.vms]);
   const engine: BrasaEngine = await engine_create(made.backend);
   if (made.session.identity === null) {
     console.error(`[!] Not connected to ${driver.cloud}: ${made.session.disconnectedReason ?? 'no credential'}; hosting offline.`);

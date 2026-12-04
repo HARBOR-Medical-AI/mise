@@ -51,22 +51,6 @@
     "count": 1,
     "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
   },
-  "apps/porter/src/host/processHost.ts::identityFile_write::fs.openSync": {
-    "count": 1,
-    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
-  },
-  "apps/porter/src/host/processHost.ts::identityFile_write::fs.renameSync": {
-    "count": 1,
-    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
-  },
-  "apps/porter/src/host/processHost.ts::identityFile_write::fs.rmSync": {
-    "count": 1,
-    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
-  },
-  "apps/porter/src/host/processHost.ts::identityFile_write::fs.writeSync": {
-    "count": 1,
-    "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
-  },
   "apps/porter/src/host/processHost.ts::open_chmod::fs.fchmodSync": {
     "count": 1,
     "reason": "porter's own state root and the berth identity files it keeps there (owner-only, trusted path, B3.1)"
@@ -183,14 +167,6 @@
     "count": 1,
     "reason": "OWN-STATE: Runs fixed program `git -C <outgoing folder>` (read-only status/rev queries, 5s timeout) in the berth's own outgoing folder; the program and folder are engine-named, no session word reaches argv."
   },
-  "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.renameSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Reads/atomically writes the berth state file inside the berth's own anchors folder (BERTH_STATE_FILE)."
-  },
-  "packages/brasa/src/builtins/berth/berthState.ts::berthState_write::fs.writeFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Reads/atomically writes the berth state file inside the berth's own anchors folder (BERTH_STATE_FILE)."
-  },
   "packages/brasa/src/builtins/res/manifestRead.ts::disk_readText::import(node:fs/promises)": {
     "count": 1,
     "reason": "GATED: The engine-disk read (disk_readText) runs only after hostDisk_refusal('play') returns null; the session-filesystem read comes first."
@@ -211,25 +187,25 @@
     "count": 1,
     "reason": "GATED: redirect `>`/`>>` writes the host disk only after hostDisk_refusal('redirect ...') passes, before the command even runs."
   },
-  "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.renameSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
-  },
-  "packages/brasa/src/core/runner.ts::file_writeAtomic::fs.writeFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
-  },
   "packages/brasa/src/core/runner.ts::folder_make::fs.mkdirSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
-  },
-  "packages/brasa/src/core/runner.ts::job_start::fs.rmSync": {
     "count": 1,
     "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
   "packages/brasa/src/core/runner.ts::log_append::fs.appendFileSync": {
     "count": 1,
     "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
+  },
+  "packages/brasa/src/core/runner.ts::logFile_open::fs.fchmodSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive): a run's logs/<run>.log, or on resume a record written before runs were named's legacy <source>/<id>.log; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a log this call created is set to 0600 through its own descriptor, whatever the umask; an existing log keeps its mode."
+  },
+  "packages/brasa/src/core/runner.ts::logFile_open::fs.openSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive): a run's logs/<run>.log, or on resume a record written before runs were named's legacy <source>/<id>.log; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; the log is opened for appending before its record is committed (created exclusively, ax, when not there), proving it writable."
+  },
+  "packages/brasa/src/core/runner.ts::previousLog_retire::fs.rmSync": {
+    "count": 1,
+    "reason": "OWN-STATE: Job records and run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive) and its logs/ folder; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a previous run's log is removed only by the exact name its replaced record gave it."
   },
   "packages/brasa/src/core/version.ts::packageVersion_load::require(computed)": {
     "count": 1,
@@ -348,18 +324,10 @@
     "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.chmodSync": {
-    "count": 2,
+    "count": 1,
     "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
   "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.mkdirSync": {
-    "count": 1,
-    "reason": "chell's own owner-only door files (the door a person logged in through)"
-  },
-  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.renameSync": {
-    "count": 1,
-    "reason": "chell's own owner-only door files (the door a person logged in through)"
-  },
-  "packages/chell/src/remote/doorFile.ts::doorFile_write::fs.writeFileSync": {
     "count": 1,
     "reason": "chell's own owner-only door files (the door a person logged in through)"
   },
@@ -448,18 +416,10 @@
     "reason": "GATED: Host reads/writes (--hostpath scan, upload/download, --mermaid page, --save) are all behind CHILI_HOST_WORDS path.{upload,download,scan[--hostpath,--mermaid,--save]}; brasa tree/du call scan_do with a CUBE folder only."
   },
   "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.chmod": {
-    "count": 2,
+    "count": 1,
     "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
   },
   "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.mkdir": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
-  },
-  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.rename": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
-  },
-  "packages/cumin/src/cache/listCheckpoint.ts::listCheckpoint_save::fs.writeFile": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME/chell/vfs/listings-<hash of identity>.json (engine cache)."
   },
@@ -468,18 +428,6 @@
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
   "packages/cumin/src/cache/procCheckpoint.ts::dir_ensure::fs.mkdir": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
-  },
-  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.chmod": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
-  },
-  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.rename": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
-  },
-  "packages/cumin/src/cache/procCheckpoint.ts::json_write::fs.writeFile": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
@@ -492,18 +440,10 @@
     "reason": "OWN-STATE: Checkpoint and layout shards under $XDG_CACHE_HOME (procCheckpointRoot_get), keyed by hashed identity; layout names validated by procLayoutName_check."
   },
   "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.chmod": {
-    "count": 2,
+    "count": 1,
     "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
   },
   "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.mkdir": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
-  },
-  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.rename": {
-    "count": 1,
-    "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
-  },
-  "packages/cumin/src/cache/queryIndexCheckpoint.ts::snapshot_write::fs.writeFile": {
     "count": 1,
     "reason": "OWN-STATE: Checkpoint under $XDG_CACHE_HOME keyed by hashed identity."
   },
@@ -611,26 +551,6 @@
     "count": 1,
     "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
   },
-  "packages/fond/src/hostPlace.ts::ownFile_write::fs.chmodSync": {
-    "count": 1,
-    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
-  },
-  "packages/fond/src/hostPlace.ts::ownFile_write::fs.fsyncSync": {
-    "count": 1,
-    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
-  },
-  "packages/fond/src/hostPlace.ts::ownFile_write::fs.openSync": {
-    "count": 1,
-    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
-  },
-  "packages/fond/src/hostPlace.ts::ownFile_write::fs.renameSync": {
-    "count": 1,
-    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
-  },
-  "packages/fond/src/hostPlace.ts::ownFile_write::fs.rmSync": {
-    "count": 1,
-    "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
-  },
   "packages/fond/src/hostPlace.ts::ownFolder_settle::fs.mkdirSync": {
     "count": 1,
     "reason": "OWN-STATE: lstat/realpath probes only (no read of contents or write) beneath a folder the caller names (berth anchors, stratus script library root, chell's own download folder); used to contain names. Also privateTemp_write: a private temporary file (mkdtemp folder 0700, file created anew 0600) for edit and config write, under the system temp folder, its name a plain name. Also the owner-only helpers (ownFolder_settle, ownFile_read, ownFile_write, ownFile_take) for calypso's berth records, attach note and closing notes: a folder of this uid, 0700, through a trusted path; files regular 0600 of this uid, opened without following links, bounded, written by rename."
@@ -687,15 +607,87 @@
     "count": 1,
     "reason": "OWN-STATE: the placed writer: writes only under a destination fond placed for the operator (a token chained to it, its root held by identity and real path), owner-only temp files created O_EXCL|O_NOFOLLOW beside the place, proved, renamed over; folders made part by part and proved. Its callers are gated (salsa download, berth anchor, chell delivery)."
   },
+  "packages/fond/src/recordFile.ts::<module>::fs(unresolved)": {
+    "count": 4,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folder_sync::fs.fsyncSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folder_sync::fs.openSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folder_sync::fs(unresolved)": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::FileHandle.sync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::fs.open": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.fchmodSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.fsyncSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.openSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.renameSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.rmSync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_write::fs.writeSync(handed on)": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::FileHandle.chmod": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::FileHandle.sync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::FileHandle.writeFile": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::fs.open": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::fs.rename": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::fs.rm": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::recordFile_writeAsync::node:fs/promises(unresolved)": {
+    "count": 3,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
   "packages/salsa/src/pipelines/packages.ts::packages_save::fs.mkdir": {
-    "count": 1,
-    "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
-  },
-  "packages/salsa/src/pipelines/packages.ts::packages_save::fs.rename": {
-    "count": 1,
-    "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
-  },
-  "packages/salsa/src/pipelines/packages.ts::packages_save::fs.writeFile": {
     "count": 1,
     "reason": "OWN-STATE: Pipeline-package cache under $XDG_CACHE_HOME/chell/pipelines keyed by hashed CUBE url."
   },
@@ -743,13 +735,9 @@
     "count": 1,
     "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
-  "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.renameSync": {
+  "packages/stratus/src/kept/specStore.ts::legacySpec_retire::fs.rmSync": {
     "count": 1,
-    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
-  },
-  "packages/stratus/src/kept/specStore.ts::file_writeAtomic::fs.writeFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
+    "reason": "OWN-STATE: stratus kept folders under $XDG_STATE_HOME/stratus/{clusters,nets,vms}/<name>/; removes a legacy spec.yaml only when the state.json read back holds its exact bytes (re-read and compared as UTF-8) or a declaration's state.json write is confirmed durable."
   },
   "packages/stratus/src/kube/chris.ts::hostRun_spawn::child_process.spawn": {
     "count": 1,
