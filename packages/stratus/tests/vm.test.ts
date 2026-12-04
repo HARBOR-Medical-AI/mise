@@ -6,7 +6,8 @@
  * the address pointed, nothing to do again, the shell line, protection, and
  * teardown keeping the data or, with --all, taking it.
  */
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
+import fs from 'node:fs';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ import { FakeBuildWorld, FakeCloudBuilder } from '../src/cloud/fake/builder.js';
 import { vmCloudInit_render, vmMachineVariables_build, vmModule_zip, vmOs_lower } from '../src/cloud/oci/modules/vm.js';
 import { ports_read, vmPorts_open, vmLimits_derive, vmSpec_dataLoss, vmSpec_diff, vmSpec_read, vmSpecYaml_parse, vmSpecYaml_render, vmStands_diff, type VmSpec , sshKeyFile_resolve } from '../src/vm/spec.js';
 import { VmStore, type VmRecord } from '../src/vm/state.js';
+import { vmTakeover_run } from '../src/vm/found.js';
 import { vmCost_estimate } from '../src/vm/build.js';
 import { vmKept_merge, vmKept_write } from '../src/vm/keep.js';
 import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
@@ -586,6 +588,30 @@ describe('vm, over the fake cloud', () => {
     expect(store.record_read('store')).toMatchObject({ gone: expect.any(String) });
     expect(store.record_read('store')?.image).toBeUndefined();
     expect(store.spec_read('store')).toMatchObject({ spec: expect.any(Object) });
+  });
+
+  it('reads a VM from the tenancy into one write: the declaration and what the tenancy says of it, never half a record', async () => {
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    surface.answers = ['y', 'y'];
+    await vm_run(context, ['build', 'store']);
+    const other: VmStore = new VmStore(join(root, 'vms-other'));
+    const otherNets: NetStore = new NetStore(join(root, 'nets-other'));
+    const target: string = join(other.folder_derive('store'), 'state.json');
+    const written: string[] = [];
+    const rename = fs.renameSync;
+    // The record's first write is read as it would land, then refused: what a crash at that point would leave.
+    const spy = jest.spyOn(fs, 'renameSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike): void => {
+      if (to === target) {
+        written.push(fs.readFileSync(from, 'utf-8'));
+        throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      }
+      rename(from, to);
+    }) as typeof fs.renameSync);
+    await expect(vmTakeover_run({ store: other, nets: otherNets, driver: context.driver, builder: context.builder, region: 'us-ashburn-1' }, 'store')).rejects.toThrow('EIO');
+    spy.mockRestore();
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0] ?? '{}')).toMatchObject({ name: 'store', takenFrom: expect.any(String), placeId: expect.any(String), machineStackRef: 'fake-stack-vmMachine-store', protectedAt: expect.any(String), spec: expect.any(String) });
+    expect(other.record_read('store')).toBeNull();
   });
 
   it('reads a VM another session built from the tenancy, whole: its stacks, its network, its SSH key and ChRIS from the vault; any host then resizes it', async () => {

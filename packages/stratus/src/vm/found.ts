@@ -121,6 +121,87 @@ async function netTakeover_run(deps: VmTakeoverDeps, found: FoundNet): Promise<{
   return { net: found.name };
 }
 
+/** What the tenancy says of a VM being taken over, as one record is filled from it. */
+interface TakenFacts {
+  /** Its spec, read from its stacks. */
+  readonly spec: VmSpec;
+  /** When it was built (its declaration's time). */
+  readonly builtAt: string;
+  /** Now, the takeover's time. */
+  readonly now: string;
+  /** Its place in the tenancy. */
+  readonly placeId: string;
+  /** Its machine stack's inputs. */
+  readonly words: Readonly<Record<string, string>>;
+  /** Its data stack, when found. */
+  readonly data: ModuleStackRead | undefined;
+  /** Its machine stack, when found. */
+  readonly machine: ModuleStackRead | undefined;
+  /** The instance the tenancy runs, when any. */
+  readonly instance: FoundInstance | null;
+}
+
+/**
+ * Fills a VM's data half from its stack: the stack's ref and what its apply
+ * left, the addresses the instance answers when the state says nothing.
+ *
+ * @param current - The record, changed in place.
+ * @param facts - What the tenancy says.
+ * @param data - Its data stack.
+ */
+function takenData_fill(current: VmRecord, facts: TakenFacts, data: ModuleStackRead): void {
+  const outside: string | undefined = facts.instance?.ips[1];
+  const volumeId: string | undefined = facts.words['volumeId'];
+  current.dataStackRef = data.stackRef;
+  current.dataOutputs = Object.keys(data.outputs).length > 0
+    ? { ...data.outputs }
+    : { ...(outside !== undefined ? { public_ip: outside } : {}), ...(volumeId ? { volume_id: volumeId } : {}) };
+}
+
+/**
+ * Fills a VM's machine half: from its stack and the instance running, or,
+ * with no machine stack but a data one, the machine marked gone.
+ *
+ * @param current - The record, changed in place.
+ * @param facts - What the tenancy says.
+ */
+function takenMachine_fill(current: VmRecord, facts: TakenFacts): void {
+  const { machine, instance, spec, now } = facts;
+  if (machine !== undefined && instance !== null) {
+    const inside: string | undefined = instance.ips[0];
+    current.machineStackRef = machine.stackRef;
+    current.machineOutputs = Object.keys(machine.outputs).length > 0 ? { ...machine.outputs } : { instance_id: instance.id, ...(inside !== undefined ? { private_ip: inside } : {}) };
+    current.built = instance.created || now;
+    current.seen = { instanceId: instance.id, vcpus: instance.vcpus ?? spec.vcpu, memoryGib: instance.memoryGib ?? spec.memory };
+    delete current.machineGone; delete current.gone;
+  } else if (machine === undefined && facts.data !== undefined) {
+    delete current.machineStackRef; delete current.machineOutputs; delete current.built; delete current.seen; delete current.host;
+    current.machineGone = now;
+  }
+}
+
+/**
+ * Fills a taken-over VM's record from what the tenancy says, inside its
+ * declaration's one write: a takeover never leaves half a record.
+ *
+ * @param current - The record, changed in place.
+ * @param facts - What the tenancy says.
+ */
+function takenRecord_fill(current: VmRecord, facts: TakenFacts): void {
+  // Born protected here as of the build too: a lock the vault keeps, set since, is the newer and is taken.
+  current.builtSpec = facts.spec;
+  current.protectedAt = facts.builtAt;
+  current.placeId = facts.placeId;
+  current.takenFrom = facts.now;
+  // The image pinned at the first build: the stack's variable when it named one, else what its apply made the machine from
+  // (a first build asks for the newest); a cache without it would plan the newest image, a new machine.
+  const named: string | undefined = facts.words['image'];
+  const image: string | undefined = named !== undefined && named !== '' ? named : facts.machine?.outputs['image_id'];
+  if (image !== undefined && image !== '') current.image = image;
+  if (facts.data !== undefined) takenData_fill(current, facts, facts.data);
+  takenMachine_fill(current, facts);
+}
+
 /**
  * Reads a VM the tenancy runs into this host's cache (docs/stratus.adoc,
  * D16: the tenancy is the truth, a host's records a cache of it): its stacks
@@ -170,33 +251,9 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
   // The stacks hold what was last applied: that is what was built, and declared as of the build, so a newer declaration
   // the vault keeps (from another session or host) reads as declared since, not lost.
   const builtAt: string = found.instance?.created || now;
-  // Born protected here as of the build too: a lock the vault keeps, set since, is the newer and is taken. One write.
-  deps.store.declare(name, spec, deps.region, { at: builtAt, record_change: (current: VmRecord): void => { current.builtSpec = spec; current.protectedAt = builtAt; } });
-  const [inside, ...outside] = found.instance?.ips ?? [];
-  const placeId: string = found.placeId;
-  deps.store.record_update(name, (current: VmRecord): void => {
-    current.placeId = placeId;
-    current.takenFrom = now;
-    // The image pinned at the first build: the stack's variable when it named one, else what its apply made the machine from
-    // (a first build asks for the newest); a cache without it would plan the newest image, a new machine.
-    const image: string | undefined = words['image'] !== undefined && words['image'] !== '' ? words['image'] : machine?.outputs['image_id'];
-    if (image !== undefined && image !== '') current.image = image;
-    if (data !== undefined) {
-      current.dataStackRef = data.stackRef;
-      // What the data's apply left, from its stack's state; the addresses the instance answers when the state says nothing.
-      current.dataOutputs = Object.keys(data.outputs).length > 0 ? { ...data.outputs } : { ...(outside[0] !== undefined ? { public_ip: outside[0] } : {}), ...(words['volumeId'] ? { volume_id: words['volumeId'] } : {}) };
-    }
-    if (machine !== undefined && found.instance !== null) {
-      current.machineStackRef = machine.stackRef;
-      current.machineOutputs = Object.keys(machine.outputs).length > 0 ? { ...machine.outputs } : { instance_id: found.instance.id, ...(inside !== undefined ? { private_ip: inside } : {}) };
-      current.built = found.instance.created || now;
-      current.seen = { instanceId: found.instance.id, vcpus: found.instance.vcpus ?? spec.vcpu, memoryGib: found.instance.memoryGib ?? spec.memory };
-      delete current.machineGone; delete current.gone;
-    } else if (machine === undefined && data !== undefined) {
-      delete current.machineStackRef; delete current.machineOutputs; delete current.built; delete current.seen; delete current.host;
-      current.machineGone = now;
-    }
-  });
+  // The declaration and what the tenancy says of the VM, one record, one write: a takeover never leaves half a record.
+  const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words, data, machine, instance: found.instance };
+  deps.store.declare(name, spec, deps.region, { at: builtAt, record_change: (current: VmRecord): void => { takenRecord_fill(current, facts); } });
   const keyed: boolean = await vmKept_restore(deps.builder, deps.store, name, deps.region);
   return { taken: deps.store.record_read(name) as VmRecord, keyed };
 }
