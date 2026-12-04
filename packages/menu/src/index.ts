@@ -32,7 +32,7 @@ export {
 } from './progress.js';
 export { TASK_STATES, taskState_isOver, type TaskState, type TaskProgress, type Task } from './task.js';
 export { CONTRACT_VERSION, version_isCompatible } from './version.js';
-export { LISTING_ITEM_KINDS, listingItemSchema, type ListingItemKind, type ListingItem } from './listing.js';
+export { listingItemSchema, type ListingItem } from './listing.js';
 export { EDIT_BINARY_EXTENSIONS, EDIT_CONFIRM_BYTES, editExtension_extract, path_isEditable } from './edit.js';
 export {
   commandEnvelopeSchema,

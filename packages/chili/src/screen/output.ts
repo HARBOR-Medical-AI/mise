@@ -5,7 +5,7 @@
  * fused its command layer to a terminal and forced any in-process host (the
  * brasa engine, which drives chili headless) to capture output with a console
  * monkeypatch. This seam inverts that: command output is written to whatever
- * writer is installed, and by default that writer simply delegates to the
+ * writer in effect, and outside a capture that writer simply delegates to the
  * process console — so chili's standalone CLI behaves exactly as it always has.
  *
  * A host captures a run's output with {@link chili_capture}, which swaps in a
@@ -37,27 +37,16 @@ export interface ChiliWriter {
    * @param args - The values to format, exactly as passed to `console.error`.
    */
   errLog(...args: unknown[]): void;
-
-  /**
-   * Writes raw text or bytes to the output channel without adding a newline.
-   *
-   * @param chunk - The text or bytes to write.
-   */
-  write(chunk: string | Buffer): void;
 }
 
 /**
- * The default writer: delegates to the process console. Installed at import so
+ * The default writer: delegates to the process console. Used outside a capture, so
  * the standalone CLI prints exactly as before.
  */
 const consoleWriter: ChiliWriter = {
   log: (...args: unknown[]): void => { console.log(...args); },
   errLog: (...args: unknown[]): void => { console.error(...args); },
-  write: (chunk: string | Buffer): void => { process.stdout.write(chunk); },
 };
-
-/** The writer in effect when nothing is being captured. */
-let activeWriter: ChiliWriter = consoleWriter;
 
 /**
  * The writer of a captured run, held for that run's own asynchronous work
@@ -68,24 +57,12 @@ const capturing: AsyncLocalStorage<ChiliWriter> = new AsyncLocalStorage<ChiliWri
 
 /**
  * The writer a write goes to: the captured run's when the write is made
- * inside one, the installed writer otherwise.
+ * inside one, the console writer otherwise.
  *
  * @returns The writer.
  */
 function writer_current(): ChiliWriter {
-  return capturing.getStore() ?? activeWriter;
-}
-
-/**
- * Installs a writer as the active output destination.
- *
- * @param writer - The writer to install.
- * @returns The previously installed writer, so callers can restore it.
- */
-export function chiliWriter_set(writer: ChiliWriter): ChiliWriter {
-  const previous: ChiliWriter = activeWriter;
-  activeWriter = writer;
-  return previous;
+  return capturing.getStore() ?? consoleWriter;
 }
 
 /**
@@ -107,16 +84,6 @@ export function chiliErrLog(...args: unknown[]): void {
 }
 
 /**
- * Writes raw text or bytes to the output channel without adding a newline —
- * the replacement for direct `process.stdout.write` calls.
- *
- * @param chunk - The text or bytes to write.
- */
-export function chiliWrite(chunk: string | Buffer): void {
-  writer_current().write(chunk);
-}
-
-/**
  * The text captured from a run, one string per channel.
  */
 export interface ChiliCaptured {
@@ -128,7 +95,7 @@ export interface ChiliCaptured {
 
 /**
  * Runs `fn` with both channels captured into memory and returns the collected
- * text. The capture belongs to `fn`'s own asynchronous work: the installed
+ * text. The capture belongs to `fn`'s own asynchronous work: the console
  * writer is not touched, so it needs no restoring, whether `fn` returns or
  * throws, and captures under way at the same time do not see each other.
  *
@@ -145,9 +112,6 @@ export async function chili_capture(fn: () => Promise<void>): Promise<ChiliCaptu
   const writer: ChiliWriter = {
     log: (...args: unknown[]): void => { outChunks.push(`${format(...args)}\n`); },
     errLog: (...args: unknown[]): void => { errChunks.push(`${format(...args)}\n`); },
-    write: (chunk: string | Buffer): void => {
-      outChunks.push(typeof chunk === "string" ? chunk : chunk.toString("utf-8"));
-    },
   };
   // Held for this run's own work, not installed for the process: what another run writes meanwhile is not
   // taken, and this run's end changes nothing for any other.

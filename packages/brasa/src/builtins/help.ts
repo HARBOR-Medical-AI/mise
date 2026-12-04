@@ -506,13 +506,3 @@ export function commandSummary_get(command: string): string | undefined {
   const help: CommandHelp | undefined = commandHelpEntry_get(command);
   return help === undefined ? undefined : (help.summary ?? help.description);
 }
-
-/**
- * Gets the description for a builtin command.
- *
- * @param command - The command name.
- * @returns The command description, or undefined if not found.
- */
-export function builtinCommand_descriptionGet(command: string): string | undefined {
-  return commandHelpEntry_get(command)?.description;
-}

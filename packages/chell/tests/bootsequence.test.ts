@@ -8,7 +8,7 @@
 
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { ansi_strip, ansi_tokenize } from '@fnndsc/menu';
-import { bootLogger_create, bootsequence_printIntroPanels, bootsequence_printIntroPanelsStacked } from '../src/lib/bootsequence.js';
+import { bootLogger_create, bootsequence_printIntroPanelsStacked } from '../src/lib/bootsequence.js';
 import type { BootStatus, BootTerminal } from '../src/lib/bootsequence.js';
 
 /** A terminal that records every write, on or off a TTY. */
@@ -198,27 +198,6 @@ describe('the intro panels', () => {
     const lines: string[] = printed(() => { bootsequence_printIntroPanelsStacked(['ab'], holed, false, true); });
     expect(lines).toEqual(printed(() => { bootsequence_printIntroPanelsStacked(['ab'], panels, false, true); }));
     expect(lines.some((line: string): boolean => line.includes('undefined'))).toBe(false);
-  });
-
-  it('stacks three panels of one width beside the logo, framed in ASCII', () => {
-    expect(printed(() => { bootsequence_printIntroPanels(['ab'], panels, false, true); })).toEqual([
-      "  ChELL neofetch ------------------------",
-      "       +--------------------------------+",
-      "  ab   |ChELL                           |",
-      "       |chell  ChRIS shell         1.2.3|",
-      "       |salsa  logic              10.0.0|",
-      "       +--------------------------------+",
-      "  ",
-      "       +--------------------------------+",
-      "       |Local                           |",
-      "       |Host  pangea                    |",
-      "       +--------------------------------+",
-      "  ",
-      "       +--------------------------------+",
-      "       |ChRIS                           |",
-      "       |CUBE  http://cube:8000/api/v1/  |",
-      "       +--------------------------------+",
-    ]);
   });
 
   it('stacks the panels above the logo, each padded to the widest', () => {

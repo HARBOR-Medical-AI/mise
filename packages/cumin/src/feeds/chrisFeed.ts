@@ -11,9 +11,7 @@
 import {
   listData_get,
   itemData_get,
-  resource_call,
   resource_invoke,
-  DATA_CARRIER_SHAPE,
   type Client,
   type ListResource,
   type PluginInstance,
@@ -60,17 +58,6 @@ export interface FeedRecord {
 
 /** A feed where it is told from others: its id is used as a number, its name compared and shown as text. */
 const FEED_RECORD_SHAPE: Shape<FeedRecord> = shape_build<FeedRecord>('a feed')(['id', 'number'], ['name', 'string']);
-
-/** A row of a feed's user permissions. */
-interface UserPermissionRow {
-  /** Who holds the permission; read through a conversion. */
-  username?: string | null;
-}
-
-/** A row of a feed's user permissions: an object, the name read through a check of its own. */
-const USER_PERMISSION_SHAPE: Shape<UserPermissionRow> = shape_build<UserPermissionRow>('a feed permission')(
-  ['username', 'string?|null'],
-);
 
 /**
  * Class for managing individual ChRIS feeds.
@@ -348,62 +335,6 @@ export async function feed_share(feedId: number, username: string): Promise<Resu
   } catch (error: unknown) {
     const message: string = error instanceof Error ? error.message : String(error);
     errorStack.stack_push("error", `Failed to share feed ${feedId} with ${username}: ${message}`);
-    return Err();
-  }
-}
-
-/**
- * The usernames a page of feed permissions grants, in page order; a row
- * with an empty or absent username is left out.
- *
- * @param rows - A page of the feed's user permissions.
- * @returns The usernames.
- */
-function permissionRows_name(rows: UserPermissionRow[]): string[] {
-  const names: string[] = [];
-  for (const row of rows) {
-    const name: string = String(row.username ?? '');
-    if (name !== '') names.push(name);
-  }
-  return names;
-}
-
-/**
- * Lists the identities a feed is shared with.
- *
- * @param feedId - The feed to inspect.
- * @returns The usernames granted access, owner excluded by CUBE.
- */
-export async function feedShares_list(feedId: number): Promise<Result<string[]>> {
-  const client: Client | null = await chrisConnection.client_get();
-  if (!client) {
-    errorStack.stack_push("error", "Not connected to ChRIS. Cannot list feed shares.");
-    return Err();
-  }
-
-  try {
-    const feed: Feed | null = await client.getFeed(feedId);
-    if (!feed) {
-      errorStack.stack_push("error", `Feed with ID ${feedId} not found.`);
-      return Err();
-    }
-    // Every grant, not the first hundred: `getfacl` answers "who holds this
-    // feed", and a hundredth name is not a natural place for that answer to
-    // stop (#401).
-    const names: string[] = [];
-    const pageSize: number = 100;
-    for (let offset: number = 0; ; offset += pageSize) {
-      const permissions = await resource_call(
-        feed, DATA_CARRIER_SHAPE, 'getUserPermissions', { limit: pageSize, offset },
-      );
-      const rows: UserPermissionRow[] = listData_get(permissions, USER_PERMISSION_SHAPE);
-      for (const name of permissionRows_name(rows)) names.push(name);
-      if (rows.length < pageSize) break;
-    }
-    return Ok(names);
-  } catch (error: unknown) {
-    const message: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push("error", `Failed to list shares for feed ${feedId}: ${message}`);
     return Err();
   }
 }

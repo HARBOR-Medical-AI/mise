@@ -79,32 +79,3 @@ export function storeName_extractFromUrl(url: string): string {
     return url;
   }
 }
-
-/**
- * Searches for a plugin by Docker image name in peer stores.
- *
- * Extracts the plugin name from the Docker image and searches peer stores.
- *
- * @param dockerImage - Docker image string (e.g., 'fnndsc/pl-dircopy:2.1.1').
- * @param peerStoreUrls - Array of peer store URLs to search.
- * @returns Promise resolving to plugin data or null if not found.
- *
- * @example
- * ```typescript
- * const result = await plugin_searchPeersByImage('fnndsc/pl-dircopy:2.1.1');
- * ```
- */
-export async function plugin_searchPeersByImage(
-  dockerImage: string,
-  peerStoreUrls?: string[]
-): Promise<PeerStorePlugin | null> {
-  // Examples:
-  //   'fnndsc/pl-dircopy:2.1.1' -> 'pl-dircopy'
-  //   'pl-dircopy:latest' -> 'pl-dircopy'
-  //   'localhost:5000/pl-custom' -> 'pl-custom'
-  const imageParts: string[] = dockerImage.split('/');
-  const lastPart: string = imageParts[imageParts.length - 1];
-  const pluginName: string = lastPart.split(':')[0];
-
-  return await plugins_searchPeers(pluginName, undefined, peerStoreUrls);
-}

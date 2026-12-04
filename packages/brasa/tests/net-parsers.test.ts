@@ -30,7 +30,7 @@ jest.unstable_mockModule('@fnndsc/chili/screen/screen.js', () => ({ screen: {} }
 jest.unstable_mockModule('../src/lib/spinner.js', () => ({ spinner: {} }));
 
 const { queryExpr_parse, queryVfsPath_build } = await import('../src/builtins/net/query.js');
-const { pacs_tagValueExtract, folderUID_get } = await import('../src/builtins/net/pacsUtils.js');
+const { folderUID_get } = await import('../src/builtins/net/pacsUtils.js');
 
 describe('queryExpr_parse', () => {
   it('parses comma-separated Key:Value pairs', () => {
@@ -73,24 +73,6 @@ describe('queryVfsPath_build', () => {
 
   it('falls back to "query" when the object is empty', () => {
     expect(queryVfsPath_build(1, {})).toBe('/net/pacs/queries/query_qid:1');
-  });
-});
-
-describe('pacs_tagValueExtract', () => {
-  it('reads a { value } wrapper', () => {
-    expect(pacs_tagValueExtract({ value: 'abc' })).toBe('abc');
-  });
-
-  it('reads the first DICOM { Value: [] } element', () => {
-    expect(pacs_tagValueExtract({ Value: ['first', 'second'] })).toBe('first');
-  });
-
-  it('stringifies a plain scalar', () => {
-    expect(pacs_tagValueExtract('plain')).toBe('plain');
-  });
-
-  it('returns an empty string for null', () => {
-    expect(pacs_tagValueExtract(null)).toBe('');
   });
 });
 

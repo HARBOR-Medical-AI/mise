@@ -8,13 +8,13 @@
  * downstream needs to know; and carrying none of the original, which for a
  * seven-digit record number means a salt rather than a bare digest.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, it, expect } from '@jest/globals';
 import {
-  STOOD_IN_FIELDS,
-  criteria_standIn,
   date_convertToMonth,
   field_standIn,
-  identifyingField_find,
   nameStandIn_derive,
   token_derive,
 } from '../src/pacs/anonymise.js';
@@ -100,34 +100,6 @@ describe('which fields are stood in for', () => {
   });
 });
 
-describe('a key, however it is spelled', () => {
-  it('names the identifying field a gateway or an operator spells its own way', () => {
-    expect(identifyingField_find('PatientID')).toBe('PatientID');
-    expect(identifyingField_find('patient_id')).toBe('PatientID');
-    expect(identifyingField_find('patient_name')).toBe('PatientName');
-    expect(identifyingField_find('ACCESSIONNUMBER')).toBe('AccessionNumber');
-  });
-
-  it('names nothing for a key that identifies nobody', () => {
-    expect(identifyingField_find('Modality')).toBeNull();
-    expect(identifyingField_find('StudyDescription')).toBeNull();
-  });
-});
-
-describe('the question itself', () => {
-  it('stands in for the values, since the typed line is the first thing on the screen', () => {
-    expect(criteria_standIn({ PatientID: '1279049' }).PatientID).not.toContain('1279049');
-  });
-
-  it('names the same token the rows do, so the line and the answer agree', () => {
-    expect(criteria_standIn({ PatientID: '1279049' }).PatientID).toBe(token_derive('1279049'));
-  });
-
-  it('leaves a term that names nobody, so the question still reads', () => {
-    expect(criteria_standIn({ Modality: 'MR' }).Modality).toBe('MR');
-  });
-});
-
 describe('every field the roster names', () => {
   /** A value of the right shape for each field, so the stand-in has something to work on. */
   const SAMPLE: Readonly<Record<string, string>> = {
@@ -154,7 +126,12 @@ describe('every field the roster names', () => {
   };
 
   it('has a sample here, so a field added to the roster is a field this notices', () => {
-    expect([...STOOD_IN_FIELDS].sort()).toEqual(Object.keys(SAMPLE).sort());
+    // The roster is read from the module's own text: it is private there, and a test-only export of it would be dead code.
+    const source: string = readFileSync(join(__dirname, '../src/pacs/anonymise.ts'), 'utf8');
+    const roster: string = source.slice(source.indexOf('const STAND_INS'), source.indexOf('\n};', source.indexOf('const STAND_INS')));
+    const fields: string[] = [...roster.matchAll(/^ {2}(\w+):/gm)].map((match: RegExpMatchArray): string => match[1] as string);
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.sort()).toEqual(Object.keys(SAMPLE).sort());
   });
 
   for (const field of Object.keys(SAMPLE)) {

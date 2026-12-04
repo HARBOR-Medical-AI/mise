@@ -567,21 +567,6 @@ export function probeKey_generate(): string {
 }
 
 /**
- * Whether a string is a probe nonce: exactly 64 lowercase hex characters, so nothing else enters the proof.
- *
- * @param nonce - What was asked with.
- * @returns True when it is one.
- *
- * @example
- * ```ts
- * if (!nonce_isValid(asked)) respond(400);
- * ```
- */
-export function nonce_isValid(nonce: unknown): nonce is string {
-  return typeof nonce === 'string' && HEX_32.test(nonce);
-}
-
-/**
  * The facts of one running daemon a proof is made over.
  *
  * @example

@@ -185,7 +185,6 @@ const mockStorePath = jest.fn(async (path: string): Promise<string> => path);
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   path_resolve: jest.fn(async (path: string): Promise<string> => path),
   storePath_resolve: mockStorePath,
-  path_resolvePure: jest.fn((path: string): string => path),
   commandArgs_process: jest.fn(),
   error_stripDebugPrefix: (s: string): string => s,
 }));

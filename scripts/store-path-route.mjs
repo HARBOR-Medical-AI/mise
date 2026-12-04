@@ -79,8 +79,8 @@ const STORE_IO = [
   'fileContent_getRegular', 'fileContent_getRegularBinary', 'fileContent_getRegularStream',
   'fileContent_getPACS', 'fileContent_getPACSBinary', 'fileContent_getPipeline', 'fileContent_getPipelineBinary',
   'pathFileId_resolve',
-  'files_listRecursive', 'files_copyRecursively', 'files_path_isDirectory', 'files_create', 'files_touch',
-  'files_copy', 'files_move', 'files_uploadPath', 'pathHolders_find', 'folderPath_holder', 'files_mkdir',
+  'files_listRecursive', 'files_path_isDirectory', 'files_create', 'files_touch',
+  'files_move', 'files_uploadPath', 'pathHolders_find', 'folderPath_holder', 'files_mkdir',
   'files_getGroup', 'files_list', 'files_listAll', 'files_listOutcome', 'files_delete', 'folderByPath_delete',
   // salsa/src/dicom
   'dicomSlice_gray', 'dicomHeader_get', 'dicomHeaderPrefix_get', 'dicomFolder_list', 'dicomSeries_summarize',
@@ -88,7 +88,7 @@ const STORE_IO = [
   'chrisIO', 'ChRISinode_create', 'ChRISFileBrowser', 'pipelineFile_getByPath', 'pipelineFile_getTextByPath',
   // chili's commands, as brasa calls them
   'files_cat', 'files_catBinary', 'files_cp', 'files_mv', 'files_rm', 'files_upload', 'files_uploadWithProgress',
-  'files_downloadWithProgress', 'files_downloadManyWithProgress', 'file_replaceContent', 'scan_do',
+  'files_downloadWithProgress', 'file_replaceContent', 'scan_do',
 ];
 
 /** Names only the store and the resolver may say: the link mapper and the backend's link step. */

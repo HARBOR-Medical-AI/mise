@@ -11,7 +11,7 @@ jest.mock('../src/screen/screen', () => ({
 import {
   mkdir_render, touch_render, upload_render, cat_render, cp_render, mv_render, rm_render,
 } from '../src/views/fs';
-import { size_format, items_sort, grid_render, long_render, json_render } from '../src/views/ls';
+import { size_format, items_sort, grid_render, long_render } from '../src/views/ls';
 import { fileList_render } from '../src/views/file';
 import type { ListingItem } from '../src/models/listing';
 
@@ -118,13 +118,6 @@ describe('ls long_render', () => {
   });
   it('returns empty for no items', () => {
     expect(long_render([])).toBe('');
-  });
-});
-
-describe('ls json_render', () => {
-  it('pretty-prints the items', () => {
-    const out = json_render([item({ name: 'x' })]);
-    expect(JSON.parse(out)[0].name).toBe('x');
   });
 });
 

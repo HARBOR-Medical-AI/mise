@@ -58,7 +58,7 @@ export {
   type ParseResult,
 } from '@fnndsc/menu';
 export { type HostedEngine, type CompletionResult } from './daemon/engine.js';
-export { token_generate, token_writeFile, token_matches } from './daemon/token.js';
+export { token_generate, token_matches } from './daemon/token.js';
 export { CalypsoDaemon, type DaemonOptions } from './daemon/server.js';
 export { type EditOutcome } from './daemon/surfaceReplies.js';
 export {
@@ -92,7 +92,7 @@ export {
   type FaceOptions,
   type FaceFrame,
 } from './daemon/face.js';
-export { consoleCage_start, consoleCage_stop, consoleCage_isActive } from './daemon/console.js';
+export { consoleCage_start, consoleCage_stop } from './daemon/console.js';
 export {
   daemonConsole_run,
   surface_spawn,

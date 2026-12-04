@@ -251,15 +251,3 @@ function collectionJson_is(data: unknown): data is CollectionJson {
     typeof (data as CollectionJson).collection === 'object'
   );
 }
-
-/**
- * Checks if plugin store URL import is supported by the current CUBE instance.
- *
- * Note: This is a placeholder for future enhancement. Currently always returns false
- * as the feature availability depends on CUBE version and configuration.
- *
- * @returns Promise resolving to true if store import is supported, false otherwise.
- */
-export async function storeImport_isSupported(): Promise<boolean> {
-  return false;
-}

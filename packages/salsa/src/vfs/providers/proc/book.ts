@@ -167,8 +167,6 @@ export interface ProcBookkeeping {
   procTopologyFailure: string | undefined;
   /** Where an interrupted topology sweep left off. */
   procTopologyResumeState: ProcTopologySweepState | null;
-  /** The feeds an interrupted scoped sweep still owes. */
-  procTopologyScopedResumeFeedIDs: number[] | null;
   /** The feed-index walk in flight, which every caller that needs one joins. */
   procCacheBuildPromise: Promise<number[]> | null;
   /** The backfill of jobs' pipeline runs, once per identity; null until started. */
@@ -195,7 +193,6 @@ export const book_get: () => ProcBookkeeping = identityOwned_make((): ProcBookke
   procTopologyPromise: null,
   procTopologyFailure: undefined,
   procTopologyResumeState: null,
-  procTopologyScopedResumeFeedIDs: null,
   procCacheBuildPromise: null,
   pipelineBackfill: null,
   pipelineBackfillProgress: { pages: 0, read: 0, running: false },

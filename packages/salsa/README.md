@@ -78,7 +78,6 @@ See [Key Modules](#key-modules) for the full intent catalogue.
 | `plugin_registerWithAdmin` | Register a plugin via the admin endpoint |
 | `plugins_searchPeers` | Search peer ChRIS stores (e.g. cube.chrisproject.org) |
 | `plugin_importFromStore` | Import a plugin from peer store data |
-| `plugin_searchPeersByImage` | Resolve a Docker image to a peer-store plugin |
 
 ### Feeds & Sub-resources
 

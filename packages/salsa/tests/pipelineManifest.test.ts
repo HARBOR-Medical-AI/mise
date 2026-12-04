@@ -33,7 +33,6 @@ import {
 import {
   pipeline_run,
   pipelines_list,
-  pipelines_listAll,
   pipelineFields_get,
   pipelines_getAll,
   pipelineManifestBySlug_get,
@@ -453,11 +452,9 @@ describe('pipelineManifest_get', () => {
     expect(await pipelines_list()).toBeNull();
   });
 
-  it('exposes paged pipeline lists and field names through the resource group', async () => {
-    resources_getAll.mockResolvedValue({ tableData: [{ id: 27 }] });
+  it('exposes pipeline field names through the resource group', async () => {
     resourceFields_get.mockResolvedValue({ fields: ['id', 'name'] });
 
-    expect(await pipelines_listAll({ limit: 2 })).toEqual({ tableData: [{ id: 27 }] });
     expect(await pipelineFields_get()).toEqual(['id', 'name']);
   });
 

@@ -13,7 +13,6 @@ import {
   identityScope_turn,
   identityEpoch_raise,
   identityScopeEpoch_get,
-  identityScope_passed,
   identityScope_run,
 } from '../src/connect/identityEpoch';
 import { listCache_get, folderKey_spell } from '../src/cache/listCache';
@@ -61,9 +60,9 @@ describe('the epoch', () => {
   it('work in a scope remembers the epoch it began under, and so does the work that made the change', async () => {
     const held = gate_make<void>();
     // Begun as the first identity, still running when the second connects.
-    const old: Promise<{ usable: boolean; passed: boolean; epoch: number }> = identityScope_run(async () => {
+    const old: Promise<{ usable: boolean; epoch: number }> = identityScope_run(async () => {
       await held.wait;
-      return { usable: identityCache_usable(), passed: identityScope_passed(), epoch: identityScopeEpoch_get() };
+      return { usable: identityCache_usable(), epoch: identityScopeEpoch_get() };
     });
     const began: number = identityEpoch_get();
     // The connect itself is a piece of work begun as the first: after the change it is stale too. What the
@@ -76,7 +75,7 @@ describe('the epoch', () => {
     expect(connecting).toEqual({ usable: false, epoch: began });
     expect(identityScope_run((): boolean => identityCache_usable())).toBe(true);
     held.open();
-    expect(await old).toEqual({ usable: false, passed: true, epoch: began });
+    expect(await old).toEqual({ usable: false, epoch: began });
   });
 
   it('a fill that work started before it changed the identity itself is not kept, though both are in one scope', async () => {
@@ -198,7 +197,6 @@ describe('the epoch', () => {
   it('work begun in no scope is taken as begun now', () => {
     identityEpoch_raise();
     expect(identityCache_usable()).toBe(true);
-    expect(identityScope_passed()).toBe(false);
   });
 
   it('work done as another user is marked, for the length of that work only', async () => {

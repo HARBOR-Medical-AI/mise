@@ -11,7 +11,6 @@ import {
   chrisConnection,
   errorStack,
   FilteredResourceData,
-  ListOptions,
   Result,
   Ok,
   Err,
@@ -121,16 +120,6 @@ export async function pipelines_list(
     tableData: records,
     selectedFields: ['id', 'name', 'authors', 'category', 'description'],
   };
-}
-
-/**
- * Lists all pipelines across all pages.
- *
- * @param options - Search options (limit/offset managed internally).
- */
-export async function pipelines_listAll(options: Partial<ListOptions> = {}): Promise<FilteredResourceData | null> {
-  const group: ChRISPipelineGroup = new ChRISPipelineGroup();
-  return await group.asset.resources_getAll(options);
 }
 
 /**

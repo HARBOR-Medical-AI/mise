@@ -517,15 +517,6 @@ export interface PACSRetrieveRecord {
 }
 
 /**
- * Group handler for PACS retrieves.
- */
-export class ChRISPACSRetrieveGroup extends ChRISResourceGroup {
-  constructor() {
-    super("PACSRetrieves", "getPACSRetrieves");
-  }
-}
-
-/**
  * Create a PACS retrieve for a given query.
  * This triggers the external service to pull DICOM data from PACS to ChRIS.
  *

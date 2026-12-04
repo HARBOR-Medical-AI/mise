@@ -21,7 +21,6 @@ jest.mock('../src/pacs/chrisPACS', () => ({
 
 import {
   queryIndex_sweep,
-  queryIndex_note,
   queryRow_convertToEntry,
   QUERY_SWEEP_PAGE,
   type QuerySweepResult,
@@ -202,18 +201,3 @@ describe('queryIndex_sweep', () => {
   });
 });
 
-describe('queryIndex_note', () => {
-  beforeEach(() => {
-    queryIndex_get().reset();
-  });
-
-  it('files one record, so a query this session ran needs no sweep', () => {
-    queryIndex_note(row_make(11, { AccessionNumber: '22119730' }));
-    expect(queryIndex_get().entry_find({ AccessionNumber: '22119730' }, 'PACSDCM', 'someone')?.queryId).toBe(11);
-  });
-
-  it('ignores a record it cannot read rather than throwing', () => {
-    expect((): void => queryIndex_note({ id: 'nope' })).not.toThrow();
-    expect(queryIndex_get().size_get()).toBe(0);
-  });
-});

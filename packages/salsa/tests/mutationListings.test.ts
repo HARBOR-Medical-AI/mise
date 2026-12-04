@@ -40,13 +40,12 @@ const NATIVE_MUTATIONS: readonly string[] = ['write', 'mkdir', 'mkdirTree', 'rmd
 /** Every mutation root, by file. */
 const ROOTS: readonly ClosureRoot[] = [
   ...NATIVE_MUTATIONS.map((name: string): ClosureRoot => ({ file: path.join(SRC, 'vfs/providers/native.ts'), className: 'NativeVfsProvider', name })),
+  { file: path.join(SRC, 'files/copy.ts'), name: 'files_copyTree' },
   { file: path.join(SRC, 'files/move.ts'), name: 'files_move' },
   { file: path.join(SRC, 'files/create.ts'), name: 'files_create' },
   { file: path.join(SRC, 'files/create.ts'), name: 'files_mkdir' },
   { file: path.join(SRC, 'files/create.ts'), name: 'files_touch' },
   { file: path.join(SRC, 'files/create.ts'), name: 'file_place' },
-  { file: path.join(SRC, 'files/copy.ts'), name: 'files_copyRecursively' },
-  { file: path.join(SRC, 'files/copy.ts'), name: 'files_copy' },
   { file: path.join(SRC, 'files/removal.ts'), name: 'path_remove' },
   { file: path.join(SRC, 'files/removal.ts'), name: 'folderByPath_delete' },
   { file: path.join(SRC, 'files/index.ts'), name: 'files_delete' },

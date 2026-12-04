@@ -2,9 +2,7 @@
  * @file Builtin Utilities
  * Pure functions for argument parsing and path resolution logic.
  */
-import * as path from 'path';
 import { session } from '../session/index.js';
-import { path_resolveFrom } from '../core/paths.js';
 import { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 
 /**
@@ -114,22 +112,6 @@ export function commandArgs_process(args: string[], options: CommandArgsOptions 
 }
 
 /**
- * Context required for path resolution.
- */
-export interface PathContext {
-    user: string | null;
-    cwd: string;
-}
-
-/**
- * Resolves a path argument, handling `~` expansion and relative paths.
- * Pure function version that takes context as argument.
- * 
- * @param inputPath - The path to resolve.
- * @param context - User and CWD context.
- * @returns The absolute path.
- */
-/**
  * The identity's home directory in the CUBE filesystem.
  *
  * CUBE roots every user at `/home/<username>`; with no identity there is no
@@ -140,10 +122,6 @@ export interface PathContext {
  */
 export function homePath_derive(user: string | null | undefined): string {
   return user ? `/home/${user}` : '/';
-}
-
-export function path_resolvePure(inputPath: string, context: PathContext): string {
-  return path_resolveFrom(inputPath, homePath_derive(context.user), context.cwd);
 }
 
 // A path argument as the session means it: `~` and relative paths resolved.

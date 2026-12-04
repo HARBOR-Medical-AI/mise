@@ -122,15 +122,6 @@ export function eta_format(seconds: number | null): string {
 }
 
 /**
- * Formats a bytes-per-second rate into human-readable string.
- * @param rateBytesPerSec - Rate in bytes per second.
- */
-export function rate_format(rateBytesPerSec: number): string {
-  if (!Number.isFinite(rateBytesPerSec) || rateBytesPerSec <= 0) return "--";
-  return `${bytes_format(rateBytesPerSec)}/s`;
-}
-
-/**
  * Expands one host-local source path or glob pattern.
  *
  * An exact existing path takes precedence over pattern interpretation so a

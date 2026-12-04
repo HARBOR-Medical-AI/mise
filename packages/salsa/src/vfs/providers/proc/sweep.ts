@@ -2,14 +2,12 @@
  * @file The /proc tree's global topology sweep.
  *
  * One paginated walk of every plugin instance across all feeds, reconciling
- * the cache to the instance set it reads; or, after a checkpoint restore, a
- * reconciliation scoped to the feeds the feed index found new, changed or
- * active. A failed sweep keeps where it stopped for `proc retry`, and a
- * finished one starts the quiet settlement tails (join edges, data facts,
- * pipeline packages).
+ * the cache to the instance set it reads. A failed sweep keeps where it
+ * stopped for `proc retry`, and a finished one starts the quiet settlement
+ * tails (join edges, data facts, pipeline packages).
  *
  * Key components:
- * - procTopology_warmup, procTopology_reconcileFeeds, procTopology_retry: start, scope, resume.
+ * - procTopology_warmup, procTopology_retry: start, resume.
  * - procTopology_status, procTopology_await, ProcTopologyStatus: its lifecycle.
  * - procCache_refresh: the cache rebuilt, whole or for one feed.
  * - procDataFacts_start: the data facts of every feed that has none.
@@ -186,7 +184,6 @@ function procTopologyState_create(): ProcTopologySweepState {
 function procTopology_start(state: ProcTopologySweepState): Promise<void> {
   book_get().procTopologyFailure = undefined;
   book_get().procTopologyResumeState = state;
-  book_get().procTopologyScopedResumeFeedIDs = null;
   const sweep: Promise<void> = procTopology_run(state);
   book_get().procTopologyPromise = sweep;
   sweep.then(
@@ -240,54 +237,6 @@ function procSettlementTails_run(): void {
 }
 
 /**
- * Runs a feed-scoped topology reconciliation selected after checkpoint restore.
- *
- * @param feedIDs - Canonical feed IDs whose topology needs a fresh load.
- * @returns A promise that settles after the supplied feeds are reconciled.
- */
-async function procTopologyScoped_run(feedIDs: number[]): Promise<void> {
-  const cache: ProcCache = procCache_get();
-  cache.lifecycle_set('reconciling');
-  for (const feedID of feedIDs) await procCache_refresh(feedID);
-  cache.warmup_complete();
-  procSettlementTails_run();
-}
-
-/**
- * Starts one scoped reconciliation and retains its targets for `proc retry`.
- *
- * @param feedIDs - Canonical feed IDs selected by the fresh feed index.
- * @returns The in-flight scoped reconciliation promise.
- */
-function procTopologyScoped_start(feedIDs: number[]): Promise<void> {
-  const targets: number[] = [...feedIDs];
-  book_get().procTopologyFailure = undefined;
-  book_get().procTopologyResumeState = null;
-  book_get().procTopologyScopedResumeFeedIDs = targets;
-  const sweep: Promise<void> = procTopologyScoped_run(targets);
-  book_get().procTopologyPromise = sweep;
-  sweep.then(
-    (): void => {
-      if (book_get().procTopologyPromise !== sweep) return;
-      book_get().procTopologyPromise = null;
-      if (procCache_get().warmupComplete) {
-        book_get().procTopologyFailure = undefined;
-        book_get().procTopologyScopedResumeFeedIDs = null;
-      } else {
-        book_get().procTopologyFailure = 'the scoped topology reconciliation ended before the index completed';
-      }
-    },
-    (error: unknown): void => {
-      if (book_get().procTopologyPromise !== sweep) return;
-      book_get().procTopologyPromise = null;
-      procCache_get().warmup_abort();
-      book_get().procTopologyFailure = error instanceof Error ? error.message : String(error);
-    },
-  );
-  return sweep;
-}
-
-/**
  * Starts or joins the session's global plugin-instance topology sweep.
  *
  * @returns The single in-flight sweep promise.
@@ -299,22 +248,7 @@ export function procTopology_warmup(): Promise<void> {
 }
 
 /**
- * Reconciles topology only for feed IDs selected by a restored-cache feed-index
- * comparison. This preserves the checkpointed topology for unchanged terminal
- * feeds while refreshing new, changed, and active feeds from CUBE.
- *
- * @param feedIDs - Canonical CUBE feed IDs whose topology must be reloaded.
- * @returns A promise that resolves after all supplied feeds have been refreshed.
- */
-export function procTopology_reconcileFeeds(feedIDs: number[]): Promise<void> {
-  const sweeping: Promise<void> | null = book_get().procTopologyPromise;
-  if (sweeping) return sweeping;
-  return procTopologyScoped_start(feedIDs);
-}
-
-/**
- * Continues a failed topology reconciliation from its retained global page or
- * scoped feed set.
+ * Continues a failed topology sweep from its retained global page.
  *
  * @returns The resumed sweep promise, or the active sweep when one is running.
  * @throws {Error} When there is no failed sweep continuation to retry.
@@ -327,8 +261,6 @@ export function procTopology_retry(): Promise<void> {
   }
   const resume: ProcTopologySweepState | null = book_get().procTopologyResumeState;
   if (resume) return procTopology_start(resume);
-  const owed: number[] | null = book_get().procTopologyScopedResumeFeedIDs;
-  if (owed) return procTopologyScoped_start(owed);
   throw new Error('no failed topology sweep to retry');
 }
 
@@ -360,7 +292,7 @@ export async function procTopology_await(): Promise<void> {
  *
  * A full refresh returns feeds whose topology merits reload after the feed-index
  * comparison. Callers performing an explicit `proc refresh` can ignore that
- * result and run a global topology sweep; restored startup uses it to stay scoped.
+ * result and run a global topology sweep.
  *
  * @param feedID - One feed to force-refresh, or undefined for the full feed index.
  * @returns IDs whose topology is new, changed, or currently active.
@@ -382,7 +314,6 @@ export async function procCache_refresh(feedID?: number): Promise<number[]> {
     book_get().procTopologyPromise = null;
     book_get().procTopologyFailure = undefined;
     book_get().procTopologyResumeState = null;
-    book_get().procTopologyScopedResumeFeedIDs = null;
     procCache_get().warmup_reset();
     book_get().feedVisits.clear();
     return procCache_build();

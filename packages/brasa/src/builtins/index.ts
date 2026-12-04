@@ -63,5 +63,5 @@ export * from './res/workflow.js';
 export * from './parametersofplugin.js';
 export * from './store.js';
 
-export { commandArgs_process, path_resolve, path_resolvePure, error_stripDebugPrefix } from './utils.js';
+export { commandArgs_process, path_resolve, error_stripDebugPrefix } from './utils.js';
 export type { ParsedArgs } from './utils.js';

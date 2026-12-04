@@ -30,7 +30,7 @@ import { vfsDispatcher } from '../vfs/dispatcher.js';
 
 export { files_listRecursive, files_listRecursiveChecked, listedRow_name, storePath_bare, type CheckedListing, type FsItem, type ListedRow, type RefusedRow } from './listing.js';
 export { file_place, files_create, files_mkdir, files_touch, path_mkdir, path_mkdirTree, type PlaceOptions, type PlaceReceipt } from './create.js';
-export { files_copy, files_copyRecursively, path_copy, sourceTree_walk, type SourceEntry, type SourceFolder, type SourceTree, type SourceTwin } from './copy.js';
+export { path_copy, sourceTree_walk, type SourceEntry, type SourceFolder, type SourceTree, type SourceTwin } from './copy.js';
 export { UploadPlan, files_uploadPath, uploadPlan_make, uploadPlanCreateOnly_make, type UploadConfirm } from './upload.js';
 
 /**

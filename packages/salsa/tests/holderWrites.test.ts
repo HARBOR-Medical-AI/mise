@@ -15,7 +15,7 @@ jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: ():
 import { ChrisIO, Ok, Err, transferPool_run, type HolderClient, type Result, type TransferPoolResult } from '@fnndsc/cumin';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { files_create, files_mkdir, files_touch, file_place } from '../src/files/create';
-import { files_copy, files_copyRecursively } from '../src/files/copy';
+import { files_copyTree } from '../src/files/copy';
 import { files_delete, files_uploadPath } from '../src/files/index';
 import { file_write } from '../src/files/replace';
 import { uploadPlan_make } from '../src/files/upload';
@@ -204,7 +204,7 @@ describe('a copy reads its source whole, and writes create-only', () => {
       'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] },
       'files /home/ada/src': { pages: [HUNDRED_FILES.map((row) => ({ ...row, fname: String(row.fname).replace('home/ada/', 'home/ada/src/') })), [{ id: 41, fname: 'home/ada/src/z.txt' }]], failAt: 1 },
     });
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true })).toMatchObject({ ok: false });
     nothingWritten();
     expect(mockDownload).not.toHaveBeenCalled();
@@ -212,7 +212,7 @@ describe('a copy reads its source whole, and writes create-only', () => {
 
   it('a child already held in the destination is refused and said: no upload, move or delete for it; the rest is copied by the walk\'s ids', async () => {
     copyCase_serve([{ id: 99, fname: 'home/ada/dst/a.txt' }]);
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     const uploaded: string[] = mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`);
     expect(uploaded).toEqual(['/home/ada/dst/b.txt', '/home/ada/dst/sub/c.txt']);
     expect(mockDownload.mock.calls).toEqual([[42, mockIO.client], [43, mockIO.client]]);
@@ -223,7 +223,7 @@ describe('a copy reads its source whole, and writes create-only', () => {
 
   it('a link in the source is listed and said, never silently left out: the copy is not complete', async () => {
     copyCase_serve();
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(mockIO.file_uploadReceipted).toHaveBeenCalledTimes(3);
   });
 
@@ -231,7 +231,7 @@ describe('a copy reads its source whole, and writes create-only', () => {
     copyCase_serve();
     cube.answers['dirs /home/ada/dst'] = { pages: [[{ id: 81, path: 'home/ada/dst/sub' }]] };
     cube.answers['links /home/ada/src'] = { pages: [[]] };
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(mockIO.folder_create).not.toHaveBeenCalled();
     expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => call[2])).toEqual(['a.txt', 'b.txt']);
   });
@@ -239,10 +239,8 @@ describe('a copy reads its source whole, and writes create-only', () => {
   it('one file is copied create-only: a file at the destination is EEXIST and nothing is uploaded', async () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 41, fname: 'home/ada/a.txt' }, { id: 42, fname: 'home/ada/b.txt' }]] } });
     expect(await provider.cp('/home/ada/a.txt', '/home/ada/b.txt', {})).toEqual({ ok: false, errno: 'EEXIST', reason: 'Destination exists: /home/ada/b.txt — mise cannot overwrite a file; remove it first' });
-    expect(await files_copy('/home/ada/a.txt', '/home/ada/b.txt')).toBe(false);
     nothingWritten();
     expect(await provider.cp('/home/ada/a.txt', '/home/ada/c.txt', {})).toEqual({ ok: true, value: true });
-    expect(await files_copy('/home/ada/a.txt', '/home/ada/d.txt')).toBe(true);
     // Every read of the bytes is on the client the copy is bound to.
     expect(mockDownload.mock.calls.length).toBeGreaterThan(0);
     expect(mockDownload.mock.calls.every((call: unknown[]) => call[0] === 41 && call[1] === mockIO.client)).toBe(true);
@@ -266,7 +264,7 @@ describe('a copy reads its source whole, and writes create-only', () => {
       'files /home/ada/src': { pages: [[]] },
       'files #8': { pages: [[{ id: 41, fname: 'home/ada/src/report.txt' }]] },
     });
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(true);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(true);
     expect(await provider.cp('/home/ada/src', '/home/ada/dst2', { recursive: true })).toEqual({ ok: true, value: true });
     expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`)).toEqual(['/home/ada/dst/report.txt', '/home/ada/dst2/report.txt']);
     expect(mockIO.folder_openById.mock.calls).toEqual([[8], [8]]);
@@ -276,14 +274,13 @@ describe('a copy reads its source whole, and writes create-only', () => {
 
   it('a source that is not one folder now is not walked: twins at its path copy nothing', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 8, path: 'home/ada/src' }]] }, 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/src' }]] } });
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(mockIO.folder_openById).not.toHaveBeenCalled();
     nothingWritten();
   });
 
   it('a source row named in another folder is never the source: the proof fails and nothing is copied', async () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 41, fname: 'home/bob/a.txt' }]] } });
-    expect(await files_copy('/home/ada/a.txt', '/home/ada/c.txt')).toBe(false);
     expect(await provider.cp('/home/ada/a.txt', '/home/ada/c.txt', {})).toMatchObject({ ok: false, errno: 'EIO' });
     expect(mockDownload).not.toHaveBeenCalled();
     nothingWritten();
@@ -623,7 +620,7 @@ describe('a folder whose making CUBE did not answer, though one is there after, 
       'files /home/ada/src/sub': { pages: [[{ id: 43, fname: 'home/ada/src/sub/c.txt' }]] },
     });
     mockIO.folder_create.mockImplementation(async (where: string) => Ok(where === '/home/ada/dst/sub' ? 'present' : 'made'));
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`)).toEqual(['/home/ada/dst/a.txt']);
     expect(copySaid()).toContain('/home/ada/dst/sub: CUBE did not answer the request to make it');
   });
@@ -631,9 +628,10 @@ describe('a folder whose making CUBE did not answer, though one is there after, 
   it('a copy whose destination folder is so: nothing is copied at all', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/src' }]] }, 'files /home/ada/src': { pages: [[{ id: 41, fname: 'home/ada/src/a.txt' }]] } });
     mockIO.folder_create.mockResolvedValue(Ok('present'));
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    const copied: { ok: boolean; reason?: string } = await files_copyTree('/home/ada/src', '/home/ada/dst');
+    expect(copied.ok).toBe(false);
     expect(mockIO.file_uploadReceipted).not.toHaveBeenCalled();
-    expect(stack_says('copy: /home/ada/dst: CUBE did not answer the request to make it')).toBe(true);
+    expect(copied.reason).toContain('copy: /home/ada/dst: CUBE did not answer the request to make it');
   });
 
   it('mkdir says the folder is there and that who made it is not known', async () => {
@@ -656,7 +654,7 @@ describe('a copy settles each source folder\'s names before it writes', () => {
       'dirs /home/ada/src': { pages: [[{ id: 70, path: 'home/ada/src/h' }]] },
       'files /home/ada/src/h': { pages: [[{ id: 45, fname: 'home/ada/src/h/c.txt' }]] },
     });
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst')).ok).toBe(false);
     expect(mockIO.file_uploadReceipted.mock.calls.map((call: unknown[]) => `${String(call[1])}/${String(call[2])}`)).toEqual(['/home/ada/dst/g.txt']);
     expect(mockDownload.mock.calls).toEqual([[43, mockIO.client]]);
     expect(mockIO.folder_create.mock.calls).toEqual([['/home/ada/dst']]);

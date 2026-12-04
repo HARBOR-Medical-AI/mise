@@ -16,10 +16,8 @@ import { chrisConnection } from '../src/connect/chrisConnection';
 import { pipeline_resolve, type PipelineRecord } from '../src/pipelines/chrisPipeline';
 import { pipeline_get, type PipelineHandle } from '../src/chrisapi/contract';
 import {
-  pipelineMemo_count,
   pipelineRecord_recall,
   pipelineResource_recall,
-  pipeline_forget,
 } from '../src/pipelines/pipelineMemo';
 import { errorStack } from '../src/error/errorStack';
 import type { Client } from '../src/chrisapi/adapter';
@@ -76,7 +74,8 @@ describe('pipeline_resolve memo', () => {
     expect(first.ok && second.ok && byId.ok).toBe(true);
     expect(made.getPipelines).toHaveBeenCalledTimes(1);
     expect(made.getPipeline).not.toHaveBeenCalled();
-    expect(pipelineMemo_count(made.client)).toBe(2);
+    // Both specifiers are kept, the name and the id.
+    expect(pipelineRecord_recall(made.client, 'Foo')?.id).toBe(7);
     expect(pipelineRecord_recall(made.client, '7')?.name).toBe('Foo');
   });
 
@@ -85,7 +84,6 @@ describe('pipeline_resolve memo', () => {
     (made.client as unknown as { getPipelineSourceFiles: jest.Mock }).getPipelineSourceFiles = jest.fn(async () => ({ getItems: (): unknown[] => [] }));
     mockClientGet.mockResolvedValue(made.client);
     expect((await pipeline_resolve('Nope')).ok).toBe(false);
-    expect(pipelineMemo_count(made.client)).toBe(0);
     expect(pipelineRecord_recall(made.client, 'Nope')).toBeNull();
   });
 
@@ -125,16 +123,4 @@ describe('pipeline_get off the kept item', () => {
     expect(made.getPipeline).toHaveBeenCalledTimes(1);
   });
 
-  it('forgets a pipeline whole: item and every specifier', async () => {
-    const made = client_make([{ id: 5, name: 'Qux' }]);
-    mockClientGet.mockResolvedValue(made.client);
-    await pipeline_resolve('Qux');
-    pipeline_forget(made.client, 5);
-    expect(pipelineResource_recall(made.client, 5)).toBeNull();
-    expect(pipelineRecord_recall(made.client, 'Qux')).toBeNull();
-    expect(pipelineMemo_count(made.client)).toBe(0);
-    const again: PipelineRecord | null = (await pipeline_resolve('Qux')).ok ? pipelineRecord_recall(made.client, '5') : null;
-    expect(again?.id).toBe(5);
-    expect(made.getPipelines).toHaveBeenCalledTimes(2);
-  });
 });

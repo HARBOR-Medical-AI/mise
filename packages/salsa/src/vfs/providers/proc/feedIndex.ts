@@ -12,7 +12,7 @@
  * - cache_ensure, cacheFor_ensure: what a whole-tree read, or one path, needs.
  * - procFeed_probe, procFeedAbsent_probe, feedMeta_ensure, procFeed_ensureLoaded: one feed, read and adopted.
  * - arrivalsUnseen_mark, rosterTotal_bump: what an arrival changes.
- * - feedStatus_refresh, feedCached_isSettled, feedCursor_derive: one feed's jobs, judged.
+ * - feedCached_isSettled, feedCursor_derive: one feed's jobs, judged.
  *
  * Typical usage:
  * ```typescript
@@ -31,13 +31,11 @@ import {
   feedsPage_get,
   identityCache_usable,
   listPages_walk,
-  pluginInstancesPage_get,
   procCache_get,
   publicFeedsPage_get,
   status_isTerminal,
   type FeedData,
   type ListPage,
-  type PluginInstanceData,
   type ProcCache,
   type ProcFeed,
   type ProcInstance,
@@ -47,7 +45,7 @@ import { book_get, PAGE, type FeedPageFetch, type ProcBookkeeping, type RosterTo
 import { procTopologyCatchup_enqueue, procTopologyCatchup_roster } from './catchup.js';
 import { feedInstances_ensureLoaded } from './feedTopology.js';
 import { procPath_parse } from './path.js';
-import { feedRow_fetch, instanceMetrics_extract, isoNewest_pick, procFeed_create, type FeedRow } from './rows.js';
+import { feedRow_fetch, isoNewest_pick, procFeed_create, type FeedRow } from './rows.js';
 
 /**
  * Indexes one complete paginated CUBE feed collection into the shared cache.
@@ -326,32 +324,6 @@ export async function procFeedAbsent_probe(feedID: number): Promise<ProcFeed | n
 function rosterTotal_bump(collection: keyof RosterTotals): void {
   const total: number | null = book_get().rosterTotals[collection];
   if (total !== null) book_get().rosterTotals[collection] = total + 1;
-}
-
-/**
- * Refreshes volatile job status for one feed via a single paginated LIST sweep.
- *
- * The plugin-instance list response carries `status`, so one feed-scoped list call
- * updates every node — far cheaper than per-node detail fetches. Terminal statuses
- * are frozen by {@link ProcCache.status_update} and never regress.
- *
- * @param feedID - Feed whose instance statuses should be refreshed.
- */
-export async function feedStatus_refresh(feedID: number): Promise<void> {
-  const cache: ProcCache = procCache_get();
-  const client = await chrisConnection.client_get();
-  if (!client) return;
-
-  for await (const step of listPages_walk(
-    (offset: number, limit: number): Promise<ListPage<PluginInstanceData>> =>
-      pluginInstancesPage_get(client, { feed_id: feedID, limit, offset }),
-    { pageSize: PAGE },
-  )) {
-    for (const inst of step.items) {
-      cache.status_update(Number(inst.id), String(inst.status ?? 'unknown'));
-      cache.instanceMetrics_set(Number(inst.id), instanceMetrics_extract(inst));
-    }
-  }
 }
 
 /**

@@ -55,7 +55,7 @@ const { builtin_fortune, fortune_random } = await import('../src/builtins/sys/fo
 const { FORTUNES } = await import('../src/builtins/sys/fortunes.data.js');
 const { builtin_date, date_format } = await import('../src/builtins/sys/date.js');
 const { builtin_cal } = await import('../src/builtins/sys/cal.js');
-const { versions_get, versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, welcomeLine_compose, stackBanner_build, stackBanner_compose, stackBanner_rows, stackBannerRow_paint, buildHash_get, versions_selectForBackend } = await import('../src/core/version.js');
+const { versions_get, versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, welcomeLine_compose, stackBanner_rows, stackBannerRow_paint, buildHash_get, versions_selectForBackend } = await import('../src/core/version.js');
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
 beforeEach(() => {
@@ -307,23 +307,22 @@ describe('builtin_version', () => {
   });
 
   it('writes every package out in full on the stack banner, argus last when served', () => {
-    const lines: string[] = stackBanner_build('0.6.0');
-    expect(lines[0]).toMatch(/^ChELL Executes Layered Logic\s+\d/);
-    expect(lines[lines.length - 1]).toMatch(/^ARGUS Renders Graphical User Surfaces\s+0\.6\.0$/);
-    // Versions sit in one column: every name is padded to the widest.
-    const versionColumn: Set<number> = new Set(lines.map((line: string): number => line.search(/\S+$/)));
-    expect(versionColumn.size).toBe(1);
+    const rows = stackBanner_rows(versions_get(), '0.6.0');
+    expect(`${rows[0].name} ${rows[0].version}`).toMatch(/^ChELL Executes Layered Logic \d/);
+    const last = rows[rows.length - 1];
+    expect([last.name, last.version]).toEqual(['ARGUS Renders Graphical User Surfaces', '0.6.0']);
+    // Versions sit in one column: every row carries the widest name's width.
+    expect(new Set(rows.map((row) => row.nameWidth))).toEqual(new Set([Math.max(...rows.map((row) => row.name.length))]));
     // No web surface found, no argus row.
-    expect(stackBanner_build(null).some((line: string): boolean => line.startsWith('ARGUS'))).toBe(false);
+    expect(stackBanner_rows(versions_get(), null).some((row) => row.name.startsWith('ARGUS'))).toBe(false);
   });
 
-  it('composes the banner from a daemon-reported stack, rows only for versions it reported', () => {
-    const lines: string[] = stackBanner_compose({ chell: '5.6.2', calypso: '0.11.0' });
-    expect(lines).toEqual([
-      'ChELL Executes Layered Logic                                   5.6.2',
-      'CALYPSO Accepts Language, Yielding Permitted Shell Operations  0.11.0',
+  it('builds the banner from a daemon-reported stack, rows only for versions it reported', () => {
+    expect(stackBanner_rows({ chell: '5.6.2', calypso: '0.11.0' }).map((row) => [row.name, row.version])).toEqual([
+      ['ChELL Executes Layered Logic', '5.6.2'],
+      ['CALYPSO Accepts Language, Yielding Permitted Shell Operations', '0.11.0'],
     ]);
-    expect(stackBanner_compose({})).toEqual([]);
+    expect(stackBanner_rows({})).toEqual([]);
   });
 
   it('paints a banner row in three parts and keeps the version column aligned', () => {
