@@ -193,6 +193,48 @@ interface BootEventsFed {
 }
 
 /**
+ * Extracts the `event` name and concatenated `data` payload from one SSE block.
+ *
+ * @param block - Raw SSE event block.
+ * @returns The event name and data string.
+ */
+function sseBlock_parse(block: string): { /** SSE event type. */ event: string; /** Concatenated SSE data lines. */ data: string } {
+  let event: string = 'message';
+  let data: string = '';
+  for (const row of block.split('\n')) {
+    if (row.startsWith('event: ')) event = row.slice(7);
+    else if (row.startsWith('data: ')) data += row.slice(6);
+  }
+  return { event, data };
+}
+
+/**
+ * Evaluates one parsed SSE event and returns a terminal verdict when `ready` or `failed`.
+ *
+ * @param event - SSE event type.
+ * @param parsed - Parsed JSON payload.
+ * @param onLine - Callback for `line` events.
+ * @returns Terminal verdict (`ready` or `failed`), or null to continue reading.
+ */
+function sseEvent_evaluate(
+  event: string,
+  parsed: unknown,
+  onLine: (text: string) => void,
+): BootEventsFed['verdict'] {
+  if (event === 'line') {
+    const text: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'text') : undefined;
+    if (typeof text === 'string') onLine(text);
+    return null;
+  }
+  if (event === 'ready') return { state: 'ready' };
+  if (event === 'failed') {
+    const reason: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'reason') : null;
+    return { state: 'failed', reason: typeof reason === 'string' ? reason : 'the session did not start' };
+  }
+  return null;
+}
+
+/**
  * Reads the complete events in a piece of the boot's server-sent stream,
  * handing each `line` over, and keeps the incomplete tail for the next piece.
  *
@@ -206,12 +248,7 @@ export function bootEvents_feed(text: string, onLine: (text: string) => void): B
   const complete: string = text.slice(0, cut);
   const rest: string = text.slice(cut + 2);
   for (const block of complete.split('\n\n')) {
-    let event: string = 'message';
-    let data: string = '';
-    for (const row of block.split('\n')) {
-      if (row.startsWith('event: ')) event = row.slice(7);
-      else if (row.startsWith('data: ')) data += row.slice(6);
-    }
+    const { event, data } = sseBlock_parse(block);
     if (data.length === 0) continue;
     let parsed: unknown;
     try {
@@ -219,14 +256,8 @@ export function bootEvents_feed(text: string, onLine: (text: string) => void): B
     } catch {
       continue;
     }
-    if (event === 'line' && typeof parsed === 'object' && parsed !== null && typeof (parsed as { text?: unknown }).text === 'string') {
-      onLine((parsed as { text: string }).text);
-    } else if (event === 'ready') {
-      return { verdict: { state: 'ready' }, rest };
-    } else if (event === 'failed') {
-      const reason: unknown = typeof parsed === 'object' && parsed !== null ? (parsed as { reason?: unknown }).reason : null;
-      return { verdict: { state: 'failed', reason: typeof reason === 'string' ? reason : 'the session did not start' }, rest };
-    }
+    const verdict = sseEvent_evaluate(event, parsed, onLine);
+    if (verdict !== null) return { verdict, rest };
   }
   return { verdict: null, rest };
 }
@@ -495,6 +526,89 @@ export function doorRefusal_words(doorUrl: string, env: NodeJS.ProcessEnv = proc
 }
 
 /**
+ * Follows a `'starting'` door session until ready, or logs the failure and returns false.
+ *
+ * @param doorUrl - Normalized door URL.
+ * @param entered - Door login response.
+ * @param fetchLike - HTTP client.
+ * @returns True when the session is ready; false on failure.
+ */
+async function startingDoorSession_await(doorUrl: string, entered: DoorEntry, fetchLike: DoorFetch): Promise<boolean> {
+  if (entered.state !== 'starting') return true;
+  // The boot is progress, not the answer: stderr, so `chell -c` stdout is
+  // the command's output alone even when a session had to be started.
+  console.error(chalk.gray(`[+] Starting your session at ${doorUrl} — the boot as it happens:`));
+  let ended: NonNullable<BootEventsFed['verdict']>;
+  try {
+    ended = await doorBoot_follow(doorUrl, entered, (text: string): void => { console.error(text); }, fetchLike);
+  } catch (error: unknown) {
+    console.error(chalk.red(`[!] The door at ${doorUrl} could not be reached: ${doorUnreached_reason(error)}`));
+    return false;
+  }
+  if (ended.state === 'failed') {
+    console.error(chalk.red(`[!] The session did not start: ${ended.reason}`));
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether a door token credential may be used on `doorUrl` and enters if so.
+ *
+ * @param doorUrl - Normalized door URL.
+ * @param env - Process environment.
+ * @param fetchLike - HTTP client.
+ * @returns Whether a token credential handled the login and its resulting reach.
+ */
+async function doorTokenCredential_try(
+  doorUrl: string,
+  env: NodeJS.ProcessEnv,
+  fetchLike: DoorFetch,
+): Promise<{ /** True when handled by token flow. */ handled: true; /** Resulting door reach or null. */ reach: DoorReach | null } | { /** False when no token credential applies. */ handled: false }> {
+  const credential = doorCredential_resolve(doorUrl, env);
+  if ('refused' in credential) {
+    console.error(chalk.red(`[!] ${credential.refused}`));
+    return { handled: true, reach: null };
+  }
+  if (credential.kind !== 'token') return { handled: false };
+  if (!door_carriesTokens(doorUrl)) {
+    if (credential.insecure !== true) {
+      console.error(chalk.red(`[!] ${doorRefusal_words(doorUrl, env)}`));
+      return { handled: true, reach: null };
+    }
+    // Said at login, kept with the door, and said again on each use.
+    console.error(chalk.yellow(`[!] ${doorUrl} is plain http: the token goes readable on the wire (--insecure-door, chosen at login).`));
+  }
+  return { handled: true, reach: await doorByToken_enter(doorUrl, credential.token, credential.name, credential.expires, fetchLike) };
+}
+
+/**
+ * Prompts for or validates `username` and `password` for a password door login.
+ *
+ * @param doorUrl - Normalized door URL.
+ * @param username - Provided username, if any.
+ * @param password - Provided password, if any.
+ * @returns The username and password, or null when missing off a TTY.
+ */
+async function doorUserPassword_prompt(
+  doorUrl: string,
+  username: string | undefined,
+  password: string | undefined,
+): Promise<{ /** CUBE username. */ user: string; /** Password secret. */ secret: string } | null> {
+  if ((doorCredential_missing(username) || doorCredential_missing(password)) && process.stdin.isTTY !== true) {
+    console.error(chalk.red(`[!] No credential for ${doorUrl} and no terminal to ask on: run chell auth login once, or set CHELL_DOOR_TOKEN.`));
+    return null;
+  }
+  const user: string = doorCredential_missing(username) ? await terminalLine_ask(`Username at ${doorUrl}: `, false) : username;
+  if (doorCredential_missing(user)) {
+    console.error(chalk.red('[!] A username is required to come through the door (give -u <user>, or answer the question).'));
+    return null;
+  }
+  const secret: string = doorCredential_missing(password) ? await terminalLine_ask(`Password for ${user} at ${doorUrl}: `, true) : password;
+  return { user, secret };
+}
+
+/**
  * Takes a terminal through the door: asks what it must, logs in, follows
  * the boot if there is one, and hands back the session's wire.
  *
@@ -516,69 +630,25 @@ export async function door_enter(door: string, username: string | undefined, pas
   // door file (`chell auth login`). A refused token is said and is the end;
   // a script is never left at a prompt it cannot answer.
   if (doorCredential_missing(password)) {
-    const credential = doorCredential_resolve(doorUrl, env);
-    if ('refused' in credential) {
-      console.error(chalk.red(`[!] ${credential.refused}`));
-      return null;
-    }
-    if (credential.kind === 'token') {
-      if (!door_carriesTokens(doorUrl)) {
-        if (credential.insecure !== true) {
-          console.error(chalk.red(`[!] ${doorRefusal_words(doorUrl, env)}`));
-          return null;
-        }
-        // Said at login, kept with the door, and said again on each use.
-        console.error(chalk.yellow(`[!] ${doorUrl} is plain http: the token goes readable on the wire (--insecure-door, chosen at login).`));
-      }
-      return doorByToken_enter(doorUrl, credential.token, credential.name, credential.expires, fetchLike);
-    }
+    const tokenAttempt = await doorTokenCredential_try(doorUrl, env, fetchLike);
+    if (tokenAttempt.handled) return tokenAttempt.reach;
   }
-  // Off a terminal there is nobody to ask: say so in one line.
-  if ((doorCredential_missing(username) || doorCredential_missing(password)) && process.stdin.isTTY !== true) {
-    console.error(chalk.red(`[!] No credential for ${doorUrl} and no terminal to ask on: run chell auth login once, or set CHELL_DOOR_TOKEN.`));
-    return null;
-  }
-  const user: string = doorCredential_missing(username) ? await terminalLine_ask(`Username at ${doorUrl}: `, false) : username;
-  // An empty answer is refused here, by name: the door would only refuse it
-  // after a password asked for nobody.
-  if (doorCredential_missing(user)) {
-    console.error(chalk.red('[!] A username is required to come through the door (give -u <user>, or answer the question).'));
-    return null;
-  }
-  const secret: string = doorCredential_missing(password) ? await terminalLine_ask(`Password for ${user} at ${doorUrl}: `, true) : password;
-  // A door that cannot be reached — porter down, a wrong port, a name that
-  // does not resolve — is one line naming the door, never a stack trace.
-  const unreached = (error: unknown): null => {
-    console.error(chalk.red(`[!] The door at ${doorUrl} could not be reached: ${doorUnreached_reason(error)}`));
-    return null;
-  };
+  const creds = await doorUserPassword_prompt(doorUrl, username, password);
+  if (creds === null) return null;
   let entered: DoorEntry | { refused: string };
   try {
-    entered = await door_login(doorUrl, user, secret, fetchLike);
+    entered = await door_login(doorUrl, creds.user, creds.secret, fetchLike);
   } catch (error: unknown) {
-    return unreached(error);
+    console.error(chalk.red(`[!] The door at ${doorUrl} could not be reached: ${doorUnreached_reason(error)}`));
+    return null;
   }
   if ('refused' in entered) {
     console.error(chalk.red(`[!] The door refused: ${entered.refused}`));
     return null;
   }
-  if (entered.state === 'starting') {
-    // The boot is progress, not the answer: stderr, so `chell -c` stdout is
-    // the command's output alone even when a session had to be started.
-    console.error(chalk.gray(`[+] Starting your session at ${doorUrl} — the boot as it happens:`));
-    let ended: { state: 'ready' } | { state: 'failed'; reason: string };
-    try {
-      ended = await doorBoot_follow(doorUrl, entered, (text: string): void => { console.error(text); }, fetchLike);
-    } catch (error: unknown) {
-      return unreached(error);
-    }
-    if (ended.state === 'failed') {
-      console.error(chalk.red(`[!] The session did not start: ${ended.reason}`));
-      return null;
-    }
-  }
+  if (!(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
   return {
-    identity: `${user} through the door at ${doorUrl}`,
+    identity: `${creds.user} through the door at ${doorUrl}`,
     url: doorWire_build(doorUrl, entered.key),
     // The wire is opened on the door's cookie, and so says it is opened from the door.
     headers: { cookie: entered.cookie, origin: doorOrigin_derive(doorUrl) },
@@ -593,7 +663,8 @@ export async function door_enter(door: string, username: string | undefined, pas
 async function doorByToken_enter(doorUrl: string, token: string, name: string | null, expires: string | null, fetchLike: DoorFetch): Promise<DoorReach | null> {
   if (expires !== null) {
     const left: number = days_until(expires);
-    if (left >= 0 && left < 7) console.error(chalk.yellow(`[!] the door token${name === null ? '' : ` "${name}"`} expires in ${left} day${left === 1 ? '' : 's'}; run chell auth login`));
+    const label: string = name === null ? '' : ` "${name}"`;
+    if (left >= 0 && left < 7) console.error(chalk.yellow(`[!] the door token${label} expires in ${String(left)} day${left === 1 ? '' : 's'}; run chell auth login`));
   }
   let entered: DoorTokenEntry | { refused: string };
   try {
@@ -606,22 +677,7 @@ async function doorByToken_enter(doorUrl: string, token: string, name: string | 
     console.error(chalk.red(`[!] The door refused the token: ${entered.refused}`));
     return null;
   }
-  if (entered.state === 'starting') {
-    // The boot is progress, not the answer: stderr, so `chell -c` stdout is
-    // the command's output alone even when a session had to be started.
-    console.error(chalk.gray(`[+] Starting your session at ${doorUrl} — the boot as it happens:`));
-    let ended: { state: 'ready' } | { state: 'failed'; reason: string };
-    try {
-      ended = await doorBoot_follow(doorUrl, entered, (text: string): void => { console.error(text); }, fetchLike);
-    } catch (error: unknown) {
-      console.error(chalk.red(`[!] The door at ${doorUrl} could not be reached: ${doorUnreached_reason(error)}`));
-      return null;
-    }
-    if (ended.state === 'failed') {
-      console.error(chalk.red(`[!] The session did not start: ${ended.reason}`));
-      return null;
-    }
-  }
+  if (!(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
   return {
     identity: `${entered.user || 'you'} through the door at ${doorUrl}`,
     url: doorWire_build(doorUrl, entered.key),

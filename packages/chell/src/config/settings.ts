@@ -80,33 +80,33 @@ export const settings: Settings = {
 };
 
 /**
+ * Applies parsed JSON fields from `settings.json` to the in-memory settings and store/index overrides.
+ *
+ * @param parsed - Parsed JSON object from `settings.json`.
+ */
+function parsedSettings_apply(parsed: unknown): void {
+  if (!parsed || typeof parsed !== 'object') return;
+  const obj: Record<string, unknown> = parsed as Record<string, unknown>;
+  if (typeof obj.promptTheme === 'string' && THEME_NAMES.includes(obj.promptTheme as ThemeName)) {
+    settings.config.promptTheme = obj.promptTheme as ThemeName;
+  }
+  if (obj.p10kSegments && typeof obj.p10kSegments === 'object') {
+    const segs: Record<string, unknown> = obj.p10kSegments as Record<string, unknown>;
+    for (const key of P10K_OPTIONAL_SEGMENTS) {
+      if (typeof segs[key] === 'boolean') settings.config.p10kSegments[key] = segs[key] as boolean;
+    }
+  }
+  if (typeof obj.storeUrl === 'string') storeUrl_set(obj.storeUrl);
+  if (typeof obj.pluginIndex === 'string') pluginIndex_set(obj.pluginIndex);
+}
+
+/**
  * Loads settings from disk into the active settings object.
  */
 export async function settings_load(): Promise<void> {
   try {
     const raw: string = await fs.promises.readFile(CONFIG_FILE, 'utf-8');
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      const obj: Record<string, unknown> = parsed as Record<string, unknown>;
-      if (typeof obj.promptTheme === 'string' && THEME_NAMES.includes(obj.promptTheme as ThemeName)) {
-        settings.config.promptTheme = obj.promptTheme as ThemeName;
-      }
-      if (obj.p10kSegments && typeof obj.p10kSegments === 'object') {
-        const segs: Record<string, unknown> = obj.p10kSegments as Record<string, unknown>;
-        for (const key of P10K_OPTIONAL_SEGMENTS) {
-          if (typeof segs[key] === 'boolean') {
-            settings.config.p10kSegments[key] = segs[key] as boolean;
-          }
-          // pacs defaults true if not present in older config files
-        }
-      }
-      if (typeof obj.storeUrl === 'string') {
-        storeUrl_set(obj.storeUrl);
-      }
-      if (typeof obj.pluginIndex === 'string') {
-        pluginIndex_set(obj.pluginIndex);
-      }
-    }
+    parsedSettings_apply(JSON.parse(raw));
   } catch (error: unknown) {
     // A missing file is the normal first-run state; any other failure
     // (corrupt JSON, permissions) means the user's settings were silently

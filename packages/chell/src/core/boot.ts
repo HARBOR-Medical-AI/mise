@@ -182,6 +182,26 @@ async function connectionFromArgs_open(
 }
 
 /**
+ * Validates that `config` has a `<user>@<url>` target and no competing password login for `--auth-token-stdin`.
+ *
+ * @param config - Parsed CLI configuration.
+ * @returns The validated user and URL, or null on refusal.
+ */
+function tokenSigninArgs_validate(config: ChellCLIConfig): { /** CUBE username. */ user: string; /** CUBE API URL. */ url: string } | null {
+  const user: string | undefined = config.connectConfig?.user;
+  const url: string | undefined = config.connectConfig?.url;
+  if (!user || !url) {
+    console.error(chalk.red('Error: --auth-token-stdin needs a <user>@<url> target to say whose token it is.'));
+    return null;
+  }
+  if (config.connectConfig?.password !== undefined) {
+    console.error(chalk.red('Error: --auth-token-stdin and --password are two logins; give one.'));
+    return null;
+  }
+  return { user, url };
+}
+
+/**
  * Connect with a CUBE token read from stdin. Returns Err() on any refusal.
  *
  * This is how a login front hands a session its identity: the front
@@ -190,41 +210,60 @@ async function connectionFromArgs_open(
  * would show it to the host. Refusals are by name: the flag without an
  * identity, the flag beside a password, a stream with no line on it, and
  * a token the server will not have.
+ *
+ * @param config - Parsed CLI configuration.
+ * @param boot - Boot logger, or null.
+ * @returns The connected context or Err().
  */
 async function connectionFromToken_open(
   config: ChellCLIConfig,
   boot: BootLogger | null,
 ): Promise<Result<SingleContext>> {
-  const user: string | undefined = config.connectConfig?.user;
-  const url: string | undefined = config.connectConfig?.url;
-  if (!user || !url) {
-    console.error(chalk.red('Error: --auth-token-stdin needs a <user>@<url> target to say whose token it is.'));
-    return Err();
-  }
-  if (config.connectConfig?.password !== undefined) {
-    console.error(chalk.red('Error: --auth-token-stdin and --password are two logins; give one.'));
-    return Err();
-  }
+  const target = tokenSigninArgs_validate(config);
+  if (target === null) return Err();
   const token: string | null = await stdinLine_read();
-  if (token === null || token.length === 0) {
+  if (!token) {
     console.error(chalk.red('Error: --auth-token-stdin read no token: stdin ended before a line arrived.'));
     boot?.row_log('fail', 'Connect', 'No token on stdin');
     return Err();
   }
 
-  spinner.start(`Establishing uplink to ${url}`);
-  const result: TokenSessionResult = await sessionWithToken_connect(user, url, token);
+  spinner.start(`Establishing uplink to ${target.url}`);
+  const result: TokenSessionResult = await sessionWithToken_connect(target.user, target.url, token);
   spinner.stop();
   if (result.status === 'refused') {
-    console.error(chalk.red(`[!] Connection refused: ${result.error ?? 'the server did not accept the token'}`));
+    const why: string = result.error ?? 'the server did not accept the token';
+    console.error(chalk.red(`[!] Connection refused: ${why}`));
     boot?.row_log('fail', 'Connect', result.error ?? 'Token refused');
     return Err();
   }
   if (config.mode !== 'execute' && config.mode !== 'script') {
     console.log(chalk.green('[+] Connection established.'));
   }
-  boot?.row_log('ok', 'Connect', `Connected to ${url} (token)`);
+  boot?.row_log('ok', 'Connect', `Connected to ${target.url} (token)`);
   return Ok(result.context);
+}
+
+/**
+ * Formats the refusal message when `--saved-token` cannot restore `user@url`.
+ *
+ * @param result - Saved session connection result.
+ * @param user - Requested username.
+ * @param url - Requested CUBE URL.
+ * @param theirs - True when the saved context matches `user@url`.
+ * @returns The refusal explanation.
+ */
+function savedTokenRefusal_explain(result: SavedSessionResult, user: string, url: string, theirs: boolean): string {
+  const ctx: SingleContext = result.context;
+  if (!theirs && result.status === 'restored') {
+    return `the saved token is ${ctx.user ?? ''}@${ctx.URL ?? ''}'s, not ${user}@${url}'s`;
+  }
+  const detail: string = result.error ? ` (${result.error})` : '';
+  if (result.status === 'invalid-token') return `the server refused the saved token${detail}`;
+  if (result.status === 'unreachable') {
+    return `CUBE did not answer${detail}; the saved token was not checked, so log in again once it answers`;
+  }
+  return 'no token is saved for this identity';
 }
 
 /**
@@ -255,11 +294,7 @@ async function connectionFromSavedToken_open(
   const ctx: SingleContext = result.context;
   const theirs: boolean = ctx.user === user && url_sameServer(ctx.URL ?? '', url);
   if (result.status !== 'restored' || !theirs) {
-    const why: string = !theirs && result.status === 'restored'
-      ? `the saved token is ${ctx.user}@${ctx.URL}'s, not ${user}@${url}'s`
-      : result.status === 'invalid-token' ? `the server refused the saved token${result.error ? ` (${result.error})` : ''}`
-        : result.status === 'unreachable' ? `CUBE did not answer${result.error ? ` (${result.error})` : ''}; the saved token was not checked, so log in again once it answers`
-        : 'no token is saved for this identity';
+    const why: string = savedTokenRefusal_explain(result, user, url, theirs);
     console.error(chalk.red(`[!] Connection refused: ${why}`));
     boot?.row_log('fail', 'Connect', why);
     return Err();
@@ -599,6 +634,24 @@ interface LocalSession {
 }
 
 /**
+ * Runs a pre-engine mode (`auth`, `help`, `version`, `info`) if `config` names one, and returns true when handled.
+ *
+ * @param config - Parsed CLI configuration.
+ * @returns True when the mode was handled and the caller should return.
+ */
+async function earlyBootMode_run(config: ChellCLIConfig): Promise<boolean> {
+  if (config.mode === 'auth' && config.auth !== undefined) {
+    const { auth_run } = await import('../remote/auth.js');
+    process.exit(await auth_run(config.auth));
+  }
+  if (config.mode === 'help' || config.mode === 'version' || config.mode === 'info') {
+    if (config.output) console.log(config.output);
+    return true;
+  }
+  return false;
+}
+
+/**
  * Starts the ChELL REPL.
  * Initializes connection and enters the command loop.
  *
@@ -612,14 +665,7 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
   const { isInteractiveSession, useAsciiBoot, showLogo }: BootFlags = flags;
   const boot: ReturnType<typeof bootLogger_create> | null = isInteractiveSession ? bootLogger_create('ChELL Boot', useAsciiBoot) : null;
 
-  if (config.mode === 'auth' && config.auth !== undefined) {
-    const { auth_run } = await import('../remote/auth.js');
-    process.exit(await auth_run(config.auth));
-  }
-  if (config.mode === 'help' || config.mode === 'version' || config.mode === 'info') {
-    if (config.output) console.log(config.output);
-    return;
-  }
+  if (await earlyBootMode_run(config)) return;
 
   // `--no-logo` hides the logo; it does not print it uncoloured. Off a TTY
   // the flag is implied, so a host reading this boot off a pipe — the
@@ -639,15 +685,6 @@ export async function chell_start(argv: string[] = process.argv): Promise<void> 
 
   const { engine, context: currentContext }: LocalSession = await localEngine_start(config, flags, boot);
 
-  // Credentials are good: reset the screen and bring the brain to life above a
-  // clear one. Animating in place would leave it anchored off the top of a
-  // screen the login output has already scrolled, where it paints over the
-  // boot report and the daemon's own addresses instead of over itself. This
-  // is the boot experience for every interactive mode, daemon included: the
-  // brain lights up at connect and the boot log scrolls beneath it. What a
-  // daemon boot must NOT do is repaint the brain after the addresses print —
-  // the ready handoff halts the pulse without a final repaint (logo_animateHalt)
-  // so the text record stays verbatim for the console face's Esc view.
   if (isInteractiveSession && showLogo && !useAsciiBoot) {
     logo_reviveOnScreen();
   }

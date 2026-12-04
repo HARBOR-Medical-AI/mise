@@ -108,6 +108,33 @@ class Frame implements Grid {
 }
 
 /**
+ * Tests whether a keypress (`name`, `ctrl`) asks to leave the game.
+ *
+ * @param name - Key name or sequence.
+ * @param ctrl - Whether Ctrl was held.
+ * @returns True when the key exits the game.
+ */
+function gameLeaveKey_is(name: string, ctrl: boolean | undefined): boolean {
+  return (ctrl === true && name === 'c') || name === 'escape' || name === 'q';
+}
+
+/**
+ * Resolves the normalized key word passed to `program.key`.
+ *
+ * @param sequence - Raw character sequence.
+ * @param key - Parsed readline key object.
+ * @returns The raw key name and normalized key word.
+ */
+function gameKeyWord_resolve(
+  sequence: string | undefined,
+  key: { /** Readline key name. */ name?: string } | undefined,
+): { /** Key name. */ name: string; /** Normalized word for the game. */ word: string } {
+  const name: string = key?.name ?? sequence ?? '';
+  const word: string = KEY_NAMES[name] ?? sequence ?? name;
+  return { name, word };
+}
+
+/**
  * Plays a program on the terminal until q, Esc or Ctrl-C.
  *
  * @param show - What to play.
@@ -155,11 +182,16 @@ export function game_play(show: GameShow, terminal: GameTerminal = { input: proc
       terminalState_mark('busy', (chunk: string): void => { output.write(chunk); });
       resolve();
     };
-    const keyed = (sequence: string | undefined, key: { name?: string; ctrl?: boolean } | undefined): void => {
-      const name: string = key?.name ?? sequence ?? '';
-      if ((key?.ctrl === true && name === 'c') || name === 'escape' || name === 'q') { leave(); return; }
+    /**
+     * Handles a single terminal keypress during game playback.
+     *
+     * @param sequence - Raw character sequence.
+     * @param key - Parsed readline key object.
+     */
+    const keyed = (sequence: string | undefined, key: { /** Key name. */ name?: string; /** Whether Ctrl was held. */ ctrl?: boolean } | undefined): void => {
+      const { name, word } = gameKeyWord_resolve(sequence, key);
+      if (gameLeaveKey_is(name, key?.ctrl)) { leave(); return; }
       if (name === 'r' && program.over?.() === true) { program = PROGRAMS[show.program](); output.write('\u001b[2J'); draw(); return; }
-      const word: string = KEY_NAMES[name] ?? sequence ?? name;
       if (program.key?.(word) === true) draw();
     };
     input.on('keypress', keyed);

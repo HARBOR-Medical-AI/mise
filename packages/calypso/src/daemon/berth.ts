@@ -474,21 +474,29 @@ export function berthAllLocated_read(): LocatedBerth[] {
 }
 
 /**
+ * Appends every session berth directory inside one porter root to `dirs`.
+ *
+ * @param root - Porter state root directory.
+ * @param dirs - Output list of berth directories.
+ */
+function porterRootDirs_collect(root: string, dirs: string[]): void {
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory()) dirs.push(berthFolder_pathIn(porterSessionRuntime_path(root, entry.name)));
+    }
+  } catch {
+    // No porter here, or not one this user may read.
+  }
+}
+
+/**
  * The berth directories of every porter session this user can read.
  *
  * @returns The directories.
  */
 function porterSessionDirs_get(): string[] {
   const dirs: string[] = [];
-  for (const root of porterRootsHeld_get()) {
-    try {
-      for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) dirs.push(berthFolder_pathIn(porterSessionRuntime_path(root, entry.name)));
-      }
-    } catch {
-      // No porter here, or not one this user may read.
-    }
-  }
+  for (const root of porterRootsHeld_get()) porterRootDirs_collect(root, dirs);
   return dirs;
 }
 

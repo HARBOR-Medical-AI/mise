@@ -43,6 +43,23 @@ export function claim_match(claims: ReadonlyArray<SurfaceClaim>, line: string): 
 }
 
 /**
+ * Collects claimed verbs for `subject` that start with `typed`.
+ *
+ * @param claims - Active surface claims.
+ * @param subject - Lowercased command subject.
+ * @param typed - Lowercased prefix of the second word.
+ * @param offered - Output set of candidate verbs.
+ */
+function claimVerbs_collect(claims: ReadonlyArray<SurfaceClaim>, subject: string, typed: string, offered: Set<string>): void {
+  for (const claim of claims) {
+    if (claim.subject.toLowerCase() !== subject || claim.verbs === undefined) continue;
+    for (const verb of claim.verbs) {
+      if (verb.toLowerCase().startsWith(typed)) offered.add(verb);
+    }
+  }
+}
+
+/**
  * Completion candidates the claims add for a line typed so far: subjects for
  * a first word, a shared subject's claimed verbs for a second.
  *
@@ -58,12 +75,7 @@ export function claimCandidates_list(claims: ReadonlyArray<SurfaceClaim>, linePr
     const typed: string = (words[0] ?? '').toLowerCase();
     for (const claim of claims) if (claim.subject.toLowerCase().startsWith(typed)) offered.add(claim.subject);
   } else if (words.length === 2) {
-    const subject: string = (words[0] ?? '').toLowerCase();
-    const typed: string = (words[1] ?? '').toLowerCase();
-    for (const claim of claims) {
-      if (claim.subject.toLowerCase() !== subject || claim.verbs === undefined) continue;
-      for (const verb of claim.verbs) if (verb.toLowerCase().startsWith(typed)) offered.add(verb);
-    }
+    claimVerbs_collect(claims, (words[0] ?? '').toLowerCase(), (words[1] ?? '').toLowerCase(), offered);
   }
   return [...offered].sort();
 }

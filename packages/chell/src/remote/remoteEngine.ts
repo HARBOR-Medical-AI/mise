@@ -275,6 +275,35 @@ export class RemoteEngine implements BrasaEngine {
     });
   }
 
+  /**
+   * Delivers `envelopes` to the active sink, stripping channels that already streamed live.
+   *
+   * @param envelopes - Command envelopes from the daemon.
+   * @param liveChannels - Channels already streamed live, if any.
+   */
+  private envelopes_deliver(envelopes: CommandEnvelope[], liveChannels: Set<'data' | 'err'> | undefined): void {
+    for (const envelope of envelopes) {
+      envelope_deliver(liveChannels ? {
+        ...envelope,
+        rendered: liveChannels.has('data') ? '' : envelope.rendered,
+        renderedErr: liveChannels.has('err') ? undefined : envelope.renderedErr,
+      } : envelope);
+    }
+  }
+
+  /**
+   * Computes the exit code for `id` from `resultExits` or `envelopes`.
+   *
+   * @param id - Request correlation id.
+   * @param envelopes - Returned command envelopes.
+   * @returns The exit status code.
+   */
+  private lineExitCode_resolve(id: string, envelopes: CommandEnvelope[]): number {
+    const explicit: number | undefined = this.resultExits.get(id);
+    if (explicit !== undefined) return explicit;
+    return envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') ? 1 : 0;
+  }
+
   /** @inheritdoc */
   public async line_execute(line: string): Promise<CommandEnvelope[]> {
     const id: string = String(this.nextId++);
@@ -313,7 +342,7 @@ export class RemoteEngine implements BrasaEngine {
       throw error;
     }
     // A daemon that names no status leaves the envelopes to say it.
-    this.lastExit = this.resultExits.get(id) ?? (envelopes.some((envelope: CommandEnvelope): boolean => envelope.status === 'error') ? 1 : 0);
+    this.lastExit = this.lineExitCode_resolve(id, envelopes);
     const liveChannels: Set<'data' | 'err'> | undefined = this.liveEnvelopeChannels.get(id);
     this.liveEnvelopeChannels.delete(id);
     this.line_settle(id);
@@ -321,15 +350,7 @@ export class RemoteEngine implements BrasaEngine {
     // the connection has closed.
     await this.consent.idle_wait();
     if (this.connection_isGone()) throw new Error(CLOSED_BEFORE_SHOWN);
-    // Deliver to the active sink exactly as the in-process engine delivers
-    // live, so the REPL host renders remote output without any change.
-    for (const envelope of envelopes) {
-      envelope_deliver(liveChannels ? {
-        ...envelope,
-        rendered: liveChannels.has('data') ? '' : envelope.rendered,
-        renderedErr: liveChannels.has('err') ? undefined : envelope.renderedErr,
-      } : envelope);
-    }
+    this.envelopes_deliver(envelopes, liveChannels);
     return envelopes;
   }
 
@@ -462,6 +483,41 @@ export class RemoteEngine implements BrasaEngine {
   }
 
   /**
+   * Checks whether `raw` is a fresh `hostPtyStart` message and claims it on the desk.
+   *
+   * @param raw - Raw parsed JSON payload.
+   * @param parsed - Schema validation result for `raw`.
+   * @param fromHold - True when replaying a held message.
+   * @returns Whether `raw` was a `hostPtyStart` and whether the claim succeeded.
+   */
+  private hostPtyStart_claim(
+    raw: unknown,
+    parsed: ReturnType<typeof serverMessage_parse>,
+    fromHold: boolean,
+  ): { /** True when `raw` has `type === 'hostPtyStart'`. */ isStart: boolean; /** True when the claim succeeded or did not apply. */ claimed: boolean } {
+    const isStart: boolean = typeof raw === 'object' && raw !== null && Reflect.get(raw, 'type') === 'hostPtyStart';
+    if (!isStart || fromHold || this.closed || !parsed.ok || parsed.value?.type !== 'hostPtyStart') {
+      return { isStart, claimed: true };
+    }
+    return { isStart, claimed: this.desk.pty_receive(parsed.value) };
+  }
+
+  /**
+   * Settles or refuses `message` when the connection is already closed.
+   *
+   * @param message - Validated server message.
+   * @returns The message when it settles an in-flight call, or null when refused/dropped.
+   */
+  private closedMessage_admit(message: ServerMessage): ServerMessage | null {
+    const refusal: Record<string, unknown> | null = closedRequest_refusal(message);
+    if (refusal !== null) {
+      this.ws.send(JSON.stringify(refusal));
+      return null;
+    }
+    return closedMessage_settles(message.type) ? message : null;
+  }
+
+  /**
    * Reads a message from the daemon and says whether it is handled now: a
    * hand-over is claimed as it arrives, what a question holds waits, an
    * unknown or malformed message is noted and dropped, and after the close
@@ -476,24 +532,16 @@ export class RemoteEngine implements BrasaEngine {
     const parsed = serverMessage_parse(raw);
     // A hand-over is claimed once, when it is received, bound to its line (before it may be held), so the program's
     // end, which is never held, cancels it; a claim refused is answered at once, and a malformed one is not held.
-    const start: boolean = typeof raw === 'object' && raw !== null && Reflect.get(raw, 'type') === 'hostPtyStart';
-    if (!fromHold && start && !this.closed && parsed.ok && parsed.value?.type === 'hostPtyStart' && !this.desk.pty_receive(parsed.value)) return null;
+    const { isStart, claimed } = this.hostPtyStart_claim(raw, parsed, fromHold);
+    if (!claimed) return null;
     // While a question is put to the person, the terminal is the question's: what the session says waits, except
     // a line's end (which answers its questions) and its requests (which wait their own turn).
-    if (!(start && !parsed.ok) && this.hold.message_take(payload, raw)) return null;
+    if (!(isStart && !parsed.ok) && this.hold.message_take(payload, raw)) return null;
     if (!parsed.ok || parsed.value === undefined) {
       this.invalidMessage_note(raw, parsed.ok ? 'empty payload' : (parsed.error ?? 'unparseable'));
       return null;
     }
-    const message: ServerMessage = parsed.value;
-    // From the moment the connection closes, nothing more is shown and nothing more is run here: a waiting call
-    // settles, and a new request is refused with a fixed answer before anything looks at it.
-    if (this.closed) {
-      const refusal: Record<string, unknown> | null = closedRequest_refusal(message);
-      if (refusal !== null) this.ws.send(JSON.stringify(refusal));
-      if (refusal !== null || !closedMessage_settles(message.type)) return null;
-    }
-    return message;
+    return this.closed ? this.closedMessage_admit(parsed.value) : parsed.value;
   }
 
   /**
@@ -574,65 +622,93 @@ export class RemoteEngine implements BrasaEngine {
   }
 
   /**
+   * Handles a `result` server message.
+   *
+   * @param message - Result message from the daemon.
+   */
+  private resultMessage_handle(message: Extract<ServerMessage, { /** Message discriminator. */ type: 'result' }>): void {
+    if (message.exitCode !== undefined && this.requestSinks.has(message.id)) this.resultExits.set(message.id, message.exitCode);
+    this.line_retire(message.id);
+    this.requests.settle(this.ws, message.id, message.envelopes);
+  }
+
+  /**
+   * Handles an `output` server message, tracking streamed channels for in-flight requests.
+   *
+   * @param message - Output message from the daemon.
+   */
+  private outputMessage_handle(message: Extract<ServerMessage, { /** Message discriminator. */ type: 'output' }>): void {
+    if ((message.channel === 'data' || message.channel === 'err') && this.requestSinks.has(message.id)) {
+      const channels: Set<'data' | 'err'> = this.liveEnvelopeChannels.get(message.id) ?? new Set<'data' | 'err'>();
+      channels.add(message.channel);
+      this.liveEnvelopeChannels.set(message.id, channels);
+    }
+    this.output_render(message.channel, message.chunk, message.id);
+  }
+
+  /**
+   * Handles an `error` server message when correlated to an in-flight request.
+   *
+   * @param message - Error message from the daemon.
+   */
+  private errorMessage_handle(message: Extract<ServerMessage, { /** Message discriminator. */ type: 'error' }>): void {
+    if (message.id === undefined) return;
+    this.line_retire(message.id);
+    this.requests.fail(this.ws, message.id, message.reason);
+  }
+
+  /**
+   * Handles `session`, `prompt`, `promptline`, `progress`, and `event` server messages.
+   *
+   * @param message - Server message from the daemon.
+   * @returns True when `message` was handled here.
+   */
+  private surfaceMessage_route(message: ServerMessage): boolean {
+    switch (message.type) {
+      case 'session':
+        this.onSession?.(message.surface, message.envelope as CommandEnvelope);
+        return true;
+      case 'prompt':
+        void this.prompt_answer(message.promptId, message.message, message.hidden);
+        return true;
+      case 'promptline':
+        this.latestPrompt = promptFromContext_render(message.context);
+        this.sessionCwd = message.context.cwd.startsWith('/') ? message.context.cwd : null;
+        return true;
+      case 'progress': {
+        const { type: _type, id: _id, ...event } = message;
+        this.sink_resolve(_id).progress_write(event);
+        return true;
+      }
+      case 'event':
+        sink_get().event_write?.(message.kind, message.data);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * Acts on an admitted message from the daemon.
    *
    * @param message - The message.
    */
   private message_dispatch(message: ServerMessage): void {
-    if (this.deskMessage_route(message)) return;
+    if (this.deskMessage_route(message) || this.surfaceMessage_route(message)) return;
     switch (message.type) {
       case 'result':
-        // Remembered only for a line in flight here.
-        if (message.exitCode !== undefined && this.requestSinks.has(message.id)) this.resultExits.set(message.id, message.exitCode);
-        // The line is over the moment its result is read: everything it asked to
-        // have done here is forgotten, before anything that waits on it runs, so
-        // a request read straight after the result finds nothing to match.
-        this.line_retire(message.id);
-        this.requests.settle(this.ws, message.id, message.envelopes);
+        this.resultMessage_handle(message);
         break;
       case 'complete':
         this.requests.settle(this.ws, message.id, { candidates: message.candidates, prefix: message.prefix });
         break;
-      case 'session':
-        // The wire envelope is a CommandEnvelope; calypso's schema infers the
-        // model payload as optional-unknown, a zod nicety the runtime shape
-        // does not reflect. Narrow at this single boundary.
-        if (this.onSession) this.onSession(message.surface, message.envelope as CommandEnvelope);
-        break;
-      case 'prompt':
-        void this.prompt_answer(message.promptId, message.message, message.hidden);
-        break;
-      case 'promptline':
-        // Render the daemon's context with this surface's own theme, so a
-        // remote prompt looks the way the local operator configured it.
-        this.latestPrompt = promptFromContext_render(message.context);
-        // The folder the person sees the session in: a relative download source of their next line is under it.
-        this.sessionCwd = message.context.cwd.startsWith('/') ? message.context.cwd : null;
-        break;
-      case 'progress':
-        {
-          const { type: _type, id: _id, ...event } = message;
-          this.sink_resolve(_id).progress_write(event);
-        }
-        break;
-      case 'event':
-        sink_get().event_write?.(message.kind, message.data);
-        break;
       case 'output':
-        // Which channels streamed is remembered only for a line in flight here.
-        if ((message.channel === 'data' || message.channel === 'err') && this.requestSinks.has(message.id)) {
-          const channels: Set<'data' | 'err'> = this.liveEnvelopeChannels.get(message.id) ?? new Set<'data' | 'err'>();
-          channels.add(message.channel);
-          this.liveEnvelopeChannels.set(message.id, channels);
-        }
-        this.output_render(message.channel, message.chunk, message.id);
+        this.outputMessage_handle(message);
         break;
       case 'closing':
         this.onClosing?.(message.cause);
         break;
       case 'consoleNote':
-        // A note from the browser this console belongs to: above the line
-        // being typed, which is then drawn again.
         output_above(message.text.endsWith('\n') ? message.text : `${message.text}\n`);
         break;
       case 'stale':
@@ -640,11 +716,7 @@ export class RemoteEngine implements BrasaEngine {
         this.onStale?.(message.stale);
         break;
       case 'error':
-        if (message.id !== undefined) {
-          // As at a result: an ended line asks for nothing more.
-          this.line_retire(message.id);
-          this.requests.fail(this.ws, message.id, message.reason);
-        }
+        this.errorMessage_handle(message);
         break;
       default:
         break;

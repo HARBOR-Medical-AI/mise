@@ -882,6 +882,26 @@ export class ProcessHost implements SessionHost {
   }
 
   /**
+   * Builds the child argv and stdin payload for a ChRIS or Stratus session launch.
+   *
+   * @param record - Session record.
+   * @param launch - Launch parameters.
+   * @returns The child argument vector and stdin string.
+   */
+  private launchCommand_build(record: SessionRecord, launch: SessionLaunch): { /** Child argv. */ argv: string[]; /** Child stdin text. */ stdin: string } {
+    if (launch.kind === 'chris') {
+      const login: string = launch.token !== null ? '--auth-token-stdin' : '--saved-token';
+      const argv: string[] = [this.chellEntry, `${launch.user}@${launch.cubeUrl}`, '--daemon', login, '--no-logo'];
+      const stdin: string = launch.token !== null ? `${launch.token}\n` : '';
+      return { argv, stdin };
+    }
+    if (this.stratusEntry === null) return this.boot_end(record, 'failed', 'this porter has no stratus to start');
+    const argv: string[] = [this.stratusEntry, '--config', launch.configPath, ...(launch.spend ? ['--host-control=tasks'] : [])];
+    this.armed.set(record.identity, launch.spend);
+    return { argv, stdin: '' };
+  }
+
+  /**
    * Starts the child and waits for its berth to answer.
    *
    * @param token - The CUBE token the door minted, handed on stdin; null
@@ -893,12 +913,10 @@ export class ProcessHost implements SessionHost {
     const unverified: string | null = await this.unverified_read(record.identity);
     if (unverified !== null) return this.boot_end(record, 'failed', unverified);
     const { dirs, own }: SettledFolders = this.folders_take(record, launch);
-    if (launch.kind === 'stratus') {
+    if (launch.kind === 'stratus' && launch.door !== undefined) {
       // The door the session can be raised at: a READ session asks the person's password once and is MANAGE after (D14).
-      if (launch.door !== undefined) {
-        own[ELEVATION_URL_ENV] = launch.door.cubeUrl;
-        own[ELEVATION_USER_ENV] = launch.door.user;
-      }
+      own[ELEVATION_URL_ENV] = launch.door.cubeUrl;
+      own[ELEVATION_USER_ENV] = launch.door.user;
     }
     // Never porter's own environment: it holds the key that signs every door cookie (sessionEnv.ts).
     const env: NodeJS.ProcessEnv = sessionEnv_build(process.env, {
@@ -914,17 +932,7 @@ export class ProcessHost implements SessionHost {
     });
     // The greeter draws the brain itself, from the same frames; the boot's
     // own copy on stdout would stand a second, still brain under the rows.
-    let argv: string[];
-    let stdin: string = '';
-    if (launch.kind === 'chris') {
-      const login: string = launch.token !== null ? '--auth-token-stdin' : '--saved-token';
-      argv = [this.chellEntry, `${launch.user}@${launch.cubeUrl}`, '--daemon', login, '--no-logo'];
-      stdin = launch.token !== null ? `${launch.token}\n` : '';
-    } else {
-      if (this.stratusEntry === null) return this.boot_end(record, 'failed', 'this porter has no stratus to start');
-      argv = [this.stratusEntry, '--config', launch.configPath, ...(launch.spend ? ['--host-control=tasks'] : [])];
-      this.armed.set(record.identity, launch.spend);
-    }
+    const { argv, stdin } = this.launchCommand_build(record, launch);
     const child: SpawnedSession = this.spawner(process.execPath, argv, { env, stdio: ['pipe', 'pipe', 'pipe'] });
     record.child = child;
     const line_note = (channel: 'out' | 'err', raw: string): void => { bootLine_note(record, channel, raw); };

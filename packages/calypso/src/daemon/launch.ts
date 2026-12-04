@@ -312,6 +312,114 @@ function launchTerminals_offer(
 }
 
 /**
+ * Exits with the rival refusal lines if another daemon already holds `identity`.
+ *
+ * @param identity - Normalized session identity.
+ * @param connected - True when the session is connected to a live backend.
+ */
+async function rivalGuard_enforce(identity: string, connected: boolean): Promise<void> {
+  const rival: RivalStanding | null = await rival_read(identity);
+  if (rival === null) return;
+  const [refusal, hint] = rivalRefusal_lines(rival, connected ? ` ${identity}` : '');
+  console.error(chalk.red(refusal));
+  console.error(chalk.gray(hint));
+  process.exit(1);
+}
+
+/**
+ * Exits if `hostControl` is refused on `bindHost`.
+ *
+ * @param hostControl - Host control policy.
+ * @param bindHost - Bind host address.
+ */
+function hostControlGuard_enforce(hostControl: HostControlPolicy, bindHost: string): void {
+  const refusal: string | null = hostControl_guard(hostControl, bindHost);
+  if (refusal === null) return;
+  console.error(chalk.red(`[!] ${refusal}`));
+  process.exit(1);
+}
+
+/**
+ * Installs SIGINT/SIGTERM handlers and writes the attach note for `identity`.
+ *
+ * @param daemon - Launched daemon instance.
+ * @param identity - Normalized session identity.
+ * @param booted - ISO timestamp when the berth booted.
+ * @returns The path of the written attach note, or null when not written.
+ */
+function launchSignals_install(daemon: CalypsoDaemon, identity: string, booted: string): string | null {
+  const notePath: string | null = attachFile_write(attachNote_lines(identity, booted));
+  if (notePath !== null) process.once('SIGINT', (): void => { process.exit(0); });
+  process.once('SIGTERM', (): void => {
+    const cause: ClosingCause = closing_take(identity) ?? 'stop';
+    void daemon.closing_announce(cause).finally((): void => { process.exit(0); });
+  });
+  return notePath;
+}
+
+/** Inputs for printing the startup stack and address banner lines. */
+interface LaunchBannerPrintParams {
+  /** Backend identifier. */
+  backendId: Backend['id'];
+  /** Resolved ARGUS web bundle root, or null. */
+  webRoot: string | null;
+  /** WebSocket attach URL. */
+  url: string;
+  /** Active host-control policy. */
+  hostControl: HostControlPolicy;
+  /** Bound host address. */
+  bindHost: string;
+  /** Count of resumed jobs. */
+  resumed: number;
+  /** Normalized session identity. */
+  identity: string;
+  /** True when the session is connected. */
+  connected: boolean;
+  /** Attach token. */
+  token: string;
+  /** Path to the berth file. */
+  berthPath: string;
+  /** Display host name. */
+  displayHost: string;
+  /** Bound TCP port. */
+  port: number;
+  /** Attach note file path, or null. */
+  notePath: string | null;
+}
+
+/**
+ * Prints the startup stack and address banner lines for a newly listening daemon.
+ *
+ * @param params - Banner inputs.
+ */
+function launchBanner_print(params: LaunchBannerPrintParams): void {
+  const words: TokenWords = tokenWords_say(params.token, process.stdout.isTTY === true, params.berthPath);
+  const stackRows: StackBannerRow[] = stackBanner_rows(
+    versions_selectForBackend(versions_get(), params.backendId),
+    params.webRoot !== null ? webRootVersion_read(params.webRoot) : null,
+  );
+  const attachHint: string = params.connected ? ` ${params.identity}` : '';
+  for (const line of launchBanner_lines({
+    stackRows,
+    url: params.url,
+    build: buildHash_get(),
+    hostControl: params.hostControl,
+    bindHost: params.bindHost,
+    resumed: params.resumed,
+    identity: params.identity,
+    words,
+    berthPath: params.berthPath,
+    attachHint,
+    displayHost: params.displayHost,
+    port: params.port,
+    webRoot: params.webRoot,
+    notePath: params.notePath,
+  })) {
+    console.log(line);
+  }
+}
+
+/**
  * Starts the daemon over an engine and advertises it for same-user discovery.
  *
  * @param engine - The engine to host (already created and connected by boot).
@@ -333,112 +441,45 @@ export async function daemon_launch(
   beforeListen?: () => Promise<void>,
   options: DaemonLaunchOptions = {},
 ): Promise<DaemonLaunchInfo> {
-  // Force color into the engine's rendered text: no TTY here to auto-detect.
-  if (chalk.level < 1) {
-    chalk.level = 3;
-  }
-
-  // Key the berth by the identity this daemon hosts, so several daemons —
-  // one per identity — can advertise on one machine. A daemon with no restored
-  // session (disconnected standalone start) has the backend's disconnected
-  // identity, so it stays discoverable.
+  if (chalk.level < 1) chalk.level = 3;
   const backend: Backend = backend_get();
   const sessionIdentity: SessionIdentity = await backend.session.identity_get();
   const identity: string = identity_normalise(sessionIdentity.user, sessionIdentity.where);
 
-  // Guard against a split-brain second daemon for this identity: if one is
-  // already live, point the operator at it and refuse rather than host a rival
-  // and orphan the running one's berth. This covers both launch paths (chell
-  // --daemon and the standalone calypso binary), since both land here.
-  const rival: RivalStanding | null = await rival_read(identity);
-  if (rival !== null) {
-    const [refusal, hint] = rivalRefusal_lines(rival, sessionIdentity.connected ? ` ${identity}` : '');
-    console.error(chalk.red(refusal));
-    console.error(chalk.gray(hint));
-    process.exit(1);
-  }
-
-  if (beforeListen) {
-    await beforeListen();
-  }
+  await rivalGuard_enforce(identity, sessionIdentity.connected);
+  if (beforeListen) await beforeListen();
 
   const token: string = token_generate();
   const webRoot: string | null = launchWebRoot_resolve(options);
-  // Loopback is the posture; CALYPSO_BIND is a deliberate, per-launch
-  // opt-out for demos on a trusted network. The attach token still gates
-  // every session, but the web bundle and the wire become reachable from
-  // any host that can route here.
   const bindHost: string = process.env[BIND_ENV] ?? '127.0.0.1';
   const hostControl: HostControlPolicy = options.hostControl ?? HOST_CONTROL_OFF;
-  const refusal: string | null = hostControl_guard(hostControl, bindHost);
-  if (refusal !== null) {
-    console.error(chalk.red(`[!] ${refusal}`));
-    process.exit(1);
-  }
-  // The page this kernel starts beside, remembered now: a bundle rebuilt on
-  // disk later is served fresh while this process keeps its old code, and a
-  // surface compares its own stamp against this one to say so.
+  hostControlGuard_enforce(hostControl, bindHost);
   const surfaceBuild: WebRootBuild | null = webRoot !== null ? webRootBuild_read(webRoot) : null;
-  // The daemon's own code, fingerprinted now: read again on a slow clock and
-  // on every attach, and the answer pushed when it flips.
   let codeWatch: CodeWatch | null = null;
   const elevation: ElevationDoor | null = elevation_read(process.env);
   const daemon: CalypsoDaemon = launchDaemon_make(engine, { token, bindHost, webRoot, backend, hostControl, surfaceBuild, elevation }, (): void => { void codeWatch?.check().catch((): void => undefined); });
   if (elevation !== null) console.log(chalk.gray(`    MANAGE by password: ${elevation.user} may raise a surface of this session with their ChRIS password`));
   codeWatch = await codeWatch_start((stale: boolean): void => { daemon.stale_set(stale); }).catch((): null => null);
-  // The engine takes its sink and its surface through its own seam: output
-  // relays to the attached surfaces, and prompts, pipes, the shell and edits
-  // reach them (or this host, where a host-control tier allows).
   engine.sink_install(new DaemonSink(daemon));
   engine.surface_install(daemonSurface_create(daemon, hostControl));
-  // Jobs that were running when the daemon last stopped go on, or say why not.
   const resumed: number = engine.jobs_resume?.() ?? 0;
 
   const port: number = await daemon.start();
-  // The berth records where this daemon can actually be reached. Loopback is
-  // right for the ordinary case and wrong the moment CALYPSO_BIND opens the
-  // wire to the network: a berth copied to another machine, or an address
-  // pasted into `chell --remote --attach`, has to name a host that resolves
-  // from somewhere else.
-  // Every address printed or written below names this host once, and by
-  // its fully qualified name: a wildcard bind has no routable form, and the
-  // bare hostname resolves only inside its own search domain. Pasted on
-  // another machine, the qualified name still works.
   const displayHost: string = bindHost === '0.0.0.0' ? await hostFqdn_get() : bindHost;
   const url: string = `ws://${displayHost}:${String(port)}`;
   const booted: string = launchBerth_publish(daemon, identity, url, token);
-  // CALYPSO_NO_PTY=1 makes a daemon a machine with no ptys, so the fallback can be exercised where a pty builds.
   const ptySpawn: PtySpawn | null = process.env[NO_PTY_ENV] === '1' ? null : await ptySpawn_load();
   launchTerminals_offer(daemon, ptySpawn, identity, port, token, bindHost, options);
 
-  // The boot animation keeps repainting this terminal, and scrollback dies with
-  // the next clear. The same addresses go to a file so they can be read back
-  // without fighting either.
-  // The note outlives the daemon, as its record does (no process unlinks either; see berth.ts), so it holds no
-  // credential: who the daemon was and where to ask what is running now.
-  const notePath: string | null = attachFile_write(attachNote_lines(identity, booted));
-  if (notePath !== null) process.once('SIGINT', (): void => { process.exit(0); });
-  // Ended from outside (a porter's restart or end, a plain kill): every
-  // surface is told why before the process goes, from the reason the host
-  // left beside the berth, so a dropped wire is never mistaken for a crash.
-  process.once('SIGTERM', (): void => {
-    const cause: ClosingCause = closing_take(identity) ?? 'stop';
-    void daemon.closing_announce(cause).finally((): void => { process.exit(0); });
-  });
-
-  // The token is printed where somebody reads it off a terminal, and nowhere else: sent to a log, these lines name where it is kept.
-  const words: TokenWords = tokenWords_say(token, process.stdout.isTTY === true, berth_path(identity));
-  const stackRows: StackBannerRow[] = stackBanner_rows(versions_selectForBackend(versions_get(), backend.id), webRoot !== null ? webRootVersion_read(webRoot) : null);
-  const attachHint: string = sessionIdentity.connected ? ` ${identity}` : '';
-  for (const line of launchBanner_lines({ stackRows, url, build: buildHash_get(), hostControl, bindHost, resumed, identity, words, berthPath: berth_path(identity), attachHint, displayHost, port, webRoot, notePath })) {
-    console.log(line);
-  }
+  const notePath: string | null = launchSignals_install(daemon, identity, booted);
+  const berthPath: string = berth_path(identity);
+  launchBanner_print({ backendId: backend.id, webRoot, url, hostControl, bindHost, resumed, identity, connected: sessionIdentity.connected, token, berthPath, displayHost, port, notePath });
 
   return {
     identity,
     url,
     token,
-    berthPath: berth_path(identity),
+    berthPath,
     argusUrl: webRoot !== null ? `http://${displayHost}:${String(port)}/?token=${token}` : null,
     daemon,
     hostControl,

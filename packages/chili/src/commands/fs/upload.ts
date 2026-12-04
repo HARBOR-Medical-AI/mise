@@ -266,7 +266,57 @@ async function directoryTargets_derive(localPaths: readonly string[], remotePath
 }
 
 /**
- * Uploads files and optionally emits structured progress events.
+ * Resolves the upload progress percent for `current` of `total` files.
+ *
+ * @param current - Count of settled files.
+ * @param total - Total file count.
+ * @returns Percentage between 0 and 100.
+ */
+function uploadPercent_compute(current: number, total: number): number {
+  return total === 0 ? 100 : (current / total) * 100;
+}
+
+/**
+ * Resolves the terminal phase and status for `summary`.
+ *
+ * @param summary - Completed upload summary.
+ * @returns The phase (`complete` or `failed`) and status (`done` or `error`).
+ */
+function uploadCompletionState_resolve(
+  summary: UploadSummary,
+): { /** Terminal upload phase. */ phase: "complete" | "failed"; /** Terminal upload status. */ status: "done" | "error" } {
+  const succeeded: boolean = summary.failedCount === 0 && summary.cancelledCount === 0;
+  return {
+    phase: succeeded ? "complete" : "failed",
+    status: succeeded ? "done" : "error",
+  };
+}
+
+/**
+ * Updates `summary` when one file settles in the transfer pool.
+ *
+ * @param settled - Transfer pool item settlement outcome.
+ * @param summary - Mutable upload summary.
+ * @param options - Upload options.
+ */
+function uploadFile_settle(
+  settled: TransferSettled<UploadFileInfo, number>,
+  summary: UploadSummary,
+  options: UploadOptions,
+): void {
+  if (settled.ok) {
+    summary.transferredCount++;
+    summary.transferSize += settled.value;
+  } else {
+    summary.failedCount++;
+    summary.failedPaths.push(settled.item.hostPath);
+    uploadNotice_emit(options, `Error uploading ${settled.item.hostPath}: ${settled.reason}`, "err");
+  }
+}
+
+/**
+ * Uploads files or directories with progress tracking.
+ *
  * @param localPath - Local path (file or directory) or a host-local glob.
  * @param remotePath - Remote ChRIS path.
  * @param options - Upload options, including an optional progress callback.
@@ -305,7 +355,8 @@ export async function files_uploadWithProgress(
 
   // Asked and settled before the first file is sent: a "no" at the second
   // of two folders must not leave the first already uploaded.
-  const plan: UploadPlan = await uploadPlan_make(await directoryTargets_derive(localPaths, resolvedRemote), options.force ? null : (options.confirm ?? prompt_confirmOrThrow));
+  const confirmHandler = options.force ? null : (options.confirm ?? prompt_confirmOrThrow);
+  const plan: UploadPlan = await uploadPlan_make(await directoryTargets_derive(localPaths, resolvedRemote), confirmHandler);
 
   // Upload files
   const summary: UploadSummary = {
@@ -329,54 +380,51 @@ export async function files_uploadWithProgress(
     label: "Uploading files",
     current: 0,
     total: fileList.length,
-    percent: fileList.length === 0 ? 100 : 0,
+    percent: uploadPercent_compute(0, fileList.length),
     unit: "files",
     status: "running",
   });
 
   let settledCount: number = 0;
-  const result: TransferPoolResult<UploadFileInfo, number> = await transferPool_run(fileList, (file: UploadFileInfo): Promise<number> => uploadFile_send(file, plan), {
-    jobs: options.jobs ?? TRANSFER_JOBS_DEFAULT,
-    ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    onSettled: (settled: TransferSettled<UploadFileInfo, number>): void => {
-      settledCount++;
-      if (settled.ok) {
-        summary.transferredCount++;
-        summary.transferSize += settled.value;
-      } else {
-        summary.failedCount++;
-        summary.failedPaths.push(settled.item.hostPath);
-        uploadNotice_emit(options, `Error uploading ${settled.item.hostPath}: ${settled.reason}`, "err");
-      }
-      options.onProgress?.({
-        operation: "upload",
-        kind: "transfer",
-        phase: "transferring",
-        label: "Uploading files",
-        current: settledCount,
-        total: fileList.length,
-        percent: fileList.length === 0 ? 100 : (settledCount / fileList.length) * 100,
-        unit: "files",
-        status: "running",
-      });
+  const result: TransferPoolResult<UploadFileInfo, number> = await transferPool_run(
+    fileList,
+    (file: UploadFileInfo): Promise<number> => uploadFile_send(file, plan),
+    {
+      jobs: options.jobs ?? TRANSFER_JOBS_DEFAULT,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      onSettled: (settled: TransferSettled<UploadFileInfo, number>): void => {
+        settledCount++;
+        uploadFile_settle(settled, summary, options);
+        options.onProgress?.({
+          operation: "upload",
+          kind: "transfer",
+          phase: "transferring",
+          label: "Uploading files",
+          current: settledCount,
+          total: fileList.length,
+          percent: uploadPercent_compute(settledCount, fileList.length),
+          unit: "files",
+          status: "running",
+        });
+      },
     },
-  });
+  );
   summary.cancelledCount = result.cancelled.length;
-
   summary.endTime = Date.now();
   summary.duration = (summary.endTime - summary.startTime) / 1000; // seconds
   summary.speed = summary.transferSize / summary.duration; // bytes per second
 
+  const completion = uploadCompletionState_resolve(summary);
   options.onProgress?.({
     operation: "upload",
     kind: "transfer",
-    phase: summary.failedCount === 0 && summary.cancelledCount === 0 ? "complete" : "failed",
+    phase: completion.phase,
     label: "Upload complete",
     current: summary.transferredCount,
     total: summary.totalFiles,
-    percent: summary.totalFiles === 0 ? 100 : (summary.transferredCount / summary.totalFiles) * 100,
+    percent: uploadPercent_compute(summary.transferredCount, summary.totalFiles),
     unit: "files",
-    status: summary.failedCount === 0 && summary.cancelledCount === 0 ? "done" : "error",
+    status: completion.status,
   });
 
   return summary;

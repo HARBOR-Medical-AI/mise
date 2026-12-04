@@ -312,6 +312,23 @@ export class BaseGroupHandler {
   }
 
   /**
+   * Checks, confirms (unless `force`), and deletes a single resource ID.
+   *
+   * @param id - Resource ID to delete.
+   * @param force - True to skip confirmation prompt.
+   */
+  private async resourceItem_checkAndDelete(id: number, force: boolean): Promise<void> {
+    const searchResults: FilteredResourceData | null =
+      await this.chrisObjectResolved.asset.resources_listAndFilterByOptions({ id });
+    chiliLog(border_draw(`checking ${this.assetName} id ${id} ... ${this.msg_OKorNot(searchResults)}`));
+    if (!force && !(await this.user_confirmContinuation(id, "delete"))) {
+      return;
+    }
+    await this.chrisObjectResolved.asset.resourceItem_delete(id);
+    border_draw(`deleting ${this.assetName} id ${id} ... ${this.msg_OKorNot(true)}`);
+  }
+
+  /**
    * Deletes ChRIS resources by their IDs.
    *
    * @param IDs - An array of resource IDs to delete.
@@ -319,33 +336,9 @@ export class BaseGroupHandler {
    * @returns A Promise resolving to true on success, false on failure.
    */
   async resources_delete(IDs: number[], force: boolean): Promise<boolean> {
-    let delop: boolean = true;
-    let confirm: boolean = false;
-    let title: string = "";
-    let OKorNot: string = "";
     for (const id of IDs) {
       try {
-        const searchResults: FilteredResourceData | null =
-          await this.chrisObjectResolved.asset.resources_listAndFilterByOptions({
-            id: id,
-          });
-        chiliLog(
-          border_draw(
-            `checking ${this.assetName} id ${id} ... ${this.msg_OKorNot(
-              searchResults
-            )}`
-          )
-        );
-        if (!force) {
-          confirm = await this.user_confirmContinuation(id, "delete");
-          if (!confirm) {
-            continue;
-          }
-        }
-        delop = await this.chrisObjectResolved.asset.resourceItem_delete(id);
-        border_draw(
-          `deleting ${this.assetName} id ${id} ... ${this.msg_OKorNot(true)}`
-        );
+        await this.resourceItem_checkAndDelete(id, force);
       } catch (error: unknown) {
         chiliErrLog(`${error}`);
         return false;

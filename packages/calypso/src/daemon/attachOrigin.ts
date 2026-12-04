@@ -50,6 +50,27 @@ function origin_parse(text: string): string | null {
   }
 }
 
+const FORBIDDEN_HOST_CHARS_RE: RegExp = /[/?#@]/;
+
+/**
+ * Parses `host` as an `http://` URL and returns its origin when it is a bare host(:port), or null.
+ *
+ * @param host - Upgrade request `Host` header.
+ * @returns The spoken origin, or null when `host` is not a plain host(:port).
+ */
+function spokenHostOrigin_parse(host: string): string | null {
+  if (FORBIDDEN_HOST_CHARS_RE.test(host)) return null;
+  let spoken: URL;
+  try {
+    spoken = new URL(`http://${host}`);
+  } catch {
+    return null;
+  }
+  const hasExtras: boolean = Boolean(spoken.username || spoken.password || spoken.search || spoken.hash);
+  if (spoken.pathname !== '/' || hasExtras) return null;
+  return spoken.origin;
+}
+
 /**
  * Whether an attach may go on, by where it says it came from.
  *
@@ -70,16 +91,8 @@ export function attachOrigin_allowed(origin: string | string[] | undefined, host
   // One origin, as a browser serializes it; anything else was written by hand.
   if (Array.isArray(origin) || origin_parse(origin) !== origin) return false;
   if (named.includes(origin)) return true;
-  if (host === undefined || host === '') return false;
-  let spoken: URL;
-  try {
-    spoken = new URL(`http://${host}`);
-  } catch {
-    return false;
-  }
-  // A Host that is more than a host and a port is not compared at all.
-  if (spoken.pathname !== '/' || spoken.username !== '' || spoken.password !== '' || spoken.search !== '' || spoken.hash !== '' || host.includes('/') || host.includes('?') || host.includes('#') || host.includes('@')) return false;
-  return origin === spoken.origin;
+  if (!host) return false;
+  return origin === spokenHostOrigin_parse(host);
 }
 
 /** The one WebSocket version a browser speaks, and the only one this daemon takes. */

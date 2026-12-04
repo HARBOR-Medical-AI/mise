@@ -57,6 +57,33 @@ export function options_convertToParams(
 }
 
 /**
+ * Resolves the base directory for a relative ChRIS path from `optionPath` or the active context.
+ *
+ * @param optionPath - Explicit `--path` option value, if any.
+ * @returns The resolved leading-slash base directory.
+ */
+async function relativeBaseDir_resolve(optionPath: string | undefined): Promise<string> {
+  const rawBase: string = optionPath ? optionPath : ((await chrisContext.current_get(Context.ChRISfolder)) || "/");
+  return rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
+}
+
+/**
+ * Resolves `logicalPath` to its physical location, pushing `errorMessage` and falling back to `logicalPath` on failure.
+ *
+ * @param logicalPath - Logical ChRIS path.
+ * @param errorMessage - Error message pushed onto `errorStack` when resolution fails.
+ * @returns The resolved physical path or `logicalPath` fallback.
+ */
+async function physicalPath_resolveOrFallback(logicalPath: string, errorMessage: string): Promise<string> {
+  const physicalResult: Result<string> = await logicalPath_resolve(logicalPath);
+  if (!physicalResult.ok) {
+    errorStack.stack_push('error', errorMessage);
+    return logicalPath;
+  }
+  return physicalResult.value;
+}
+
+/**
  * Resolves a ChRIS filesystem path based on various inputs.
  *
  * This function builds the logical path from inputs, then converts it to
@@ -70,55 +97,19 @@ export async function path_resolveChrisFs(
   fileIdentifier: string | undefined,
   options: { path?: string; name?: string }
 ): Promise<string> {
-  // 1. Build the logical path first
-  let logicalPath: string;
-
   if (fileIdentifier && fileIdentifier.startsWith('/')) {
-    // Absolute path provided
-    logicalPath = fileIdentifier.replace(/\/\//g, '/');
-  } else {
-    // Relative path - determine base directory
-    let baseDir: string;
-    if (options.path) {
-      baseDir = options.path;
-    } else {
-      const currentContext: string | null = await chrisContext.current_get(Context.ChRISfolder);
-      baseDir = currentContext || "/";
-    }
-
-    if (!baseDir.startsWith('/')) {
-      baseDir = `/${baseDir}`;
-    }
-
-    // Determine the path fragment to join
-    let pathFragment: string;
-    if (options.name) {
-      pathFragment = options.name;
-    } else if (fileIdentifier) {
-      pathFragment = fileIdentifier;
-    } else {
-      // No fileIdentifier or name - use current directory as logical path
-      logicalPath = baseDir.replace(/\/\//g, '/');
-      // Convert to physical and return
-      const physicalResult: Result<string> = await logicalPath_resolve(logicalPath);
-      if (!physicalResult.ok) {
-        errorStack.stack_push('error', 'Failed to resolve current directory to physical location');
-        return logicalPath; // Fallback to logical
-      }
-      return physicalResult.value;
-    }
-
-    logicalPath = path.posix.join(baseDir, pathFragment).replace(/\/\/\//g, '/');
+    const logicalPath: string = fileIdentifier.replace(/\/\//g, '/');
+    return physicalPath_resolveOrFallback(logicalPath, `Failed to resolve logical path '${logicalPath}' to physical location`);
   }
 
-  // 2. Convert logical path to physical path
-  const physicalResult: Result<string> = await logicalPath_resolve(logicalPath);
-
-  if (!physicalResult.ok) {
-    errorStack.stack_push('error', `Failed to resolve logical path '${logicalPath}' to physical location`);
-    return logicalPath; // Fallback to using logical path directly
+  const baseDir: string = await relativeBaseDir_resolve(options.path);
+  const pathFragment: string | undefined = options.name || fileIdentifier;
+  if (!pathFragment) {
+    const logicalPath: string = baseDir.replace(/\/\//g, '/');
+    return physicalPath_resolveOrFallback(logicalPath, 'Failed to resolve current directory to physical location');
   }
 
-  return physicalResult.value;
+  const logicalPath: string = path.posix.join(baseDir, pathFragment).replace(/\/\/\//g, '/');
+  return physicalPath_resolveOrFallback(logicalPath, `Failed to resolve logical path '${logicalPath}' to physical location`);
 }
 

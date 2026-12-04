@@ -81,6 +81,25 @@ export class PluginGroupHandler {
   }
 
   /**
+   * Prompts (unless `force`) and deletes a single plugin item.
+   *
+   * @param item - Plugin record to delete.
+   * @param force - True to skip confirmation prompt.
+   */
+  private async pluginItem_delete(item: Record<string, unknown>, force: boolean): Promise<void> {
+    chiliLog(`Preparing to delete Plugin: ID=${item.id}, Name=${item.name}, Version=${item.version}`);
+    if (!force && !(await prompt_confirm(`Are you sure you want to delete plugin ${item.name} (ID: ${item.id})?`))) {
+      return;
+    }
+    const success: boolean = await plugin_deleteById(item.id as number);
+    if (success) {
+      chiliLog(`Deleted plugin ${item.id}`);
+    } else {
+      chiliErrLog(`Failed to delete plugin ${item.id}`);
+    }
+  }
+
+  /**
    * Deletes plugins using the new command logic.
    * Supports batch deletion using ++ separator.
    */
@@ -94,22 +113,8 @@ export class PluginGroupHandler {
         chiliLog(`No plugins found matching: ${search.raw}`);
         continue;
       }
-
       for (const item of items) {
-        // Show item info - reusing table_display for single item details if possible, or simple log
-        chiliLog(`Preparing to delete Plugin: ID=${item.id}, Name=${item.name}, Version=${item.version}`);
-
-        if (!options.force) {
-           const confirmed: boolean = await prompt_confirm(`Are you sure you want to delete plugin ${item.name} (ID: ${item.id})?`);
-           if (!confirmed) continue;
-        }
-
-        const success: boolean = await plugin_deleteById(item.id as number);
-        if (success) {
-            chiliLog(`Deleted plugin ${item.id}`);
-        } else {
-            chiliErrLog(`Failed to delete plugin ${item.id}`);
-        }
+        await this.pluginItem_delete(item, Boolean(options.force));
       }
     }
   }

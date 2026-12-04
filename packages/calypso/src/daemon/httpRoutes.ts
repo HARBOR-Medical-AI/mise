@@ -201,6 +201,83 @@ export class DaemonHttp {
   }
 
   /**
+   * Answers a `/vfs?progress=...` or `/vfs?cancel=...` download status/stop request.
+   *
+   * @param asked - Requested download id.
+   * @param stopping - True when the request cancels the download.
+   * @param response - HTTP response to write.
+   */
+  private vfsDownloadQuery_answer(asked: string, stopping: boolean, response: ServerResponse): void {
+    const id: string | null = downloadId_valid(asked) ? asked : null;
+    if (id !== null && stopping) this.downloads.cancel(id);
+    const report: DownloadReport | null = id === null ? null : this.downloads.report(id);
+    response.writeHead(report === null ? 404 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    response.end(JSON.stringify(report ?? { reason: 'no such download' }));
+  }
+
+  /**
+   * Reads a file whole through `read` and writes the HTTP response or refusal.
+   *
+   * @param read - Engine file reader.
+   * @param filePath - Path of the file to read.
+   * @param method - HTTP method (`GET` or `HEAD`).
+   * @param download - True when `Content-Disposition: attachment` should be set.
+   * @param response - HTTP response to write.
+   * @param refuse - Refusal writer.
+   */
+  private async vfsBuffered_serve(
+    read: (path: string) => Promise<Buffer>,
+    filePath: string,
+    method: string | undefined,
+    download: boolean,
+    response: ServerResponse,
+    refuse: (status: number, message: string) => void,
+  ): Promise<void> {
+    try {
+      const bytes: Buffer = await read(filePath);
+      response.writeHead(200, vfsHeaders_build(filePath, download, bytes.length));
+      response.end(method === 'HEAD' ? undefined : bytes);
+    } catch (error: unknown) {
+      // The kernel says why it refused (status and a line); the route
+      // passes both on. It used to answer 404 for everything, and a
+      // surface could only say REFUSED.
+      const status: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'status') : undefined;
+      const reason: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'reason') : undefined;
+      if (typeof status === 'number' && typeof reason === 'string') {
+        refuse(status, reason);
+        return;
+      }
+      refuse(404, 'not found');
+    }
+  }
+
+  /**
+   * Serves a validated `GET`/`HEAD` file request via streaming or buffered read.
+   *
+   * @param method - HTTP method.
+   * @param query - Parsed URL query parameters.
+   * @param response - HTTP response to write.
+   * @param refuse - Refusal writer.
+   */
+  private async vfsFile_serve(
+    method: string | undefined,
+    query: URLSearchParams,
+    response: ServerResponse,
+    refuse: (status: number, message: string) => void,
+  ): Promise<void> {
+    const filePath: string | null = query.get('path');
+    const read = this.engine.file_read?.bind(this.engine);
+    if (!filePath || read === undefined) { refuse(404, 'not found'); return; }
+    const open = this.engine.file_stream?.bind(this.engine);
+    const shouldStream: boolean = method === 'GET' || (method === 'HEAD' && query.get('probe') === '1');
+    if (open !== undefined && shouldStream) {
+      await this.vfs_stream(open, filePath, query, response, refuse);
+      return;
+    }
+    await this.vfsBuffered_serve(read, filePath, method, query.get('download') === '1', response, refuse);
+  }
+
+  /**
    * Serves one ChRIS file's bytes over HTTP: `GET /vfs?path=...&token=...`.
    *
    * The route exists so browser surfaces can render file content natively
@@ -223,10 +300,7 @@ export class DaemonHttp {
       response.end(message);
     };
     const query: URLSearchParams = new URL(request.url ?? '/', 'http://localhost').searchParams;
-    if (!token_matches(this.token, query.get('token') ?? '')) {
-      refuse(404, 'not found');
-      return;
-    }
+    if (!token_matches(this.token, query.get('token') ?? '')) { refuse(404, 'not found'); return; }
     // A download's stop changes something, and so is a POST: a GET changes nothing here, which is what
     // lets a door in front ask only a request that is not a GET where it came from.
     const stopping: boolean = query.has('cancel');
@@ -236,10 +310,7 @@ export class DaemonHttp {
       refuse(400, 'one of progress or cancel, once');
       return;
     }
-    if (request.method === 'POST' && !stopping) {
-      await this.vfs_receive(request, response, query, refuse);
-      return;
-    }
+    if (request.method === 'POST' && !stopping) { await this.vfs_receive(request, response, query, refuse); return; }
     if (stopping && request.method !== 'POST') {
       response.setHeader('allow', 'POST');
       refuse(405, 'a download is stopped by POST');
@@ -251,41 +322,8 @@ export class DaemonHttp {
     }
     // A download's progress, and its stop: the surface asks by its own id.
     const asked: string | null = query.get('progress') ?? query.get('cancel');
-    if (asked !== null) {
-      const id: string | null = downloadId_valid(asked) ? asked : null;
-      if (id !== null && stopping) this.downloads.cancel(id);
-      const report: DownloadReport | null = id === null ? null : this.downloads.report(id);
-      response.writeHead(report === null ? 404 : 200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify(report ?? { reason: 'no such download' }));
-      return;
-    }
-    const filePath: string | null = query.get('path');
-    const read = this.engine.file_read?.bind(this.engine);
-    if (filePath === null || filePath.length === 0 || read === undefined) {
-      refuse(404, 'not found');
-      return;
-    }
-    const open = this.engine.file_stream?.bind(this.engine);
-    // A download's probe asks by HEAD: the file's headers, its bytes held.
-    if (open !== undefined && (request.method === 'GET' || (request.method === 'HEAD' && query.get('probe') === '1'))) {
-      await this.vfs_stream(open, filePath, query, response, refuse);
-      return;
-    }
-    try {
-      const bytes: Buffer = await read(filePath);
-      response.writeHead(200, vfsHeaders_build(filePath, query.get('download') === '1', bytes.length));
-      response.end(request.method === 'HEAD' ? undefined : bytes);
-    } catch (error: unknown) {
-      // The kernel says why it refused (status and a line); the route
-      // passes both on. It used to answer 404 for everything, and a
-      // surface could only say REFUSED.
-      const named: { status?: unknown; reason?: unknown } = error as { status?: unknown; reason?: unknown };
-      if (typeof named.status === 'number' && typeof named.reason === 'string') {
-        refuse(named.status, named.reason);
-        return;
-      }
-      refuse(404, 'not found');
-    }
+    if (asked !== null) { this.vfsDownloadQuery_answer(asked, stopping, response); return; }
+    await this.vfsFile_serve(request.method, query, response, refuse);
   }
 
   /**

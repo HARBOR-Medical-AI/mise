@@ -98,6 +98,26 @@ export class FeedGroupHandler {
   }
 
   /**
+   * Prompts (unless `force`) and deletes a single feed item.
+   *
+   * @param item - Feed record to delete.
+   * @param force - True to skip confirmation prompt.
+   */
+  private async feedItem_delete(item: Record<string, unknown>, force: boolean): Promise<void> {
+    chiliLog(`Preparing to delete Feed: ID=${item.id}, Name=${item.name}`);
+    if (!force && !(await prompt_confirm(`Are you sure you want to delete feed ${item.name} (ID: ${item.id})?`))) {
+      return;
+    }
+    const id: number = typeof item.id === "number" ? item.id : Number(item.id);
+    const success: boolean = await feed_deleteById(id);
+    if (success) {
+      chiliLog(`Deleted feed ${item.id}`);
+    } else {
+      chiliErrLog(`Failed to delete feed ${item.id}`);
+    }
+  }
+
+  /**
    * Deletes feeds using the new command logic.
    * @param searchable - A string resolving to feed IDs.
    * @param options - CLI options, including --force.
@@ -110,22 +130,8 @@ export class FeedGroupHandler {
         chiliLog(`No feeds found matching: ${searchPart}`);
         continue;
       }
-
       for (const item of items) {
-        chiliLog(`Preparing to delete Feed: ID=${item.id}, Name=${item.name}`);
-
-        if (!options.force) {
-           const confirmed: boolean = await prompt_confirm(`Are you sure you want to delete feed ${item.name} (ID: ${item.id})?`);
-           if (!confirmed) continue;
-        }
-
-        const id: number = typeof item.id === "number" ? item.id : Number(item.id);
-        const success: boolean = await feed_deleteById(id);
-        if (success) {
-            chiliLog(`Deleted feed ${item.id}`);
-        } else {
-            chiliErrLog(`Failed to delete feed ${item.id}`);
-        }
+        await this.feedItem_delete(item, Boolean(options.force));
       }
     }
   }

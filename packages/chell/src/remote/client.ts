@@ -414,30 +414,27 @@ async function remoteOneShot_run(engine: RemoteEngine, berth: Berth, headers: Re
 }
 
 /**
- * Greets an interactive attach: the session's art, the daemon's own
- * versions and build, whether its code moved, and its host control.
+ * Prints the session's splash art if `splash` is enabled and the backend provides lines.
  *
- * @param engine - The attached engine.
- * @param berth - The berth attached to.
- * @param splash - Whether, and how, to draw the session's art.
+ * @param engine - Attached remote engine.
+ * @param splash - Splash rendering options.
  */
-function remoteGreeting_print(engine: RemoteEngine, berth: Berth, splash: RemoteRunOptions['splash']): void {
-  // The splash is the session's composition, known only now: the brain for
-  // ChRIS, the Trusted Domain mark for stratus, nothing for another backend.
-  if (splash !== undefined) {
-    const art: string[] = splashLines_render(engine.backend_get(), splash.colorize);
-    if (art.length > 0) {
-      for (const line of art) console.log(line);
-      console.log('');
-    }
-  }
+function remoteSplash_print(engine: RemoteEngine, splash: RemoteRunOptions['splash']): void {
+  if (splash === undefined) return;
+  const art: string[] = splashLines_render(engine.backend_get(), splash.colorize);
+  if (art.length === 0) return;
+  for (const line of art) console.log(line);
+  console.log('');
+}
 
-  // Greet with the daemon's own reported versions and build hash; a daemon
-  // that predates the handshake field falls back to the local install's.
-  // The daemon console skips the greeting: it sits on the daemon's own
-  // terminal, directly under the banner the daemon just printed.
-  const stack: DaemonStack | undefined = engine.daemonStack();
-  const onDaemonTerminal: boolean = process.env[CONSOLE_ENV] === '1';
+/**
+ * Prints the welcome line and stack banner rows when not running on the daemon's own console.
+ *
+ * @param stack - Daemon-reported stack versions.
+ * @param berth - Attached berth.
+ * @param onDaemonTerminal - True when running on the daemon's own console.
+ */
+function remoteWelcomeAndStack_print(stack: DaemonStack | undefined, berth: Berth, onDaemonTerminal: boolean): void {
   if (!onDaemonTerminal) {
     const welcome: string = stack !== undefined
       ? welcomeLine_compose('chell', stack.chell, stack.build)
@@ -446,20 +443,30 @@ function remoteGreeting_print(engine: RemoteEngine, berth: Berth, splash: Remote
   }
   console.log(chalk.green(`[+] Attached to CALYPSO daemon ${berth.identity} at ${berth.url}`));
   if (stack !== undefined && !onDaemonTerminal) {
-    // Banner the daemon's whole stack, every package written out in full;
-    // older daemons report only chell and calypso, and get only those rows.
     for (const row of stackBanner_rows(stack)) {
       console.log(`    ${stackBannerRow_paint(row, { name: chalk.bold.cyan, phrase: chalk.white, version: chalk.gray })}`);
     }
   }
+}
+
+/**
+ * Greets an interactive attach: the session's art, the daemon's own
+ * versions and build, whether its code moved, and its host control.
+ *
+ * @param engine - The attached engine.
+ * @param berth - The berth attached to.
+ * @param splash - Whether, and how, to draw the session's art.
+ */
+function remoteGreeting_print(engine: RemoteEngine, berth: Berth, splash: RemoteRunOptions['splash']): void {
+  remoteSplash_print(engine, splash);
+  const stack: DaemonStack | undefined = engine.daemonStack();
+  const onDaemonTerminal: boolean = process.env[CONSOLE_ENV] === '1';
+  remoteWelcomeAndStack_print(stack, berth, onDaemonTerminal);
   const buildWarning: string | null = stack !== undefined ? buildMismatch_line(buildHash_get(), stack.build) : null;
   if (buildWarning !== null) console.log(chalk.yellow(buildWarning));
-  // The daemon's own word on itself: its disk code moved since it started.
   if (engine.daemonStale) for (const line of staleLines_render(surfaceNews_read())) console.log(chalk.yellow(line));
   const hostControl: string[] = engine.hostControl ?? [];
   if (hostControl.length > 0) {
-    // The daemon acts on its own host: `!`, pipes, and the disk are the
-    // daemon's, not this machine's. Said once here, and on every prompt.
     console.log(chalk.yellow(`[!] HOST CONTROL: ${hostControl.join(' ')} — ${hostControl_phrase(hostControl)}`));
   }
   console.log(chalk.gray("    Type 'exit' to detach.\n"));

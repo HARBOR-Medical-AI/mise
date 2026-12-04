@@ -53,6 +53,67 @@ function colorStyle_apply(text: string, style: ColorStyle): string {
 }
 
 /**
+ * Resolves the icon prefix for `type` when icons are enabled in `config`.
+ *
+ * @param config - Loaded color configuration.
+ * @param type - Item type key.
+ * @returns The icon prefix with trailing space, or empty string.
+ */
+function itemIcon_resolve(config: ColorConfig, type: string): string {
+  if (!config.icons || !config.icons.enabled) return '';
+  const iconKey: string = Object.prototype.hasOwnProperty.call(config.icons, type) ? type : 'file';
+  const iconValue: unknown = Reflect.get(config.icons, iconKey);
+  return (typeof iconValue === 'string' ? iconValue : '') + ' ';
+}
+
+/**
+ * Looks up a matching `ColorStyle` in `specialPaths` by `fullPath`, `name`, or `/${name}`.
+ *
+ * @param specialPaths - Special path styles map.
+ * @param name - Item name.
+ * @param fullPath - Full path, if provided.
+ * @returns The matching `ColorStyle`, or null.
+ */
+function specialPathStyle_find(specialPaths: Record<string, ColorStyle>, name: string, fullPath: string | undefined): ColorStyle | null {
+  if (fullPath && Object.prototype.hasOwnProperty.call(specialPaths, fullPath)) return specialPaths[fullPath];
+  if (Object.prototype.hasOwnProperty.call(specialPaths, name)) return specialPaths[name];
+  if (Object.prototype.hasOwnProperty.call(specialPaths, `/${name}`)) return specialPaths[`/${name}`];
+  return null;
+}
+
+/**
+ * Formats `name` and optional `icon` with a `ColorStyle`.
+ *
+ * @param name - Item name.
+ * @param icon - Icon prefix.
+ * @param style - Color style to apply.
+ * @returns The styled text.
+ */
+function styleWithIcon_format(name: string, icon: string, style: ColorStyle): string {
+  const styled: string = colorStyle_apply(name, style);
+  return icon ? colorStyle_apply(icon, style) + styled : styled;
+}
+
+/**
+ * Formats a versioned or builtin plugin item (`type === 'plugin'`).
+ *
+ * @param name - Plugin name.
+ * @param icon - Icon prefix.
+ * @returns The colorized plugin string.
+ */
+function pluginItem_colorize(name: string, icon: string): string {
+  if (name.includes('-v')) {
+    const lastVIndex: number = name.lastIndexOf('-v');
+    const pluginName: string = name.substring(0, lastVIndex);
+    const version: string = name.substring(lastVIndex);
+    const iconStyled: string = icon ? chalk.green.bold(icon) : '';
+    return iconStyled + chalk.green.bold(pluginName) + chalk.green.dim(version);
+  }
+  const iconStyled: string = icon ? chalk.greenBright.bold(icon) : '';
+  return iconStyled + chalk.greenBright.bold(name);
+}
+
+/**
  * Gets the colorized text for a file system item based on its type.
  *
  * @param name - The name of the item.
@@ -66,69 +127,14 @@ export function fileSystemItem_colorize(
   fullPath?: string
 ): string {
   const config: ColorConfig = colorConfig_load();
-
-  let icon: string = '';
-  if (config.icons && config.icons.enabled) {
-    const iconKey: string = type in config.icons ? type : 'file';
-    const iconValue: unknown = Reflect.get(config.icons, iconKey);
-    icon = (typeof iconValue === 'string' ? iconValue : '') + ' ';
-  }
-
-  if (fullPath && config.specialPaths[fullPath]) {
-    const styled: string = colorStyle_apply(name, config.specialPaths[fullPath]);
-    return icon ? colorStyle_apply(icon, config.specialPaths[fullPath]) + styled : styled;
-  }
-
-  // Fallback: check if the name itself is a special path key
-  if (config.specialPaths[name]) {
-    const styled: string = colorStyle_apply(name, config.specialPaths[name]);
-    return icon ? colorStyle_apply(icon, config.specialPaths[name]) + styled : styled;
-  }
-
-  // Fallback: check if /name is a special path key
-  if (config.specialPaths[`/${name}`]) {
-    const styled: string = colorStyle_apply(name, config.specialPaths[`/${name}`]);
-    return icon ? colorStyle_apply(icon, config.specialPaths[`/${name}`]) + styled : styled;
-  }
-
-  // Special handling for plugins with versions: color version part differently
-  if (type === 'plugin' && name.includes('-v')) {
-    const lastVIndex: number = name.lastIndexOf('-v');
-    const pluginName: string = name.substring(0, lastVIndex);
-    const version: string = name.substring(lastVIndex);
-
-    // Plugin name in bold green, version in dim green
-    const nameStyled: string = chalk.green.bold(pluginName);
-    const versionStyled: string = chalk.green.dim(version);
-    const iconStyled: string = icon ? chalk.green.bold(icon) : '';
-
-    return iconStyled + nameStyled + versionStyled;
-  }
-
-  // Special handling for plugins without versions (builtins in /usr/bin): bright green
-  if (type === 'plugin' && !name.includes('-v')) {
-    const styled: string = chalk.greenBright.bold(name);
-    const iconStyled: string = icon ? chalk.greenBright.bold(icon) : '';
-    return iconStyled + styled;
-  }
-
-  // Pipeline: bold magenta
-  if (type === 'pipeline') {
-    const styled: string = chalk.magenta.bold(name);
-    const iconStyled: string = icon ? chalk.magenta.bold(icon) : '';
-    return iconStyled + styled;
-  }
-
-  // Job (proc instance / feed dir): cyan bold like a directory — it IS navigable
-  if (type === 'job') {
-    const styled: string = chalk.cyan.bold(name);
-    const iconStyled: string = icon ? chalk.cyan.bold(icon) : '';
-    return iconStyled + styled;
-  }
-
-  // Apply file type styling
-  const style: ColorStyle = config.fileTypes[type as keyof typeof config.fileTypes] ?? config.fileTypes.file;
-  const styled: string = colorStyle_apply(name, style);
-  const iconStyled: string = icon ? colorStyle_apply(icon, style) : '';
-  return iconStyled + styled;
+  const icon: string = itemIcon_resolve(config, type);
+  const specialStyle: ColorStyle | null = specialPathStyle_find(config.specialPaths, name, fullPath);
+  if (specialStyle !== null) return styleWithIcon_format(name, icon, specialStyle);
+  if (type === 'plugin') return pluginItem_colorize(name, icon);
+  if (type === 'pipeline') return (icon ? chalk.magenta.bold(icon) : '') + chalk.magenta.bold(name);
+  if (type === 'job') return (icon ? chalk.cyan.bold(icon) : '') + chalk.cyan.bold(name);
+  const style: ColorStyle = Object.prototype.hasOwnProperty.call(config.fileTypes, type)
+    ? config.fileTypes[type as keyof typeof config.fileTypes]
+    : config.fileTypes.file;
+  return styleWithIcon_format(name, icon, style);
 }
