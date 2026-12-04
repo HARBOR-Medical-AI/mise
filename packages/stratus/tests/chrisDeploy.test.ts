@@ -916,7 +916,7 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     const keep = context.builder?.keep_write;
     if (context.builder !== null) context.builder.keep_write = async (): Promise<void> => { throw new Error('Bad Gateway'); };
     surface.answers = ['y', 'a-second-password', 'a-second-password'];
-    expect(plain((await chris_run(context, ['passwd'])).rendered)).toBe('store: chris\'s password changed at http://203.0.113.10/api/v1/ (kept on this host, never shown again; NOT in the tenancy: vm keep store keeps it there)\n');
+    expect(plain((await chris_run(context, ['passwd'])).rendered)).toBe('store: chris\'s password changed at http://203.0.113.10/api/v1/ (kept on this host, never shown again; NOT in the tenancy: the next chris deploy store keeps it there)\n');
     if (context.builder !== null && keep !== undefined) context.builder.keep_write = keep;
     surface.answers = ['y', ''];
     const generated = await chris_run(context, ['passwd']);

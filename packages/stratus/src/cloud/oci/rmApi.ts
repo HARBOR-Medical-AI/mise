@@ -49,7 +49,6 @@ export interface RmStackRecord {
 export type RmOperation =
   | { readonly kind: 'plan' }
   | { readonly kind: 'apply'; readonly planJobId: string }
-  | { readonly kind: 'import'; readonly stateBase64: string }
   | { readonly kind: 'destroy' };
 
 /** The Resource Manager calls, in one region. */
@@ -147,8 +146,7 @@ function stack_convert(stack: resourcemanager.models.Stack | resourcemanager.mod
 function jobDetails_build(operation: RmOperation): resourcemanager.models.CreateJobDetails['jobOperationDetails'] {
   return operation.kind === 'plan' ? { operation: 'PLAN' } as resourcemanager.models.CreatePlanJobOperationDetails
     : operation.kind === 'apply' ? { operation: 'APPLY', executionPlanStrategy: 'FROM_PLAN_JOB_ID', executionPlanJobId: operation.planJobId } as resourcemanager.models.CreateApplyJobOperationDetails
-      : operation.kind === 'import' ? { operation: 'IMPORT_TF_STATE', tfStateBase64Encoded: operation.stateBase64 } as resourcemanager.models.CreateImportTfStateJobOperationDetails
-        : { operation: 'DESTROY', executionPlanStrategy: 'AUTO_APPROVED' } as resourcemanager.models.CreateDestroyJobOperationDetails;
+      : { operation: 'DESTROY', executionPlanStrategy: 'AUTO_APPROVED' } as resourcemanager.models.CreateDestroyJobOperationDetails;
 }
 
 /** The calls on stacks. */

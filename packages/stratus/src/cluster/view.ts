@@ -1,13 +1,75 @@
 /**
- * @file A cluster this daemon builds, seen as every cluster is seen: the same
- * shape the tree, `cluster status` and the CLUSTERS tile read for a cluster
- * read from a `harbor-oci` checkout, from its own state on the host.
+ * @file A cluster as every surface sees it: the one shape the tree,
+ * `cluster status` and the CLUSTERS tile read, whether this daemon builds it
+ * (read from its own state on the host) or it was found in the tenancy by
+ * its tag (`found.ts`).
  *
  * @module
  */
-import type { HarborCluster, StepState } from '../checkout/harborOci.js';
+import type { ClusterSpec } from './spec.js';
 import { BUILD_STEPS, STEPS_WRITTEN } from './steps.js';
 import type { ClusterRecord, ClusterStore, StepRecord } from './state.js';
+
+/** Where one step stands. */
+export interface StepState {
+  /** Its folder name, numbered in build order (`05-infra-apply`). */
+  readonly folder: string;
+  readonly name: string;
+  /** `done`, `not done`, `unknown` when nothing kept tells, or what a build left it. */
+  readonly state: string;
+  /** What the state rests on, in a line. */
+  readonly evidence: string;
+}
+
+/** A secret the cluster holds on the host. */
+export interface ClusterSecret {
+  readonly name: string;
+  /** Where it is on the host; the only thing about it a surface is told. */
+  readonly hostPath: string;
+}
+
+/** A cluster as it is shown. */
+export interface ShownCluster {
+  readonly name: string;
+  /** Its folder on the host when built here; its stack or compartment when found. */
+  readonly root: string;
+  /** `spec.yaml` as written, or null when there is none. */
+  readonly spec: string | null;
+  /** The shown settings, by key. */
+  readonly settings: Readonly<Record<string, string>>;
+  /** Its state with its secrets withheld, or null when there is none. */
+  readonly state: Readonly<Record<string, unknown>> | null;
+  /** Every step, in build order. */
+  readonly steps: ReadonlyArray<StepState>;
+  /** The credential files it keeps on the host. */
+  readonly secrets: ReadonlyArray<ClusterSecret>;
+  /** The cluster's DNS name, `<CLUSTER_NAME>.<BASE_DOMAIN>`, or null. */
+  readonly cluster: string | null;
+  /** Where it comes from: built (or adopted) by this daemon, or found in the tenancy by its tag and not adopted. */
+  readonly origin: 'built' | 'found';
+  /** For one found in the tenancy: what carries its tag, and what the cloud says of it (`cluster/found.ts`). */
+  readonly found?: {
+    readonly stack: { readonly id: string; readonly state: string; readonly compartmentId: string } | null;
+    readonly compartmentId: string | null;
+    readonly baseDomain: string | null;
+    readonly spec: ClusterSpec | null;
+    readonly resources: Readonly<Record<string, number>> | null;
+    readonly stackResources: number | null;
+    /** Machines live (UP), something of its stack stands (PARTLY BUILT), or nothing is left but its tag (GONE). */
+    readonly condition: 'UP' | 'PARTLY BUILT' | 'GONE';
+  };
+}
+
+/**
+ * The step a cluster last finished, in build order; null when none is done.
+ *
+ * @param cluster - The cluster.
+ * @returns The step.
+ */
+export function lastDone_find(cluster: ShownCluster): StepState | null {
+  const done: StepState[] = cluster.steps.filter((step: StepState): boolean => step.state === 'done');
+  return done.length > 0 ? (done[done.length - 1] as StepState) : null;
+}
 
 /** The compartment step of a cluster adopted in a compartment of its own. */
 export const ADOPTED_COMPARTMENT: StepRecord = { state: 'done', note: 'its own compartment, made before adoption' };
@@ -36,7 +98,7 @@ export function builtSteps_derive(record: ClusterRecord): StepState[] {
  * @param name - The cluster.
  * @returns It, or null when none of that name is kept.
  */
-export function builtCluster_read(store: ClusterStore, name: string): HarborCluster | null {
+export function builtCluster_read(store: ClusterStore, name: string): ShownCluster | null {
   const record: ClusterRecord | null = store.record_read(name);
   if (record === null) return null;
   return {

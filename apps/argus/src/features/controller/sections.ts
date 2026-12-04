@@ -93,7 +93,7 @@ export class TdSections {
   }
 
   private spec_make(spec: ClusterSpecModel | null | undefined, found: boolean = false): HTMLElement[] {
-    if (spec === null || spec === undefined) return [el('p', 'tdc-prose', found ? 'No spec here: ADOPT reads the spec its stack says.' : 'No spec kept: a cluster read from a checkout says its spec in its own files (cat spec.yaml).')];
+    if (spec === null || spec === undefined) return [el('p', 'tdc-prose', found ? 'No spec here: ADOPT reads the spec its stack says.' : 'No spec kept.')];
     const pool = (one: ClusterSpecModel['controlPlane']): string => `${one.count} × ${one.vcpu} vCPU · ${one.ramGib} GiB · ${one.bootGib} GiB ${one.bootTier.toUpperCase()}`;
     return [
       pairs_make([['FAMILY', spec.family], ['CONTROL PLANE', pool(spec.controlPlane)], ['WORKERS', spec.workers.count === 0 ? '0 · COMPACT, PLANE SCHEDULABLE' : pool(spec.workers)]]),
@@ -124,8 +124,6 @@ export class TdSections {
       note.append(el('span', 'tdc-prose', 'Found in the tenancy by its tag. What is shown is what the cloud says of it: its address and spec from its stack, its condition from what lives in its compartment. ADOPT keeps it here: it writes this host\'s record only, builds and bills nothing. Adopted, PLAN plans against it, VERIFY checks it once its kubeconfig is copied here, and TEAR DOWN may remove it behind its lock; an adopted cluster is never built on.'));
       // loop: td-adopt
       note.append(this.face.linePill_make('ADOPT', LINES.adopt(cluster.name), 'plain', cluster.refused?.['adopt']));
-    } else if (cluster.origin === 'checkout') {
-      note.append(el('span', 'tdc-prose', 'Read from a harbor-oci checkout. Adopting it keeps it here: cluster adopt <name> --from <checkout>.'));
     } else if (cluster.gone !== null && cluster.gone !== undefined) {
       note.append(el('span', 'tdc-prose', `Torn down ${cluster.gone.slice(0, 16).replace('T', ' ')}. Its spec and its record are kept.`));
     } else {

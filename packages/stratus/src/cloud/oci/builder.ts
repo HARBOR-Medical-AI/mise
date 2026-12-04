@@ -3,9 +3,7 @@
  *
  * The stack is Oracle's own `oci-openshift` `create-cluster` release zip,
  * pinned by its digest, uploaded as a Resource Manager stack. A plan is a plan
- * job read back as JSON; adopting a cluster `harbor-oci` built is a stack with
- * that cluster's variables and an import-state job carrying its Terraform
- * state. Every wait polls the job and streams its log to the step's; a stop
+ * job read back as JSON. Every wait polls the job and streams its log to the step's; a stop
  * asks Resource Manager to cancel the job without forcing it, and waits for
  * Terraform to finish its current operation.
  *
@@ -82,7 +80,7 @@ export interface OciBuilderOptions {
   readonly pollMs?: number;
   /** How long a call may answer not found for something just made before the step fails; ten minutes when absent. */
   readonly visibleWaitMs?: number;
-  /** The build's other OCI calls in a region; absent, only adoption and re-plans work. */
+  /** The build's other OCI calls in a region; absent, only stack reads and re-plans work. */
   readonly api?: (region: string) => OciBuildApi;
   /** What the tenancy keeps for stratus (its vault) in a region; absent, nothing is kept in the tenancy. */
   readonly keep?: (region: string) => OciKeepApi;
@@ -233,42 +231,17 @@ export class OciBuilder implements CloudBuilder {
   }
 
   /**
-   * Adopts a cluster `harbor-oci` built: a stack of the pinned release with its
-   * variables, tagged with the cluster's name, and its Terraform state imported.
+   * A stack found in the tenancy, read back: its state, its compartment, and
+   * the zone and spec its variables say.
    *
-   * @param request - The cluster, where the stack goes, its variables and its state.
-   * @param call - The step's log and stop.
-   * @returns The stack's id.
+   * @param stackId - The stack.
+   * @param region - Its region.
+   * @returns What it says.
    */
   async stack_describe(stackId: string, region: string): Promise<{ state: string; compartmentId: string; baseDomain: string | null; spec: ClusterSpec | null }> {
     const stack: RmStackRecord = await this.options.rm(region).stack_get(stackId);
     const read = stackSpec_derive(stack.variables);
     return { state: stack.state.toLowerCase(), compartmentId: stack.compartmentId, baseDomain: read.baseDomain, spec: read.spec };
-  }
-
-  async stack_adopt(request: { cluster: string; region: string; compartmentId: string; variables: Record<string, string>; state: Buffer; stackVersion: string }, call: BuildCall): Promise<string> {
-    // The state was written by that release's Terraform; another release would plan changes that are not there.
-    if (request.stackVersion !== STACK_RELEASE.version) throw new Error(`the cluster was built with oci-openshift ${request.stackVersion || '(unpinned)'}; stratus builds with ${STACK_RELEASE.version}`);
-    const rm: RmApi = this.options.rm(request.region);
-    // A stack already tagged with the cluster is the one an earlier adoption made: its state is in, nothing to repeat.
-    const found = (await rm.stacks_tagged(request.compartmentId, CLUSTER_TAG)).filter((stack): boolean => stack.tagValue === request.cluster && stack.state === 'ACTIVE');
-    if (found.length > 1) throw new Error(`${found.length} stacks in ${request.compartmentId} are tagged ${CLUSTER_TAG}=${request.cluster}: ${found.map((stack) => stack.id).join(', ')}`);
-    if (found.length === 1) {
-      call.log(`stack ${found[0]!.id} is already tagged ${CLUSTER_TAG}=${request.cluster}: taken as this cluster's, its state already in`);
-      return found[0]!.id;
-    }
-    const zip: Buffer = await this.zip_get();
-    const stack = await rm.stack_create({
-      compartmentId: request.compartmentId,
-      displayName: `${request.cluster} · an OpenShift cluster`,
-      description: `The ${request.cluster} cluster's infrastructure, oci-openshift ${STACK_RELEASE.version}, adopted from harbor-oci by stratus.`,
-      zipBase64: zip.toString('base64'),
-      variables: request.variables,
-      tags: { [CLUSTER_TAG]: request.cluster },
-    });
-    call.log(`stack ${stack.id} made in ${request.compartmentId}`);
-    await this.job_run(rm, stack.id, { kind: 'import', stateBase64: request.state.toString('base64') }, `${request.cluster}: import the state harbor-oci kept`, call);
-    return stack.id;
   }
 
   /**
@@ -279,7 +252,7 @@ export class OciBuilder implements CloudBuilder {
    * @throws Error - When the builder was made without them.
    */
   private api_resolve(region: string): OciBuildApi {
-    if (this.options.api === undefined) throw new Error('this builder adopts and re-plans only');
+    if (this.options.api === undefined) throw new Error('this builder reads stacks and re-plans only');
     return this.options.api(region);
   }
 

@@ -15,8 +15,7 @@ describe('a control that would act, in a READ session', () => {
     }
   });
 
-  it('holds the verbs the engine refuses in READ that the old list missed: vm keep, chris plugin sync', () => {
-    expect(readHold_derive('vm keep store', false, true)).toBe('asks');
+  it('holds the verbs the engine refuses in READ that the old list missed: chris plugin sync', () => {
     expect(readHold_derive('chris plugin sync --on store', false, true)).toBe('asks');
   });
 

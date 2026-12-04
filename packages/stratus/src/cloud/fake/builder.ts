@@ -411,12 +411,6 @@ export class FakeCloudBuilder implements CloudBuilder {
     if (kept === undefined) throw new Error(`${stackId}: no such stack`);
     return { ...kept };
   }
-
-  async stack_adopt(request: { cluster: string; region: string; compartmentId: string; variables: Record<string, string>; state: Buffer; stackVersion: string }, call: BuildCall): Promise<string> {
-    await this.world.tick(2, call.signal);
-    call.log(`stack made for ${request.cluster} with ${Object.keys(request.variables).length} variables; ${request.state.length} bytes of state imported`);
-    return this.world.id_next('stack');
-  }
 }
 
 /** The fake installer. */

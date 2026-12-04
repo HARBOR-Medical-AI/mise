@@ -535,7 +535,7 @@ describe('vm, over the fake cloud', () => {
     }
   });
 
-  it('in READ, building, keeping and tearing down each refuse through the one tier refusal, before anything is asked', async () => {
+  it('in READ, building and tearing down each refuse through the one tier refusal, before anything is asked', async () => {
     await vm_run(context, ['new', 'store', ...STORE_LINE]);
     surface.answers = ['y', 'y'];
     await vm_run(context, ['build', 'store']);
@@ -544,7 +544,6 @@ describe('vm, over the fake cloud', () => {
     surface.asked = [];
     try {
       expect((await vm_run(context, ['build', 'store'])).renderedErr).toBe(`vm build: ${TIER_REFUSAL}\n`);
-      expect((await vm_run(context, ['keep', 'store'])).renderedErr).toBe(`vm keep: ${TIER_REFUSAL}\n`);
       expect((await vm_run(context, ['teardown', 'store'])).renderedErr).toBe(`vm teardown: ${TIER_REFUSAL}\n`);
       expect(surface.asked).toEqual([]);
     } finally {
@@ -651,7 +650,7 @@ describe('vm, over the fake cloud', () => {
     expect(world.kept.has('mise-vm-store')).toBe(false);
     await vm_run(context, ['status']);
     expect(store.record_read('store')).toMatchObject({ gone: expect.any(String) });
-    // A VM the tenancy keeps no key for (built before keys were kept) is read and torn down, never reached; vm keep, on the host that holds it, keeps it.
+    // A VM the tenancy keeps no key for (built before keys were kept) is read and torn down, never reached.
     await vm_run(context, ['new', 'old', ...STORE_LINE]);
     surface.answers = ['y'];
     await vm_run(context, ['build', 'old']);
@@ -660,8 +659,6 @@ describe('vm, over the fake cloud', () => {
     const keyless = ((await vm_run(third, ['status'])).model as { data: { vms: Array<{ name: string; keyless?: boolean }> } }).data.vms.find((one) => one.name === 'old');
     expect(keyless?.keyless).toBe(true);
     expect((await vm_run(third, ['build', 'old'])).renderedErr).toContain('vm build: old: the tenancy keeps no SSH key for it, and this host holds none');
-    expect(plain((await vm_run(context, ['keep', 'old'])).rendered)).toContain('old: its SSH key, what was declared and its lock kept in the tenancy: any session holding its credentials reaches it');
-    expect(world.kept.has('mise-vm-old')).toBe(true);
     // A VM made outside stratus is read, never taken over.
     seen.instances = [{ name: 'lab-box', id: 'ocid1.instance.lab', state: 'running', region: 'us-ashburn-1', created: '', tags: {}, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.0.0.9'], vcpus: 2, memoryGib: 8, containerId: built.placeId as string }];
     expect((await vm_run(there, ['protect', 'lab-box', 'off'])).renderedErr).toContain('vm protect: lab-box: made outside stratus (no mise-service tag): stratus acts only on what it built');

@@ -82,7 +82,6 @@ export function duration_text(ms: number): string {
 export function classBadge_render(cluster: ClusterSummary): string {
   if (cluster.origin === 'found') return cluster.condition === 'GONE' ? 'FOUND · NOTHING LEFT' : 'FOUND · NOT ADOPTED';
   if (cluster.origin === 'adopted') return 'ADOPTED · PLANS ONLY';
-  if (cluster.origin === 'checkout') return 'CHECKOUT · READ ONLY';
   if (cluster.gone !== null && cluster.gone !== undefined) return 'TORN DOWN';
   return 'BUILT HERE';
 }
@@ -95,7 +94,7 @@ export function classBadge_render(cluster: ClusterSummary): string {
  */
 export function conditionWhy_derive(cluster: ClusterSummary): { text: string; billing: boolean } {
   const billing: boolean = cluster.billing === true;
-  const why: string = cluster.origin === 'adopted' ? 'ADOPTED' : cluster.origin === 'checkout' ? 'READ FROM A CHECKOUT'
+  const why: string = cluster.origin === 'adopted' ? 'ADOPTED'
     : cluster.condition === 'GONE' ? 'TORN DOWN' : cluster.condition === 'TEARING DOWN' ? 'BEING TORN DOWN' : cluster.condition === 'PARTLY TORN' ? 'TEARDOWN STOPPED PART WAY · TEAR DOWN RESUMES IT' : cluster.condition === 'SIZING' ? 'NOTHING BUILT'
     : cluster.condition === 'PLANNED' ? 'PLANNED, NOTHING MADE' : cluster.condition === 'PARTLY BUILT' ? 'NOT FINISHED' : cluster.condition ?? '';
   return billing ? { text: `BILLING · ${why}`, billing } : { text: `${why} · NOTHING BILLED`, billing };

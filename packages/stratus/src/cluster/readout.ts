@@ -1,7 +1,7 @@
 /**
  * @file What the TD controller draws of a cluster, read from the host
  * (docs/stratus.adoc, D13): its condition in one word, whether money runs,
- * what it is (built here, adopted, read from a checkout) and what is refused
+ * what it is (built here, adopted, found in the tenancy) and what is refused
  * on it, its spec, each step with its times, the build's task while it
  * runs, the last plan counted with drift apart, and the last verify check by
  * check. Nothing here asks the cloud: `cluster status` adds the live counts
@@ -18,7 +18,7 @@ import { taskState_isOver, type ClusterCondition, type ClusterSummary, type Plan
 import type { ClusterRecord, ClusterStore } from './state.js';
 import { BUILD_STEPS, buildJob_id, FIRST_BILLING_STEP, stepNext_find, STEPS_SOURCE, teardownJob_id } from './steps.js';
 import { VERIFY_FILE, verifyKept_read, verifyUnread_check, type VerifyKept } from './verify.js';
-import { lastDone_find, type HarborCluster, type StepState } from '../checkout/harborOci.js';
+import { lastDone_find, type ShownCluster, type StepState } from './view.js';
 import { infraPlan_read, plan_count, TEARDOWN_STEPS, type InfraPlan, type PlanRow, type TeardownStep } from '../cloud/builder.js';
 import { lock_read, lockKept_is } from '../kept/lock.js';
 import { ReadRefusal } from '../read.js';
@@ -54,13 +54,13 @@ export function teardownSummary_build(record: ClusterRecord | null): NonNullable
 }
 
 /**
- * A step's state, as kept or as read from a checkout.
+ * A step's state, as kept or as the cloud attests it.
  *
  * @param cluster - The cluster.
  * @param name - The step.
  * @returns Its state, or `not done`.
  */
-function stepState_read(cluster: HarborCluster, name: string): string {
+function stepState_read(cluster: ShownCluster, name: string): string {
   return cluster.steps.find((step: StepState): boolean => step.name === name)?.state ?? 'not done';
 }
 
@@ -82,12 +82,12 @@ export function clusterRun_derive(job: JobRecord | undefined): ClusterRun | null
  * Where a cluster stands in one word.
  *
  * @param cluster - The cluster.
- * @param record - Its state on the host, or null for one read from a checkout.
+ * @param record - Its state on the host, or null for one found in the tenancy.
  * @param running - The task running on it (its build, or its teardown), or null.
  * @param asking - Whether the engine waits on a question about it.
  * @returns The condition.
  */
-export function condition_derive(cluster: HarborCluster, record: ClusterRecord | null, running: ClusterRun | null, asking: boolean): ClusterCondition {
+export function condition_derive(cluster: ShownCluster, record: ClusterRecord | null, running: ClusterRun | null, asking: boolean): ClusterCondition {
   // A teardown under way is said before anything else: the record says gone only once it ends.
   if (running === 'teardown') return 'TEARING DOWN';
   if (record?.gone !== undefined) return 'GONE';
@@ -116,7 +116,7 @@ export function condition_derive(cluster: HarborCluster, record: ClusterRecord |
  * @param record - Its state on the host, or null.
  * @returns By verb.
  */
-export function refusals_derive(cluster: HarborCluster, record: ClusterRecord | null): Record<string, string> {
+export function refusals_derive(cluster: ShownCluster, record: ClusterRecord | null): Record<string, string> {
   // What the cluster is refuses a verb; the session's mode (READ asks the password, or holds) is the surface's to draw, never carried here.
   if (cluster.origin === 'found') {
     // Nothing left but its tag: there is nothing to plan, verify or build on, and teardown removes the tag's carriers.
@@ -127,7 +127,7 @@ export function refusals_derive(cluster: HarborCluster, record: ClusterRecord | 
     const why: string = `found in the tenancy, not adopted: cluster adopt ${cluster.name} first`;
     return { plan: why, verify: why, build: why, teardown: why };
   }
-  if (cluster.origin !== 'built' || record === null) return { build: 'read from a harbor-oci checkout, not built here', teardown: 'read from a harbor-oci checkout, not built here' };
+  if (record === null) return { build: 'not kept here', teardown: 'not kept here' };
   if (record.gone !== undefined) return { build: 'torn down', teardown: 'already torn down' };
   if (partlyTorn_is(record)) {
     // Nothing is built on or planned against what is half gone; the teardown finishes it (its lock still guards it).
@@ -189,7 +189,7 @@ function fileTime_read(store: ClusterStore, name: string, file: string): string 
  * @param asking - The question the engine waits on about it, or null.
  * @returns The readout.
  */
-export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore | null, job: JobRecord | undefined, asking: string | null = null): ClusterReadout {
+export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore | null, job: JobRecord | undefined, asking: string | null = null): ClusterReadout {
   const record: ClusterRecord | null = store?.record_read(cluster.name) ?? null;
   const running: ClusterRun | null = clusterRun_derive(job);
   // A teardown is one step of its own; a build names the step it is in.
@@ -211,7 +211,7 @@ export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore
     // A found cluster bills when its machines live; the host attests nothing else of it.
     // Once the destroy step is done the machines are gone, whatever else of the teardown is left.
     billing: cluster.origin === 'found' ? cluster.found?.condition === 'UP' : record?.gone === undefined && record?.teardown?.steps['destroy']?.state !== 'done' && applied,
-    origin: cluster.origin === 'found' ? 'found' : cluster.origin !== 'built' || record === null ? 'checkout' : record.adopted !== undefined ? 'adopted' : 'built',
+    origin: cluster.origin === 'found' ? 'found' : record?.adopted !== undefined ? 'adopted' : 'built',
     protected: record?.protected !== false,
     lock: record === null ? null : { at: lock_read(record, true).at, kept: lockKept_is(record, true) },
     teardownRefused: record?.teardownRefused ?? null,
@@ -238,7 +238,7 @@ export function clusterReadout_build(cluster: HarborCluster, store: ClusterStore
  * @param record - Its state on the host, or null.
  * @returns The steps.
  */
-export function summarySteps_map(cluster: HarborCluster, record: ClusterRecord | null): ClusterSummary['steps'] {
+export function summarySteps_map(cluster: ShownCluster, record: ClusterRecord | null): ClusterSummary['steps'] {
   return cluster.steps.map((step: StepState) => ({
     folder: step.folder,
     state: step.state,
@@ -259,7 +259,7 @@ export function summarySteps_map(cluster: HarborCluster, record: ClusterRecord |
  * @param asking - The question the engine waits on about it, or null.
  * @returns The summary.
  */
-export function clusterSummary_read(store: ClusterStore | null, clustersPath: string, cluster: HarborCluster, asking: string | null = null): ClusterSummary {
+export function clusterSummary_read(store: ClusterStore | null, clustersPath: string, cluster: ShownCluster, asking: string | null = null): ClusterSummary {
   return {
     name: cluster.name,
     path: `${clustersPath}/${cluster.name}`,

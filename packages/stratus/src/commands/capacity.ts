@@ -21,7 +21,7 @@ import { envelope_error, envelope_ok, STRATUS_CAPACITY_MODEL_KIND, type Capacity
 import { command_declare, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import type { CloudAvailability, CloudDriver, CloudLimit, CloudShape } from '../cloud/driver.js';
 import { AnswerCache } from '../cache.js';
-import type { HarborCluster } from '../checkout/harborOci.js';
+import type { ShownCluster } from '../cluster/view.js';
 import type { ClusterTree } from '../vfs/clusters.js';
 
 /** What `capacity` reads from the session. */
@@ -117,7 +117,7 @@ async function capacity_answer(context: CapacityCommandContext, args: ReadonlyAr
   if (region === null) return envelope_error('', undefined, 'capacity: not connected\n');
   const named: string[] = args.length > 0
     ? [...args]
-    : [...new Set(context.clusters.clusters_read().map((cluster: HarborCluster): string | null => specFamily_parse(cluster.spec)).filter((family: string | null): family is string => family !== null))];
+    : [...new Set(context.clusters.clusters_read().map((cluster: ShownCluster): string | null => specFamily_parse(cluster.spec)).filter((family: string | null): family is string => family !== null))];
   // No family named and no spec naming one: every family the region offers, so a session with no clusters still reads its room.
   const cache: AnswerCache = context.cache ?? new AnswerCache(0);
   const families: string[] = named.length > 0 ? named : [...new Set((await cache.answer_get(`capacity/${region}/shapes`, (): Promise<CloudShape[]> => context.driver.shapes_list(region))).map((shape: CloudShape): string => shape.family))].sort();

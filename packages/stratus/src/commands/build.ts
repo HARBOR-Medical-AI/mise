@@ -13,7 +13,6 @@
  *
  * @module
  */
-import { hostDisk_refusal } from '@fnndsc/brasa/core';
 import {
   commandCancellation_enable, commandCancellation_signalGet, JobRefusal, repl_confirm, repl_question, repl_questionHidden, runner_get, sink_dataLine, sink_get,
   type JobRecord, type JobRunner,
@@ -22,10 +21,9 @@ import { CLUSTER_NAME, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, op
 import chalk from 'chalk';
 
 import type { VerifyReach } from './verify.js';
-import type { HarborCluster } from '../checkout/harborOci.js';
+import type { ShownCluster } from '../cluster/view.js';
 import { infraPlan_read, planCounts_alter, plan_count, planCounts_words, type CloudBuilder } from '../cloud/builder.js';
 import type { CloudDriver, CloudPrice, CloudShape, FoundCluster } from '../cloud/driver.js';
-import { adoption_keep, adoptRun_make, checkout_read, type CheckoutRead } from '../cluster/adopt.js';
 import { foundCluster_describe, foundRecord_make } from '../cluster/found.js';
 import { clusterLock_write } from '../cluster/keep.js';
 import { clusterSummary_read } from '../cluster/readout.js';
@@ -68,7 +66,7 @@ export interface BuildCommandContext {
  * @param asking - The question about to be put, or null.
  */
 export function clusterState_show(context: BuildCommandContext, name: string, asking: string | null = null): void {
-  const cluster: HarborCluster | null = context.clusters.cluster_read(name);
+  const cluster: ShownCluster | null = context.clusters.cluster_read(name);
   if (cluster === null) return;
   sink_get().event_write?.(STRATUS_CLUSTER_STATE_EVENT, clusterSummary_read(context.store, context.clustersPath?.() ?? '', cluster, asking));
 }
@@ -165,7 +163,6 @@ export async function clusterNew_run(context: BuildCommandContext, name: string,
   if (!CLUSTER_NAME.test(name)) return envelope_error('', undefined, `cluster new: ${name}: a cluster's name is a DNS label: lower-case letters, digits and '-', starting with a letter, at most 54\n`);
   const kept: ClusterRecord | null = context.store.record_read(name);
   if (kept !== null) return clusterNew_replay(context, kept, options);
-  if (context.clusters.cluster_read(name) !== null) return envelope_error('', undefined, `cluster new: ${name}: File exists (read from a checkout; cluster adopt ${name} keeps it here)\n`);
   const region: string | null = context.region();
   if (region === null) return envelope_error('', undefined, 'cluster new: not connected\n');
   // The zone is found where it lives (D14): named, it must be one the tenancy holds; unnamed, the tenancy's only one.
@@ -230,13 +227,12 @@ function clusterNew_replay(context: BuildCommandContext, kept: ClusterRecord, op
  * @param name - The cluster's name, or undefined for the only one.
  * @returns The cluster, its record and its spec, or the refusal.
  */
-function builtCluster_need(context: BuildCommandContext, verb: string, name: string | undefined): { cluster: HarborCluster; record: ClusterRecord; spec: ClusterSpec } | { error: string } {
+function builtCluster_need(context: BuildCommandContext, verb: string, name: string | undefined): { cluster: ShownCluster; record: ClusterRecord; spec: ClusterSpec } | { error: string } {
   const built: string[] = context.store.names_list();
   const chosen: string | undefined = name ?? (built.length === 1 ? built[0] : undefined);
   if (chosen === undefined) return { error: `cluster ${verb}: which cluster? (${built.join(', ') || 'none built here; cluster new <name>'})` };
-  const cluster: HarborCluster | null = context.clusters.cluster_read(chosen);
+  const cluster: ShownCluster | null = context.clusters.cluster_read(chosen);
   if (cluster === null) return { error: `cluster ${verb}: ${chosen}: no such cluster` };
-  if (cluster.origin !== 'built') return { error: `cluster ${verb}: ${chosen}: read from a harbor-oci checkout, not built here; adopting it comes with cluster adopt` };
   const record: ClusterRecord | null = context.store.record_read(chosen);
   const spec = context.store.spec_read(chosen);
   if (record === null || spec === null || spec.spec === null) return { error: `cluster ${verb}: ${chosen}: its spec.yaml does not read${spec?.error !== undefined ? ` (${spec.error})` : ''}` };
@@ -284,7 +280,7 @@ export async function clusterPlan_run(context: BuildCommandContext, named: strin
     const ran = await job_runFollowed(`${cluster.name}-plan`, `plan ${cluster.name}`, planRun_make(cluster.name, context.builder, context.store));
     if ('error' in ran) return envelope_error('', undefined, `cluster plan: ${ran.error}\n`);
   } else if (record.adopted !== undefined && record.ids['stackRef'] === undefined) {
-    lines.push(chalk.gray(`plan  ${cluster.name} is not in Resource Manager yet: cluster adopt ${cluster.name} --from ${record.adopted.from} with the tasks tier puts it there`));
+    lines.push(chalk.gray(`plan  ${cluster.name} has no stack in Resource Manager: nothing to plan against`));
   }
   const planText: string | null = context.store.file_read(cluster.name, 'plan.json');
   if (planText !== null) {
@@ -545,14 +541,7 @@ async function account_askWhenMissing(context: BuildCommandContext, record: Clus
 }
 
 /**
- * `cluster adopt <name> --from <checkout> [--stack-compartment <ocid>]`.
- *
- * @param context - The session.
- * @param args - The words after `adopt`.
- * @returns The envelope.
- */
-/**
- * Adopts a cluster found in the tenancy by its tag (docs/stratus.adoc, D15):
+ * `cluster adopt <name>`: adopts a cluster found in the tenancy by its tag (docs/stratus.adoc, D15):
  * writes its folder from what the cloud says — its stack and compartment,
  * the zone and spec read back from the stack's variables — and no secrets,
  * which no cloud read recovers. Reads only, so no tier is needed; from then
@@ -562,7 +551,8 @@ async function account_askWhenMissing(context: BuildCommandContext, record: Clus
  * @param name - The cluster.
  * @returns The envelope.
  */
-async function tenancyAdopt_run(context: BuildCommandContext, name: string): Promise<CommandEnvelope> {
+export async function clusterAdopt_run(context: BuildCommandContext, name: string): Promise<CommandEnvelope> {
+  if (!CLUSTER_NAME.test(name)) return envelope_error('', undefined, `cluster adopt: ${name}: a cluster's name is a DNS label\n`);
   const region: string | null = context.region();
   if (region === null) return envelope_error('', undefined, 'cluster adopt: not connected: the tenancy cannot be searched\n');
   const kept: ClusterRecord | null = context.store.record_read(name);
@@ -573,7 +563,7 @@ async function tenancyAdopt_run(context: BuildCommandContext, name: string): Pro
   } catch (error: unknown) {
     return envelope_error('', undefined, `cluster adopt: the tenancy was not searched: ${error instanceof Error ? error.message : String(error)}\n`);
   }
-  if (found === undefined) return envelope_error('', undefined, `cluster adopt: ${name}: nothing in the tenancy is tagged ${CLUSTER_TAG}=${name}; a harbor-oci checkout adopts with --from\n`);
+  if (found === undefined) return envelope_error('', undefined, `cluster adopt: ${name}: nothing in the tenancy is tagged ${CLUSTER_TAG}=${name}\n`);
   if (found.stack !== null && context.builder?.stack_describe !== undefined) {
     // The stack's variables are the spec and the zone; a stack that cannot be read is not adopted blind.
     try {
@@ -582,7 +572,7 @@ async function tenancyAdopt_run(context: BuildCommandContext, name: string): Pro
       return envelope_error('', undefined, `cluster adopt: ${name}: its stack ${found.stack.id} could not be read: ${error instanceof Error ? error.message : String(error)}\n`);
     }
   }
-  const described: HarborCluster = await foundCluster_describe(found, context.driver, context.builder);
+  const described: ShownCluster = await foundCluster_describe(found, context.driver, context.builder);
   const now: string = new Date().toISOString();
   const record: ClusterRecord = foundRecord_make(described, now, true);
   const compartmentId: string | undefined = record.compartmentId;
@@ -594,43 +584,4 @@ async function tenancyAdopt_run(context: BuildCommandContext, name: string): Pro
     chalk.gray(`  its kubeconfig and CUBE token are not in the cloud: copy them into ${context.store.folder_derive(name)}/auth/ before cluster verify or attach`),
   ];
   return envelope_ok(`${lines.join('\n')}\n`);
-}
-
-export async function clusterAdopt_run(context: BuildCommandContext, name: string, from: string | undefined, stackCompartment: string | undefined): Promise<CommandEnvelope> {
-  if (!CLUSTER_NAME.test(name)) return envelope_error('', undefined, `cluster adopt: ${name}: a cluster's name is a DNS label\n`);
-  if (from === undefined) return tenancyAdopt_run(context, name);
-  // A checkout is a folder on the engine's host: read only when that disk is the operator's, asked before the path is touched.
-  const refused: string | null = hostDisk_refusal('cluster adopt --from');
-  if (refused !== null) return envelope_error('', undefined, `cluster adopt: ${refused}\n`);
-  const checkout: CheckoutRead | { error: string } = checkout_read(name, from, new Date());
-  if ('error' in checkout) return envelope_error('', undefined, `cluster adopt: ${checkout.error}\n`);
-  const kept: ClusterRecord | null = context.store.record_read(name);
-  const lines: string[] = [];
-  if (kept === null) {
-    adoption_keep(context.store, checkout);
-    lines.push(`${chalk.bold(name)}  ${name}.${checkout.record.baseDomain}  adopted from ${from}`);
-    lines.push(`  kept here: its ids (${Object.keys(checkout.record.ids).join(', ')}), its spec, its settings, its secrets (${checkout.secrets.map((secret) => secret.name).join(', ') || 'none'}) in ${context.store.folder_derive(name)}`);
-  } else if (kept.adopted === undefined) {
-    return envelope_error('', undefined, `cluster adopt: ${name}: a cluster of that name was built here\n`);
-  } else {
-    // An adopted cluster catches up with steps the checkout shows done that this session had no name for when it was adopted.
-    const caught: string[] = Object.keys(checkout.record.steps).filter((step: string): boolean => kept.steps[step] === undefined);
-    if (caught.length > 0) {
-      context.store.record_update(name, (current: ClusterRecord): void => {
-        for (const step of caught) current.steps[step] = checkout.record.steps[step] as ClusterRecord['steps'][string];
-      });
-      lines.push(`${chalk.bold(name)}: caught up from ${from}: ${caught.join(', ')}`);
-    }
-    if (kept.ids['stackRef'] !== undefined) return envelope_ok(`${[...lines, `${name}: already adopted; its stack is ${kept.ids['stackRef']}`].join('\n')}\n`);
-  }
-  if (!tasks_granted()) {
-    lines.push(chalk.gray(`  its stack and Terraform state go to Resource Manager with the tasks tier: cluster adopt ${name} --from ${from} again, under stratus --host-control tasks`));
-    return envelope_ok(`${lines.join('\n')}\n`);
-  }
-  if (context.builder === null || context.builder.stack_adopt === undefined) return envelope_error('', undefined, `cluster adopt: ${lines.join('\n')}\nthis cloud cannot take a stack in yet\n`);
-  const compartment: string = stackCompartment ?? checkout.record.compartmentId ?? '';
-  for (const line of lines) sink_dataLine(line);
-  const ran = await job_runFollowed(`${name}-adopt`, `adopt ${name}`, adoptRun_make(context.store, context.builder, name, checkout.variables, checkout.stateFile, compartment, checkout.stackVersion));
-  if ('error' in ran) return envelope_error('', undefined, `cluster adopt: ${ran.error}\n`);
-  return envelope_ok(`${name}: adopted; its stack is ${context.store.record_read(name)?.ids['stackRef'] ?? '?'} (cluster plan ${name} plans against it)\n`);
 }

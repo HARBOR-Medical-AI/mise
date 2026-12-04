@@ -7,12 +7,12 @@ import { ansi_strip } from '@fnndsc/menu';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { capacityCommand_make, capacityRows_read, specFamily_parse } from '../src/commands/capacity.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
-import { harborCheckout_make } from './support/harborCheckout.js';
+import { builtClusters_make } from './support/builtCluster.js';
 import { AnswerCache } from '../src/cache.js';
 import { capacity_run } from './support/commandRun.js';
 
-const context_make = (roots: Record<string, string>, region: string | null = 'us-ashburn-1') => ({
-  clusters: new ClusterTree({ sources: Object.entries(roots).map(([name, root]) => ({ name, root })), owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-21T12:00:00Z') }),
+const context_make = (names: ReadonlyArray<string>, region: string | null = 'us-ashburn-1') => ({
+  clusters: new ClusterTree({ store: builtClusters_make(names), owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-21T12:00:00Z') }),
   driver: new FakeDriver(fakeCloud_sample()),
   region: (): string | null => region,
 });
@@ -45,14 +45,14 @@ describe('capacity', () => {
     await capacityRows_read(driver, 'us-ashburn-1', ['e5']);
     expect(driver.calls['limitAvailability_get']).toBe(12);
     // A line's ask keeps through the session's cache too.
-    const context = { ...context_make({}), driver, cache };
+    const context = { ...context_make([]), driver, cache };
     await capacity_run(context, ['E5']);
     await capacity_run(context, ['E5']);
     expect(driver.calls['limitAvailability_get']).toBe(12);
   });
 
   it('takes the families the clusters\' specs name, and answers lines with the model', async () => {
-    const answer = await capacity_run(context_make({ harbor: harborCheckout_make() }), []);
+    const answer = await capacity_run(context_make(['harbor']), []);
     const lines = ansi_strip(answer.rendered).split('\n');
     expect(lines[0]).toBe('capacity in us-ashburn-1');
     expect(lines[1]).toBe('E5    standard-e5-core-count    Uocm:US-ASHBURN-AD-1  9238 of 9250 free');
@@ -62,17 +62,17 @@ describe('capacity', () => {
   });
 
   it('takes families named, says when none has limits, and refuses with no family or no connection', async () => {
-    const named = await capacity_run(context_make({}), ['E5']);
+    const named = await capacity_run(context_make([]), ['E5']);
     expect(ansi_strip(named.rendered).split('\n')).toHaveLength(8);
-    const none = await capacity_run(context_make({}), ['Z9']);
+    const none = await capacity_run(context_make([]), ['Z9']);
     expect(none.rendered).toBe('capacity in us-ashburn-1: no limits for Z9\n');
     // No family named and no spec naming one: every family the region offers.
-    const every = await capacity_run(context_make({}), []);
+    const every = await capacity_run(context_make([]), []);
     expect(every.renderedErr ?? '').toBe('');
     expect(ansi_strip(every.rendered)).toContain('capacity in us-ashburn-1');
     expect((every.model?.data as { rows: Array<{ family: string }> }).rows.some((row) => row.family === 'E5')).toBe(true);
-    expect((await capacity_run(context_make({}, null), ['E5'])).renderedErr).toBe('capacity: not connected\n');
-    expect(capacityCommand_make(context_make({})).help.category).toBe('Resources');
-    expect(capacityCommand_make(context_make({})).holds).toEqual([]);
+    expect((await capacity_run(context_make([], null), ['E5'])).renderedErr).toBe('capacity: not connected\n');
+    expect(capacityCommand_make(context_make([])).help.category).toBe('Resources');
+    expect(capacityCommand_make(context_make([])).holds).toEqual([]);
   });
 });

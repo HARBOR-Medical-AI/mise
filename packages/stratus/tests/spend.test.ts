@@ -12,7 +12,7 @@ import { balancer_hourly, HOURS_PER_MONTH, instance_hourly, money_words, spend_l
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { spendCommand_make } from '../src/commands/spend.js';
 import type { ClusterCommandContext } from '../src/commands/cluster.js';
-import { harborCheckout_make } from './support/harborCheckout.js';
+import { builtClusters_make } from './support/builtCluster.js';
 import { spend_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
@@ -72,13 +72,13 @@ describe('the price list\'s storage and balancer parts', () => {
 });
 
 describe('spend', () => {
-  const context_of = (sources: Array<{ name: string; root: string }>): ClusterCommandContext => {
-    const clusters: ClusterTree = new ClusterTree({ sources, owner: (): string => 'r', now: (): Date => NOW });
+  const context_of = (names: ReadonlyArray<string>): ClusterCommandContext => {
+    const clusters: ClusterTree = new ClusterTree({ store: builtClusters_make(names), owner: (): string => 'r', now: (): Date => NOW });
     return { clusters, driver: new FakeDriver(fakeCloud_sample()), region: (): string => 'us-ashburn-1', clustersPath: (): string => '/d' };
   };
 
   it('prints each resource and the cluster\'s total, and says it is an estimate', async () => {
-    const answer = await spend_run(context_of([{ name: 'harbor', root: harborCheckout_make() }]), []);
+    const answer = await spend_run(context_of(['harbor']), []);
     const text: string = plain(answer.rendered);
     expect(text).toContain('compute         node-0');
     expect(text).toContain('load balancers  apps');
@@ -89,7 +89,7 @@ describe('spend', () => {
   });
 
   it('refuses an unknown cluster or option, and says when there is nothing to price', async () => {
-    const context = context_of([{ name: 'harbor', root: harborCheckout_make() }]);
+    const context = context_of(['harbor']);
     expect((await spend_run(context, ['nope'])).renderedErr).toBe('spend: nope: no such cluster\n');
     expect((await spend_run(context, ['-x'])).renderedErr).toBe("spend: invalid option -- 'x'; usage: spend [clusters…]\n");
     expect((await spend_run(context_of([]), [])).rendered).toBe('no clusters\n');

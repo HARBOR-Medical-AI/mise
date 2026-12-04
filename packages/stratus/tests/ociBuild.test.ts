@@ -298,7 +298,7 @@ describe('cluster teardown', () => {
     const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
     installer = new FakeInstaller(world);
     const deps: BuildDeps = { store, builder, installer, zones: 3, version: '4.22', pollMs: 0, hostsWaitMs: 1000, installWaitMs: 1000 };
-    const clusters: ClusterTree = new ClusterTree({ sources: [], owner: (): string => 'r', now: (): Date => new Date(), store });
+    const clusters: ClusterTree = new ClusterTree({ owner: (): string => 'r', now: (): Date => new Date(), store });
     const driver: FakeDriver = new FakeDriver(fakeCloud_sample());
     const verifyReach = { ...fakeVerifyReach(() => []), kube_make: (): KubeApi => ({ ...new FakeKube({ nodes: [] }), json_get: async () => ({ items: [{ spec: { csi: { driver: 'blockvolume.csi.oraclecloud.com', volumeHandle: 'v1' } } }] }) }) as KubeApi };
     context = { clusters, driver, region: (): string => 'r', clustersPath: (): string => '/d', build: { clusters, store, driver, region: (): string => 'r', deps, builder, baseDomain: 'b', verifyReach } };

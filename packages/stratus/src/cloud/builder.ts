@@ -354,7 +354,6 @@ export interface CloudBuilder {
    * else the cluster's tag off the compartment. Returns what went, a line each.
    */
   teardown_run?(request: TeardownRequest, call: TeardownCall): Promise<string[]>;
-  stack_adopt?(request: { cluster: string; region: string; compartmentId: string; variables: Record<string, string>; state: Buffer; stackVersion: string }, call: BuildCall): Promise<string>;
   /** A stack found in the tenancy, read back: its state, its compartment, and the zone and spec its variables say; absent, a found cluster adopts without a spec. */
   stack_describe?(stackId: string, region: string): Promise<{ state: string; compartmentId: string; baseDomain: string | null; spec: ClusterSpec | null }>;
 }

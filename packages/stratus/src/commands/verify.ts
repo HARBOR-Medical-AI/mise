@@ -13,7 +13,7 @@ import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu'
 import { commandCancellation_enable, commandCancellation_signalGet, surface_get } from '@fnndsc/brasa/core';
 import { kubeconfig_read, type KubeApi } from '../kube/kube.js';
 import { httpsStatus_get, kubeApi_make } from '../kube/kubeHttp.js';
-import type { HarborCluster } from '../checkout/harborOci.js';
+import type { ShownCluster } from '../cluster/view.js';
 import type { ClusterRecord } from '../cluster/state.js';
 import { familyShape_find } from '../cluster/sizing.js';
 import { verify_run, verifyChecks_keep, type VerifyCheck } from '../cluster/verify.js';
@@ -71,10 +71,10 @@ export async function clusterVerify_run(context: BuildCommandContext, reach: Ver
   const kept: string[] = context.store.names_list();
   const name: string | undefined = named ?? (kept.length === 1 ? kept[0] : undefined);
   if (name === undefined) return envelope_error('', undefined, `cluster verify: which cluster? (${kept.join(', ') || 'none kept here'})\n`);
-  const cluster: HarborCluster | null = context.clusters.cluster_read(name);
+  const cluster: ShownCluster | null = context.clusters.cluster_read(name);
   if (cluster === null) return envelope_error('', undefined, `cluster verify: ${name}: no such cluster\n`);
   const record: ClusterRecord | null = context.store.record_read(name);
-  if (cluster.origin !== 'built' || record === null) return envelope_error('', undefined, `cluster verify: ${name}: read from a harbor-oci checkout; cluster adopt ${name} --from ${cluster.root} keeps it here first\n`);
+  if (record === null) return envelope_error('', undefined, `cluster verify: ${name}: no such cluster\n`);
   const kubeconfig = cluster.secrets.find((secret): boolean => secret.name === 'kubeconfig');
   if (kubeconfig === undefined) return envelope_error('', undefined, `cluster verify: ${name}: no kubeconfig yet: its cluster is not installed\n`);
   const spec = context.store.spec_read(name)?.spec ?? null;

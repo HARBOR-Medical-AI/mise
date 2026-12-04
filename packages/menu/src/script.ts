@@ -312,7 +312,7 @@ export function promptEffect_get(purpose: string | null): StratusPrompt | null {
 export const STRATUS_ACTING_VERBS = [
   'cluster build', 'cluster adopt', 'cluster teardown', 'cluster protect',
   'net build', 'net teardown',
-  'vm build', 'vm keep', 'vm teardown', 'vm new', 'vm protect',
+  'vm build', 'vm teardown', 'vm new', 'vm protect',
   'chris deploy', 'chris user add', 'chris user mod', 'chris passwd', 'chris plugin sync',
   'play',
 ] as const;

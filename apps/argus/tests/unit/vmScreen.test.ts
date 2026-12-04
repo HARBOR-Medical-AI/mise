@@ -635,7 +635,7 @@ describe('the VM controller', () => {
     await settle();
     expect(second.steps_get().map((step) => step.label)).toEqual(['MACHINE', 'TEARDOWN']);
     expect(second.root.querySelector('.ss-header')?.textContent).toContain('NO SSH KEY IN THE TENANCY');
-    expect(second.root.querySelector('.tdc-body')?.textContent).toContain('vm keep, on the host that holds the key, keeps it');
+    expect(second.root.querySelector('.tdc-body')?.textContent).toContain('vm build, on the host that holds the key, keeps it');
     second.dispose();
     second.root.remove();
     ROWS_MORE = [];

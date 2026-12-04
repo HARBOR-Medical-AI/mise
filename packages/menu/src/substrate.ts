@@ -115,8 +115,8 @@ export const clusterSummarySchema = z.object({
   condition: z.enum(CLUSTER_CONDITIONS).optional(),
   /** Whether money runs: its machines are made and not torn down. */
   billing: z.boolean().optional(),
-  /** `built` here, `adopted` (built elsewhere, planned against only), `checkout` (read from a harbor-oci checkout), or `found` (in the tenancy by its tag, not adopted: reads only). */
-  origin: z.enum(['built', 'adopted', 'checkout', 'found']).optional(),
+  /** `built` here, `adopted` (built elsewhere, planned against only), or `found` (in the tenancy by its tag, not adopted: reads only). */
+  origin: z.enum(['built', 'adopted', 'found']).optional(),
   /** Whether teardown is refused until `cluster protect <name> off`. */
   protected: z.boolean().optional(),
   /** When the lock was set, and whether the tenancy holds it (false: this host only); null for a cluster kept nowhere here; absent from an older daemon. */
@@ -134,7 +134,7 @@ export const clusterSummarySchema = z.object({
   /** The last teardown refused for a reason of the world, with when and why, until one starts; absent from an older daemon. */
   teardownRefused: z.object({ at: z.string(), why: z.string() }).nullable().optional(),
   spec: clusterSpecSchema.nullable().optional(),
-  /** The first step not done, or null when every step is, or when the cluster is not built on here (adopted, torn down, read from a checkout). */
+  /** The first step not done, or null when every step is, or when the cluster is not built on here (adopted, torn down, found). */
   next: z.string().nullable().optional(),
   /** The step from which billing starts. */
   billingStep: z.string().optional(),

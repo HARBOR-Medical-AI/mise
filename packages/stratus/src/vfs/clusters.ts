@@ -7,9 +7,9 @@
  * credential), `state.json` (the build's state document with its secrets
  * withheld), `steps/<nn-name>/` with each step's `state` and the `evidence`
  * it rests on, and `auth/`, which names the credential files and refuses to
- * read them, saying where they are on the host (D8). The clusters are the
- * daemon's to know (`stratus --cluster <name>=<checkout>`); each is read
- * from the host when it is asked for, so what is listed is what is there.
+ * read them, saying where they are on the host (D8). The clusters are those
+ * this daemon builds or adopted; each is read from the host when it is
+ * asked for, so what is listed is what is there.
  * Beside them stand the manifests the engine ships (`tenant.mise`), files
  * whose names a cluster's DNS label can never take, so `play ~/tenant.mise`
  * finds one in the home.
@@ -17,10 +17,9 @@
  * @module
  */
 import type { VFSItem } from '@fnndsc/fond';
-import { harborCluster_read, lastDone_find, type ClusterSecret, type ClusterSource, type HarborCluster, type StepState } from '../checkout/harborOci.js';
 import type { ResourceNode } from './resources.js';
 import type { ClusterStore } from '../cluster/state.js';
-import { builtCluster_read } from '../cluster/view.js';
+import { builtCluster_read, lastDone_find, type ClusterSecret, type ShownCluster, type StepState } from '../cluster/view.js';
 import type { ShippedManifest } from '../cluster/manifests.js';
 
 /** What a cluster folder holds, in listing order. */
@@ -28,8 +27,6 @@ export const CLUSTER_ENTRIES: ReadonlyArray<string> = ['spec.yaml', 'settings', 
 
 /** How the clusters tree is made. */
 export interface ClusterTreeOptions {
-  /** The clusters the daemon was given. */
-  readonly sources: ReadonlyArray<ClusterSource>;
   /** Who rows are shown as owned by. */
   readonly owner: () => string;
   /** The clock. */
@@ -48,26 +45,18 @@ export class ClusterTree {
     this.options = options;
   }
 
-  /** Every cluster, read now: those read from checkouts, then those kept here; one kept here (adopted) stands in for its checkout. */
-  clusters_read(): HarborCluster[] {
+  /** Every cluster kept here, read now. */
+  clusters_read(): ShownCluster[] {
     const store: ClusterStore | undefined = this.options.store;
-    const kept: string[] = store?.names_list() ?? [];
-    const read: HarborCluster[] = this.options.sources
-      .filter((source: ClusterSource): boolean => !kept.includes(source.name))
-      .map((source: ClusterSource): HarborCluster => harborCluster_read(source, this.options.now()));
-    if (store === undefined) return read;
-    const built: HarborCluster[] = kept
-      .map((name: string): HarborCluster | null => builtCluster_read(store, name))
-      .filter((cluster: HarborCluster | null): cluster is HarborCluster => cluster !== null);
-    return [...read, ...built];
+    if (store === undefined) return [];
+    return store.names_list()
+      .map((name: string): ShownCluster | null => builtCluster_read(store, name))
+      .filter((cluster: ShownCluster | null): cluster is ShownCluster => cluster !== null);
   }
 
-  /** One cluster by name, read now: the one kept here, else the checkout's; null when there is none. */
-  cluster_read(name: string): HarborCluster | null {
-    const kept: HarborCluster | null = this.options.store === undefined ? null : builtCluster_read(this.options.store, name);
-    if (kept !== null) return kept;
-    const source: ClusterSource | undefined = this.options.sources.find((entry: ClusterSource): boolean => entry.name === name);
-    return source === undefined ? null : harborCluster_read(source, this.options.now());
+  /** One cluster by name, read now; null when none of that name is kept here. */
+  cluster_read(name: string): ShownCluster | null {
+    return this.options.store === undefined ? null : builtCluster_read(this.options.store, name);
   }
 
   /**
@@ -80,14 +69,14 @@ export class ClusterTree {
     const manifests: ReadonlyArray<ShippedManifest> = this.options.manifests ?? [];
     if (segments.length === 0) {
       return { kind: 'listing', list: async (): Promise<VFSItem[]> => [
-        ...this.clusters_read().map((cluster: HarborCluster): VFSItem => this.cluster_item(cluster)),
+        ...this.clusters_read().map((cluster: ShownCluster): VFSItem => this.cluster_item(cluster)),
         ...manifests.map((manifest: ShippedManifest): VFSItem => this.file_item(manifest.name, manifest.text)),
       ] };
     }
     const [name, entry, ...rest] = segments;
     const manifest: ShippedManifest | undefined = manifests.find((shipped: ShippedManifest): boolean => shipped.name === name);
     if (manifest !== undefined) return rest.length > 0 || entry !== undefined ? { kind: 'missing' } : { kind: 'file', text: manifest.text };
-    const cluster: HarborCluster | null = this.cluster_read(name as string);
+    const cluster: ShownCluster | null = this.cluster_read(name as string);
     if (cluster === null) return { kind: 'missing' };
     if (entry === undefined) return { kind: 'listing', list: async (): Promise<VFSItem[]> => this.clusterEntries_items(cluster) };
     if (entry === 'steps') return this.stepNode_resolve(cluster, rest);
@@ -97,7 +86,7 @@ export class ClusterTree {
     return text === null ? { kind: 'missing' } : { kind: 'file', text };
   }
 
-  private stepNode_resolve(cluster: HarborCluster, segments: ReadonlyArray<string>): ResourceNode {
+  private stepNode_resolve(cluster: ShownCluster, segments: ReadonlyArray<string>): ResourceNode {
     if (segments.length === 0) return { kind: 'listing', list: async (): Promise<VFSItem[]> => cluster.steps.map((step: StepState): VFSItem => this.step_item(step)) };
     const step: StepState | undefined = cluster.steps.find((entry: StepState): boolean => entry.folder === segments[0]);
     if (step === undefined) return { kind: 'missing' };
@@ -108,7 +97,7 @@ export class ClusterTree {
     return field === undefined ? { kind: 'missing' } : { kind: 'file', text: field[1] };
   }
 
-  private authNode_resolve(cluster: HarborCluster, segments: ReadonlyArray<string>): ResourceNode {
+  private authNode_resolve(cluster: ShownCluster, segments: ReadonlyArray<string>): ResourceNode {
     if (segments.length === 0) {
       return { kind: 'listing', list: async (): Promise<VFSItem[]> => cluster.secrets.map((secret: ClusterSecret): VFSItem => ({ name: secret.name, type: 'secret', size: 0, owner: this.options.owner(), date: this.options.now().toISOString() })) };
     }
@@ -119,7 +108,7 @@ export class ClusterTree {
 
   // ---- rows ----
 
-  private cluster_item(cluster: HarborCluster): VFSItem {
+  private cluster_item(cluster: ShownCluster): VFSItem {
     const last: StepState | null = lastDone_find(cluster);
     return {
       name: cluster.name,
@@ -132,7 +121,7 @@ export class ClusterTree {
     };
   }
 
-  private clusterEntries_items(cluster: HarborCluster): VFSItem[] {
+  private clusterEntries_items(cluster: ShownCluster): VFSItem[] {
     const items: VFSItem[] = [];
     for (const entry of CLUSTER_ENTRIES) {
       if (entry === 'steps') items.push(this.folder_item('steps', cluster.steps.length));
@@ -159,7 +148,7 @@ export class ClusterTree {
 }
 
 /** The text of a cluster's own files; null when the cluster has none of that name. */
-function clusterFile_text(cluster: HarborCluster, entry: string): string | null {
+function clusterFile_text(cluster: ShownCluster, entry: string): string | null {
   if (entry === 'spec.yaml') return cluster.spec;
   if (entry === 'state.json') return cluster.state === null ? null : `${JSON.stringify(cluster.state, null, 2)}\n`;
   if (entry === 'settings') return Object.entries(cluster.settings).map(([key, value]: [string, string]): string => `${key}=${value}\n`).join('');

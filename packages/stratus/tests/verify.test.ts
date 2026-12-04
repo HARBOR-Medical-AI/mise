@@ -3,7 +3,7 @@
  * (healthy and not), the probe only under the tier, and `cluster verify`.
  */
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HeadlessSurface, surface_set, type CommandEnvelope } from '@fnndsc/brasa/core';
@@ -16,8 +16,6 @@ import { ClusterStore } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { type ClusterCommandContext } from '../src/commands/cluster.js';
-import { checkout_read } from '../src/cluster/adopt.js';
-import { harborCheckout_make } from './support/harborCheckout.js';
 import { cluster_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
@@ -94,7 +92,7 @@ describe('cluster verify', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'stratus-verify-'));
     store = new ClusterStore(join(root, 'clusters'));
-    const clusters: ClusterTree = new ClusterTree({ sources: [{ name: 'checkout', root: harborCheckout_make() }], owner: (): string => 'r', now: (): Date => new Date(), store });
+    const clusters: ClusterTree = new ClusterTree({ owner: (): string => 'r', now: (): Date => new Date(), store });
     const driver: FakeDriver = new FakeDriver(fakeCloud_sample());
     const verifyReach = fakeVerifyReach((): FakeNode[] => NODES);
     context = { clusters, driver, region: (): string => 'us-ashburn-1', clustersPath: (): string => '/d', build: { clusters, store, driver, region: (): string => 'us-ashburn-1', deps: null, builder: null, baseDomain: 'oci.example.org', verifyReach } };
@@ -125,18 +123,9 @@ describe('cluster verify', () => {
     expect(failed.status).toBe('error');
     expect(plain(failed.rendered)).toContain('verify: 8 of 10 pass, 1 fail');
     expect(store.record_read('harbor')?.steps['verify']?.state).toBe('failed');
-    expect((await cluster_run(context, ['verify', 'checkout'])).renderedErr).toContain('read from a harbor-oci checkout; cluster adopt checkout --from');
     expect((await cluster_run(context, ['verify', 'nope'])).renderedErr).toBe('cluster verify: nope: no such cluster\n');
     expect((await cluster_run(context, ['verify', '-x'])).renderedErr).toBe("cluster: verify: invalid option -- 'x'; usage: cluster verify [name]\n");
     store.create({ name: 'other', created: 'now', region: 'r', baseDomain: 'b', steps: {}, ids: {} }, SPEC_DEFAULT);
     expect((await cluster_run(context, ['verify'])).renderedErr).toBe('cluster verify: which cluster? (harbor, other)\n');
-  });
-
-  it('adoption keeps the load balancers\' addresses from the state\'s outputs', () => {
-    const checkout: string = harborCheckout_make();
-    const state: string = join(checkout, 'state', 'stack', 'oci-openshift-1.6.1', 'terraform-stacks', 'create-cluster', 'terraform.tfstate');
-    writeFileSync(state, JSON.stringify({ outputs: { open_shift_api_lb_addr: { value: '1.2.3.4' }, open_shift_api_int_lb_addr: { value: '10.0.0.5' }, open_shift_apps_lb_addr: { value: '1.2.3.5' } } }));
-    const read = checkout_read('harbor', checkout, new Date());
-    expect('record' in read && read.record.ids).toMatchObject({ apiIp: '1.2.3.4', apiIntIp: '10.0.0.5', appsIp: '1.2.3.5' });
   });
 });

@@ -8,7 +8,7 @@
 import chalk from 'chalk';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { command_declare, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import type { HarborCluster } from '../checkout/harborOci.js';
+import type { ShownCluster } from '../cluster/view.js';
 import { money_words, spend_line, spend_read, type Spend, type SpendItem } from '../cluster/spend.js';
 import type { ClusterCommandContext } from './cluster.js';
 
@@ -69,10 +69,10 @@ export function spend_lines(name: string, spend: Spend): string[] {
  * @returns The envelope.
  */
 async function spend_answer(context: ClusterCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  const all: HarborCluster[] = context.clusters.clusters_read();
-  const missing: string[] = args.filter((name: string): boolean => !all.some((cluster: HarborCluster): boolean => cluster.name === name));
+  const all: ShownCluster[] = context.clusters.clusters_read();
+  const missing: string[] = args.filter((name: string): boolean => !all.some((cluster: ShownCluster): boolean => cluster.name === name));
   if (missing.length > 0) return envelope_error('', undefined, `spend: ${missing.join(', ')}: no such cluster\n`);
-  const chosen: HarborCluster[] = args.length === 0 ? all : all.filter((cluster: HarborCluster): boolean => args.includes(cluster.name));
+  const chosen: ShownCluster[] = args.length === 0 ? all : all.filter((cluster: ShownCluster): boolean => args.includes(cluster.name));
   if (chosen.length === 0) return envelope_ok('no clusters\n');
   const blocks: string[] = [];
   for (const cluster of chosen) {

@@ -48,7 +48,7 @@ describe('the manifests stratus ships', () => {
   });
 
   it('shows a manifest in the home beside the clusters, as a file to read', async () => {
-    const tree: ClusterTree = new ClusterTree({ sources: [], owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-23T12:00:00Z'), manifests: [{ name: TENANT_MANIFEST, text: '@param NAME\n' }] });
+    const tree: ClusterTree = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-23T12:00:00Z'), manifests: [{ name: TENANT_MANIFEST, text: '@param NAME\n' }] });
     const home: ResourceNode = tree.node_resolve([]);
     expect(home.kind).toBe('listing');
     const items: VFSItem[] = home.kind === 'listing' ? await home.list() : [];

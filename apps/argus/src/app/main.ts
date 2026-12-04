@@ -20,7 +20,7 @@
 
 import { element_require } from '../frame/dom.js';
 import { backend_ask, wireUrl_resolve, door_isPresent } from '../calypso/routes.js';
-import { addressManual_derive, addressSame_check, attachStart_make, bootChoice_derive, retryPlace_name, retryToken_take, type BootChoice, failReason_keep, failReason_take, surfaceStart_run, type SurfaceWired, attachSubmit_allowed } from './attachStart.js';
+import { addressManual_derive, addressSame_check, attachStart_make, bootChoice_derive, retryPlace_name, type BootChoice, failReason_keep, failReason_take, surfaceStart_run, type SurfaceWired, attachSubmit_allowed } from './attachStart.js';
 import { doorPill_wire } from './door.js';
 // TheLCARS.com's stylesheet is NOT imported. ARGUS's frame is its own, written
 // from `tests/smoke/canon/lcars.json` — the computed style of this surface's own
@@ -158,7 +158,7 @@ function page_boot(): void {
   const attachForm: HTMLElement = element_require('attach-form');
   const attachError: HTMLElement = element_require('attach-error');
 
-  // Where this page attaches: its path and its daemon's socket. A token handed over a reload is for here only.
+  // Where this page attaches: its path and its daemon's socket. A failure reason kept over a reload is for here only.
   const place: string = retryPlace_name(window.location.pathname, wsUrl_resolve());
   // One attach at a time. The surface attaches before it wires anything, so after a refusal the next attempt
   // is made here; after a failure once wiring had begun, by a page loaded afresh (see attachStart.ts).
@@ -190,13 +190,12 @@ function page_boot(): void {
     }
   });
 
-  // What this page does of its own accord: attach with the token a page before it handed over, with the
-  // token in its address, or with nothing behind a door (the door holds the token and puts it on the attach
+  // What this page does of its own accord: attach with the token in its address, or with nothing behind a door (the door holds the token and puts it on the attach
   // itself); or show its form, as a page marked for its form always does.
   // Why the start before this page failed, when it left for this clean one.
   const failed: string | null = failReason_take((): Storage => window.sessionStorage, place);
   if (failed !== null) attachError.textContent = failed;
-  const choice: BootChoice = bootChoice_derive(retryToken_take((): Storage => window.sessionStorage, place), window.location.search, throughDoor);
+  const choice: BootChoice = bootChoice_derive(window.location.search, throughDoor);
   if (choice.kind === 'attach') {
     attachForm.classList.add('attach-hidden');
     attach_start(choice.token);

@@ -149,17 +149,11 @@
     "packages/salsa/src/plugins/plugin_index.ts": {
       "fs": "GATED: pluginIndexHost_read reads a host index only for a `host:` source, and its two callers (plugin sync, plugin validate) refuse it first with hostSource_refusal -> hostDisk_refusal."
     },
-    "packages/stratus/src/checkout/harborOci.ts": {
-      "fs": "GATED: harborCluster_read reads a checkout root reached only through checkout_read, behind cluster adopt --from's hostDisk_refusal."
-    },
     "packages/stratus/src/chris/registrar.ts": {
       "fs": "OWN-STATE: Reads the GoDaddy token at $XDG_CONFIG_HOME/stratus/godaddy."
     },
     "packages/stratus/src/chris/secrets.ts": {
       "fs": "OWN-STATE: A VM's chris.json under the stratus VM store folder (VM name regex-validated)."
-    },
-    "packages/stratus/src/cluster/adopt.ts": {
-      "fs": "GATED: checkout_read reads a harbor-oci checkout only from cluster adopt --from, which asks hostDisk_refusal('cluster adopt --from') first (commands/build.ts clusterAdopt_run); its own writes are the cluster's folder in stratus's state."
     },
     "packages/stratus/src/cluster/manifests.ts": {
       "fs": "OWN-STATE: Reads the package's own manifests/ folder."
@@ -174,10 +168,10 @@
       "fs": "GATED: --admin-password-file and --password-file reads sit behind hostDisk_refusal."
     },
     "packages/stratus/src/commands/teardown.ts": {
-      "fs": "OWN-STATE: Reads the kubeconfig kept in the cluster's own store folder (secret hostPath for a 'built' cluster; checkout-origin clusters are refused at :63)."
+      "fs": "OWN-STATE: Reads the kubeconfig kept in the cluster's own store folder (the secret's hostPath under store.folder_derive(name))."
     },
     "packages/stratus/src/commands/verify.ts": {
-      "fs": "OWN-STATE: Reads the kubeconfig kept in the cluster's own store folder (checkout-origin clusters refused at :77)."
+      "fs": "OWN-STATE: Reads the kubeconfig kept in the cluster's own store folder (the secret's hostPath under store.folder_derive(name))."
     },
     "packages/stratus/src/installer/account.ts": {
       "fs": "OWN-STATE: Writes the Red Hat service-account env file at the path the daemon launch names (--redhat-account, default ~/.config/ocm/service-account.env); a session answers a question for its contents, never names the path, and an existing file is never replaced."
@@ -256,11 +250,6 @@
       "file": "packages/stratus/src/vm/spec.ts",
       "text": "hostDisk_refusal('--ssh-key-file')",
       "why": "the key file is on the engine's host"
-    },
-    {
-      "file": "packages/stratus/src/commands/build.ts",
-      "text": "hostDisk_refusal('cluster adopt --from')",
-      "why": "a checkout is a folder on the engine's host"
     },
     {
       "file": "packages/brasa/src/core/dispatch.ts",
