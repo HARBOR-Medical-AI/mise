@@ -12,6 +12,7 @@
  * - {@link shared_mark}: marks a geometry or a texture as shared.
  * - {@link drawn_release}: disposes what one drawn object holds.
  * - {@link Made}: what one field made, added to the scene and released together.
+ * - {@link litTable_find}: the one table three.js keeps for lit surfaces on the whole page.
  * - {@link renderer_release}: a scene's renderer let go, its graphics context with it.
  *
  * Typical usage:
@@ -159,18 +160,73 @@ export class Made {
 }
 
 /**
+ * The table of lit-surface terms three.js makes once for the whole page and
+ * hands to every renderer that draws a lit material, once it has been seen.
+ */
+let litTable: THREE.Texture | null = null;
+
+/** One uniform as a renderer keeps it. */
+interface UniformKept {
+  /** What the uniform was last set to. */
+  value?: unknown;
+}
+
+/** What a renderer keeps for one material, as far as it is read here. */
+interface MaterialKept {
+  /** The material's uniforms as the renderer last set them. */
+  uniforms?: Record<string, UniformKept | undefined>;
+}
+
+/**
+ * Finds the table three.js keeps for lit surfaces, through what a renderer
+ * keeps for a lit material it drew. Every renderer that draws with the table
+ * hangs a listener on it that holds the whole renderer, and nothing takes the
+ * listener off but the table's own dispose; the table lives as long as the
+ * page, so each closed scene would stay with it. The table is remembered once
+ * seen: it is the same one for every scene. What a renderer keeps per
+ * material is three.js's own, read as release 185 keeps it; the tests hold
+ * the release and the shape, so one that keeps it otherwise fails them.
+ *
+ * @param renderer - The renderer, as far as what it keeps per material.
+ * @param root - What it drew.
+ * @returns The table, or null while no lit material has been drawn.
+ *
+ * @example
+ * const table: THREE.Texture | null = litTable_find(this.renderer, this.scene);
+ */
+export function litTable_find(renderer: Pick<THREE.WebGLRenderer, 'properties'>, root: THREE.Object3D): THREE.Texture | null {
+  root.traverse((one: THREE.Object3D): void => {
+    if (litTable !== null) return;
+    const material: unknown = (one as Held).material;
+    const materials: unknown[] = Array.isArray(material) ? material as unknown[] : [material];
+    for (const each of materials) {
+      if (!(each instanceof THREE.Material) || !renderer.properties.has(each)) continue;
+      const value: unknown = (renderer.properties.get(each) as MaterialKept | undefined)?.uniforms?.['dfgLUT']?.value;
+      if (value instanceof THREE.Texture) litTable = value;
+    }
+  });
+  return litTable;
+}
+
+/**
  * Lets a scene's renderer go: what it holds on the graphics card first, while
  * its context still answers, then the context itself, then its canvas. A
  * browser keeps only so many contexts (Chromium, sixteen) and drops the
  * oldest when another is made; a closed scene that kept its context waiting
  * for the collector counted against every scene opened after it.
  *
+ * The page-wide lit-surface table, when given, is let go first: every
+ * renderer drops its copy and its listener, and a scene still open uploads
+ * the small table again on its next frame.
+ *
  * @param renderer - The renderer, as much of it as is let go.
+ * @param litSurfaces - The page-wide lit-surface table, from {@link litTable_find}.
  *
  * @example
- * renderer_release(this.renderer);
+ * renderer_release(this.renderer, litTable_find(this.renderer, this.scene));
  */
-export function renderer_release(renderer: Pick<THREE.WebGLRenderer, 'dispose' | 'forceContextLoss' | 'domElement'>): void {
+export function renderer_release(renderer: Pick<THREE.WebGLRenderer, 'dispose' | 'forceContextLoss' | 'domElement'>, litSurfaces: THREE.Texture | null = null): void {
+  litSurfaces?.dispose();
   renderer.dispose();
   renderer.forceContextLoss();
   renderer.domElement.remove();

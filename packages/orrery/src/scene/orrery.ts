@@ -66,7 +66,7 @@ import { PulseWave } from './wave.js';
 import { ReplayTrack, type ReplayStanding } from './replayTrack.js';
 import { GrabSession } from './grab.js';
 import { HoverTip } from './hover.js';
-import { renderer_release } from '../draw/release.js';
+import { litTable_find, renderer_release } from '../draw/release.js';
 
 export type { SpaceNode } from './node.js';
 export type { Approach, UnfoldPlan, Places } from './flights.js';
@@ -832,6 +832,8 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    // Read before the fields let their materials go: the renderer forgets them then.
+    const litSurfaces: THREE.Texture | null = litTable_find(this.renderer, this.scene);
     this.hierarchy.dispose();
     this.frames.frames_dispose();
     this.gestures?.detach();
@@ -843,7 +845,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.clear();
     this.labels.clear();
     this.tubes.clear();
-    renderer_release(this.renderer);
+    renderer_release(this.renderer, litSurfaces);
     this.spheres.dispose();
   }
 

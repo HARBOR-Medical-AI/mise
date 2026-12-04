@@ -288,6 +288,17 @@ export class TerminalScreen {
     this.keys_send(data);
   }
 
+  /**
+   * Empties the terminal, scrollback and all, as a fresh one starts: every
+   * line it held is let go. Its shell runs on; marks keep counting.
+   *
+   * @example
+   * screen.buffer_reset();
+   */
+  public buffer_reset(): void {
+    this.term.reset();
+  }
+
   /** Releases the terminal (it keeps running on the daemon until its idle close). */
   public dispose(): void {
     this.observer?.disconnect();

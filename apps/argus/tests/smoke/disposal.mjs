@@ -472,7 +472,13 @@ async function tracker_remove(page, identifier) {
 /**
  * Clears the console's scrollback (chell's `clear`), so the heap read next is
  * the scenes' and not the lines the lane typed: the terminal keeps five
- * thousand, and fills them over the first rounds.
+ * thousand, and fills them over the first rounds. The transcript behind it is
+ * emptied too, as its own `clear` does: it keeps a copy of every answer the
+ * terminal gave (an image's answer is a preview of near a thousand cells),
+ * five thousand lines of them, which twenty rounds never reach. The terminal
+ * is then reset: `clear` drops its scrollback from view, but each line it
+ * dropped stays in the terminal's ring of lines until five thousand more have
+ * passed, a slow climb over twenty rounds; a reset lets them all go.
  *
  * @param {(body: string) => Promise<unknown>} evalIn - Runs a body in the page.
  * @returns {Promise<unknown>} When it is done.
@@ -481,6 +487,8 @@ function console_clear(evalIn) {
   return evalIn(`${HELPERS}
     await console_idle();
     await say('clear', 600);
+    document.querySelector('.argus-output')?.replaceChildren();
+    window.__argusConsole?.buffer_reset?.();
     return true;`);
 }
 

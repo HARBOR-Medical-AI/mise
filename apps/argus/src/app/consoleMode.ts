@@ -122,7 +122,8 @@ export function consoleMode_wire(wiring: ConsoleModeWiring): ConsoleModeControl 
   if (!offered) terminal.line_note(FALLBACK_NOTE);
 
   // The smoke's hold on the console, whichever it is: which one shows, keys
-  // typed into the terminal as the keyboard would, and its text as it reads.
+  // typed into the terminal as the keyboard would, its text as it reads, and
+  // its buffer emptied.
   Object.assign(globalThis as Record<string, unknown>, {
     __argusConsole: {
       mode: (): ConsoleMode => mode,
@@ -131,6 +132,7 @@ export function consoleMode_wire(wiring: ConsoleModeWiring): ConsoleModeControl 
       lines: (): string[] => screen?.buffer_lines() ?? [],
       mark: (): number => screen?.mark() ?? 0,
       since: (mark: number): string[] => screen?.lines_since(mark) ?? [],
+      buffer_reset: (): void => screen?.buffer_reset(),
     },
   });
 

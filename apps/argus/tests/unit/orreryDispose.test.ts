@@ -19,7 +19,10 @@ describe('Orrery.dispose', () => {
       gestures: { detach: quiet },
       hover: { tip_dispose: quiet },
       group: fields, spheres: fields, censusField: fields, starField: fields, labels: fields, tubes: fields,
+      // Nothing lit was drawn: no lit-surface table to let go.
+      scene: { traverse: quiet },
       renderer: {
+        properties: { has: (): boolean => false, get: quiet },
         dispose: (): void => { said.push('dispose'); },
         forceContextLoss: (): void => { said.push('forceContextLoss'); },
         domElement: { remove: (): void => { said.push('remove'); } },
