@@ -106,90 +106,138 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
-      - run: npm run lint:tests
-      - run: npm run lint:seam
-      # Cast ratchet: each workspace's `as unknown as` count may only decrease, and its ceiling with it.
-      - run: npm run lint:casts
-      # Size ratchet: each workspace's lines of code (comments and blank lines not counted) match its ceiling; growth is a raised ceiling in the diff.
-      - run: npm run lint:size
-      # Each workspace's jest coverage thresholds, kept in scripts/ratchet-baseline.json, may rise and never fall.
-      - run: npm run lint:coverage-thresholds
-      # The ratchets' own tests, and every test file reached by its workspace's jest (scripts/test-roots.mjs).
-      - run: npm run test:ratchets
-      # Principle checks (docs/principles.adoc). Two are hard checks; two are
-      # ratchets that cannot repair what exists but stop it growing.
-      - run: npm run lint:kernel
-      - run: npm run lint:fond
-      - run: npm run lint:trek
-      - run: npm run lint:core-deps
-      # The core boots over the null backend with no ChRIS package loaded.
-      - run: npm run test:core-boot --workspace @fnndsc/brasa
-      - run: npm run test:chili-words --workspace @fnndsc/brasa
-      # A worker's file is where its `new Worker` names it (checked on source),
-      # and the session's layout worker starts from the built package and
-      # lays a graph out (checked on the build).
-      - run: npm run lint:workers
-      - run: npm run lint:argv
-      - run: npm run lint:debris
-      # The root lockfile describes what every published workspace ships (its edges resolve, in range, none
-      # development-only), which is what makes the audit job's green an audit of them.
-      - run: npm run lint:audit-coverage
-      - run: npm run test:audit-coverage
-      - run: npm run test:debris
-      - run: npm run test:argv
-      - run: npm run test:layout-worker --workspace @fnndsc/brasa
-      # The nightly's accounting: a red stage or step is a non-zero exit.
-      - run: npm run test:nightly
-      # stratus: oci-* only inside its OCI driver, no ChRIS package; it boots
-      # over the fake cloud and walks the tenancy tree (docs/stratus.adoc).
-      - run: npm run lint:stratus-deps
-      - run: npm run test:boot --workspace @fnndsc/stratus
-      - run: npm run lint:commands
-      # One declaration per command: every group holds only declarations
-      # (lint:commands, above), and the commands parsing an expression
-      # language of their own may only fall in number.
-      - run: npm run lint:expressions
-      # One route from a typed path to the store: a call that reaches CUBE's
-      # files by path asks storePath_resolve, and no mount reads one itself.
-      - run: npm run lint:store-paths
-      - run: npm run lint:prompt
-      - run: npm run lint:wire
-      - run: npm run lint:listings
-      # A function's method is a verb, never a preposition (#1227).
-      - run: npm run lint:rpn
-      # A value a surface writes into a shell line goes through a quoting function, never quotes written by hand.
-      - run: npm run lint:lines
-      # chili is being retired: brasa's imports of it may only fall, and no other workspace may import it.
-      - run: npm run lint:chili
-      # An engine source that reaches its host (fs, child_process) is listed with its reason, and the gate calls are pinned.
-      - run: npm run lint:hostgate
-      # Every host write is a reviewed call site; a download's bytes only through fond's placed writer.
-      - run: npm run lint:host-writes
-      - run: npm run test:host-writes
-      # Every published package's main, types, bin and exports lead to files it would publish (run after the build).
-      - run: npm run lint:pack
-      # `make verify-npm` against a stand-in npm: any version not as published, or not read, fails it.
-      - run: npm run test:verify-npm
-      - run: npm run lint:changesets
-      - run: npm run lint:aegis
-      - run: npm run lint:orrery
-      # The style guide's rules over every workspace's sources, each rule in each workspace held to a ceiling
-      # that only falls (scripts/eslint-ratchet.mjs). No --if-present: a missing script fails the job.
-      - run: npm run test:lint
-      # The findings do not depend on the node that runs ESLint: counted once, on one leg of the matrix.
-      - if: matrix.node == 24
-        run: npm run lint
-      # The modularity checks: no function over 80 lines and no file over 800 (blank lines and comments not
-      # counted), each workspace's count held to a ceiling that only falls, every one over listed with its size
-      # (eslint.modularity.config.mjs, scripts/modularity-baseline.json); and duplicated code, by tokens, each
-      # workspace's duplicated tokens held the same way (scripts/clone-check.mjs, scripts/clone-baseline.json).
-      - run: npm run test:clones
-      - if: matrix.node == 24
-        run: npm run lint:modularity
-      # The shape checks: no function with a cognitive or cyclomatic complexity over 15 and no block nested
-      # more than 3 deep, each workspace's count held to a ceiling that only falls, every one over listed with
-      # its score (eslint.shape.config.mjs, scripts/shape-baseline.json).
-      - if: matrix.node == 24
-        run: npm run lint:shape
-      - if: matrix.node == 24
-        run: npm run lint:clones
+      - name: Run lint, ratchet, and principle gates in parallel
+        run: |
+          tmpdir=$(mktemp -d)
+          trap 'rm -rf "$tmpdir"' EXIT
+          run_lane() {
+            local name="$1"; shift
+            (
+              set -e
+              for cmd in "$@"; do
+                echo "=== [$name] $cmd ==="
+                eval "$cmd"
+              done
+            ) >"$tmpdir/$name.log" 2>&1
+          }
+
+          if [ "${{ matrix.node }}" = "22" ]; then
+            # Lane 1 (node 22): full ESLint ratchet across all workspaces
+            run_lane lane1 \
+              "npm run lint" &
+            p1=$!
+
+            # Lane 2 (node 22): ESLint ratchet self-tests + modularity, shape, and clone ratchets
+            run_lane lane2 \
+              "npm run test:lint" \
+              "npm run lint:modularity" \
+              "npm run lint:shape" \
+              "npm run lint:clones" \
+              "npm run test:clones" &
+            p2=$!
+          else
+            # Lane 1 (node 24): nightly harness self-tests
+            # The nightly's accounting: a red stage or step is a non-zero exit.
+            run_lane lane1 \
+              "npm run test:nightly" &
+            p1=$!
+
+            # Lane 2 (node 24): ratchet and host-write test suites
+            # The ratchets' own tests, and every test file reached by its workspace's jest (scripts/test-roots.mjs).
+            run_lane lane2 \
+              "npm run test:ratchets" \
+              "npm run test:audit-coverage" \
+              "npm run test:host-writes" &
+            p2=$!
+          fi
+
+          # Lane 3: seam, tests, store-paths, host-writes, pack, hostgate
+          # An engine source that reaches its host (fs, child_process) is listed with its reason, and the gate calls are pinned.
+          # Every host write is a reviewed call site; a download's bytes only through fond's placed writer.
+          # Every published package's main, types, bin and exports lead to files it would publish (run after the build).
+          run_lane lane3 \
+            "npm run lint:tests" \
+            "npm run lint:seam" \
+            "npm run lint:store-paths" \
+            "npm run lint:host-writes" \
+            "npm run lint:pack" \
+            "npm run lint:hostgate" &
+          p3=$!
+
+          # Lane 4: fast principle checks
+          # Cast ratchet: each workspace's `as unknown as` count may only decrease, and its ceiling with it.
+          # Size ratchet: each workspace's lines of code (comments and blank lines not counted) match its ceiling; growth is a raised ceiling in the diff.
+          # Each workspace's jest coverage thresholds, kept in scripts/ratchet-baseline.json, may rise and never fall.
+          # Principle checks (docs/principles.adoc). Two are hard checks; two are
+          # ratchets that cannot repair what exists but stop it growing.
+          # The core boots over the null backend with no ChRIS package loaded.
+          # A worker's file is where its `new Worker` names it (checked on source),
+          # and the session's layout worker starts from the built package and
+          # lays a graph out (checked on the build).
+          # The root lockfile describes what every published workspace ships (its edges resolve, in range, none
+          # development-only), which is what makes the audit job's green an audit of them.
+          # stratus: oci-* only inside its OCI driver, no ChRIS package; it boots
+          # over the fake cloud and walks the tenancy tree (docs/stratus.adoc).
+          # One declaration per command: every group holds only declarations
+          # (lint:commands, above), and the commands parsing an expression
+          # language of their own may only fall in number.
+          # One route from a typed path to the store: a call that reaches CUBE's
+          # files by path asks storePath_resolve, and no mount reads one itself.
+          # A function's method is a verb, never a preposition (#1227).
+          # A value a surface writes into a shell line goes through a quoting function, never quotes written by hand.
+          # chili is being retired: brasa's imports of it may only fall, and no other workspace may import it.
+          # `make verify-npm` against a stand-in npm: any version not as published, or not read, fails it.
+          # The style guide's rules over every workspace's sources, each rule in each workspace held to a ceiling
+          # that only falls (scripts/eslint-ratchet.mjs). No --if-present: a missing script fails the job.
+          # The findings do not depend on the node that runs ESLint: counted once, on one leg of the matrix.
+          # The modularity checks: no function over 80 lines and no file over 800 (blank lines and comments not
+          # counted), each workspace's count held to a ceiling that only falls, every one over listed with its size
+          # (eslint.modularity.config.mjs, scripts/modularity-baseline.json); and duplicated code, by tokens, each
+          # workspace's duplicated tokens held the same way (scripts/clone-check.mjs, scripts/clone-baseline.json).
+          # The shape checks: no function with a cognitive or cyclomatic complexity over 15 and no block nested
+          # more than 3 deep, each workspace's count held to a ceiling that only falls, every one over listed with
+          # its score (eslint.shape.config.mjs, scripts/shape-baseline.json).
+          run_lane lane4 \
+            "npm run lint:casts" \
+            "npm run lint:size" \
+            "npm run lint:coverage-thresholds" \
+            "npm run lint:kernel" \
+            "npm run lint:fond" \
+            "npm run lint:trek" \
+            "npm run lint:core-deps" \
+            "npm run test:core-boot --workspace @fnndsc/brasa" \
+            "npm run test:chili-words --workspace @fnndsc/brasa" \
+            "npm run lint:workers" \
+            "npm run lint:argv" \
+            "npm run lint:debris" \
+            "npm run lint:audit-coverage" \
+            "npm run test:debris" \
+            "npm run test:argv" \
+            "npm run test:layout-worker --workspace @fnndsc/brasa" \
+            "npm run lint:stratus-deps" \
+            "npm run test:boot --workspace @fnndsc/stratus" \
+            "npm run lint:commands" \
+            "npm run lint:expressions" \
+            "npm run lint:prompt" \
+            "npm run lint:wire" \
+            "npm run lint:listings" \
+            "npm run lint:rpn" \
+            "npm run lint:lines" \
+            "npm run lint:chili" \
+            "npm run test:verify-npm" \
+            "npm run lint:changesets" \
+            "npm run lint:aegis" \
+            "npm run lint:orrery" &
+          p4=$!
+
+          rc=0
+          for item in "lane1:$p1" "lane2:$p2" "lane3:$p3" "lane4:$p4"; do
+            name="${item%%:*}"
+            pid="${item##*:}"
+            if ! wait "$pid"; then
+              rc=1
+              echo "::error::Parallel CI lane $name failed"
+            fi
+            cat "$tmpdir/$name.log"
+          done
+          exit "$rc"
