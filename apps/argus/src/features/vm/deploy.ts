@@ -55,36 +55,124 @@ export class ChrisDeploy {
   public chris_make(step: ScriptStep): HTMLElement {
     const line: ScriptLine = step.lines[0] as ScriptLine;
     const chris: ChrisStatusRow | null = this.face.chrisRow_get(this.face.vm);
-    const live = chris?.live ?? null;
     const holds: string | null = this.face.settings.berthsHold_get(line.text, this.face.settings.settingRuns_get(chris), chris?.profile ?? lineOption_get(line.text, '--profile') ?? 'minimal', false);
-    const pane: HTMLElement = section_make('THE CHRIS', 'ss-col-wide vm-chris', `${live === null ? (chris === null ? 'NONE DEPLOYED' : 'NOT READ') : `READ FROM IT ${live.at.slice(11, 16)} UTC`}${holds === null ? '' : ` · ${holds.toUpperCase()}`}`);
+    const pane: HTMLElement = section_make('THE CHRIS', 'ss-col-wide vm-chris', this.chrisAside_text(chris, holds));
+    this.chrisRunning_append(pane, step);
+    this.chrisStatus_append(pane, chris);
+    pane.append(
+      this.chrisProfiles_make(line, chris),
+      this.face.settings.settingListing_make(line, this.face.settings.settingRuns_get(chris)),
+    );
+    this.chrisOffer_append(pane, step, line);
+    pane.append(this.chrisUsers_make(step, chris));
+    return pane;
+  }
+
+  /**
+   * Formats the section aside on THE CHRIS with read time and any berth hold note.
+   *
+   * @param chris - The machine's ChRIS row, or null.
+   * @param holds - The berth hold summary, or null.
+   * @returns The aside text.
+   */
+  private chrisAside_text(chris: ChrisStatusRow | null, holds: string | null): string {
+    const live = chris?.live ?? null;
+    const read: string = live === null ? (chris === null ? 'NONE DEPLOYED' : 'NOT READ') : `READ FROM IT ${live.at.slice(11, 16)} UTC`;
+    return `${read}${holds === null ? '' : ` · ${holds.toUpperCase()}`}`;
+  }
+
+  /**
+   * Appends the active deploy run or background running note to THE CHRIS pane.
+   *
+   * @param pane - THE CHRIS section element.
+   * @param step - The `chris deploy` step.
+   */
+  private chrisRunning_append(pane: HTMLElement, step: ScriptStep): void {
     const running: HTMLElement | null = this.face.runningNote_make(step);
     if (this.chrisRun !== null && this.chrisRun.vm === this.face.vm) pane.append(this.chrisRun_make(this.chrisRun));
     else if (running !== null) pane.append(running);
-    const declared = (word: string, fallback: string): string => lineOption_get(line.text, word) ?? fallback;
+  }
+
+  /**
+   * Appends the live CUBE/porter status pairs (or absent pairs) to THE CHRIS pane.
+   *
+   * @param pane - THE CHRIS section element.
+   * @param chris - The machine's ChRIS row, or null.
+   */
+  private chrisStatus_append(pane: HTMLElement, chris: ChrisStatusRow | null): void {
     if (chris !== null) {
-      const cube: string = live === null ? 'not read' : live.cube.status === null ? 'does not answer' : `answers ${live.cube.status}${live.cube.admin === true ? ' · chris signs in' : live.cube.admin === false ? ' · chris does not sign in' : ''}`;
-      const porter: string = chris.porter === null ? 'none deployed' : live?.porter == null ? 'not read' : live.porter.status === null ? 'does not answer' : `answers ${live.porter.status}${live.porter.version !== null ? ` · ${live.porter.version}` : ''}${live.porter.sessions !== null ? ` · ${live.porter.sessions} open` : ''}`;
+      const cube: string = this.cubeAnswers_text(chris.live);
+      const porter: string = this.porterAnswers_text(chris);
+      const imageRow: Array<[string, string]> = chris.image !== null
+        ? [['IMAGE', `${chris.image}${chris.porterVersion !== null ? ` · porter ${chris.porterVersion}` : ''}`]]
+        : [];
       pane.append(pairs_make([
-        ['CUBE ANSWERS', `${chris.url} · ${cube}`], ['THE DOOR', porter],
-        ...(chris.image !== null ? [['IMAGE', `${chris.image}${chris.porterVersion !== null ? ` · porter ${chris.porterVersion}` : ''}`] as [string, string]] : []),
+        ['CUBE ANSWERS', `${chris.url} · ${cube}`],
+        ['THE DOOR', porter],
+        ...imageRow,
         ['DEPLOYED', `${chris.deployed.slice(0, 16).replace('T', ' ')} UTC (the last deploy kept)`],
       ]));
-    } else if (this.face.chrisAbsent_read(this.face.vm) !== null) {
+      return;
+    }
+    if (this.face.chrisAbsent_read(this.face.vm) !== null) {
       pane.append(pairs_make([['CUBE', `none deployed on ${this.face.vm}`], ['THE DOOR', 'no porter deployed']]));
     }
-    const chosen: string = declared('--profile', 'minimal');
+  }
+
+  /**
+   * Formats the live CUBE status phrase for THE CHRIS pairs table.
+   *
+   * @param live - The live ChRIS reading, or null.
+   * @returns The status phrase.
+   */
+  private cubeAnswers_text(live: ChrisStatusRow['live']): string {
+    if (live === null) return 'not read';
+    if (live.cube.status === null) return 'does not answer';
+    const admin: string = live.cube.admin === true ? ' · chris signs in' : live.cube.admin === false ? ' · chris does not sign in' : '';
+    return `answers ${live.cube.status}${admin}`;
+  }
+
+  /**
+   * Formats the live porter status phrase for THE CHRIS pairs table.
+   *
+   * @param chris - The machine's ChRIS row.
+   * @returns The status phrase.
+   */
+  private porterAnswers_text(chris: ChrisStatusRow): string {
+    if (chris.porter === null) return 'none deployed';
+    const porter = chris.live?.porter ?? null;
+    if (porter === null) return 'not read';
+    if (porter.status === null) return 'does not answer';
+    const version: string = porter.version !== null ? ` · ${porter.version}` : '';
+    const sessions: string = porter.sessions !== null ? ` · ${porter.sessions} open` : '';
+    return `answers ${porter.status}${version}${sessions}`;
+  }
+
+  /**
+   * Builds the PROFILE block with its header and profile listing on THE CHRIS.
+   *
+   * @param line - The `chris deploy` line.
+   * @param chris - The machine's ChRIS row, or null.
+   * @returns The profiles element.
+   */
+  private chrisProfiles_make(line: ScriptLine, chris: ChrisStatusRow | null): HTMLElement {
+    const chosen: string = lineOption_get(line.text, '--profile') ?? 'minimal';
     const profiles: HTMLElement = el('div', 'vm-chris-profiles');
     const profileHead: HTMLElement = el('div', 'vm-chris-profiles-head');
     profileHead.append(el('span', 'tdc-pair-label', 'PROFILE'));
+    if (chris !== null) profileHead.append(el('span', 'ss-field-runs', `RUNS ${(chris.profile ?? 'none').toUpperCase()}`));
     profiles.append(profileHead, this.face.settings.profileListing_make(line, chosen));
-    // Each field with what runs beside it, as SPEC's levers: the line and the ChRIS read together, never twice.
-    const runs = (node: HTMLElement, has: string | null): HTMLElement => { if (chris !== null) node.append(el('span', 'ss-field-runs', `RUNS ${(has ?? 'none').toUpperCase()}`)); return node; };
-    runs(profileHead, chris?.profile ?? null);
-    pane.append(
-      profiles,
-      this.face.settings.settingListing_make(line, this.face.settings.settingRuns_get(chris)),
-    );
+    return profiles;
+  }
+
+  /**
+   * Appends the deploy change block (when non-quiet) and THE SCRIPT block (with quiet replay when applicable).
+   *
+   * @param pane - THE CHRIS section element.
+   * @param step - The `chris deploy` step.
+   * @param line - The `chris deploy` line.
+   */
+  private chrisOffer_append(pane: HTMLElement, step: ScriptStep, line: ScriptLine): void {
     // The offer is spent once pressed: while the deploy runs only its run speaks; after it the offer returns.
     const ours: boolean = this.chrisRun !== null && this.chrisRun.vm === this.face.vm;
     // Nothing differs from what runs: no change block; the replay is one quiet line on the deploy line, still asking before it restarts.
@@ -98,16 +186,28 @@ export class ChrisDeploy {
     script.append(el('span', 'tdc-section-title', `THE SCRIPT · ${this.face.path === '' ? 'NOT WRITTEN YET' : this.face.path}`), this.face.rows.lineBoxNumbered_make(line));
     if (offered && quiet && plan != null) script.append(this.chrisReplay_make(step, line, plan));
     pane.append(script);
+  }
+
+  /**
+   * Builds the ITS USERS section on THE CHRIS.
+   *
+   * @param step - The `chris deploy` step.
+   * @param chris - The machine's ChRIS row, or null.
+   * @returns The users section element.
+   */
+  private chrisUsers_make(step: ScriptStep, chris: ChrisStatusRow | null): HTMLElement {
+    const live = chris?.live ?? null;
     const users: ScriptStep | undefined = this.face.steps.find((each: ScriptStep): boolean => each.kind === 'users');
     const accounts: HTMLElement = el('div', 'vm-chris-users');
     accounts.append(el('span', 'tdc-section-title', 'ITS USERS'));
     if (live?.accounts != null) {
-      accounts.append(...this.face.accounts.accounts_make(step, live.accounts.map((one): HeldAccount => ({ username: one.username, email: one.email, id: one.id ?? null, groups: one.groups ?? [] })), live.groups ?? null, users, live.berths ?? null, live.berths == null ? (live.berthsWhy ?? 'the stratus daemon here does not read them') : null, live.berthsOff === true));
+      const held: HeldAccount[] = live.accounts.map((one): HeldAccount => ({ username: one.username, email: one.email, id: one.id ?? null, groups: one.groups ?? [] }));
+      const berthsWhy: string | null = live.berths == null ? (live.berthsWhy ?? 'the stratus daemon here does not read them') : null;
+      accounts.append(...this.face.accounts.accounts_make(step, held, live.groups ?? null, users, live.berths ?? null, berthsWhy, live.berthsOff === true));
     } else if (chris !== null) {
       accounts.append(el('p', 'tdc-prose tdc-quiet', `CUBE's accounts were not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}.`));
     }
-    pane.append(accounts);
-    return pane;
+    return accounts;
   }
 
   /**
@@ -118,38 +218,12 @@ export class ChrisDeploy {
   private chrisChange_make(step: ScriptStep, line: ScriptLine): HTMLElement {
     if (!this.face.chrisSeat.chrisPlans.has(line.text)) this.face.chrisSeat.chrisPlan_ask(line.text);
     const plan: ChrisPlanModel | null | undefined = this.face.chrisSeat.chrisPlans.get(line.text);
-    const box: HTMLElement = el('div', 'vm-change vm-chris-change');
     // A READ session that cannot raise is told why there is no RUN: a button that cannot be pressed is not drawn.
     const held: boolean = this.face.hold_derive(line.text) === 'held';
-    if (plan === null || plan === undefined) {
-      // Not read yet (or the plan could not be asked): RUN still asks before it acts, and says so.
-      if (held) {
-        box.append(el('p', 'tdc-prose tdc-quiet vm-commit-says', READ_HELD_SHORT));
-        return box;
-      }
-      box.append(el('p', 'tdc-prose tdc-quiet', 'what a deploy would do is not read yet: RUN asks with all of it before anything changes'));
-      // loop: ss-chris-deploy
-      const asking: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-bill ss-run vm-build vm-chris-run', 'RUN · asks before it acts');
-      asking.type = 'button';
-      asking.dataset['line'] = String(line.number);
-      asking.disabled = this.face.busy !== null;
-      asking.addEventListener('click', (): void => { this.face.hooks.voice.pill('RUN'); void this.chrisRun_send(step, line, 'RUN · asks before it acts', true); });
-      box.append(asking);
-      return box;
-    }
-    const restarts: string = plan.restarts.map((one: string): string => one.split(/[:(]/)[0]?.trim() ?? one).join(' and ');
-    const act: { word: string; label: string; quiet: boolean } = plan.first === true ? { word: 'A FIRST DEPLOY', label: 'DEPLOY · puts CUBE up', quiet: false }
-      : plan.changes.length > 0 ? { word: plan.changes.join(', '), label: `CHANGE · ${plan.changes.join(', ')}`, quiet: false }
-        : plan.restarts.length > 0 ? { word: `REPLAY · RESTARTS ${restarts}`, label: `REPLAY · restarts ${restarts}`, quiet: false }
-          : { word: 'NOTHING CHANGES', label: 'REPLAY · checks again, restarts nothing', quiet: true };
-    // One line a change, as SPEC lists its own: what is put up or changed, then what restarts.
-    const means: HTMLElement = el('div', 'vm-change-lines');
-    if (plan.first === true) for (const change of plan.changes) means.append(el('span', 'vm-change-line', change.replace(/^a first deploy: /, '')));
-    else for (const change of plan.changes) means.append(el('span', 'vm-change-line', change));
-    for (const restart of plan.restarts) means.append(el('span', 'vm-change-line ss-would-reboot', `restarts ${restart}`));
-    if (plan.sessions !== null && plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'))) means.append(el('span', `tdc-prose${plan.sessions > 0 ? ' ss-would-reboot' : ' tdc-quiet'}`, plan.sessions === 0 ? 'no porter session is open now' : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`));
-    if (act.quiet) means.append(el('span', 'vm-change-line', 'nothing changes: what runs is what this line deploys'));
-    box.append(means);
+    if (plan === null || plan === undefined) return this.unreadChange_make(step, line, held);
+    const act = this.planAct_derive(plan);
+    const box: HTMLElement = el('div', 'vm-change vm-chris-change');
+    box.append(this.planMeans_make(plan, act.quiet));
     if (held) {
       box.append(el('p', 'tdc-prose tdc-quiet vm-commit-says', READ_HELD_SHORT));
       return box;
@@ -162,6 +236,84 @@ export class ChrisDeploy {
     run.addEventListener('click', (): void => { this.face.hooks.voice.pill(act.label.split(' · ')[0] ?? 'RUN'); void this.chrisRun_send(step, line, act.label, plan.asks); });
     box.append(run, el('span', 'tdc-prose tdc-quiet vm-commit-says', act.quiet ? 'checks again what is there; nothing restarts' : 'asks with all of it before anything restarts'));
     return box;
+  }
+
+  /**
+   * Builds the deploy change block before `chris deploy --plan` has answered.
+   *
+   * @param step - The `chris deploy` step.
+   * @param line - The `chris deploy` line.
+   * @param held - Whether the session is held in READ mode.
+   * @returns The change block element.
+   */
+  private unreadChange_make(step: ScriptStep, line: ScriptLine, held: boolean): HTMLElement {
+    const box: HTMLElement = el('div', 'vm-change vm-chris-change');
+    if (held) {
+      box.append(el('p', 'tdc-prose tdc-quiet vm-commit-says', READ_HELD_SHORT));
+      return box;
+    }
+    box.append(el('p', 'tdc-prose tdc-quiet', 'what a deploy would do is not read yet: RUN asks with all of it before anything changes'));
+    // loop: ss-chris-deploy
+    const asking: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-bill ss-run vm-build vm-chris-run', 'RUN · asks before it acts');
+    asking.type = 'button';
+    asking.dataset['line'] = String(line.number);
+    asking.disabled = this.face.busy !== null;
+    asking.addEventListener('click', (): void => { this.face.hooks.voice.pill('RUN'); void this.chrisRun_send(step, line, 'RUN · asks before it acts', true); });
+    box.append(asking);
+    return box;
+  }
+
+  /**
+   * Derives the act summary and button label from a `chris deploy --plan` model.
+   *
+   * @param plan - The plan model.
+   * @returns The act word, button label, and whether nothing restarts or changes.
+   */
+  private planAct_derive(plan: ChrisPlanModel): { /** The large act word. */ word: string; /** The button label. */ label: string; /** Whether nothing restarts or changes. */ quiet: boolean } {
+    if (plan.first === true) return { word: 'A FIRST DEPLOY', label: 'DEPLOY · puts CUBE up', quiet: false };
+    if (plan.changes.length > 0) {
+      const joined: string = plan.changes.join(', ');
+      return { word: joined, label: `CHANGE · ${joined}`, quiet: false };
+    }
+    if (plan.restarts.length > 0) {
+      const restarts: string = plan.restarts.map((one: string): string => one.split(/[:(]/)[0]?.trim() ?? one).join(' and ');
+      return { word: `REPLAY · RESTARTS ${restarts}`, label: `REPLAY · restarts ${restarts}`, quiet: false };
+    }
+    return { word: 'NOTHING CHANGES', label: 'REPLAY · checks again, restarts nothing', quiet: true };
+  }
+
+  /**
+   * Builds the list of change, restart, and porter-session lines inside the deploy change block.
+   *
+   * @param plan - The plan model.
+   * @param quiet - Whether the plan neither changes nor restarts anything.
+   * @returns The `.vm-change-lines` element.
+   */
+  private planMeans_make(plan: ChrisPlanModel, quiet: boolean): HTMLElement {
+    const means: HTMLElement = el('div', 'vm-change-lines');
+    for (const change of plan.changes) {
+      means.append(el('span', 'vm-change-line', plan.first === true ? change.replace(/^a first deploy: /, '') : change));
+    }
+    for (const restart of plan.restarts) means.append(el('span', 'vm-change-line ss-would-reboot', `restarts ${restart}`));
+    const sessionsLine: HTMLElement | null = this.porterSessions_line(plan);
+    if (sessionsLine !== null) means.append(sessionsLine);
+    if (quiet) means.append(el('span', 'vm-change-line', 'nothing changes: what runs is what this line deploys'));
+    return means;
+  }
+
+  /**
+   * Builds the porter-session warning or note line when a deploy restarts porter.
+   *
+   * @param plan - The plan model.
+   * @returns The session note element, or null when porter does not restart or sessions are unread.
+   */
+  private porterSessions_line(plan: ChrisPlanModel): HTMLElement | null {
+    const porterRestarts: boolean = plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'));
+    if (plan.sessions === null || !porterRestarts) return null;
+    const text: string = plan.sessions === 0
+      ? 'no porter session is open now'
+      : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`;
+    return el('span', `tdc-prose${plan.sessions > 0 ? ' ss-would-reboot' : ' tdc-quiet'}`, text);
   }
 
   /**
@@ -206,18 +358,47 @@ export class ChrisDeploy {
     this.chrisRun = { vm: this.face.vm, label, since: Date.now(), ask: asks ? 'waiting' : 'skipped', deploy: asks ? 'waiting' : 'going', outcome: null };
     this.face.screen_draw();
     const ok: boolean = await this.face.line_send(line.text, step.key);
+    this.chrisRun_finish(line.text, label, ok);
+  }
+
+  /**
+   * Settles `chrisRun` after `chris deploy` completes, opening the log on failure and redrawing.
+   *
+   * @param lineText - The deploy command line that ran.
+   * @param label - The button label that started the run.
+   * @param ok - Whether the command succeeded.
+   */
+  private chrisRun_finish(lineText: string, label: string, ok: boolean): void {
     if (this.chrisRun === null) return;
-    const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === line.text;
-    const why: string = (this.face.refusal?.why ?? '').split(/(?=chris deploy: )/).at(-1)?.replace(/^chris deploy: /, '').trim() ?? '';
+    const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === lineText;
     const tone: 'done' | 'declined' | 'failed' = !ok ? 'failed' : declined ? 'declined' : 'done';
     this.chrisRun = {
       ...this.chrisRun,
       deploy: tone === 'done' ? 'done' : 'not done',
       ask: this.chrisRun.ask === 'going' ? (declined ? 'no' : 'yes') : this.chrisRun.ask,
-      outcome: { tone, words: tone === 'done' ? ({ DEPLOY: 'DEPLOYED', REPLAY: 'REPLAYED', CHANGE: 'CHANGED' }[label.split(' · ')[0] ?? ''] ?? 'DONE') + ` · ${this.face.vm.toUpperCase()}'S CHRIS` : tone === 'declined' ? 'STOPPED BEFORE THE DEPLOY · NOTHING CHANGED' : `FAILED · ${why || 'the session refused it'}`, at: new Date().toISOString() },
+      outcome: { tone, words: this.chrisOutcome_words(label, tone), at: new Date().toISOString() },
     };
     if (!ok && !this.face.logOpen) this.face.logOpen_set(true);
     this.face.screen_draw();
+  }
+
+  /**
+   * Formats the outcome banner text for a completed `chris deploy` run.
+   *
+   * @param label - The button label that started the run.
+   * @param tone - Whether the run finished `done`, `declined`, or `failed`.
+   * @returns The outcome banner words.
+   */
+  private chrisOutcome_words(label: string, tone: 'done' | 'declined' | 'failed'): string {
+    if (tone === 'done') {
+      const doneVerbs: ReadonlyMap<string, string> = new Map([['DEPLOY', 'DEPLOYED'], ['REPLAY', 'REPLAYED'], ['CHANGE', 'CHANGED']]);
+      const head: string = label.split(' · ')[0] ?? '';
+      const word: string = doneVerbs.get(head) ?? 'DONE';
+      return `${word} · ${this.face.vm.toUpperCase()}'S CHRIS`;
+    }
+    if (tone === 'declined') return 'STOPPED BEFORE THE DEPLOY · NOTHING CHANGED';
+    const why: string = (this.face.refusal?.why ?? '').split(/(?=chris deploy: )/).at(-1)?.replace(/^chris deploy: /, '').trim() ?? '';
+    return `FAILED · ${why || 'the session refused it'}`;
   }
 
   /** The deploy as one run: its question and the deploy, each with its state, the outcome large when it ends. */

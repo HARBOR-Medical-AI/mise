@@ -271,49 +271,92 @@ export class VmScreen extends ScriptScreen {
     const session: number = this.edits.editSession;
     this.stepLogs.clear();
     if (name === '') {
-      this.path = '';
-      this.lines = [];
-      this.unsaved = false;
-      this.edited = false;
-      this.newMachine.form_reset(this.vms.find((row: VmStatusRow): boolean => row.spec !== null)?.spec?.net ?? NET_DEFAULT);
-      // The price shown is the new machine's, never the last machine's.
-      this.pricing.step_forget();
-      this.steps = this.steps_derive(this.lines);
-      // The door shows what is there first, as a folder does; + NEW is beside it. With nothing there, the new one.
-      this.view = this.vms.length > 0 ? MACHINES_KEY : NEW_KEY;
-      this.draw();
-      void this.pricing.limits_need();
-      void this.standing_read();
+      this.emptyOpen_apply();
       return true;
     }
-    const opened: VmStatusRow | undefined = this.vms.find((each: VmStatusRow): boolean => each.name === name);
-    const path: string | null = vmKeyless_is(opened ?? null) ? null : await this.vmScript_find(name);
+    const opened: VmStatusRow | null = this.vms.find((each: VmStatusRow): boolean => each.name === name) ?? null;
+    const keyless: boolean = vmKeyless_is(opened);
+    const path: string | null = keyless ? null : await this.vmScript_find(name);
     // Another machine was opened while this one's script was being looked for: the screen is that one's.
-    if (session !== this.edits.editSession || mine !== this.opening) return false;
-    if (vmKeyless_is(opened ?? null)) {
-      // Seen, not built on from here: no script is made for it, so no act writes one that would declare it anew.
-      this.path = '';
-      this.lines = [];
-      this.unsaved = false;
-      this.edited = false;
+    if (!this.openSession_stands(session, mine)) return false;
+    if (keyless) {
+      this.keylessOpen_apply();
     } else if (path !== null) {
       this.path = path;
       this.unsaved = false;
       this.edited = false;
       await this.script_read();
-      if (session !== this.edits.editSession || mine !== this.opening) return false;
+      if (!this.openSession_stands(session, mine)) return false;
     } else {
-      // No script declares it: its record is its script until the first act writes one.
-      const row: VmStatusRow | undefined = this.vms.find((each: VmStatusRow): boolean => each.name === name);
-      this.path = `/scripts/mine/${name}.mise`;
-      const text: string = row === undefined ? `${vmNewLine_compose(name, NET_DEFAULT)}\nvm build ${name}\n` : vmScript_synthesize(row);
-      // Read from its record, not edited: written at the first act, as the header's chip says; its lines' states are read from the text.
-      this.unsaved = true;
-      this.edited = false;
+      const text: string = this.synthesizedOpen_prepare(name, opened);
       const standings = await this.status_read(this.path, text);
-      if (session !== this.edits.editSession || mine !== this.opening) return false;
+      if (!this.openSession_stands(session, mine)) return false;
       this.lines = lines_build(text, standings?.lines ?? []);
     }
+    this.openedState_reset(name);
+    return true;
+  }
+
+  /**
+   * Checks whether the given edit session and open counter still match the screen's active open.
+   *
+   * @param session - The edit session number captured at the start of the open.
+   * @param mine - The open counter captured at the start of the open.
+   * @returns True when no newer open or edit session has superseded this one.
+   */
+  private openSession_stands(session: number, mine: number): boolean {
+    return session === this.edits.editSession && mine === this.opening;
+  }
+
+  /**
+   * Resets the controller to the MACHINES listing (or NEW · SPEC when no machines exist) when opening `''`.
+   */
+  private emptyOpen_apply(): void {
+    this.path = '';
+    this.lines = [];
+    this.unsaved = false;
+    this.edited = false;
+    this.newMachine.form_reset(this.vms.find((row: VmStatusRow): boolean => row.spec !== null)?.spec?.net ?? NET_DEFAULT);
+    // The price shown is the new machine's, never the last machine's.
+    this.pricing.step_forget();
+    this.steps = this.steps_derive(this.lines);
+    // The door shows what is there first, as a folder does; + NEW is beside it. With nothing there, the new one.
+    this.view = this.vms.length > 0 ? MACHINES_KEY : NEW_KEY;
+    this.draw();
+    void this.pricing.limits_need();
+    void this.standing_read();
+  }
+
+  /**
+   * Clears script state when opening a found or keyless machine that cannot be edited from this host.
+   */
+  private keylessOpen_apply(): void {
+    this.path = '';
+    this.lines = [];
+    this.unsaved = false;
+    this.edited = false;
+  }
+
+  /**
+   * Prepares `/scripts/mine/<name>.mise` as an unsaved script synthesized from the machine's record.
+   *
+   * @param name - The VM name.
+   * @param row - The machine status row, if present.
+   * @returns The synthesized script text.
+   */
+  private synthesizedOpen_prepare(name: string, row: VmStatusRow | null): string {
+    this.path = `/scripts/mine/${name}.mise`;
+    this.unsaved = true;
+    this.edited = false;
+    return row === null ? `${vmNewLine_compose(name, NET_DEFAULT)}\nvm build ${name}\n` : vmScript_synthesize(row);
+  }
+
+  /**
+   * Resets per-machine seat state, selects the initial view, draws, and kicks off background reads after opening a VM.
+   *
+   * @param name - The VM name opened.
+   */
+  private openedState_reset(name: string): void {
     this.steps = this.steps_derive(this.lines);
     // A machine opens on its SIZE; a line running takes the seat it runs in; one this session can only see, on what it is.
     this.view = runningStep_find(this.steps)?.key ?? this.steps.find((step: ScriptStep): boolean => step.label === 'SPEC')?.key ?? this.steps[0]?.key ?? FACTS_KEY;
@@ -328,7 +371,6 @@ export class VmScreen extends ScriptScreen {
     void this.standing_read();
     void this.chris_read();
     this.running_follow();
-    return true;
   }
 
   /** The title the tab wears. */
@@ -522,39 +564,71 @@ export class VmScreen extends ScriptScreen {
    * what was declared reads done.
    */
   public override async line_send(line: string, step: string | null, keepLog: boolean = false): Promise<boolean> {
-    const shown: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.key === step);
-    if (shown?.template === true && shown.key !== TEARDOWN_KEY) {
-      const text: string = vmScript_append(script_render(this.lines), this.vm, line);
-      this.lines = lines_build(text, []);
-      this.unsaved = true;
-      this.edited = true;
-    }
-    if ((this.unsaved || this.edited) && this.path !== '' && !line.startsWith('touch ')) {
+    this.templateLine_stage(line, step);
+    if (this.workingCopy_saveNeeded(line)) {
       const target: string = this.unsaved ? this.path : workingCopy_derive(this.path);
       if (!(await super.line_send(saveLine_compose(target, script_render(this.lines)), null))) return false;
-      this.path = target;
-      this.unsaved = false;
-      this.edited = false;
-      // The edits are written and the script read back: what was typed on the way is done with.
-      this.edits.editSession_begin();
+      this.workingCopy_markSaved(target);
       await this.script_read();
       this.steps = this.steps_derive(this.lines);
       this.draw();
     }
     const building: boolean = this.build.run !== null && this.build.run.outcome === null && line.startsWith(`vm build ${this.build.run.vm}`);
     const ok: boolean = await super.line_send(line, step, keepLog);
-    if (building && this.build.run !== null) {
-      // The line's end is the run's: a NO, a refusal, or the change made and read back.
-      const declined: boolean = this.refusal?.declined === true && this.refusal.line === line;
-      // The session's last word on why, once: its own `vm build:` sentence when it said one.
-      const why: string = (this.refusal?.why ?? '').split(/(?=vm build: )/).at(-1)?.replace(/^vm build: /, '').trim() ?? '';
-      this.build.run_end(!ok ? { tone: 'failed', why } : declined ? { tone: 'declined', why: '' } : { tone: 'done', why: '' }, new Date().toISOString());
-      // A failure opens the log: what the session said of it is there.
-      if (!ok && !this.logOpen) this.logOpen_set(true);
-      this.build.runTick_set(false);
-      this.draw();
-    }
+    if (building && this.build.run !== null) this.buildLine_finish(line, ok);
     return ok;
+  }
+
+  /**
+   * Appends a template seat's command line into the script when sending from an unwritten seat (such as CHRIS).
+   *
+   * @param line - The command line being sent.
+   * @param step - The step key, or null.
+   */
+  private templateLine_stage(line: string, step: string | null): void {
+    const shown: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.key === step);
+    if (shown?.template !== true || shown.key === TEARDOWN_KEY) return;
+    const text: string = vmScript_append(script_render(this.lines), this.vm, line);
+    this.lines = lines_build(text, []);
+    this.unsaved = true;
+    this.edited = true;
+  }
+
+  /**
+   * Checks whether the current script has unsaved or edited lines that must be written before sending `line`.
+   *
+   * @param line - The command line about to be sent.
+   * @returns True when the script must be saved first.
+   */
+  private workingCopy_saveNeeded(line: string): boolean {
+    return (this.unsaved || this.edited) && this.path !== '' && !line.startsWith('touch ');
+  }
+
+  /**
+   * Updates the script path and clears unsaved/edited flags after writing the working copy.
+   *
+   * @param target - The target script path that was written.
+   */
+  private workingCopy_markSaved(target: string): void {
+    this.path = target;
+    this.unsaved = false;
+    this.edited = false;
+    this.edits.editSession_begin();
+  }
+
+  /**
+   * Settles the active build run when a `vm build <vm>` line finishes, opening the log on failure and redrawing.
+   *
+   * @param line - The `vm build` command line that ran.
+   * @param ok - Whether the command succeeded.
+   */
+  private buildLine_finish(line: string, ok: boolean): void {
+    const declined: boolean = this.refusal?.declined === true && this.refusal.line === line;
+    const why: string = (this.refusal?.why ?? '').split(/(?=vm build: )/).at(-1)?.replace(/^vm build: /, '').trim() ?? '';
+    this.build.run_end(!ok ? { tone: 'failed', why } : declined ? { tone: 'declined', why: '' } : { tone: 'done', why: '' }, new Date().toISOString());
+    if (!ok && !this.logOpen) this.logOpen_set(true);
+    this.build.runTick_set(false);
+    this.draw();
   }
 
   /**
@@ -591,13 +665,36 @@ export class VmScreen extends ScriptScreen {
 
   /** The gutter: a pill per machine and + NEW; the rail: the VM's seats. */
   protected override rail_draw(): void {
-    const views: TakeoverView[] = this.steps.filter((step: ScriptStep): boolean => !SEATS_UNSHOWN.includes(step.label)).map((step: ScriptStep): TakeoverView => ({ key: step.key, label: step.label }));
+    this.railViews_sync();
+    this.railStates_mark();
+    const seat: HTMLElement = this.frame.seat;
+    seat.replaceChildren();
+    for (const name of [...this.vms.map((row: VmStatusRow): string => row.name), NEW_KEY]) {
+      seat.append(this.seatPill_make(name));
+    }
+  }
+
+  /**
+   * Synchronizes the view tabs in the frame rail when the visible seat keys change.
+   */
+  private railViews_sync(): void {
+    const views: TakeoverView[] = this.steps
+      .filter((step: ScriptStep): boolean => !SEATS_UNSHOWN.includes(step.label))
+      .map((step: ScriptStep): TakeoverView => ({ key: step.key, label: step.label }));
     if (this.vm === '') {
       views.unshift({ key: NEW_KEY, label: 'NEW · SPEC' });
       if (this.vms.length > 0) views.unshift({ key: MACHINES_KEY, label: 'MACHINES' });
     }
     const shown: string[] = [...this.frame.views.keys()];
-    if (shown.length !== views.length || views.some((view: TakeoverView, index: number): boolean => shown[index] !== view.key)) this.frame.views_set(views);
+    if (shown.length !== views.length || views.some((view: TakeoverView, index: number): boolean => shown[index] !== view.key)) {
+      this.frame.views_set(views);
+    }
+  }
+
+  /**
+   * Updates `data-state` and `.ss-seat-running` on each view button in the rail.
+   */
+  private railStates_mark(): void {
     for (const step of this.steps) {
       const seat: HTMLButtonElement | undefined = this.frame.views.get(step.key);
       if (seat === undefined) continue;
@@ -605,19 +702,24 @@ export class VmScreen extends ScriptScreen {
       const running: boolean = step.running !== null || (this.busy !== null && this.busy.step === step.key);
       seat.classList.toggle('ss-seat-running', running);
     }
-    const seat: HTMLElement = this.frame.seat;
-    seat.replaceChildren();
-    for (const name of [...this.vms.map((row: VmStatusRow): string => row.name), NEW_KEY]) {
-      const pill: HTMLButtonElement = el('button', 'tdc-cluster takeover-seat-pill', name === NEW_KEY ? '+ NEW' : name.toUpperCase());
-      pill.type = 'button';
-      const row: VmStatusRow | undefined = this.vms.find((each: VmStatusRow): boolean => each.name === name);
-      pill.dataset['condition'] = row === undefined ? 'NEW' : row.state.toUpperCase();
-      if (row?.state === 'found') pill.title = `found in the tenancy: ${row.found?.state ?? ''}`;
-      pill.setAttribute('aria-current', (name === NEW_KEY ? this.vm === '' : this.vm === name) ? 'true' : 'false');
-      pill.disabled = this.busy !== null;
-      pill.addEventListener('click', (): void => { this.hooks.voice.pill(pill.textContent ?? ''); void this.vm_open(name === NEW_KEY ? '' : name); });
-      seat.append(pill);
-    }
+  }
+
+  /**
+   * Builds one VM selector pill (or `+ NEW`) for the gutter seat list.
+   *
+   * @param name - The VM name or `NEW_KEY`.
+   * @returns The pill button.
+   */
+  private seatPill_make(name: string): HTMLButtonElement {
+    const pill: HTMLButtonElement = el('button', 'tdc-cluster takeover-seat-pill', name === NEW_KEY ? '+ NEW' : name.toUpperCase());
+    pill.type = 'button';
+    const row: VmStatusRow | undefined = this.vms.find((each: VmStatusRow): boolean => each.name === name);
+    pill.dataset['condition'] = row === undefined ? 'NEW' : row.state.toUpperCase();
+    if (row?.state === 'found') pill.title = `found in the tenancy: ${row.found?.state ?? ''}`;
+    pill.setAttribute('aria-current', (name === NEW_KEY ? this.vm === '' : this.vm === name) ? 'true' : 'false');
+    pill.disabled = this.busy !== null;
+    pill.addEventListener('click', (): void => { this.hooks.voice.pill(pill.textContent ?? ''); void this.vm_open(name === NEW_KEY ? '' : name); });
+    return pill;
   }
 
   /**
@@ -632,6 +734,16 @@ export class VmScreen extends ScriptScreen {
     header.replaceChildren();
     header.classList.add('vm-band');
     const row: VmStatusRow | null = this.vmRow_get();
+    header.append(this.conditionSection_make(row), this.costSection_make(), this.bandRunning_make());
+  }
+
+  /**
+   * Builds the `.tdc-head-condition` section of the header band with the condition pill, mode pill, and chips.
+   *
+   * @param row - The machine status row, or null.
+   * @returns The condition section element.
+   */
+  private conditionSection_make(row: VmStatusRow | null): HTMLElement {
     const listing: boolean = this.vm === '' && this.view === MACHINES_KEY;
     const standing: number = this.vms.filter((one: VmStatusRow): boolean => one.state !== 'gone').length;
     const condition: HTMLElement = el('section', 'tdc-head-condition');
@@ -639,18 +751,36 @@ export class VmScreen extends ScriptScreen {
     const word: string = listing ? String(standing) : vmCondition_derive(row, this.busy !== null || this.build.run?.outcome === null);
     pill.dataset['condition'] = listing ? 'MACHINES' : word;
     if (word.length > 9) pill.classList.add('tdc-condition-long');
-    pill.append(el('span', 'tdc-condition-label', listing ? `MACHINE${standing === 1 ? '' : 'S'} IN THE TENANCY` : this.vm === '' ? 'A NEW MACHINE' : this.vm.toUpperCase()), el('span', 'tdc-condition-name', word));
+    const labelText: string = listing ? `MACHINE${standing === 1 ? '' : 'S'} IN THE TENANCY` : this.vm === '' ? 'A NEW MACHINE' : this.vm.toUpperCase();
+    pill.append(el('span', 'tdc-condition-label', labelText), el('span', 'tdc-condition-name', word));
     const mode: HTMLElement | null = modePill_make(this.hooks.manage_is());
     condition.append(pill, ...(mode === null ? [] : [mode]));
-    const chips: HTMLElement = el('div', 'tdc-chips');
-    if (row !== null && vmKeyless_is(row)) chips.append(el('span', 'tdc-chip', row.state === 'found' ? (row.found?.tagged === true ? 'FOUND · NOT READ' : 'MADE OUTSIDE STRATUS') : 'NO SSH KEY IN THE TENANCY'));
-    if (row !== null) chips.append(el('span', `tdc-chip tdc-lock${row.protected ? ' tdc-lock-on' : ' tdc-lock-off'}`, row.protected ? 'PROTECTED' : 'UNLOCKED'));
-    // Said only while it is true: an edit not yet built is the screen's, and BUILD writes it first.
-    const editedOn: string[] = this.editedSeats_get();
-    if (this.vm !== '' && editedOn.length > 0 && !vmKeyless_is(row)) chips.append(el('span', 'tdc-chip vm-chip-edited', `${editedOn.join(' · ')} EDITED · NOT BUILT`));
-    else if (this.vm !== '' && this.unsaved && !vmKeyless_is(row)) chips.append(el('span', 'tdc-chip', 'SCRIPT NOT WRITTEN YET'));
+    const chips: HTMLElement = this.headerChips_make(row);
     if (chips.childElementCount > 0) condition.append(chips);
-    header.append(condition, this.costSection_make(), this.bandRunning_make());
+    return condition;
+  }
+
+  /**
+   * Builds the `.tdc-chips` container for the header band (keyless/found note, lock state, and edited/unsaved status).
+   *
+   * @param row - The machine status row, or null.
+   * @returns The chips container element.
+   */
+  private headerChips_make(row: VmStatusRow | null): HTMLElement {
+    const chips: HTMLElement = el('div', 'tdc-chips');
+    const keyless: boolean = vmKeyless_is(row);
+    if (row !== null && keyless) {
+      const whyWord: string = row.state === 'found' ? (row.found?.tagged === true ? 'FOUND · NOT READ' : 'MADE OUTSIDE STRATUS') : 'NO SSH KEY IN THE TENANCY';
+      chips.append(el('span', 'tdc-chip', whyWord));
+    }
+    if (row !== null) {
+      chips.append(el('span', `tdc-chip tdc-lock${row.protected ? ' tdc-lock-on' : ' tdc-lock-off'}`, row.protected ? 'PROTECTED' : 'UNLOCKED'));
+    }
+    if (this.vm === '' || keyless) return chips;
+    const editedOn: string[] = this.editedSeats_get();
+    if (editedOn.length > 0) chips.append(el('span', 'tdc-chip vm-chip-edited', `${editedOn.join(' · ')} EDITED · NOT BUILT`));
+    else if (this.unsaved) chips.append(el('span', 'tdc-chip', 'SCRIPT NOT WRITTEN YET'));
+    return chips;
   }
 
   /** What it costs now, read from the tenancy with when: the machine shown, or on the listing every machine. What a change would cost is SIZE's. */
@@ -662,34 +792,69 @@ export class VmScreen extends ScriptScreen {
   /** What runs: the build in flight with its step and time, a task followed or not, or nothing; STOP FOLLOWING or FOLLOW beside it. */
   private bandRunning_make(): HTMLElement {
     const running: ScriptStep | undefined = runningStep_find(this.steps);
-    const pills: HTMLElement[] = [];
-    let rows: Array<[string, string]>;
+    return headSection_make('RUNNING', this.bandRunning_rows(running), -1, this.bandRunning_pills(running));
+  }
+
+  /**
+   * Derives the key-value rows shown inside the header's RUNNING section.
+   *
+   * @param running - The step with a background task running, if any.
+   * @returns The rows array.
+   */
+  private bandRunning_rows(running: ScriptStep | undefined): Array<[string, string]> {
     if (this.build.run !== null && this.build.run.outcome === null) {
-      const going = BUILD_PHASES.find((phase): boolean => this.build.run?.phases[phase.key] === 'going');
-      const at: number = going === undefined ? 0 : BUILD_PHASES.indexOf(going) + 1;
-      // Before its first task the build writes the script and its declaration: said, never a bare `starting`.
-      rows = [['BUILD', `${this.build.run.vm}${this.build.run.change === '' ? '' : ` · ${this.build.run.change}`}`], ['NOW', going === undefined ? 'starting' : going.key === 'prepare' ? `${going.label} · ${this.build.preparing_word()} · ${at} OF ${BUILD_PHASES.length}` : `${going.label} · ${at} OF ${BUILD_PHASES.length}`], ['FOR', duration_text(Date.now() - this.build.run.since)]];
-    } else if (this.busy !== null) {
-      rows = [['LINE', this.busy.line], ['FOR', duration_text(Date.now() - this.busy.since)]];
-    } else if (running !== undefined && running.running !== null) {
-      rows = [['TASK', running.running], ['FOR', this.followDeclined ? 'not followed: FOLLOW follows it' : 'following']];
-    } else {
-      rows = [['NOTHING', 'runs now']];
+      return this.activeBuild_rows(this.build.run);
     }
+    if (this.busy !== null) return [['LINE', this.busy.line], ['FOR', duration_text(Date.now() - this.busy.since)]];
+    if (running !== undefined && running.running !== null) {
+      return [['TASK', running.running], ['FOR', this.followDeclined ? 'not followed: FOLLOW follows it' : 'following']];
+    }
+    return [['NOTHING', 'runs now']];
+  }
+
+  /**
+   * Formats the `BUILD`, `NOW`, and `FOR` rows for an in-flight `BuildRun` in the header band.
+   *
+   * @param run - The active build run.
+   * @returns The three key-value rows.
+   */
+  private activeBuild_rows(run: NonNullable<VmBuild['run']>): Array<[string, string]> {
+    const going = BUILD_PHASES.find((phase): boolean => run.phases[phase.key] === 'going');
+    const at: number = going === undefined ? 0 : BUILD_PHASES.indexOf(going) + 1;
+    const nowWords: string = going === undefined
+      ? 'starting'
+      : going.key === 'prepare'
+        ? `${going.label} · ${this.build.preparing_word()} · ${at} OF ${BUILD_PHASES.length}`
+        : `${going.label} · ${at} OF ${BUILD_PHASES.length}`;
+    return [
+      ['BUILD', `${run.vm}${run.change === '' ? '' : ` · ${run.change}`}`],
+      ['NOW', nowWords],
+      ['FOR', duration_text(Date.now() - run.since)],
+    ];
+  }
+
+  /**
+   * Builds the `STOP FOLLOWING` or `FOLLOW` pill for the header's RUNNING section when applicable.
+   *
+   * @param running - The step with a background task running, if any.
+   * @returns The pill elements.
+   */
+  private bandRunning_pills(running: ScriptStep | undefined): HTMLElement[] {
     if (this.busy !== null && this.ask === null && this.following_is()) {
       const stop: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet', 'STOP FOLLOWING');
       stop.type = 'button';
       stop.title = 'frees the screen; the task goes on, and FOLLOW follows it again';
       stop.addEventListener('click', (): void => { this.hooks.voice.pill('STOP FOLLOWING'); this.followDeclined = true; this.log_add('^C (stops following, not the task)', 'note'); this.hooks.stop(); });
-      pills.push(stop);
-    } else if (this.busy === null && running?.running != null && this.followDeclined) {
+      return [stop];
+    }
+    if (this.busy === null && running?.running != null && this.followDeclined) {
       const follow: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', 'FOLLOW');
       follow.type = 'button';
       follow.title = `sends: wait ${running.running}`;
       follow.addEventListener('click', (): void => { this.hooks.voice.pill('FOLLOW'); this.followDeclined = false; this.running_follow(); });
-      pills.push(follow);
+      return [follow];
     }
-    return headSection_make('RUNNING', rows, -1, pills);
+    return [];
   }
 
   protected override body_draw(): void {
@@ -752,21 +917,41 @@ export class VmScreen extends ScriptScreen {
       const stood: string | undefined = this.stoodFor.get(line.number);
       if (stood === line.text) continue;
       const parts = line_parse(line.text);
-      const verb: string = parts.verb.join(' ');
-      if (verb === 'vm new') {
-        const before = stood === undefined ? [] : line_parse(stood).options;
-        const word = (options: ReadonlyArray<[string, string]>, name: string): string => options.find(([each]): boolean => each === name)?.[1] ?? '';
-        const services: string[] = ['--open', '--ssh', '--ssh-user', '--ssh-key', '--ssh-key-file'];
-        const differs = (names: ReadonlyArray<string>): boolean => names.some((name: string): boolean => word(before, name) !== word(parts.options, name));
-        if (differs(services)) seats.add('SERVICES');
-        const others: string[] = [...new Set([...before, ...parts.options].map(([name]): string => name))].filter((name: string): boolean => !services.includes(name));
-        if (stood === undefined || differs(others)) seats.add('SPEC');
+      if (parts.verb.join(' ') === 'vm new') {
+        this.vmNewSeats_add(seats, stood, parts.options);
       } else {
-        const seat: ScriptStep | undefined = this.steps.find((step: ScriptStep): boolean => step.lines.some((one: ScriptLine): boolean => one.number === line.number));
-        seats.add(seat?.label === 'USERS' ? 'CHRIS' : seat?.label ?? 'THE SCRIPT');
+        seats.add(this.lineSeat_label(line.number));
       }
     }
     return [...seats];
+  }
+
+  /**
+   * Adds `SERVICES` and/or `SPEC` to `seats` depending on which options on a `vm new` line changed.
+   *
+   * @param seats - The set of edited seat names.
+   * @param stood - The original line text before edits, or undefined.
+   * @param options - The parsed options of the current `vm new` line.
+   */
+  private vmNewSeats_add(seats: Set<string>, stood: string | undefined, options: ReadonlyArray<[string, string]>): void {
+    const before = stood === undefined ? [] : line_parse(stood).options;
+    const option_read = (list: ReadonlyArray<[string, string]>, name: string): string => list.find(([each]): boolean => each === name)?.[1] ?? '';
+    const services: string[] = ['--open', '--ssh', '--ssh-user', '--ssh-key', '--ssh-key-file'];
+    const options_differ = (names: ReadonlyArray<string>): boolean => names.some((name: string): boolean => option_read(before, name) !== option_read(options, name));
+    if (options_differ(services)) seats.add('SERVICES');
+    const others: string[] = [...new Set([...before, ...options].map(([name]): string => name))].filter((name: string): boolean => !services.includes(name));
+    if (stood === undefined || options_differ(others)) seats.add('SPEC');
+  }
+
+  /**
+   * Resolves the display seat label for a non-`vm new` script line number.
+   *
+   * @param lineNumber - The line number in the script.
+   * @returns The seat label (`CHRIS`, `BUILD`, `THE SCRIPT`, etc.).
+   */
+  private lineSeat_label(lineNumber: number): string {
+    const seat: ScriptStep | undefined = this.steps.find((step: ScriptStep): boolean => step.lines.some((one: ScriptLine): boolean => one.number === lineNumber));
+    return seat?.label === 'USERS' ? 'CHRIS' : seat?.label ?? 'THE SCRIPT';
   }
 
   // ------------------------------------------------------------------ CHRIS
@@ -899,29 +1084,53 @@ export class VmScreen extends ScriptScreen {
    * moment of the build is idle; the declaration, then the build.
    */
   protected override async declaredBuild_send(declared: string, built: string, step: string): Promise<void> {
-    const building: boolean = built.startsWith(`vm build ${this.vm}`) && this.vm !== '';
-    if (!building) { await super.declaredBuild_send(declared, built, step); return; }
-    if (this.hold_derive(built) === 'asks' && this.hooks.elevate_ask !== null && !(await this.hooks.elevate_ask(built))) return;
-    // What the engine would refuse is put back to what runs first: the valid changes build alone.
-    const spec: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.kind === 'vm new');
-    const specLine: ScriptLine | undefined = spec?.lines[0];
-    const { would } = this.build.would_get();
-    if (specLine !== undefined && specLine.text === declared && would.some((one: BuildWould): boolean => one.tone === 'refused')) {
-      specLine.text = this.build.declaredValid_derive(declared, this.runs_get(this.vm), would);
-      declared = specLine.text;
+    if (!built.startsWith(`vm build ${this.vm}`) || this.vm === '') {
+      await super.declaredBuild_send(declared, built, step);
+      return;
     }
-    const valid: string = this.build.would_get().would.filter((one: BuildWould): boolean => one.tone !== 'refused').map((one: BuildWould): string => one.change).join(', ');
-    this.build.run_start(this.vm, [valid, this.services.servicesChange_get().join(', ')].filter((words: string): boolean => words !== '').join(', '), Date.now());
+    if (this.hold_derive(built) === 'asks' && this.hooks.elevate_ask !== null && !(await this.hooks.elevate_ask(built))) return;
+    const validDeclared: string = this.validSpec_rewrite(declared);
+    this.build.run_start(this.vm, this.buildChange_words(), Date.now());
     this.build.runTick_set(true);
     this.draw();
     // Built here only when the build line ran to its end: a NO at its question built nothing.
-    if (await this.line_send(declared, step) && await this.line_sendDone(built, step, true)) this.builtHere = step;
+    if (await this.line_send(validDeclared, step) && await this.line_sendDone(built, step, true)) this.builtHere = step;
     if (this.build.run !== null && this.build.run.outcome === null) {
       // Ended before its build line ran (the declaration refused): said where the run stands.
       this.build.run_end({ tone: 'failed', why: this.refusal?.why ?? 'the declaration was refused' }, new Date().toISOString());
     }
     this.build.runTick_set(false);
     this.draw();
+  }
+
+  /**
+   * Rewrites the `vm new` script line in place if it contains any refused change before declaring and building.
+   *
+   * @param declared - The declared line text passed to `declaredBuild_send`.
+   * @returns The valid declaration text to send.
+   */
+  private validSpec_rewrite(declared: string): string {
+    const spec: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.kind === 'vm new');
+    const specLine: ScriptLine | undefined = spec?.lines[0];
+    const { would } = this.build.would_get();
+    if (specLine !== undefined && specLine.text === declared && would.some((one: BuildWould): boolean => one.tone === 'refused')) {
+      specLine.text = this.build.declaredValid_derive(declared, this.runs_get(this.vm), would);
+      return specLine.text;
+    }
+    return declared;
+  }
+
+  /**
+   * Combines the valid SPEC lever changes and SERVICES port/SSH changes into a summary string for `run_start`.
+   *
+   * @returns The combined change summary.
+   */
+  private buildChange_words(): string {
+    const valid: string = this.build.would_get().would
+      .filter((one: BuildWould): boolean => one.tone !== 'refused')
+      .map((one: BuildWould): string => one.change)
+      .join(', ');
+    return [valid, this.services.servicesChange_get().join(', ')].filter((words: string): boolean => words !== '').join(', ');
   }
 
   /** A build's NO or refusal is said once, as the run's outcome on SIZE; any other refusal stands where its control does. */

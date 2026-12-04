@@ -162,6 +162,61 @@ export function buildRun_answer(run: BuildRun, yes: boolean): BuildRun {
 }
 
 /**
+ * Settles one phase's state when a build line ends.
+ *
+ * @param key - The phase key.
+ * @param state - The phase's current state.
+ * @param tone - How the build ended.
+ * @returns The settled phase state.
+ */
+function endedPhase_settle(key: BuildPhaseKey, state: BuildPhaseState, tone: BuildOutcome['tone']): BuildPhaseState {
+  if (state === 'going') {
+    if (tone === 'done') return 'done';
+    return tone === 'failed' && key !== 'ask' ? 'failed' : 'skipped';
+  }
+  return tone === 'done' && state === 'waiting' ? 'skipped' : state;
+}
+
+/**
+ * Settles each phase's state when a build line ends.
+ *
+ * @param current - The phases when the line ended.
+ * @param tone - How the build ended.
+ * @returns The settled phase states.
+ */
+function endedPhases_derive(current: Readonly<Record<BuildPhaseKey, BuildPhaseState>>, tone: BuildOutcome['tone']): Record<BuildPhaseKey, BuildPhaseState> {
+  const phases: Record<BuildPhaseKey, BuildPhaseState> = { ...current };
+  for (const phase of BUILD_PHASES) {
+    phases[phase.key] = endedPhase_settle(phase.key, phases[phase.key], tone);
+  }
+  return phases;
+}
+
+/**
+ * Formats the large outcome banner words when a build line ends.
+ *
+ * @param run - The build run.
+ * @param phases - The settled phase states.
+ * @param ended - How the line ended and why.
+ * @param ended.tone - The outcome tone (`done`, `declined`, or `failed`).
+ * @param ended.why - Why the build failed, when applicable.
+ * @returns The outcome banner text.
+ */
+function endedWords_derive(run: BuildRun, phases: Readonly<Record<BuildPhaseKey, BuildPhaseState>>, ended: Parameters<typeof buildRun_end>[1]): string {
+  if (ended.tone === 'done') {
+    return run.change === '' ? 'BUILT' : `BUILT · ${run.change.toUpperCase()}`;
+  }
+  if (ended.tone === 'declined') {
+    // A NO after something was applied changed something: what was applied stands, and is said.
+    const applied: string[] = (['apply-data', 'apply-machine'] as const)
+      .filter((key): boolean => phases[key] === 'done')
+      .map((key): string => (key === 'apply-data' ? 'ITS DATA' : 'ITS MACHINE'));
+    return applied.length === 0 ? 'STOPPED BEFORE THE APPLY · NOTHING CHANGED' : `STOPPED AT A NO · ${applied.join(' AND ')} STANDS, AS APPLIED BEFORE IT`;
+  }
+  return `FAILED${ended.why === '' ? '' : ` · ${ended.why}`}`;
+}
+
+/**
  * The line ended: every step under way is done, and the outcome said.
  *
  * @param run - The run.
@@ -174,18 +229,42 @@ export function buildRun_answer(run: BuildRun, yes: boolean): BuildRun {
  * ```
  */
 export function buildRun_end(run: BuildRun, ended: { tone: BuildOutcome['tone']; why: string }, at: string): BuildRun {
-  const phases: Record<BuildPhaseKey, BuildPhaseState> = { ...run.phases };
-  // A step still under way at the end: done with a build that ended done; failed with one that failed
-  // (the step it failed in); not done with a NO.
-  for (const phase of BUILD_PHASES) if (phases[phase.key] === 'going') phases[phase.key] = ended.tone === 'done' ? 'done' : ended.tone === 'failed' && phase.key !== 'ask' ? 'failed' : 'skipped';
-  // A build that ended done needed none of the steps it never reached: they read not needed, never waiting.
-  if (ended.tone === 'done') for (const phase of BUILD_PHASES) if (phases[phase.key] === 'waiting') phases[phase.key] = 'skipped';
-  // A NO after something was applied changed something: what was applied stands, and is said.
-  const applied: string[] = (['apply-data', 'apply-machine'] as const).filter((key): boolean => phases[key] === 'done').map((key): string => (key === 'apply-data' ? 'ITS DATA' : 'ITS MACHINE'));
-  const words: string = ended.tone === 'done' ? (run.change === '' ? 'BUILT' : `BUILT · ${run.change.toUpperCase()}`)
-    : ended.tone === 'declined' ? (applied.length === 0 ? 'STOPPED BEFORE THE APPLY · NOTHING CHANGED' : `STOPPED AT A NO · ${applied.join(' AND ')} STANDS, AS APPLIED BEFORE IT`)
-      : `FAILED${ended.why === '' ? '' : ` · ${ended.why}`}`;
+  const phases: Record<BuildPhaseKey, BuildPhaseState> = endedPhases_derive(run.phases, ended.tone);
+  const words: string = endedWords_derive(run, phases, ended);
   return { ...run, phases, outcome: { tone: ended.tone, words, at } };
+}
+
+/**
+ * Formats the opening question sentence for a `vm build` prompt.
+ *
+ * @param vm - The machine name.
+ * @param what - The first clause describing what the build does.
+ * @param machineAfterData - Whether data already stands and the machine is now being asked.
+ * @param changes - Whether the clause describes an arrow change (`→`).
+ * @param resizes - Whether the change resizes disk, memory, or vCPU.
+ * @returns The opening question sentence.
+ */
+function buildHeadline_compose(vm: string, what: string, machineAfterData: boolean, changes: boolean, resizes: boolean): string {
+  if (machineAfterData) {
+    return `Build ${vm}'s machine now, ${what.replace(/^its data stands; now the machine: /, '')}?`;
+  }
+  if (!changes) return `Build ${vm}: ${what}?`;
+  const part: boolean = /^(boot disk|data|memory|backups|ports|open|os) /.test(what) && !what.includes(',');
+  return `${resizes ? 'Resize' : 'Change'} ${vm}${part ? `'s ${what}` : `: ${what}`}?`;
+}
+
+/**
+ * Chooses the YES button label for a `vm build` prompt.
+ *
+ * @param reboots - Whether the change reboots the machine.
+ * @param resizes - Whether the change resizes capacity.
+ * @param changes - Whether the change modifies an existing setting.
+ * @returns The YES pill label.
+ */
+function buildYes_label(reboots: boolean, resizes: boolean, changes: boolean): string {
+  if (reboots) return 'YES · REBOOT AND RESIZE';
+  if (resizes) return 'YES · RESIZE';
+  return changes ? 'YES · CHANGE' : 'YES · BUILD';
 }
 
 /** The build's question, as the screen asks it: plain words, and buttons that say what each answer does. */
@@ -227,13 +306,10 @@ export function buildQuestion_plain(message: string): BuildQuestion | null {
   const machineAfterData: boolean = /^its data stands; now the machine: /.test(what);
   const resizes: boolean = /→/.test(what) && /(GB|GiB|vCPU)/.test(what);
   const changes: boolean = /→/.test(what);
-  const part: boolean = /^(boot disk|data|memory|backups|ports|open|os) /.test(what) && !what.includes(',');
-  const question: string = machineAfterData ? `Build ${vm}'s machine now, ${what.replace(/^its data stands; now the machine: /, '')}?`
-    : changes ? `${resizes ? 'Resize' : 'Change'} ${vm}${part ? `'s ${what}` : `: ${what}`}?`
-      : `Build ${vm}: ${what}?`;
+  const question: string = buildHeadline_compose(vm, what, machineAfterData, changes, resizes);
   return {
     text: [question, ...rest.map((one: string): string => `${one}.`)].join(' '),
-    yes: reboots ? 'YES · REBOOT AND RESIZE' : resizes ? 'YES · RESIZE' : changes ? 'YES · CHANGE' : 'YES · BUILD',
+    yes: buildYes_label(reboots, resizes, changes),
     no: machineAfterData ? 'NO · MAKE NO MACHINE' : 'NO · BUILD NOTHING',
   };
 }

@@ -38,6 +38,48 @@ export class TdTeardown {
   constructor(private readonly face: TdFace) {}
 
   /**
+   * Derives the section heading for WHAT GOES on TEARDOWN.
+   *
+   * @param gone - Whether the cluster was found gone.
+   * @param tearing - Whether its teardown runs now.
+   * @param torn - Whether it was torn down from here.
+   * @param partly - Whether its teardown stopped part way.
+   * @returns The heading text.
+   */
+  private goesTitle_derive(gone: boolean, tearing: boolean, torn: boolean, partly: boolean): string {
+    if (gone) return 'WHAT IS LEFT · AND GOES';
+    if (tearing) return 'WHAT GOES · NOW, IN THIS ORDER';
+    if (torn) return 'WHAT WENT · IN THIS ORDER';
+    if (partly) return 'WHAT WENT, WHAT STANDS · IN THIS ORDER';
+    return 'WHAT GOES · IN THIS ORDER';
+  }
+
+  /**
+   * Builds the strip of teardown step blocks for a cluster that was not found gone.
+   *
+   * @param cluster - The cluster.
+   * @returns The strip element.
+   */
+  private teardownStrip_make(cluster: ClusterSummary): HTMLElement {
+    // Each removal is a step the kernel keeps on the record: a block each, in the order they run, STANDS until it
+    // goes, GOING while it does, GONE with the time once it has; the build strip's blocks, the teardown's words.
+    const strip: HTMLElement = el('div', 'tdc-teardown-strip');
+    for (const look of teardownLooks_build(cluster)) {
+      const row: HTMLElement = el('div', `tdc-strip-step tdc-teardown-step tdc-step-${look.tone}`);
+      row.setAttribute('aria-label', `${look.what}, ${look.word}`);
+      const detail: string = look.note ?? look.how;
+      row.title = detail;
+      row.append(
+        el('span', 'tdc-strip-name', look.what),
+        el('span', 'tdc-teardown-how', detail),
+        el('span', 'tdc-strip-word', look.at === null ? look.word : `${look.word} · ${look.at}`),
+      );
+      strip.append(row);
+    }
+    return strip;
+  }
+
+  /**
    * What goes, in order, as blocks the kernel's steps move; for a cluster found gone, what is left of it.
    *
    * @param cluster - The cluster.
@@ -48,7 +90,7 @@ export class TdTeardown {
    * @returns The section.
    */
   private teardownGoes_make(cluster: ClusterSummary, gone: boolean, tearing: boolean, torn: boolean, partly: boolean): HTMLElement {
-    const goes: HTMLElement = section_make(gone ? 'WHAT IS LEFT · AND GOES' : tearing ? 'WHAT GOES · NOW, IN THIS ORDER' : torn ? 'WHAT WENT · IN THIS ORDER' : partly ? 'WHAT WENT, WHAT STANDS · IN THIS ORDER' : 'WHAT GOES · IN THIS ORDER', 'tdc-col-wide', 'ONLY WHAT THIS TRUSTED DOMAIN MADE');
+    const goes: HTMLElement = section_make(this.goesTitle_derive(gone, tearing, torn, partly), 'tdc-col-wide', 'ONLY WHAT THIS TRUSTED DOMAIN MADE');
     if (gone) {
       const list: HTMLElement = el('div', 'tdc-teardown-rows');
       for (const [what, how] of [
@@ -57,17 +99,7 @@ export class TdTeardown {
       ]) list.append(el('span', 'tdc-destroy-mark', '−'), el('span', 'tdc-teardown-what', what), el('span', 'tdc-teardown-how', how));
       goes.append(list);
     } else {
-      // Each removal is a step the kernel keeps on the record: a block each, in the order they run, STANDS until it
-      // goes, GOING while it does, GONE with the time once it has; the build strip's blocks, the teardown's words.
-      const strip: HTMLElement = el('div', 'tdc-teardown-strip');
-      for (const look of teardownLooks_build(cluster)) {
-        const row: HTMLElement = el('div', `tdc-strip-step tdc-teardown-step tdc-step-${look.tone}`);
-        row.setAttribute('aria-label', `${look.what}, ${look.word}`);
-        row.title = look.note ?? look.how;
-        row.append(el('span', 'tdc-strip-name', look.what), el('span', 'tdc-teardown-how', look.note ?? look.how), el('span', 'tdc-strip-word', look.at === null ? look.word : `${look.word} · ${look.at}`));
-        strip.append(row);
-      }
-      goes.append(strip);
+      goes.append(this.teardownStrip_make(cluster));
     }
     goes.append(el('p', 'tdc-prose tdc-quiet', 'Nothing else is touched: the zone, the tag namespace and what other clusters made stay. The engine counts the stack and the volumes when the line runs, and asks for the name typed back.'));
     return goes;
@@ -102,12 +134,12 @@ export class TdTeardown {
   public teardown_make(cluster: ClusterSummary): HTMLElement[] {
     const gone: boolean = cluster.origin === 'found' && cluster.condition === 'GONE';
     const running = cluster.running;
-    const tearing: boolean = running !== null && running !== undefined && running.job.endsWith('-teardown');
+    const tearing: boolean = running != null && running.job.endsWith('-teardown');
     const torn: boolean = !gone && cluster.condition === 'GONE';
     const partly: boolean = cluster.condition === 'PARTLY TORN';
     const goes: HTMLElement = this.teardownGoes_make(cluster, gone, tearing, torn, partly);
 
-    if (tearing && running !== null && running !== undefined) {
+    if (tearing && running != null) {
       // The teardown runs: the task's clock, its log and KILL stand where the guard stood, until the cluster is GONE.
       const side: HTMLElement = el('div', 'tdc-col-middle');
       side.append(this.face.buildRun.running_make(cluster, running), this.face.buildRun.stepLog_make(running));
@@ -115,21 +147,12 @@ export class TdTeardown {
     }
     const guard: HTMLElement = section_make('THE GUARD', 'tdc-col-side');
     if (torn) {
-      // Torn down from here: said as such, with when; the line is refused by name and no lock stands.
-      const box: HTMLElement = el('div', 'tdc-note tdc-note-found');
-      box.append(el('span', 'tdc-note-title', 'TORN DOWN'), el('span', 'tdc-prose', `${cluster.name} was torn down ${cluster.gone === null || cluster.gone === undefined ? '' : `${cluster.gone.slice(0, 16).replace('T', ' ')} `}and nothing of it bills. Its record and spec stay on this host; a torn cluster is not built again (BUILD refuses it): + NEW makes a new one.`));
-      guard.append(box);
+      guard.append(this.tornNote_make(cluster));
       return [goes, guard];
     }
     const refused: string | undefined = cluster.refused?.['teardown'];
     const protectedOnly: boolean = refused !== undefined && refused.startsWith('protected');
-    if (partly && (refused === undefined || protectedOnly)) {
-      // Stopped part way: what stands is on the left; TEAR DOWN resumes at the first step not done, the lock still its guard.
-      const box: HTMLElement = el('div', 'tdc-note tdc-note-refused');
-      const first: string = teardownLooks_build(cluster).find((look): boolean => look.tone === 'stands' || look.tone === 'failed')?.what ?? 'nothing';
-      box.append(el('span', 'tdc-note-title', 'STOPPED PART WAY'), el('span', 'tdc-prose', `The teardown started ${cluster.teardown?.started.slice(0, 16).replace('T', ' ') ?? ''} and stopped. What went is GONE on the left; TEAR DOWN resumes at ${first}, asking the name again${cluster.protected !== false ? '; the lock is on again, so LIFT THE LOCK first' : ''}.`));
-      guard.append(box);
-    }
+    if (partly && (refused === undefined || protectedOnly)) guard.append(this.partlyNote_make(cluster));
     if (refused !== undefined && !protectedOnly) {
       const box: HTMLElement = el('div', 'tdc-note tdc-note-refused');
       box.append(el('span', 'tdc-note-title', 'REFUSED BY NAME'), el('span', 'tdc-mono', `cluster teardown: ${cluster.name}: Operation not permitted: ${refused}`));
@@ -137,30 +160,79 @@ export class TdTeardown {
       return [goes, guard];
     }
     if (gone) {
-      // Nothing a lock would keep: the line goes straight to the name typed back.
-      const box: HTMLElement = el('div', 'tdc-note tdc-note-found');
-      box.append(el('span', 'tdc-note-title', 'NOTHING TO PROTECT'), el('span', 'tdc-prose', `Nothing of ${cluster.name} lives and its stack holds nothing, so there is no lock. The engine still asks for the name typed back.`));
-      const commands: HTMLElement = el('div', 'tdc-commands');
-      // loop: td-teardown
-      commands.append(el('span', 'tdc-flex'), this.face.linePill_make('REMOVE WHAT IS LEFT', LINES.teardown(cluster.name), 'destroy'));
-      box.append(commands);
-      guard.append(box);
+      guard.append(this.goneNote_make(cluster));
       return [goes, guard];
     }
     guard.append(this.teardownLock_make(cluster));
+    this.guardTail_append(guard, cluster);
+    return [goes, guard];
+  }
+
+  /**
+   * Builds the TORN DOWN note for a cluster torn down from this host.
+   *
+   * @param cluster - The cluster.
+   * @returns The note element.
+   */
+  private tornNote_make(cluster: ClusterSummary): HTMLElement {
+    // Torn down from here: said as such, with when; the line is refused by name and no lock stands.
+    const box: HTMLElement = el('div', 'tdc-note tdc-note-found');
+    const when: string = cluster.gone == null ? '' : `${cluster.gone.slice(0, 16).replace('T', ' ')} `;
+    box.append(el('span', 'tdc-note-title', 'TORN DOWN'), el('span', 'tdc-prose', `${cluster.name} was torn down ${when}and nothing of it bills. Its record and spec stay on this host; a torn cluster is not built again (BUILD refuses it): + NEW makes a new one.`));
+    return box;
+  }
+
+  /**
+   * Builds the STOPPED PART WAY note for a partly torn cluster.
+   *
+   * @param cluster - The cluster.
+   * @returns The note element.
+   */
+  private partlyNote_make(cluster: ClusterSummary): HTMLElement {
+    // Stopped part way: what stands is on the left; TEAR DOWN resumes at the first step not done, the lock still its guard.
+    const box: HTMLElement = el('div', 'tdc-note tdc-note-refused');
+    const first: string = teardownLooks_build(cluster).find((look): boolean => look.tone === 'stands' || look.tone === 'failed')?.what ?? 'nothing';
+    const lockSuffix: string = cluster.protected !== false ? '; the lock is on again, so LIFT THE LOCK first' : '';
+    box.append(el('span', 'tdc-note-title', 'STOPPED PART WAY'), el('span', 'tdc-prose', `The teardown started ${cluster.teardown?.started.slice(0, 16).replace('T', ' ') ?? ''} and stopped. What went is GONE on the left; TEAR DOWN resumes at ${first}, asking the name again${lockSuffix}.`));
+    return box;
+  }
+
+  /**
+   * Builds the NOTHING TO PROTECT note with REMOVE WHAT IS LEFT for a cluster found gone.
+   *
+   * @param cluster - The cluster.
+   * @returns The note element.
+   */
+  private goneNote_make(cluster: ClusterSummary): HTMLElement {
+    // Nothing a lock would keep: the line goes straight to the name typed back.
+    const box: HTMLElement = el('div', 'tdc-note tdc-note-found');
+    box.append(el('span', 'tdc-note-title', 'NOTHING TO PROTECT'), el('span', 'tdc-prose', `Nothing of ${cluster.name} lives and its stack holds nothing, so there is no lock. The engine still asks for the name typed back.`));
+    const commands: HTMLElement = el('div', 'tdc-commands');
+    // loop: td-teardown
+    commands.append(el('span', 'tdc-flex'), this.face.linePill_make('REMOVE WHAT IS LEFT', LINES.teardown(cluster.name), 'destroy'));
+    box.append(commands);
+    return box;
+  }
+
+  /**
+   * Appends the last teardown refusal and the billing-stops pairs to THE GUARD section.
+   *
+   * @param guard - The guard section.
+   * @param cluster - The cluster.
+   */
+  private guardTail_append(guard: HTMLElement, cluster: ClusterSummary): void {
     // The last teardown refused for a reason of the world, kept by the kernel until one starts: said here, coming back too.
     const refusedLast = cluster.teardownRefused ?? null;
-    if (refusedLast !== null && !tearing) {
+    if (refusedLast !== null) {
       const box: HTMLElement = el('div', 'tdc-note tdc-note-refused tdc-note-teardown-refused');
-      const bills: string = cluster.cost !== null && cluster.cost !== undefined ? ` Everything it made still stands and bills ${money_text(cluster.cost.hourly, cluster.cost.currency)} an hour.` : ' Everything it made still stands.';
+      const bills: string = cluster.cost != null ? ` Everything it made still stands and bills ${money_text(cluster.cost.hourly, cluster.cost.currency)} an hour.` : ' Everything it made still stands.';
       box.append(el('span', 'tdc-note-title', `TEARDOWN REFUSED · ${refusedLast.at.slice(0, 16).replace('T', ' ')} UTC`), el('span', 'tdc-prose', `${refusedLast.why}.${bills}`), el('span', 'tdc-prose tdc-quiet', 'TEAR DOWN asks again once what refused it answers (VERIFY reads the cluster through its kubeconfig).'));
       guard.append(box);
     }
     // What a teardown stops billing, beside the pills (a-change-is-a-loop, clause 2): the cluster's rate as spend reads it.
-    if (cluster.cost !== null && cluster.cost !== undefined && cluster.gone === null) {
+    if (cluster.cost != null && cluster.gone === null) {
       guard.append(pairs_make([['TEAR DOWN STOPS', `${money_text(cluster.cost.hourly * HOURS_PER_MONTH, cluster.cost.currency, 0)} A MONTH · ${money_text(cluster.cost.hourly, cluster.cost.currency)} AN HOUR`], ['STILL BILLS', 'nothing it made: the zone, the tag namespace and what other clusters made are not its own']]));
     }
-    return [goes, guard];
   }
 
   /**

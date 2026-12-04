@@ -780,18 +780,23 @@ export class TdController {
     this.parts.log.scrollTop = this.parts.log.scrollHeight;
     if (kind === 'out' && this.busy !== null) this.busyOut.push(text);
     if (kind === 'answer' && this.busy !== null && (text === 'n' || text === '(declined)')) this.busyDeclined = true;
-    if (kind === 'out' && this.stepLogLine !== null && this.busy === this.stepLogLine) {
-      this.stepLog.push(text);
-      if (this.view === 'build' || this.view === 'teardown') {
-        const box: HTMLElement | null = this.parts.body.querySelector('.tdc-steplog');
-        if (box !== null) {
-          box.querySelector('.tdc-quiet')?.remove();
-          box.append(el('span', 'tdc-steplog-line', text));
-          while (box.childElementCount > 60) box.firstElementChild?.remove();
-          box.scrollTop = box.scrollHeight;
-        }
-      }
-    }
+    if (kind === 'out' && this.stepLogLine !== null && this.busy === this.stepLogLine) this.stepLog_append(text);
+  }
+
+  /**
+   * Appends a line of output from the followed task to `stepLog` and, when on BUILD or TEARDOWN, to its live box.
+   *
+   * @param text - The output line.
+   */
+  private stepLog_append(text: string): void {
+    this.stepLog.push(text);
+    if (this.view !== 'build' && this.view !== 'teardown') return;
+    const box: HTMLElement | null = this.parts.body.querySelector('.tdc-steplog');
+    if (box === null) return;
+    box.querySelector('.tdc-quiet')?.remove();
+    box.append(el('span', 'tdc-steplog-line', text));
+    while (box.childElementCount > 60) box.firstElementChild?.remove();
+    box.scrollTop = box.scrollHeight;
   }
 
   private cues_play(was: ClusterSummary | null, now: ClusterSummary | null): void {

@@ -86,6 +86,16 @@ export function classBadge_render(cluster: ClusterSummary): string {
   return 'BUILT HERE';
 }
 
+/** The screen's explanation for each known cluster condition. */
+const CONDITION_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  GONE: 'TORN DOWN',
+  'TEARING DOWN': 'BEING TORN DOWN',
+  'PARTLY TORN': 'TEARDOWN STOPPED PART WAY · TEAR DOWN RESUMES IT',
+  SIZING: 'NOTHING BUILT',
+  PLANNED: 'PLANNED, NOTHING MADE',
+  'PARTLY BUILT': 'NOT FINISHED',
+});
+
 /**
  * The line under CONDITION: whether money runs, and why the cluster is as it is.
  *
@@ -94,9 +104,10 @@ export function classBadge_render(cluster: ClusterSummary): string {
  */
 export function conditionWhy_derive(cluster: ClusterSummary): { text: string; billing: boolean } {
   const billing: boolean = cluster.billing === true;
-  const why: string = cluster.origin === 'adopted' ? 'ADOPTED'
-    : cluster.condition === 'GONE' ? 'TORN DOWN' : cluster.condition === 'TEARING DOWN' ? 'BEING TORN DOWN' : cluster.condition === 'PARTLY TORN' ? 'TEARDOWN STOPPED PART WAY · TEAR DOWN RESUMES IT' : cluster.condition === 'SIZING' ? 'NOTHING BUILT'
-    : cluster.condition === 'PLANNED' ? 'PLANNED, NOTHING MADE' : cluster.condition === 'PARTLY BUILT' ? 'NOT FINISHED' : cluster.condition ?? '';
+  const condition: string = cluster.condition ?? '';
+  const why: string = cluster.origin === 'adopted'
+    ? 'ADOPTED'
+    : Object.hasOwn(CONDITION_WHY_WORDS, condition) ? (CONDITION_WHY_WORDS[condition] as string) : condition;
   return billing ? { text: `BILLING · ${why}`, billing } : { text: `${why} · NOTHING BILLED`, billing };
 }
 
@@ -194,6 +205,33 @@ export const TEARDOWN_WHAT: ReadonlyArray<[string, string, string]> = [
   ['installer', 'the installer\'s records', 'the cluster and the infra-env at Red Hat'],
 ];
 
+/** The teardown block's word and tone for each active or finished step state. */
+const TEARDOWN_STEP_STATES: Readonly<Record<string, { /** The step's word. */ readonly word: string; /** The step's tone. */ readonly tone: TeardownLook['tone'] }>> = Object.freeze({
+  running: { word: 'GOING', tone: 'going' },
+  done: { word: 'GONE', tone: 'gone' },
+  skipped: { word: 'NOTHING', tone: 'skipped' },
+});
+
+/**
+ * Derives one teardown removal's block before the removal has started.
+ *
+ * @param cluster - The cluster.
+ * @param entry - The removal's name, what goes, and how.
+ * @param note - Any note kept on the step.
+ * @returns The standing teardown look.
+ */
+function teardownStanding_derive(cluster: ClusterSummary, entry: readonly [string, string, string], note: string | null): TeardownLook {
+  const [name, what, how] = entry;
+  // Standing, as the compartment was last counted: said with when, so the word is a read, not a default.
+  // What the compartment's count reads (its machines, balancers, volumes in the stack; the compartment itself) is said
+  // with when; the rest (the claims' volumes, the DNS records, the image) is counted only when the line runs.
+  const counted: boolean = name === 'destroy' || name === 'compartment' || name === 'stack';
+  // What no count read is never said to stand: it is NOT COUNTED, and the line counts it as it runs (clause 1b).
+  if (!counted) return { name, what, how, word: 'NOT COUNTED', tone: 'stands', at: 'THE LINE COUNTS IT AS IT RUNS', note };
+  const readAt: string | null | undefined = cluster.resourcesAt;
+  return { name, what, how, word: readAt != null ? 'STANDS' : 'NOT COUNTED', tone: 'stands', at: readAt != null ? `READ ${readAt.slice(11, 16)}` : 'NOT READ', note };
+}
+
 /**
  * Each teardown step as the seat draws it: from the kernel's record once a teardown has started, STANDS before.
  *
@@ -201,25 +239,15 @@ export const TEARDOWN_WHAT: ReadonlyArray<[string, string, string]> = [
  * @returns The steps in the order they run.
  */
 export function teardownLooks_build(cluster: ClusterSummary): TeardownLook[] {
-  const kept: Map<string, { state: string; ended: string | null; note: string | null }> = new Map((cluster.teardown?.steps ?? []).map((step) => [step.name, step]));
-  return TEARDOWN_WHAT.map(([name, what, how]: [string, string, string]): TeardownLook => {
+  const kept = new Map((cluster.teardown?.steps ?? []).map((step) => [step.name, step]));
+  return TEARDOWN_WHAT.map((entry: readonly [string, string, string]): TeardownLook => {
+    const [name, what, how] = entry;
     const step = kept.get(name);
-    const at: string | null = step?.ended?.slice(11, 16) ?? null;
     const note: string | null = step?.note ?? null;
-    const look = (word: string, tone: TeardownLook['tone']): TeardownLook => ({ name, what, how, word, tone, at, note });
-    // Standing, as the compartment was last counted: said with when, so the word is a read, not a default.
-    // What the compartment's count reads (its machines, balancers, volumes in the stack; the compartment itself) is said
-    // with when; the rest (the claims' volumes, the DNS records, the image) is counted only when the line runs.
-    const counted: boolean = name === 'destroy' || name === 'compartment' || name === 'stack';
-    // What no count read is never said to stand: it is NOT COUNTED, and the line counts it as it runs (clause 1b).
-    if (step === undefined || step.state === 'not done') {
-      if (!counted) return { ...look('NOT COUNTED', 'stands'), at: 'THE LINE COUNTS IT AS IT RUNS' };
-      return { ...look(cluster.resourcesAt != null ? 'STANDS' : 'NOT COUNTED', 'stands'), at: cluster.resourcesAt != null ? `READ ${cluster.resourcesAt.slice(11, 16)}` : 'NOT READ' };
-    }
-    if (step.state === 'running') return look('GOING', 'going');
-    if (step.state === 'done') return look('GONE', 'gone');
-    if (step.state === 'skipped') return look('NOTHING', 'skipped');
-    return look('FAILED', 'failed');
+    if (step === undefined || step.state === 'not done') return teardownStanding_derive(cluster, entry, note);
+    const at: string | null = step.ended?.slice(11, 16) ?? null;
+    const mapped = Object.hasOwn(TEARDOWN_STEP_STATES, step.state) ? TEARDOWN_STEP_STATES[step.state] : undefined;
+    return { name, what, how, word: mapped?.word ?? 'FAILED', tone: mapped?.tone ?? 'failed', at, note };
   });
 }
 
@@ -248,6 +276,46 @@ export interface SinceRow {
 }
 
 /**
+ * The last two steps whose state moved between two reads of the same cluster.
+ *
+ * @param before - The cluster before the command.
+ * @param after - The cluster now.
+ * @returns Up to two rows naming the steps that moved.
+ */
+function sinceSteps_rows(before: ClusterSummary, after: ClusterSummary): SinceRow[] {
+  const stepKey_read = (step: ClusterSummary['steps'][number]): string => step.name ?? step.folder;
+  const stepsBefore: Map<string, string> = new Map(before.steps.map((step): [string, string] => [stepKey_read(step), step.state]));
+  const moved = after.steps.filter((step): boolean => stepsBefore.get(stepKey_read(step)) !== step.state);
+  return moved.slice(-2).map((step): SinceRow => {
+    const key: string = stepKey_read(step);
+    return { label: key.toUpperCase(), text: `${(stepsBefore.get(key) ?? 'NONE').toUpperCase()} → ${step.state.toUpperCase()}` };
+  });
+}
+
+/**
+ * Changes in verify, plan, hourly cost and lock between two reads of the same cluster.
+ *
+ * @param before - The cluster before the command.
+ * @param after - The cluster now.
+ * @returns The rows for each changed reading.
+ */
+function sinceReadings_rows(before: ClusterSummary, after: ClusterSummary): SinceRow[] {
+  const rows: SinceRow[] = [];
+  const verify_read = (cluster: ClusterSummary): string | null => cluster.verify == null ? null : verifyWords_render(cluster.verify.checks);
+  const verifyAfter: string | null = verify_read(after);
+  if (verify_read(before) !== verifyAfter) rows.push({ label: 'VERIFY', text: verifyAfter ?? 'NOT RUN' });
+  const plan_read = (cluster: ClusterSummary): string | null => cluster.plan == null ? null : planWords_render(cluster.plan);
+  const planAfter: string | null = plan_read(after);
+  if (plan_read(before) !== planAfter) rows.push({ label: 'PLAN', text: planAfter ?? 'NONE' });
+  const hourly_read = (cluster: ClusterSummary): string | null => cluster.cost == null ? null : money_text(cluster.cost.hourly, cluster.cost.currency);
+  const hourlyBefore: string | null = hourly_read(before);
+  const hourlyAfter: string | null = hourly_read(after);
+  if (hourlyBefore !== hourlyAfter && hourlyBefore !== null && hourlyAfter !== null) rows.push({ label: 'PER HOUR', text: `${hourlyBefore} → ${hourlyAfter}` });
+  if (before.protected !== after.protected) rows.push({ label: 'LOCK', text: after.protected === false ? 'OFF' : 'ON' });
+  return rows;
+}
+
+/**
  * What changed between two reads of a cluster, as SINCE LAST COMMAND says it.
  *
  * @param before - The cluster when the last command was sent, or null.
@@ -262,16 +330,7 @@ export function since_build(before: ClusterSummary | null, after: ClusterSummary
   if (before.condition !== after.condition) rows.push({ label: 'CONDITION', text: `${before.condition ?? '?'} → ${after.condition ?? '?'}` });
   // Adopted (or found again): where the cluster is kept moved, though nothing in the cloud did.
   if (before.origin !== after.origin) rows.push({ label: 'KEPT', text: `${(before.origin ?? '?').toUpperCase()} → ${(after.origin ?? '?').toUpperCase()}` });
-  const stepsBefore: Map<string, string> = new Map(before.steps.map((step): [string, string] => [step.name ?? step.folder, step.state]));
-  const moved = after.steps.filter((step): boolean => stepsBefore.get(step.name ?? step.folder) !== step.state);
-  for (const step of moved.slice(-2)) rows.push({ label: (step.name ?? step.folder).toUpperCase(), text: `${(stepsBefore.get(step.name ?? step.folder) ?? 'NONE').toUpperCase()} → ${step.state.toUpperCase()}` });
-  const verify = (cluster: ClusterSummary): string | null => cluster.verify === null || cluster.verify === undefined ? null : verifyWords_render(cluster.verify.checks);
-  if (verify(before) !== verify(after)) rows.push({ label: 'VERIFY', text: verify(after) ?? 'NOT RUN' });
-  const plan = (cluster: ClusterSummary): string | null => cluster.plan === null || cluster.plan === undefined ? null : planWords_render(cluster.plan);
-  if (plan(before) !== plan(after)) rows.push({ label: 'PLAN', text: plan(after) ?? 'NONE' });
-  const hourly = (cluster: ClusterSummary): string | null => cluster.cost === null || cluster.cost === undefined ? null : money_text(cluster.cost.hourly, cluster.cost.currency);
-  if (hourly(before) !== hourly(after) && hourly(before) !== null && hourly(after) !== null) rows.push({ label: 'PER HOUR', text: `${hourly(before)} → ${hourly(after)}` });
-  if (before.protected !== after.protected) rows.push({ label: 'LOCK', text: after.protected === false ? 'OFF' : 'ON' });
+  rows.push(...sinceSteps_rows(before, after), ...sinceReadings_rows(before, after));
   return rows.length === 0 ? [{ label: '', text: 'NO CHANGE' }] : rows.slice(0, 3);
 }
 

@@ -164,6 +164,40 @@ export function vmScript_find(scripts: ReadonlyArray<ScriptSeen>, name: string):
 }
 
 /**
+ * Extracts the items of the first `fs.listing` envelope in an answer.
+ *
+ * @param answer - The session's answer to `ls`.
+ * @returns The listed items, or empty when none is present.
+ */
+function listingItems_extract(answer: ExecuteOutcome): Array<{ /** The item name. */ name: string; /** The item kind. */ type: string }> {
+  for (const envelope of answer.envelopes) {
+    if (envelope.model?.kind !== 'fs.listing' || !Array.isArray(envelope.model.data)) continue;
+    const first: unknown = envelope.model.data[0];
+    const listed: unknown = (first as { /** The folder's items. */ items?: unknown } | undefined)?.items;
+    return Array.isArray(listed) ? (listed as Array<{ /** The item name. */ name: string; /** The item kind. */ type: string }>) : [];
+  }
+  return [];
+}
+
+/**
+ * Derives one library script's tile entry from its `play --status` model.
+ *
+ * @param path - The script's path.
+ * @param folder - The source folder under `/scripts/`.
+ * @param status - The manifest status model, or null when unread.
+ * @returns The script entry for the tile.
+ */
+function scriptStanding_derive(path: string, folder: string, status: ManifestStatusModel | null): ScriptSeen {
+  if (status === null) return { path, source: folder, standing: 'NOT READ', running: null, lines: [] };
+  const texts: string[] = status.lines.map((line): string => line.text);
+  const lines = lines_build(texts.join('\n'), status.lines);
+  const running: string | null = runningStep_find(steps_build(lines))?.label ?? null;
+  // A script with a step running says so in place of its counts: the run is what matters to a glance.
+  const standing: string = running === null ? counts_words(states_count(lines)) : `RUNNING · ${running}`;
+  return { path, source: folder, standing, running, lines: texts };
+}
+
+/**
  * The scripts under `/scripts/<source>/`, each with where its lines stand:
  * `ls /scripts`, `ls` each folder, `play <script> --status` for each. Every
  * read is of the host's records; a folder or script that does not answer is
@@ -173,39 +207,21 @@ export function vmScript_find(scripts: ReadonlyArray<ScriptSeen>, name: string):
  * @returns The scripts, in the library's order.
  */
 async function scripts_read(ask: (line: string) => Promise<ExecuteOutcome>): Promise<ScriptSeen[]> {
-  const items = (answer: ExecuteOutcome): Array<{ name: string; type: string }> => {
-    for (const envelope of answer.envelopes) {
-      if (envelope.model?.kind !== 'fs.listing' || !Array.isArray(envelope.model.data)) continue;
-      const first: unknown = envelope.model.data[0];
-      const listed: unknown = (first as { items?: unknown } | undefined)?.items;
-      return Array.isArray(listed) ? (listed as Array<{ name: string; type: string }>) : [];
-    }
-    return [];
-  };
   const seen: ScriptSeen[] = [];
   let folders: string[] = [];
-  try { folders = items(await ask('ls /scripts')).map((item): string => item.name); } catch { return seen; }
+  try { folders = listingItems_extract(await ask('ls /scripts')).map((item): string => item.name); } catch { return seen; }
   for (const folder of folders) {
     let scripts: string[] = [];
-    try { scripts = items(await ask(`ls ${path_write(`/scripts/${folder}`)}`)).filter((item): boolean => item.type === 'script' || item.name.endsWith('.mise')).map((item): string => item.name); } catch { continue; }
+    try { scripts = listingItems_extract(await ask(`ls ${path_write(`/scripts/${folder}`)}`)).filter((item): boolean => item.type === 'script' || item.name.endsWith('.mise')).map((item): string => item.name); } catch { continue; }
     for (const name of scripts) {
       const path: string = `/scripts/${folder}/${name}`;
-      let standing: string = 'NOT READ';
-      let running: string | null = null;
-      let texts: string[] = [];
+      let status: ManifestStatusModel | null = null;
       try {
-        const status: ManifestStatusModel | null = answerModel_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
-        if (status !== null) {
-          texts = status.lines.map((line): string => line.text);
-          const lines = lines_build(texts.join('\n'), status.lines);
-          running = runningStep_find(steps_build(lines))?.label ?? null;
-          // A script with a step running says so in place of its counts: the run is what matters to a glance.
-          standing = running === null ? counts_words(states_count(lines)) : `RUNNING · ${running}`;
-        }
+        status = answerModel_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
       } catch {
         // The tile shows the script and says its standing was not read.
       }
-      seen.push({ path, source: folder, standing, running, lines: texts });
+      seen.push(scriptStanding_derive(path, folder, status));
     }
   }
   return seen;

@@ -51,16 +51,64 @@ export interface VmServicesDeclared {
  * vmServices_read('vm new store --open 443,80 --ssh 2222 --ssh-key-file ~/.ssh/id_ed25519.pub', null).ssh?.port; // 2222
  * ```
  */
-export function vmServices_read(text: string, kept: { port: number; user: string; key: string; on: boolean } | null): VmServicesDeclared {
-  const parts: LineParts = line_parse(text);
-  const get = (word: string): string | null => parts.options.find(([each]): boolean => each === word)?.[1] ?? null;
-  const openWord: string | null = get('--open');
-  const open: number[] = openWord === null || openWord === 'none' ? [] : [...new Set(openWord.split(',').map(Number).filter((port: number): boolean => Number.isInteger(port) && port > 0))].sort((a: number, b: number): number => a - b);
-  const sshWord: string | null = get('--ssh');
-  if (sshWord === null && kept === null) return { open, ssh: null };
+/**
+ * Parses the `--open` option value into sorted positive port numbers.
+ *
+ * @param openWord - The `--open` option value, or null.
+ * @returns The sorted open ports.
+ */
+function openPorts_parse(openWord: string | null): number[] {
+  if (openWord === null || openWord === 'none') return [];
+  const valid: number[] = openWord.split(',').map(Number).filter((port: number): boolean => Number.isInteger(port) && port > 0);
+  return [...new Set(valid)].sort((a: number, b: number): number => a - b);
+}
+
+/**
+ * Resolves the declared SSH public key value, falling back to the kept record when no key file is named.
+ *
+ * @param option_get - Lookup function for option values on the line.
+ * @param keyFile - The `--ssh-key-file` option value, or null.
+ * @param keptKey - The kept SSH key on the record, or null.
+ * @returns The resolved SSH key string, or null.
+ */
+function sshKey_resolve(option_get: (word: string) => string | null, keyFile: string | null, keptKey: string | null): string | null {
+  const inlineKey: string | null = option_get('--ssh-key');
+  if (inlineKey !== null) return inlineKey;
+  return keyFile === null ? keptKey : null;
+}
+
+/**
+ * Reads the public SSH settings declared on a `vm new` line, falling back to the kept record.
+ *
+ * @param option_get - Lookup function for option values on the line.
+ * @param kept - Public SSH as the record keeps it, or null.
+ * @returns The declared SSH configuration, or null when none is declared.
+ */
+function sshDeclared_read(option_get: (word: string) => string | null, kept: NonNullable<NonNullable<VmStatusRow['spec']>['ssh']> | null): VmSshDeclared | null {
+  const sshWord: string | null = option_get('--ssh');
+  if (sshWord === null && kept === null) return null;
   const on: boolean = sshWord === null ? kept?.on ?? false : sshWord !== 'off';
   const port: number | null = sshWord !== null && sshWord !== 'off' ? Number(sshWord) : kept?.port ?? null;
-  return { open, ssh: { port, user: get('--ssh-user') ?? kept?.user ?? 'ops', key: get('--ssh-key') ?? (get('--ssh-key-file') === null ? kept?.key ?? null : null), keyFile: get('--ssh-key-file'), on } };
+  const keyFile: string | null = option_get('--ssh-key-file');
+  return { port, user: option_get('--ssh-user') ?? kept?.user ?? 'ops', key: sshKey_resolve(option_get, keyFile, kept?.key ?? null), keyFile, on };
+}
+
+/**
+ * What a `vm new` line opens to the internet.
+ *
+ * @param text - The line.
+ * @param kept - Public SSH as the record keeps it, for a line that says only `--ssh off`.
+ * @returns The ports and public SSH.
+ *
+ * @example
+ * ```ts
+ * vmServices_read('vm new store --open 443,80 --ssh 2222 --ssh-key-file ~/.ssh/id_ed25519.pub', null).ssh?.port; // 2222
+ * ```
+ */
+export function vmServices_read(text: string, kept: NonNullable<NonNullable<VmStatusRow['spec']>['ssh']> | null): VmServicesDeclared {
+  const parts: LineParts = line_parse(text);
+  const option_get = (word: string): string | null => parts.options.find(([each]): boolean => each === word)?.[1] ?? null;
+  return { open: openPorts_parse(option_get('--open')), ssh: sshDeclared_read(option_get, kept) };
 }
 
 /**
@@ -71,6 +119,56 @@ export function vmServices_read(text: string, kept: { port: number; user: string
  */
 export function vmServiceKind_derive(port: number): 'WEB' | 'CUSTOM' {
   return port === 80 || port === 443 ? 'WEB' : 'CUSTOM';
+}
+
+/**
+ * Computes the open/close port changes between declared `--open` ports and the ports open in the tenancy.
+ *
+ * @param declared - What the line declares open.
+ * @param runs - The ports open in the tenancy now, or null.
+ * @param sshOpenNow - The SSH port currently open on the host, or null.
+ * @returns The port change phrases.
+ */
+function openPorts_change(declared: VmServicesDeclared, runs: ReadonlyArray<number> | null, sshOpenNow: number | null): string[] {
+  if (runs === null) return [];
+  const now: number[] = runs.filter((port: number): boolean => port !== sshOpenNow);
+  const sshWantPort: number | null = declared.ssh?.on === true ? declared.ssh.port : null;
+  const opened: string[] = declared.open.filter((port: number): boolean => !now.includes(port)).map((port: number): string => `open ${port}`);
+  const closed: string[] = now
+    .filter((port: number): boolean => !declared.open.includes(port) && port !== sshWantPort)
+    .map((port: number): string => `close ${port}`);
+  return [...opened, ...closed];
+}
+
+/**
+ * Computes the port, user, and key changes when public SSH is open both on the line and on the host.
+ *
+ * @param want - Public SSH as declared on the line.
+ * @param sshNow - Public SSH as last set up on the host.
+ * @returns The SSH modification phrases.
+ */
+function sshModified_change(want: VmSshDeclared, sshNow: NonNullable<NonNullable<VmStatusRow['host']>['ssh']>): string[] {
+  const words: string[] = [];
+  if (want.port !== sshNow.port) words.push(`public SSH ${sshNow.port} → ${want.port ?? '?'}`);
+  if (want.user !== sshNow.user) words.push(`public SSH's user ${sshNow.user} → ${want.user}`);
+  if (want.key !== null && want.key !== sshNow.key) words.push(`${want.user}'s key replaced`);
+  return words;
+}
+
+/**
+ * Computes the public SSH changes between the declared line and what the machine was last set up with.
+ *
+ * @param want - Public SSH as declared on the line, or null.
+ * @param sshNow - Public SSH as last set up on the host, or null.
+ * @returns The SSH change phrases.
+ */
+function sshService_change(want: VmSshDeclared | null, sshNow: NonNullable<VmStatusRow['host']>['ssh'] | null): string[] {
+  const sshOpenNow: number | null = sshNow !== null && sshNow.on ? sshNow.port : null;
+  if (want === null || !want.on) {
+    return sshOpenNow === null ? [] : [`public SSH on ${sshOpenNow} closed`];
+  }
+  if (sshOpenNow === null) return [`public SSH on ${want.port ?? '?'} for ${want.user}`];
+  return sshNow === null ? [] : sshModified_change(want, sshNow);
 }
 
 /**
@@ -88,24 +186,9 @@ export function vmServiceKind_derive(port: number): 'WEB' | 'CUSTOM' {
  * ```
  */
 export function vmServices_change(declared: VmServicesDeclared, runs: ReadonlyArray<number> | null, host: VmStatusRow['host'] | null | undefined): string[] {
-  const words: string[] = [];
   const sshNow = host?.ssh ?? null;
   const sshOpenNow: number | null = sshNow !== null && sshNow.on ? sshNow.port : null;
-  const others = (ports: ReadonlyArray<number>): number[] => ports.filter((port: number): boolean => port !== sshOpenNow);
-  if (runs !== null) {
-    const now: number[] = others(runs);
-    for (const port of declared.open) if (!now.includes(port)) words.push(`open ${port}`);
-    for (const port of now) if (!declared.open.includes(port) && port !== (declared.ssh?.on === true ? declared.ssh.port : null)) words.push(`close ${port}`);
-  }
-  const want = declared.ssh;
-  if (want !== null && want.on && sshOpenNow === null) words.push(`public SSH on ${want.port ?? '?'} for ${want.user}`);
-  else if ((want === null || !want.on) && sshOpenNow !== null) words.push(`public SSH on ${sshOpenNow} closed`);
-  else if (want !== null && want.on && sshNow !== null) {
-    if (want.port !== sshNow.port) words.push(`public SSH ${sshNow.port} → ${want.port ?? '?'}`);
-    if (want.user !== sshNow.user) words.push(`public SSH's user ${sshNow.user} → ${want.user}`);
-    if (want.key !== null && want.key !== sshNow.key) words.push(`${want.user}'s key replaced`);
-  }
-  return words;
+  return [...openPorts_change(declared, runs, sshOpenNow), ...sshService_change(declared.ssh, sshNow)];
 }
 
 /** A service being added, as typed. */
@@ -114,6 +197,22 @@ export interface ServiceDraft {
   readonly port: string;
   readonly user: string;
   readonly key: string;
+}
+
+/**
+ * Checks why the user and public key fields of an SSH service draft cannot be added.
+ *
+ * @param draft - The SSH service draft.
+ * @returns The refusal reason, or null when valid.
+ */
+function sshDraft_why(draft: ServiceDraft): string | null {
+  const user: string = draft.user === '' ? 'ops' : draft.user;
+  if (!sshUser_isAdmissible(user)) return 'A LINUX USER, NOT ROOT OR UBUNTU';
+  if (draft.key === '') return 'ITS PUBLIC KEY';
+  if (/PRIVATE KEY/.test(draft.key)) return 'THAT IS A PRIVATE KEY';
+  const file: boolean = draft.key.startsWith('/') || draft.key.startsWith('~/');
+  if (!file && !SSH_KEY_LINE.test(draft.key)) return 'NOT A PUBLIC KEY (ssh-ed25519 …) OR A .pub PATH';
+  return null;
 }
 
 /**
@@ -138,15 +237,7 @@ export function serviceDraft_why(draft: ServiceDraft, open: ReadonlyArray<number
   if (open.includes(port) || port === sshPort) return `${port} IS OPEN ALREADY`;
   if (draft.kind === 'WEB' && port !== 80 && port !== 443) return 'WEB IS 80 OR 443';
   if (draft.kind !== 'SSH' && port === 22) return '22 IS SSH: ADD PUBLIC SSH';
-  if (draft.kind === 'SSH') {
-    const user: string = draft.user === '' ? 'ops' : draft.user;
-    if (!sshUser_isAdmissible(user)) return 'A LINUX USER, NOT ROOT OR UBUNTU';
-    if (draft.key === '') return 'ITS PUBLIC KEY';
-    if (/PRIVATE KEY/.test(draft.key)) return 'THAT IS A PRIVATE KEY';
-    const file: boolean = draft.key.startsWith('/') || draft.key.startsWith('~/');
-    if (!file && !SSH_KEY_LINE.test(draft.key)) return 'NOT A PUBLIC KEY (ssh-ed25519 …) OR A .pub PATH';
-  }
-  return null;
+  return draft.kind === 'SSH' ? sshDraft_why(draft) : null;
 }
 
 /**
@@ -313,6 +404,40 @@ export interface ProfileRow {
 }
 
 /**
+ * Lists the capacity dimensions (vCPU, GiB, data GB) where a standing machine falls below a profile's floor.
+ *
+ * @param floor - The profile's floor, or null.
+ * @param stands - What the machine has, or null.
+ * @returns The shortfall phrases.
+ */
+function profileBelow_list(floor: ChrisProfileFloor | null, stands: VmStatusRow['stands'] | null): string[] {
+  if (floor === null || stands == null) return [];
+  const below: string[] = [];
+  if (stands.vcpu !== null && stands.vcpu < floor.vcpu) below.push(`${stands.vcpu} of ${floor.vcpu} vCPU`);
+  if (stands.memory !== null && stands.memory < floor.memory) below.push(`${stands.memory} of ${floor.memory} GiB`);
+  if (stands.data !== null && stands.data < floor.data) below.push(`data ${stands.data} of ${floor.data} GB`);
+  return below;
+}
+
+/**
+ * Derives one profile row for PROFILE's listing.
+ *
+ * @param offer - The profile offer from the menu.
+ * @param stands - What the machine has, or null.
+ * @param chosen - The profile the line declares.
+ * @returns The profile row.
+ */
+function profileRow_derive(offer: ChrisProfileOffer, stands: VmStatusRow['stands'] | null, chosen: string): ProfileRow {
+  const floor: ChrisProfileFloor | null = offer.floor;
+  const below: string[] = profileBelow_list(floor, stands);
+  const why: string | null = !offer.built ? 'not built yet' : below.length > 0 ? `the machine has ${below.join(', ')}` : null;
+  const isChosen: boolean = offer.name === chosen;
+  const state: string = why !== null ? (offer.built ? `too small: ${below.join(', ')}` : 'not built yet') : isChosen ? 'available · chosen' : 'available';
+  const needs: string = floor === null ? 'floor to be set' : `${floor.vcpu} vCPU · ${floor.memory} GiB · data ${floor.data} GB`;
+  return { name: offer.name, puts: offer.summary, needs, state, chosen: isChosen, why };
+}
+
+/**
  * The listing's rows: every profile stratus knows, each offered only when it
  * is built and the machine standing is big enough for it
  * (a-control-offers-only-what-can-be-done).
@@ -323,20 +448,7 @@ export interface ProfileRow {
  * @returns A row a profile.
  */
 export function profileRows_derive(offers: ReadonlyArray<ChrisProfileOffer>, stands: VmStatusRow['stands'] | null, chosen: string): ProfileRow[] {
-  return offers.map((offer: ChrisProfileOffer): ProfileRow => {
-    const floor: ChrisProfileFloor | null = offer.floor;
-    const below: string[] = [];
-    if (floor !== null && stands != null) {
-      if (stands.vcpu !== null && stands.vcpu < floor.vcpu) below.push(`${stands.vcpu} of ${floor.vcpu} vCPU`);
-      if (stands.memory !== null && stands.memory < floor.memory) below.push(`${stands.memory} of ${floor.memory} GiB`);
-      if (stands.data !== null && stands.data < floor.data) below.push(`data ${stands.data} of ${floor.data} GB`);
-    }
-    const why: string | null = !offer.built ? 'not built yet' : below.length > 0 ? `the machine has ${below.join(', ')}` : null;
-    const isChosen: boolean = offer.name === chosen;
-    const state: string = why !== null ? (offer.built ? `too small: ${below.join(', ')}` : 'not built yet') : isChosen ? 'available · chosen' : 'available';
-    const needs: string = floor === null ? 'floor to be set' : `${floor.vcpu} vCPU · ${floor.memory} GiB · data ${floor.data} GB`;
-    return { name: offer.name, puts: offer.summary, needs, state, chosen: isChosen, why };
-  });
+  return offers.map((offer: ChrisProfileOffer): ProfileRow => profileRow_derive(offer, stands, chosen));
 }
 
 /** An account as CUBE holds it, read live: its CUBE id (null when CUBE does not say) and its groups. */
@@ -401,6 +513,95 @@ export function groupsMove_words(had: ReadonlyArray<string>, wanted: ReadonlyArr
 }
 
 /**
+ * Checks whether an email address is malformed or already belongs to another held account.
+ *
+ * @param email - The email address to check.
+ * @param self - The account username being created or edited.
+ * @param held - The accounts CUBE holds.
+ * @returns The refusal reason, or null when valid.
+ */
+function accountEmail_why(email: string, self: string, held: ReadonlyArray<HeldAccount>): string | null {
+  if (!EMAIL.test(email)) return `${email} is not an email address`;
+  const owner: string | undefined = held.find((one: HeldAccount): boolean => one.email === email && one.username !== self)?.username;
+  return owner !== undefined ? `${email} is ${owner}'s already` : null;
+}
+
+/**
+ * Checks why a new account draft cannot be applied, or null when it can.
+ *
+ * @param draft - The new account draft.
+ * @param names - The set of held account usernames.
+ * @param drafted - How many times each draft name appears.
+ * @param held - The accounts CUBE holds.
+ * @returns The refusal reason, or null when valid.
+ */
+function draftWhy_derive(draft: AccountDraft, names: ReadonlySet<string>, drafted: ReadonlyMap<string, number>, held: ReadonlyArray<HeldAccount>): string | null {
+  if (draft.name === '') return 'a name';
+  if (!USER_NAME.test(draft.name)) return 'a name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @';
+  if (names.has(draft.name)) return `${draft.name} is an account already`;
+  if ((drafted.get(draft.name) ?? 0) > 1) return `${draft.name} is written twice`;
+  if (draft.email === '') return 'an email';
+  return accountEmail_why(draft.email, draft.name, held);
+}
+
+/**
+ * Builds the `AccountChange` entry for a new account draft.
+ *
+ * @param draft - The new account draft.
+ * @param names - The set of held account usernames.
+ * @param drafted - How many times each draft name appears.
+ * @param held - The accounts CUBE holds.
+ * @param on - The machine name.
+ * @returns The account change entry.
+ */
+function draftChange_derive(draft: AccountDraft, names: ReadonlySet<string>, drafted: ReadonlyMap<string, number>, held: ReadonlyArray<HeldAccount>, on: string): AccountChange {
+  const groups: string = groupsWord_derive(draft.groups);
+  const why: string | null = draftWhy_derive(draft, names, drafted, held);
+  const groupList: string = [ALL_USERS_GROUP, ...groups.split(',').filter((one: string): boolean => one !== '')].join(', ');
+  const nameWord: string = draft.name === '' ? '<name>' : word_write(draft.name);
+  const emailWord: string = draft.email === '' ? '<email>' : word_write(draft.email);
+  return {
+    account: draft.name,
+    declares: true,
+    why,
+    words: `add user ${draft.name || '(no name yet)'} · groups ${groupList}`,
+    line: `chris user add ${nameWord} --email ${emailWord}${groups !== '' ? ` --groups ${word_write(groups)}` : ''} --on ${on}`,
+  };
+}
+
+/**
+ * Builds the `AccountChange` entry for a held account's pending edit, or null when nothing changed.
+ *
+ * @param account - The held account.
+ * @param edit - The pending edit on the account.
+ * @param held - All accounts CUBE holds.
+ * @param on - The machine name.
+ * @returns The account change entry, or null.
+ */
+function heldChange_derive(account: HeldAccount, edit: AccountEdit, held: ReadonlyArray<HeldAccount>, on: string): AccountChange | null {
+  const said: string[] = [];
+  const options: string[] = [];
+  let why: string | null = null;
+  if (edit.email !== undefined && edit.email !== account.email) {
+    said.push(`email ${account.email || '(none)'} → ${edit.email}`);
+    options.push(`--email ${word_write(edit.email)}`);
+    why = accountEmail_why(edit.email, account.username, held);
+  }
+  if (edit.groups !== undefined) {
+    const moved: string = groupsMove_words(account.groups, [...new Set([ALL_USERS_GROUP, ...edit.groups])]);
+    if (moved !== '') {
+      said.push(`groups ${moved}`);
+      options.push(`--groups ${word_write(groupsWord_derive(edit.groups) || ALL_USERS_GROUP)}`);
+    }
+  }
+  if (said.length === 0) return null;
+  const words: string = said
+    .map((one: string, at: number): string => (at === 0 ? `${one.split(' ')[0] ?? ''} for ${account.username}: ${one.split(' ').slice(1).join(' ')}` : one))
+    .join(' · ');
+  return { account: account.username, declares: false, why, words, line: `chris user mod ${account.username} ${options.join(' ')} --on ${on}` };
+}
+
+/**
  * Every pending change to a ChRIS's accounts, in the order APPLY runs them:
  * new accounts, then changes of email and groups (a password is set in its
  * row, never here). Each says why it cannot be done when the screen can
@@ -414,43 +615,15 @@ export function groupsMove_words(had: ReadonlyArray<string>, wanted: ReadonlyArr
  * @returns The changes.
  */
 export function accountChanges_derive(held: ReadonlyArray<HeldAccount>, edits: ReadonlyMap<string, AccountEdit>, drafts: ReadonlyArray<AccountDraft>, on: string): AccountChange[] {
-  const adds: AccountChange[] = [];
-  const mods: AccountChange[] = [];
   const names: Set<string> = new Set(held.map((one: HeldAccount): string => one.username));
-  const emailOwner = (email: string, self: string): string | undefined => held.find((one: HeldAccount): boolean => one.email === email && one.username !== self)?.username;
   const drafted: Map<string, number> = new Map();
   for (const draft of drafts) drafted.set(draft.name, (drafted.get(draft.name) ?? 0) + 1);
-  for (const draft of drafts) {
-    const groups: string = groupsWord_derive(draft.groups);
-    const why: string | null = draft.name === '' ? 'a name' : !USER_NAME.test(draft.name) ? 'a name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @'
-      : names.has(draft.name) ? `${draft.name} is an account already` : (drafted.get(draft.name) ?? 0) > 1 ? `${draft.name} is written twice`
-        : draft.email === '' ? 'an email' : !EMAIL.test(draft.email) ? `${draft.email} is not an email address`
-          : emailOwner(draft.email, draft.name) !== undefined ? `${draft.email} is ${emailOwner(draft.email, draft.name) ?? ''}'s already` : null;
-    adds.push({
-      account: draft.name, declares: true, why,
-      words: `add user ${draft.name || '(no name yet)'} · groups ${[ALL_USERS_GROUP, ...groups.split(',').filter((one: string): boolean => one !== '')].join(', ')}`,
-      line: `chris user add ${draft.name === '' ? '<name>' : word_write(draft.name)} --email ${draft.email === '' ? '<email>' : word_write(draft.email)}${groups !== '' ? ` --groups ${word_write(groups)}` : ''} --on ${on}`,
-    });
-  }
+  const adds: AccountChange[] = drafts.map((draft: AccountDraft): AccountChange => draftChange_derive(draft, names, drafted, held, on));
+  const mods: AccountChange[] = [];
   for (const account of held) {
     const edit: AccountEdit | undefined = edits.get(account.username);
-    if (edit === undefined) continue;
-    const said: string[] = [];
-    const options: string[] = [];
-    let why: string | null = null;
-    if (edit.email !== undefined && edit.email !== account.email) {
-      said.push(`email ${account.email || '(none)'} → ${edit.email}`);
-      options.push(`--email ${word_write(edit.email)}`);
-      why = !EMAIL.test(edit.email) ? `${edit.email} is not an email address` : emailOwner(edit.email, account.username) !== undefined ? `${edit.email} is ${emailOwner(edit.email, account.username) ?? ''}'s already` : null;
-    }
-    if (edit.groups !== undefined) {
-      const moved: string = groupsMove_words(account.groups, [...new Set([ALL_USERS_GROUP, ...edit.groups])]);
-      if (moved !== '') {
-        said.push(`groups ${moved}`);
-        options.push(`--groups ${word_write(groupsWord_derive(edit.groups) || ALL_USERS_GROUP)}`);
-      }
-    }
-    if (said.length > 0) mods.push({ account: account.username, declares: false, why, words: `${said.map((one: string, at: number): string => (at === 0 ? `${one.split(' ')[0] ?? ''} for ${account.username}: ${one.split(' ').slice(1).join(' ')}` : one)).join(' · ')}`, line: `chris user mod ${account.username} ${options.join(' ')} --on ${on}` });
+    const change: AccountChange | null = edit === undefined ? null : heldChange_derive(account, edit, held, on);
+    if (change !== null) mods.push(change);
   }
   return [...adds, ...mods];
 }
@@ -568,6 +741,46 @@ export function lineBerthLimits_read(text: string): BerthLimits | null {
 }
 
 /**
+ * Builds one deploy setting row.
+ *
+ * @param word - The option flag (`--compute`, `--host`, etc.).
+ * @param field - The display label.
+ * @param value - The raw option value on the line.
+ * @param shown - The effective value shown in SET TO.
+ * @param ran - The running value, or null when unread.
+ * @param placeholder - The input placeholder.
+ * @param changes - Whether a difference between `shown` and `ran` counts as edited.
+ * @returns The setting row.
+ */
+function settingRow_make(word: string, field: string, value: string, shown: string, ran: string | null, placeholder: string, changes: boolean = true): SettingRow {
+  return { word, field, value, placeholder, setTo: shown, runs: ran ?? '—', edited: changes && ran !== null && shown !== ran };
+}
+
+/**
+ * Builds the three berth setting rows (`BERTHS`, `BERTH CPU`, `BERTH MEMORY`).
+ *
+ * @param option_get - Lookup function for option values on the line.
+ * @param porter - The `--porter` option value on the line.
+ * @param on - Whether berths are active on the line.
+ * @param runs - What the running deploy was given, or null.
+ * @returns The three berth setting rows.
+ */
+function berthSetting_rows(option_get: (word: string) => string, porter: string, on: boolean, runs: SettingRuns | null): SettingRow[] {
+  const berths: string = option_get('--berths');
+  const cpus: string = option_get('--berth-cpus');
+  const memory: string = option_get('--berth-memory');
+  const ranBerths: boolean | null = runs === null ? null : runs.berths;
+  const ranLimits: BerthLimits | null = ranBerths === true ? (runs?.berthLimits ?? BERTH_LIMITS_DEFAULT) : null;
+  const shownCpus: string = on ? number_word(cpus) || String(BERTH_LIMITS_DEFAULT.cpus) : '—';
+  const shownMemory: string = on ? `${number_word(memory) || String(BERTH_LIMITS_DEFAULT.memoryGib)} GiB` : '—';
+  return [
+    settingRow_make('--berths', 'BERTHS', berths, berths || (porter !== '' ? 'on' : 'off'), ranBerths === null ? null : ranBerths ? 'on' : 'off', 'on or off (empty: on with a porter)'),
+    settingRow_make('--berth-cpus', 'BERTH CPU', cpus, shownCpus, ranLimits === null ? null : String(ranLimits.cpus), `CPUs one berth may use (empty: ${BERTH_LIMITS_DEFAULT.cpus})`, on),
+    settingRow_make('--berth-memory', 'BERTH MEMORY', memory, shownMemory, ranLimits === null ? null : `${ranLimits.memoryGib} GiB`, `GiB one berth may use (empty: ${BERTH_LIMITS_DEFAULT.memoryGib})`, on),
+  ];
+}
+
+/**
  * The deploy's settings, a row each: COMPUTE, HOST, PORTER, BERTHS, BERTH
  * CPU and BERTH MEMORY, each with what the line sets and what runs (none
  * read: a dash). Berth limits are set only where berths are on; elsewhere
@@ -579,26 +792,47 @@ export function lineBerthLimits_read(text: string): BerthLimits | null {
  * @returns The rows.
  */
 export function settingRows_derive(text: string, vm: string, runs: SettingRuns | null): SettingRow[] {
-  const get = (word: string): string => line_parse(text).options.find(([each]): boolean => each === word)?.[1] ?? '';
-  const row = (word: string, field: string, value: string, shown: string, ran: string | null, placeholder: string, changes: boolean = true): SettingRow =>
-    ({ word, field, value, placeholder, setTo: shown, runs: ran ?? '—', edited: changes && ran !== null && shown !== ran });
-  const compute: string = get('--compute');
-  const host: string = get('--host');
-  const porter: string = get('--porter');
-  const berths: string = get('--berths');
-  const cpus: string = get('--berth-cpus');
-  const memory: string = get('--berth-memory');
-  const on: boolean = lineBerths_read(text);
-  const ranBerths: boolean | null = runs === null ? null : runs.berths;
-  const ranLimits: BerthLimits | null = ranBerths === true ? (runs?.berthLimits ?? BERTH_LIMITS_DEFAULT) : null;
+  const option_get = (word: string): string => line_parse(text).options.find(([each]): boolean => each === word)?.[1] ?? '';
+  const compute: string = option_get('--compute');
+  const host: string = option_get('--host');
+  const porter: string = option_get('--porter');
   return [
-    row('--compute', 'COMPUTE', compute, compute || vm, runs === null ? null : runs.compute, `the pfcon resource's name (empty: ${vm})`),
-    row('--host', 'HOST', host, host || 'by address', runs === null ? null : runs.host ?? 'by address', 'cube.example.org (empty: by address)'),
-    row('--porter', 'PORTER', porter, porter || 'none', runs === null ? null : runs.porter ?? 'none', 'porter.example.org (empty: none)'),
-    row('--berths', 'BERTHS', berths, berths || (porter !== '' ? 'on' : 'off'), ranBerths === null ? null : ranBerths ? 'on' : 'off', 'on or off (empty: on with a porter)'),
-    row('--berth-cpus', 'BERTH CPU', cpus, on ? number_word(cpus) || String(BERTH_LIMITS_DEFAULT.cpus) : '—', ranLimits === null ? null : String(ranLimits.cpus), `CPUs one berth may use (empty: ${BERTH_LIMITS_DEFAULT.cpus})`, on),
-    row('--berth-memory', 'BERTH MEMORY', memory, on ? `${number_word(memory) || String(BERTH_LIMITS_DEFAULT.memoryGib)} GiB` : '—', ranLimits === null ? null : `${ranLimits.memoryGib} GiB`, `GiB one berth may use (empty: ${BERTH_LIMITS_DEFAULT.memoryGib})`, on),
+    settingRow_make('--compute', 'COMPUTE', compute, compute || vm, runs === null ? null : runs.compute, `the pfcon resource's name (empty: ${vm})`),
+    settingRow_make('--host', 'HOST', host, host || 'by address', runs === null ? null : runs.host ?? 'by address', 'cube.example.org (empty: by address)'),
+    settingRow_make('--porter', 'PORTER', porter, porter || 'none', runs === null ? null : runs.porter ?? 'none', 'porter.example.org (empty: none)'),
+    ...berthSetting_rows(option_get, porter, lineBerths_read(text), runs),
   ];
+}
+
+/**
+ * Resolves the berth limits currently in effect (from the running deploy when known, else the line).
+ *
+ * @param text - The `chris deploy` line, or null.
+ * @param runs - What the running deploy was given, or null.
+ * @returns The active berth limits, or null when berths are off or invalid.
+ */
+function activeBerthLimits_read(text: string | null, runs: SettingRuns | null): BerthLimits | null {
+  if (runs !== null && runs.berths !== null) {
+    return runs.berths ? (runs.berthLimits ?? BERTH_LIMITS_DEFAULT) : null;
+  }
+  return text !== null && lineBerths_read(text) ? lineBerthLimits_read(text) : null;
+}
+
+/**
+ * Formats the ` · N after the change` suffix when the line's berth limits differ from what runs.
+ *
+ * @param size - The machine's CPU and memory size.
+ * @param text - The `chris deploy` line, or null.
+ * @param runs - What the running deploy was given, or null.
+ * @param limits - The active berth limits.
+ * @param profile - The ChRIS profile name.
+ * @returns The suffix string, or empty when nothing changes.
+ */
+function changedBerths_suffix(size: HostSize, text: string | null, runs: SettingRuns | null, limits: BerthLimits, profile: string): string {
+  if (runs === null || runs.berths !== true || text === null || !lineBerths_read(text)) return '';
+  const asked: BerthLimits | null = lineBerthLimits_read(text);
+  if (asked === null || (asked.cpus === limits.cpus && asked.memoryGib === limits.memoryGib)) return '';
+  return ` · ${berthCapacity_derive(size, profileFloor_get(profile), { limits: asked, holds: null })} after the change`;
 }
 
 /**
@@ -622,17 +856,12 @@ export function settingRows_derive(text: string, vm: string, runs: SettingRuns |
  */
 export function berthsHold_words(host: { readonly vcpu: number | null; readonly memory: number | null } | null, text: string | null, runs: SettingRuns | null, profile: string, change: boolean = false): string | null {
   if (host === null || host.vcpu === null || host.memory === null) return null;
-  let limits: BerthLimits | null;
-  if (runs !== null && runs.berths !== null) limits = runs.berths ? (runs.berthLimits ?? BERTH_LIMITS_DEFAULT) : null;
-  else limits = text !== null && lineBerths_read(text) ? lineBerthLimits_read(text) : null;
+  const limits: BerthLimits | null = activeBerthLimits_read(text, runs);
   if (limits === null) return null;
   const size: HostSize = { cpus: host.vcpu, memoryGib: host.memory };
   const held: number = berthCapacity_derive(size, profileFloor_get(profile), { limits, holds: null });
   const words: string = `holds ${held} berth${held === 1 ? '' : 's'}`;
-  if (!change || runs === null || runs.berths !== true || text === null || !lineBerths_read(text)) return words;
-  const asked: BerthLimits | null = lineBerthLimits_read(text);
-  if (asked === null || (asked.cpus === limits.cpus && asked.memoryGib === limits.memoryGib)) return words;
-  return `${words} · ${berthCapacity_derive(size, profileFloor_get(profile), { limits: asked, holds: null })} after the change`;
+  return `${words}${change ? changedBerths_suffix(size, text, runs, limits, profile) : ''}`;
 }
 
 /**
@@ -655,6 +884,68 @@ function limitsFit_why(shape: { readonly vcpu: number | null; readonly memory: n
 }
 
 /**
+ * Checks why clearing a deploy setting (`value === ''`) is refused.
+ *
+ * @param word - The option being cleared.
+ * @param option_get - Lookup function for other options on the line.
+ * @returns The refusal reason, or null when clearing is allowed.
+ */
+function emptySetting_why(word: string, option_get: (each: string) => string): string | null {
+  if (word === '--host' && option_get('--porter') !== '') return 'porter needs a host: clear PORTER first';
+  const hasBerthOption: boolean = option_get('--berths') === 'on' || option_get('--berth-cpus') !== '' || option_get('--berth-memory') !== '';
+  if (word === '--porter' && hasBerthOption) return 'berths need a porter: clear BERTHS, BERTH CPU and BERTH MEMORY first';
+  return null;
+}
+
+/**
+ * Checks why a `--berths` value is refused.
+ *
+ * @param value - The value typed for `--berths`.
+ * @param option_get - Lookup function for other options on the line.
+ * @returns The refusal reason, or null when valid.
+ */
+function berthsFlag_why(value: string, option_get: (each: string) => string): string | null {
+  if (value !== 'on' && value !== 'off') return 'on or off';
+  if (value === 'off' && (option_get('--berth-cpus') !== '' || option_get('--berth-memory') !== '')) return 'clear BERTH CPU and BERTH MEMORY first';
+  return value === 'on' && option_get('--porter') === '' ? 'berths need a PORTER first' : null;
+}
+
+/**
+ * Checks why a `--berth-cpus` or `--berth-memory` value is refused.
+ *
+ * @param word - Either `--berth-cpus` or `--berth-memory`.
+ * @param value - The value typed.
+ * @param option_get - Lookup function for other options on the line.
+ * @param shape - The machine's vCPUs and GiB of memory, or null.
+ * @returns The refusal reason, or null when valid.
+ */
+function berthLimit_why(word: string, value: string, option_get: (each: string) => string, shape: Parameters<typeof limitsFit_why>[0]): string | null {
+  const cpus: boolean = word === '--berth-cpus';
+  if (!(cpus ? BERTH_CPUS : BERTH_MEMORY).test(value) || !(Number(value) > 0)) {
+    return cpus ? 'a positive number of CPUs, at most two decimals' : 'a positive number of GiB, at most one decimal';
+  }
+  if (option_get('--porter') === '') return 'berths need a PORTER first';
+  if (option_get('--berths') === 'off') return 'berths are off: set BERTHS on, or leave this empty';
+  return limitsFit_why(shape, cpus ? value : option_get('--berth-cpus'), cpus ? option_get('--berth-memory') : value, option_get('--profile'));
+}
+
+/**
+ * Checks why a `--host` or `--porter` hostname value is refused.
+ *
+ * @param word - Either `--host` or `--porter`.
+ * @param value - The hostname typed.
+ * @param option_get - Lookup function for other options on the line.
+ * @returns The refusal reason, or null when valid.
+ */
+function hostSetting_why(word: string, value: string, option_get: (each: string) => string): string | null {
+  if (!HOST_NAME.test(value)) return 'a host name, as cube.example.org';
+  if (word !== '--porter') return null;
+  const host: string = option_get('--host');
+  if (host === '') return 'porter needs a HOST first';
+  return host === value ? 'porter needs a name of its own, not CUBE\'s' : null;
+}
+
+/**
  * Why a setting cannot take a value, as the engine would refuse it; null when it can.
  *
  * @param word - The option.
@@ -665,32 +956,12 @@ function limitsFit_why(shape: { readonly vcpu: number | null; readonly memory: n
  */
 export function settingValue_why(word: string, value: string, text: string, shape: { readonly vcpu: number | null; readonly memory: number | null } | null = null): string | null {
   const options: ReadonlyArray<readonly [string, string]> = line_parse(text).options;
-  const get = (each: string): string => options.find(([one]): boolean => one === each)?.[1] ?? '';
-  if (value === '') {
-    if (word === '--host' && get('--porter') !== '') return 'porter needs a host: clear PORTER first';
-    if (word === '--porter' && (get('--berths') === 'on' || get('--berth-cpus') !== '' || get('--berth-memory') !== '')) return 'berths need a porter: clear BERTHS, BERTH CPU and BERTH MEMORY first';
-    return null;
-  }
+  const option_get = (each: string): string => options.find(([one]): boolean => one === each)?.[1] ?? '';
+  if (value === '') return emptySetting_why(word, option_get);
   if (word === '--compute') return SETTING_COMPUTE.test(value) ? null : 'a name of letters, digits, . _ -';
-  if (word === '--berths') {
-    if (value !== 'on' && value !== 'off') return 'on or off';
-    if (value === 'off' && (get('--berth-cpus') !== '' || get('--berth-memory') !== '')) return 'clear BERTH CPU and BERTH MEMORY first';
-    return value === 'on' && get('--porter') === '' ? 'berths need a PORTER first' : null;
-  }
-  if (word === '--berth-cpus' || word === '--berth-memory') {
-    const cpus: boolean = word === '--berth-cpus';
-    if (!(cpus ? BERTH_CPUS : BERTH_MEMORY).test(value) || !(Number(value) > 0)) return cpus ? 'a positive number of CPUs, at most two decimals' : 'a positive number of GiB, at most one decimal';
-    if (get('--porter') === '') return 'berths need a PORTER first';
-    if (get('--berths') === 'off') return 'berths are off: set BERTHS on, or leave this empty';
-    return limitsFit_why(shape, cpus ? value : get('--berth-cpus'), cpus ? get('--berth-memory') : value, get('--profile'));
-  }
-  if (!HOST_NAME.test(value)) return 'a host name, as cube.example.org';
-  if (word === '--porter') {
-    const host: string = get('--host');
-    if (host === '') return 'porter needs a HOST first';
-    if (host === value) return 'porter needs a name of its own, not CUBE\'s';
-  }
-  return null;
+  if (word === '--berths') return berthsFlag_why(value, option_get);
+  if (word === '--berth-cpus' || word === '--berth-memory') return berthLimit_why(word, value, option_get, shape);
+  return hostSetting_why(word, value, option_get);
 }
 
 /** The least and most a CUBE password is, as the engine takes one. */

@@ -147,12 +147,36 @@ export class VmNew {
     this.face.header_draw();
   }
 
+  /**
+   * Updates the new machine's BUILD button label and disabled state.
+   *
+   * @param commit - The BUILD button element.
+   *
+   * @example
+   * ```ts
+   * this.newMachine.newCommit_redraw(commit);
+   * ```
+   */
   public newCommit_redraw(commit: HTMLButtonElement): void {
+    const refusal: string | null = this.newRefusal_derive();
+    commit.textContent = refusal === null ? 'BUILD' : `BUILD · ${refusal}`;
+    commit.disabled = refusal !== null || this.face.busy !== null;
+  }
+
+  /**
+   * Derives why the new machine's BUILD button is held, or null when ready.
+   *
+   * @returns The refusal label, or null.
+   */
+  private newRefusal_derive(): string | null {
     const name: string = this.newForm.name;
     // Held until priced: BUILD bills, so the offer's price stands before it can be pressed (a-change-is-a-loop, clause 2).
     const priced: boolean = this.face.pricing.stepCost !== null && this.face.pricing.stepCost.cost !== null;
-    const refusal: string | null = name === '' ? 'NAME IT' : !VM_NAME.test(name) ? 'NAME IS A HOSTNAME' : this.face.vms.some((row: VmStatusRow): boolean => row.name === name) ? 'ALREADY IN THE TENANCY' : this.newForm.net === '' ? 'NETWORK' : !priced ? 'PRICING' : null;
-    commit.textContent = refusal === null ? 'BUILD' : `BUILD · ${refusal}`;
-    commit.disabled = refusal !== null || this.face.busy !== null;
+    if (name === '') return 'NAME IT';
+    if (!VM_NAME.test(name)) return 'NAME IS A HOSTNAME';
+    if (this.face.vms.some((row: VmStatusRow): boolean => row.name === name)) return 'ALREADY IN THE TENANCY';
+    if (this.newForm.net === '') return 'NETWORK';
+    if (!priced) return 'PRICING';
+    return null;
   }
 }
