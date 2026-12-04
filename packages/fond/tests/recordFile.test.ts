@@ -85,6 +85,23 @@ describe.each(FACES)('the %s writer', (_face: string, write: (file: string, text
     expect(readFileSync(file, 'utf-8')).toBe('new');
   });
 
+  it('makes its temporary in the folder the record\'s path spells, through a link and `..`, never a normalised one', async () => {
+    const deep: string = path.join(folder, 'real', 'sub');
+    fs.mkdirSync(deep, { recursive: true });
+    symlinkSync(deep, path.join(folder, 'link'));
+    // `link/..` is the link's own parent, `real`; a normalised spelling would be `folder` itself, another folder.
+    const file: string = `${folder}/link/../state.json`;
+    const renamed: string[] = [];
+    const renameSync = fs.renameSync.bind(fs);
+    const rename = fs.promises.rename.bind(fs.promises);
+    jest.spyOn(fs, 'renameSync').mockImplementation((from: fs.PathLike, to: fs.PathLike): void => { renamed.push(String(from)); renameSync(from, to); });
+    jest.spyOn(fs.promises, 'rename').mockImplementation(async (from: fs.PathLike, to: fs.PathLike): Promise<void> => { renamed.push(String(from)); await rename(from, to); });
+    await write(file, 'x');
+    expect(renamed.map((from: string): string => path.dirname(from))).toEqual([`${folder}/link/..`]);
+    expect(readFileSync(path.join(folder, 'real', 'state.json'), 'utf-8')).toBe('x');
+    expect(readdirSync(folder).sort()).toEqual(['link', 'real']);
+  });
+
   it('never writes through, nor removes, a name standing where its temporary would go', async () => {
     const file: string = path.join(folder, 'state.json');
     const target: string = path.join(folder, 'elsewhere');
@@ -95,6 +112,21 @@ describe.each(FACES)('the %s writer', (_face: string, write: (file: string, text
     await expect(write(file, 'mine')).rejects.toThrow(/EEXIST/);
     expect(readFileSync(target, 'utf-8')).toBe('theirs');
     expect(readdirSync(folder).sort()).toEqual(['.000000000000.tmp', 'elsewhere']);
+  });
+});
+
+describe('the async writer\'s folder sync', () => {
+  it('syncs the folder on promises, never with the loop held, and says an unconfirmed commit when it fails', async () => {
+    const file: string = path.join(folder, 'state.json');
+    const fsyncSync = jest.spyOn(fs, 'fsyncSync');
+    const open = fs.promises.open.bind(fs.promises);
+    jest.spyOn(fs.promises, 'open').mockImplementation(async (at: fs.PathLike, ...rest: unknown[]) => {
+      if (String(at) === folder) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return open(at, ...(rest as [string, number]));
+    });
+    expect(await recordFile_writeAsync(file, 'new')).toEqual({ durable: false });
+    expect(readFileSync(file, 'utf-8')).toBe('new');
+    expect(fsyncSync).not.toHaveBeenCalled();
   });
 });
 

@@ -89,7 +89,11 @@ const TEMP_FLAGS: number = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.con
  * @returns The temporary's path.
  */
 function temporary_name(file: string): string {
-  return path.join(path.dirname(file), `.${randomBytes(6).toString('hex')}.tmp`);
+  // The folder as the record's own path spells it, never normalised: `a/link/../r` renames into `a/link/..`
+  // (the link's parent), and `path.join` would have put its temporary in `a`, another folder.
+  const folder: string = path.dirname(file);
+  const joint: string = folder.endsWith(path.sep) ? '' : path.sep;
+  return `${folder}${joint}.${randomBytes(6).toString('hex')}.tmp`;
 }
 
 /**
@@ -103,6 +107,36 @@ function folder_sync(folder: string): void {
     fs.fsyncSync(handle);
   } finally {
     fs.closeSync(handle);
+  }
+}
+
+/**
+ * Syncs a folder on promises, so a rename in it is on disk without holding the event loop.
+ *
+ * @param folder - The folder.
+ */
+async function folderAsync_sync(folder: string): Promise<void> {
+  const handle: FileHandle = await fs.promises.open(folder, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Whether a folder's sync on promises confirmed a commit: a failure leaves the commit in place, unconfirmed.
+ *
+ * @param folder - The folder.
+ * @param sync - The sync.
+ * @returns True when it synced.
+ */
+async function commitAsync_confirm(folder: string, sync: (folder: string) => void | Promise<void>): Promise<boolean> {
+  try {
+    await sync(folder);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -208,5 +242,5 @@ export async function recordFile_writeAsync(file: string, text: string, options:
   } finally {
     if (!placed) await fs.promises.rm(temporary, { force: true });
   }
-  return { durable: commit_confirm(path.dirname(file), options.folder_sync ?? folder_sync) };
+  return { durable: await commitAsync_confirm(path.dirname(file), options.folder_sync ?? folderAsync_sync) };
 }
