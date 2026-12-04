@@ -13,7 +13,6 @@
  * Key components:
  * - `hostDisk_refusal`: the engine's disk.
  * - `hostProcess_refusal`: a program on the engine's host.
- * - `hostTasks_refusal`: a long task beyond it.
  *
  * Typical usage:
  * ```ts
@@ -70,22 +69,4 @@ export function hostDisk_refusal(what: string): string | null {
 export function hostProcess_refusal(what: string): string | null {
   if (surface_get().capabilities.engineProcesses === true) return null;
   return `${what}: this session may not start programs on its host; start the session with --host-control=shell`;
-}
-
-/**
- * Why a command may not start a long task beyond the engine's host (stratus's
- * ssh, tofu, kubectl), when it may not: only the operator's flag or an
- * elevation grants the `tasks` tier.
- *
- * @param what - What is asking, as the operator would name it.
- * @returns The refusal, or null when the session may start tasks.
- *
- * @example
- * ```ts
- * const refused: string | null = hostTasks_refusal('vm build');
- * ```
- */
-export function hostTasks_refusal(what: string): string | null {
-  if (surface_get().capabilities.tasks === true) return null;
-  return `${what}: this session may not start tasks; start the session with --host-control=tasks`;
 }

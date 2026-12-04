@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { CommandEnvelope, AmbientEvent } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 type Fake = (line: string, options: { ended?: (code: number) => void }) => Promise<CommandEnvelope[]>;
 let fake: Fake = async (): Promise<CommandEnvelope[]> => [];
@@ -26,7 +27,9 @@ const { surface_get, surface_set, HeadlessSurface } = await import('../src/core/
 const { lineOrigin_run } = await import('../src/core/lineOrigin.js');
 const { commands_register } = await import('../src/core/commandRegistry.js');
 const { holdsStandIn_make } = await import('./support/declarationStandIns.js');
-const { builtin_fg, builtin_joblets } = await import('../src/builtins/sys/joblets.js');
+const { fgCommand, jobletsCommand } = await import('../src/builtins/sys/joblets.js');
+const fg_words = words_run(fgCommand);
+const joblets_words = words_run(jobletsCommand);
 const { sinkScope_run, BufferSink } = await import('../src/core/sink.js');
 
 let root: string;
@@ -213,16 +216,16 @@ describe('fg', () => {
     };
     await joblet_start('look teardown');
     const shown: InstanceType<typeof BufferSink> = new BufferSink();
-    const envelope: CommandEnvelope = await sinkScope_run(shown, () => builtin_fg(['%1']));
+    const envelope: CommandEnvelope = await sinkScope_run(shown, () => fg_words(['%1']));
     expect(envelope.status).toBe('ok');
     expect(asked).toEqual(['type the name: ']);
     expect(shown.text_get()).toContain('tearing down quay');
-    const listed: CommandEnvelope = await builtin_joblets([]);
+    const listed: CommandEnvelope = await joblets_words([]);
     expect(listed.rendered).toMatch(/^\[1\]  Done\s+look teardown\n$/);
   });
 
   it('refuses a joblet that is not there', async () => {
-    expect((await builtin_fg(['%9'])).renderedErr).toBe('fg: %9: no such joblet\n');
+    expect((await fg_words(['%9'])).renderedErr).toBe('fg: %9: no such joblet\n');
   });
 });
 

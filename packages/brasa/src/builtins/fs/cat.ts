@@ -11,12 +11,10 @@
  *
  * Key components:
  * - catCommand: the declaration.
- * - builtin_cat: the declaration run over words already split.
  * - cat_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_cat(['--highlight=python', 'source']);
  * await cat_run({ filePaths: ['notes.txt'], binaryMode: false, highlightMode: 'never' });
  * ```
  *
@@ -31,7 +29,6 @@ import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
 import { sink_get } from '../../core/sink.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import {
   CAT_USAGE,
   type CatArguments,
@@ -392,25 +389,6 @@ export const catCommand = command_declare({
   holds: [],
   handler: cat_handle,
 });
-
-/**
- * Displays the content of one or more files: the declaration's parse and
- * handler over words already split.
- *
- * Supports multiple files and concatenates their output. Binary mode is applied
- * per recognized file, or consistently to all files when `--binary` is specified.
- * Text content and errors are buffered into the envelope; binary content streams
- * to the terminal directly with backpressure (raw bytes are not envelope text),
- * and the binary auto-detection notice is emitted live on the err channel so it
- * precedes the bytes it describes.
- *
- * @param args - The words after `cat`.
- * @returns An envelope whose rendered text carries the (highlighted) file
- *   contents and whose model lists per-file outcomes, or the refusal of a bad line.
- */
-export async function builtin_cat(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(catCommand, args);
-}
 
 /**
  * What a `cat` line has said so far: the text, the failures, one outcome

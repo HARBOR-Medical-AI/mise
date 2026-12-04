@@ -13,7 +13,6 @@ import chalk from 'chalk';
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** Lines `yes` prints when not told how many. */
 export const YES_DEFAULT: number = 10;
@@ -107,21 +106,6 @@ export const revCommand = command_declare({
 });
 
 /**
- * `rev` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `rev`.
- * @returns The reversed text, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_rev(['stressed']);
- * ```
- */
-export async function builtin_rev(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(revCommand, args);
-}
-
-/**
  * Reverses each line of the piped text, else of the words.
  *
  * @param words - The words given.
@@ -162,21 +146,6 @@ export const tacCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof TAC_GRAMMAR>): Promise<CommandEnvelope> => tac_run(args.operands.text),
 });
-
-/**
- * `tac` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `tac`.
- * @returns The lines last to first, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_tac(['a']);
- * ```
- */
-export async function builtin_tac(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(tacCommand, args);
-}
 
 /**
  * Turns the lines of the piped text, else of the words, last to first.
@@ -223,21 +192,6 @@ export const yesCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof YES_GRAMMAR>): Promise<CommandEnvelope> => yes_run(args.operands.words, args.options.count),
 });
-
-/**
- * `yes` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `yes`.
- * @returns The repeated lines, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_yes(['no', '-n', '3']);
- * ```
- */
-export async function builtin_yes(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(yesCommand, args);
-}
 
 /**
  * Prints a word a bounded number of times.
@@ -287,21 +241,6 @@ export const seqCommand = command_declare({
 });
 
 /**
- * `seq` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `seq`.
- * @returns The numbers, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_seq(['3']);
- * ```
- */
-export async function builtin_seq(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(seqCommand, args);
-}
-
-/**
  * Prints a sequence of numbers.
  *
  * @param nums - FIRST, STEP and LAST as the line gave them (one to three).
@@ -343,21 +282,6 @@ export const shufCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof SHUF_GRAMMAR>): Promise<CommandEnvelope> => shuf_run(args.operands.words),
 });
-
-/**
- * `shuf` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `shuf`.
- * @returns The shuffled lines, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_shuf(['a', 'b']);
- * ```
- */
-export async function builtin_shuf(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(shufCommand, args);
-}
 
 /**
  * Shuffles the lines piped in, else the words given.
@@ -402,21 +326,6 @@ export const rot13Command = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof ROT13_GRAMMAR>): Promise<CommandEnvelope> => rot13_run(args.operands.text),
 });
-
-/**
- * `rot13` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `rot13`.
- * @returns The turned text, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_rot13(['hello']);
- * ```
- */
-export async function builtin_rot13(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(rot13Command, args);
-}
 
 /**
  * Turns the piped text, else the words, thirteen places round the alphabet.

@@ -9,6 +9,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { VFSDispatcher } from '@fnndsc/fond';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 /** The session's working directory, or a refusal to give it (a session that must not be asked). */
 const cwd: { get: () => Promise<string> } = { get: async (): Promise<string> => '/home/alice' };
@@ -29,7 +30,8 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 
 const { linkedStore_install, HOME, OUTPUT, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
 const { backendInstalled_get } = await import('../src/core/backend.js');
-const { builtin_mv, mv_run } = await import('../src/builtins/fs/mv.js');
+const { mvCommand, mv_run } = await import('../src/builtins/fs/mv.js');
+const mv_words = words_run(mvCommand);
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 
 held.dispatcher_get = (): VFSDispatcher => (backendInstalled_get() as unknown as { vfs: { dispatcher: VFSDispatcher } }).vfs.dispatcher;
@@ -44,7 +46,7 @@ beforeEach((): void => {
 
 describe('mv through a link', () => {
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('moves an entry from the folder the link points at, by %s', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_mv([`${link}/hello.txt`, `${HOME}/moved.txt`]);
+    const envelope: CommandEnvelope = await mv_words([`${link}/hello.txt`, `${HOME}/moved.txt`]);
     expect(envelope.status).toBe('ok');
     expect(store.calls).toContain(`rename ${LINKED}/hello.txt ${HOME}/moved.txt`);
     expect(store.entries.get(`${HOME}/moved.txt`)?.content).toBe('hello\nworld\n');
@@ -54,10 +56,10 @@ describe('mv through a link', () => {
   });
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('moves into the folder the link points at, by %s', async (_how: string, link: string) => {
-    const into: CommandEnvelope = await builtin_mv([`${LINKED}/hello.txt`, `${link}/inner`]);
+    const into: CommandEnvelope = await mv_words([`${LINKED}/hello.txt`, `${link}/inner`]);
     expect(into.status).toBe('ok');
     expect(store.entries.get(`${LINKED}/inner/hello.txt`)?.content).toBe('hello\nworld\n');
-    const named: CommandEnvelope = await builtin_mv([`${LINKED}/inner/deep.txt`, `${link}/renamed.txt`]);
+    const named: CommandEnvelope = await mv_words([`${LINKED}/inner/deep.txt`, `${link}/renamed.txt`]);
     expect(named.status).toBe('ok');
     expect(store.entries.get(`${LINKED}/renamed.txt`)?.content).toBe('deep\n');
     // Nothing was written at the link's own address.
@@ -65,7 +67,7 @@ describe('mv through a link', () => {
   });
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('moves the link itself, not what it points at, by %s', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_mv([link, `${HOME}/kept`]);
+    const envelope: CommandEnvelope = await mv_words([link, `${HOME}/kept`]);
     expect(envelope.status).toBe('ok');
     expect(store.calls).toContain(`rename ${VIA_FEED} ${HOME}/kept`);
     expect(store.entries.get(`${HOME}/kept`)).toEqual({ type: 'link', target: LINKED });
@@ -75,7 +77,7 @@ describe('mv through a link', () => {
   });
 
   it.each([[`${VIA_FEED}/.`], [`${VIA_PROC}/..`]])('refuses to move %s as written, and nothing is renamed', async (operand: string) => {
-    const envelope: CommandEnvelope = await builtin_mv([operand, `${HOME}/kept`]);
+    const envelope: CommandEnvelope = await mv_words([operand, `${HOME}/kept`]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain(`mv: ${operand}: its last part`);
     expect(store.calls.filter((call: string): boolean => call.startsWith('rename'))).toEqual([]);
@@ -84,7 +86,7 @@ describe('mv through a link', () => {
   });
 
   it('refuses a source ending in . before the destination is looked at', async () => {
-    const envelope: CommandEnvelope = await builtin_mv(['scratch/.', '/missing-target/']);
+    const envelope: CommandEnvelope = await mv_words(['scratch/.', '/missing-target/']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("mv: scratch/.: its last part '.' names no entry of its own");
     expect(envelope.renderedErr).not.toContain('missing-target');
@@ -138,14 +140,14 @@ describe('mv through a link', () => {
   });
 
   it('moves into the folder a destination of . names: only a source so written is refused', async () => {
-    const envelope: CommandEnvelope = await builtin_mv([`${LINKED}/hello.txt`, '.']);
+    const envelope: CommandEnvelope = await mv_words([`${LINKED}/hello.txt`, '.']);
     expect(envelope.status).toBe('ok');
     expect(store.entries.get(`${HOME}/hello.txt`)?.content).toBe('hello\nworld\n');
   });
 
   it('moves the link, then finds nothing below where it was: what it pointed at stays', async () => {
     store.entries.set(`${HOME}/dest`, { type: 'dir' });
-    const envelope: CommandEnvelope = await builtin_mv([VIA_FEED, `${VIA_FEED}/hello.txt`, `${HOME}/dest`]);
+    const envelope: CommandEnvelope = await mv_words([VIA_FEED, `${VIA_FEED}/hello.txt`, `${HOME}/dest`]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain(`Source not found: ${VIA_FEED}/hello.txt`);
     expect(store.entries.get(`${HOME}/dest/home_alice_uploads_set`)).toEqual({ type: 'link', target: LINKED });
@@ -153,7 +155,7 @@ describe('mv through a link', () => {
   });
 
   it('refuses a source ending in . before the question a lone source asks', async () => {
-    const envelope: CommandEnvelope = await builtin_mv([`${VIA_FEED}/.`]);
+    const envelope: CommandEnvelope = await mv_words([`${VIA_FEED}/.`]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain(`mv: ${VIA_FEED}/.: its last part names no entry of its own, and nothing is moved`);
     expect(store.calls).toEqual([]);
@@ -165,15 +167,15 @@ describe('mv through a link', () => {
     store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
     store.entries.set(`${HOME}/b.txt`, { type: 'file', content: 'b\n' });
     store.entries.set(`${HOME}/c.txt`, { type: 'file', content: 'c\n' });
-    expect((await builtin_mv([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
-    expect((await builtin_mv([`${HOME}/c.txt`, `${chained}/`])).status).toBe('ok');
+    expect((await mv_words([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
+    expect((await mv_words([`${HOME}/c.txt`, `${chained}/`])).status).toBe('ok');
     for (const name of ['a.txt', 'b.txt', 'c.txt']) expect(store.entries.get(`${LINKED}/${name}`)?.type).toBe('file');
     expect(store.entries.get(chained)).toEqual({ type: 'link', target: VIA_FEED });
     expect(store.entries.get(VIA_FEED)).toEqual({ type: 'link', target: LINKED });
   });
 
   it('forgets the listings of source and destination by both their names', async () => {
-    await builtin_mv([`${VIA_PROC}/hello.txt`, `${VIA_PROC}/inner`]);
+    await mv_words([`${VIA_PROC}/hello.txt`, `${VIA_PROC}/inner`]);
     expect(mockInvalidate).toHaveBeenCalledWith(VIA_PROC);
     expect(mockInvalidate).toHaveBeenCalledWith(LINKED);
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${VIA_PROC}/hello.txt`);
@@ -182,19 +184,19 @@ describe('mv through a link', () => {
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${LINKED}/inner`);
     // The link itself, moved: its folder is the run's output.
     jest.clearAllMocks();
-    await builtin_mv([VIA_PROC, `${HOME}/kept`]);
+    await mv_words([VIA_PROC, `${HOME}/kept`]);
     expect(mockInvalidate).toHaveBeenCalledWith(OUTPUT);
   });
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('fails, and says so, when the folder refuses the write, by %s', async (_how: string, link: string) => {
     store.refusing.add(LINKED);
-    const from: CommandEnvelope = await builtin_mv([`${link}/hello.txt`, `${HOME}/moved.txt`]);
+    const from: CommandEnvelope = await mv_words([`${link}/hello.txt`, `${HOME}/moved.txt`]);
     expect(from.status).toBe('error');
     expect(from.renderedErr).toContain('mv: ');
     expect(from.renderedErr).toContain('ermission denied');
     expect(store.entries.has(`${LINKED}/hello.txt`)).toBe(true);
     store.entries.set(`${HOME}/new.txt`, { type: 'file', content: 'new\n' });
-    const into: CommandEnvelope = await builtin_mv([`${HOME}/new.txt`, `${link}/new.txt`]);
+    const into: CommandEnvelope = await mv_words([`${HOME}/new.txt`, `${link}/new.txt`]);
     expect(into.status).toBe('error');
     expect(into.renderedErr).toContain('ermission denied');
     expect(store.entries.has(`${HOME}/new.txt`)).toBe(true);

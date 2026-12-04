@@ -18,7 +18,6 @@ import { procCache_get, type ProcFeed, type ProcWarmupProgress, type SingleConte
 import { context_getSingle } from '@fnndsc/salsa';
 import { SESSION_MOTD_MODEL_KIND, type SessionMotd, type MotdIndex, CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { jobsState_derive, type JobsState } from '../../chris/jobsState.js';
 import { fortune_random } from './fortune.js';
 
@@ -147,21 +146,6 @@ export const motdCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof MOTD_GRAMMAR>): Promise<CommandEnvelope> => motd_run(args.operands.surface),
 });
-
-/**
- * `motd` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `motd`.
- * @returns The greeting, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_motd(['ARGUS']);
- * ```
- */
-export async function builtin_motd(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(motdCommand, args);
-}
 
 /**
  * Greets the operator.

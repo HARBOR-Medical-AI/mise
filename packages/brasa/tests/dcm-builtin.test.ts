@@ -11,6 +11,7 @@ import { chrisHelp_install } from './support/chrisHelp.js';
 chrisHelp_install();
 import { cuminMock_install } from './support/cuminMock.js';
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { words_run } from './support/words.js';
 
 const mockSeries = jest.fn();
 const mockFolderList = jest.fn();
@@ -37,7 +38,8 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: jest.fn(async () => '/home/chris/feeds/feed_1/pl-dircopy_2/data') },
 }));
 
-const { builtin_dcm, DCM_TAGS_FILE_CAP } = await import('../src/builtins/res/dicom.js');
+const { dcmCommand, DCM_TAGS_FILE_CAP } = await import('../src/builtins/res/dicom.js');
+const dcm_words = words_run(dcmCommand);
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
@@ -69,12 +71,12 @@ beforeEach(() => {
   process.exitCode = 0;
 });
 
-describe('builtin_dcm grammar', () => {
+describe('dcm grammar', () => {
   it('refuses a missing or unknown subcommand by name with the usage line', async () => {
-    const none: CommandEnvelope = await builtin_dcm([]);
+    const none: CommandEnvelope = await dcm_words([]);
     expect(none.status).toBe('error');
     expect(none.renderedErr).toContain('dcm: missing subcommand (series, tags)');
-    const unknown: CommandEnvelope = await builtin_dcm(['view', 'x']);
+    const unknown: CommandEnvelope = await dcm_words(['view', 'x']);
     expect(unknown.renderedErr).toContain("dcm: unknown subcommand 'view' (series, tags)");
     expect(unknown.renderedErr).toContain('usage: dcm <series <folder> | tags [--all] [--filter <text>] <path>>');
     expect(process.exitCode).toBe(1);
@@ -92,9 +94,9 @@ describe('builtin_dcm grammar', () => {
   });
 
   it('requires a path for each subcommand, and takes --filter and --all only on tags', async () => {
-    expect((await builtin_dcm(['series'])).renderedErr).toContain('dcm: series: missing operand <folder>; usage: dcm series <folder>');
-    expect((await builtin_dcm(['tags'])).renderedErr).toContain('dcm: tags: missing operand <path>');
-    expect((await builtin_dcm(['series', '.', '--all'])).renderedErr).toContain("dcm: series: unrecognized option '--all'");
+    expect((await dcm_words(['series'])).renderedErr).toContain('dcm: series: missing operand <folder>; usage: dcm series <folder>');
+    expect((await dcm_words(['tags'])).renderedErr).toContain('dcm: tags: missing operand <path>');
+    expect((await dcm_words(['series', '.', '--all'])).renderedErr).toContain("dcm: series: unrecognized option '--all'");
     expect(mockSeries).not.toHaveBeenCalled();
   });
 });
@@ -106,7 +108,7 @@ describe('dcm series, stopped', () => {
       commandCancellation_abort('line-stop');
       return ok(seriesSummary);
     });
-    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => builtin_dcm(['series', '.']), 'line-stop');
+    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => dcm_words(['series', '.']), 'line-stop');
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toBe('dcm series: stopped\n');
     expect(envelope.model).toBeUndefined();
@@ -116,7 +118,7 @@ describe('dcm series, stopped', () => {
 describe('dcm series', () => {
   it('resolves the folder against the cwd, looks for annotations under the user home, and carries the model', async () => {
     mockSeries.mockResolvedValue(ok(seriesSummary));
-    const envelope: CommandEnvelope = await builtin_dcm(['series', '.']);
+    const envelope: CommandEnvelope = await dcm_words(['series', '.']);
     expect(mockSeries).toHaveBeenCalledWith('/home/chris/feeds/feed_1/pl-dircopy_2/data', { annotationRoot: '/home/chris/annotations' });
     expect(envelope.status).toBe('ok');
     expect(envelope.model).toEqual({ kind: 'dicom.series', data: seriesSummary });
@@ -145,7 +147,7 @@ describe('dcm series', () => {
         annotations: ['/home/chris/annotations/1.2.3/measurements.dcm', '/home/chris/annotations/1.2.3/seg.dcm'],
       }),
     );
-    const envelope: CommandEnvelope = await builtin_dcm(['series', '/x']);
+    const envelope: CommandEnvelope = await dcm_words(['series', '/x']);
     expect(envelope.rendered).toContain('40 frames each');
     expect(envelope.rendered).toContain('unknown 1.2.3.4.5');
     expect(envelope.rendered).toContain('measurements.dcm');
@@ -155,7 +157,7 @@ describe('dcm series', () => {
 
   it('fails by name when the folder is not a readable series', async () => {
     mockSeries.mockResolvedValue(err());
-    const envelope: CommandEnvelope = await builtin_dcm(['series', '/nope']);
+    const envelope: CommandEnvelope = await dcm_words(['series', '/nope']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('/nope: not a readable DICOM folder');
     expect(process.exitCode).toBe(1);
@@ -179,7 +181,7 @@ describe('dcm tags on a file', () => {
 
   it('reads one header, groups by module, marks PHI, shows decoded words and nested items, hides meta and private', async () => {
     mockHeaderGet.mockResolvedValue(ok({ tags, transferSyntaxUID: '1.2.840.10008.1.2.1' }));
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm']);
     expect(mockHeaderGet).toHaveBeenCalledWith('/s/0001-x.dcm');
     expect(mockFolderList).not.toHaveBeenCalled();
     expect(envelope.rendered).toContain('PATIENT');
@@ -195,7 +197,7 @@ describe('dcm tags on a file', () => {
 
   it('shortens a long value on screen and says by how much, while the model keeps it whole', async () => {
     mockHeaderGet.mockResolvedValue(ok({ tags }));
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm']);
     expect(envelope.rendered).toContain('… (+36)');
     const model = envelope.model?.data as { constant: Array<{ name: string; value: string }> };
     expect(model.constant.find((tag): boolean => tag.name === 'ImageComments')?.value).toHaveLength(100);
@@ -203,7 +205,7 @@ describe('dcm tags on a file', () => {
 
   it('shows meta and private with --all', async () => {
     mockHeaderGet.mockResolvedValue(ok({ tags }));
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--all']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--all']);
     expect(envelope.rendered).toContain('TransferSyntaxUID');
     expect(envelope.rendered).toContain('vendor');
     expect(envelope.rendered).not.toContain('hidden');
@@ -211,25 +213,25 @@ describe('dcm tags on a file', () => {
 
   it('narrows to tags matching --filter by tag, name, value or decoding, and says when nothing matches', async () => {
     mockHeaderGet.mockResolvedValue(ok({ tags }));
-    const byDecoded: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--filter', 'magnetic']);
+    const byDecoded: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--filter', 'magnetic']);
     expect(byDecoded.rendered).toContain('Modality');
     expect(byDecoded.rendered).not.toContain('PatientName');
-    const byTag: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--filter', '0010,0010']);
+    const byTag: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--filter', '0010,0010']);
     expect(byTag.rendered).toContain('PatientName');
     // A needle found inside a sequence item keeps the sequence: the filter descends.
-    const inItems: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--filter', 'ReferencedSOPClass']);
+    const inItems: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--filter', 'ReferencedSOPClass']);
     expect(inItems.rendered).toContain('ReferencedImageSequence');
     expect(inItems.rendered).not.toContain('PatientName');
-    const none: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--filter', 'zzz']);
+    const none: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--filter', 'zzz']);
     expect(none.rendered).toContain("no tags match 'zzz'");
     expect(none.rendered).not.toContain('hidden');
-    const hiddenMatch: CommandEnvelope = await builtin_dcm(['tags', '/s/0001-x.dcm', '--filter', 'vendor']);
+    const hiddenMatch: CommandEnvelope = await dcm_words(['tags', '/s/0001-x.dcm', '--filter', 'vendor']);
     expect(hiddenMatch.rendered).toContain('1 meta/private tag hidden');
   });
 
   it('fails by name when the file cannot be read', async () => {
     mockHeaderGet.mockResolvedValue(err());
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/s/broken.DCM']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/s/broken.DCM']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('/s/broken.DCM: not a readable DICOM file or folder');
   });
@@ -262,7 +264,7 @@ describe('dcm tags on a folder', () => {
     mockFolderList.mockResolvedValue(ok({ files: files(3), order: 'filename' }));
     mockHeaderGet.mockResolvedValue(ok({ tags: [] }));
     mockSummarize.mockReturnValue(summary);
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/f']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/f']);
     expect(mockHeaderGet).toHaveBeenCalledTimes(3);
     expect(mockSummarize).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ path: '/f/0001-x.dcm' })]));
     expect(envelope.rendered).toContain('3 files');
@@ -277,7 +279,7 @@ describe('dcm tags on a folder', () => {
     mockFolderList.mockResolvedValue(ok({ files: files(DCM_TAGS_FILE_CAP + 100), order: 'filename' }));
     mockHeaderGet.mockResolvedValue(ok({ tags: [] }));
     mockSummarize.mockReturnValue({ constant: [], varying: [] });
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/f']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/f']);
     expect(mockHeaderGet).toHaveBeenCalledTimes(2);
     expect(envelope.rendered).toContain(`2 of ${DCM_TAGS_FILE_CAP + 100} files, sampled evenly`);
     expect(envelope.model).toMatchObject({ data: { read: 2, of: DCM_TAGS_FILE_CAP + 100 } });
@@ -287,7 +289,7 @@ describe('dcm tags on a folder', () => {
     mockFolderList.mockResolvedValue(ok({ files: files(2), order: 'filename' }));
     mockHeaderGet.mockResolvedValueOnce(err()).mockResolvedValueOnce(ok({ tags: [] }));
     mockSummarize.mockReturnValue({ constant: [], varying: [] });
-    const envelope: CommandEnvelope = await builtin_dcm(['tags', '/f']);
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/f']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('REFUSED 1');
     expect(envelope.rendered).toContain('/f/0001-x.dcm');
@@ -297,11 +299,11 @@ describe('dcm tags on a folder', () => {
 
   it('fails when the folder is empty of DICOM, unlistable, or nothing could be read', async () => {
     mockFolderList.mockResolvedValue(ok({ files: [], order: 'unknown' }));
-    expect((await builtin_dcm(['tags', '/f'])).status).toBe('error');
+    expect((await dcm_words(['tags', '/f'])).status).toBe('error');
     mockFolderList.mockResolvedValue(err());
-    expect((await builtin_dcm(['tags', '/f'])).status).toBe('error');
+    expect((await dcm_words(['tags', '/f'])).status).toBe('error');
     mockFolderList.mockResolvedValue(ok({ files: files(1), order: 'filename' }));
     mockHeaderGet.mockResolvedValue(err());
-    expect((await builtin_dcm(['tags', '/f'])).status).toBe('error');
+    expect((await dcm_words(['tags', '/f'])).status).toBe('error');
   });
 });

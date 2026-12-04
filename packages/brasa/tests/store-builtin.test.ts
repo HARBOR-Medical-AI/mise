@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 // utils.commandArgs_process runs for real; stub only its load-time boundary.
 jest.unstable_mockModule('@fnndsc/salsa', () => ({ context_getSingle: jest.fn() }));
@@ -42,7 +43,8 @@ jest.unstable_mockModule('../src/config/storeConfig.js', () => ({
   storeConfig_persist: mockPersist,
 }));
 
-const { builtin_store } = await import('../src/builtins/store.js');
+const { storeCommand } = await import('../src/builtins/store.js');
+const store_words = words_run(storeCommand);
 // --compute is the ChRIS kind `compute`, which the ChRIS backend registers.
 (await import('../src/core/backend.js')).backend_install({ id: 'test', session: {} as never, argumentKinds: (await import('../src/chris/kinds.js')).chrisArgumentKinds });
 
@@ -56,36 +58,36 @@ beforeEach(() => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('builtin_store', () => {
+describe('store', () => {
   it('refuses a line with no subcommand, with the usage', async () => {
-    const env = await builtin_store([]);
+    const env = await store_words([]);
     expect(env.renderedErr).toContain('store: missing subcommand (list, search, install, inspect, set, reset); usage: store [--store <url>] <list');
     expect(process.exitCode).toBe(1);
   });
 
   it('lists store plugins with the grid view', async () => {
     mockListPlugins.mockResolvedValue({ ok: true, value: [{ name: 'pl-a' }] });
-    const env = await builtin_store(['list']);
+    const env = await store_words(['list']);
     expect(mockGrid).toHaveBeenCalled();
     expect(env.rendered).toContain('GRID');
   });
 
   it('uses the long view with -l', async () => {
     mockListPlugins.mockResolvedValue({ ok: true, value: [{ name: 'pl-a' }] });
-    const env = await builtin_store(['list', '-l']);
+    const env = await store_words(['list', '-l']);
     expect(mockLong).toHaveBeenCalled();
     expect(env.rendered).toContain('LONG');
   });
 
   it('notes an empty listing', async () => {
     mockListPlugins.mockResolvedValue({ ok: true, value: [] });
-    const env = await builtin_store(['list']);
+    const env = await store_words(['list']);
     expect(env.rendered).toContain('No plugins found');
   });
 
   it('surfaces a store fetch failure as an error envelope', async () => {
     mockListPlugins.mockResolvedValue({ ok: false });
-    const env = await builtin_store(['list']);
+    const env = await store_words(['list']);
     expect(env.status).toBe('error');
     expect(env.renderedErr).toContain('store unreachable');
     expect(process.exitCode).toBe(1);
@@ -93,75 +95,75 @@ describe('builtin_store', () => {
 
   it('surfaces a search fetch failure as an error envelope', async () => {
     mockSearchPlugins.mockResolvedValue({ ok: false });
-    const env = await builtin_store(['search', 'brain']);
+    const env = await store_words(['search', 'brain']);
     expect(env.status).toBe('error');
     expect(env.renderedErr).toContain('store unreachable');
   });
 
   it('requires a query for search', async () => {
-    const env = await builtin_store(['search']);
+    const env = await store_words(['search']);
     expect(env.renderedErr).toContain('store: search: missing operand <query>; usage: store search [-l] <query>');
     expect(mockSearchPlugins).not.toHaveBeenCalled();
   });
 
   it('searches the store', async () => {
     mockSearchPlugins.mockResolvedValue({ ok: true, value: [{ name: 'pl-b' }] });
-    const env = await builtin_store(['search', 'brain']);
+    const env = await store_words(['search', 'brain']);
     expect(mockSearchPlugins).toHaveBeenCalledWith('brain', expect.anything());
     expect(env.rendered).toContain('GRID');
   });
 
   it('notes no search matches', async () => {
     mockSearchPlugins.mockResolvedValue({ ok: true, value: [] });
-    const env = await builtin_store(['search', 'nope']);
+    const env = await store_words(['search', 'nope']);
     expect(env.rendered).toContain("matching 'nope'");
   });
 
   it('installs via plugin_addInteractive', async () => {
     mockAddInteractive.mockResolvedValue({ status: 'ok', rendered: '' });
-    await builtin_store(['install', 'pl-c']);
+    await store_words(['install', 'pl-c']);
     expect(mockAddInteractive).toHaveBeenCalledWith({ _: ['install', 'pl-c'] });
   });
 
   it('installs on the compute resources --compute names, from the store --store names', async () => {
     mockAddInteractive.mockResolvedValue({ status: 'ok', rendered: '' });
-    await builtin_store(['install', 'pl-c', '--compute', 'host,moc', '--store=https://peer/api/v1/']);
+    await store_words(['install', 'pl-c', '--compute', 'host,moc', '--store=https://peer/api/v1/']);
     expect(mockAddInteractive).toHaveBeenCalledWith({ _: ['install', 'pl-c'], compute: 'host,moc', store: 'https://peer/api/v1/' });
   });
 
   it('inspects the current store URL', async () => {
-    const env = await builtin_store(['inspect']);
+    const env = await store_words(['inspect']);
     expect(env.rendered).toContain('Peer store URL');
   });
 
   it('sets a custom store URL and saves', async () => {
-    const env = await builtin_store(['set', 'http://custom/api/']);
+    const env = await store_words(['set', 'http://custom/api/']);
     expect(storeUrl).toBe('http://custom/api/');
     expect(mockPersist).toHaveBeenCalled();
     expect(env.rendered).toContain('Store URL set');
   });
 
   it('rejects set with no URL', async () => {
-    const env = await builtin_store(['set']);
+    const env = await store_words(['set']);
     expect(env.renderedErr).toContain('store: set: missing operand <url>; usage: store set <url>');
     expect(process.exitCode).toBe(1);
   });
 
   it('resets the store URL and saves', async () => {
     storeUrl = 'http://custom/';
-    await builtin_store(['reset']);
+    await store_words(['reset']);
     expect(storeUrl).toBeUndefined();
     expect(mockPersist).toHaveBeenCalled();
   });
 
   it('rejects an unknown subcommand', async () => {
-    const env = await builtin_store(['frobnicate']);
+    const env = await store_words(['frobnicate']);
     expect(env.renderedErr).toContain("store: unknown subcommand 'frobnicate'");
   });
 
   it('reports an error from the store command', async () => {
     mockListPlugins.mockRejectedValue(new Error('boom'));
-    const env = await builtin_store(['list']);
+    const env = await store_words(['list']);
     expect(env.renderedErr).toContain('boom');
   });
 });

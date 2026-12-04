@@ -18,11 +18,10 @@
  *
  * Key components:
  * - configCommand: the declaration.
- * - builtin_config: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_config(['write', '~/.config/argus/desktops/quad.desk', 'dmlldyBmaWxlcwo=']);
+ * await declaredCommand_run(configCommand, ['write', '~/.config/argus/desktops/quad.desk', 'dmlldyBmaWxlcwo=']);
  * ```
  *
  * Dependencies: salsa's proved write; the session's listing cache.
@@ -38,7 +37,6 @@ import { file_write, fileWrite_bind } from '@fnndsc/salsa';
 import chalk from 'chalk';
 
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { path_resolve, storePath_resolve } from '../utils.js';
@@ -82,16 +80,6 @@ export const configCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof CONFIG_GRAMMAR>): Promise<CommandEnvelope> => configWrite_run(args),
 });
-
-/**
- * `config` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `config`.
- * @returns The subcommand's envelope, or the refusal of a bad line.
- */
-export async function builtin_config(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(configCommand, args);
-}
 
 /**
  * Runs `config write <path> <base64>`.

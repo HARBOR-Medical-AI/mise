@@ -20,15 +20,14 @@
  *
  * Key components:
  * - grepCommand: the declaration.
- * - builtin_grep: the declaration run over words already split.
  * - grepExpression_build, grepMatcher_build: the expression, and the test a line passes.
  * - textSources_grep: the lines a grep over text writes, as GNU grep writes them.
  * - listingRows_grep: the rows a grep keeps of a listing.
  *
  * Typical usage:
  * ```ts
- * await builtin_grep(['-i', 't1']);
- * await builtin_grep(['-c', 'todo', 'notes.txt']);
+ * await declaredCommand_run(grepCommand, ['-i', 't1']);
+ * await declaredCommand_run(grepCommand, ['-c', 'todo', 'notes.txt']);
  * ```
  *
  * Dependencies: the held and piped listings, the session's filesystem (via
@@ -42,7 +41,7 @@ import chalk from 'chalk';
 
 import { answerKinds_get } from '../../core/answerKinds.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run, declaredLine_parse } from '../../core/commandParse.js';
+import { declaredLine_parse } from '../../core/commandParse.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
@@ -685,19 +684,4 @@ async function grep_run(args: CommandArguments<typeof GREP_GRAMMAR>): Promise<Co
   const held = answer_get();
   if (held === null) return envelope_error('', undefined, 'grep: nothing to filter: pipe text or a listing in, or list something first (query, ls, gather list)\n');
   return listingLayout_refuse(layout) ?? listing_grep({ kind: held.kind, data: held.data, source: held.source }, ask, grepLine_render(ask, layout));
-}
-
-/**
- * `grep` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `grep`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_grep(['-i', 't1']);
- * ```
- */
-export async function builtin_grep(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(grepCommand, args);
 }

@@ -5,6 +5,7 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 const mockUrl = jest.fn(async (): Promise<string | null> => 'http://cube.example:8000/api/v1/');
 const mockUser = jest.fn(async (): Promise<string | null> => 'ada');
@@ -28,18 +29,25 @@ jest.unstable_mockModule('../src/core/surface.js', () => ({ surface_get: () => (
 jest.unstable_mockModule('../src/chris/jobsState.js', () => ({ jobsState_derive: () => ({ running: 0, scheduled: 0 }) }));
 jest.unstable_mockModule('../src/builtins/sys/fortune.js', () => ({ fortune_random: () => 'a fortune' }));
 
-const { uptime_words, builtin_who, builtin_say } = await import('../src/builtins/games/lab.js');
-const { ping_run, ping_summary, builtin_ping, builtin_chrisfetch } = await import('../src/builtins/games/chrislab.js');
+const { uptime_words, whoCommand, sayCommand } = await import('../src/builtins/games/lab.js');
+const who_words = words_run(whoCommand);
+const say_words = words_run(sayCommand);
+const { ping_run, ping_summary, builtin_ping, chrisfetchCommand } = await import('../src/builtins/games/chrislab.js');
+const chrisfetch_words = words_run(chrisfetchCommand);
 // `who` asks the backend for the session's user: here, the context this file mocks.
 (await import('../src/core/backend.js')).backend_install({ id: 'chris', session: { user_get: (): Promise<string | null> => mockUser() } as never });
-const { wtf_lookup, builtin_wtf } = await import('../src/builtins/games/wtf.js');
-const { magic_derive, hexdump_render, strings_find, builtin_file, builtin_xxd, builtin_sha256sum } = await import('../src/builtins/games/bytes.js');
+const { wtf_lookup, wtfCommand } = await import('../src/builtins/games/wtf.js');
+const wtf_words = words_run(wtfCommand);
+const { magic_derive, hexdump_render, strings_find, fileCommand, xxdCommand, sha256sumCommand } = await import('../src/builtins/games/bytes.js');
+const file_words = words_run(fileCommand);
+const xxd_words = words_run(xxdCommand);
+const sha256sum_words = words_run(sha256sumCommand);
 const { rs_remainder, qr_encode, qr_render, penalty_compute } = await import('../src/builtins/games/qr.js');
 
 
 describe('who, uptime, ping, chrisfetch, say', () => {
   it('who names the peers and marks you', async () => {
-    const out: string = ansi_strip((await builtin_who([])).rendered);
+    const out: string = ansi_strip((await who_words([])).rendered);
     expect(out).toMatch(/ada\s+browser\s+s1\s+\(you\)/);
     expect(out).toMatch(/ada\s+chell\s+s2/);
     // A surface with a question open says what it is waiting on.
@@ -67,7 +75,7 @@ describe('who, uptime, ping, chrisfetch, say', () => {
   });
 
   it('chrisfetch sets the brain beside the facts', async () => {
-    const out: string = ansi_strip((await builtin_chrisfetch([])).rendered);
+    const out: string = ansi_strip((await chrisfetch_words([])).rendered);
     expect(out).toContain('ada@cube.example');
     expect(out).toMatch(/Feeds\s+6 \(1 own, 3 shared, 2 public\)/);
     expect(out).toMatch(/Surfaces\s+2 attached \(1 browser, 1 chell\)/);
@@ -75,10 +83,10 @@ describe('who, uptime, ping, chrisfetch, say', () => {
   });
 
   it('say prints the words and carries them in the model', async () => {
-    const envelope = await builtin_say(['hello', 'there']);
+    const envelope = await say_words(['hello', 'there']);
     expect(ansi_strip(envelope.rendered)).toBe('♪ hello there\n');
     expect((envelope.model as { data: { text: string } }).data.text).toBe('hello there');
-    expect((await builtin_say([])).status).toBe('error');
+    expect((await say_words([])).status).toBe('error');
   });
 });
 
@@ -86,10 +94,10 @@ describe('wtf', () => {
   it('knows the lab, forgives "is" and case, and says when it does not know', async () => {
     expect(wtf_lookup('LONK')[0]).toMatch(/Light Oxidicom NotifiKations/);
     expect(wtf_lookup('c-move').length).toBe(1);
-    const out: string = ansi_strip((await builtin_wtf(['is', 'cube', 'frobnicator'])).rendered);
+    const out: string = ansi_strip((await wtf_words(['is', 'cube', 'frobnicator'])).rendered);
     expect(out).toMatch(/^CUBE — the ChRIS Ultron Back End/m);
     expect(out).toMatch(/FROBNICATOR: nothing known/);
-    expect(ansi_strip((await builtin_wtf(['-l'])).rendered)).toContain('pfdcm');
+    expect(ansi_strip((await wtf_words(['-l'])).rendered)).toContain('pfdcm');
   });
 });
 
@@ -111,11 +119,11 @@ describe('file, xxd, strings, sha256sum', () => {
   });
 
   it('reads the file the way cat does', async () => {
-    expect(ansi_strip((await builtin_file(['a.txt'])).rendered)).toMatch(/^a\.txt: ASCII text/);
-    expect(ansi_strip((await builtin_xxd(['a.txt'])).rendered)).toBe('00000000: 6865 6c6c 6f                             hello\n');
-    expect(ansi_strip((await builtin_sha256sum(['a.txt'])).rendered)).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  a.txt\n');
+    expect(ansi_strip((await file_words(['a.txt'])).rendered)).toMatch(/^a\.txt: ASCII text/);
+    expect(ansi_strip((await xxd_words(['a.txt'])).rendered)).toBe('00000000: 6865 6c6c 6f                             hello\n');
+    expect(ansi_strip((await sha256sum_words(['a.txt'])).rendered)).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  a.txt\n');
     mockCatBinary.mockResolvedValueOnce({ ok: false });
-    expect((await builtin_file(['gone'])).status).toBe('error');
+    expect((await file_words(['gone'])).status).toBe('error');
   });
 });
 

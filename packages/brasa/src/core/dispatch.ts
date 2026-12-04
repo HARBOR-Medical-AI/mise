@@ -73,7 +73,7 @@ import { Result, errorStack, Ok, Err, StackMessage } from '@fnndsc/fond';
 commands_register(coreCommands);
 commandOrder_set({ envelope: ENVELOPE_ORDER, plain: PLAIN_ORDER, help: HELP_ORDER });
 
-export { ENVELOPE_HANDLERS, COMMAND_HANDLERS } from './commandRegistry.js';
+export { COMMAND_HANDLERS } from './commandRegistry.js';
 
 
 /**
@@ -215,20 +215,6 @@ async function unknownCommand_handle(command: string, args: string[], captured: 
  */
 async function commandClaim_try(command: string, args: string[]): Promise<CommandEnvelope | null> {
   return (await backendInstalled_get()?.fallback?.claim?.(command, args)) ?? null;
-}
-
-/**
- * Dispatches a parsed command to its handler.
- *
- * Compatibility shape over {@link command_dispatchEnvelope} for callers that
- * do not consume envelopes.
- *
- * @param command - The command name.
- * @param args - Parsed arguments.
- * @returns A Promise that resolves once the command has been dispatched.
- */
-export async function command_dispatch(command: string, args: string[]): Promise<void> {
-  await command_dispatchEnvelope(command, args);
 }
 
 /**

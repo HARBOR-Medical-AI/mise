@@ -122,30 +122,6 @@ export function shellWords_values(words: readonly ShellWord[]): ShellArguments {
 }
 
 /**
- * Applies environment substitution without discarding shell-word provenance.
- *
- * @param args - Compatibility arguments with pathname metadata.
- * @param expand - Per-token environment substitution function.
- * @returns Substituted arguments retaining the original pathname metadata.
- */
-export function shellArguments_envRefsExpand(
-  args: readonly string[],
-  expand: (value: string) => string,
-): ShellArguments {
-  const values: ShellArguments = args.map(expand) as ShellArguments;
-  const source: ShellArguments = args as ShellArguments;
-  Object.defineProperty(values, 'pathnameExpanded', {
-    value: source.pathnameExpanded,
-    enumerable: false,
-  });
-  Object.defineProperty(values, 'pathnameExpansion', {
-    value: source.pathnameExpansion,
-    enumerable: false,
-  });
-  return values;
-}
-
-/**
  * Slices compatibility arguments while rebasing pathname metadata.
  *
  * @param args - Compatibility arguments with pathname metadata.

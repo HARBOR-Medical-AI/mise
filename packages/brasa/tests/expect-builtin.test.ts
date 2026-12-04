@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 /** The cohort the fake session holds. */
 let cohort: { version: number; name: string | null; feed: null; series: Array<Record<string, unknown>> } =
@@ -98,7 +99,8 @@ jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   storePath_resolve: async (p: string): Promise<string> => p,
 }));
 
-const { builtin_expect, claim_holds, duration_parse } = await import('../src/builtins/res/expect.js');
+const { expectCommand, claim_holds, duration_parse } = await import('../src/builtins/res/expect.js');
+const expect_words = words_run(expectCommand);
 // The ChRIS world's subjects, registered as the ChRIS backend registers them.
 const { chrisExpectSubjects } = await import('../src/chris/expectSubjects.js');
 (await import('../src/core/backend.js')).backend_install({ id: 'chris', session: {} as never, expectSubjects: chrisExpectSubjects });
@@ -120,7 +122,7 @@ function member(vfsPath: string, home: boolean): Record<string, unknown> {
 describe('expect', () => {
   it('holds when the cohort is the size claimed, and says so', async () => {
     cohort.series = [member('/a', false), member('/b', false)];
-    const envelope = await builtin_expect(['gather', 'size', 'eq', '2']);
+    const envelope = await expect_words(['gather', 'size', 'eq', '2']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('✓');
     expect(process.exitCode).toBe(0);
@@ -128,7 +130,7 @@ describe('expect', () => {
 
   it('REFUSES, non-zero, when it does not hold — with what it wanted and got', async () => {
     cohort.series = [member('/a', false)];
-    const envelope = await builtin_expect(['gather', 'size', 'eq', '14']);
+    const envelope = await expect_words(['gather', 'size', 'eq', '14']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('wanted  14');
     expect(envelope.renderedErr).toContain('got     1');
@@ -137,29 +139,29 @@ describe('expect', () => {
 
   it('counts a member as home only once CUBE has said where it landed', async () => {
     cohort.series = [member('/a', true), member('/b', false)];
-    expect((await builtin_expect(['gather', 'pulled', 'eq', '1'])).status).toBe('ok');
+    expect((await expect_words(['gather', 'pulled', 'eq', '1'])).status).toBe('ok');
   });
 
   it('says how many members have not landed, so "all pulled" is one claim', async () => {
     cohort.series = [member('/a', true), member('/b', false)];
-    expect((await builtin_expect(['gather', 'unpulled', 'eq', '1'])).status).toBe('ok');
+    expect((await expect_words(['gather', 'unpulled', 'eq', '1'])).status).toBe('ok');
     cohort.series = [member('/a', true)];
-    expect((await builtin_expect(['gather', 'unpulled', 'eq', '0'])).status).toBe('ok');
+    expect((await expect_words(['gather', 'unpulled', 'eq', '0'])).status).toBe('ok');
   });
 
   it('asks CUBE where a series not yet noted on the cohort landed, by the UID its path names', async () => {
     cohort.series = [{ vfsPath: '/net/pacs/queries/q/Study_1.9_MRI/Series_1.2.3_SAG_T1', kind: 'series' }, member('/b', false)];
     storage = new Map([['1.2.3', { fileCount: 0, folderPath: '/home/chris/SERVICES/PACS/x/series' }]]);
-    expect((await builtin_expect(['gather', 'unpulled', 'eq', '1'])).status).toBe('ok');
-    expect((await builtin_expect(['gather', 'pulled', 'eq', '1'])).status).toBe('ok');
+    expect((await expect_words(['gather', 'unpulled', 'eq', '1'])).status).toBe('ok');
+    expect((await expect_words(['gather', 'pulled', 'eq', '1'])).status).toBe('ok');
   });
 
   it('reads a feed status out of the session index', async () => {
-    expect((await builtin_expect(['feed', '4599', 'status', 'eq', 'finishedSuccessfully'])).status).toBe('ok');
+    expect((await expect_words(['feed', '4599', 'status', 'eq', 'finishedSuccessfully'])).status).toBe('ok');
   });
 
   it('says a feed it has never indexed cannot answer, rather than calling the claim false', async () => {
-    const envelope = await builtin_expect(['feed', '1', 'status', 'eq', 'finishedSuccessfully']);
+    const envelope = await expect_words(['feed', '1', 'status', 'eq', 'finishedSuccessfully']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('not in this session');
   });
@@ -169,34 +171,34 @@ describe('expect', () => {
       new Map([[601152, 'started']]),
       new Map([[601152, 'finishedSuccessfully']]),
     ];
-    const envelope = await builtin_expect(['run', '601152', 'status', 'eq', 'finishedSuccessfully', '--within', '10s']);
+    const envelope = await expect_words(['run', '601152', 'status', 'eq', 'finishedSuccessfully', '--within', '10s']);
     expect(envelope.status).toBe('ok');
     expect(statusAsks).toBeGreaterThan(1);
   }, 15000);
 
   it('gives up when the time is up, and says how long it waited', async () => {
     statusAnswers = [new Map([[601152, 'started']])];
-    const envelope = await builtin_expect(['run', '601152', 'status', 'eq', 'finishedSuccessfully', '--within', '1s']);
+    const envelope = await expect_words(['run', '601152', 'status', 'eq', 'finishedSuccessfully', '--within', '1s']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('waited');
   }, 15000);
 
   it('asserts on a DICOM tag, which is how an anonymization is proved', async () => {
-    expect((await builtin_expect(['path', '/x', 'tags', 'PatientID', 'eq', 'anon-001'])).status).toBe('ok');
-    expect((await builtin_expect(['path', '/x', 'tags', 'PatientID', 'notContains', '22119730'])).status).toBe('ok');
+    expect((await expect_words(['path', '/x', 'tags', 'PatientID', 'eq', 'anon-001'])).status).toBe('ok');
+    expect((await expect_words(['path', '/x', 'tags', 'PatientID', 'notContains', '22119730'])).status).toBe('ok');
   });
 
   it('answers a varying tag with every value it takes, never just the first file s', async () => {
-    const envelope = await builtin_expect(['path', '/x', 'tags', 'SOPInstanceUID', 'eq', '1.2.3']);
+    const envelope = await expect_words(['path', '/x', 'tags', 'SOPInstanceUID', 'eq', '1.2.3']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('1.2.3, 1.2.4');
   });
 
   it('counts what a folder holds, narrowed by a pattern', async () => {
     listings.set('/out', [{ name: 'a.nii.gz' }, { name: 'b.nii' }, { name: 'log.txt' }]);
-    expect((await builtin_expect(['path', '/out', 'count', 'eq', '3'])).status).toBe('ok');
-    expect((await builtin_expect(['path', '/out', 'count', 'gt', '0', '--matching', '*.nii*'])).status).toBe('ok');
-    expect((await builtin_expect(['path', '/out', 'count', 'eq', '3', '--matching', '*.nii*'])).status).toBe('error');
+    expect((await expect_words(['path', '/out', 'count', 'eq', '3'])).status).toBe('ok');
+    expect((await expect_words(['path', '/out', 'count', 'gt', '0', '--matching', '*.nii*'])).status).toBe('ok');
+    expect((await expect_words(['path', '/out', 'count', 'eq', '3', '--matching', '*.nii*'])).status).toBe('error');
   });
 
   it('counts beneath the folder when a run filed its output in a tree', async () => {
@@ -206,40 +208,40 @@ describe('expect', () => {
     listings.set('/out/share', [{ name: 'incoming', type: 'dir' }]);
     listings.set('/out/share/incoming', [{ name: 'brain.nii.gz', type: 'file' }, { name: 'log.txt', type: 'file' }]);
 
-    expect((await builtin_expect(['path', '/out', 'count', '--matching', '*.nii*', '--deep', 'eq', '1'])).status).toBe('ok');
+    expect((await expect_words(['path', '/out', 'count', '--matching', '*.nii*', '--deep', 'eq', '1'])).status).toBe('ok');
     // Without --deep the same claim sees only the folder at the top.
-    expect((await builtin_expect(['path', '/out', 'count', '--matching', '*.nii*', 'gt', '0'])).status).toBe('error');
+    expect((await expect_words(['path', '/out', 'count', '--matching', '*.nii*', 'gt', '0'])).status).toBe('error');
   });
 
   it('prints the claim as it was made, narrowing included', async () => {
     listings.set('/out', [{ name: 'a.nii', type: 'file' }]);
-    const envelope = await builtin_expect(['path', '/out', 'count', '--matching', '*.nii*', 'eq', '1']);
+    const envelope = await expect_words(['path', '/out', 'count', '--matching', '*.nii*', 'eq', '1']);
     expect(envelope.rendered).toContain("--matching '*.nii*'");
   });
 
   it('says whether a path is there, with exists as the whole claim', async () => {
     listings.set('/here', []);
-    expect((await builtin_expect(['path', '/here', 'exists'])).status).toBe('ok');
-    expect((await builtin_expect(['path', '/gone', 'exists'])).status).toBe('error');
+    expect((await expect_words(['path', '/here', 'exists'])).status).toBe('ok');
+    expect((await expect_words(['path', '/gone', 'exists'])).status).toBe('error');
   });
 
   it('refuses a comparison it does not know, by name', async () => {
-    const envelope = await builtin_expect(['gather', 'size', 'approximately', '14']);
+    const envelope = await expect_words(['gather', 'size', 'approximately', '14']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('approximately');
   });
 
   it('refuses a claim that names no property, and a --within that is not a duration', async () => {
-    const bare = await builtin_expect(['gather']);
+    const bare = await expect_words(['gather']);
     expect(bare.status).toBe('error');
     expect(bare.renderedErr).toContain('expect gather: say what about it');
-    const wait = await builtin_expect(['gather', 'size', 'eq', '14', '--within', 'soon']);
+    const wait = await expect_words(['gather', 'size', 'eq', '14', '--within', 'soon']);
     expect(wait.status).toBe('error');
     expect(wait.renderedErr).toContain('expect: --within takes a duration such as 30s, 20m or 2h, not "soon".');
   });
 
   it('refuses a subject it knows nothing about', async () => {
-    const envelope = await builtin_expect(['weather', 'today', 'eq', 'fine']);
+    const envelope = await expect_words(['weather', 'today', 'eq', 'fine']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('weather');
   });
@@ -278,10 +280,10 @@ function expect_refusal(): string {
 
 describe('the subjects come from the session', () => {
   it('names every subject this session has, merging one name across the core and the backend', async () => {
-    const envelope = await builtin_expect(['domain', 'quay', 'verify', 'eq', '10']);
+    const envelope = await expect_words(['domain', 'quay', 'verify', 'eq', '10']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('expect knows nothing about "domain" in this session — try path, gather, feed, run.');
-    const property = await builtin_expect(['path', '/x', 'size', 'eq', '1']);
+    const property = await expect_words(['path', '/x', 'size', 'eq', '1']);
     expect(property.renderedErr).toContain('path has no property "size" — try exists, count, tags.');
   });
 });

@@ -13,7 +13,6 @@ import { repl_question } from '../../core/question.js';
 import { sink_dataLine } from '../../core/sink.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /* ---------------------------------------------------------------- quiz */
 
@@ -70,21 +69,6 @@ export const quizCommand = command_declare({
   },
   handler: async (): Promise<CommandEnvelope> => quiz_run(),
 });
-
-/**
- * `quiz` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `quiz`: none.
- * @returns The game's end, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_quiz([]);
- * ```
- */
-export async function builtin_quiz(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(quizCommand, args);
-}
 
 /**
  * Plays `quiz`: five questions from the bank, the score at the end.
@@ -158,21 +142,6 @@ export const hangmanCommand = command_declare({
   },
   handler: async (): Promise<CommandEnvelope> => hangman_run(),
 });
-
-/**
- * `hangman` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `hangman`: none.
- * @returns The game's end, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_hangman([]);
- * ```
- */
-export async function builtin_hangman(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(hangmanCommand, args);
-}
 
 /**
  * Plays `hangman`: a word from the lab, six misses allowed.
@@ -337,21 +306,6 @@ export const game2048Command = command_declare({
   },
   handler: async (): Promise<CommandEnvelope> => game2048_run(),
 });
-
-/**
- * `2048` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `2048`: none.
- * @returns The game's end, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_2048([]);
- * ```
- */
-export async function builtin_2048(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(game2048Command, args);
-}
 
 /**
  * Plays `2048`: w/a/s/d (or h/j/k/l) by question, q to stop.

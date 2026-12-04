@@ -6,11 +6,10 @@
  *
  * Key components:
  * - connectCommand: the declaration.
- * - builtin_connect: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_connect(['--user', 'chris', '--password', secret, 'https://cube.chrisproject.org/api/v1/']);
+ * await declaredCommand_run(connectCommand, ['--user', 'chris', '--password', secret, 'https://cube.chrisproject.org/api/v1/']);
  * ```
  *
  * Dependencies: chili's login and its view; the session's context.
@@ -25,7 +24,6 @@ import { chrisContext } from '@fnndsc/cumin';
 import { type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { commandUsage_render } from '../../core/commandUsage.js';
 
 /** What a `connect` line may hold. */
@@ -90,13 +88,3 @@ export const connectCommand = command_declare({
   },
   handler: connect_run,
 });
-
-/**
- * `connect` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `connect`.
- * @returns The login result, or the refusal of a bad line.
- */
-export async function builtin_connect(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(connectCommand, args);
-}

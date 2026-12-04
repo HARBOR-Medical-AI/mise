@@ -16,7 +16,6 @@ import { files_cat, files_catBinary } from '@fnndsc/chili/commands/fs/cat.js';
 import chalk from 'chalk';
 import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 
@@ -226,16 +225,6 @@ export const fileCommand = command_declare({
 });
 
 /**
- * `file` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `file`.
- * @returns What each file is, or the refusal of a bad line.
- */
-export async function builtin_file(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(fileCommand, args);
-}
-
-/**
  * Names each file by its first bytes, reading it where the store keeps it.
  *
  * @param paths - The paths, as typed or matched.
@@ -283,21 +272,6 @@ export const xxdCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof XXD_GRAMMAR>): Promise<CommandEnvelope> => xxd_run(args.operands.path, args.options.offset, args.options.length),
 });
-
-/**
- * `xxd` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `xxd`.
- * @returns The dump, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_xxd(['-l', '16', 'a.txt']);
- * ```
- */
-export async function builtin_xxd(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(xxdCommand, args);
-}
 
 /**
  * Dumps a file's bytes in hex.
@@ -352,21 +326,6 @@ export const stringsCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof STRINGS_GRAMMAR>): Promise<CommandEnvelope> => strings_run(args.operands.path, args.options.min, args.options.limit),
 });
-
-/**
- * `strings` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `strings`.
- * @returns The runs, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_strings(['-n', '8', 'a.bin']);
- * ```
- */
-export async function builtin_strings(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(stringsCommand, args);
-}
 
 /**
  * Lists the printable runs in a file.
@@ -459,18 +418,3 @@ export const md5sumCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof DIGEST_GRAMMAR>): Promise<CommandEnvelope> => digest_run(args.operands.paths, 'md5', 'md5sum'),
 });
-
-/**
- * `sha256sum` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `sha256sum`.
- * @returns The digests, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_sha256sum(['a.txt']);
- * ```
- */
-export async function builtin_sha256sum(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(sha256sumCommand, args);
-}

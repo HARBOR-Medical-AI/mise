@@ -13,7 +13,6 @@
 import { CommandEnvelope, envelope_error, envelope_ok } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 const DAYS_LONG: readonly string[] = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAYS_SHORT: readonly string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -146,21 +145,6 @@ export const dateCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof DATE_GRAMMAR>): Promise<CommandEnvelope> => date_run(args.operands.format, args.options.utc),
 });
-
-/**
- * `date` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `date`.
- * @returns The date, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_date(['-u', '+%Y']);
- * ```
- */
-export async function builtin_date(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(dateCommand, args);
-}
 
 /**
  * Reports the current date/time as a command envelope: under a `+FORMAT`

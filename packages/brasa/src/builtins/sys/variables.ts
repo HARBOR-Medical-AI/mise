@@ -17,7 +17,6 @@ import { reference_isReserved } from '../../core/expansion.js';
 import { answer_read, TEXT_KIND, variable_get, variable_unset, variables_list, type FieldReading, type Variable } from '../../core/variables.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The model kind `set` lists under. */
 export const VARIABLES_MODEL_KIND: string = 'variables.list';
@@ -104,36 +103,6 @@ export const unsetCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof UNSET_GRAMMAR>): Promise<CommandEnvelope> => unset_run(args.operands.name),
 });
-
-/**
- * `set` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `set`.
- * @returns The listing, the variable's own answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_set(['A']);
- * ```
- */
-export async function builtin_set(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(setCommand, args);
-}
-
-/**
- * `unset` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `unset`.
- * @returns Quiet on success, a line per name it would not remove, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_unset(['A', 'B']);
- * ```
- */
-export async function builtin_unset(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(unsetCommand, args);
-}
 
 /**
  * Lists the variables in scope, or shows one whole.

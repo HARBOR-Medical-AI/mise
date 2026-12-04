@@ -3,6 +3,7 @@ import { cuminMock_install } from './support/cuminMock.js';
 import type { ChrisIdentity, CommandEnvelope, Result } from '@fnndsc/cumin';
 import type { DownloadSummary } from '@fnndsc/salsa';
 import type { ShellArguments } from '../src/lib/parser.js';
+import { words_run } from './support/words.js';
 
 // Mock dependencies BEFORE imports
 const mockGetCWD = jest.fn();
@@ -447,26 +448,45 @@ const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {}
 const {
   path_resolve,
   builtin_cd,
-  builtin_pwd,
-  builtin_ls,
-  builtin_upload,
-  builtin_download,
-  builtin_connect,
-  builtin_logout,
-  builtin_plugin,
-  builtin_feed,
-  builtin_files,
-  builtin_links,
-  builtin_dirs,
-  builtin_cat,
-  builtin_rm,
-  builtin_context,
-  builtin_tag,
-  builtin_group,
-  builtin_pluginmeta,
-  builtin_plugininstance,
-  builtin_workflow,
+  pwdCommand,
+  lsCommand,
+  uploadCommand,
+  downloadCommand,
+  connectCommand,
+  logoutCommand,
+  pluginCommand,
+  feedCommand,
+  filesCommand,
+  linksCommand,
+  dirsCommand,
+  catCommand,
+  rmCommand,
+  contextCommand,
+  tagCommand,
+  groupCommand,
+  pluginmetaCommand,
+  plugininstanceCommand,
+  workflowCommand,
 } = await import('../src/builtins/index.js');
+const pwd_words = words_run(pwdCommand);
+const ls_words = words_run(lsCommand);
+const upload_words = words_run(uploadCommand);
+const download_words = words_run(downloadCommand);
+const connect_words = words_run(connectCommand);
+const logout_words = words_run(logoutCommand);
+const plugin_words = words_run(pluginCommand);
+const feed_words = words_run(feedCommand);
+const files_words = words_run(filesCommand);
+const links_words = words_run(linksCommand);
+const dirs_words = words_run(dirsCommand);
+const cat_words = words_run(catCommand);
+const rm_words = words_run(rmCommand);
+const context_words = words_run(contextCommand);
+const tag_words = words_run(tagCommand);
+const group_words = words_run(groupCommand);
+const pluginmeta_words = words_run(pluginmetaCommand);
+const plugininstance_words = words_run(plugininstanceCommand);
+const workflow_words = words_run(workflowCommand);
 // `~` is the session's home, read from the context this file mocks.
 await (await import('./support/chrisPieces.js')).chrisPieces_install({ vfs: true, listingLook: true, home_get: async (): Promise<string> => { const { context_getSingle } = await import('@fnndsc/salsa'); const user: string | null = (await context_getSingle()).user; return user ? `/home/${user}` : '/'; } });
 
@@ -516,11 +536,11 @@ describe('Builtins - Core Functions', () => {
     });
   });
 
-  describe('builtin_pwd()', () => {
+  describe('pwd()', () => {
     it('should report the current working directory in its envelope', async () => {
       mockGetCWD.mockResolvedValue('/home/user/data');
 
-      const envelope: CommandEnvelope = await builtin_pwd();
+      const envelope: CommandEnvelope = await pwd_words();
 
       expect(envelope.status).toBe('ok');
       expect(envelope.rendered).toBe('/home/user/data\n');
@@ -662,10 +682,10 @@ describe('Builtins - Core Functions', () => {
     });
   });
 
-  describe('builtin_ls()', () => {
+  describe('ls()', () => {
     it('carries the fs.listing model with per-target entries', async () => {
       mockVfsDataGet.mockResolvedValueOnce({ ok: true, value: [{ name: 'a.txt', type: 'file', size: 1, owner: 'u', date: '' }] });
-      const envelope = await builtin_ls(['/data']);
+      const envelope = await ls_words(['/data']);
       expect(envelope.model?.kind).toBe('fs.listing');
       const listings = envelope.model?.data as Array<{ path: string; items: Array<{ name: string }> }>;
       expect(listings[0].path).toBe('/data');
@@ -674,14 +694,14 @@ describe('Builtins - Core Functions', () => {
 
     it('omits failed targets from the model and reports error status', async () => {
       mockVfsList.mockReturnValueOnce({ status: 'error', rendered: '', renderedErr: 'ls: nope\n' });
-      const envelope = await builtin_ls(['/missing']);
+      const envelope = await ls_words(['/missing']);
       expect(envelope.status).toBe('error');
       expect((envelope.model?.data as unknown[]).length).toBe(0);
       expect(mockVfsDataGet).not.toHaveBeenCalled();
     });
 
     it('should list current directory when no args', async () => {
-      await builtin_ls([]);
+      await ls_words([]);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
@@ -689,98 +709,98 @@ describe('Builtins - Core Functions', () => {
     it('should list specified path', async () => {
       mockGetCWD.mockResolvedValue('/home/user');
 
-      await builtin_ls(['/tmp']);
+      await ls_words(['/tmp']);
 
       expect(mockVfsList).toHaveBeenCalledWith('/tmp', { long: false, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle -l flag for long format', async () => {
-      await builtin_ls(['-l']);
+      await ls_words(['-l']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: true, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle -h flag for human-readable sizes', async () => {
-      await builtin_ls(['-l', '-h']);
+      await ls_words(['-l', '-h']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: true, human: true, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should list multiple operands independently', async () => {
-      await builtin_ls(['file1.txt', 'file2.txt']);
+      await ls_words(['file1.txt', 'file2.txt']);
 
       expect(mockVfsList).toHaveBeenNthCalledWith(1, '/home/user/file1.txt', { long: false, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
       expect(mockVfsList).toHaveBeenNthCalledWith(2, '/home/user/file2.txt', { long: false, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle --sort flag with size option', async () => {
-      await builtin_ls(['--sort', 'size']);
+      await ls_words(['--sort', 'size']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'size', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle --sort flag with date option', async () => {
-      await builtin_ls(['--sort', 'date']);
+      await ls_words(['--sort', 'date']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'date', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle --sort flag with owner option', async () => {
-      await builtin_ls(['--sort', 'owner']);
+      await ls_words(['--sort', 'owner']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'owner', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle --reverse flag', async () => {
-      await builtin_ls(['--reverse']);
+      await ls_words(['--reverse']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'name', reverse: true, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle -r flag for reverse', async () => {
-      await builtin_ls(['-r']);
+      await ls_words(['-r']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'name', reverse: true, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle combined --sort and --reverse flags', async () => {
-      await builtin_ls(['--sort', 'size', '--reverse']);
+      await ls_words(['--sort', 'size', '--reverse']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: false, human: false, sort: 'size', reverse: true, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('takes the path after a switch as a path, never as the switch\'s value', async () => {
-      await builtin_ls(['--refresh', '/tmp']);
+      await ls_words(['--refresh', '/tmp']);
       expect(mockVfsList).toHaveBeenCalledWith('/tmp', { long: false, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
       mockVfsList.mockClear();
-      await builtin_ls(['-l', '--reverse', '/tmp']);
+      await ls_words(['-l', '--reverse', '/tmp']);
       expect(mockVfsList).toHaveBeenCalledWith('/tmp', { long: true, human: false, sort: 'name', reverse: true, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('refuses an option it does not have by name, listing nothing', async () => {
-      const recursive = await builtin_ls(['-R', '/tmp']);
+      const recursive = await ls_words(['-R', '/tmp']);
       expect(recursive.status).toBe('error');
       expect(recursive.renderedErr).toContain("ls: invalid option -- 'R'");
-      const long = await builtin_ls(['--color', '/tmp']);
+      const long = await ls_words(['--color', '/tmp']);
       expect(long.renderedErr).toContain("ls: unrecognized option '--color'");
-      const sort = await builtin_ls(['--sort', 'colour']);
+      const sort = await ls_words(['--sort', 'colour']);
       expect(sort.renderedErr).toContain("ls: invalid argument 'colour' for '--sort'");
       expect(mockVfsList).not.toHaveBeenCalled();
     });
 
     it('takes -a, since nothing in a listing is hidden', async () => {
-      await builtin_ls(['-la', '/tmp']);
+      await ls_words(['-la', '/tmp']);
       expect(mockVfsList).toHaveBeenCalledWith('/tmp', { long: true, human: false, sort: 'name', reverse: false, directory: false, oneColumn: false }, expect.anything());
     });
 
     it('should handle combined -l, --sort, and --reverse flags', async () => {
-      await builtin_ls(['-l', '--sort', 'date', '--reverse']);
+      await ls_words(['-l', '--sort', 'date', '--reverse']);
 
       expect(mockVfsList).toHaveBeenCalledWith(undefined, { long: true, human: false, sort: 'date', reverse: true, directory: false, oneColumn: false }, expect.anything());
     });
   });
 
-  describe('builtin_upload()', () => {
+  describe('upload()', () => {
     // `upload` reads the local path in the ENGINE's process, so it runs only
     // where the engine's disk is the operator's — a local shell, or a daemon
     // started with --host-control=files. These cases install such a surface.
@@ -796,7 +816,7 @@ describe('Builtins - Core Functions', () => {
       const surface = new HeadlessSurface() as unknown as { capabilities: { engineFilesystem: boolean } };
       surface.capabilities = { ...surface.capabilities, engineFilesystem: false };
       surface_set(surface as never);
-      const envelope = await builtin_upload(['./local.txt', 'remote.txt']);
+      const envelope = await upload_words(['./local.txt', 'remote.txt']);
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('--host-control=files');
       expect(mockChefsUpload).not.toHaveBeenCalled();
@@ -818,7 +838,7 @@ describe('Builtins - Core Functions', () => {
         cancelledCount: 0,
       });
 
-      const envelope = await builtin_upload(['./local.txt', 'remote.txt']);
+      const envelope = await upload_words(['./local.txt', 'remote.txt']);
 
       expect(mockChefsUpload).toHaveBeenCalledWith('./local.txt', '/home/user/remote.txt', expect.objectContaining({
         expandLocalGlob: false,
@@ -830,7 +850,7 @@ describe('Builtins - Core Functions', () => {
     });
 
     it('should error with insufficient args', async () => {
-      const envelope = await builtin_upload(['local.txt']);
+      const envelope = await upload_words(['local.txt']);
 
       expect(envelope.renderedErr).toContain('upload: missing operand <destination>');
     });
@@ -838,13 +858,13 @@ describe('Builtins - Core Functions', () => {
     it('should handle upload errors', async () => {
       mockChefsUpload.mockRejectedValue(new Error('Network error'));
 
-      const envelope = await builtin_upload(['local.txt', 'remote.txt']);
+      const envelope = await upload_words(['local.txt', 'remote.txt']);
 
       expect(envelope.renderedErr).toContain('Upload error: Network error');
     });
   });
 
-  describe('builtin_download()', () => {
+  describe('download()', () => {
     // `download` writes to the engine's disk only when the operator is sitting
     // at it. These cases exercise that path, so they install a surface that
     // says so; the delivery path is covered separately below.
@@ -883,7 +903,7 @@ describe('Builtins - Core Functions', () => {
     };
 
     it('refuses a line with no destination, with the usage, before anything runs', async () => {
-      const envelope = await builtin_download(['remote.txt']);
+      const envelope = await download_words(['remote.txt']);
 
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('download: missing operand <destination>; usage: download [-f] [--jobs <N>] <source…> <destination>');
@@ -893,7 +913,7 @@ describe('Builtins - Core Functions', () => {
     it('should invoke salsa\'s download', async () => {
       await localSurface();
 
-      await builtin_download(['/remote/file.txt', './local.txt']);
+      await download_words(['/remote/file.txt', './local.txt']);
 
       expect(mockChefsDownload).toHaveBeenCalledWith('/remote/file.txt', expect.stringContaining('local.txt'), expect.objectContaining({
         force: false,
@@ -909,7 +929,7 @@ describe('Builtins - Core Functions', () => {
       }));
       await deliveringSurface(deliver as never);
 
-      const envelope = await builtin_download(['/remote/scan.dcm', '/downloads']);
+      const envelope = await download_words(['/remote/scan.dcm', '/downloads']);
 
       // The request travels; the bytes do not. A daemon writing to its own
       // host would put the file on a machine nobody is sitting at.
@@ -927,7 +947,7 @@ describe('Builtins - Core Functions', () => {
       }));
       await deliveringSurface(deliver as never);
 
-      await builtin_download(['/remote/one.txt', '/remote/two.txt', '/d']);
+      await download_words(['/remote/one.txt', '/remote/two.txt', '/d']);
 
       expect(deliver).toHaveBeenCalledTimes(2);
     });
@@ -935,7 +955,7 @@ describe('Builtins - Core Functions', () => {
     it('refuses rather than writing to the engine host when the surface cannot receive', async () => {
       await deliveringSurface(async () => ({ location: '', bytes: 0 }), false);
 
-      const envelope = await builtin_download(['/remote/scan.dcm', '/downloads']);
+      const envelope = await download_words(['/remote/scan.dcm', '/downloads']);
 
       expect(mockChefsDownload).not.toHaveBeenCalled();
       expect(envelope.status).toBe('error');
@@ -948,7 +968,7 @@ describe('Builtins - Core Functions', () => {
       });
       await deliveringSurface(deliver as never);
 
-      const envelope = await builtin_download(['/remote/scan.dcm', '/downloads']);
+      const envelope = await download_words(['/remote/scan.dcm', '/downloads']);
 
       expect(envelope.status).toBe('error');
       expect(envelope.rendered).toContain('the browser refused it');
@@ -965,7 +985,7 @@ describe('Builtins - Core Functions', () => {
         { path: '/remote/series/sub/b.dcm', relative: 'sub/b.dcm', type: 'file', size: 10 },
       ], refused: [] });
 
-      const envelope = await builtin_download(['/remote/series', '/scans']);
+      const envelope = await download_words(['/remote/series', '/scans']);
 
       // A shell asked for a folder and gets a folder. Archiving it would also
       // create a feed, which is a heavy side effect for a case that is fine.
@@ -987,7 +1007,7 @@ describe('Builtins - Core Functions', () => {
         size: 90210,
       });
 
-      const envelope = await builtin_download(['/remote/series', '/downloads']);
+      const envelope = await download_words(['/remote/series', '/downloads']);
 
       // A browser cannot receive several hundred DICOM instances as several
       // hundred saves, so the directory becomes one CUBE file first.
@@ -1007,7 +1027,7 @@ describe('Builtins - Core Functions', () => {
       isDirectoryMock.mockResolvedValueOnce(true);
       archiveMock.mockResolvedValueOnce(null);
 
-      const envelope = await builtin_download(['/remote/series', '/downloads']);
+      const envelope = await download_words(['/remote/series', '/downloads']);
 
       // Fetching the bytes of a directory would 404 and teach nobody anything.
       expect(deliver).not.toHaveBeenCalled();
@@ -1020,7 +1040,7 @@ describe('Builtins - Core Functions', () => {
       args.pathnameExpanded = [true, true, false];
       await localSurface();
 
-      await builtin_download(args);
+      await download_words(args);
 
       expect(mockChefsDownloadMany).toHaveBeenCalledWith(
         ['/remote/one.txt', '/remote/two.txt'],
@@ -1030,12 +1050,12 @@ describe('Builtins - Core Functions', () => {
     });
   });
 
-  describe('builtin_connect()', () => {
+  describe('connect()', () => {
     it('should connect with valid credentials', async () => {
       mockConnectLogin.mockResolvedValue(true);
       mockLoginRender.mockReturnValue('Connected successfully');
 
-      const envelope = await builtin_connect(['--user', 'chris', '--password', 'chris1234', 'http://localhost:8000']);
+      const envelope = await connect_words(['--user', 'chris', '--password', 'chris1234', 'http://localhost:8000']);
 
       expect(mockConnectLogin).toHaveBeenCalledWith({
         user: 'chris',
@@ -1047,7 +1067,7 @@ describe('Builtins - Core Functions', () => {
     });
 
     it('should error with missing credentials', async () => {
-      const envelope = await builtin_connect(['http://localhost:8000']);
+      const envelope = await connect_words(['http://localhost:8000']);
 
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('connect: --user and --password are both needed; usage: connect');
@@ -1057,18 +1077,18 @@ describe('Builtins - Core Functions', () => {
       mockConnectLogin.mockRejectedValue(new Error('Auth failed'));
       mockLoginRender.mockReturnValue('Connection failed');
 
-      const envelope = await builtin_connect(['--user', 'chris', '--password', 'wrong', 'http://localhost:8000']);
+      const envelope = await connect_words(['--user', 'chris', '--password', 'wrong', 'http://localhost:8000']);
 
       expect(envelope.renderedErr).toContain('Auth failed');
     });
   });
 
-  describe('builtin_logout()', () => {
+  describe('logout()', () => {
     it('should logout successfully', async () => {
       mockConnectLogout.mockResolvedValue(undefined);
       mockLogoutRender.mockReturnValue('Logged out');
 
-      const envelope = await builtin_logout();
+      const envelope = await logout_words();
 
       expect(mockConnectLogout).toHaveBeenCalled();
       expect(envelope.rendered).toContain('Logged out');
@@ -1078,50 +1098,50 @@ describe('Builtins - Core Functions', () => {
       mockConnectLogout.mockRejectedValue(new Error('Logout failed'));
       mockLogoutRender.mockReturnValue('Logout failed');
 
-      const envelope = await builtin_logout();
+      const envelope = await logout_words();
 
       expect(envelope.renderedErr).toContain('Logout failed');
     });
   });
 
-  describe('builtin_plugin()', () => {
+  describe('plugin()', () => {
     it('should list plugins', async () => {
       mockPluginsFetchList.mockResolvedValue({ plugins: [], selectedFields: [] });
       mockPluginListRender.mockReturnValue('Plugin list');
 
-      const envelope = await builtin_plugin(['list']);
+      const envelope = await plugin_words(['list']);
 
       expect(mockPluginsFetchList).toHaveBeenCalled();
       expect(envelope.rendered).toContain('Plugin list');
     });
 
     it('should refuse the retired run', async () => {
-      const envelope = await builtin_plugin(['run', 'pl-dircopy', '--arg', 'value']);
+      const envelope = await plugin_words(['run', 'pl-dircopy', '--arg', 'value']);
 
       expect(mockPluginExecute).not.toHaveBeenCalled();
       expect(envelope.renderedErr).toContain('plugin run is retired');
     });
 
     it('should return an error envelope for unknown subcommands', async () => {
-      const envelope = await builtin_plugin(['delete', 'id:123']);
+      const envelope = await plugin_words(['delete', 'id:123']);
 
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
       expect(envelope.renderedErr).toContain("plugin: unknown subcommand 'delete'");
     });
 
     it('should error with no subcommand', async () => {
-      const envelope = await builtin_plugin([]);
+      const envelope = await plugin_words([]);
 
       expect(envelope.renderedErr).toContain('plugin: missing subcommand');
     });
   });
 
-  describe('builtin_feed()', () => {
+  describe('feed()', () => {
     it('should list feeds', async () => {
       mockFeedsFetchList.mockResolvedValue({ feeds: [], selectedFields: [] });
       mockFeedListRender.mockReturnValue('Feed list');
 
-      const envelope = await builtin_feed(['list']);
+      const envelope = await feed_words(['list']);
 
       expect(mockFeedsFetchList).toHaveBeenCalled();
       expect(envelope.rendered).toContain('Feed list');
@@ -1131,25 +1151,25 @@ describe('Builtins - Core Functions', () => {
       mockFeedCreate.mockResolvedValue({ id: 456, name: 'Test Feed' });
       mockFeedCreateRender.mockReturnValue('Feed created');
 
-      const envelope = await builtin_feed(['create', '--dirs', '/data']);
+      const envelope = await feed_words(['create', '--dirs', '/data']);
 
       expect(mockFeedCreate).toHaveBeenCalled();
       expect(envelope.rendered).toContain('Feed created');
     });
 
     it('should return an error envelope for unknown subcommands', async () => {
-      const envelope = await builtin_feed(['delete', 'id:456']);
+      const envelope = await feed_words(['delete', 'id:456']);
 
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
       expect(envelope.renderedErr).toContain("feed: unknown subcommand 'delete'");
     });
   });
 
-  describe('builtin_files(), builtin_links(), builtin_dirs()', () => {
+  describe('files(), links_words(), dirs_words()', () => {
     it('should list files', async () => {
       mockFilesFetchList.mockResolvedValue({ tableData: [{ fname: 'test.txt' }], selectedFields: ['fname'] });
 
-      await builtin_files(['list']);
+      await files_words(['list']);
 
       expect(mockFilesFetchList).toHaveBeenCalledWith(expect.anything(), 'files', undefined);
       expect(mockTableRender).toHaveBeenCalled();
@@ -1158,7 +1178,7 @@ describe('Builtins - Core Functions', () => {
     it('should list fields for files', async () => {
       mockFileFieldsFetch.mockResolvedValue(['fname', 'fsize']);
 
-      await builtin_files(['fieldslist']);
+      await files_words(['fieldslist']);
 
       expect(mockFileFieldsFetch).toHaveBeenCalledWith('files');
       expect(mockTableRender).toHaveBeenCalled();
@@ -1167,7 +1187,7 @@ describe('Builtins - Core Functions', () => {
     it('should list links', async () => {
       mockFilesFetchList.mockResolvedValue({ tableData: [], selectedFields: [] });
 
-      await builtin_links(['list']);
+      await links_words(['list']);
 
       expect(mockFilesFetchList).toHaveBeenCalledWith(expect.anything(), 'links', undefined);
     });
@@ -1175,7 +1195,7 @@ describe('Builtins - Core Functions', () => {
     it('should list dirs', async () => {
       mockFilesFetchList.mockResolvedValue({ tableData: [], selectedFields: [] });
 
-      await builtin_dirs(['list']);
+      await dirs_words(['list']);
 
       expect(mockFilesFetchList).toHaveBeenCalledWith(expect.anything(), 'dirs', undefined);
     });
@@ -1183,17 +1203,17 @@ describe('Builtins - Core Functions', () => {
     it('should handle null results', async () => {
       mockFilesFetchList.mockResolvedValue(null);
 
-      const envelope = await builtin_files(['list']);
+      const envelope = await files_words(['list']);
 
       expect(envelope.renderedErr).toContain('No files resources found');
     });
   });
 
-  describe('builtin_cat()', () => {
+  describe('cat()', () => {
     it('should display file content', async () => {
       mockChefsCat.mockResolvedValue(Ok('file content here'));
 
-      const envelope: CommandEnvelope = await builtin_cat(['/home/user/test.txt']);
+      const envelope: CommandEnvelope = await cat_words(['/home/user/test.txt']);
 
       expect(mockChefsCat).toHaveBeenCalledWith('/home/user/test.txt');
       expect(envelope.rendered).toContain('file content here');
@@ -1201,7 +1221,7 @@ describe('Builtins - Core Functions', () => {
     });
 
     it('should error without file argument', async () => {
-      const envelope: CommandEnvelope = await builtin_cat([]);
+      const envelope: CommandEnvelope = await cat_words([]);
 
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('cat: missing operand <files>; usage: cat');
@@ -1211,7 +1231,7 @@ describe('Builtins - Core Functions', () => {
       mockChefsCat.mockResolvedValueOnce(Err(new Error('Cannot cat plugins')));
       errorStack.stack_pop.mockReturnValueOnce({ type: 'error', message: 'Cannot cat plugins yet: pl-dircopy' });
 
-      const envelope: CommandEnvelope = await builtin_cat(['/bin/pl-dircopy']);
+      const envelope: CommandEnvelope = await cat_words(['/bin/pl-dircopy']);
 
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('Cannot cat plugins');
@@ -1221,14 +1241,14 @@ describe('Builtins - Core Functions', () => {
       mockChefsCat.mockResolvedValue(Err(new Error('File not found')));
       errorStack.stack_pop.mockReturnValueOnce({ type: 'error', message: 'File not found' });
 
-      const envelope: CommandEnvelope = await builtin_cat(['/tmp/missing.txt']);
+      const envelope: CommandEnvelope = await cat_words(['/tmp/missing.txt']);
 
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('File not found');
     });
   });
 
-  describe('builtin_context()', () => {
+  describe('context()', () => {
     it('should display current context', async () => {
       mockContextGetSingle.mockReturnValue({
         user: 'chris',
@@ -1238,7 +1258,7 @@ describe('Builtins - Core Functions', () => {
         plugin: 'pl-dircopy'
       });
 
-      await builtin_context([]);
+      await context_words([]);
 
       expect(mockTableRender).toHaveBeenCalledWith(
         expect.arrayContaining([
@@ -1258,80 +1278,80 @@ describe('Builtins - Subcommand dispatch', () => {
     mockStoreUrl = undefined;
   });
 
-  describe('builtin_plugin', () => {
+  describe('plugin', () => {
     it('inspect calls pluginFields_fetch', async () => {
-      await builtin_plugin(['inspect']);
+      await plugin_words(['inspect']);
       expect(mockPluginFieldsFetch).toHaveBeenCalled();
     });
 
     it('inspect does not fall through to chili', async () => {
-      await builtin_plugin(['inspect']);
+      await plugin_words(['inspect']);
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
 
     it('search delegates to list with --search', async () => {
-      await builtin_plugin(['search', 'dircopy']);
+      await plugin_words(['search', 'dircopy']);
       expect(mockPluginsFetchList).toHaveBeenCalled();
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
   });
 
-  describe('builtin_feed', () => {
+  describe('feed', () => {
     it('inspect calls feedFields_fetch', async () => {
-      await builtin_feed(['inspect']);
+      await feed_words(['inspect']);
       expect(mockFeedFieldsFetch).toHaveBeenCalled();
     });
 
     it('inspect does not fall through to chili', async () => {
-      await builtin_feed(['inspect']);
+      await feed_words(['inspect']);
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
 
     it('search delegates to list with --search', async () => {
-      await builtin_feed(['search', 'brain']);
+      await feed_words(['search', 'brain']);
       expect(mockFeedsFetchList).toHaveBeenCalled();
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
   });
 
-  describe('builtin_files/links/dirs', () => {
+  describe('files/links/dirs', () => {
     it('files inspect calls fileFields_fetch', async () => {
-      await builtin_files(['inspect']);
+      await files_words(['inspect']);
       expect(mockFileFieldsFetch).toHaveBeenCalled();
     });
 
     it('files inspect does not fall through to chili', async () => {
-      await builtin_files(['inspect']);
+      await files_words(['inspect']);
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
 
     it('links inspect calls fileFields_fetch', async () => {
-      await builtin_links(['inspect']);
+      await links_words(['inspect']);
       expect(mockFileFieldsFetch).toHaveBeenCalled();
     });
 
     it('dirs inspect calls fileFields_fetch', async () => {
-      await builtin_dirs(['inspect']);
+      await dirs_words(['inspect']);
       expect(mockFileFieldsFetch).toHaveBeenCalled();
     });
   });
 
   describe('store subcommands', () => {
     it('inspect renders the store URL without chili', async () => {
-      const envelope = await (await import('../src/builtins/store.js')).builtin_store(['inspect']);
+      const envelope = await words_run((await import('../src/builtins/store.js')).storeCommand)(['inspect']);
       expect(envelope.rendered).toContain('Peer store URL');
       expect(mockChiliCommandRun).not.toHaveBeenCalled();
     });
 
     it('set saves the store URL through the engine store config', async () => {
-      await (await import('../src/builtins/store.js')).builtin_store(['set', 'https://my-store.org/api/v1/']);
+      await words_run((await import('../src/builtins/store.js')).storeCommand)(['set', 'https://my-store.org/api/v1/']);
       expect(mockStoreUrl).toBe('https://my-store.org/api/v1/');
       expect(mockStorePersist).toHaveBeenCalled();
     });
 
     it('reset clears the store URL through the engine store config', async () => {
       mockStoreUrl = 'https://custom.org/api/v1/';
-      await (await import('../src/builtins/store.js')).builtin_store(['reset']);
+      await words_run((await import('../src/builtins/store.js')).storeCommand)(['reset']);
       expect(mockStoreUrl).toBeUndefined();
       expect(mockStorePersist).toHaveBeenCalled();
     });

@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/chris' },
@@ -18,7 +19,8 @@ const { answer_note, answer_get, answerHandles_get, answer_forget } = await impo
 const { answerAdapters_register } = await import('../src/session/answerAdapters.js');
 const { chrisReferences, chrisAnswerKinds, chrisVerbTakes } = await import('../src/chris/references.js');
 (await import('../src/core/backend.js')).backend_install({ id: 'chris', session: {} as never, references: chrisReferences, answerKinds: chrisAnswerKinds, verbTakes: chrisVerbTakes });
-const { grepCommand, grepMatcher_build, builtin_grep } = await import('../src/builtins/sys/grep.js');
+const { grepCommand, grepMatcher_build } = await import('../src/builtins/sys/grep.js');
+const grep_words = words_run(grepCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { listingIn_set } = await import('../src/core/listing.js');
 answerAdapters_register();
@@ -54,11 +56,11 @@ describe('grep arguments', () => {
   });
 
   it('refuses another flag in the parser\'s words, before it runs', async () => {
-    const short = await builtin_grep(['-Q', 'x']);
+    const short = await grep_words(['-Q', 'x']);
     expect(short.status).toBe('error');
     expect(ansi_strip(short.renderedErr ?? '')).toContain("grep: invalid option -- 'Q'; usage: grep");
     expect(process.exitCode).toBe(1);
-    expect(ansi_strip((await builtin_grep(['--nosuch', 'x'])).renderedErr ?? '')).toContain("grep: unrecognized option '--nosuch'; usage: grep");
+    expect(ansi_strip((await grep_words(['--nosuch', 'x'])).renderedErr ?? '')).toContain("grep: unrecognized option '--nosuch'; usage: grep");
   });
 
   it('reads -- as the end of the options: a pattern may start with a dash', async () => {
@@ -80,7 +82,7 @@ describe('grep arguments', () => {
 describe('grep over a numbered listing', () => {
   it('keeps matching series with their study and patient, and their original handles', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
-    const envelope = await builtin_grep(['-i', 't1']);
+    const envelope = await grep_words(['-i', 't1']);
     const text: string = ansi_strip(envelope.rendered);
     expect(text).toMatch(/@SER1 +T1 SAG/);
     expect(text).toMatch(/@SER3 +T1 GADAVIST/);
@@ -93,32 +95,32 @@ describe('grep over a numbered listing', () => {
 
   it('keeps a matched group whole, and -v drops a matched group with all its rows', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
-    expect(ansi_strip((await builtin_grep(['-i', 'brain'])).rendered)).toContain('3 of 4 series kept');
+    expect(ansi_strip((await grep_words(['-i', 'brain'])).rendered)).toContain('3 of 4 series kept');
     listingIn_set({ kind: 'pacs.query', data: answer });
-    const dropped: string = ansi_strip((await builtin_grep(['-vi', 'brain'])).rendered);
+    const dropped: string = ansi_strip((await grep_words(['-vi', 'brain'])).rendered);
     expect(dropped).toContain('1 of 4 series kept');
     expect(dropped).toMatch(/@SER4 +AXIAL/);
   });
 
   it('filters the held listing when nothing is piped, and -c counts without changing it', async () => {
     answer_note('pacs.query', answer, 'query PatientID:1');
-    expect((await builtin_grep(['-c', '-i', 't1'])).rendered).toBe('2\n');
+    expect((await grep_words(['-c', '-i', 't1'])).rendered).toBe('2\n');
     expect(answer_get()?.source).toBe('query PatientID:1');
-    const kept = await builtin_grep(['-i', 'flair']);
+    const kept = await grep_words(['-i', 'flair']);
     expect(ansi_strip(kept.rendered)).toContain('PACS answer: query PatientID:1');
     expect(kept.model?.kind).toBe('pacs.query');
   });
 
   it('says so when nothing matched, as grep does (exit 1)', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
-    expect(ansi_strip((await builtin_grep(['zzz'])).rendered)).toContain('0 of 4 series kept');
+    expect(ansi_strip((await grep_words(['zzz'])).rendered)).toContain('0 of 4 series kept');
     expect(process.exitCode).toBe(1);
   });
 
   it('refuses with nothing to filter, or no pattern', async () => {
-    expect((await builtin_grep(['x'])).status).toBe('error');
+    expect((await grep_words(['x'])).status).toBe('error');
     listingIn_set({ kind: 'pacs.query', data: answer });
-    expect((await builtin_grep(['-i'])).status).toBe('error');
+    expect((await grep_words(['-i'])).status).toBe('error');
   });
 });
 
@@ -126,33 +128,33 @@ describe('grep on text', () => {
   it('filters lines itself where the surface has no system grep, with the same flags', async () => {
     const { stdin_set } = await import('../src/builtins/games/stdin.js');
     stdin_set('alpha\nBeta\ngamma\n');
-    expect((await builtin_grep(['-i', 'b'])).rendered).toBe('Beta\n');
+    expect((await grep_words(['-i', 'b'])).rendered).toBe('Beta\n');
     stdin_set('alpha\nBeta\ngamma\n');
-    expect((await builtin_grep(['-vc', 'a'])).rendered).toBe('0\n');
+    expect((await grep_words(['-vc', 'a'])).rendered).toBe('0\n');
   });
 
   it('numbers lines (-n), keeps only the matching parts (-o), names the pipe (-l)', async () => {
     const { stdin_set } = await import('../src/builtins/games/stdin.js');
     stdin_set('a\nb\nc\n');
-    expect((await builtin_grep(['--line-number', 'b'])).rendered).toBe('2:b\n');
+    expect((await grep_words(['--line-number', 'b'])).rendered).toBe('2:b\n');
     stdin_set('hello all\nnone\n');
-    expect((await builtin_grep(['-o', 'l\\+'])).rendered).toBe('ll\nll\n');
+    expect((await grep_words(['-o', 'l\\+'])).rendered).toBe('ll\nll\n');
     stdin_set('a\nb\n');
-    expect((await builtin_grep(['-l', 'b'])).rendered).toBe('(standard input)\n');
+    expect((await grep_words(['-l', 'b'])).rendered).toBe('(standard input)\n');
     stdin_set('a\nb\n');
-    expect((await builtin_grep(['-h', 'b'])).rendered).toBe('b\n');
+    expect((await grep_words(['-h', 'b'])).rendered).toBe('b\n');
   });
 
   it('shows context as GNU does: -A, -B, -C, -- between groups apart, - after a context line\'s number', async () => {
     const { stdin_set } = await import('../src/builtins/games/stdin.js');
     const six: string = 'a\nb\nc\nd\ne\nf\n';
     stdin_set(six);
-    expect((await builtin_grep(['-A', '1', '-e', 'b', '-e', 'e'])).rendered).toBe('b\nc\n--\ne\nf\n');
+    expect((await grep_words(['-A', '1', '-e', 'b', '-e', 'e'])).rendered).toBe('b\nc\n--\ne\nf\n');
     stdin_set(six);
-    expect((await builtin_grep(['-n', '--before-context=1', '-e', 'b', '-e', 'e'])).rendered).toBe('1-a\n2:b\n--\n4-d\n5:e\n');
+    expect((await grep_words(['-n', '--before-context=1', '-e', 'b', '-e', 'e'])).rendered).toBe('1-a\n2:b\n--\n4-d\n5:e\n');
     stdin_set(six);
-    expect((await builtin_grep(['-C', '1', '-e', 'b', '-e', 'd'])).rendered).toBe('a\nb\nc\nd\ne\n');
-    expect(ansi_strip((await builtin_grep(['-A', 'x', 'b'])).renderedErr ?? '')).toContain("invalid argument 'x' for '--after-context'");
+    expect((await grep_words(['-C', '1', '-e', 'b', '-e', 'd'])).rendered).toBe('a\nb\nc\nd\ne\n');
+    expect(ansi_strip((await grep_words(['-A', 'x', 'b'])).renderedErr ?? '')).toContain("invalid argument 'x' for '--after-context'");
   });
 });
 
@@ -170,7 +172,7 @@ describe('grep over a listing refuses what a listing has no use for', () => {
     ] as Array<[string[], string]>) {
       listingIn_set({ kind: 'pacs.query', data: answer });
       process.exitCode = 0;
-      const refused = await builtin_grep([...flags, 't1']);
+      const refused = await grep_words([...flags, 't1']);
       expect(refused.status).toBe('error');
       expect(refused.renderedErr).toContain(words);
       expect(process.exitCode).toBe(1);
@@ -179,7 +181,7 @@ describe('grep over a listing refuses what a listing has no use for', () => {
 
   it('refuses them for the held listing too, and still counts with -c', async () => {
     answer_note('pacs.query', answer, 'query PatientID:1');
-    expect((await builtin_grep(['-C', '1', 't1'])).renderedErr).toContain('grep -C: ');
-    expect((await builtin_grep(['-ci', 't1'])).rendered).toBe('2\n');
+    expect((await grep_words(['-C', '1', 't1'])).renderedErr).toContain('grep -C: ');
+    expect((await grep_words(['-ci', 't1'])).rendered).toBe('2\n');
   });
 });

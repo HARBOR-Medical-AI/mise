@@ -3,7 +3,7 @@
  */
 
 // We need to access the internal functions for testing
-// Since they're not exported, we'll test the integration through command_handle
+// Since they're not exported, we'll test the integration through line_execute
 
 import { jest } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';

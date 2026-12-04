@@ -132,7 +132,7 @@ const rendered = options.long ? `${long_render(entries, …)}\n`      // rendere
 return envelope_ok(rendered, { kind: 'fs.listing', data });         // the only real change
 ----
 
-`builtin_ls` aggregates per-target listings into one model, unchanged rendered
+`ls_run` aggregates per-target listings into one model, unchanged rendered
 text alongside:
 
 [source,typescript]

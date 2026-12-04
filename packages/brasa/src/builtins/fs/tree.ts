@@ -6,11 +6,10 @@
  *
  * Key components:
  * - treeCommand: the declaration.
- * - builtin_tree: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_tree(['--dirs', '~/feeds']);
+ * await declaredCommand_run(treeCommand, ['--dirs', '~/feeds']);
  * ```
  *
  * Dependencies: chili's scan for the walk; the listing for whether a path
@@ -21,7 +20,6 @@
 import chalk from 'chalk';
 import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { vfs } from '../../lib/vfs/vfs.js';
 import { session } from '../../session/index.js';
 import { spinner } from '../../lib/spinner.js';
@@ -80,16 +78,6 @@ export const treeCommand = command_declare({
   holds: [],
   handler: tree_run,
 });
-
-/**
- * `tree` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `tree`.
- * @returns The tree, or the refusal of a bad line.
- */
-export async function builtin_tree(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(treeCommand, args);
-}
 
 /**
  * Displays a directory tree of the ChRIS filesystem.

@@ -22,7 +22,6 @@
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar, type ExpressionDeclaration } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The options other echos take at the front of the line, which this one refuses so a word is never silently eaten. */
 const ECHO_OPTIONS: ReadonlySet<string> = new Set(['-n', '-e', '-E']);
@@ -214,21 +213,6 @@ export function printf_format(format: string, args: string[]): Formatted {
     if (once.took === 0) break;
   } while (queue.length > 0);
   return { text };
-}
-
-/**
- * `printf` over words already split: the declaration's parse and handler.
- *
- * @param args - The format, then its arguments.
- * @returns The text, its line ended, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * (await builtin_printf(['%s-%03d', 'scan', '7'])).rendered; // 'scan-007\n'
- * ```
- */
-export async function builtin_printf(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(printfCommand, args);
 }
 
 /**

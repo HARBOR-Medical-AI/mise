@@ -9,6 +9,7 @@
 
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: jest.fn(async () => ({ user: 'chris', folder: '/home/chris' })),
@@ -50,7 +51,8 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
 
-const { builtin_cat } = await import('../src/builtins/fs/cat.js');
+const { catCommand } = await import('../src/builtins/fs/cat.js');
+const cat_words = words_run(catCommand);
 const { sink_get } = await import('../src/core/sink.js');
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
@@ -62,16 +64,16 @@ beforeEach((): void => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('builtin_cat', (): void => {
+describe('cat', (): void => {
   it('reports usage with no file argument', async (): Promise<void> => {
-    const envelope = await builtin_cat([]);
+    const envelope = await cat_words([]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('cat: missing operand <files>; usage: cat');
   });
 
   it('renders a text file', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('hello world'));
-    const envelope = await builtin_cat(['notes.txt']);
+    const envelope = await cat_words(['notes.txt']);
     expect(mockCat).toHaveBeenCalledWith('/home/chris/notes.txt');
     expect(envelope.rendered).toContain('hello world');
   });
@@ -82,7 +84,7 @@ describe('builtin_cat', (): void => {
     mockCat.mockReturnValue(new Promise((resolve): void => { resolveRead = resolve; }));
     const progressSpy = jest.spyOn(sink_get(), 'progress_write');
 
-    const command = builtin_cat(['/etc/group']);
+    const command = cat_words(['/etc/group']);
     await jest.advanceTimersByTimeAsync(300);
     expect(progressSpy).toHaveBeenCalledWith(expect.objectContaining({
       operation: 'group',
@@ -107,7 +109,7 @@ describe('builtin_cat', (): void => {
     const progressSpy = jest.spyOn(sink_get(), 'progress_write');
     mockCat.mockResolvedValue(ok('pacs_users:x:2:\n'));
 
-    await builtin_cat(['/etc/group']);
+    await cat_words(['/etc/group']);
 
     expect(progressSpy).not.toHaveBeenCalled();
     progressSpy.mockRestore();
@@ -116,7 +118,7 @@ describe('builtin_cat', (): void => {
   it('reports a text read error and sets a non-zero exit code', async (): Promise<void> => {
     mockCat.mockResolvedValue(err());
     mockStackPop.mockReturnValue({ message: 'not found' });
-    const envelope = await builtin_cat(['ghost.txt']);
+    const envelope = await cat_words(['ghost.txt']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('cat: ghost.txt');
     expect(process.exitCode).toBe(1);
@@ -127,7 +129,7 @@ describe('builtin_cat', (): void => {
     mockStackPush.mockImplementation((_type: string, message: string): void => { said.push(message); });
     mockStackPop.mockImplementation(() => (said.length > 0 ? { message: said.pop() as string } : undefined));
     mockCat.mockResolvedValue({ ok: false, errno: 'EISDIR' });
-    const envelope = await builtin_cat(['docs']);
+    const envelope = await cat_words(['docs']);
     expect(envelope.renderedErr).toContain('cat: docs: Is a directory');
     expect(envelope.renderedErr).not.toContain('/home/chris/docs');
     mockStackPush.mockReset();
@@ -136,15 +138,15 @@ describe('builtin_cat', (): void => {
 
   it('ends a file with its own newline, adding one only to a file without', async (): Promise<void> => {
     mockCat.mockResolvedValueOnce(ok('one\ntwo\n'));
-    expect((await builtin_cat(['ends.txt'])).rendered).toBe('one\ntwo\n');
+    expect((await cat_words(['ends.txt'])).rendered).toBe('one\ntwo\n');
     mockCat.mockResolvedValueOnce(ok('no end'));
-    expect((await builtin_cat(['open.txt'])).rendered).toBe('no end\n');
+    expect((await cat_words(['open.txt'])).rendered).toBe('no end\n');
   });
 
   it('writes raw bytes for --binary', async (): Promise<void> => {
     const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     mockCatBinary.mockResolvedValue(ok(Buffer.from('BIN')));
-    await builtin_cat(['--binary', 'data.txt']);
+    await cat_words(['--binary', 'data.txt']);
     expect(mockCatBinary).toHaveBeenCalledWith('/home/chris/data.txt');
     expect(writeSpy).toHaveBeenCalled();
     writeSpy.mockRestore();
@@ -153,7 +155,7 @@ describe('builtin_cat', (): void => {
   it('auto-detects a binary file by extension', async (): Promise<void> => {
     const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     mockCatBinary.mockResolvedValue(ok(Buffer.from('DICOM')));
-    await builtin_cat(['scan.dcm']);
+    await cat_words(['scan.dcm']);
     expect(mockCatBinary).toHaveBeenCalledWith('/home/chris/scan.dcm');
     expect(mockCat).not.toHaveBeenCalled();
     writeSpy.mockRestore();
@@ -162,7 +164,7 @@ describe('builtin_cat', (): void => {
   it('reports a binary read error', async (): Promise<void> => {
     mockCatBinary.mockResolvedValue(err());
     mockStackPop.mockReturnValue({ message: 'io error' });
-    const envelope = await builtin_cat(['--binary', 'data.bin']);
+    const envelope = await cat_words(['--binary', 'data.bin']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('io error');
     expect(process.exitCode).toBe(1);
@@ -177,7 +179,7 @@ describe('builtin_cat', (): void => {
   ): Promise<void> => {
     const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     mockCatBinary.mockResolvedValue(ok(Buffer.from('RAW')));
-    const envelope = await builtin_cat(args);
+    const envelope = await cat_words(args);
     expect(envelope.status).toBe('ok');
     expect(mockCatBinary).toHaveBeenCalledTimes(1);
     expect(mockCat).not.toHaveBeenCalled();
@@ -185,36 +187,36 @@ describe('builtin_cat', (): void => {
   });
 });
 
-describe('builtin_cat — syntax highlighting on a TTY', (): void => {
+describe('cat — syntax highlighting on a TTY', (): void => {
   const origTTY = process.stdout.isTTY;
   beforeEach((): void => { (process.stdout as { isTTY: boolean }).isTTY = true; });
   afterEach((): void => { (process.stdout as { isTTY?: boolean }).isTTY = origTTY; });
 
   it('highlights a valid JSON file', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('{"a": 1, "b": true, "c": null, "d": "x"}'));
-    expect((await builtin_cat(['config.json'])).rendered.length).toBeGreaterThan(0);
+    expect((await cat_words(['config.json'])).rendered.length).toBeGreaterThan(0);
   });
 
   it('renders malformed JSON without failing', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('{not json'));
-    const envelope = await builtin_cat(['broken.json']);
+    const envelope = await cat_words(['broken.json']);
     expect(envelope.status).toBe('ok');
   });
 
   it('highlights a YAML file with varied value types', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('# comment\nflag: true\nempty: null\nnum: 42\nquoted: "hi"\nplain: text\n  - listitem\n'));
-    expect((await builtin_cat(['data.yaml'])).rendered.length).toBeGreaterThan(0);
+    expect((await cat_words(['data.yaml'])).rendered.length).toBeGreaterThan(0);
   });
 
   it('automatically highlights Python source on a TTY', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('def greet(name):\n    return f"hello {name}"\n'));
-    const renderedContent: string = (await builtin_cat(['greet.py'])).rendered;
+    const renderedContent: string = (await cat_words(['greet.py'])).rendered;
     expect(renderedContent).toContain('\u001b[');
   });
 
   it('automatically highlights TypeScript source on a TTY', async (): Promise<void> => {
     mockCat.mockResolvedValue(ok('const answer: number = 42;\n'));
-    const renderedContent: string = (await builtin_cat(['answer.ts'])).rendered;
+    const renderedContent: string = (await cat_words(['answer.ts'])).rendered;
     expect(renderedContent).toContain('\u001b[');
   });
 
@@ -238,14 +240,14 @@ describe('builtin_cat — syntax highlighting on a TTY', (): void => {
     source: string,
   ): Promise<void> => {
     mockCat.mockResolvedValue(ok(source));
-    const renderedContent: string = (await builtin_cat([filename])).rendered;
+    const renderedContent: string = (await cat_words([filename])).rendered;
     expect(renderedContent).toContain('\u001b[');
   });
 
   it('forces an explicit language when output is not a TTY', async (): Promise<void> => {
     (process.stdout as { isTTY: boolean }).isTTY = false;
     mockCat.mockResolvedValue(ok('def greet(name):\n    return name\n'));
-    const renderedContent: string = (await builtin_cat(['source', '--highlight=python'])).rendered;
+    const renderedContent: string = (await cat_words(['source', '--highlight=python'])).rendered;
     expect(renderedContent).toContain('\u001b[');
     expect(mockCat).toHaveBeenCalledTimes(1);
   });
@@ -253,7 +255,7 @@ describe('builtin_cat — syntax highlighting on a TTY', (): void => {
   it('forces extension-inferred highlighting with a bare flag', async (): Promise<void> => {
     (process.stdout as { isTTY: boolean }).isTTY = false;
     mockCat.mockResolvedValue(ok('def greet():\n    return 42\n'));
-    const renderedContent: string = (await builtin_cat(['greet.py', '--highlight'])).rendered;
+    const renderedContent: string = (await cat_words(['greet.py', '--highlight'])).rendered;
     expect(renderedContent).toContain('\u001b[');
     expect(mockCat).toHaveBeenCalledTimes(1);
   });
@@ -261,14 +263,14 @@ describe('builtin_cat — syntax highlighting on a TTY', (): void => {
   it('lets a later bare --highlight restore filename inference', async (): Promise<void> => {
     (process.stdout as { isTTY: boolean }).isTTY = false;
     mockCat.mockResolvedValue(ok('const answer = 42;\n'));
-    const renderedContent: string = (await builtin_cat(['answer.js', '--highlight=python', '--highlight'])).rendered;
+    const renderedContent: string = (await cat_words(['answer.js', '--highlight=python', '--highlight'])).rendered;
     expect(renderedContent).toContain('\u001b[');
   });
 
   it('suppresses automatic highlighting with --no-highlight', async (): Promise<void> => {
     const source: string = 'def greet():\n    return 42\n';
     mockCat.mockResolvedValue(ok(source));
-    expect((await builtin_cat(['greet.py', '--no-highlight'])).rendered).toBe(source);
+    expect((await cat_words(['greet.py', '--no-highlight'])).rendered).toBe(source);
     expect(mockCat).toHaveBeenCalledTimes(1);
   });
 
@@ -276,18 +278,18 @@ describe('builtin_cat — syntax highlighting on a TTY', (): void => {
     (process.stdout as { isTTY: boolean }).isTTY = false;
     const source: string = 'def greet():\n    return 42\n';
     mockCat.mockResolvedValue(ok(source));
-    expect((await builtin_cat(['greet.py'])).rendered).toBe(source);
+    expect((await cat_words(['greet.py'])).rendered).toBe(source);
   });
 
   it('auto-detects content when a forced file has no recognized name', async (): Promise<void> => {
     (process.stdout as { isTTY: boolean }).isTTY = false;
     mockCat.mockResolvedValue(ok('def greet():\n    return 42\n'));
-    const renderedContent: string = (await builtin_cat(['source', '--highlight'])).rendered;
+    const renderedContent: string = (await cat_words(['source', '--highlight'])).rendered;
     expect(renderedContent).toContain('\u001b[');
   });
 
   it('reports an unsupported explicit language without reading the file', async (): Promise<void> => {
-    const envelope = await builtin_cat(['source', '--highlight=madeup']);
+    const envelope = await cat_words(['source', '--highlight=madeup']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("unknown highlight language 'madeup'");
     expect(mockCat).not.toHaveBeenCalled();
@@ -302,7 +304,7 @@ describe('a read that throws is reported, not fatal', () => {
       if (path.includes('bad')) throw new Error('Internal server error');
       return ok('good contents');
     });
-    const envelope = await builtin_cat(['bad.txt', 'good.txt']);
+    const envelope = await cat_words(['bad.txt', 'good.txt']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('cat: bad.txt: Internal server error');
     // The second file still read: one unreadable path does not end the line.
@@ -311,7 +313,7 @@ describe('a read that throws is reported, not fatal', () => {
 
   it('reports a path that cannot even be resolved', async () => {
     mockCat.mockResolvedValue(ok('never reached'));
-    const envelope = await builtin_cat(['/net/pacs/queries/nope']);
+    const envelope = await cat_words(['/net/pacs/queries/nope']);
     expect(['ok', 'error']).toContain(envelope.status);
   });
 });
@@ -332,7 +334,7 @@ describe("a run's output read at the graph's own address", () => {
       },
     } as never);
     mockCat.mockResolvedValue(ok('hello'));
-    const envelope = await builtin_cat(['/proc/jobs/feed_5/pl-dircopy_10/data/home_chris_uploads_set/hello.txt']);
+    const envelope = await cat_words(['/proc/jobs/feed_5/pl-dircopy_10/data/home_chris_uploads_set/hello.txt']);
     expect(mockCat).toHaveBeenCalledWith('/home/chris/uploads/set/hello.txt');
     expect(envelope.rendered).toContain('hello');
     proc.mounted = false;

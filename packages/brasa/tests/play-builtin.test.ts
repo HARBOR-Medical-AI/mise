@@ -9,6 +9,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 /** Lines the fake session was asked to run. */
 const ran: string[] = [];
@@ -121,7 +122,8 @@ jest.unstable_mockModule('../src/builtins/res/gather.store.js', () => ({
     ({ version: 1, name: 'sag cohort', feed: null, series: members }),
 }));
 
-const { builtin_play, manifest_parse, line_expand, playArgs_parse } = await import('../src/builtins/res/play.js');
+const { playCommand, manifest_parse, line_expand, playArgs_parse } = await import('../src/builtins/res/play.js');
+const play_words = words_run(playCommand);
 // The session's files: the manifest is read through the backend, as CFS is.
 const statusAsked: string[][] = [];
 /** The task running `vm build store` now, when the fake backend says one does. */
@@ -165,7 +167,7 @@ describe('play --status reads each line against what is kept, running none', () 
   it('says not yet, ready, done or a dash per line, expanded first, and counts them', async () => {
     stored = 'vm new store --vcpu 2\nvm build store\nvm cost store --memory 16\nvm build ${WHICH}\nls /\n';
     statusAsked.length = 0;
-    const result = await builtin_play(['f.mise', '--status', '--param', 'WHICH=blt']);
+    const result = await play_words(['f.mise', '--status', '--param', 'WHICH=blt']);
     expect(result.status).toBe('ok');
     expect(ran).toEqual([]);
     expect(statusAsked.map((words: string[]): string => words.join(' '))).toEqual(['vm new store --vcpu 2', 'vm build store', 'vm cost store --memory 16', 'vm build blt']);
@@ -187,7 +189,7 @@ describe('play --status reads each line against what is kept, running none', () 
     stored = 'vm new store --vcpu 2\nvm build store\n';
     runningStore = '/proc/steps/vm-store-apply-machine';
     try {
-      const result = await builtin_play(['f.mise', '--status']);
+      const result = await play_words(['f.mise', '--status']);
       expect(result.status).toBe('ok');
       const plain = output.map((line: string): string => ansi_strip(line));
       expect(plain[1]).toBe('ready   ▸ vm build store  ▶ running: /proc/steps/vm-store-apply-machine (wait /proc/steps/vm-store-apply-machine follows it)');
@@ -202,44 +204,44 @@ describe('play --status reads each line against what is kept, running none', () 
 describe('a play gives back the working directory it began in (#1264)', () => {
   it('when it runs to its end', async () => {
     stored = ['cd /home/chris/feeds/feed_5/pl-dircopy_6/data', 'pwd'].join('\n');
-    await builtin_play(['f.mise']);
+    await play_words(['f.mise']);
     expect(cwd).toBe('/home/chris/uploads');
   });
 
   it('when a line refuses and the play stops there', async () => {
     refuseAt = 'boom';
     stored = ['cd /home/chris/feeds/feed_5', 'boom', 'pwd'].join('\n');
-    await builtin_play(['f.mise']);
+    await play_words(['f.mise']);
     expect(ran).toEqual(['cd /home/chris/feeds/feed_5', 'boom']);
     expect(cwd).toBe('/home/chris/uploads');
   });
 
   it('stops quietly at a line whose question was answered no, never as a refusal', async () => {
     stored = ['pwd', 'declined', 'ls'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(ran).toEqual(['pwd', 'declined']);
     expect(envelope.status).toBe('ok');
   });
 
   it('when it is interrupted', async () => {
     stored = ['cd /home/chris/feeds/feed_5', 'interrupt'].join('\n');
-    await expect(builtin_play(['f.mise'])).rejects.toThrow('interrupted');
+    await expect(play_words(['f.mise'])).rejects.toThrow('interrupted');
     expect(cwd).toBe('/home/chris/uploads');
   });
 
   it('says, and does not throw, when the place it began in cannot be given back', async () => {
     mockSetCwd.mockRejectedValueOnce(new Error('No such file or directory'));
     stored = ['cd /home/chris/feeds/feed_5', 'pwd'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('ok');
     expect(output.some((line: string): boolean => line.includes('could not go back to /home/chris/uploads'))).toBe(true);
   });
 
   it('touches nothing when nothing moved it, or in a dry run', async () => {
     stored = ['pwd'].join('\n');
-    await builtin_play(['f.mise']);
+    await play_words(['f.mise']);
     stored = ['cd /home/chris/feeds/feed_5'].join('\n');
-    await builtin_play(['f.mise', '--dry-run']);
+    await play_words(['f.mise', '--dry-run']);
     expect(mockSetCwd).not.toHaveBeenCalled();
     expect(cwd).toBe('/home/chris/uploads');
   });
@@ -297,12 +299,12 @@ describe('playArgs_parse, the rest', () => {
 
 describe('play', () => {
   it('refuses when there is no manifest to play, and when neither filesystem has it', async () => {
-    const noName = await builtin_play([]);
+    const noName = await play_words([]);
     expect(noName.status).toBe('error');
     expect(noName.renderedErr).toContain('missing operand <manifest>; usage: play');
 
     missing = true;
-    const notThere = await builtin_play(['nowhere.mise']);
+    const notThere = await play_words(['nowhere.mise']);
     expect(notThere.status).toBe('error');
     expect(notThere.renderedErr).toContain('nowhere.mise');
     missing = false;
@@ -311,14 +313,14 @@ describe('play', () => {
   it('paces the lines when asked', async () => {
     stored = ['pwd', 'pwd'].join('\n');
     const started: number = Date.now();
-    await builtin_play(['f.mise', '--pace', '60ms']);
+    await play_words(['f.mise', '--pace', '60ms']);
     expect(Date.now() - started).toBeGreaterThanOrEqual(100);
     expect(ran).toEqual(['pwd', 'pwd']);
   });
 
   it('refuses a manifest it cannot fill in, BEFORE running any line', async () => {
     stored = ['@param MRN', 'pacs query PatientID:${MRN}'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('--param MRN=');
     expect(ran).toEqual([]);
@@ -329,14 +331,14 @@ describe('play', () => {
   // SCOPE while the line runs.
   it('runs the line as written, with the manifest\'s parameters in scope', async () => {
     stored = ['@param LABEL = draft', 'feed create ${LABEL}'].join('\n');
-    await builtin_play(['f.mise']);
+    await play_words(['f.mise']);
     expect(ran).toEqual(['feed create ${LABEL}']);
     expect(scopes).toEqual([[['LABEL', 'draft']]]);
   });
 
   it('refuses a manifest that takes a name the session answers for', async () => {
     stored = ['@param feed', 'pwd'].join('\n');
-    const envelope = await builtin_play(['f.mise', '--param', 'feed=1']);
+    const envelope = await play_words(['f.mise', '--param', 'feed=1']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('@param feed');
     expect(ran).toEqual([]);
@@ -344,7 +346,7 @@ describe('play', () => {
 
   it('runs the lines in order, showing each one before it runs', async () => {
     stored = ['pwd', 'ls'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(ran).toEqual(['pwd', 'ls']);
     expect(output.some((line: string): boolean => line.includes('▸ pwd'))).toBe(true);
     expect(envelope.status).toBe('ok');
@@ -352,7 +354,7 @@ describe('play', () => {
 
   it('goes on past a line `a || b` whose a failed and b recovered: the line ended 0', async () => {
     stored = ['cd /nope || pwd', 'ls'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(ran).toEqual(['cd /nope || pwd', 'ls']);
     expect(envelope.status).toBe('ok');
   });
@@ -360,7 +362,7 @@ describe('play', () => {
   it('starts no line after one a STOP reached, and fails', async () => {
     stored = ['held; skipped', 'after'].join('\n');
     const { commandCancellation_run } = await import('../src/core/cancellation.js');
-    const envelope = await commandCancellation_run(() => builtin_play(['f.mise']));
+    const envelope = await commandCancellation_run(() => play_words(['f.mise']));
     expect(ran).toEqual(['held; skipped']);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).not.toBe(0);
@@ -371,7 +373,7 @@ describe('play', () => {
     const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
     const envelope = await commandCancellation_run(async () => {
       commandCancellation_abort();
-      return await builtin_play(['f.mise']);
+      return await play_words(['f.mise']);
     });
     expect(ran).toEqual([]);
     expect(envelope.status).toBe('error');
@@ -383,7 +385,7 @@ describe('play', () => {
     const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
     const envelope = await commandCancellation_run(async () => {
       commandCancellation_abort();
-      return await builtin_play(['f.mise', '--dry-run']);
+      return await play_words(['f.mise', '--dry-run']);
     });
     expect(output.some((line: string): boolean => line.includes('▸'))).toBe(false);
     expect(envelope.status).toBe('error');
@@ -395,7 +397,7 @@ describe('play', () => {
     const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
     const envelope = await commandCancellation_run(async () => {
       commandCancellation_abort();
-      return await builtin_play(['f.mise']);
+      return await play_words(['f.mise']);
     });
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('f.mise stopped before any command ran');
@@ -407,7 +409,7 @@ describe('play', () => {
     stored = 'cd /home/chris/elsewhere';
     const { commandCancellation_run, commandCancellation_abort } = await import('../src/core/cancellation.js');
     mockSetCwd.mockImplementationOnce(async (place: string): Promise<void> => { commandCancellation_abort(); cwd = place; });
-    const envelope = await commandCancellation_run(() => builtin_play(['f.mise']));
+    const envelope = await commandCancellation_run(() => play_words(['f.mise']));
     expect(mockSetCwd).toHaveBeenCalled();
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
@@ -416,11 +418,11 @@ describe('play', () => {
   it('a plain no ends the play as a choice; a STOP later in the same line fails it', async () => {
     const { commandCancellation_run } = await import('../src/core/cancellation.js');
     stored = ['declined', 'after'].join('\n');
-    const chosen = await commandCancellation_run(() => builtin_play(['f.mise']));
+    const chosen = await commandCancellation_run(() => play_words(['f.mise']));
     expect(chosen.status).toBe('ok');
     ran.length = 0;
     stored = ['declined; held', 'after'].join('\n');
-    const stopped = await commandCancellation_run(() => builtin_play(['f.mise']));
+    const stopped = await commandCancellation_run(() => play_words(['f.mise']));
     expect(ran).toEqual(['declined; held']);
     expect(stopped.status).toBe('error');
   });
@@ -428,7 +430,7 @@ describe('play', () => {
   it('stops where the trouble is, and says which line', async () => {
     stored = ['pwd', 'ls /nowhere', 'pwd'].join('\n');
     refuseAt = '/nowhere';
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(ran).toEqual(['pwd', 'ls /nowhere']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('line 2');
@@ -439,14 +441,14 @@ describe('play', () => {
     // Nothing has run, so ${A.feedId} has no value — refusing there would
     // make --dry-run useless for exactly the manifests that chain.
     stored = ['pwd', 'expect feed ${A.feedId} status eq finishedSuccessfully'].join('\n');
-    const envelope = await builtin_play(['f.mise', '--dry-run']);
+    const envelope = await play_words(['f.mise', '--dry-run']);
     expect(envelope.status).toBe('ok');
     expect(output.some((line: string): boolean => line.includes('expect feed ${A.feedId} status'))).toBe(true);
   });
 
   it('previews a capture around the command it holds, not through its parenthesis (#1241)', async () => {
     stored = ['@param LABEL', 'R=$(gather process "FS 8.2.0" --title "${LABEL}")'].join('\n');
-    await builtin_play(['f.mise', '--param', 'LABEL=t1 cohort', '--dry-run']);
+    await play_words(['f.mise', '--param', 'LABEL=t1 cohort', '--dry-run']);
     expect(output).toContainEqual(expect.stringContaining("R=$(gather process 'FS 8.2.0' --title 't1 cohort')"));
   });
 
@@ -454,7 +456,7 @@ describe('play', () => {
     members = [{ vfsPath: '/home/chris/uploads/old', kind: 'dir' }];
     stored = ['pull ${gather}', 'gather clear', 'query x | gather add', 'pull ${gather}', 'R=$(pwd)', 'cat ${R}'].join('\n');
     // R as the session held it before the play: the manifest assigns it anew.
-    await builtin_play(['f.mise', '--param', 'R=/stale', '--dry-run']);
+    await play_words(['f.mise', '--param', 'R=/stale', '--dry-run']);
     const previews: string[] = output.filter((line: string): boolean => line.includes('▸'));
     // Before any line ran, the session's cohort IS what pull would take.
     expect(previews[0]).toContain('pull /home/chris/uploads/old');
@@ -466,7 +468,7 @@ describe('play', () => {
 
   it('shows a dry run without running anything', async () => {
     stored = ['@param MRN', 'pacs query PatientID:${MRN}'].join('\n');
-    const envelope = await builtin_play(['f.mise', '--param', 'MRN=1279049', '--dry-run']);
+    const envelope = await play_words(['f.mise', '--param', 'MRN=1279049', '--dry-run']);
     expect(ran).toEqual([]);
     expect(output.some((line: string): boolean => line.includes('pacs query PatientID:1279049'))).toBe(true);
     expect(envelope.status).toBe('ok');
@@ -476,28 +478,28 @@ describe('play', () => {
 describe('a manifest that declares what it answers', () => {
   it('answers with that variable\'s model, so X=$(play f) holds what the flow made', async () => {
     stored = ['@answers C', 'C=$(pl-dcm2niix)'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('ok');
     expect(envelope.model).toEqual({ kind: 'run.scheduled', data: { instanceId: 4813 } });
   });
 
   it('refuses a play that ends without setting what it answers', async () => {
     stored = ['@answers C', 'ls'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('f.mise answers C, and C was never set');
   });
 
   it('refuses an answer that is not a name, before a line runs', async () => {
     stored = ['@answers C.instanceId', 'ls'].join('\n');
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('error');
     expect(ran).toEqual([]);
   });
 
   it('shows the answer it would give in a dry run, and sets nothing', async () => {
     stored = ['@answers C', 'C=$(pl-dcm2niix)'].join('\n');
-    const envelope = await builtin_play(['f.mise', '--dry-run']);
+    const envelope = await play_words(['f.mise', '--dry-run']);
     expect(envelope.status).toBe('ok');
     expect(output.some((line: string): boolean => line.includes('@answers C'))).toBe(true);
     expect(ran).toEqual([]);
@@ -508,7 +510,7 @@ describe('a play judges its own lines', () => {
   it('runs through in a session an earlier command left failed, and leaves that status as it found it', async () => {
     stored = ['pwd', 'ls'].join('\n');
     process.exitCode = 1;
-    const envelope = await builtin_play(['f.mise']);
+    const envelope = await play_words(['f.mise']);
     expect(envelope.status).toBe('ok');
     expect(ran).toEqual(['pwd', 'ls']);
     expect(process.exitCode).toBe(1);

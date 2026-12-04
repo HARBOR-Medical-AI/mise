@@ -6,12 +6,10 @@
  *
  * Key components:
  * - lsCommand: the declaration.
- * - builtin_ls: the declaration run over words already split.
  * - ls_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_ls(['-l', 'docs']);
  * await ls_run({ paths: ['docs'], long: true });
  * ```
  *
@@ -29,7 +27,6 @@ import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
 import { ansi_strip, type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 
 /** Valid sort fields for ls. */
@@ -96,17 +93,6 @@ export const lsCommand = command_declare({
     refresh: args.options.refresh,
   }),
 });
-
-/**
- * `ls` over words already split: the declaration's parse and handler, for a
- * caller holding words rather than a line.
- *
- * @param args - The words after `ls`.
- * @returns The listing, or the refusal of a bad line.
- */
-export async function builtin_ls(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(lsCommand, args);
-}
 
 /**
  * Prefixes each entry line of a long listing with its handle, and adds the

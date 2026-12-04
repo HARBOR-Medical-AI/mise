@@ -7,13 +7,11 @@
  *
  * Key components:
  * - rmCommand: the declaration.
- * - builtin_rm: the declaration run over words already split.
  * - rm_run: the typed core behind both, and the typed API.
  * - rmSummary_format: the line that sums up several removals.
  *
  * Typical usage:
  * ```ts
- * await builtin_rm(['-r', 'scratch']);
  * await rm_run({ recursive: true, force: false, interactive: false, once: false, paths: ['scratch'] });
  * ```
  *
@@ -30,7 +28,6 @@ import chalk from 'chalk';
 
 import type { ListingCache } from '../../core/backend.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { repl_confirm } from '../../core/question.js';
 import { sink_get } from '../../core/sink.js';
@@ -212,16 +209,6 @@ export const rmCommand = command_declare({
     paths: args.operands.paths,
   }),
 });
-
-/**
- * `rm` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `rm`.
- * @returns An envelope whose model lists per-target outcomes, or the refusal of a bad line.
- */
-export async function builtin_rm(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(rmCommand, args);
-}
 
 /** One operand fixed before any question: the path as the session names it. */
 interface FixedOperand {

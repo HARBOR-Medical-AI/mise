@@ -8,11 +8,10 @@
  *
  * Key components:
  * - pacsCommand: the declaration.
- * - builtin_pacs: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_pacs(['connect', 'PACSDCM']);
+ * await declaredCommand_run(pacsCommand, ['connect', 'PACSDCM']);
  * ```
  *
  * Dependencies: cumin's context and server listing; the query, pull and
@@ -34,7 +33,6 @@ import { sink_dataLine, sink_errLine } from '../../core/sink.js';
 import { errorStack } from '@fnndsc/fond';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /**
  * Streams the list of registered PACS servers, marking the active one.
@@ -154,22 +152,6 @@ export const pacsCommand = command_declare({
   },
   handler: pacs_run,
 });
-
-/**
- * `pacs` over words already split: the declaration's parse and handler.
- *
- * @param args - The subcommand and its words.
- * @returns An envelope; streaming subcommands carry empty rendered text and
- *   emit their output live, while query/pull return their own envelopes.
- *
- * @example
- * ```ts
- * await builtin_pacs(['list']);
- * ```
- */
-export async function builtin_pacs(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(pacsCommand, args);
-}
 
 /**
  * PACS subsystem command — server context management, query, and pull.

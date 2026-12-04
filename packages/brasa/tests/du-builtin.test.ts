@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: jest.fn(async () => ({ user: 'chris', folder: '/home/chris' })),
@@ -23,7 +24,8 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/upload.js', () => ({ bytes_f
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
-const { builtin_du } = await import('../src/builtins/fs/du.js');
+const { duCommand } = await import('../src/builtins/fs/du.js');
+const du_words = words_run(duCommand);
 const { commandCancellation_request, commandCancellation_run } = await import('../src/core/cancellation.js');
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
@@ -35,16 +37,16 @@ beforeEach(() => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('builtin_du', () => {
+describe('du', () => {
   it('refuses an option it does not have, by name', async () => {
-    const refused = await builtin_du(['--bogus', '/data']);
+    const refused = await du_words(['--bogus', '/data']);
     expect(refused.renderedErr).toContain("du: unrecognized option '--bogus'");
     process.exitCode = undefined;
   });
 
   it('reports the size of a single file target', async () => {
     mockDataGet.mockResolvedValue(ok([{ type: 'file', size: 2048 }]));
-    const envelope = await builtin_du(['report.txt']);
+    const envelope = await du_words(['report.txt']);
     expect(envelope.rendered).toContain('/home/chris/report.txt');
     expect(mockScanDo).not.toHaveBeenCalled();
   });
@@ -55,7 +57,7 @@ describe('builtin_du', () => {
       totalSize: 3000,
       fileInfo: [{ chrisPath: '/home/chris/data/a', size: 3000 }],
     });
-    const envelope = await builtin_du(['data']);
+    const envelope = await du_words(['data']);
     expect(mockScanDo).toHaveBeenCalled();
     // Scanned where it stands: the shared directory never moves (#1273).
     expect(mockScanDo).toHaveBeenCalledWith(expect.objectContaining({ folder: '/home/chris/data' }));
@@ -70,7 +72,7 @@ describe('builtin_du', () => {
       fileInfo: [{ chrisPath: '/home/chris/test-upload/a', size: 3000 }],
     });
 
-    await builtin_du(['--human-readable', 'test-upload']);
+    await du_words(['--human-readable', 'test-upload']);
 
     expect(mockDataGet).toHaveBeenCalledWith('/home/chris/test-upload', { directory: true });
     expect(mockScanDo).toHaveBeenCalledWith(expect.objectContaining({ folder: '/home/chris/test-upload' }));
@@ -88,8 +90,8 @@ describe('builtin_du', () => {
       return null;
     });
 
-    const running: Promise<Awaited<ReturnType<typeof builtin_du>>> =
-      commandCancellation_run(() => builtin_du(['test-upload']));
+    const running: Promise<Awaited<ReturnType<typeof du_words>>> =
+      commandCancellation_run(() => du_words(['test-upload']));
     await scanning;
     expect(commandCancellation_request()).toBe(true);
 
@@ -101,20 +103,20 @@ describe('builtin_du', () => {
 
   it('reports a target that cannot be accessed', async () => {
     mockDataGet.mockResolvedValue(ok([]));
-    const envelope = await builtin_du(['ghost']);
+    const envelope = await du_words(['ghost']);
     expect(envelope.renderedErr).toContain('cannot access');
   });
 
   it('prints a grand total with -c', async () => {
     mockDataGet.mockResolvedValue(ok([{ type: 'file', size: 1000 }]));
-    const envelope = await builtin_du(['-c', 'a.txt']);
+    const envelope = await du_words(['-c', 'a.txt']);
     expect(envelope.rendered).toContain('total');
   });
 
   it('skips a directory whose scan returns nothing', async () => {
     mockDataGet.mockResolvedValue(ok([{ type: 'dir' }]));
     mockScanDo.mockResolvedValue(null);
-    await builtin_du(['data']);
+    await du_words(['data']);
     expect(mockSetCWD).not.toHaveBeenCalled();
   });
 });

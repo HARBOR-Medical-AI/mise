@@ -6,12 +6,10 @@
  *
  * Key components:
  * - pwdCommand: the declaration.
- * - builtin_pwd: the declaration run over words already split.
  * - pwd_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_pwd(['--title']);
  * await pwd_run({ titles: true });
  * ```
  *
@@ -23,7 +21,6 @@ import { session } from '../../session/index.js';
 import { backendInstalled_get } from '../../core/backend.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What a `pwd` line may hold. */
 const PWD_GRAMMAR = {
@@ -63,16 +60,6 @@ export const pwdCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof PWD_GRAMMAR>): Promise<CommandEnvelope> => pwd_run({ titles: args.options.title }),
 });
-
-/**
- * `pwd` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `pwd`.
- * @returns The directory, or the refusal of a bad line.
- */
-export async function builtin_pwd(args: string[] = []): Promise<CommandEnvelope> {
-  return declaredCommand_run(pwdCommand, args);
-}
 
 /** Typed invocation options for pwd. */
 export interface PwdOptions {

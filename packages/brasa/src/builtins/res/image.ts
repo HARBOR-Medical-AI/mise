@@ -28,7 +28,6 @@ import chalk from 'chalk';
 import { path_resolve, storePath_resolve } from '../utils.js';
 import { help_render } from '../help.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { surface_get } from '../../core/surface.js';
 import { series_render } from './dicom.js';
 import { thumbnail_render } from './thumbnail.js';
@@ -89,21 +88,6 @@ export const imageCommand = command_declare({
   holds: [],
   handler: (args: CommandArguments<typeof IMAGE_GRAMMAR>): Promise<CommandEnvelope> => image_run(args.operands.path, args.options.force),
 });
-
-/**
- * `image` over words already split: the declaration's parse and handler.
- *
- * @param args - The command arguments.
- * @returns An envelope carrying the reflection text and the `image.view` intent, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_image(['--force', 'brain.nii.gz']);
- * ```
- */
-export async function builtin_image(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(imageCommand, args);
-}
 
 /**
  * Shows the image a path names: a volume's intent, or a series' reflection

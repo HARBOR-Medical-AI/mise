@@ -7,12 +7,10 @@
  *
  * Key components:
  * - mkdirCommand: the declaration.
- * - builtin_mkdir: the declaration run over words already split.
  * - mkdir_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_mkdir(['-p', 'experiments/run1']);
  * await mkdir_run({ paths: ['experiments/run1'], parents: true });
  * ```
  *
@@ -26,7 +24,6 @@ import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { path_resolve, storePath_resolve, error_stripDebugPrefix } from '../utils.js';
 import { pathEntry_find, entry_isFolder, folderTree_make, holderKind_isFolder } from './entries.js';
@@ -189,16 +186,6 @@ export const mkdirCommand = command_declare({
   handler: async (args: CommandArguments<typeof MKDIR_GRAMMAR>): Promise<CommandEnvelope> =>
     mkdir_run({ paths: args.operands.paths, parents: args.options.parents }),
 });
-
-/**
- * `mkdir` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `mkdir`.
- * @returns The envelope from {@link mkdir_run}, or the refusal of a bad line.
- */
-export async function builtin_mkdir(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(mkdirCommand, args);
-}
 
 /**
  * Creates directories: the shared typed core behind the parsed builtin and

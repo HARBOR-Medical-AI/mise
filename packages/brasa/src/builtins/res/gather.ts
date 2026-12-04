@@ -12,11 +12,10 @@
  *
  * Key components:
  * - gatherCommand: the declaration.
- * - builtin_gather: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_gather(['add', '@SER3']);
+ * await declaredCommand_run(gatherCommand, ['add', '@SER3']);
  * ```
  *
  * Dependencies: the cohort store; `gather.process.js`, loaded when a feed is
@@ -31,7 +30,6 @@ import path from 'path';
 import { table_render } from '@fnndsc/chili/screen/screen.js';
 import { path_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import {
   GatherKind,
   GatherMember,
@@ -385,21 +383,6 @@ export const gatherCommand = command_declare({
     }
   },
 });
-
-/**
- * `gather` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `gather`.
- * @returns An envelope carrying the cohort, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_gather(['add', '~/uploads/brain']);
- * ```
- */
-export async function builtin_gather(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(gatherCommand, args);
-}
 
 /**
  * Adds members to the cohort or drops them. With no operands, a listing

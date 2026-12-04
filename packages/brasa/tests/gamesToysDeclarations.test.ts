@@ -5,6 +5,7 @@
  * Morse code begin with dashes; the commands that hold nothing hold `[]`.
  */
 import { describe, it, expect, beforeEach } from '@jest/globals';
+import { words_run } from './support/words.js';
 
 const { declaration_isParsed } = await import('../src/core/commandDeclaration.js');
 const { commandLine_parse } = await import('../src/core/commandParse.js');
@@ -12,7 +13,8 @@ const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { CORE_KIND_NAMES } = await import('../src/core/argumentKinds.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 const { revCommand, tacCommand, yesCommand, seqCommand, shufCommand, rot13Command } = await import('../src/builtins/games/text.js');
-const { factorCommand, primesCommand, rollCommand, calcCommand, unitsCommand, builtin_calc, builtin_units } = await import('../src/builtins/games/numbers.js');
+const { factorCommand, primesCommand, rollCommand, calcCommand, unitsCommand, calc_run } = await import('../src/builtins/games/numbers.js');
+const units_words = words_run(unitsCommand);
 const { cowsayCommand, cowthinkCommand } = await import('../src/builtins/games/cowsay.js');
 const { figletCommand, bannerCommand } = await import('../src/builtins/games/figlet.js');
 const { lolcatCommand } = await import('../src/builtins/games/lolcat.js');
@@ -236,9 +238,9 @@ describe('each refuses a bad line before its handler runs', () => {
 describe('calc and morse take their words as they come', () => {
   it('calc reads a leading dash as arithmetic', async () => {
     expect(calcCommand.grammar).toBe('expression');
-    expect((await builtin_calc(['-3+4'])).rendered).toBe('1\n');
-    expect((await builtin_calc(['2', '+', '3'])).rendered).toBe('5\n');
-    expect((await builtin_calc(['2', '+'])).status).toBe('error');
+    expect((await calc_run(['-3+4'])).rendered).toBe('1\n');
+    expect((await calc_run(['2', '+', '3'])).rendered).toBe('5\n');
+    expect((await calc_run(['2', '+'])).status).toBe('error');
   });
 
   it('morse reads a line of dashes as code, and -d at the front as the switch', async () => {
@@ -252,9 +254,9 @@ describe('calc and morse take their words as they come', () => {
 
 describe('units keeps its joining word and its list', () => {
   it('converts with or without the joining word, and refuses a fourth word that is not one', async () => {
-    expect((await builtin_units(['72', 'F', 'to', 'C'])).rendered).toMatch(/^72 F = 22\.2+ C\n$/);
-    expect((await builtin_units(['10', 'mm', 'in'])).rendered).toMatch(/^10 mm = 0\.39\d+ in\n$/);
-    expect((await builtin_units(['10', 'mm', 'by', 'in'])).status).toBe('error');
-    expect((await builtin_units(['list'])).rendered).toContain('GiB');
+    expect((await units_words(['72', 'F', 'to', 'C'])).rendered).toMatch(/^72 F = 22\.2+ C\n$/);
+    expect((await units_words(['10', 'mm', 'in'])).rendered).toMatch(/^10 mm = 0\.39\d+ in\n$/);
+    expect((await units_words(['10', 'mm', 'by', 'in'])).status).toBe('error');
+    expect((await units_words(['list'])).rendered).toContain('GiB');
   });
 });

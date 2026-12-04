@@ -14,7 +14,6 @@ import chalk from 'chalk';
 import { ambient_publish } from '../../core/ambient.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** A chime waiting its turn. */
 export interface Chime {
@@ -156,21 +155,6 @@ export const timerCommand = command_declare({
 });
 
 /**
- * `timer` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `timer`.
- * @returns The chime set or listed, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_timer(['5m', 'tea']);
- * ```
- */
-export async function builtin_timer(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(timerCommand, args);
-}
-
-/**
  * Ends the waiting timers.
  *
  * @param which - A chime id, `all`, or nothing for every timer.
@@ -248,21 +232,6 @@ export const leaveCommand = command_declare({
   handler: async (args: CommandArguments<typeof LEAVE_GRAMMAR>): Promise<CommandEnvelope> =>
     args.subcommand === 'cancel' ? leaveCancel_run() : leave_run(args.operands.time),
 });
-
-/**
- * `leave` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `leave`.
- * @returns The alarm set, shown or cancelled, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_leave(['+0030']);
- * ```
- */
-export async function builtin_leave(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(leaveCommand, args);
-}
 
 /**
  * Forgets the leave.
@@ -359,21 +328,6 @@ export const stopwatchCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof STOPWATCH_GRAMMAR>): Promise<CommandEnvelope> => stopwatch_run(args.subcommand ?? 'show'),
 });
-
-/**
- * `stopwatch` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `stopwatch`.
- * @returns The stopwatch's state, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_stopwatch(['start']);
- * ```
- */
-export async function builtin_stopwatch(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(stopwatchCommand, args);
-}
 
 /**
  * Does one thing to the session's stopwatch.

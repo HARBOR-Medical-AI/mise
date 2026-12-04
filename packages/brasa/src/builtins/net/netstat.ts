@@ -13,12 +13,11 @@
  *
  * Key components:
  * - netstatCommand: the declaration.
- * - builtin_netstat: the declaration run over words already split.
  * - netstat_render: the ledger as text.
  *
  * Typical usage:
  * ```ts
- * await builtin_netstat(['-n', '30']);
+ * await declaredCommand_run(netstatCommand, ['-n', '30']);
  * ```
  *
  * Dependencies: cumin's request ledger.
@@ -27,7 +26,6 @@
  */
 import chalk from 'chalk';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 // The ledger by its own door: a jest ESM test importing a name from the
 // cumin ROOT overflows cjs-module-lexer on that index and sees none of
 // the names added after the overflow — the subpath is small and seen whole.
@@ -95,16 +93,6 @@ export const netstatCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof NETSTAT_GRAMMAR>): Promise<CommandEnvelope> => netstat_run(args.options.count ?? LAST_SHOWN, args.options.reset),
 });
-
-/**
- * `netstat` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `netstat`.
- * @returns The ledger, or the refusal of a bad line.
- */
-export async function builtin_netstat(args: string[] = []): Promise<CommandEnvelope> {
-  return declaredCommand_run(netstatCommand, args);
-}
 
 /**
  * Reads the ledger, and resets it when asked; the readout then shows what

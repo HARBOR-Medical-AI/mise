@@ -3,6 +3,7 @@ import { chrisHelp_install } from './support/chrisHelp.js';
 
 chrisHelp_install();
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 const mockGet = jest.fn(async () => null as string | null);
 const mockSet = jest.fn(async () => true);
@@ -35,7 +36,8 @@ jest.unstable_mockModule('../src/core/sink.js', () => ({
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
-const { builtin_pacs, pacsCommand } = await import('../src/builtins/net/pacs.js');
+const { pacsCommand } = await import('../src/builtins/net/pacs.js');
+const pacs_words = words_run(pacsCommand);
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 // `pacs pull` and `pacs status` take a kind the ChRIS backend registers.
 const { backend_install } = await import('../src/core/backend.js');
@@ -49,7 +51,7 @@ beforeEach(() => {
   mockSet.mockResolvedValue(true);
 });
 
-describe('builtin_pacs', () => {
+describe('pacs', () => {
   it('has a page for pacs query that is query\'s line, and completes its subcommands and their options', async () => {
     const { subcommandHelp_derive } = await import('../src/core/commandUsage.js');
     const { declaredWord_complete } = await import('../src/lib/completer/declared.js');
@@ -69,33 +71,33 @@ describe('builtin_pacs', () => {
 
   it('shows the active server with no subcommand', async () => {
     mockGet.mockResolvedValue('PACSDCM');
-    await builtin_pacs([]);
+    await pacs_words([]);
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining('Active PACS server'));
   });
 
   it('notes when no server is set', async () => {
     mockGet.mockResolvedValue(null);
-    await builtin_pacs([]);
+    await pacs_words([]);
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining('No PACS server set'));
   });
 
   it('lists servers, marking the active one, on bare connect', async () => {
     mockGet.mockResolvedValue('PACSDCM');
     mockServersList.mockResolvedValue(ok([{ id: 1, identifier: 'PACSDCM' }, { id: 2, identifier: 'ORTHANC' }]));
-    await builtin_pacs(['connect']);
+    await pacs_words(['connect']);
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining('active'));
   });
 
   it('notes when no servers are registered', async () => {
     mockServersList.mockResolvedValue(ok([]));
-    await builtin_pacs(['connect']);
+    await pacs_words(['connect']);
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining('No PACS servers registered'));
   });
 
   it('a listing CUBE refused is not an empty one: it says why, says pacs_users, and fails', async () => {
     mockServersList.mockResolvedValue({ ok: false });
     mockStackPop.mockReturnValueOnce({ message: '[pacsServers_list] | Failed to list PACS servers: You do not have permission to perform this action.' });
-    const env = await builtin_pacs(['list']);
+    const env = await pacs_words(['list']);
     expect(env.status).toBe('error');
     expect(process.exitCode).toBe(1);
     expect(mockDataLine).not.toHaveBeenCalledWith(expect.stringContaining('No PACS servers registered'));
@@ -108,7 +110,7 @@ describe('builtin_pacs', () => {
   it('a listing that failed for another reason says why, without the pacs_users hint', async () => {
     mockServersList.mockResolvedValue({ ok: false });
     mockStackPop.mockReturnValueOnce({ message: 'Not connected to ChRIS. Please log in.' });
-    const env = await builtin_pacs(['connect']);
+    const env = await pacs_words(['connect']);
     expect(env.status).toBe('error');
     const said: string = mockErrLine.mock.calls.map((c) => String(c[0])).join('\n');
     expect(said).toContain('Not connected');
@@ -117,40 +119,40 @@ describe('builtin_pacs', () => {
 
   it('sets the active server', async () => {
     mockSet.mockResolvedValue(true);
-    await builtin_pacs(['connect', 'ORTHANC']);
+    await pacs_words(['connect', 'ORTHANC']);
     expect(mockSet).toHaveBeenCalledWith('ORTHANC');
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining("set to 'ORTHANC'"));
   });
 
   it('reports a failure to set the server', async () => {
     mockSet.mockResolvedValue(false);
-    await builtin_pacs(['connect', 'ghost']);
+    await pacs_words(['connect', 'ghost']);
     expect(mockErrLine).toHaveBeenCalledWith(expect.stringContaining('Failed to set'));
     expect(process.exitCode).toBe(1);
   });
 
   it('disconnects the active server', async () => {
     mockSet.mockResolvedValue(true);
-    await builtin_pacs(['disconnect']);
+    await pacs_words(['disconnect']);
     expect(mockSet).toHaveBeenCalledWith('');
     expect(mockDataLine).toHaveBeenCalledWith(expect.stringContaining('cleared'));
   });
 
   it('reports a failure to disconnect', async () => {
     mockSet.mockResolvedValue(false);
-    await builtin_pacs(['disconnect']);
+    await pacs_words(['disconnect']);
     expect(mockErrLine).toHaveBeenCalledWith(expect.stringContaining('Failed to clear'));
     expect(process.exitCode).toBe(1);
   });
 
   it('lists servers with the list alias', async () => {
     mockServersList.mockResolvedValue(ok([{ id: 1, identifier: 'PACSDCM' }]));
-    await builtin_pacs(['list']);
+    await pacs_words(['list']);
     expect(mockServersList).toHaveBeenCalled();
   });
 
   it('routes query to the query handler, with the line query parses', async () => {
-    await builtin_pacs(['query', 'PatientID:X', '--table']);
+    await pacs_words(['query', 'PatientID:X', '--table']);
     expect(mockQuery).toHaveBeenCalledWith(expect.objectContaining({
       subcommand: 'query',
       operands: { expression: ['PatientID:X'] },
@@ -159,7 +161,7 @@ describe('builtin_pacs', () => {
   });
 
   it('routes pull to the pull handler, with the line pull parses', async () => {
-    await builtin_pacs(['pull', '--detach', '/net/pacs/queries/x']);
+    await pacs_words(['pull', '--detach', '/net/pacs/queries/x']);
     expect(mockPull).toHaveBeenCalledWith(expect.objectContaining({
       subcommand: 'pull',
       operands: { target: ['/net/pacs/queries/x'] },
@@ -168,15 +170,15 @@ describe('builtin_pacs', () => {
   });
 
   it('routes status to the status report, with its one target', async () => {
-    await builtin_pacs(['status', '2833']);
+    await pacs_words(['status', '2833']);
     expect(mockStatus).toHaveBeenCalledWith('2833');
   });
 
   it('rejects an unknown subcommand, a subcommand\'s option it lacks, and status without a target', async () => {
-    const unknown = await builtin_pacs(['frobnicate']);
+    const unknown = await pacs_words(['frobnicate']);
     expect(unknown.renderedErr).toContain("pacs: unknown subcommand 'frobnicate' (connect, disconnect, list, query, pull, status)");
-    expect((await builtin_pacs(['connect', '--table'])).renderedErr).toContain("pacs: connect: unrecognized option '--table'");
-    expect((await builtin_pacs(['status'])).renderedErr).toContain('pacs: status: missing operand <target>; usage: pacs status <target>');
+    expect((await pacs_words(['connect', '--table'])).renderedErr).toContain("pacs: connect: unrecognized option '--table'");
+    expect((await pacs_words(['status'])).renderedErr).toContain('pacs: status: missing operand <target>; usage: pacs status <target>');
     expect(mockStatus).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
   });

@@ -15,7 +15,6 @@ import chalk from 'chalk';
 import { CommandEnvelope, envelope_error, envelope_ok } from '@fnndsc/menu';
 import { TREK_CREDITS, trek_play, type TrekDump, type TrekState, type TrekTerminal } from 'bsd-trek';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { repl_question } from '../../core/question.js';
 import { sink_get } from '../../core/sink.js';
 
@@ -70,21 +69,6 @@ export const trekCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof TREK_GRAMMAR>): Promise<CommandEnvelope> => trek_run(args.options),
 });
-
-/**
- * `trek` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `trek`.
- * @returns The game's end, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_trek(['--seed', '42']);
- * ```
- */
-export async function builtin_trek(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(trekCommand, args);
-}
 
 /**
  * Plays `trek`, or names who made it.

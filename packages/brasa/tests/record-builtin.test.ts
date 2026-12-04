@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 /** What was written, by path. */
 const written: Map<string, string> = new Map();
@@ -32,7 +33,8 @@ jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   commandArgs_process: (args: string[]) => ({ _: args }),
 }));
 
-const { builtin_record, identifiers_offer, manifest_render } = await import('../src/builtins/res/record.js');
+const { recordCommand, identifiers_offer, manifest_render } = await import('../src/builtins/res/record.js');
+const record_words = words_run(recordCommand);
 const { recorder_note, recorderMuted_run, recorder_state, recorder_stop } =
   await import('../src/session/recorder.js');
 
@@ -44,10 +46,10 @@ beforeEach(() => {
 
 describe('record', () => {
   it('captures what the session ran, in order', async () => {
-    await builtin_record(['start', '~/flows/f.mise']);
+    await record_words(['start', '~/flows/f.mise']);
     recorder_note('pacs query PatientID:1279049');
     recorder_note('gather add --shown');
-    await builtin_record(['stop']);
+    await record_words(['stop']);
     const manifest: string = written.get('/home/chris/flows/f.mise') ?? '';
     const lines: string[] = manifest.trimEnd().split('\n');
     expect(lines).toContain('gather add --shown');
@@ -55,20 +57,20 @@ describe('record', () => {
   });
 
   it('never films its own camera', async () => {
-    await builtin_record(['start', '~/f.mise']);
+    await record_words(['start', '~/f.mise']);
     recorder_note('record status');
     recorder_note('pwd');
-    await builtin_record(['stop']);
+    await record_words(['stop']);
     expect(written.get('/home/chris/f.mise')).toContain('pwd');
     expect(written.get('/home/chris/f.mise')).not.toContain('record status');
   });
 
   it('does not capture the lines a played manifest runs', async () => {
-    await builtin_record(['start', '~/f.mise']);
+    await record_words(['start', '~/f.mise']);
     recorder_note('pwd');
     await recorderMuted_run(async (): Promise<void> => { recorder_note('expect gather size eq 14'); });
     recorder_note('ls');
-    await builtin_record(['stop']);
+    await record_words(['stop']);
     const manifest: string = written.get('/home/chris/f.mise') ?? '';
     expect(manifest).toContain('pwd');
     expect(manifest).toContain('ls');
@@ -76,30 +78,30 @@ describe('record', () => {
   });
 
   it('invents no expectations: a transcript is not a test until an author says so', async () => {
-    await builtin_record(['start', '~/f.mise']);
+    await record_words(['start', '~/f.mise']);
     recorder_note('gather add /a');
-    await builtin_record(['stop']);
+    await record_words(['stop']);
     expect(written.get('/home/chris/f.mise')).not.toContain('expect ');
   });
 
   it('refuses a second recording rather than losing the first', async () => {
-    await builtin_record(['start', '~/one.mise']);
-    const envelope = await builtin_record(['start', '~/two.mise']);
+    await record_words(['start', '~/one.mise']);
+    const envelope = await record_words(['start', '~/two.mise']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('/home/chris/one.mise');
     expect(recorder_state().target).toBe('/home/chris/one.mise');
   });
 
   it('writes nothing when the session ran nothing', async () => {
-    await builtin_record(['start', '~/f.mise']);
-    const envelope = await builtin_record(['stop']);
+    await record_words(['start', '~/f.mise']);
+    const envelope = await record_words(['stop']);
     expect(envelope.status).toBe('ok');
     expect(written.size).toBe(0);
   });
 
   it('says nothing is recording when nothing is', async () => {
-    expect((await builtin_record(['status'])).rendered).toContain('Nothing is recording');
-    expect((await builtin_record(['stop'])).status).toBe('error');
+    expect((await record_words(['status'])).rendered).toContain('Nothing is recording');
+    expect((await record_words(['stop'])).status).toBe('error');
   });
 });
 

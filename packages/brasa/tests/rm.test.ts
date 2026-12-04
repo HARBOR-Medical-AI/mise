@@ -8,6 +8,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { MemoryVfsProvider, VFSDispatcher, errorStack, vfs_fail, type VFSProvider } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 const state: { dispatcher: VFSDispatcher } = { dispatcher: new VFSDispatcher() };
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
@@ -23,7 +24,8 @@ jest.unstable_mockModule('../src/core/sink.js', () => ({
   sink_get: (): unknown => ({ data_write: mockSinkWrite, err_write: mockSinkWrite }),
 }));
 
-const { rmCommand, rmSummary_format, rm_run, builtin_rm } = await import('../src/builtins/fs/rm.js');
+const { rmCommand, rmSummary_format, rm_run } = await import('../src/builtins/fs/rm.js');
+const rm_words = words_run(rmCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 
@@ -85,8 +87,8 @@ describe("rm's line", () => {
   it('refuses a line with no path', async () => {
     expect(await rmLine_parse('-rf')).toMatch(/^rm: missing operand <paths>; usage: /);
   });
-  it('builtin_rm removes nothing when an option is refused', async () => {
-    const envelope = await builtin_rm(['-v', 'a']);
+  it('rm removes nothing when an option is refused', async () => {
+    const envelope = await rm_words(['-v', 'a']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("rm: invalid option -- 'v'");
     expect(await home_names()).toContain('a');

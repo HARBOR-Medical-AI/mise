@@ -9,7 +9,6 @@
  *
  * Key components:
  * - feedCommand: the declaration, answered as `feed` and `feeds`.
- * - builtin_feed: the declaration run over words already split.
  *
  * @module
  */
@@ -34,7 +33,6 @@ import { feedTree_handle } from './feed.tree.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource } from './resourceRecord.js';
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { session } from '../../session/index.js';
 import { builtin_edit } from '../fs/edit.js';
@@ -420,18 +418,3 @@ export const feedCommand = command_declare({
   },
   handler: feed_run,
 });
-
-/**
- * `feed` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `feed`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_feed(['tree', 'feed_12']);
- * ```
- */
-export async function builtin_feed(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(feedCommand, args);
-}

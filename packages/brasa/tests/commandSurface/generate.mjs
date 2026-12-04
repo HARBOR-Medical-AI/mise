@@ -23,6 +23,7 @@ const dist = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist');
 await import(join(dist, 'index.js'));
 const registry = await import(join(dist, 'core', 'commandRegistry.js'));
 const help = await import(join(dist, 'builtins', 'help.js'));
+const { declaredCommand_run } = await import(join(dist, 'core', 'commandParse.js'));
 
 /** Names the engine answers through an envelope handler, in registration order. */
 const envelopeCommands = registry.envelopeCommand_names();
@@ -35,9 +36,9 @@ const plainCommands = registry.plainCommand_names();
 const topics = new Set([...registry.helpTopic_names(), ...envelopeCommands, ...plainCommands, 'games']);
 topics.delete('notes');
 const pages = {};
-pages[''] = (await help.builtin_help([])).rendered;
+pages[''] = (await declaredCommand_run(help.helpCommand, [])).rendered;
 for (const topic of [...topics].sort()) {
-  pages[topic] = (await help.builtin_help(topic.split(' '))).rendered;
+  pages[topic] = (await declaredCommand_run(help.helpCommand, topic.split(' '))).rendered;
 }
 
 const record = {

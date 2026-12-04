@@ -11,7 +11,6 @@ import { ACRONYMS } from './wtf.data.js';
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The meanings of a term, or none. */
 export function wtf_lookup(term: string): ReadonlyArray<string> {
@@ -45,21 +44,6 @@ export const wtfCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof WTF_GRAMMAR>): Promise<CommandEnvelope> => (args.options.list ? wtfList_run() : wtf_run(args.operands.terms)),
 });
-
-/**
- * `wtf` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `wtf`.
- * @returns The meanings, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_wtf(['is', 'lonk']);
- * ```
- */
-export async function builtin_wtf(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(wtfCommand, args);
-}
 
 /**
  * Lists every term in the book.

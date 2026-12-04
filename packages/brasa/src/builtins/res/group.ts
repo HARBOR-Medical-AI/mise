@@ -8,7 +8,6 @@
  *
  * Key components:
  * - groupCommand: the declaration, answered as `group` and `groups`.
- * - builtin_group: the declaration run over words already split.
  * - groupSync_note: the caveat an add carries.
  *
  * @module
@@ -31,7 +30,6 @@ import { authorizationFailure_is, sudoHint_build } from '../../core/elevation.js
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 
 /**
@@ -284,18 +282,3 @@ export const groupCommand = command_declare({
   },
   handler: group_run,
 });
-
-/**
- * `group` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `group`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_group(['members', 'pacs_users']);
- * ```
- */
-export async function builtin_group(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(groupCommand, args);
-}

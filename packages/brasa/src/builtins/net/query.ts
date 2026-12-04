@@ -12,7 +12,7 @@
  *
  * Typical usage:
  * ```ts
- * await builtin_query(['PatientID:1234', '--table']);
+ * await declaredCommand_run(queryCommand, ['PatientID:1234', '--table']);
  * ```
  *
  * Dependencies: query.cohort.ts and query.fanout.ts (the questions),
@@ -56,7 +56,6 @@ import { ignoredKeys_hint } from './query.ignored.js';
 import { pacsQueryModel_build } from './query.model.js';
 import { pacsAnswer_render } from './query.view.js';
 import { command_declare } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { sink_get } from '../../core/sink.js';
 import { spinner } from '../../lib/spinner.js';
@@ -666,21 +665,6 @@ export const queryCommand = command_declare({
   },
   handler: queryLine_run,
 });
-
-/**
- * `query` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `query`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_query(['PatientID:1234', '--table']);
- * ```
- */
-export async function builtin_query(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(queryCommand, args);
-}
 
 /** What a query line asks for, read from its options and operands. */
 interface QueryRequest {

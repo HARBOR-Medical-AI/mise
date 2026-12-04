@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 // Real commandArgs_process / path_resolve run; stub the load-time boundary.
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
@@ -30,7 +31,8 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/upload.js', () => ({ bytes_f
 const mockDataGet = jest.fn(async (): Promise<{ ok: boolean; value?: unknown[] }> => ({ ok: true, value: [{ name: 'x', type: 'dir' }] }));
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: mockDataGet } }));
 
-const { builtin_tree } = await import('../src/builtins/fs/tree.js');
+const { treeCommand } = await import('../src/builtins/fs/tree.js');
+const tree_words = words_run(treeCommand);
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
 let errSpy: jest.SpiedFunction<typeof console.error>;
@@ -41,10 +43,10 @@ beforeEach(() => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('builtin_tree', () => {
+describe('tree', () => {
   it('renders an ASCII tree with a size summary', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [{ chrisPath: '/a' }], totalSize: 2048 });
-    const envelope = await builtin_tree([]);
+    const envelope = await tree_words([]);
     expect(mockArchy).toHaveBeenCalled();
     expect(envelope.rendered).toContain('TREE_OUTPUT');
     expect(envelope.rendered).toContain('2 KB');
@@ -53,7 +55,7 @@ describe('builtin_tree', () => {
 
   it('emits one chrisPath per entry in --path mode', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [{ chrisPath: '/a' }, { chrisPath: '/b' }], totalSize: 0 });
-    const envelope = await builtin_tree(['--path']);
+    const envelope = await tree_words(['--path']);
     expect(mockArchy).not.toHaveBeenCalled();
     expect(envelope.rendered).toContain('/a');
     expect(envelope.rendered).toContain('/b');
@@ -62,7 +64,7 @@ describe('builtin_tree', () => {
   it('scans only directories when --dirs is selected', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [{ chrisPath: '/a/dir' }], totalSize: 0 });
 
-    const envelope = await builtin_tree(['--dirs']);
+    const envelope = await tree_words(['--dirs']);
 
     expect(mockScanDo).toHaveBeenCalledWith(expect.objectContaining({ dirsOnly: true, tree: false }));
     expect(mockArchy).toHaveBeenCalled();
@@ -72,7 +74,7 @@ describe('builtin_tree', () => {
   it('emits only full directory paths when --dirpath is selected', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [{ chrisPath: '/data/a' }, { chrisPath: '/data/a/b' }], totalSize: 0 });
 
-    const envelope = await builtin_tree(['--dirpath', '/data']);
+    const envelope = await tree_words(['--dirpath', '/data']);
 
     expect(mockScanDo).toHaveBeenCalledWith(expect.objectContaining({ dirsOnly: true, tree: false }));
     expect(mockArchy).not.toHaveBeenCalled();
@@ -82,9 +84,9 @@ describe('builtin_tree', () => {
   });
 
   it('refuses an option it does not have, by name, and scans nothing', async () => {
-    const short = await builtin_tree(['-L', '1', '/data']);
+    const short = await tree_words(['-L', '1', '/data']);
     expect(short.renderedErr).toContain("tree: invalid option -- 'L'");
-    const long = await builtin_tree(['--bogus', '/data']);
+    const long = await tree_words(['--bogus', '/data']);
     expect(long.renderedErr).toContain("tree: unrecognized option '--bogus'");
     expect(mockScanDo).not.toHaveBeenCalled();
     process.exitCode = undefined;
@@ -92,7 +94,7 @@ describe('builtin_tree', () => {
 
   it('says a path that is not there is not there, rather than drawing an empty tree', async () => {
     mockDataGet.mockResolvedValueOnce({ ok: false });
-    const missing = await builtin_tree(['~/nowhere']);
+    const missing = await tree_words(['~/nowhere']);
     expect(missing.renderedErr).toContain('tree: ~/nowhere: No such file or directory');
     expect(mockScanDo).not.toHaveBeenCalled();
     process.exitCode = undefined;
@@ -100,14 +102,14 @@ describe('builtin_tree', () => {
 
   it('draws an empty folder as itself', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [], totalSize: 0 });
-    const empty = await builtin_tree(['/data/empty']);
+    const empty = await tree_words(['/data/empty']);
     expect(empty.rendered).toContain('/data/empty\n');
     expect(mockArchy).not.toHaveBeenCalled();
   });
 
   it('scans an explicit path where it stands, never moving the shared directory (#1273)', async () => {
     mockScanDo.mockResolvedValue({ fileInfo: [], totalSize: 0 });
-    await builtin_tree(['/data/scans']);
+    await tree_words(['/data/scans']);
     expect(mockScanDo).toHaveBeenCalledWith(expect.objectContaining({ folder: '/data/scans' }));
     expect(mockSetCWD).not.toHaveBeenCalled();
   });
@@ -116,7 +118,7 @@ describe('builtin_tree', () => {
     mockScanDo.mockResolvedValue(null);
     const { errorStack } = await import('@fnndsc/cumin');
     (errorStack.stack_pop as jest.Mock).mockReturnValue({ message: 'scan blew up' });
-    const envelope = await builtin_tree([]);
+    const envelope = await tree_words([]);
     expect(envelope.renderedErr).toContain('scan blew up');
   });
 
@@ -124,7 +126,7 @@ describe('builtin_tree', () => {
     mockScanDo.mockResolvedValue(null);
     const { errorStack } = await import('@fnndsc/cumin');
     (errorStack.stack_pop as jest.Mock).mockReturnValue(undefined);
-    const envelope = await builtin_tree([]);
+    const envelope = await tree_words([]);
     expect(envelope.renderedErr).toContain('Failed to scan');
   });
 });

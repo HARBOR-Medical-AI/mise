@@ -11,7 +11,6 @@
 import { FORTUNES } from './fortunes.data.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /**
  * Picks a random fortune from the bundled collection.
@@ -53,21 +52,6 @@ export const fortuneCommand = command_declare({
   holds: [],
   handler: async (_args: CommandArguments<typeof FORTUNE_GRAMMAR>): Promise<CommandEnvelope> => fortune_run(),
 });
-
-/**
- * `fortune` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `fortune`.
- * @returns A fortune, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_fortune([]);
- * ```
- */
-export async function builtin_fortune(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(fortuneCommand, args);
-}
 
 /**
  * Reports a random fortune as a command envelope.

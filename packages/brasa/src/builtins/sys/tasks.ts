@@ -16,7 +16,6 @@
  */
 import { envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { runner_get, type JobRecord, type JobRunner, type JobStopResult } from '../../core/runner.js';
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
 import { sink_dataLine } from '../../core/sink.js';
@@ -114,36 +113,6 @@ export const waitCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof WAIT_GRAMMAR>): Promise<CommandEnvelope> => wait_run(args.operands.task),
 });
-
-/**
- * `kill` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `kill`.
- * @returns Quiet on success, a line per job that could not be asked, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_kill(['%1']);
- * ```
- */
-export async function builtin_kill(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(killCommand, args);
-}
-
-/**
- * `wait` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `wait`.
- * @returns Failed when a job did not end done or following was stopped, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_wait(['trial-build']);
- * ```
- */
-export async function builtin_wait(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(waitCommand, args);
-}
 
 /**
  * Asks each job to stop.

@@ -5,6 +5,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { MemoryVfsProvider, VFSDispatcher, errorStack, vfs_fail, type VFSProvider } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: jest.fn(async () => ({ user: 'chris', URL: 'x', folder: '/home/chris' })),
@@ -17,7 +18,8 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   listingCache_get: () => ({ cache_invalidate: jest.fn() }),
 }));
 
-const { builtin_rmdir, rmdirCommand } = await import('../src/builtins/fs/rmdir.js');
+const { rmdirCommand } = await import('../src/builtins/fs/rmdir.js');
+const rmdir_words = words_run(rmdirCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 
@@ -46,24 +48,24 @@ beforeEach(() => {
 
 describe('rmdir', () => {
   it('removes an empty folder, silently', async () => {
-    const env = await builtin_rmdir(['scratch']);
+    const env = await rmdir_words(['scratch']);
     expect(env.status).toBe('ok');
     expect(env.rendered).toBe('');
     expect(await itemNames_list('/home/chris')).not.toContain('scratch');
   });
 
   it('refuses a folder that holds anything, one that is not there, and a file, by name', async () => {
-    expect((await builtin_rmdir(['full'])).renderedErr).toContain("rmdir: failed to remove 'full': Directory not empty");
-    expect((await builtin_rmdir(['gone'])).renderedErr).toContain("rmdir: failed to remove 'gone': No such file or directory");
-    expect((await builtin_rmdir(['a.txt'])).renderedErr).toContain("rmdir: failed to remove 'a.txt': Not a directory");
+    expect((await rmdir_words(['full'])).renderedErr).toContain("rmdir: failed to remove 'full': Directory not empty");
+    expect((await rmdir_words(['gone'])).renderedErr).toContain("rmdir: failed to remove 'gone': No such file or directory");
+    expect((await rmdir_words(['a.txt'])).renderedErr).toContain("rmdir: failed to remove 'a.txt': Not a directory");
     expect(await itemNames_list('/home/chris')).toEqual(['a.txt', 'full', 'scratch']);
     expect(process.exitCode).toBe(1);
   });
 
   it("deletes a tag through the projection, and says the projection's refusal in rmdir's words", async () => {
-    expect((await builtin_rmdir(['/proc/tags/old'])).status).toBe('ok');
+    expect((await rmdir_words(['/proc/tags/old'])).status).toBe('ok');
     expect(await itemNames_list('/proc/tags')).toEqual(['urgent']);
-    expect((await builtin_rmdir(['/proc/tags/urgent'])).renderedErr).toContain("rmdir: failed to remove '/proc/tags/urgent': Directory not empty (2 feeds wear it)");
+    expect((await rmdir_words(['/proc/tags/urgent'])).renderedErr).toContain("rmdir: failed to remove '/proc/tags/urgent': Directory not empty (2 feeds wear it)");
   });
 
   it('takes paths only, refusing any option by name', async () => {
@@ -73,6 +75,6 @@ describe('rmdir', () => {
   });
 
   it('refuses a line with nothing to remove', async () => {
-    expect((await builtin_rmdir([])).renderedErr).toContain('rmdir: missing operand <paths>');
+    expect((await rmdir_words([])).renderedErr).toContain('rmdir: missing operand <paths>');
   });
 });

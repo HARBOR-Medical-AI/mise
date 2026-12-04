@@ -127,21 +127,6 @@ export const pomCommand = command_declare({
 });
 
 /**
- * `pom` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `pom`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_pom(['2026-12-25']);
- * ```
- */
-export async function builtin_pom(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(pomCommand, args);
-}
-
-/**
  * Runs `pom` on a date.
  *
  * @param words - The date's words, none for today.
@@ -296,21 +281,6 @@ export const ddateCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof DDATE_GRAMMAR>): Promise<CommandEnvelope> => ddate_run(args.operands.date),
 });
-
-/**
- * `ddate` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `ddate`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_ddate(['2028-02-29']);
- * ```
- */
-export async function builtin_ddate(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(ddateCommand, args);
-}
 
 /**
  * Runs `ddate` on a date.

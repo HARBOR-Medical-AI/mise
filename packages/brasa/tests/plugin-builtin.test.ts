@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 // Real commandArgs_process runs; stub its load-time boundary.
 const mockAdd = jest.fn();
@@ -55,9 +56,11 @@ jest.unstable_mockModule('../src/core/elevation.js', () => ({
   sudoHint_build: (command: string, args: string[]): string => `Try: sudo ${[command, ...args].join(' ')}\n`,
 }));
 
-const { builtin_plugin, plugin_addInteractive } = await import('../src/builtins/res/plugin.js');
+const { pluginCommand, plugin_addInteractive } = await import('../src/builtins/res/plugin.js');
+const plugin_words = words_run(pluginCommand);
 const { HeadlessSurface, surface_set } = await import('../src/core/surface.js');
-const { builtin_store } = await import('../src/builtins/store.js');
+const { storeCommand } = await import('../src/builtins/store.js');
+const store_words = words_run(storeCommand);
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
 let errSpy: jest.SpiedFunction<typeof console.error>;
@@ -69,22 +72,22 @@ beforeEach(() => {
   errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
-describe('builtin_plugin', () => {
+describe('plugin', () => {
   it('refuses a line with no subcommand, naming them', async () => {
-    const env = await builtin_plugin([]);
+    const env = await plugin_words([]);
     expect(env.status).toBe('error');
     expect(env.renderedErr).toContain('plugin: missing subcommand (list, search, inspect, info, add, sync, validate, index, run)');
   });
 
   it('lists plugins and shows a pagination hint', async () => {
     mockFetchList.mockResolvedValue({ plugins: [{ id: 1 }], selectedFields: ['id'], totalCount: 10 });
-    const env = await builtin_plugin(['list']);
+    const env = await plugin_words(['list']);
     expect(env.rendered).toContain('PLUGIN_LIST');
     expect(env.rendered).toContain('showing 1 of 10');
   });
 
   it('refuses the retired run, naming how a plugin runs', async () => {
-    const env = await builtin_plugin(['run', 'pl-dircopy', '--dir', '/a']);
+    const env = await plugin_words(['run', 'pl-dircopy', '--dir', '/a']);
     expect(mockExecute).not.toHaveBeenCalled();
     expect(env.status).toBe('error');
     expect(env.renderedErr).toContain('plugin run is retired: run a plugin by its name');
@@ -92,32 +95,32 @@ describe('builtin_plugin', () => {
 
   it('inspects fields via table_render', async () => {
     mockFieldsFetch.mockResolvedValue(['id', 'name']);
-    const env = await builtin_plugin(['inspect']);
+    const env = await plugin_words(['inspect']);
     expect(mockTableRender).toHaveBeenCalled();
     expect(env.rendered).toContain('FIELDS_TABLE');
   });
 
   it('notes empty fields on inspect', async () => {
     mockFieldsFetch.mockResolvedValue([]);
-    const env = await builtin_plugin(['inspect']);
+    const env = await plugin_words(['inspect']);
     expect(env.rendered).toContain('No fields');
   });
 
   it('routes search to a filtered list', async () => {
     mockFetchList.mockResolvedValue({ plugins: [], selectedFields: [], totalCount: 0 });
-    await builtin_plugin(['search', 'brain']);
+    await plugin_words(['search', 'brain']);
     expect(mockFetchList).toHaveBeenCalled();
   });
 
   it('returns an error envelope for an unknown subcommand', async () => {
-    const env = await builtin_plugin(['frobnicate']);
+    const env = await plugin_words(['frobnicate']);
     expect(mockChiliRun).not.toHaveBeenCalled();
     expect(env.renderedErr).toContain("plugin: unknown subcommand 'frobnicate'");
   });
 
   it('reports an error from a handler', async () => {
     mockFetchList.mockRejectedValue(new Error('boom'));
-    const env = await builtin_plugin(['list']);
+    const env = await plugin_words(['list']);
     expect(env.renderedErr).toContain('boom');
   });
 });
@@ -135,7 +138,7 @@ describe('plugin_addInteractive', () => {
       Object.assign(surface.capabilities, capabilities);
       surface_set(surface);
       // Both public ways in: the plugin command's add, and the store command's install.
-      for (const asked of [(): Promise<unknown> => builtin_plugin(['add', 'fnndsc/pl-x:1']), (): Promise<unknown> => builtin_store(['install', 'fnndsc/pl-x:1'])]) {
+      for (const asked of [(): Promise<unknown> => plugin_words(['add', 'fnndsc/pl-x:1']), (): Promise<unknown> => store_words(['install', 'fnndsc/pl-x:1'])]) {
         mockAdd.mockClear();
         mockDockerRun.mockClear();
         await asked();
@@ -190,11 +193,11 @@ describe('plugin_addInteractive', () => {
 
 describe('the registering subcommands', () => {
   it('route add, sync, validate and index', async () => {
-    expect((await builtin_plugin(['add'])).rendered).toContain('Usage: plugin add');
-    expect((await builtin_plugin(['validate'])).rendered).toContain('Usage: plugin validate');
-    expect((await builtin_plugin(['index'])).rendered).toContain('Plugin index:');
+    expect((await plugin_words(['add'])).rendered).toContain('Usage: plugin add');
+    expect((await plugin_words(['validate'])).rendered).toContain('Usage: plugin validate');
+    expect((await plugin_words(['index'])).rendered).toContain('Plugin index:');
     // This suite's salsa has no index reader: the sync fails, and says so.
-    expect((await builtin_plugin(['sync', '--plan'])).renderedErr).toContain('Plugin error');
+    expect((await plugin_words(['sync', '--plan'])).renderedErr).toContain('Plugin error');
   });
 });
 
@@ -202,13 +205,13 @@ describe('the plugin declaration', () => {
   it('reads add\'s options typed and hands them on, the sudo line rebuilt from them', async () => {
     mockAdd.mockResolvedValue({ outcome: 'failed' });
     mockAllOfType.mockImplementation((type: string) => type === 'error' ? ['Request failed with status code 403'] : []);
-    const env = await builtin_plugin(['add', 'pl-x', '--store', 'https://peer/api/v1/', '--publicRepo', 'https://github.com/o/pl-x']);
+    const env = await plugin_words(['add', 'pl-x', '--store', 'https://peer/api/v1/', '--publicRepo', 'https://github.com/o/pl-x']);
     expect(mockAdd).toHaveBeenCalledWith('pl-x', expect.objectContaining({ store: 'https://peer/api/v1/', publicRepo: 'https://github.com/o/pl-x' }), expect.any(Function), expect.objectContaining({ refused: expect.any(String) }));
     expect(env.renderedErr).toContain('Try: sudo plugin add pl-x --store https://peer/api/v1/ --publicRepo https://github.com/o/pl-x');
   });
 
   it('refuses an option a subcommand does not take, before anything runs', async () => {
-    const env = await builtin_plugin(['list', '--nosuch']);
+    const env = await plugin_words(['list', '--nosuch']);
     expect(env.renderedErr).toContain("plugin: list: unrecognized option '--nosuch'");
     expect(mockFetchList).not.toHaveBeenCalled();
   });

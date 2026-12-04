@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 const mockCreate = jest.fn();
 const mockFind = jest.fn();
@@ -18,7 +19,8 @@ cuminMock_install(() => ({
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => ({ status: 'error', rendered, renderedErr }),
 }));
 
-const { builtin_user } = await import('../src/builtins/res/user.js');
+const { userCommand } = await import('../src/builtins/res/user.js');
+const user_words = words_run(userCommand);
 const { surface_set } = await import('../src/core/surface.js');
 
 const account = { id: 9, username: 'jack.bivowac', email: 'jack@example.com', is_active: true, disabled_at: null, removed_at: null };
@@ -40,14 +42,14 @@ beforeEach(() => {
 describe('user builtin', () => {
   it('prompts for a local account password and creates only through the local seam', async () => {
     mockCreate.mockResolvedValue({ ok: true, value: account });
-    await expect(builtin_user(['add', account.username])).resolves.toMatchObject({ status: 'ok' });
+    await expect(user_words(['add', account.username])).resolves.toMatchObject({ status: 'ok' });
     expect(mockCreate).toHaveBeenCalledWith(account.username, account.email, 'secret-pass');
   });
 
   it('finds a local account for inspect and lifecycle commands', async () => {
     mockFind.mockResolvedValue({ ok: true, value: account });
     mockAction.mockResolvedValue({ ok: true, value: { ...account, is_active: false } });
-    await expect(builtin_user(['disable', account.username])).resolves.toMatchObject({ status: 'ok' });
+    await expect(user_words(['disable', account.username])).resolves.toMatchObject({ status: 'ok' });
     expect(mockAction).toHaveBeenCalledWith(account.id, 'disable');
   });
 
@@ -59,14 +61,14 @@ describe('user builtin', () => {
       shellCommand: async () => 1,
       localEdit: async () => ({ content: '', changed: false }),
     });
-    await expect(builtin_user(['add', account.username])).resolves.toMatchObject({ status: 'error' });
+    await expect(user_words(['add', account.username])).resolves.toMatchObject({ status: 'error' });
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('suggests sudo before any account operation when the current identity is not an administrator', async () => {
     mockAdminAccess.mockResolvedValue({ ok: false });
     mockErrorPop.mockReturnValue({ message: 'Administrator privileges are required.' });
-    const result = await builtin_user(['disable', account.username]);
+    const result = await user_words(['disable', account.username]);
     expect(result).toMatchObject({ status: 'error', renderedErr: expect.stringContaining('sudo user disable') });
     expect(mockCreate).not.toHaveBeenCalled();
     expect(mockFind).not.toHaveBeenCalled();

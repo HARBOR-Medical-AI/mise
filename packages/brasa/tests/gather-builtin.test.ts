@@ -11,6 +11,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { errorStack } from '@fnndsc/fond';
 
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 /** The cohort file's content, as the fake filesystem holds it. */
 let stored: string | null = null;
@@ -140,7 +141,8 @@ jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   ),
 }));
 
-const { builtin_gather } = await import('../src/builtins/res/gather.js');
+const { gatherCommand } = await import('../src/builtins/res/gather.js');
+const gather_words = words_run(gatherCommand);
 const { member_key, members_merge, members_drop, seriesUID_parse, cohortFolders_note, cohortFolders_resolve, cohort_read, cohortDirs_forget } = await import('../src/builtins/res/gather.store.js');
 
 /** The cohort as the fake filesystem currently holds it. */
@@ -161,13 +163,13 @@ beforeEach(() => {
 
 describe('gather', () => {
   it('says the cohort is empty before anything is gathered', async () => {
-    const envelope = await builtin_gather([]);
+    const envelope = await gather_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toMatch(/empty/);
   });
 
   it('refuses a bare add or remove, saying what it takes, rather than guessing', async () => {
-    const envelope = await builtin_gather(['add']);
+    const envelope = await gather_words(['add']);
     expect(envelope.status).toBe('error');
     expect(`${envelope.rendered}${envelope.renderedErr ?? ''}`).toMatch(/gather add: what\? give paths or handles \(@SER3\), \$\{listing\}, or pipe a listing in/);
   });
@@ -177,12 +179,12 @@ describe('gather', () => {
     const { answerAdapters_register } = await import('../src/session/answerAdapters.js');
     answerAdapters_register();
     listingIn_set({ kind: 'fs.listing', data: [{ path: '/home/chris/uploads', items: [{ name: 'brain', type: 'dir' }, { name: 'notes.txt', type: 'file' }] }] });
-    await builtin_gather(['add']);
+    await gather_words(['add']);
     expect(cohort_held().series.map((m) => m.vfsPath)).toEqual(['/home/chris/uploads/brain', '/home/chris/uploads/notes.txt']);
   });
 
   it('gathers a PACS projection as a series, keeping its UID', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.840.113619.2']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.840.113619.2']);
     const held = cohort_held();
     expect(held.series).toHaveLength(1);
     expect(held.series[0].kind).toBe('series');
@@ -192,7 +194,7 @@ describe('gather', () => {
 
   it('fills a series\' facts from the query answer its path names, one read per query', async () => {
     const study: string = '/net/pacs/queries/MRN_4455667_qid:7/Study_1.2_MR_Brain';
-    await builtin_gather(['add', `${study}/Series_1.2.3_SAG_T1`, `${study}/Series_1.2.4_AX_FLAIR`]);
+    await gather_words(['add', `${study}/Series_1.2.3_SAG_T1`, `${study}/Series_1.2.4_AX_FLAIR`]);
     const held = cohort_held();
     expect(held.series[0]).toEqual(expect.objectContaining({
       seriesUID: '1.2.3', description: 'SAG T1', modality: 'MR', files: 176, patient: '4455667', study: 'MR Brain',
@@ -204,7 +206,7 @@ describe('gather', () => {
   it('knows a gathered series CUBE already holds by its folder, from the gather on', async () => {
     storage = new Map([['1.2.3', { fileCount: 176, folderPath: '/SERVICES/PACS/orthanc/p/s/1-SAG_T1-abcdef0' }]]);
     const study: string = '/net/pacs/queries/MRN_4455667_qid:7/Study_1.2_MR_Brain';
-    const answered = await builtin_gather(['add', `${study}/Series_1.2.3_SAG_T1`, `${study}/Series_1.2.4_AX_FLAIR`]);
+    const answered = await gather_words(['add', `${study}/Series_1.2.3_SAG_T1`, `${study}/Series_1.2.4_AX_FLAIR`]);
     const held = cohort_held();
     expect(held.series[0].folderPath).toBe('/SERVICES/PACS/orthanc/p/s/1-SAG_T1-abcdef0');
     expect(held.series[1].folderPath).toBeUndefined();
@@ -214,7 +216,7 @@ describe('gather', () => {
   });
 
   it('gathers a series bare when its answer cannot be read', async () => {
-    const envelope = await builtin_gather(['add', '/net/pacs/queries/X_qid:99/Study_9_a/Series_9.9_b']);
+    const envelope = await gather_words(['add', '/net/pacs/queries/X_qid:99/Study_9_a/Series_9.9_b']);
     expect(envelope.status).toBe('ok');
     expect(cohort_held().series[0]).toEqual(expect.objectContaining({ seriesUID: '9.9' }));
     expect(cohort_held().series[0].description).toBeUndefined();
@@ -223,104 +225,104 @@ describe('gather', () => {
   it('calls a gathered folder imagery by its name, and a folder of anything else not', async () => {
     directories.add('/home/chris/uploads/00002-SAG_T1-678f278');
     filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain', '00002-SAG_T1-678f278']);
-    await builtin_gather(['add', '/home/chris/uploads/00002-SAG_T1-678f278', '/home/chris/uploads/brain']);
+    await gather_words(['add', '/home/chris/uploads/00002-SAG_T1-678f278', '/home/chris/uploads/brain']);
     const held = cohort_held();
     expect(held.series[0].imagery).toBe(true);
     expect(held.series[1].imagery).toBeUndefined();
   });
 
   it('answers a name with the cohort, so a surface takes the name from the kernel', async () => {
-    const envelope = await builtin_gather(['name', 'sag', 'cohort']);
+    const envelope = await gather_words(['name', 'sag', 'cohort']);
     expect(envelope.model).toEqual(expect.objectContaining({ kind: 'gather.cohort', data: expect.objectContaining({ name: 'sag cohort' }) }));
   });
 
   it('asks the filesystem whether a gathered place is a directory', async () => {
-    await builtin_gather(['add', '/home/chris/uploads/brain', '/home/chris/uploads/notes.txt']);
+    await gather_words(['add', '/home/chris/uploads/brain', '/home/chris/uploads/notes.txt']);
     const kinds: unknown[] = cohort_held().series.map((m) => m.kind);
     expect(kinds).toEqual(['dir', 'file']);
   });
 
   it('merges a second sighting rather than holding it twice', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
     expect(cohort_held().series).toHaveLength(1);
   });
 
   it('resolves a relative operand against the session, so `gather add .` means here', async () => {
-    await builtin_gather(['add', 'uploads/brain']);
+    await gather_words(['add', 'uploads/brain']);
     expect(cohort_held().series[0].vfsPath).toBe('/home/chris/uploads/brain');
   });
 
   it('creates the holding directory and invalidates the listing it wrote into', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
     expect(madeDirs).toContain('/home/chris/gather');
     expect(invalidated).toContain('/home/chris/gather');
   });
 
   it('makes the holding directory once, not on every write', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/4.5.6']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/4.5.6']);
     expect(madeDirs).toEqual(['/home/chris/gather']);
   });
 
   it('neither trusts nor marks the holding directory for a sudo, before the session or after it', async () => {
     const { identityElevated_run } = await import('@fnndsc/cumin/identity-epoch');
-    await identityElevated_run({}, () => builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']));
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/4.5.6']);
-    await identityElevated_run({}, () => builtin_gather(['add', '/net/pacs/queries/qid:1/7.8.9']));
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.1.1']);
+    await identityElevated_run({}, () => gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']));
+    await gather_words(['add', '/net/pacs/queries/qid:1/4.5.6']);
+    await identityElevated_run({}, () => gather_words(['add', '/net/pacs/queries/qid:1/7.8.9']));
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.1.1']);
     expect(madeDirs).toEqual(['/home/chris/gather', '/home/chris/gather', '/home/chris/gather']);
   });
 
   it('makes the holding directory again after the identity changes', async () => {
     const { identityEpoch_raise } = await import('@fnndsc/cumin/identity-epoch');
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
     identityEpoch_raise('b@http://other.test/api/v1/');
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/4.5.6']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/4.5.6']);
     expect(madeDirs).toEqual(['/home/chris/gather', '/home/chris/gather']);
   });
 
   it('writes the cohort once per gather, with the folders CUBE named in it', async () => {
     storage.set('1.2.3', { fileCount: 3, folderPath: '/home/chris/PACS/s1' });
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
     expect(touches).toBe(1);
     expect(cohort_held().series[0]?.folderPath).toBe('/home/chris/PACS/s1');
   });
 
   it('makes the directory again when a write finds it gone, and refuses a write CUBE will not take', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
     madeDirs.length = 0;
     touchFails = 1;
-    const again = await builtin_gather(['add', '/net/pacs/queries/qid:1/4.5.6']);
+    const again = await gather_words(['add', '/net/pacs/queries/qid:1/4.5.6']);
     expect(again.status).toBe('ok');
     expect(madeDirs).toEqual(['/home/chris/gather']);
     touchFails = 2;
-    const refused = await builtin_gather(['add', '/net/pacs/queries/qid:1/7.8.9']);
+    const refused = await gather_words(['add', '/net/pacs/queries/qid:1/7.8.9']);
     expect(refused.status).toBe('error');
     expect(refused.renderedErr).toContain('could not write');
   });
 
   it('removes by the index the operator read back', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3', '/net/pacs/queries/qid:1/4.5.6']);
-    const envelope = await builtin_gather(['remove', '1']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3', '/net/pacs/queries/qid:1/4.5.6']);
+    const envelope = await gather_words(['remove', '1']);
     expect(envelope.status).toBe('ok');
     const paths: unknown[] = cohort_held().series.map((m) => m.vfsPath);
     expect(paths).toEqual(['/net/pacs/queries/qid:1/4.5.6']);
   });
 
   it('refuses to remove what it is not holding, by name', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
-    const envelope = await builtin_gather(['remove', '/net/pacs/queries/qid:1/9.9.9']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    const envelope = await gather_words(['remove', '/net/pacs/queries/qid:1/9.9.9']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toMatch(/9\.9\.9/);
     expect(cohort_held().series).toHaveLength(1);
   });
 
   it('clears the name and the feed with the members', async () => {
-    await builtin_gather(['add', '/net/pacs/queries/qid:1/1.2.3']);
-    await builtin_gather(['name', 'sag', 'cohort']);
+    await gather_words(['add', '/net/pacs/queries/qid:1/1.2.3']);
+    await gather_words(['name', 'sag', 'cohort']);
     expect(cohort_held().name).toBe('sag cohort');
-    await builtin_gather(['clear']);
+    await gather_words(['clear']);
     expect(cohort_held().series).toHaveLength(0);
     expect(cohort_held().name).toBeNull();
   });
@@ -330,7 +332,7 @@ describe('gather', () => {
       version: 1, name: 'from the surface', feed: null,
       series: [{ seriesUID: '1.2.3', description: 'SAG T1', patient: '1279049', studyFacts: { extra: true } }],
     });
-    await builtin_gather(['add', '/home/chris/uploads/brain']);
+    await gather_words(['add', '/home/chris/uploads/brain']);
     const held = cohort_held();
     expect(held.series).toHaveLength(2);
     expect(held.series[0].studyFacts).toEqual({ extra: true });
@@ -338,7 +340,7 @@ describe('gather', () => {
   });
 
   it('refuses an unknown subcommand by name', async () => {
-    const envelope = await builtin_gather(['frobnicate']);
+    const envelope = await gather_words(['frobnicate']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toMatch(/frobnicate/);
   });
@@ -372,7 +374,7 @@ describe('what is not there', () => {
   it('a parent read only in part is no proof: refused with the read\'s reason, nothing taken', async () => {
     cutFolders.set('/home/chris/uploads', 'Cannot list page 2: CUBE answered 500');
     try {
-      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      const envelope = await gather_words(['add', '/home/chris/uploads/later.txt']);
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read whole (Cannot list page 2: CUBE answered 500)');
       expect(envelope.renderedErr).not.toContain('nothing is there');
@@ -387,7 +389,7 @@ describe('what is not there', () => {
     filesByFolder.set('/home/chris/uploads', ['notes.txt', 'brain', 'data']);
     rowTypes.set('/home/chris/uploads/data', 'dir');
     try {
-      const envelope = await builtin_gather(['add', '/home/chris/uploads/data']);
+      const envelope = await gather_words(['add', '/home/chris/uploads/data']);
       expect(envelope.status).toBe('ok');
       expect(JSON.parse(stored ?? '{}').series).toEqual([expect.objectContaining({ vfsPath: '/home/chris/uploads/data', kind: 'dir' })]);
     } finally {
@@ -398,7 +400,7 @@ describe('what is not there', () => {
   });
 
   it('a parent whose read was refused outright is no proof either: refused with why, never "nothing is there"', async () => {
-    const envelope = await builtin_gather(['add', '/home/chris/locked/scan.dcm']);
+    const envelope = await gather_words(['add', '/home/chris/locked/scan.dcm']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('/home/chris/locked could not be read (Cannot list /home/chris/locked: 403 Forbidden)');
     expect(envelope.renderedErr).not.toContain('nothing is there');
@@ -408,7 +410,7 @@ describe('what is not there', () => {
   it('a parent whose read threw is no proof either: refused with why, never "nothing is there"', async () => {
     throwingFolders.set('/home/chris/uploads', 'provider read timed out');
     try {
-      const envelope = await builtin_gather(['add', '/home/chris/uploads/later.txt']);
+      const envelope = await gather_words(['add', '/home/chris/uploads/later.txt']);
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain('/home/chris/uploads could not be read (provider read timed out)');
       expect(envelope.renderedErr).not.toContain('nothing is there');
@@ -419,7 +421,7 @@ describe('what is not there', () => {
   });
 
   it('refuses to gather a path that names nothing, before taking anything', async () => {
-    const envelope = await builtin_gather(['add', '/home/chris/uploads/brain', '/home/chris/uploads/nope.txt']);
+    const envelope = await gather_words(['add', '/home/chris/uploads/brain', '/home/chris/uploads/nope.txt']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('nope.txt');
     expect(envelope.renderedErr).toContain('nothing is there');

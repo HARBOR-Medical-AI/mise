@@ -13,7 +13,6 @@
 import chalk from 'chalk';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The programs a GAMES pane can run. */
 export type ShowProgram = 'sl' | 'cmatrix' | 'rain' | 'aquarium' | 'tetris' | 'snake';
@@ -129,21 +128,6 @@ export const slCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = showCommand_ma
 });
 
 /**
- * `sl` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `sl`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_sl(['--pane']);
- * ```
- */
-export async function builtin_sl(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(slCommand, args);
-}
-
-/**
  * `cmatrix [--pane]`: the declaration.
  *
  * @example
@@ -156,21 +140,6 @@ export const cmatrixCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = showComma
   description: "Columns of glyphs falling down the terminal. q, Esc or Ctrl-C gives the screen back. --pane draws it in ARGUS's GAMES pane instead (the transcript console always does).",
   examples: ['cmatrix', 'cmatrix --pane'],
 });
-
-/**
- * `cmatrix` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cmatrix`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_cmatrix(['--pane']);
- * ```
- */
-export async function builtin_cmatrix(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(cmatrixCommand, args);
-}
 
 /**
  * `rain [--pane]`: the declaration.
@@ -187,21 +156,6 @@ export const rainCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = showCommand_
 });
 
 /**
- * `rain` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `rain`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_rain(['--pane']);
- * ```
- */
-export async function builtin_rain(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(rainCommand, args);
-}
-
-/**
  * `asciiquarium [--pane]`: the declaration.
  *
  * @example
@@ -214,21 +168,6 @@ export const asciiquariumCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = show
   description: "Fish swimming both ways, weed swaying, bubbles rising, in the terminal. q, Esc or Ctrl-C gives the screen back. --pane draws it in ARGUS's GAMES pane instead (the transcript console always does).",
   examples: ['asciiquarium'],
 });
-
-/**
- * `asciiquarium` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `asciiquarium`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_asciiquarium(['--pane']);
- * ```
- */
-export async function builtin_asciiquarium(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(asciiquariumCommand, args);
-}
 
 /**
  * `tetris [--pane]`: the declaration.
@@ -245,21 +184,6 @@ export const tetrisCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = showComman
 });
 
 /**
- * `tetris` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `tetris`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_tetris(['--pane']);
- * ```
- */
-export async function builtin_tetris(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(tetrisCommand, args);
-}
-
-/**
  * `snake [--pane]`: the declaration.
  *
  * @example
@@ -272,18 +196,3 @@ export const snakeCommand: CommandDeclaration<typeof SHOW_GRAMMAR> = showCommand
   description: "Played in the terminal: arrows (or hjkl, wasd) steer; eat the food, do not eat yourself. q, Esc or Ctrl-C gives the screen back. --pane draws it in ARGUS's GAMES pane instead (the transcript console always does).",
   examples: ['snake'],
 });
-
-/**
- * `snake` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `snake`.
- * @returns The show, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_snake(['--pane']);
- * ```
- */
-export async function builtin_snake(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(snakeCommand, args);
-}

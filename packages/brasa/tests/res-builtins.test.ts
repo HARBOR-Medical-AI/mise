@@ -1,5 +1,6 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 // Satisfy builtins/utils' heavy imports so the real commandArgs_process loads.
 const mockErrorPop = jest.fn();
@@ -62,11 +63,16 @@ jest.unstable_mockModule('@fnndsc/chili/commands/compute/fields.js', () => ({ co
 jest.unstable_mockModule('@fnndsc/chili/views/compute.js', () => ({ computeList_render: mockComputeRender }));
 
 const { commandAliases_list } = await import('../src/core/commandDeclaration.js');
-const { builtin_tag, tagCommand } = await import('../src/builtins/res/tag.js');
-const { builtin_group, groupCommand } = await import('../src/builtins/res/group.js');
-const { builtin_workflow, workflowCommand } = await import('../src/builtins/res/workflow.js');
-const { builtin_pluginmeta, pluginmetaCommand } = await import('../src/builtins/res/pluginmeta.js');
-const { builtin_plugininstance, plugininstanceCommand } = await import('../src/builtins/res/plugininstance.js');
+const { tagCommand } = await import('../src/builtins/res/tag.js');
+const tag_words = words_run(tagCommand);
+const { groupCommand } = await import('../src/builtins/res/group.js');
+const group_words = words_run(groupCommand);
+const { workflowCommand } = await import('../src/builtins/res/workflow.js');
+const workflow_words = words_run(workflowCommand);
+const { pluginmetaCommand } = await import('../src/builtins/res/pluginmeta.js');
+const pluginmeta_words = words_run(pluginmetaCommand);
+const { plugininstanceCommand } = await import('../src/builtins/res/plugininstance.js');
+const plugininstance_words = words_run(plugininstanceCommand);
 
 /**
  * A command under one of its aliases, as the registry answers that word.
@@ -88,7 +94,8 @@ const pluginmetasCommand = alias_get(pluginmetaCommand, 'pluginmetas');
 const metasCommand = alias_get(pluginmetaCommand, 'metas');
 const plugininstancesCommand = alias_get(plugininstanceCommand, 'plugininstances');
 const jobsCommand = alias_get(plugininstanceCommand, 'jobs');
-const { builtin_compute, computeCommand } = await import('../src/builtins/res/compute.js');
+const { computeCommand } = await import('../src/builtins/res/compute.js');
+const compute_words = words_run(computeCommand);
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
 let errSpy: jest.SpiedFunction<typeof console.error>;
@@ -104,35 +111,35 @@ beforeEach(() => {
 const cases = [
   {
     name: 'tag',
-    builtin: builtin_tag,
+    builtin: tag_words,
     list: mockTagsList,
     fields: mockTagFields,
     listKey: 'tags',
   },
   {
     name: 'group',
-    builtin: builtin_group,
+    builtin: group_words,
     list: mockGroupsList,
     fields: mockGroupFields,
     listKey: 'groups',
   },
   {
     name: 'workflow',
-    builtin: builtin_workflow,
+    builtin: workflow_words,
     list: mockWorkflowsList,
     fields: mockWorkflowFields,
     listKey: 'workflows',
   },
   {
     name: 'pluginmeta',
-    builtin: builtin_pluginmeta,
+    builtin: pluginmeta_words,
     list: mockMetasList,
     fields: mockMetaFields,
     listKey: 'pluginMetas',
   },
   {
     name: 'plugininstance',
-    builtin: builtin_plugininstance,
+    builtin: plugininstance_words,
     list: mockInstancesList,
     fields: mockInstanceFields,
     listKey: 'pluginInstances',
@@ -245,7 +252,7 @@ describe('the declared resource commands', () => {
     mockInstancesList.mockResolvedValue({ pluginInstances: [{ id: 1 }], selectedFields: ['id'], totalCount: 1 });
     const envelope = await jobsCommand.handler({ subcommand: null, operands: {}, options: {}, expanded: {} } as never);
     expect(envelope.status).toBe('ok');
-    await builtin_plugininstance(['--all', '--table', '--limit', '5']);
+    await plugininstance_words(['--all', '--table', '--limit', '5']);
     expect(process.exitCode).toBe(0);
     expect(mockInstancesList).toHaveBeenLastCalledWith({ all: true, table: true, limit: '5' });
     const { commandUsage_render } = await import('../src/core/commandUsage.js');
@@ -253,10 +260,10 @@ describe('the declared resource commands', () => {
   });
 
   it('refuses a bare option a subcommand does not take, and an unknown one bare, with the usage', async () => {
-    const before = await builtin_tag(['--all', 'inspect']);
+    const before = await tag_words(['--all', 'inspect']);
     expect(before.renderedErr).toContain("tag: inspect: option '--all' is not one inspect takes; usage: tag inspect");
     process.exitCode = 0;
-    const unknown = await builtin_tag(['--feed', '5536']);
+    const unknown = await tag_words(['--feed', '5536']);
     expect(unknown.renderedErr).toContain("tag: unrecognized option '--feed'; usage: tag [[--all]");
     expect(process.exitCode).toBe(1);
     expect(mockTagsList).not.toHaveBeenCalled();
@@ -264,17 +271,17 @@ describe('the declared resource commands', () => {
 
   it('takes a listing option given before list, as list\'s', async () => {
     mockTagsList.mockResolvedValue({ tags: [{ id: 1 }], selectedFields: ['id'], totalCount: 1 });
-    await builtin_tag(['--all', 'list', '--sort', 'name']);
+    await tag_words(['--all', 'list', '--sort', 'name']);
     expect(mockTagsList).toHaveBeenLastCalledWith({ all: true, sort: 'name' });
   });
 });
 
 /** The resource commands whose inspect takes a record's id. */
 const recordCases = [
-  { name: 'tag', title: 'Tag', noun: 'tag', builtin: builtin_tag, list: mockTagsList, fields: mockTagFields, listKey: 'tags' },
-  { name: 'workflow', title: 'Workflow', noun: 'workflow', builtin: builtin_workflow, list: mockWorkflowsList, fields: mockWorkflowFields, listKey: 'workflows' },
-  { name: 'pluginmeta', title: 'Plugin Meta', noun: 'plugin meta', builtin: builtin_pluginmeta, list: mockMetasList, fields: mockMetaFields, listKey: 'pluginMetas' },
-  { name: 'plugininstance', title: 'Plugin Instance', noun: 'plugin instance', builtin: builtin_plugininstance, list: mockInstancesList, fields: mockInstanceFields, listKey: 'pluginInstances' },
+  { name: 'tag', title: 'Tag', noun: 'tag', builtin: tag_words, list: mockTagsList, fields: mockTagFields, listKey: 'tags' },
+  { name: 'workflow', title: 'Workflow', noun: 'workflow', builtin: workflow_words, list: mockWorkflowsList, fields: mockWorkflowFields, listKey: 'workflows' },
+  { name: 'pluginmeta', title: 'Plugin Meta', noun: 'plugin meta', builtin: pluginmeta_words, list: mockMetasList, fields: mockMetaFields, listKey: 'pluginMetas' },
+  { name: 'plugininstance', title: 'Plugin Instance', noun: 'plugin instance', builtin: plugininstance_words, list: mockInstancesList, fields: mockInstanceFields, listKey: 'pluginInstances' },
 ] as const;
 
 describe.each(recordCases)('$name inspect <id>', ({ name, title, noun, builtin, list, fields, listKey }) => {
@@ -330,37 +337,37 @@ describe('compute inspect <id>', () => {
   it('filters the one read by id and shows that resource, or says there is none', async () => {
     mockComputeFields.mockResolvedValue(['id', 'name']);
     mockComputeList.mockResolvedValue({ ok: true, value: { resources: [{ id: 1, name: 'host' }, { id: 2, name: 'moc' }] } });
-    expect((await builtin_compute(['inspect', '2'])).status).toBe('ok');
+    expect((await compute_words(['inspect', '2'])).status).toBe('ok');
     expect(mockTable).toHaveBeenLastCalledWith([{ field: 'id', value: '2' }, { field: 'name', value: 'moc' }], ['field', 'value'], { title: { title: 'Compute 2', justification: 'center' } });
-    const missing = await builtin_compute(['inspect', '3']);
+    const missing = await compute_words(['inspect', '3']);
     expect(missing.renderedErr).toContain('compute inspect: no compute resource 3');
     expect(process.exitCode).toBe(1);
   });
 });
 
-describe('builtin_compute search', () => {
+describe('compute search', () => {
   it('keeps the compute resources a term matches, by name or by field:value', async () => {
     mockComputeList.mockResolvedValue({ ok: true, value: { resources: [{ id: 1, name: 'host', description: 'local' }, { id: 2, name: 'moc', description: 'cloud' }] } });
-    await builtin_compute(['search', 'mo']);
+    await compute_words(['search', 'mo']);
     expect(mockComputeRender).toHaveBeenLastCalledWith([{ id: 2, name: 'moc', description: 'cloud' }], { table: false, csv: false });
-    await builtin_compute(['search', 'description:LOC', '--table']);
+    await compute_words(['search', 'description:LOC', '--table']);
     expect(mockComputeRender).toHaveBeenLastCalledWith([{ id: 1, name: 'host', description: 'local' }], { table: true, csv: false });
   });
 });
 
-describe('builtin_plugininstance job verbs', () => {
+describe('plugininstance job verbs', () => {
   it.each(['cancel', 'delete', 'rm', 'output', 'parameters', 'params', 'log'])('%s names the /proc/jobs way', async (verb: string) => {
-    const envelope = await builtin_plugininstance([verb, '42']);
+    const envelope = await plugininstance_words([verb, '42']);
     expect(process.exitCode).toBe(1);
     expect(envelope.renderedErr).toContain('proc find 42');
   });
 });
 
-describe('builtin_group membership', () => {
+describe('group membership', () => {
   it('resolves a group name search through the collection query', async () => {
     mockGroupsList.mockResolvedValue({ groups: [], selectedFields: [], totalCount: 0 });
 
-    await builtin_group(['search', 'pacs_users']);
+    await group_words(['search', 'pacs_users']);
 
     expect(mockGroupsList).toHaveBeenCalledWith(
       expect.objectContaining({ search: 'name_icontains:pacs_users' }),
@@ -373,7 +380,7 @@ describe('builtin_group membership', () => {
       value: [{ id: 12, username: 'peter.hong' }],
     });
 
-    const envelope = await builtin_group(['members', 'pacs_users']);
+    const envelope = await group_words(['members', 'pacs_users']);
 
     expect(mockGroupReferenceResolve).toHaveBeenCalledWith('pacs_users');
     expect(mockGroupMembers).toHaveBeenCalledWith(7);
@@ -386,7 +393,7 @@ describe('builtin_group membership', () => {
   });
 
   it('inspects an exact group name as its CUBE identity', async () => {
-    const envelope = await builtin_group(['inspect', 'pacs_users']);
+    const envelope = await group_words(['inspect', 'pacs_users']);
 
     expect(mockGroupReferenceResolve).toHaveBeenCalledWith('pacs_users');
     expect(mockTable).toHaveBeenCalledWith(
@@ -407,7 +414,7 @@ describe('builtin_group membership', () => {
       value: { id: 13, username: 'joe.schmo' },
     });
 
-    const envelope = await builtin_group(['adduser', 'pacs_users', 'peter.hong', 'joe.schmo']);
+    const envelope = await group_words(['adduser', 'pacs_users', 'peter.hong', 'joe.schmo']);
 
     expect(mockGroupReferenceResolve).toHaveBeenCalledWith('pacs_users');
     expect(mockGroupUserAdd).toHaveBeenCalledWith(7, 'joe.schmo');
@@ -422,7 +429,7 @@ describe('builtin_group membership', () => {
 
   it('an add that changed nothing carries no caveat', async () => {
     mockGroupMembers.mockResolvedValue({ ok: true, value: [{ id: 12, username: 'peter.hong' }] });
-    const envelope = await builtin_group(['adduser', 'pacs_users', 'peter.hong']);
+    const envelope = await group_words(['adduser', 'pacs_users', 'peter.hong']);
     expect(envelope.rendered).toContain('already a member');
     expect(envelope.rendered).not.toContain('next login');
   });
@@ -433,7 +440,7 @@ describe('builtin_group membership', () => {
       .mockResolvedValueOnce({ ok: true, value: { id: 12, username: 'peter.hong' } })
       .mockResolvedValueOnce({ ok: false, error: 'Request failed with status code 403' });
 
-    const envelope = await builtin_group(['adduser', 'pacs_users', 'peter.hong', 'joe.schmo']);
+    const envelope = await group_words(['adduser', 'pacs_users', 'peter.hong', 'joe.schmo']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toContain('Added peter.hong');
@@ -447,7 +454,7 @@ describe('builtin_group membership', () => {
     mockGroupMembers.mockResolvedValue({ ok: true, value: [] });
     mockGroupUserRemove.mockResolvedValue({ ok: true, value: true });
 
-    const envelope = await builtin_group(['removeuser', '7', 'peter.hong']);
+    const envelope = await group_words(['removeuser', '7', 'peter.hong']);
 
     expect(mockGroupReferenceResolve).toHaveBeenCalledWith('7');
     expect(mockGroupUserRemove).not.toHaveBeenCalled();
@@ -461,7 +468,7 @@ describe('builtin_group membership', () => {
       error: "No group named 'pacs_users'.",
     });
 
-    const envelope = await builtin_group(['members', 'pacs_users']);
+    const envelope = await group_words(['members', 'pacs_users']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("No group named 'pacs_users'.");
@@ -474,7 +481,7 @@ describe('builtin_group membership', () => {
     });
     mockGroupUserRemove.mockResolvedValue({ ok: true, value: true });
 
-    const envelope = await builtin_group(['removeuser', '7', 'peter.hong']);
+    const envelope = await group_words(['removeuser', '7', 'peter.hong']);
 
     expect(mockGroupUserRemove).toHaveBeenCalledWith(7, 'peter.hong');
     expect(envelope.status).toBe('ok');
@@ -488,7 +495,7 @@ describe('builtin_group membership', () => {
     });
     mockGroupUserRemove.mockResolvedValue({ ok: true, value: true });
 
-    const envelope = await builtin_group(['removeuser', 'pacs_users', 'peter.hong', 'joe.schmo']);
+    const envelope = await group_words(['removeuser', 'pacs_users', 'peter.hong', 'joe.schmo']);
 
     expect(mockGroupReferenceResolve).toHaveBeenCalledWith('pacs_users');
     expect(mockGroupUserRemove).toHaveBeenCalledWith(7, 'peter.hong');
@@ -499,39 +506,39 @@ describe('builtin_group membership', () => {
   });
 });
 
-describe('builtin_compute', () => {
+describe('compute', () => {
   it('lists compute resources via computeList_render', async () => {
     mockComputeList.mockResolvedValue({ ok: true, value: { resources: [{ id: 1 }] } });
-    const envelope = await builtin_compute([]);
+    const envelope = await compute_words([]);
     expect(mockComputeRender).toHaveBeenCalled();
     expect(envelope.rendered).toContain('COMPUTE_RENDER');
   });
 
   it('surfaces a compute fetch failure as an error envelope', async () => {
     mockComputeList.mockResolvedValue({ ok: false });
-    const envelope = await builtin_compute(['list']);
+    const envelope = await compute_words(['list']);
     expect(process.exitCode).toBe(1);
     expect(envelope.status).toBe('error');
   });
 
   it('reports a listing error with a non-zero exit code', async () => {
     mockComputeList.mockRejectedValue(new Error('boom'));
-    const envelope = await builtin_compute(['list']);
+    const envelope = await compute_words(['list']);
     expect(process.exitCode).toBe(1);
     expect(envelope.renderedErr).toContain('boom');
   });
 
   it('inspects fields, or notes none', async () => {
     mockComputeFields.mockResolvedValue(['id']);
-    await builtin_compute(['inspect']);
+    await compute_words(['inspect']);
     expect(mockTable).toHaveBeenCalled();
     mockComputeFields.mockResolvedValue([]);
-    const envelope = await builtin_compute(['inspect']);
+    const envelope = await compute_words(['inspect']);
     expect(envelope.rendered).toContain('No fields');
   });
 
   it('rejects an unknown subcommand', async () => {
-    await builtin_compute(['frob']);
+    await compute_words(['frob']);
     expect(process.exitCode).toBe(1);
   });
 });

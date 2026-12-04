@@ -98,12 +98,6 @@ const aliasEntries: Map<string, AnyCommandDeclaration> = new Map();
 const listingOrder: { envelope: string[]; plain: string[]; help: string[] } = { envelope: [], plain: [], help: [] };
 
 /**
- * Every envelope handler registered, by name: the record the engine's
- * `ENVELOPE_HANDLERS` export names. Read through {@link envelopeHandler_get}.
- */
-export const ENVELOPE_HANDLERS: Readonly<Record<string, EnvelopeHandler>> = envelopeHandlers;
-
-/**
  * Every plain handler registered, by name: the record the engine's
  * `COMMAND_HANDLERS` export names. Read through {@link plainHandler_get}.
  */

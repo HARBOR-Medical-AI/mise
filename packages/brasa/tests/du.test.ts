@@ -1,7 +1,7 @@
 /**
  * @file Unit tests for the extracted `du` helpers.
  *
- * Covers the pure logic carved out of `builtin_du`: flag parsing against its declaration, size
+ * Covers the pure logic carved out of `du`: flag parsing against its declaration, size
  * formatting, and the per-directory size attribution walk. Cross-package and
  * IO dependencies are mocked so the module loads in isolation.
  *

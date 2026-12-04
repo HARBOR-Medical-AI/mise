@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 const { declaration_isParsed } = await import('../src/core/commandDeclaration.js');
 const { commandLine_parse } = await import('../src/core/commandParse.js');
@@ -26,7 +27,8 @@ const { echoCommand, printfCommand } = await import('../src/builtins/sys/echo.js
 const { killCommand, waitCommand } = await import('../src/builtins/sys/tasks.js');
 const { fgCommand, jobletsCommand } = await import('../src/builtins/sys/joblets.js');
 const { notesCommand } = await import('../src/builtins/sys/notes.js');
-const { dateCommand, builtin_date } = await import('../src/builtins/sys/date.js');
+const { dateCommand } = await import('../src/builtins/sys/date.js');
+const date_words = words_run(dateCommand);
 
 type Parsed = Awaited<ReturnType<typeof commandLine_parse>>;
 type Parsable = Parameters<typeof commandLine_parse>[0];
@@ -156,11 +158,11 @@ describe('each parses its line as it did', () => {
   });
 
   it('date refuses a format without its +, and reads one with it', async () => {
-    const refused: CommandEnvelope = await builtin_date(['%Y']);
+    const refused: CommandEnvelope = await date_words(['%Y']);
     expect(refused.status).toBe('error');
     expect(refused.renderedErr).toContain("date: '%Y': a format starts with +");
     expect(process.exitCode).toBe(1);
-    expect((await builtin_date(['+%Y', '-u'])).rendered).toMatch(/^\d{4}\n$/);
+    expect((await date_words(['+%Y', '-u'])).rendered).toMatch(/^\d{4}\n$/);
   });
 });
 

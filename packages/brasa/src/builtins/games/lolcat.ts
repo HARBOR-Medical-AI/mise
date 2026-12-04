@@ -12,7 +12,6 @@ import chalk from 'chalk';
 import { text_input } from './stdin.js';
 import { ansi_strip, CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** 24-bit colour whatever the host thinks of its terminal: every surface here renders it. */
 const paint: chalk.Chalk = new chalk.Instance({ level: 3 });
@@ -74,21 +73,6 @@ export const lolcatCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof LOLCAT_GRAMMAR>): Promise<CommandEnvelope> => lolcat_run(args.operands.text, args.options.spread, args.options.phase),
 });
-
-/**
- * `lolcat` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `lolcat`.
- * @returns The painted text, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_lolcat(['-p', '12', 'hello']);
- * ```
- */
-export async function builtin_lolcat(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(lolcatCommand, args);
-}
 
 /**
  * Paints the piped text, else the words, in a rainbow.

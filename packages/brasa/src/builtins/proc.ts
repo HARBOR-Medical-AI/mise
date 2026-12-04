@@ -5,12 +5,11 @@
  *
  * Key components:
  * - procCommand: the declaration.
- * - builtin_proc: the declaration run over words already split.
  * - procUniverseModel_build: the universe as the index holds it.
  *
  * Typical usage:
  * ```ts
- * await builtin_proc(['jobs', 'list', '--sort', 'erroredJobs', '--reverse']);
+ * await declaredCommand_run(procCommand, ['jobs', 'list', '--sort', 'erroredJobs', '--reverse']);
  * ```
  *
  * Dependencies: salsa's /proc index (roster, topology, warm-up); cumin's
@@ -35,7 +34,6 @@ import {
 import { procWatch_add, procWatch_remove, procWatch_list, watchSubject_parse, type ProcWatchEntry } from './procWatch.js';
 import { universeLayout_underWay, universeLayouts_warm } from '../chris/universeLayout.js';
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../core/commandDeclaration.js';
-import { declaredCommand_run } from '../core/commandParse.js';
 import { spinner } from '../lib/spinner.js';
 import { builtin_cd } from './fs/cd.js';
 import { feedIndexing_envelope } from './res/feed.diagram.js';
@@ -975,18 +973,3 @@ export const procCommand = command_declare({
     }
   },
 });
-
-/**
- * `proc` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `proc`.
- * @returns An envelope carrying the subcommand's output, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_proc(['stat']);
- * ```
- */
-export async function builtin_proc(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(procCommand, args);
-}

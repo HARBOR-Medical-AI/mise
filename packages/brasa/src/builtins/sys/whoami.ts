@@ -7,11 +7,10 @@
  *
  * Key components:
  * - idCommand, whoamiCommand, whereamiCommand: the declarations.
- * - builtin_id, builtin_whoami, builtin_whereami: each declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_whoami([]);
+ * await declaredCommand_run(whoamiCommand, []);
  * ```
  *
  * Dependencies: the session's context and identity (salsa, cumin).
@@ -25,7 +24,6 @@ import type { Result } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, POSIX_IDENTITY_MODEL_KIND, type CommandEnvelope, type PosixGroup, type PosixIdentityModel } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What an `id`, `whoami` or `whereami` line may hold: nothing after the command. */
 const IDENTITY_GRAMMAR = {} as const satisfies CommandGrammar;
@@ -183,33 +181,3 @@ export const whereamiCommand = command_declare({
   holds: [],
   handler: async (): Promise<CommandEnvelope> => whereami_run(),
 });
-
-/**
- * `id` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `id`: none.
- * @returns The identity, or the refusal of a bad line.
- */
-export async function builtin_id(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(idCommand, args);
-}
-
-/**
- * `whoami` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `whoami`: none.
- * @returns The username, or the refusal of a bad line.
- */
-export async function builtin_whoami(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(whoamiCommand, args);
-}
-
-/**
- * `whereami` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `whereami`: none.
- * @returns The CUBE URL, or the refusal of a bad line.
- */
-export async function builtin_whereami(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(whereamiCommand, args);
-}

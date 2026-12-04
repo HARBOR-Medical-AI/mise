@@ -8,12 +8,10 @@
  *
  * Key components:
  * - touchCommand: the declaration.
- * - builtin_touch: the declaration run over words already split.
  * - touch_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_touch(['--withContents', 'Hello!', 'greeting.txt']);
  * await touch_run({ paths: ['greeting.txt'], contents: 'Hello!' });
  * ```
  *
@@ -30,7 +28,6 @@ import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { errno_words, touch_render, vfs_fail, type VFSDispatcher, type VfsOutcome } from '@fnndsc/fond';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { hostDisk_refusal } from '../../core/hostGate.js';
 
 /** Outcome of one touch target, for the envelope model. */
@@ -140,16 +137,6 @@ export const touchCommand = command_declare({
     contentsFromFile: args.options.withContentsFromFile,
   }),
 });
-
-/**
- * `touch` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `touch`.
- * @returns The envelope from {@link touch_run}, or the refusal of a bad line.
- */
-export async function builtin_touch(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(touchCommand, args);
-}
 
 /**
  * Creates empty files or updates timestamps: the shared typed core behind

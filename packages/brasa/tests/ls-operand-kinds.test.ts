@@ -10,6 +10,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { Err, MemoryVfsProvider, Ok, VFSDispatcher, type Result, type VFSItem, type VFSProvider } from '@fnndsc/fond';
 import { EtcVfsProvider } from '@fnndsc/salsa';
 import { ansi_strip } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: jest.fn(async () => '/home/chris') } }));
 
@@ -45,7 +46,8 @@ dispatcher.provider_register(jobs);
 
 const { backend_install } = await import('../src/core/backend.js');
 backend_install({ id: 'test', session: { home_get: async (): Promise<string> => '/home/chris' }, vfs: { dispatcher, cache } } as never);
-const { builtin_ls } = await import('../src/builtins/fs/ls.js');
+const { lsCommand } = await import('../src/builtins/fs/ls.js');
+const ls_words = words_run(lsCommand);
 
 beforeEach((): void => {
   cache.cache_invalidate();
@@ -53,25 +55,25 @@ beforeEach((): void => {
 
 describe('ls of several operands, a mount whose files do not list', () => {
   it('draws /etc/passwd as a file before the folders', async () => {
-    const envelope = await builtin_ls(['-1', '/docs', '/etc/passwd']);
+    const envelope = await ls_words(['-1', '/docs', '/etc/passwd']);
     expect(ansi_strip(envelope.rendered)).toBe('passwd\n\n/docs:\nb.txt\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('draws a job\'s note and title as files, not as two feed blocks', async () => {
-    const envelope = await builtin_ls(['-1', '/jobs/feed_5/note', '/jobs/feed_5/title']);
+    const envelope = await ls_words(['-1', '/jobs/feed_5/note', '/jobs/feed_5/title']);
     expect(ansi_strip(envelope.rendered)).toBe('note\ntitle\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('names /etc/passwd alone as a file', async () => {
-    const envelope = await builtin_ls(['-1', '/etc/passwd']);
+    const envelope = await ls_words(['-1', '/etc/passwd']);
     expect(ansi_strip(envelope.rendered)).toBe('passwd\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('still heads a folder its parent names one', async () => {
-    const envelope = await builtin_ls(['-1', '/jobs/feed_5/note', '/jobs/feed_5/data']);
+    const envelope = await ls_words(['-1', '/jobs/feed_5/note', '/jobs/feed_5/data']);
     expect(ansi_strip(envelope.rendered)).toBe('note\n\n/jobs/feed_5/data:\nnote\ntitle\ndata/\n');
   });
 });

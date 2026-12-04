@@ -9,7 +9,6 @@
  *
  * Key components:
  * - plugininstanceCommand: the declaration, answered under each of its names.
- * - builtin_plugininstance: the declaration run over words already split.
  *
  * @module
  */
@@ -22,7 +21,6 @@ import type { PluginInstanceRow } from '../../api/models.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource } from './resourceRecord.js';
 
@@ -183,18 +181,3 @@ export const plugininstanceCommand = command_declare({
   },
   handler: plugininstance_run,
 });
-
-/**
- * `plugininstance` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `plugininstance`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_plugininstance(['search', 'status:started']);
- * ```
- */
-export async function builtin_plugininstance(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(plugininstanceCommand, args);
-}

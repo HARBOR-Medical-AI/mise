@@ -6,11 +6,10 @@
  *
  * Key components:
  * - contextCommand: the declaration.
- * - builtin_context: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_context([]);
+ * await declaredCommand_run(contextCommand, []);
  * ```
  *
  * Dependencies: salsa's context; chili's table.
@@ -24,7 +23,6 @@ import { SingleContext } from '@fnndsc/cumin';
 import { table_render } from '@fnndsc/chili/screen/screen.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** A single context key/value row for tabular display. */
 interface ContextRow {
@@ -55,16 +53,6 @@ export const contextCommand = command_declare({
   },
   handler: async (): Promise<CommandEnvelope> => context_run(),
 });
-
-/**
- * `context` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `context`: none.
- * @returns The context table, or the refusal of a bad line.
- */
-export async function builtin_context(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(contextCommand, args);
-}
 
 /**
  * Displays the current ChRIS context.
