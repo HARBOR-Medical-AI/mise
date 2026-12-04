@@ -399,26 +399,47 @@ export class TubeField {
    */
   private lamps_animate(now: number): void {
     const shown: Set<string> = new Set();
-    for (const { mesh: tubes, lamps, blinks } of this.sets) {
-      if ((lamps.size === 0 && blinks.size === 0) || !(tubes.material instanceof THREE.ShaderMaterial)) continue;
-      const born: number = Number(tubes.material.uniforms['born']?.value ?? now);
-      const cycle: number = Number(tubes.material.uniforms['cycle']?.value ?? 1);
-      const local: number = (((now - born) % cycle) + cycle) % cycle;
-      // Out of the cycle's last stretch every lamp fades back down.
-      const fade: number = Math.min(1, Math.max(0, (cycle - local) / LAMP_FADE_MS));
-      for (const [id, landed] of lamps) {
-        const since: number = local - landed;
-        this.lamp_paint(id, since < 0 ? 0 : fade, since >= 0 && since < LAMP_BLOOM_MS ? since / LAMP_BLOOM_MS : -1, shown);
-      }
-      // The stream's pulse lands every trip; a running stage flares then
-      // and dies back toward dark.
-      const trip: number = ((now % PULSE_TRIP_MS) + PULSE_TRIP_MS) % PULSE_TRIP_MS;
-      for (const id of blinks) {
-        if (lamps.has(id)) continue;
-        const decay: number = Math.max(0, 1 - trip / (PULSE_TRIP_MS * 0.8));
-        this.lamp_paint(id, decay * decay, trip < LAMP_BLOOM_MS ? trip / LAMP_BLOOM_MS : -1, shown);
-      }
+    for (const set of this.sets) {
+      this.setLamps_paint(set, now, shown);
     }
+    this.glows_prune(shown);
+  }
+
+  /**
+   * Paints one molecule set's replayed and blinking stage lamps for the current frame.
+   *
+   * @param set - The molecule's tube set.
+   * @param now - This frame's time.
+   * @param shown - Stages whose glow is lit this frame.
+   */
+  private setLamps_paint(set: TubeSet, now: number, shown: Set<string>): void {
+    const { mesh: tubes, lamps, blinks } = set;
+    if ((lamps.size === 0 && blinks.size === 0) || !(tubes.material instanceof THREE.ShaderMaterial)) return;
+    const born: number = Number(tubes.material.uniforms['born']?.value ?? now);
+    const cycle: number = Number(tubes.material.uniforms['cycle']?.value ?? 1);
+    const local: number = (((now - born) % cycle) + cycle) % cycle;
+    // Out of the cycle's last stretch every lamp fades back down.
+    const fade: number = Math.min(1, Math.max(0, (cycle - local) / LAMP_FADE_MS));
+    for (const [id, landed] of lamps) {
+      const since: number = local - landed;
+      this.lamp_paint(id, since < 0 ? 0 : fade, since >= 0 && since < LAMP_BLOOM_MS ? since / LAMP_BLOOM_MS : -1, shown);
+    }
+    // The stream's pulse lands every trip; a running stage flares then
+    // and dies back toward dark.
+    const trip: number = ((now % PULSE_TRIP_MS) + PULSE_TRIP_MS) % PULSE_TRIP_MS;
+    for (const id of blinks) {
+      if (lamps.has(id)) continue;
+      const decay: number = Math.max(0, 1 - trip / (PULSE_TRIP_MS * 0.8));
+      this.lamp_paint(id, decay * decay, trip < LAMP_BLOOM_MS ? trip / LAMP_BLOOM_MS : -1, shown);
+    }
+  }
+
+  /**
+   * Hides unlit lamp glows and releases any whose sphere is no longer drawn.
+   *
+   * @param shown - Stages whose glow is lit this frame.
+   */
+  private glows_prune(shown: ReadonlySet<string>): void {
     for (const [id, glow] of this.glows) {
       if (shown.has(id)) continue;
       glow.visible = false;

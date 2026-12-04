@@ -201,14 +201,31 @@ class Grid {
   touching(at: Vec3, radius: number): Placed[] {
     const out: Placed[] = [];
     const [cx, cy, cz] = [Math.floor(at[0] / this.size), Math.floor(at[1] / this.size), Math.floor(at[2] / this.size)];
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-      for (const placed of this.cells.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
-        const reach: number = radius + placed.particle.radius + STICK_GAP;
-        const d: number = Math.hypot(at[0] - placed.centre[0], at[1] - placed.centre[1], at[2] - placed.centre[2]);
-        if (d < reach) out.push(placed);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          this.cellTouching_append(out, this.cells.get(`${cx + dx},${cy + dy},${cz + dz}`), at, radius);
+        }
       }
     }
     return out;
+  }
+
+  /**
+   * Appends the placed balls in one grid cell that a ball of `radius` at `at` touches.
+   *
+   * @param out - Destination list of touched balls.
+   * @param cell - The placed balls in the cell, if any.
+   * @param at - The test centre.
+   * @param radius - The test ball's radius.
+   */
+  private cellTouching_append(out: Placed[], cell: ReadonlyArray<Placed> | undefined, at: Vec3, radius: number): void {
+    if (cell === undefined) return;
+    for (const placed of cell) {
+      const reach: number = radius + placed.particle.radius + STICK_GAP;
+      const d: number = Math.hypot(at[0] - placed.centre[0], at[1] - placed.centre[1], at[2] - placed.centre[2]);
+      if (d < reach) out.push(placed);
+    }
   }
 }
 

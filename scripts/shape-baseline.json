@@ -28,11 +28,6 @@
     "max-depth": 6,
     "sonarjs/cognitive-complexity": 8
   },
-  "packages/orrery": {
-    "complexity": 9,
-    "max-depth": 5,
-    "sonarjs/cognitive-complexity": 12
-  },
   "packages/stratus": {
     "complexity": 30,
     "max-depth": 2,

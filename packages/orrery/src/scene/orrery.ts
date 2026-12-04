@@ -1010,11 +1010,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
       this.draw(layout_ranked(this.graph.nodes), fit);
       return;
     }
-    let frozen: ReadonlySet<string> = this.frozen;
-    if (mode !== 'full' && frozen.size === 0) {
-      const standing: string[] = this.graph.nodes.map((node: N): string => node.id).filter((id: string): boolean => this.lastPositions.has(id));
-      if (standing.length > 0) frozen = new Set(standing);
-    }
+    const frozen: ReadonlySet<string> = this.frozen_resolve(mode);
     const settle: MoleculeSettle = moleculeScene_prepare(
       this.graph.nodes,
       this.projection === '2d' ? 2 : 3,
@@ -1034,11 +1030,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     // handful among thousands and must land in the same call, since the
     // flight that follows reads the meshes it draws.
     const small: boolean = settle.total * settle.moving < SLICE_MIN_WORK;
-    // A host that names its molecules (the universe) settles a big space
-    // as a hierarchy in a worker: molecules alone, then molecules as bodies.
-    // SPOKES and CLUMPS exist only there, at any size; a small galaxy
-    // settles on the page as it always has.
-    if ((!small || this.arrangement !== 'galaxy') && progress !== undefined && this.handlers.handoffKey !== undefined && this.frozen.size === 0) {
+    if (progress !== undefined && this.hierarchy_shouldRun(small)) {
       this.hierarchy_run(generation, fit, frozen, progress);
       return;
     }
@@ -1048,6 +1040,32 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
       return;
     }
     this.settle_slice(settle, generation, fit, progress);
+  }
+
+  /**
+   * Resolves the set of nodes held still for this settle: explicit frozen nodes, or standing nodes when `mode !== 'full'`.
+   *
+   * @param mode - The settle mode.
+   * @returns The frozen node ids.
+   */
+  private frozen_resolve(mode: SettleMode): ReadonlySet<string> {
+    if (mode === 'full' || this.frozen.size > 0) return this.frozen;
+    const standing: string[] = this.graph.nodes.map((node: N): string => node.id).filter((id: string): boolean => this.lastPositions.has(id));
+    return standing.length > 0 ? new Set(standing) : this.frozen;
+  }
+
+  /**
+   * Says whether this molecule settle should run through the hierarchy engine rather than flat on the page.
+   *
+   * @param small - Whether the settle's work fits in one frame.
+   * @returns True when the hierarchy engine should run.
+   */
+  private hierarchy_shouldRun(small: boolean): boolean {
+    // A host that names its molecules (the universe) settles a big space
+    // as a hierarchy in a worker: molecules alone, then molecules as bodies.
+    // SPOKES and CLUMPS exist only there, at any size; a small galaxy
+    // settles on the page as it always has.
+    return (!small || this.arrangement !== 'galaxy') && this.handlers.handoffKey !== undefined && this.frozen.size === 0;
   }
 
   /** @returns The physics of this settle: the standing terms, with the once-only ones over them. */

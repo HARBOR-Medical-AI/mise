@@ -112,24 +112,33 @@ export class PulseWave<N extends SpaceNode> {
     const selected: string | null = this.ports.selected();
     for (const [id, fireAt] of this.times) {
       peak = Math.max(peak, fireAt);
-      const mesh: THREE.Mesh | undefined = this.ports.mesh(id);
-      if (mesh === undefined || !(mesh.material instanceof THREE.MeshStandardMaterial)) continue;
-      const dt: number = elapsed - fireAt;
-      const flare: number =
-        dt >= 0 && dt <= WAVE_FLARE_MS ? Math.sin((dt / WAVE_FLARE_MS) * Math.PI) : 0;
-      // The flare pops in two channels at once: a cool color (white died on
-      // the butter of finished nodes) and a size swell.
-      mesh.scale.setScalar(1 + flare * 0.45);
-      if (flare > 0) {
-        mesh.material.emissive.copy(this.color);
-        mesh.material.emissiveIntensity = flare * 1.2;
-      } else {
-        mesh.material.emissive.setScalar(id === selected ? 1 : 0);
-        mesh.material.emissiveIntensity = id === selected ? 0.35 : 0;
-      }
+      this.meshFlare_paint(id, elapsed - fireAt, id === selected);
     }
     // A future start leaves the graph quiet through the gap, then loops.
     if (elapsed > peak + WAVE_FLARE_MS) this.startAt = this.renewal();
+  }
+
+  /**
+   * Paints one sphere's wave flare (scale swell and emissive flash) or its resting selection state.
+   *
+   * @param id - The node id.
+   * @param dt - Time in ms since the node's scheduled fire time.
+   * @param isSelected - Whether the node is currently selected.
+   */
+  private meshFlare_paint(id: string, dt: number, isSelected: boolean): void {
+    const mesh: THREE.Mesh | undefined = this.ports.mesh(id);
+    if (mesh === undefined || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
+    const flare: number = dt >= 0 && dt <= WAVE_FLARE_MS ? Math.sin((dt / WAVE_FLARE_MS) * Math.PI) : 0;
+    // The flare pops in two channels at once: a cool color (white died on
+    // the butter of finished nodes) and a size swell.
+    mesh.scale.setScalar(1 + flare * 0.45);
+    if (flare > 0) {
+      mesh.material.emissive.copy(this.color);
+      mesh.material.emissiveIntensity = flare * 1.2;
+    } else {
+      mesh.material.emissive.setScalar(isSelected ? 1 : 0);
+      mesh.material.emissiveIntensity = isSelected ? 0.35 : 0;
+    }
   }
 
   /** @returns The wall clock. */

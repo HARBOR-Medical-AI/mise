@@ -388,6 +388,31 @@ function bodyLinks_derive(nodes: ReadonlyArray<HierarchyNode>, byId: ReadonlyMap
 }
 
 /**
+ * Maps each molecule body (`group:<key>`) to the first anchor body it links with, and groups bodies by anchor.
+ *
+ * @param bodies - Every body.
+ * @param links - The body links.
+ * @returns Which anchor each molecule hangs from, and each anchor's molecules.
+ */
+function bodyFamily_derive(bodies: ReadonlyArray<SimNode>, links: ReadonlyArray<BodyLink>): BodyFamily {
+  const anchorOf: Map<string, string> = new Map();
+  for (const link of links) {
+    const sourceGroup: boolean = link.source.startsWith('group:');
+    if (sourceGroup !== link.target.startsWith('group:')) {
+      const group: string = sourceGroup ? link.source : link.target;
+      const anchor: string = sourceGroup ? link.target : link.source;
+      if (!anchorOf.has(group)) anchorOf.set(group, anchor);
+    }
+  }
+  const children: Map<string, SimNode[]> = new Map();
+  for (const body of bodies) {
+    const anchor: string | undefined = anchorOf.get(body.id);
+    if (anchor !== undefined) children.set(anchor, [...(children.get(anchor) ?? []), body]);
+  }
+  return { anchorOf, children };
+}
+
+/**
  * Starts the bodies near the answer: the anchors spread on a wide shell,
  * each unplaced body on a shell around the anchor it hangs from. A settle
  * that starts there needs a fraction of the ticks one from a heap does.
@@ -397,19 +422,7 @@ function bodyLinks_derive(nodes: ReadonlyArray<HierarchyNode>, byId: ReadonlyMap
  * @returns Which anchor each molecule hangs from, and each anchor's molecules.
  */
 function bodies_preplace(bodies: SimNode[], links: ReadonlyArray<BodyLink>): BodyFamily {
-  const anchorOf: Map<string, string> = new Map();
-  for (const link of links) {
-    if (link.source.startsWith('group:') !== link.target.startsWith('group:')) {
-      const group: string = link.source.startsWith('group:') ? link.source : link.target;
-      const anchor: string = link.source.startsWith('group:') ? link.target : link.source;
-      if (!anchorOf.has(group)) anchorOf.set(group, anchor);
-    }
-  }
-  const children: Map<string, SimNode[]> = new Map();
-  for (const body of bodies) {
-    const anchor: string | undefined = anchorOf.get(body.id);
-    if (anchor !== undefined) children.set(anchor, [...(children.get(anchor) ?? []), body]);
-  }
+  const family: BodyFamily = bodyFamily_derive(bodies, links);
   const area: number = bodies.reduce((sum: number, body: SimNode): number => sum + body.r * body.r, 0);
   const anchors: SimNode[] = bodies.filter((body: SimNode): boolean => !body.id.startsWith('group:'));
   anchors.forEach((anchor: SimNode, k: number): void => {
@@ -417,7 +430,7 @@ function bodies_preplace(bodies: SimNode[], links: ReadonlyArray<BodyLink>): Bod
     const [x, y, z] = shell_point(k, anchors.length, Math.sqrt(area) * 1.2 + 10);
     anchor.x = x; anchor.y = y; anchor.z = z;
   });
-  for (const [anchorId, around] of children) {
+  for (const [anchorId, around] of family.children) {
     const anchor: SimNode | undefined = bodies.find((body: SimNode): boolean => body.id === anchorId);
     const room: number = Math.sqrt(around.reduce((sum: number, body: SimNode): number => sum + body.r * body.r, 0)) * 1.4 + 2;
     around.forEach((body: SimNode, k: number): void => {
@@ -426,7 +439,7 @@ function bodies_preplace(bodies: SimNode[], links: ReadonlyArray<BodyLink>): Bod
       body.x = (anchor?.x ?? 0) + x; body.y = (anchor?.y ?? 0) + y; body.z = (anchor?.z ?? 0) + z;
     });
   }
-  return { anchorOf, children };
+  return family;
 }
 
 /**
@@ -590,6 +603,58 @@ function spokes_turn(
   }
 }
 
+/** Hierarchy nodes partitioned into grouped molecules and top-level anchors. */
+interface HierarchyPartition {
+  /** Every node by id. */
+  byId: Map<string, HierarchyNode>;
+  /** Grouped molecules by group key. */
+  groups: Map<string, HierarchyNode[]>;
+  /** Ungrouped top-level anchors. */
+  top: HierarchyNode[];
+}
+
+/**
+ * Partitions hierarchy nodes into grouped molecules and ungrouped top-level anchors.
+ *
+ * @param nodes - Every node.
+ * @returns Nodes by id, molecules by group key, and top-level anchors.
+ */
+function hierarchyNodes_partition(nodes: ReadonlyArray<HierarchyNode>): HierarchyPartition {
+  const byId: Map<string, HierarchyNode> = new Map(nodes.map((node: HierarchyNode): [string, HierarchyNode] => [node.id, node]));
+  const groups: Map<string, HierarchyNode[]> = new Map();
+  const top: HierarchyNode[] = [];
+  for (const node of nodes) {
+    if (node.group === null) top.push(node);
+    else groups.set(node.group, [...(groups.get(node.group) ?? []), node]);
+  }
+  return { byId, groups, top };
+}
+
+/**
+ * Combines each node's settled body position with its offset inside its molecule.
+ *
+ * @param nodes - Every node.
+ * @param byId - Every node by id.
+ * @param at - Settled bodies by id.
+ * @param offsets - Each grouped sphere's offset from its molecule's centre.
+ * @returns Every node's final position.
+ */
+function hierarchyPositions_assemble(
+  nodes: ReadonlyArray<HierarchyNode>,
+  byId: ReadonlyMap<string, HierarchyNode>,
+  at: ReadonlyMap<string, SimNode>,
+  offsets: ReadonlyMap<string, [number, number, number]>,
+): HierarchyPositions {
+  const positions: HierarchyPositions = {};
+  for (const node of nodes) {
+    const body: SimNode | undefined = at.get(bodyID_derive(byId, node.id));
+    const base: [number, number, number] = [body?.x ?? 0, body?.y ?? 0, body?.z ?? 0];
+    const offset: [number, number, number] = node.group === null ? [0, 0, 0] : (offsets.get(node.id) ?? [0, 0, 0]);
+    positions[node.id] = [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
+  }
+  return positions;
+}
+
 /**
  * Lays out a space as a hierarchy.
  *
@@ -611,13 +676,7 @@ export function hierarchy_layout(
   arrangement: HierarchyArrangement = 'clumps',
   randomFor: (key: string) => () => number = randomFor_key,
 ): HierarchyPositions {
-  const byId: Map<string, HierarchyNode> = new Map(nodes.map((node: HierarchyNode): [string, HierarchyNode] => [node.id, node]));
-  const groups: Map<string, HierarchyNode[]> = new Map();
-  const top: HierarchyNode[] = [];
-  for (const node of nodes) {
-    if (node.group === null) top.push(node);
-    else groups.set(node.group, [...(groups.get(node.group) ?? []), node]);
-  }
+  const { byId, groups, top } = hierarchyNodes_partition(nodes);
 
   // 1. Each molecule on its own.
   const shapes: MoleculeShapes = molecules_layout(groups, physics, randomFor, onProgress);
@@ -633,13 +692,7 @@ export function hierarchy_layout(
   if (arrangement === 'spokes') spokes_turn(groups, at, family.anchorOf, shapes.offsets);
 
   // 3. Every sphere at its body plus its offset.
-  const positions: HierarchyPositions = {};
-  for (const node of nodes) {
-    const body: SimNode | undefined = at.get(bodyID_derive(byId, node.id));
-    const base: [number, number, number] = [body?.x ?? 0, body?.y ?? 0, body?.z ?? 0];
-    const offset: [number, number, number] = node.group === null ? [0, 0, 0] : (shapes.offsets.get(node.id) ?? [0, 0, 0]);
-    positions[node.id] = [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
-  }
+  const positions: HierarchyPositions = hierarchyPositions_assemble(nodes, byId, at, shapes.offsets);
   onProgress(1);
   return positions;
 }

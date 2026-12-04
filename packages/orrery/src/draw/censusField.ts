@@ -86,6 +86,28 @@ export interface CensusHost {
   starsView(): { pixelRatio: number; heightPx: number; fovDeg: number };
 }
 
+/** One stage's built shell of jobs. */
+interface NodeShell {
+  /** The job positions on the shell. */
+  points: THREE.Vector3[];
+  /** The shell's radius around the stage. */
+  shellRadius: number;
+  /** Each job sphere's radius. */
+  memberRadius: number;
+  /** The next instance slot index. */
+  index: number;
+  /** The farthest reach of this shell from the cloud's centre. */
+  cloudRadius: number;
+}
+
+/** The census's built tube specs and deepest stage depth. */
+interface CensusConnections {
+  /** The job-to-job tube specs. */
+  specs: TubeSpec[];
+  /** The deepest parent stage depth. */
+  deepest: number;
+}
+
 /** Every job of every stage, drawn. */
 export class CensusField {
   private readonly host: CensusHost;
@@ -148,54 +170,115 @@ export class CensusField {
     for (const node of nodes) {
       // An anchor is nobody's job: a census of it would draw a shell of nothing.
       if (node.ghost === true) continue;
-      const n: number = Math.max(1, node.count);
-      const shellRadius: number = n === 1 ? 0 : node.radius * (1.6 + 0.55 * Math.cbrt(n));
-      const memberRadius: number = n === 1 ? node.radius : Math.max(0.06, Math.min(node.radius * 0.5, (2.2 * shellRadius) / Math.sqrt(n)));
-      const points: THREE.Vector3[] = [];
-      for (let k = 0; k < n; k++) {
-        const point: THREE.Vector3 = n === 1 ? node.position.clone() : fibonacciPoint_make(k, n, shellRadius).add(node.position);
-        points.push(point);
-        color.set(node.color);
-        if (starring) {
-          starred.push({ id: node.id, position: point, radius: memberRadius, color: color.clone(), dim: node.dim, ember: node.ember });
-        } else {
-          carrier.position.copy(point);
-          carrier.scale.setScalar(memberRadius);
-          carrier.updateMatrix();
-          instanced.setMatrixAt(index, carrier.matrix);
-          instanced.setColorAt(index, color);
-        }
-        this.memberIds.push(node.id);
-        this.memberPositions.push(point);
-        index += 1;
-        cloudRadius = Math.max(cloudRadius, center.distanceTo(point) + memberRadius);
-      }
-      shells.set(node.id, points);
-      shellRadii.set(node.id, memberRadius);
-      if (!starring && nodes.length <= CENSUS_GLOW_CAP) this.glow_add(node, shellRadius + memberRadius);
+      const shell = this.nodeShell_build(node, starring, center, instanced, starred, carrier, color, index);
+      index = shell.index;
+      cloudRadius = Math.max(cloudRadius, shell.cloudRadius);
+      shells.set(node.id, shell.points);
+      shellRadii.set(node.id, shell.memberRadius);
+      if (!starring && nodes.length <= CENSUS_GLOW_CAP) this.glow_add(node, shell.shellRadius + shell.memberRadius);
     }
-    if (starring) {
-      const view = this.host.starsView();
-      this.host.stars.draw(starred, view.pixelRatio, view.heightPx, view.fovDeg);
-    } else {
-      if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
-      this.made.thing_add(this.host.parent, instanced);
-      this.mesh = instanced;
-      this.base = instanced.instanceColor ? Float32Array.from(instanced.instanceColor.array) : null;
-    }
+    this.instances_finish(starring, instanced, starred);
 
     // Every job joins a job of its parent stage, and every connection
     // carries the feed's wave: drawn as spheres, by the tubes a feed wears
     // while there are few enough of them to draw; past that, and under
     // stars, by lines that carry the same wave — information still travels
     // down every one of them.
+    this.connections_draw(nodes, shells, shellRadii, starring, palette);
+    return { center, radius: cloudRadius };
+  }
+
+  /**
+   * Places one stage's shell of jobs into the instanced mesh or star list.
+   *
+   * @param node - The stage.
+   * @param starring - Whether jobs are drawn as stars.
+   * @param center - The cloud's centre.
+   * @param instanced - The instanced sphere mesh.
+   * @param starred - The star entries.
+   * @param carrier - Scratch transform carrier.
+   * @param color - Scratch colour.
+   * @param startIndex - Next instance slot.
+   * @returns The shell points, radii, next instance index, and farthest reach from the centre.
+   */
+  private nodeShell_build(
+    node: CensusNode,
+    starring: boolean,
+    center: THREE.Vector3,
+    instanced: THREE.InstancedMesh,
+    starred: StarEntry[],
+    carrier: THREE.Object3D,
+    color: THREE.Color,
+    startIndex: number,
+  ): NodeShell {
+    const n: number = Math.max(1, node.count);
+    const shellRadius: number = n === 1 ? 0 : node.radius * (1.6 + 0.55 * Math.cbrt(n));
+    const memberRadius: number = n === 1 ? node.radius : Math.max(0.06, Math.min(node.radius * 0.5, (2.2 * shellRadius) / Math.sqrt(n)));
+    const points: THREE.Vector3[] = [];
+    let index: number = startIndex;
+    let cloudRadius: number = 1;
+    for (let k = 0; k < n; k++) {
+      const point: THREE.Vector3 = n === 1 ? node.position.clone() : fibonacciPoint_make(k, n, shellRadius).add(node.position);
+      points.push(point);
+      color.set(node.color);
+      if (starring) {
+        starred.push({ id: node.id, position: point, radius: memberRadius, color: color.clone(), dim: node.dim, ember: node.ember });
+      } else {
+        carrier.position.copy(point);
+        carrier.scale.setScalar(memberRadius);
+        carrier.updateMatrix();
+        instanced.setMatrixAt(index, carrier.matrix);
+        instanced.setColorAt(index, color);
+      }
+      this.memberIds.push(node.id);
+      this.memberPositions.push(point);
+      index += 1;
+      cloudRadius = Math.max(cloudRadius, center.distanceTo(point) + memberRadius);
+    }
+    return { points, shellRadius, memberRadius, index, cloudRadius };
+  }
+
+  /**
+   * Commits the drawn jobs to the star field or the instanced sphere mesh.
+   *
+   * @param starring - Whether jobs are drawn as stars.
+   * @param instanced - The instanced sphere mesh.
+   * @param starred - The star entries.
+   */
+  private instances_finish(starring: boolean, instanced: THREE.InstancedMesh, starred: StarEntry[]): void {
+    if (starring) {
+      const view = this.host.starsView();
+      this.host.stars.draw(starred, view.pixelRatio, view.heightPx, view.fovDeg);
+      return;
+    }
+    if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
+    this.made.thing_add(this.host.parent, instanced);
+    this.mesh = instanced;
+    this.base = instanced.instanceColor ? Float32Array.from(instanced.instanceColor.array) : null;
+  }
+
+  /**
+   * Builds and draws the census's job-to-job tubes or wave-carrying lines.
+   *
+   * @param nodes - The stages.
+   * @param shells - Each stage's job positions.
+   * @param shellRadii - Each stage's job radius.
+   * @param starring - Whether jobs are drawn as stars.
+   * @param palette - The colours.
+   */
+  private connections_draw(
+    nodes: ReadonlyArray<CensusNode>,
+    shells: ReadonlyMap<string, THREE.Vector3[]>,
+    shellRadii: ReadonlyMap<string, number>,
+    starring: boolean,
+    palette: Palette,
+  ): void {
     const { specs, deepest } = connections_build(nodes, shells, shellRadii, palette);
     if (!starring && specs.length > 0 && specs.length <= CENSUS_TUBE_CAP) {
       this.host.tubes.census_build(specs, deepest);
     } else if (specs.length > 0) {
       this.host.tubes.censusLines_build(specs, deepest, starring ? { tint: 1, opacity: THREAD_OPACITY, additive: true } : { tint: 1, opacity: 0.35, additive: false });
     }
-    return { center, radius: cloudRadius };
   }
 
   /**
@@ -301,7 +384,32 @@ export function connections_build(
   shells: ReadonlyMap<string, THREE.Vector3[]>,
   shellRadii: ReadonlyMap<string, number>,
   palette: Palette,
-): { specs: TubeSpec[]; deepest: number } {
+): CensusConnections {
+  const depth_compute: (id: string) => number = censusDepth_reader(nodes);
+  const bright: THREE.Color = palette.edge.clone().lerp(new THREE.Color('#ffffff'), 0.45);
+  const specs: TubeSpec[] = [];
+  let deepest: number = 0;
+  for (const node of nodes) {
+    const mine: THREE.Vector3[] = shells.get(node.id) ?? [];
+    for (const parentId of node.parents) {
+      const theirs: THREE.Vector3[] | undefined = shells.get(parentId);
+      if (!theirs || theirs.length === 0) continue;
+      const width: number = Math.max(0.02, Math.min(shellRadii.get(node.id) ?? 0.1, shellRadii.get(parentId) ?? 0.1) * 0.34);
+      const parentDepth: number = depth_compute(parentId);
+      deepest = Math.max(deepest, parentDepth);
+      parentConnections_append(specs, mine, theirs, width, node.state === 'failed' ? palette.error : bright, tubeMode_derive(node.state), parentDepth * WAVE_STEP_MS);
+    }
+  }
+  return { specs, deepest };
+}
+
+/**
+ * Memoised stage depth reader over the census nodes.
+ *
+ * @param nodes - The stages.
+ * @returns Depth of a stage by id.
+ */
+function censusDepth_reader(nodes: ReadonlyArray<CensusNode>): (id: string) => number {
   const byId: Map<string, CensusNode> = new Map(nodes.map((node: CensusNode): [string, CensusNode] => [node.id, node]));
   const depth: Map<string, number> = new Map();
   const depth_compute = (id: string, seen: Set<string> = new Set()): number => {
@@ -314,24 +422,33 @@ export function connections_build(
     depth.set(id, d);
     return d;
   };
-  const bright: THREE.Color = palette.edge.clone().lerp(new THREE.Color('#ffffff'), 0.45);
-  const specs: TubeSpec[] = [];
-  let deepest: number = 0;
-  for (const node of nodes) {
-    const mine: THREE.Vector3[] = shells.get(node.id) ?? [];
-    for (const parentId of node.parents) {
-      const theirs: THREE.Vector3[] | undefined = shells.get(parentId);
-      if (!theirs || theirs.length === 0) continue;
-      const width: number = Math.max(0.02, Math.min(shellRadii.get(node.id) ?? 0.1, shellRadii.get(parentId) ?? 0.1) * 0.34);
-      const start: number = depth_compute(parentId) * WAVE_STEP_MS;
-      deepest = Math.max(deepest, depth_compute(parentId));
-      for (let k = 0; k < mine.length; k++) {
-        const to: THREE.Vector3 | undefined = mine[k];
-        const from: THREE.Vector3 | undefined = theirs.length === mine.length ? theirs[k] : theirs[k % theirs.length];
-        if (from === undefined || to === undefined) continue;
-        specs.push({ from, to, width, color: node.state === 'failed' ? palette.error : bright, mode: tubeMode_derive(node.state), start });
-      }
-    }
+  return (id: string): number => depth_compute(id);
+}
+
+/**
+ * Appends the job-to-job tube specs between a stage's shell and one parent stage's shell.
+ *
+ * @param specs - Destination spec list.
+ * @param mine - Child stage's job positions.
+ * @param theirs - Parent stage's job positions.
+ * @param width - Tube width.
+ * @param color - Tube colour.
+ * @param mode - Tube wave mode.
+ * @param start - Wave start offset in ms.
+ */
+function parentConnections_append(
+  specs: TubeSpec[],
+  mine: ReadonlyArray<THREE.Vector3>,
+  theirs: ReadonlyArray<THREE.Vector3>,
+  width: number,
+  color: THREE.Color,
+  mode: number,
+  start: number,
+): void {
+  for (let k = 0; k < mine.length; k++) {
+    const to: THREE.Vector3 | undefined = mine[k];
+    const from: THREE.Vector3 | undefined = theirs.length === mine.length ? theirs[k] : theirs[k % theirs.length];
+    if (from === undefined || to === undefined) continue;
+    specs.push({ from, to, width, color, mode, start });
   }
-  return { specs, deepest };
 }
