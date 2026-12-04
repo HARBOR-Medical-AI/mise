@@ -63,6 +63,7 @@
   "open": "writer",
   "table": "reader",
   "three": "reader",
+  "undici": "reader",
   "ws": "reader",
   "zod": "reader"
 }

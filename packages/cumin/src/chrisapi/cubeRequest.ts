@@ -21,13 +21,45 @@
  * const bytes: ArrayBuffer = await cubeBody_bytes(answer, 'the file');
  * ```
  *
- * Dependencies: none beyond Node's fetch, AbortController, web streams and `node:stream`.
+ * Dependencies: Node's fetch, AbortController, web streams and `node:stream`;
+ * `undici`'s proxy agent, so the proxy named in the environment
+ * (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) is used as chrisapi's requests use it.
  *
  * @module
  */
 
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+
+import { EnvHttpProxyAgent, type Dispatcher } from 'undici';
+
+/** The proxy names read from the environment, as chrisapi's requests read them. */
+const PROXY_NAMES: readonly string[] = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy'];
+
+/** The proxy agent made for the environment last seen, and what that environment named. */
+let proxyHeld: { readonly named: string; readonly agent: Dispatcher | undefined } | null = null;
+
+/**
+ * How a request reaches CUBE: through the proxy the environment names
+ * (`HTTPS_PROXY` or `HTTP_PROXY`, unless `NO_PROXY` names the host), or
+ * directly when none is named. The agent is made again only when those
+ * names change. It follows no redirect itself.
+ *
+ * @returns The proxy agent, or undefined for fetch's own direct way.
+ *
+ * @example
+ * ```ts
+ * const dispatcher: Dispatcher | undefined = proxy_pick();
+ * ```
+ */
+function proxy_pick(): Dispatcher | undefined {
+  const named: string = PROXY_NAMES.map((name: string): string => `${name}=${process.env[name] ?? ''}`).join('\n');
+  if (proxyHeld?.named !== named) {
+    const proxied: boolean = PROXY_NAMES.slice(0, 4).some((name: string): boolean => (process.env[name] ?? '').trim() !== '');
+    proxyHeld = { named, agent: proxied ? new EnvHttpProxyAgent() : undefined };
+  }
+  return proxyHeld.agent;
+}
 
 /** How long a body may fall silent before the request is abandoned. */
 export const BODY_STALL_MS: number = 120_000;
@@ -158,7 +190,7 @@ export async function cubeBody_release(response: Response): Promise<void> {
  * @param ask - Where, what, the credential and the limits.
  * @returns CUBE's answer, whatever its status but a redirect; the caller reads or releases the body.
  * @throws {Error} When the address is refused, CUBE answers with a redirect
- *   (its body released), the answer does not begin in time, or fetch fails
+ *   (its body released, its status as the error's `redirect`), the answer does not begin in time, or fetch fails
  *   (its error, carrying the network's cause).
  *
  * @example
@@ -181,14 +213,17 @@ export async function cube_send(ask: CubeAsk): Promise<CubeAnswer> {
     : null;
   let response: Response;
   try {
-    response = await fetch(address.href, { method: ask.method ?? 'GET', headers, body: ask.body, redirect: 'manual', signal });
+    const init: RequestInit = { method: ask.method ?? 'GET', headers, body: ask.body, redirect: 'manual', signal };
+    const dispatcher: Dispatcher | undefined = proxy_pick();
+    response = await fetch(address.href, dispatcher === undefined ? init : Object.assign(init, { dispatcher }));
   } finally {
     // The wait is for the answer to begin; a body that flows is watched for silence instead.
     if (timer !== null) clearTimeout(timer);
   }
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
     await cubeBody_release(response);
-    throw new Error(`CUBE answered ${ask.what} with a redirect (HTTP ${String(response.status)}), which was not followed; ${ask.what} goes only to CUBE's own address, at ${address.origin}`);
+    // The status rides on the error as `redirect` (not `status`, which callers read as a refusal).
+    throw Object.assign(new Error(`CUBE answered ${ask.what} with a redirect (HTTP ${String(response.status)}), which was not followed; ${ask.what} goes only to CUBE's own address, at ${address.origin}`), { redirect: response.status });
   }
   return { address, response, request_abort: (reason: Error): void => { controller.abort(reason); } };
 }

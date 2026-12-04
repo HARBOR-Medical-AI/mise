@@ -13,6 +13,7 @@ let mockRuntimeOutputErr: jest.Mock;
 
 jest.mock('@fnndsc/cumin', () => ({
   authToken_get: (...args: unknown[]): Promise<unknown> => mockGetAuthToken(...args),
+  apiRoot_parse: (raw: string): URL => (jest.requireActual('@fnndsc/cumin') as { apiRoot_parse: (raw: string) => URL }).apiRoot_parse(raw),
   ChRISPlugin: class {
     client_get(): Promise<unknown> { return mockClientGet(); }
     plugin_registerWithAdmin(...args: unknown[]): Promise<unknown> { return mockRegisterWithAdmin(...args); }

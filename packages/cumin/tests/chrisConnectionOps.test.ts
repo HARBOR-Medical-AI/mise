@@ -318,6 +318,17 @@ describe('connection_connectWithToken', () => {
     expect(errorStack.messagesOfType_has('error')).toBe(false);
   });
 
+  it('says a redirect CUBE answered the check with, by its status, never asking the network again', async () => {
+    // Were the status lost, the probe would run and its word (ECONNREFUSED here) would replace CUBE's answer.
+    const conn: ChRISConnection = connection_make({ files: {} }, 'ECONNREFUSED');
+    mockClientCreate.mockReturnValue({});
+    mockTokenVerify.mockRejectedValue(Object.assign(new Error('CUBE answered the token check with a redirect (HTTP 302), which was not followed'), { response: { status: 302 } }));
+    const outcome = await conn.connection_connectWithToken(options);
+    expect(outcome.connected).toBe(false);
+    expect(outcome.reason).toContain('refused the token for chris');
+    expect(outcome.reason).toContain('HTTP 302');
+  });
+
   it('a CUBE that does not answer the check is said to be silent, never to have refused the token', async () => {
     const store: FakeStore = { files: {} };
     const conn: ChRISConnection = connection_make(store, null);

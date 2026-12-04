@@ -123,6 +123,30 @@ describe('what runs of a ChRIS', () => {
     expect(asked).not.toContain('https://cube.example.org/api/v1/?limit=100&offset=100');
     expect(pageNext_resolve('https://cube.example.org/api/v1/', '?offset=100', 'https://cube.example.org/api/v1/groups/7/users/?limit=100')).toBe('https://cube.example.org/api/v1/groups/7/users/?offset=100');
   });
+
+  it('ends a list at an empty next link, and refuses a page CUBE names twice, never looping', async () => {
+    const nextNaming = (next: string): { get: HttpGet; asked: string[] } => {
+      const asked: string[] = [];
+      const get: HttpGet = async (url, auth) => {
+        asked.push(url);
+        if (url === 'https://porter.example.org/healthz') return { status: 200, body: { ok: true, sessions: 0, version: '0.9.11' } };
+        if (auth === null) return { status: 401, body: null };
+        if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next: null, results: [{ id: 7, name: 'all_users' }] } };
+        if (url === 'https://cube.example.org/api/v1/groups/7/users/?limit=100') return { status: 200, body: { next, results: [{ user_id: 3, user_username: 'rudolph', user_email: 'r@example.org' }] } };
+        if (url === 'https://cube.example.org/api/v1/groups/7/users/?offset=100') return { status: 200, body: { next: '?limit=100', results: [] } };
+        return url.startsWith('https://cube.example.org/') ? { status: 200, body: {} } : { status: 404, body: null };
+      };
+      return { get, asked };
+    };
+    const empty = nextNaming('');
+    expect((await chrisLive_read(CHRIS, SECRETS, empty.get)).accounts?.map((one) => one.username)).toEqual(['rudolph']);
+    expect(empty.asked.filter((url: string): boolean => url.includes('/groups/7/users/'))).toHaveLength(1);
+    for (const next of ['?limit=100', '?offset=100']) {
+      const looping = nextNaming(next);
+      expect(await chrisLive_read(CHRIS, SECRETS, looping.get)).toMatchObject({ accounts: null, accountsWhy: expect.stringContaining('as its own next page') });
+      expect(looping.asked.filter((url: string): boolean => url.includes('/groups/7/users/')).length).toBeLessThanOrEqual(2);
+    }
+  });
 });
 
 describe('what a deploy would do', () => {

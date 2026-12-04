@@ -15,6 +15,7 @@ const mockImport = jest.fn();
 
 jest.mock('@fnndsc/cumin', () => ({
   authToken_get: (...a: unknown[]): unknown => mockAuthToken(...a),
+  apiRoot_parse: (raw: string): URL => (jest.requireActual('@fnndsc/cumin') as { apiRoot_parse: (raw: string) => URL }).apiRoot_parse(raw),
   chrisConnection: {
     client_get: (...a: unknown[]): unknown => mockClientGet(...a),
     chrisURL_get: (...a: unknown[]): unknown => mockUrlGet(...a),

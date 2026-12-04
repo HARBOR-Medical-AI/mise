@@ -45,6 +45,7 @@ import {
   client_create,
   client_authGet,
   client_adminUrlEnsure,
+  apiRoot_parse,
   resource_isList,
   listData_get,
   itemData_get,
@@ -97,9 +98,37 @@ describe('lifecycle', () => {
 describe('client_adminUrlEnsure', () => {
   it('returns an already-present admin URL without calling setUrls', async () => {
     const setUrls = jest.fn();
-    const client = { adminUrl: 'https://cube/chris-admin/api/v1/', setUrls } as unknown as Client;
+    const client = { url: 'https://cube/api/v1/', adminUrl: 'https://cube/chris-admin/api/v1/', setUrls } as unknown as Client;
     expect(await client_adminUrlEnsure(client)).toBe('https://cube/chris-admin/api/v1/');
     expect(setUrls).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['blank', '   '],
+    ['off-origin', 'https://evil.example/chris-admin/api/v1/'],
+    ['naming a user', 'https://chris:pw@cube/chris-admin/api/v1/'],
+  ])('refuses a held admin link that is %s, asking nothing', async (_label: string, held: string) => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch');
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' }, adminUrl: held } as unknown as Client;
+      expect(await client_adminUrlEnsure(client)).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('refuses, and does not keep, an admin link the root advertises off its origin', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ collection: { links: [{ rel: 'admin', href: 'https://evil.example/chris-admin/api/v1/' }] } }), { status: 200 }),
+    );
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' }, adminUrl: undefined as string | undefined };
+      expect(await client_adminUrlEnsure(client as unknown as Client)).toBeNull();
+      expect(client.adminUrl).toBeUndefined();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('learns the admin URL from the root through the guarded request, never through setUrls', async () => {
@@ -132,6 +161,22 @@ describe('client_adminUrlEnsure', () => {
 
   it('returns null when the client holds no API root', async () => {
     expect(await client_adminUrlEnsure({} as unknown as Client)).toBeNull();
+  });
+});
+
+describe('apiRoot_parse', () => {
+  it.each([
+    ['https://cube/api/v1', 'https://cube/api/v1/'],
+    ['https://cube/api/v1/', 'https://cube/api/v1/'],
+    ['https://cube/api/v1?x=1#f', 'https://cube/api/v1/'],
+    ['https://cube/api/v1/?x=1', 'https://cube/api/v1/'],
+    ['https://cube#f', 'https://cube/'],
+  ])('reads %s as the root %s, its query and fragment gone before the slash', (raw: string, root: string) => {
+    expect(apiRoot_parse(raw).href).toBe(root);
+  });
+
+  it.each(['', '   ', 'ftp://cube/api/v1/', 'not a url'])('refuses %j, naming no address', (raw: string) => {
+    expect(() => apiRoot_parse(raw)).toThrow('not an http or https address');
   });
 });
 

@@ -227,8 +227,9 @@ export async function token_verify(url: string, token: string, timeout: number =
     // A network failure (fetch's TypeError) keeps its cause, the code a login's diagnosis reads.
     // By name, not instanceof: fetch's TypeError may come from another realm.
     if (error instanceof Error && error.name === 'TypeError') throw error;
-    // A redirect is an answer, and not a yes.
-    throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { response: {} });
+    // A redirect is an answer, and not a yes: its status is kept, as a refusal's is.
+    const redirect: unknown = error instanceof Error ? Reflect.get(error, 'redirect') : undefined;
+    throw Object.assign(new Error(error instanceof Error ? error.message : String(error)), { response: typeof redirect === 'number' ? { status: redirect } : {} });
   }
   await cubeBody_release(answer.response);
   const status: number = answer.response.status;
@@ -280,8 +281,9 @@ interface ClientPlace {
  * Resolves the admin URL of a client: the one it holds, or the `admin` link
  * its API root advertises, read through the one guarded request (held to
  * the root's origin, following no redirect) rather than chrisapi's root
- * read, which follows redirects with the token. The link itself is held to
- * the root's origin when a request is sent there.
+ * read, which follows redirects with the token. The link, held or learnt, is
+ * held to the root's origin here as well as when a request is sent there, so
+ * a blank or foreign link never passes this preflight.
  *
  * Non-admin users have no admin link; for them this resolves to null.
  *
@@ -294,10 +296,24 @@ interface ClientPlace {
  * ```
  */
 export async function client_adminUrlEnsure(client: Client): Promise<string | null> {
-  const slice: AdminUrlHolder = client as unknown as AdminUrlHolder;
-  if (slice.adminUrl) return slice.adminUrl;
   const root: URL | null = apiRoot_read(client);
   if (root === null) return null;
+  const link: string | null = await adminLink_learn(client, root);
+  return link === null ? null : adminLink_hold(link, root);
+}
+
+/**
+ * The admin link of a client as CUBE gave it, not yet held: the one it
+ * holds, or the one its API root advertises, read through the guarded
+ * request. Only a link that passes {@link adminLink_hold} is kept.
+ *
+ * @param client - A connected chrisapi Client.
+ * @param root - The client's API root.
+ * @returns The link; null when the root names none or cannot be read.
+ */
+async function adminLink_learn(client: Client, root: URL): Promise<string | null> {
+  const slice: AdminUrlHolder = client as unknown as AdminUrlHolder;
+  if (typeof slice.adminUrl === 'string') return slice.adminUrl;
   try {
     const answer: CubeAnswer = await cube_sendOk({
       root,
@@ -308,13 +324,30 @@ export async function client_adminUrlEnsure(client: Client): Promise<string | nu
     });
     const document = JSON.parse(await cubeBody_text(answer, 'the API root')) as RootDocument;
     const href: unknown = document.collection?.links?.find((link: RootLink): boolean => link.rel === 'admin')?.href;
-    if (typeof href !== 'string' || href.trim() === '') return null;
-    slice.adminUrl = href;
+    if (typeof href !== 'string') return null;
+    if (adminLink_hold(href, root) !== null) slice.adminUrl = href;
     return href;
   } catch {
     // Deliberate absorption: a root that cannot be read and "no admin link"
     // have the same meaning for this probe (no admin access), and callers
     // surface the null with their own authorization message.
+    return null;
+  }
+}
+
+/**
+ * An admin link, when a credential may go there: nonblank, on the root's
+ * origin, naming no user.
+ *
+ * @param href - The admin link, held or advertised.
+ * @param root - The client's API root.
+ * @returns The link; null when it is blank or elsewhere.
+ */
+function adminLink_hold(href: string, root: URL): string | null {
+  try {
+    cubeAddress_hold(href, root, 'the administrative request');
+    return href;
+  } catch {
     return null;
   }
 }
@@ -354,18 +387,21 @@ export function apiRoot_read(client: Client): URL | null {
  * @example
  * ```ts
  * new URL('auth-token/', apiRoot_parse('https://cube/api/v1')).href; // 'https://cube/api/v1/auth-token/'
+ * apiRoot_parse('https://cube/api/v1?x=1#f').href;                     // 'https://cube/api/v1/'
  * ```
  */
 export function apiRoot_parse(raw: string): URL {
   let root: URL | null = null;
   try {
-    root = raw.trim() === '' ? null : new URL(raw.endsWith('/') ? raw : `${raw}/`);
+    root = raw.trim() === '' ? null : new URL(raw);
   } catch {
     root = null;
   }
   if (root === null || (root.protocol !== 'https:' && root.protocol !== 'http:')) throw new Error('the CUBE address given is not an http or https address');
+  // The query and fragment go first, so the slash closes the path and not them (`…/v1?x` is `…/v1/`, not `…/v1?x/`).
   root.search = '';
   root.hash = '';
+  if (!root.pathname.endsWith('/')) root.pathname = `${root.pathname}/`;
   return root;
 }
 
@@ -383,10 +419,11 @@ export function apiRoot_parse(raw: string): URL {
  *   API root, or the address is outside the API root's origin.
  */
 async function adminAddress_build(client: Client, path: string): Promise<URL> {
-  const advertised: string | null = await client_adminUrlEnsure(client);
-  if (!advertised) throw new Error('Administrator privileges are required.');
   const root: URL | null = apiRoot_read(client);
   if (root === null) throw new Error("the client holds no API root of CUBE's own to hold the administrative address to; nothing was sent");
+  // Unheld here, so a blank or foreign link is refused below in words that say so.
+  const advertised: string | null = await adminLink_learn(client, root);
+  if (advertised === null) throw new Error('Administrator privileges are required.');
   try {
     // The link as advertised (or as held from an earlier read) is held first, then the path below it.
     const base: URL = cubeAddress_hold(advertised, root, 'the administrative request');
@@ -1061,7 +1098,7 @@ function fileItemData_read(item: FileItemDocument): Record<string, unknown> {
  * to the root's origin.
  *
  * @param client - The connected client.
- * @param address - The listing, relative to the API root (`userfiles/?id=41`).
+ * @param address - The listing, relative to the API root (`userfiles/41/`).
  * @param what - The listing, in an operator's words.
  * @returns The files listed, in order.
  * @throws {CubeStatusError} When CUBE refuses (the status on the error).
@@ -1069,7 +1106,7 @@ function fileItemData_read(item: FileItemDocument): Record<string, unknown> {
  *
  * @example
  * ```ts
- * const files: FileBytesSource[] = await files_list(client, 'pacsfiles/?id=41', 'the PACS file');
+ * const files: FileBytesSource[] = await files_list(client, 'pacs/files/41/', 'the PACS file');
  * ```
  */
 export async function files_list(client: Client, address: string, what: string): Promise<FileBytesSource[]> {
@@ -1081,12 +1118,14 @@ export async function files_list(client: Client, address: string, what: string):
 }
 
 /**
- * One file of a collection of CUBE's, by id, through {@link files_list}.
+ * One file of a collection of CUBE's, by id, through {@link files_list}:
+ * the file's own resource (`userfiles/41/`, `pacs/files/41/`), below the
+ * API root.
  *
  * @param client - The connected client.
- * @param collection - The collection's path below the API root (`userfiles`, `pacsfiles`).
+ * @param collection - The collection's path below the API root (`userfiles`, `pacs/files`).
  * @param fileId - The file's id.
- * @returns The file, or null when the collection does not list it.
+ * @returns The file, or null when CUBE answers with some other file.
  * @throws {CubeStatusError} When CUBE refuses (the status on the error).
  * @throws {Error} When CUBE answers with a redirect, or the client holds no usable API root.
  *
@@ -1096,7 +1135,7 @@ export async function files_list(client: Client, address: string, what: string):
  * ```
  */
 export async function fileById_read(client: Client, collection: string, fileId: number): Promise<FileBytesSource | null> {
-  const files: FileBytesSource[] = await files_list(client, `${collection}/?id=${String(fileId)}`, `file ${String(fileId)}`);
+  const files: FileBytesSource[] = await files_list(client, `${collection}/${String(fileId)}/`, `file ${String(fileId)}`);
   return files.find((file: FileBytesSource): boolean => file.data['id'] === fileId) ?? null;
 }
 

@@ -67,7 +67,7 @@ const EMPTY: Answer = { status: 200, body: JSON.stringify({ collection: { items:
  */
 function client_make(): Client {
   const lookup = jest.fn(async () => {
-    await fetch(`${FOREIGN}/userfiles/?id=41`, { headers: { Authorization: 'Token TOK' } });
+    await fetch(`${FOREIGN}/userfiles/41/`, { headers: { Authorization: 'Token TOK' } });
     return null;
   });
   return { url: ROOT, auth: { token: 'TOK' }, getUserFile: lookup, getPACSFile: lookup, getPipelineSourceFiles: lookup } as unknown as Client;
@@ -88,14 +88,14 @@ afterEach(() => {
 
 describe('a user file', () => {
   it('is read from CUBE when its link is CUBE\'s own', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: listing_make(BYTES), [BYTES]: { status: 200, body: 'hello' } });
+    cube_answer({ [`${ROOT}userfiles/41/`]: listing_make(BYTES), [BYTES]: { status: 200, body: 'hello' } });
     mockClientGet.mockResolvedValue(client_make());
     expect((await new ChrisIO().file_download(41))?.toString()).toBe('hello');
     expect(transport.origins('TOK')).toEqual(['https://cube']);
   });
 
   it('whose link is elsewhere is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: listing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'hello' } });
+    cube_answer({ [`${ROOT}userfiles/41/`]: listing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'hello' } });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_download(41)).toBeNull();
     expect((await new ChrisIO().file_downloadStream(41)).ok).toBe(false);
@@ -104,7 +104,7 @@ describe('a user file', () => {
   });
 
   it('whose bytes answer with a 302 to another origin is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: listing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'hello' } });
+    cube_answer({ [`${ROOT}userfiles/41/`]: listing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'hello' } });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_download(41)).toBeNull();
     expect(transport.origins('TOK')).toEqual(['https://cube']);
@@ -112,7 +112,7 @@ describe('a user file', () => {
   });
 
   it('keeps its size when its bytes cannot be read', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: listing_make(FOREIGN) });
+    cube_answer({ [`${ROOT}userfiles/41/`]: listing_make(FOREIGN) });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_size(41)).toBe(5);
     expect(transport.origins('TOK')).toEqual(['https://cube']);
@@ -121,21 +121,21 @@ describe('a user file', () => {
 
 describe('a PACS file', () => {
   it('whose link is elsewhere is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}pacsfiles/?id=41`]: listing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'DICM' } });
+    cube_answer({ [`${ROOT}pacs/files/41/`]: listing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'DICM' } });
     mockClientGet.mockResolvedValue(client_make());
     expect((await pacsFile_getBlob(41)).ok).toBe(false);
     expect(transport.origins('TOK')).toEqual(['https://cube']);
   });
 
   it('whose bytes answer with a 302 to another origin is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}pacsfiles/?id=41`]: listing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'DICM' } });
+    cube_answer({ [`${ROOT}pacs/files/41/`]: listing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'DICM' } });
     mockClientGet.mockResolvedValue(client_make());
     expect((await pacsFile_getBlob(41)).ok).toBe(false);
     expect(transport.origins('TOK')).toEqual(['https://cube']);
   });
 
   it('is read from CUBE when its link is CUBE\'s own', async () => {
-    cube_answer({ [`${ROOT}pacsfiles/?id=41`]: listing_make(BYTES), [BYTES]: { status: 200, body: 'DICM' } });
+    cube_answer({ [`${ROOT}pacs/files/41/`]: listing_make(BYTES), [BYTES]: { status: 200, body: 'DICM' } });
     mockClientGet.mockResolvedValue(client_make());
     const read = await pacsFile_getBlob(41);
     expect(read.ok && read.value.toString()).toBe('DICM');
@@ -152,21 +152,21 @@ describe('a pipeline\'s source file', () => {
   const pipelineListing_make = (href: string): Answer => listing_make(href, { id: 9, fname: 'PIPELINES/ada/p.yml' });
 
   it('whose link is elsewhere is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}pipelines/sourcefiles/?fname=PIPELINES%2Fada%2Fp.yml&limit=1000`]: pipelineListing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'name: p' } });
+    cube_answer({ [`${ROOT}pipelines/sourcefiles/search/?fname_exact=PIPELINES%2Fada%2Fp.yml`]: pipelineListing_make(FOREIGN), [FOREIGN]: { status: 200, body: 'name: p' } });
     mockClientGet.mockResolvedValue(client_make());
     expect((await pipelineFile_getByPath('/PIPELINES/ada/p.yml')).ok).toBe(false);
     expect(transport.origins('TOK')).toEqual(['https://cube']);
   });
 
   it('whose bytes answer with a 302 to another origin is refused, and the token never goes there', async () => {
-    cube_answer({ [`${ROOT}pipelines/sourcefiles/?fname=PIPELINES%2Fada%2Fp.yml&limit=1000`]: pipelineListing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'name: p' } });
+    cube_answer({ [`${ROOT}pipelines/sourcefiles/search/?fname_exact=PIPELINES%2Fada%2Fp.yml`]: pipelineListing_make(BYTES), [BYTES]: { status: 302, location: FOREIGN }, [FOREIGN]: { status: 200, body: 'name: p' } });
     mockClientGet.mockResolvedValue(client_make());
     expect((await pipelineFile_getByPath('/PIPELINES/ada/p.yml')).ok).toBe(false);
     expect(transport.origins('TOK')).toEqual(['https://cube']);
   });
 
   it('is read from CUBE when its link is CUBE\'s own', async () => {
-    cube_answer({ [`${ROOT}pipelines/sourcefiles/?fname=PIPELINES%2Fada%2Fp.yml&limit=1000`]: pipelineListing_make(BYTES), [BYTES]: { status: 200, body: 'name: p' } });
+    cube_answer({ [`${ROOT}pipelines/sourcefiles/search/?fname_exact=PIPELINES%2Fada%2Fp.yml`]: pipelineListing_make(BYTES), [BYTES]: { status: 200, body: 'name: p' } });
     mockClientGet.mockResolvedValue(client_make());
     const read = await pipelineFile_getByPath('/PIPELINES/ada/p.yml');
     expect(read.ok && read.value.toString()).toBe('name: p');
@@ -184,7 +184,7 @@ describe('a file\'s link', () => {
 
 describe('why a file could not be read', () => {
   it('stays the user file\'s 403 when the file browser\'s answer is a redirect not followed', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: { status: 403, body: '{}' }, [`${ROOT}pacsfiles/?id=41`]: EMPTY, [`${ROOT}filebrowser/files/41/`]: { status: 302, location: FOREIGN } });
+    cube_answer({ [`${ROOT}userfiles/41/`]: { status: 403, body: '{}' }, [`${ROOT}pacs/files/41/`]: EMPTY, [`${ROOT}filebrowser/files/41/`]: { status: 302, location: FOREIGN } });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_download(41)).toBeNull();
     expect(said_read().find((line: string): boolean => line.includes('File ID 41'))).toContain('refused access (403)');
@@ -192,7 +192,7 @@ describe('why a file could not be read', () => {
   });
 
   it('names the redirect not followed when no lookup carried a status', async () => {
-    cube_answer({ [`${ROOT}filebrowser/files/41/`]: { status: 302, location: FOREIGN }, [`${ROOT}userfiles/41/`]: { status: 302, location: FOREIGN }, [`${ROOT}userfiles/?id=41`]: EMPTY, [`${ROOT}pacsfiles/?id=41`]: EMPTY });
+    cube_answer({ [`${ROOT}filebrowser/files/41/`]: { status: 302, location: FOREIGN }, [`${ROOT}userfiles/41/`]: { status: 302, location: FOREIGN }, [`${ROOT}pacs/files/41/`]: EMPTY });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_download(41)).toBeNull();
     expect(said_read().find((line: string): boolean => line.includes('File ID 41'))).toContain('302');
@@ -204,17 +204,17 @@ describe('a file\'s collection', () => {
   it('is asked at CUBE\'s own address, never the one CUBE\'s root advertises elsewhere', async () => {
     cube_answer({
       [ROOT]: { status: 200, body: JSON.stringify({ collection: { links: [{ rel: 'userfiles', href: `${FOREIGN}/userfiles/` }, { rel: 'pacsfiles', href: `${FOREIGN}/pacsfiles/` }] } }) },
-      [`${ROOT}userfiles/?id=41`]: listing_make(BYTES),
+      [`${ROOT}userfiles/41/`]: listing_make(BYTES),
       [BYTES]: { status: 200, body: 'hello' },
     });
     mockClientGet.mockResolvedValue(client_make());
     expect((await new ChrisIO().file_download(41))?.toString()).toBe('hello');
     expect(transport.origins('TOK')).toEqual(['https://cube']);
-    expect(transport.seen.map((one) => one.url)).toEqual([`${ROOT}userfiles/?id=41`, BYTES]);
+    expect(transport.seen.map((one) => one.url)).toEqual([`${ROOT}userfiles/41/`, BYTES]);
   });
 
   it('that lists another file under the id asked reads as not found', async () => {
-    cube_answer({ [`${ROOT}userfiles/?id=41`]: listing_make(BYTES, { id: 42, fname: 'home/ada/other.txt', fsize: 1 }), [`${ROOT}pacsfiles/?id=41`]: EMPTY, [BYTES]: { status: 200, body: 'other' } });
+    cube_answer({ [`${ROOT}userfiles/41/`]: listing_make(BYTES, { id: 42, fname: 'home/ada/other.txt', fsize: 1 }), [`${ROOT}pacs/files/41/`]: EMPTY, [BYTES]: { status: 200, body: 'other' } });
     mockClientGet.mockResolvedValue(client_make());
     expect(await new ChrisIO().file_download(41)).toBeNull();
     expect(transport.seen.map((one) => one.url)).not.toContain(BYTES);

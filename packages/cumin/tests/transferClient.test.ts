@@ -88,7 +88,7 @@ async function bytes_serve(input: unknown, init?: RequestInit): Promise<Response
   const asker: { who: string; double: ClientDouble } | undefined = doubles.get(token);
   const id: number = Number(/files\/(\d+)\//.exec(String(input))?.[1]);
   if (asker === undefined) return new Response('', { status: 401 });
-  const lookup: RegExpExecArray | null = /userfiles\/\?id=(\d+)$/.exec(String(input));
+  const lookup: RegExpExecArray | null = /userfiles\/(\d+)\/$/.exec(String(input));
   if (lookup !== null) {
     const asked: number = Number(lookup[1]);
     asker.double.looked.push(asked);

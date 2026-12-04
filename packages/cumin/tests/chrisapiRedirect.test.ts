@@ -9,7 +9,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { token_verify } from '../src/chrisapi/adapter';
 
 /** One request a server was handed: its path, and the token it carried. */
@@ -88,7 +88,8 @@ describe('the token check, redirected by CUBE', () => {
   it('follows no redirect to another host: the token reaches nobody else, and the check fails as an answer', async () => {
     const failed: unknown = await token_verify(`${cube.origin}/api/v1/`, 'TOK').catch((error: unknown) => error);
     expect(failed).toBeInstanceOf(Error);
-    expect((failed as { response?: unknown }).response).toBeDefined();
+    expect((failed as { response?: { status?: number } }).response?.status).toBe(302);
+    expect((failed as Error).message).toContain('HTTP 302');
     expect(cube.seen).toEqual([{ path: '/api/v1/users/', authorization: 'Token TOK' }]);
     expect(elsewhere.seen).toEqual([]);
   });
@@ -106,5 +107,68 @@ describe('the token check, redirected by CUBE', () => {
 
   it('says there was no server response when CUBE does not answer in time', async () => {
     await expect(token_verify(`${cube.origin}/silent/api/v1/`, 'TOK', 50)).rejects.toThrow(/^No server response!$/);
+  });
+});
+
+describe('the token check, through the proxy the environment names', () => {
+  const saved: Record<string, string | undefined> = {};
+  const NAMES: readonly string[] = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy'];
+  /** The hosts the proxy was asked to reach (CONNECT), in order. */
+  const tunnelled: string[] = [];
+  let proxy: Server;
+  let proxyOrigin: string = '';
+
+  beforeAll(async () => {
+    // A proxy as undici asks one: CONNECT to the host, then the request itself through the tunnel.
+    proxy = createServer((_request: IncomingMessage, response: ServerResponse): void => { response.writeHead(405).end(); });
+    proxy.on('connect', (request: IncomingMessage, client: Socket, head: Buffer): void => {
+      tunnelled.push(request.url ?? '');
+      const [host, port] = (request.url ?? '').split(':');
+      const upstream: Socket = connect(Number(port), host, (): void => {
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        upstream.write(head);
+        upstream.pipe(client);
+        client.pipe(upstream);
+      });
+      upstream.on('error', (): void => { client.destroy(); });
+      client.on('error', (): void => { upstream.destroy(); });
+    });
+    await new Promise<void>((resolve: () => void): void => { proxy.listen(0, '127.0.0.1', resolve); });
+    proxyOrigin = `http://127.0.0.1:${String((proxy.address() as AddressInfo).port)}`;
+  });
+
+  afterAll(async () => {
+    proxy.closeAllConnections();
+    await new Promise<void>((resolve: () => void): void => { proxy.close((): void => resolve()); });
+  });
+
+  beforeEach(() => {
+    tunnelled.length = 0;
+    for (const name of NAMES) { saved[name] = process.env[name]; Reflect.deleteProperty(process.env, name); }
+  });
+
+  afterEach(() => {
+    for (const name of NAMES) {
+      const value: string | undefined = saved[name];
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
+  });
+
+  it('goes through HTTP_PROXY to CUBE, and still follows no redirect CUBE answers with', async () => {
+    process.env['HTTP_PROXY'] = proxyOrigin;
+    await expect(token_verify(`${cube.origin}/refuse/api/v1/`, 'TOK')).rejects.toThrow('HTTP 401');
+    expect(tunnelled).toEqual([cube.origin.replace('http://', '')]);
+    expect(cube.seen).toEqual([{ path: '/refuse/api/v1/users/', authorization: 'Token TOK' }]);
+    await expect(token_verify(`${cube.origin}/api/v1/`, 'TOK')).rejects.toThrow('redirect');
+    expect(elsewhere.seen).toEqual([]);
+  });
+
+  it('goes directly to a host NO_PROXY names', async () => {
+    process.env['HTTP_PROXY'] = proxyOrigin;
+    process.env['NO_PROXY'] = '127.0.0.1';
+    await expect(token_verify(`${cube.origin}/refuse/api/v1/`, 'TOK')).rejects.toThrow('HTTP 401');
+    expect(cube.seen).toEqual([{ path: '/refuse/api/v1/users/', authorization: 'Token TOK' }]);
+    expect(tunnelled).toEqual([]);
   });
 });

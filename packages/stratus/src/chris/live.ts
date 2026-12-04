@@ -142,15 +142,20 @@ export function pageNext_resolve(api: string, next: string, current: string = ap
  */
 async function pages_walk(api: string, first: string, auth: { user: string; password: string }, get: HttpGet): Promise<{ results: unknown[] } | { why: string }> {
   const results: unknown[] = [];
+  const seen: Set<string> = new Set();
   let next: string | null = first;
   while (next !== null) {
+    // A page asked twice is a loop CUBE's links make, never an end.
+    if (seen.has(next)) return { why: `CUBE named ${new URL(next).pathname} as its own next page` };
+    seen.add(next);
     const answered = await get(next, auth);
     if (answered === null || answered.status !== 200) return { why: `${new URL(next).pathname} answered ${answered?.status ?? 'nothing'}` };
     const read = page_read(answered.body);
     results.push(...read.results);
     // CUBE names its next page by the address it was asked at, which behind the proxy may be plain http: the path is
     // kept and the origin is the one the public reaches.
-    if (read.next === null) { next = null; continue; }
+    // An empty link would read as the page it came on: it ends the list, like none.
+    if (read.next === null || read.next.trim() === '') { next = null; continue; }
     const resolved: string | null = pageNext_resolve(api, read.next, next);
     // The link is not repeated: it may carry a user, or name another host.
     if (resolved === null) return { why: `CUBE named a next page off its own origin (${new URL(api).origin})` };

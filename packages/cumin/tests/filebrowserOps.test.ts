@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 /**
- * Stands CUBE in at its own address: a listing (an address with a query) is
+ * Stands CUBE in at its own address: a lookup (a PACS file, a pipeline search) is
  * answered with `files`, and a file's bytes with `body`.
  *
  * @param body - The bytes, or null for CUBE answering 500.
@@ -111,7 +111,7 @@ function cube_serve(body: string | null, files: Array<Record<string, unknown>> |
   fetchSpy?.mockRestore();
   fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request): Promise<Response> => {
     asked.push(String(input));
-    if (new URL(String(input)).search !== '') {
+    if (/\/(pacs\/files\/\d+|pipelines\/sourcefiles\/search)\//.test(String(input))) {
       if (files === null) return new Response(null, { status: 404 });
       const items = files.map((fields: Record<string, unknown>) =>
         ({ data: Object.entries(fields).map(([name, value]) => ({ name, value })), links: [{ rel: 'file_resource', href }] }));
@@ -136,7 +136,7 @@ describe('pacsFile_getBlob / pacsFile_getText', () => {
     const result = await pacsFile_getBlob(1);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.toString('binary')).toBe('DICM\x00\x01\xff');
-    expect(asked).toEqual(['https://cube/api/v1/pacsfiles/?id=1', 'https://cube/api/v1/files/1/f']);
+    expect(asked).toEqual(['https://cube/api/v1/pacs/files/1/', 'https://cube/api/v1/files/1/f']);
   });
 
   it('gives CUBE ten minutes to begin sending a PACS file, not the client\'s 30 s', () => {
@@ -178,7 +178,7 @@ describe('pipelineFile_getByPath / pipelineFile_getTextByPath', () => {
     const result = await pipelineFile_getByPath('/PIPELINES/u/target.yml');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.toString()).toBe('yaml: content');
-    expect(asked[0]).toBe('https://cube/api/v1/pipelines/sourcefiles/?fname=PIPELINES%2Fu%2Ftarget.yml&limit=1000');
+    expect(asked[0]).toBe('https://cube/api/v1/pipelines/sourcefiles/search/?fname_exact=PIPELINES%2Fu%2Ftarget.yml');
   });
 
   it('errors when no fname matches', async () => {

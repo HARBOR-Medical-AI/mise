@@ -116,7 +116,25 @@ export async function cubeToken_mint(
     const rejected: boolean = response.status === 400 || response.status === 401 || response.status === 403;
     return { token: null, why: rejected ? 'rejected' : 'unavailable', reason: response.status === 400 || response.status === 401 ? 'CUBE refused the login' : `CUBE answered ${String(response.status)}` };
   }
-  const body: unknown = await response.json();
+  return mintedToken_read(response);
+}
+
+/**
+ * The token in an accepted login's answer, read within the login's deadline.
+ *
+ * @param response - CUBE's 2xx answer to the login.
+ * @returns The token, or why there is none: a body that stalls past the
+ *   deadline, is not JSON, or names no token is CUBE not answering, never a
+ *   crash of the caller.
+ */
+async function mintedToken_read(response: MintAnswer): Promise<TokenMint> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error: unknown) {
+    await response.body?.cancel().catch((): void => undefined);
+    return { token: null, why: 'unavailable', reason: `CUBE did not finish answering the login: ${error instanceof Error ? error.message : String(error)}` };
+  }
   const token: unknown = typeof body === 'object' && body !== null ? (body as { token?: unknown }).token : undefined;
   if (typeof token !== 'string' || token.length === 0) {
     return { token: null, why: 'unavailable', reason: 'CUBE answered without a token' };

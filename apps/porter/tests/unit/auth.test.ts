@@ -39,6 +39,16 @@ describe('cubeToken_mint', () => {
     expect((await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', answer(200, { detail: 'odd' }))).reason).toBe('CUBE answered without a token');
   });
 
+  it('says CUBE did not finish answering when the body stalls past the deadline after a 200, never throwing', async () => {
+    const stalled: FetchLike = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async (): Promise<unknown> => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); },
+    })) as unknown as FetchLike;
+    const minted = await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', stalled);
+    expect(minted).toEqual({ token: null, why: 'unavailable', reason: 'CUBE did not finish answering the login: The operation was aborted due to timeout' });
+  });
+
   it('reports an unreachable CUBE', async () => {
     const down: FetchLike = jest.fn(async () => { throw new Error('ECONNREFUSED'); }) as unknown as FetchLike;
     expect((await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', down)).reason).toBe('CUBE unreachable: ECONNREFUSED');

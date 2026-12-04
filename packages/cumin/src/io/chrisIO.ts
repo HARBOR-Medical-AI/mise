@@ -16,45 +16,26 @@ import {
   itemStatus_probe,
   type DeleteAnswer,
 } from "./holderIO.js";
-import { userFilesUrl_build } from "./holderRequest.js";
 import { file_uploadReceipted as fileReceipted_upload, type UploadReceipt } from "./holderUpload.js";
 import { localPath_upload, type LocalFileStore } from "./localUpload.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import {
-  client_userFileUpload,
   filebrowserFile_get,
-  itemData_get,
   resource_invoke,
   fileById_read,
   type FileBytesSource,
   type Client,
   type FileBrowserFolder,
-  type UserFile,
-  shape_build,
-  type Shape,
 } from "../chrisapi/adapter.js";
 import { errorStack } from "../error/errorStack.js";
 import { IStorageProvider } from "./io.js";
 import { Err, Ok, Result } from "../utils/result.js";
-import { STREAM_STALL_MS, stream_watchStalls, upload_watchStalls, type UploadWatch } from "./streamWatch.js";
+import { STREAM_STALL_MS, stream_watchStalls } from "./streamWatch.js";
 import type { Readable } from "node:stream";
 
 export type { UploadReceipt } from "./holderUpload.js";
 export type { LocalFileStore } from "./localUpload.js";
-
-/**
- * UserFile data with fname field.
- */
-interface UserFileData {
-  fname?: string | null;
-  [key: string]: unknown;
-}
-
-/** A file's data where its name is read: through a default, so nothing is read unchecked. */
-const USER_FILE_DATA_SHAPE: Shape<UserFileData> = shape_build<UserFileData>('a file')(
-  ['fname', 'string?|null'],
-);
 
 /**
  * Response from getFileStream method.
@@ -113,23 +94,6 @@ function streamSize_read(response: FileStreamResponse): number | undefined {
     response.headers?.["content-length"] ||
     response.headers?.["Content-Length"];
   return typeof lengthHeader === "string" ? parseInt(lengthHeader, 10) : undefined;
-}
-
-/**
- * The full path an upload is stored at: the directory without a leading
- * slash (CUBE's paths have none), then the filename.
- *
- * @param uploadDir - The directory to upload to, with or without leading and trailing slashes.
- * @param filename - The name of the file.
- * @returns The path, filename included.
- */
-function uploadPath_build(uploadDir: string, filename: string): string {
-  // ChRIS API expects paths WITHOUT leading slash
-  // upload_path should be the FULL PATH including filename
-  const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
-  return normalizedUploadDir.endsWith('/')
-    ? normalizedUploadDir + filename
-    : normalizedUploadDir + '/' + filename;
 }
 
 export class ChrisIO {
@@ -234,7 +198,7 @@ export class ChrisIO {
       refusal = httpStatus_extract(error);
     }
     try {
-      const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacsfiles', fileId);
+      const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacs/files', fileId);
       if (pacsFile) return { file: pacsFile, refusal: null };
     } catch (error: unknown) {
       refusal ??= httpStatus_extract(error);
@@ -406,87 +370,12 @@ export class ChrisIO {
   }
 
   /**
-   * Uploads a file to ChRIS.
-   *
-   * The upload has no deadline as a whole; it fails when it has made no
-   * progress for `STREAM_STALL_MS`, with a sentence saying how far it got.
-   *
-   * @param fileBlob - The file content as a Blob.
-   * @param uploadDir - The directory path in ChRIS to upload to.
-   * @param filename - The name of the file to create.
-   * @returns A Promise resolving to true on success, false on failure.
-   */
-  async file_upload(fileBlob: Blob, uploadDir: string, filename: string): Promise<boolean> {
-    const client: Client | null = await this.client_get();
-    if (!client) {
-      console.error("ChRIS client is not initialized");
-      return false;
-    }
-
-    try {
-      const fullPath: string = uploadPath_build(uploadDir, filename);
-
-      // No deadline on the whole upload (CUBE takes bytes at about 0.4 MB/s,
-      // so any fixed one fails a healthy large file): the watch fails it when
-      // it stops moving, abandons the request, and says how far it got.
-      const watch: UploadWatch = upload_watchStalls(fileBlob, filename, STREAM_STALL_MS);
-      const abandon: AbortController = new AbortController();
-      watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
-      let uploaded: Record<string, unknown>;
-      try {
-        uploaded = await client_userFileUpload(client, { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal });
-      } finally {
-        watch.stop();
-      }
-
-      // ChRIS may rename the file to avoid collisions (e.g. world.txt → world_XXXXXXX.txt)
-      // when the path was recently deleted and not yet committed. Renaming
-      // it back is right THEN and catastrophic when the path is genuinely
-      // occupied: a write onto a path the store already holds leaves a row
-      // CUBE's own API cannot serve, and one such row makes every listing
-      // of that folder fail (docs/CUBE-gaps.adoc). So the rename happens
-      // only when the wanted path is free, and a check that cannot answer
-      // counts as occupied — the safe reading, since the cost of guessing
-      // wrong is the operator's folder.
-      const actualFname: string = typeof uploaded.fname === 'string' ? uploaded.fname : '';
-      const normalizedActual: string = actualFname.startsWith('/') ? actualFname.substring(1) : actualFname;
-      if (!normalizedActual || normalizedActual === fullPath) return true;
-      const free: boolean = await this.path_isFree(client, fullPath, normalizedActual);
-      if (!free) {
-        errorStack.stack_push(
-          'warning',
-          `'${fullPath}' already exists — the upload landed as '${actualFname}' rather than overwriting it`,
-        );
-        return true;
-      }
-      try {
-        const userFile: UserFile | null = typeof uploaded.id === 'number' ? await client.getUserFile(uploaded.id) : null;
-        if (userFile === null) throw new Error('CUBE did not name the uploaded file');
-        await userFile.put({ upload_path: fullPath });
-      } catch (renameErr: unknown) {
-        const renameMsg: string = renameErr instanceof Error ? renameErr.message : String(renameErr);
-        errorStack.stack_push('warning', `Uploaded as '${actualFname}' — rename to '${fullPath}' failed: ${renameMsg}`);
-        // Don't fail the upload — file was uploaded, just at wrong name
-      }
-
-      return true;
-    } catch (error: unknown) {
-      const errorMsg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push(
-        "error",
-        `Failed to upload file ${filename} to ${uploadDir}: ${errorMsg}`
-      );
-      return false;
-    }
-  }
-
-  /**
    * Uploads a file and answers what CUBE stored, without touching it after.
    *
-   * {@link file_upload} answers only yes or no, and on a name CUBE changed
-   * it may rename the file back. A caller that goes on to act on the file
-   * (to move it, or to delete it) needs to know which file it is: its id,
-   * and the path it actually landed at, which is not always the one asked.
+   * A caller that goes on to act on the file (to move it, or to delete it)
+   * needs to know which file it is: its id, and the path it actually landed
+   * at, which is not always the one asked (CUBE may suffix the name). The
+   * name is never changed back here.
    *
    * @param fileBlob - The file content.
    * @param uploadDir - The ChRIS folder to upload into.
@@ -545,36 +434,6 @@ export class ChrisIO {
     if (asked.value === "accepted") return Ok(true);
     errorStack.stack_push("error", `The delete of file ID ${String(fileId)} was asked and CUBE gave no reply: it may or may not be gone`);
     return Err<boolean>();
-  }
-
-  /**
-   * Whether a path is free to be written to.
-   *
-   * Asked by exact name rather than by listing the folder: one request, and
-   * it still answers when the folder's own listing is broken. Anything the
-   * server will not answer counts as occupied.
-   *
-   * @param client - The connected client.
-   * @param wanted - The path a write wants, without a leading slash.
-   * @param mine - The path the just-uploaded file currently occupies, which
-   *   is not a collision with itself.
-   * @returns True when nothing else holds the path.
-   */
-  private async path_isFree(client: Client, wanted: string, mine: string): Promise<boolean> {
-    try {
-      // listing-bound: one exact path can only be held by one file; five is
-      // room for a server that answers loosely, not a page of a collection.
-      const held = await client.getUserFiles({ limit: 5, fname_exact: wanted });
-      const items: unknown[] = held.getItems() ?? [];
-      for (const item of items) {
-        const fname: string = itemData_get(item as never, USER_FILE_DATA_SHAPE)?.fname ?? '';
-        const normalized: string = fname.startsWith('/') ? fname.substring(1) : fname;
-        if (normalized !== mine) return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   /**
@@ -750,30 +609,6 @@ export class ChrisIO {
     return localPath_upload(this.storageProvider, localPath, remotePath, store, folderName);
   }
 
-  /**
-   * Performs a dummy upload for testing purposes.
-   * @returns A Promise resolving to true on success, or null if client is missing.
-   */
-  async dummy_upload(): Promise<boolean | null> {
-    const client: Client | null = await this.client_get();
-    if (!client) {
-      return null;
-    }
-    
-    // dummy_upload is deprecated/test logic, fixing for compilation
-    const data: { upload_path: string } = {
-      upload_path: this.chrisFolder,
-    };
-
-    const fileContent: string = "This is a test file";
-    const fileData: string = JSON.stringify(fileContent);
-    const uploadFileBlob: Blob = new Blob([fileData], {
-      type: "application/json",
-    });
-    const filename: string = "dummy.json";
-    
-    return await this.file_upload(uploadFileBlob, this.chrisFolder, filename);
-  }
 }
 
 /**

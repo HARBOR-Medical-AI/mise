@@ -1,7 +1,7 @@
 /**
  * @file ChrisIO.file_downloadStream's reading of CUBE's answer (size,
- * stream watch, filename), and file_upload's reading of what CUBE stored:
- * the name it answers with, and each way a rename back can go. The
+ * stream watch, filename), and the upload's failure said whatever was
+ * thrown. The
  * connection is mocked at the client boundary and the upload request at
  * the adapter seam.
  */
@@ -79,53 +79,16 @@ describe('file_downloadStream reads the answer', () => {
   });
 });
 
-/** A connected client as the upload uses it, with what a rename back reads. */
+/** A connected client as the upload uses it. */
 function uploadClient_make(extra: Record<string, unknown>): object {
-  return { url: 'https://cube/api/v1/', auth: { token: 'T' }, getUserFiles: jest.fn(async () => ({ getItems: () => [] })), ...extra };
+  return { url: 'https://cube/api/v1/', auth: { token: 'T' }, ...extra };
 }
 
-describe('file_upload reads what CUBE stored', () => {
-  it('leaves alone an answer with no name, or one that is the wanted path with a leading slash', async () => {
-    const getUserFile: jest.Mock = jest.fn();
-    mockClientGet.mockResolvedValue(uploadClient_make({ getUserFile }));
-    mockUpload.mockResolvedValueOnce({ id: 1, fname: 3 });
-    expect(await new ChrisIO().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
-    mockUpload.mockResolvedValueOnce({ id: 1, fname: '/up/a.txt' });
-    expect(await new ChrisIO().file_upload(new Blob(['x']), '/up/', 'a.txt')).toBe(true);
-    expect(mockUpload.mock.calls.map((call: unknown[]) => (call[1] as { uploadPath: string }).uploadPath)).toEqual(['up/a.txt', 'up/a.txt']);
-    expect(getUserFile).not.toHaveBeenCalled();
-    expect(pushSpy).not.toHaveBeenCalled();
-  });
-
-  it('renames back a suffixed name given with a leading slash', async () => {
-    const put: jest.Mock = jest.fn(async () => ({}));
-    const getUserFile: jest.Mock = jest.fn(async () => ({ put }));
-    mockClientGet.mockResolvedValue(uploadClient_make({ getUserFile }));
-    mockUpload.mockResolvedValueOnce({ id: 8, fname: '/up/a_X.txt' });
-    expect(await new ChrisIO().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
-    expect(getUserFile).toHaveBeenCalledWith(8);
-    expect(put).toHaveBeenCalledWith({ upload_path: 'up/a.txt' });
-    expect(pushSpy).not.toHaveBeenCalled();
-  });
-
-  it('keeps the upload when CUBE named no file to rename, or the rename fails with a non-Error', async () => {
-    const getUserFile: jest.Mock = jest.fn(async () => ({ put: jest.fn(async () => { throw 'locked'; }) }));
-    mockClientGet.mockResolvedValue(uploadClient_make({ getUserFile }));
-    mockUpload.mockResolvedValueOnce({ id: 'eight', fname: 'up/a_X.txt' });
-    expect(await new ChrisIO().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
-    mockUpload.mockResolvedValueOnce({ id: 8, fname: 'up/a_Y.txt' });
-    expect(await new ChrisIO().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
-    expect(getUserFile.mock.calls).toEqual([[8]]);
-    expect(pushSpy.mock.calls).toEqual([
-      ['warning', 'Uploaded as \'up/a_X.txt\' — rename to \'up/a.txt\' failed: CUBE did not name the uploaded file'],
-      ['warning', 'Uploaded as \'up/a_Y.txt\' — rename to \'up/a.txt\' failed: locked'],
-    ]);
-  });
-
+describe('the upload\'s failure', () => {
   it('says an upload failure that is not an Error', async () => {
     mockClientGet.mockResolvedValue(uploadClient_make({}));
     mockUpload.mockRejectedValueOnce('refused');
-    expect(await new ChrisIO().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(false);
+    expect((await new ChrisIO().file_uploadReceipted(new Blob(['x']), 'up', 'a.txt')).ok).toBe(false);
     expect(pushSpy.mock.calls).toEqual([['error', 'Failed to upload file a.txt to up: refused']]);
   });
 });

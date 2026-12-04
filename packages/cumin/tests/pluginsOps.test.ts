@@ -199,9 +199,10 @@ describe('ChRISPlugin.plugin_registerWithAdmin', () => {
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('redirect (HTTP 302)'));
     expect(mockFetch).toHaveBeenCalledTimes(1);
+    // The preflight holds the foreign link to the API root's origin, so it reads as no admin access.
     mockClientGet.mockResolvedValue(adminClient('https://elsewhere/chris-admin/api/v1/'));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
-    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('outside its own origin'));
+    expect(pushSpy).toHaveBeenLastCalledWith('error', expect.stringContaining('Admin credentials required'));
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 

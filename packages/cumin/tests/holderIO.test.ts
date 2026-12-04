@@ -731,9 +731,8 @@ describe('an upload goes to the address built from the client\'s API root, and f
     cube_takeUploads(201);
     const acts: HolderClient = new HolderClient(client, async () => client);
     expect((await acts.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(true);
-    expect(await io.file_upload(new Blob(['x']), '/home/ada', 'x.txt')).toBe(true);
     expect((await io.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(true);
-    expect(asked.map((one: Asked): string => `${one.method} ${one.url}`)).toEqual(Array(3).fill(`POST ${ROOT}userfiles/`));
+    expect(asked.map((one: Asked): string => `${one.method} ${one.url}`)).toEqual(Array(2).fill(`POST ${ROOT}userfiles/`));
   });
 
   it('a 307 to another origin is refused, not followed, and the refusal names only the origin expected', async () => {
@@ -746,7 +745,7 @@ describe('an upload goes to the address built from the client\'s API root, and f
     expect(said).toContain('redirect (HTTP 307)');
     expect(said).toContain('https://cube');
     expect(said).not.toContain('elsewhere');
-    expect(await io.file_upload(new Blob(['x']), '/home/ada', 'x.txt')).toBe(false);
+    expect((await io.file_uploadReceipted(new Blob(['x']), '/home/ada', 'x.txt')).ok).toBe(false);
     expect(asked.map((one: Asked): string => one.url)).toEqual([`${ROOT}userfiles/`, `${ROOT}userfiles/`]);
   });
 

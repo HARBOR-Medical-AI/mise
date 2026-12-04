@@ -50,7 +50,7 @@ export async function pacsFile_getBlob(fileId: number): Promise<Result<Buffer>> 
   try {
     // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
     // whatever collection CUBE's root advertises; the bytes too, never chrisapi's, which follow CUBE's link anywhere.
-    const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacsfiles', fileId);
+    const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacs/files', fileId);
 
     if (!pacsFile) {
       errorStack.stack_push("error", `Could not retrieve PACSFile resource for ID ${fileId}`);

@@ -42,15 +42,12 @@ export async function pipelineFile_getByPath(filePath: string): Promise<Result<B
   const expectedFname: string = filePath.startsWith('/') ? filePath.substring(1) : filePath;
 
   try {
-    // Filter server-side by fname; fall back to client-side filter on the returned items
-    // in case the backend does not support fname as a query param.
-    // listing-bound: filtered to one exact fname, so this asks for the file
-    // at a path rather than for a collection; the window only has to exceed
-    // what a server ignoring the filter would answer with.
+    // Filtered server-side to the one exact fname: CUBE filters only at `search/`, and its plain collection
+    // would answer with its first page alone. The match below still checks the name.
     // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
     // whatever collection CUBE's root advertises; the bytes too, never chrisapi's, which follow CUBE's link anywhere.
-    const query: URLSearchParams = new URLSearchParams({ fname: expectedFname, limit: '1000' });
-    const allItems: FileBytesSource[] = await files_list(client, `pipelines/sourcefiles/?${query.toString()}`, 'the pipeline source file list');
+    const query: URLSearchParams = new URLSearchParams({ fname_exact: expectedFname });
+    const allItems: FileBytesSource[] = await files_list(client, `pipelines/sourcefiles/search/?${query.toString()}`, 'the pipeline source file list');
 
     // Filter by full fname path (API returns full path like "PIPELINES/user/file.yml")
     const pipelineSourceFile: FileBytesSource | undefined = allItems.find((item: FileBytesSource): boolean => item.data['fname'] === expectedFname);
