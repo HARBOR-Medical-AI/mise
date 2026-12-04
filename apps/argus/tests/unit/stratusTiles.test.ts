@@ -124,6 +124,8 @@ describe('the stratus tiles', () => {
     // With no library answer the tile still stands, empty.
     const none = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY }, []))();
     expect(none.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
+    const malformed = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY, 'ls /scripts': [{}] }, []))();
+    expect(malformed.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
   });
 
   it('a cluster found in the tenancy and not adopted reads its condition in place of a last step, and one with nothing left reads GONE and is counted apart', async () => {
