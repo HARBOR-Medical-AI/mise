@@ -14,6 +14,7 @@ import {
   procCheckpointDir_get,
   procCheckpointPath_get,
   procCheckpoint_restore,
+  procCheckpointFeed_save,
   procCheckpointRoster_save,
   procCheckpoint_save,
   procCheckpoint_watch,
@@ -277,6 +278,33 @@ it('an unconfirmed roster removes no shard and leaves the cache not called check
   await procCheckpoint_save(identity, root);
   expect(await shardNames()).toEqual(['feed-5.json']);
   expect(procCache_get().lifecycle_get().checkpointAt).not.toBe(checkpointAt);
+});
+
+it('a feed removed keeps its shard while the roster saying so does not land, and the checkpoint restores whole', async () => {
+  for (const id of [5, 6]) {
+    procCache_get().feed_add(feed_create(id));
+    procCache_get().instance_add({ id: id * 10, feedID: id, parentID: null, pluginName: 'pl-root', params: null, status: 'finishedSuccessfully' });
+    procCache_get().topologyLoaded_mark(id);
+  }
+  await procCheckpoint_save(identity, root);
+
+  procCache_get().feed_remove(6);
+  const rename = jest.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
+  try {
+    // What the watcher writes for the change: the roster (refused) and the departed feed's shard.
+    await expect(procCheckpointRoster_save(identity, root)).rejects.toThrow('ENOSPC');
+    await procCheckpointFeed_save(identity, 6, root);
+  } finally {
+    rename.mockRestore();
+  }
+  expect(await shardNames()).toEqual(['feed-5.json', 'feed-6.json']);
+
+  // The roster on disk still names feed 6, and its shard is there: nothing torn, nothing lost.
+  procCache_get().cache_clear();
+  const restored = await procCheckpoint_restore(identity, root);
+  expect(restored).toMatchObject({ restored: true, count: 2 });
+  expect(restored).not.toHaveProperty('torn');
+  expect(procCache_get().instance_get(60)?.feedID).toBe(6);
 });
 
 it('the watcher writes the whole checkpoint when the sweep makes the cache current', async () => {

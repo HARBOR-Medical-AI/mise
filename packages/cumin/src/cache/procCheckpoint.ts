@@ -678,8 +678,9 @@ export async function procCheckpointRoster_save(
 }
 
 /**
- * Atomically writes one feed's shard, or removes it when the feed no longer
- * holds topology (removed from the roster, or emptied).
+ * Atomically writes one feed's shard, or removes it when the feed, still in
+ * the cache, no longer holds topology. A feed gone from the cache is left
+ * alone: its shard goes only in the sweep after a confirmed roster.
  *
  * @param identity - Canonical ChRIS identity string.
  * @param feedID - The feed whose shard to write.
@@ -696,7 +697,11 @@ export async function procCheckpointFeed_save(
   const cache = procCache_get();
   const snapshot: ProcFeedSnapshot = cache.feedSnapshot_create(feedID);
   const path: string = shardPath_get(dir, feedID);
-  if (!cache.feed_get(feedID) || (snapshot.instances.length === 0 && !snapshot.loaded && snapshot.dataFacts === undefined)) {
+  // A feed gone from the cache keeps its shard: the roster on disk may still name it (its rewrite may fail or be
+  // unconfirmed), and only the sweep after a confirmed roster (procCheckpoint_save) removes what no roster names.
+  if (!cache.feed_get(feedID)) return;
+  // A feed still here whose topology was let go has nothing to keep.
+  if (snapshot.instances.length === 0 && !snapshot.loaded && snapshot.dataFacts === undefined) {
     await fs.rm(path, { force: true });
     return;
   }
