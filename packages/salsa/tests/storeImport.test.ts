@@ -31,7 +31,7 @@ jest.mock('@fnndsc/cumin', () => ({
   runtimeOutput_err: (...args: unknown[]): unknown => mockRuntimeOutputErr(...args),
 }));
 
-import { plugin_importFromStore, storeImport_isSupported } from '../src/plugins/store_import';
+import { plugin_importFromStore } from '../src/plugins/store_import';
 
 const mockFetch: jest.Mock = jest.fn();
 
@@ -133,11 +133,5 @@ describe('plugin_importFromStore', () => {
     const result = await plugin_importFromStore('u', { name: 'pl-x' });
     expect(result).toMatchObject({ success: false });
     expect(result.requiresAuth).toBeUndefined();
-  });
-});
-
-describe('storeImport_isSupported', () => {
-  it('is currently unsupported', async () => {
-    expect(await storeImport_isSupported()).toBe(false);
   });
 });

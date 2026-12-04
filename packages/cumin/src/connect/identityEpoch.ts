@@ -422,16 +422,3 @@ export function identityOwned_make<T extends object>(make: () => T): () => T {
     return spare;
   };
 }
-
-/**
- * Whether the work now running was begun under an identity that is no
- * longer the one connected. A watcher or a loop asks this, and stops.
- *
- * @returns True once the identity has changed since the work began.
- *
- * @example
- * if (identityScope_passed()) return;
- */
-export function identityScope_passed(): boolean {
-  return identityScopeEpoch_get() !== current;
-}

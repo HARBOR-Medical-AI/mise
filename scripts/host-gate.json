@@ -83,9 +83,6 @@
     "packages/calypso/src/daemon/terminals.ts": {
       "loader": "OWN-STATE: a dynamic import of the fixed name 'node-pty' (held in a constant so a missing optional build fails softly), never a session word."
     },
-    "packages/calypso/src/daemon/token.ts": {
-      "fs": "OWN-STATE: Writes the attach token (mode 0600) to a path the daemon launcher names (discovery file); exported but no session verb calls it."
-    },
     "packages/chili/src/commands/fs/create.ts": {
       "fs": "GATED: --from-file reads a host path only under `inode <path> file create --from-file`, refused by chiliHostWord_refusal via hostDisk_refusal('inode file create --from-file')."
     },

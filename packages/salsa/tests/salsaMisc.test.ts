@@ -18,7 +18,6 @@ import { Ok } from '@fnndsc/cumin';
 import {
   plugins_searchPeers,
   storeName_extractFromUrl,
-  plugin_searchPeersByImage,
 } from '../src/plugins/peer_search';
 import { pacsQuery_resultDecode } from '../src/pacs/resultDecode';
 import { plugin_executeInPlace } from '../src/plugins/plugin_executeInPlace';
@@ -47,15 +46,6 @@ describe('peer_search', () => {
     expect(storeName_extractFromUrl('not a url')).toBe('not a url');
   });
 
-  it.each([
-    ['fnndsc/pl-dircopy:2.1.1', 'pl-dircopy'],
-    ['pl-dircopy:latest', 'pl-dircopy'],
-    ['localhost:5000/pl-custom', 'pl-custom'],
-  ])('plugin_searchPeersByImage extracts the plugin name from %s', async (image, expectedName) => {
-    mockPluginSearch.mockResolvedValue({ plugin: {}, storeUrl: 'https://cube.chrisproject.org/api/v1/' });
-    await plugin_searchPeersByImage(image);
-    expect(mockPluginSearch).toHaveBeenCalledWith(expectedName, undefined, 'https://cube.chrisproject.org/api/v1/');
-  });
 });
 
 describe('pacsQuery_resultDecode wrapper', () => {

@@ -132,12 +132,3 @@ export function fileSystemItem_colorize(
   const iconStyled: string = icon ? colorStyle_apply(icon, style) : '';
   return iconStyled + styled;
 }
-
-/**
- * Gets the color configuration.
- *
- * @returns The current color configuration.
- */
-export function colorConfig_get(): ColorConfig {
-  return colorConfig_load();
-}

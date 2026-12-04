@@ -142,9 +142,6 @@ const STAND_INS: Readonly<Record<string, (value: string) => string>> = {
   InstitutionAddress: (): string => '',
 };
 
-/** The fields this stands in for, for a caller that needs to know. */
-export const STOOD_IN_FIELDS: ReadonlyArray<string> = Object.keys(STAND_INS);
-
 /**
  * Stands in for one field's value.
  *
@@ -155,39 +152,4 @@ export const STOOD_IN_FIELDS: ReadonlyArray<string> = Object.keys(STAND_INS);
 export function field_standIn(field: string, value: string): string {
   const rule: ((value: string) => string) | undefined = STAND_INS[field];
   return rule === undefined ? value : rule(value);
-}
-
-/**
- * The identifying field a key names, however it is spelled.
- *
- * A PACS answer is not always in DICOM's own spelling: a gateway may say
- * `patient_id`, and an operator may type `patientid`. The key is read
- * without case or underscores, so every spelling of an identifying field
- * gets that field's stand-in.
- *
- * @param key - A key, as it arrived.
- * @returns The DICOM keyword it names, or null when it names no identifying field.
- */
-export function identifyingField_find(key: string): string | null {
-  const plain: string = key.replace(/_/g, '').toLowerCase();
-  return STOOD_IN_FIELDS.find((field: string): boolean => field.toLowerCase() === plain) ?? null;
-}
-
-/**
- * Stands in for the values in a query's own terms.
- *
- * The line an operator typed is the first thing on a screen and it carries
- * the record number they typed. This rewrites the terms so the echoed line
- * names the same token the rows do — which also ties the line to the answer
- * below it, rather than hiding it behind stars that a PACS would read as a
- * wildcard.
- *
- * @param criteria - The question, as field to value.
- * @returns The question with identifying values stood in for.
- */
-export function criteria_standIn(criteria: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(criteria).map(([field, value]: [string, string]): [string, string] =>
-      [field, field_standIn(field, value)]),
-  );
 }

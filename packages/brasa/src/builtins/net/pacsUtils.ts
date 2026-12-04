@@ -12,9 +12,6 @@ import { errorStack } from '@fnndsc/fond';
 
 export { folderUID_get };
 
-/** Compatibility alias for cumin's tag_extractValue, the one tag unwrapper. */
-export const pacs_tagValueExtract: (val: unknown) => string = tag_extractValue;
-
 /**
  * Minimal series info collected from a decoded PACS query result.
  */

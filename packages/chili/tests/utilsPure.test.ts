@@ -1,16 +1,12 @@
 /**
- * Tests for the pure chili utils: sort and input-format detection, plus the
- * TTY-gated confirmation prompt.
+ * Tests for the pure chili utils: sort, plus the TTY-gated confirmation
+ * prompt.
  */
 jest.mock('readline');
 
 import readline from 'readline';
 import { items_sort, list_applySort } from '../src/utils/sort';
 import {
-  input_detectFormat,
-  PluginInputFormat,
-  pluginNameAndVersion_extractFromImage,
-  pluginName_extractFromImage,
   prompt_confirmOrThrow,
 } from '../src/utils/input_format';
 
@@ -50,38 +46,6 @@ describe('list_applySort', () => {
   });
   it('sorts when a field is given', () => {
     expect(list_applySort([{ a: 2 }, { a: 1 }], 'a').map((i) => i.a)).toEqual([1, 2]);
-  });
-});
-
-describe('input_detectFormat', () => {
-  it('detects a store URL', () => {
-    const d = input_detectFormat('  https://cube.org/api/v1/  ');
-    expect(d.format).toBe(PluginInputFormat.STORE_URL);
-    expect(d.value).toBe('https://cube.org/api/v1/');
-  });
-  it('detects a docker image with name + version', () => {
-    const d = input_detectFormat('fnndsc/pl-dircopy:2.1.1');
-    expect(d).toMatchObject({ format: PluginInputFormat.DOCKER_IMAGE, pluginName: 'pl-dircopy', version: '2.1.1' });
-  });
-  it('detects a plugin name with -v version', () => {
-    const d = input_detectFormat('pl-dircopy-v2.1.1');
-    expect(d).toMatchObject({ format: PluginInputFormat.PLUGIN_NAME, pluginName: 'pl-dircopy', version: '2.1.1' });
-  });
-  it('detects a plain plugin name', () => {
-    expect(input_detectFormat('pl-dircopy')).toEqual({ format: PluginInputFormat.PLUGIN_NAME, value: 'pl-dircopy' });
-  });
-});
-
-describe('pluginNameAndVersion_extractFromImage', () => {
-  it.each([
-    ['fnndsc/pl-dircopy:2.1.1', 'pl-dircopy', '2.1.1'],
-    ['fnndsc/pl-dircopy', 'pl-dircopy', undefined],
-    ['pl-dircopy:latest', 'pl-dircopy', 'latest'],
-  ])('%s', (img, name, version) => {
-    expect(pluginNameAndVersion_extractFromImage(img)).toEqual({ name, version });
-  });
-  it('pluginName_extractFromImage returns just the name', () => {
-    expect(pluginName_extractFromImage('fnndsc/pl-x:1.0')).toBe('pl-x');
   });
 });
 

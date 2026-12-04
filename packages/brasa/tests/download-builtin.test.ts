@@ -20,7 +20,6 @@ const mockStorePath = jest.fn(async (input: string): Promise<string> => {
 });
 
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ storePath_resolve: mockStorePath }));
-jest.unstable_mockModule('../src/lib/parser.js', () => ({ shellArguments_pathnameExpanded: (): boolean => false }));
 jest.unstable_mockModule('../src/core/surface.js', () => ({ surface_get: () => ({ capabilities: { engineFilesystem: true, localFilesystem: true, fileDelivery: false } }) }));
 jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_get: () => ({ status_write: jest.fn(), err_write: jest.fn(), progress_write: jest.fn() }) }));
 jest.unstable_mockModule('../src/core/question.js', () => ({ repl_confirm: async (): Promise<boolean> => true }));

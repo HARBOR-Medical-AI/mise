@@ -2,13 +2,11 @@
  * @file Filling the PACS query index from CUBE.
  *
  * CUBE cannot be asked which stored query had given criteria, so the
- * collection is walked and what it holds is remembered. Two ways in:
- *
- * - `queryIndex_note` files one record, called whenever mise runs a query,
- *   so the common case never waits for a sweep at all;
- * - `queryIndex_sweep` walks the back catalogue behind the prompt, newest
- *   first, resuming from the index's floor so it never re-walks what it
- *   already holds.
+ * collection is walked and what it holds is remembered. A query mise runs
+ * files its own record (brasa's `query`), so the common case never waits for
+ * a sweep at all; `queryIndex_sweep` walks the back catalogue behind the
+ * prompt, newest first, resuming from the index's floor so it never re-walks
+ * what it already holds.
  *
  * The sweep is deliberately a background step. Every row of every page
  * drags its compressed result along, so this is the expensive path — worth
@@ -95,20 +93,6 @@ export function queryRow_convertToEntry(row: Record<string, unknown>): QueryInde
     answeredAt,
     hasResult: typeof result === "string" && result.trim().length > 0,
   };
-}
-
-/**
- * Files one query record, so the next identical question finds it.
- *
- * Called on every query mise runs. The index is then correct for anything
- * this session did without the sweep having reached that far.
- *
- * @param row - The query record as CUBE returned it.
- */
-export function queryIndex_note(row: Record<string, unknown>): void {
-  const entry: QueryIndexEntry | null = queryRow_convertToEntry(row);
-  if (entry === null) return;
-  queryIndex_get().entry_note(entry);
 }
 
 /** What a sweep has filed so far. */

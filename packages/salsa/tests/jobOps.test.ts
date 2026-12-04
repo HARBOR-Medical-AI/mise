@@ -18,7 +18,6 @@ import {
   job_outputPathFetch,
   jobs_statusBatch,
   jobs_find,
-  job_feedID_get,
   job_logFetch,
 } from '../src/jobs/jobOps';
 
@@ -260,35 +259,6 @@ describe('jobs_find', () => {
       client({ getPluginInstances: jest.fn().mockRejectedValue(new Error('x')) })
     );
     expect((await jobs_find('pl-a')).ok).toBe(false);
-  });
-});
-
-describe('job_feedID_get', () => {
-  it('returns the feed id', async () => {
-    clientGet.mockResolvedValue(
-      client({ getPluginInstances: jest.fn().mockResolvedValue({ data: [{ id: 1, feed_id: 1107, plugin_name: 'pl-x' }] }) })
-    );
-    const r = await job_feedID_get(1);
-    expect(r.ok && r.value).toBe(1107);
-  });
-
-  it('errors when the instance is not found', async () => {
-    clientGet.mockResolvedValue(
-      client({ getPluginInstances: jest.fn().mockResolvedValue({ data: [] }) })
-    );
-    expect((await job_feedID_get(1)).ok).toBe(false);
-  });
-
-  it('errors when the API throws', async () => {
-    clientGet.mockResolvedValue(
-      client({ getPluginInstances: jest.fn().mockRejectedValue(new Error('x')) })
-    );
-    expect((await job_feedID_get(1)).ok).toBe(false);
-  });
-
-  it('errors when not connected', async () => {
-    clientGet.mockResolvedValue(null);
-    expect((await job_feedID_get(1)).ok).toBe(false);
   });
 });
 

@@ -106,22 +106,6 @@ export interface PluginReadmeDocument {
 }
 
 /**
- * Converts a Dictionary to CLI-style parameter string.
- *
- * @param params - Dictionary of parameters.
- * @returns CLI-style string (e.g., "--key1 value1 --key2 value2").
- */
-export function dictionary_formatAsCLI(params: Dictionary): string {
-  const parts: string[] = [];
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null) {
-      parts.push(`--${key} ${value}`);
-    }
-  }
-  return parts.join(' ');
-}
-
-/**
  * Run a plugin instance.
  *
  * This function orchestrates the execution of a ChRIS plugin with specified parameters.

@@ -55,22 +55,6 @@ export interface VFSItem {
 }
 
 /**
- * A check of the path a copy or a move will write, made by the mount once
- * it has settled that path and before it writes there: the dispatcher's
- * answer to who owns it (`EXDEV` for another mount's) and, for a copy,
- * whether it lies in what is copied (`EINVAL`).
- *
- * @param final - The absolute path about to be written.
- * @returns Done when the write may go there, or why not.
- *
- * @example
- * ```ts
- * const check: FinalPathCheck = (final: string): VfsOutcome => vfs_ok(true);
- * ```
- */
-export type FinalPathCheck = (final: string) => VfsOutcome;
-
-/**
  * Options for VFS copy operations.
  */
 export interface CpOptions {

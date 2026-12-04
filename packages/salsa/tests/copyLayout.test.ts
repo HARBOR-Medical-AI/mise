@@ -13,7 +13,7 @@ jest.mock('../src/vfs/dispatcher', () => ({ vfsDispatcher: { path_isVirtual: ():
 import { Err, Ok } from '@fnndsc/cumin';
 import { vfs_fail, vfs_ok, type VfsOutcome } from '@fnndsc/fond';
 
-import { files_copyRecursively } from '../src/files/copy';
+import { files_copyTree } from '../src/files/copy';
 import { NativeVfsProvider } from '../src/vfs/providers/native';
 import { cube, cube_serve, HUNDRED_FILES, nothingWritten, output_silence, stack_says, stage_reset, uploads_list } from './support/holderStage';
 import type { Paged } from './support/cubePages';
@@ -120,9 +120,10 @@ describe('a copy into itself', () => {
 
   it('the copy PACS makes is refused the same, an empty folder into its own child or onto itself', async () => {
     cube_serve({ 'dirs /home/ada': { pages: [[{ id: 79, path: 'home/ada/empty' }]] } }, ['/home/ada/empty/child']);
-    expect(await files_copyRecursively('/home/ada/empty', '/home/ada/empty/child')).toBe(false);
-    expect(stack_says('cannot copy /home/ada/empty to /home/ada/empty/child: a destination inside what is copied')).toBe(true);
-    expect(await files_copyRecursively('/home/ada/empty', '/home/ada/empty/')).toBe(false);
+    const copied: { ok: boolean; reason?: string } = await files_copyTree('/home/ada/empty', '/home/ada/empty/child');
+    expect(copied.ok).toBe(false);
+    expect(copied.reason).toContain('cannot copy /home/ada/empty to /home/ada/empty/child: a destination inside what is copied');
+    expect((await files_copyTree('/home/ada/empty', '/home/ada/empty/')).ok).toBe(false);
     nothingWritten();
   });
 });
@@ -151,8 +152,9 @@ describe('every failure of a copy fails it, and says the first and how many', ()
     expect(await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO', reason: 'copy: /home/ada/dst was proved free, and a folder turned up there before the copy made it: nothing was copied' });
     expect(await provider.cp('/home/ada/empty', '/home/ada/dst', { recursive: true })).toMatchObject({ ok: false, errno: 'EIO' });
     mockIO.folder_create.mockResolvedValue(Ok('present'));
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst')).toBe(false);
-    expect(stack_says('a folder there now may not be the copy\'s')).toBe(true);
+    const copied: { ok: boolean; reason?: string } = await files_copyTree('/home/ada/src', '/home/ada/dst');
+    expect(copied.ok).toBe(false);
+    expect(copied.reason).toContain('a folder there now may not be the copy\'s');
     expect(uploads_list()).toEqual([]);
     expect(folders_made()).toEqual(['/home/ada/dst', '/home/ada/dst', '/home/ada/dst']);
   });
@@ -266,7 +268,7 @@ describe('every path a copy writes is asked of the check it was given', () => {
     source_serve({}, ['/home/ada/dst']);
     expect(await provider.cp('/home/ada/src', '/home/ada/dst', { recursive: true, ...refusing('/home/ada/dst') })).toEqual(vfs_fail('EXDEV', '/home/ada/dst is another mount\'s'));
     expect(await provider.cp('/home/ada/a.txt', '/home/ada/dst', refusing('/home/ada/dst'))).toMatchObject({ ok: false, errno: 'EXDEV' });
-    expect(await files_copyRecursively('/home/ada/src', '/home/ada/dst', refusing('/home/ada/dst'))).toBe(false);
+    expect((await files_copyTree('/home/ada/src', '/home/ada/dst', refusing('/home/ada/dst'))).ok).toBe(false);
     nothingWritten();
   });
 

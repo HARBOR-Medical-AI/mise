@@ -53,8 +53,3 @@ export function consoleCage_stop(): string[] {
   cage = null;
   return held;
 }
-
-/** Whether the daemon's console output is currently being held. */
-export function consoleCage_isActive(): boolean {
-  return cage !== null;
-}

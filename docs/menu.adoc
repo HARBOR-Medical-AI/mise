@@ -84,7 +84,7 @@ This is link:principles.adoc#degradation[Principle 0] expressed in the wire form
 
 Not thirty bespoke listing kinds. One, whose items carry a type discriminator.
 
-The discriminator is `ListingItem.type` (`packages/menu/src/listing.ts`): an open string, where `dir`, `file`, `link` and `vfs` are the kinds every filesystem lists (`LISTING_ITEM_KINDS`) and a backend lists its own beside them — ChRIS lists `plugin`, `pipeline` and `job` — with `version?` for a versioned entry and `target?` for a link. A second `res.listing` vocabulary would have duplicated it — two model shapes for one fact, which is the second-API failure arriving with a schema.
+The discriminator is `ListingItem.type` (`packages/menu/src/listing.ts`): an open string, where `dir`, `file`, `link` and `vfs` are the kinds every filesystem lists and a backend lists its own beside them — ChRIS lists `plugin`, `pipeline` and `job` — with `version?` for a versioned entry and `target?` for a link. A second `res.listing` vocabulary would have duplicated it — two model shapes for one fact, which is the second-API failure arriving with a schema.
 
 `ListingItem` is menu's, with its schema `listingItemSchema`, because a listing entry is part of the wire contract; chili re-exports the type.
 

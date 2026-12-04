@@ -135,32 +135,3 @@ export interface ChrisPluginSummary {
   id?: number;
   name?: string;
 }
-
-/**
- * Gets the ChRIS version from the given URL.
- *
- * @param url - The URL of the ChRIS instance.
- * @returns A Promise resolving to the version string.
- */
-export async function chrisVersion_get(url: string): Promise<string> {
-  const version: string = "1.0.0";
-  // const client = Client.getClient(url);
-  // const version = await client.getVersion();
-  return version;
-}
-
-/**
- * Main entry point for the module when run directly.
- */
-async function main() {
-  console.log("In main...");
-}
-
-// Only run the main function if this file is being run directly
-// Use CommonJS check for main module
-if (require.main === module) {
-  main().catch((error) => {
-    console.error("An error occurred:", error);
-    process.exit(1);
-  });
-}

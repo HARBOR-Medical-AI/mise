@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { PromptSegment } from '@fnndsc/menu';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { StratusSession } from '../src/session.js';
-import { cluster_parse, stratusSegments_build, STRATUS_SEGMENT_KEYS } from '../src/prompt.js';
+import { cluster_parse, stratusSegments_build } from '../src/prompt.js';
 
 /** A session over the fake cloud, connected, standing at `cwd`. */
 async function session_make(cwd?: string): Promise<StratusSession> {
@@ -40,7 +40,6 @@ describe('stratusSegments_build', () => {
     expect(segments[2]).toMatchObject({ value: session.region, tone: 'place' });
     expect(segments[3]).toEqual({ key: 'user', label: 'user', value: 'rudolph', tone: 'identity' });
     expect(segments[4]).toEqual({ key: 'cwd', label: 'working directory', value: cwd, tone: 'path' });
-    for (const segment of segments) expect(STRATUS_SEGMENT_KEYS).toContain(segment.key);
   });
 
   it('adds the cluster when the working directory is inside one', async () => {

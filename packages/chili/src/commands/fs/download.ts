@@ -9,7 +9,7 @@
  */
 import chalk from "chalk";
 
-import { download_many, download_one, type DownloadOptions, type DownloadProgressEvent, type DownloadSummary } from "@fnndsc/salsa";
+import { download_one, type DownloadOptions, type DownloadProgressEvent, type DownloadSummary } from "@fnndsc/salsa";
 import { chiliLog } from "../../screen/output.js";
 import { prompt_confirmOrThrow } from "../../utils/input_format.js";
 import { path_resolveChrisFs } from "../../utils/cli.js";
@@ -50,23 +50,4 @@ export async function files_downloadWithProgress(
 ): Promise<DownloadSummary> {
   const resolvedChris: string = await path_resolveChrisFs(chrisPath, {});
   return download_one(resolvedChris, localPath, options_complete(options));
-}
-
-/**
- * Downloads multiple exact CFS paths into one host-local directory.
- *
- * @param sources - Exact CFS files or directories selected by the shell.
- * @param localDirectory - Host-local directory receiving all matched sources.
- * @param options - Download options and an optional aggregate progress callback.
- * @returns Aggregate transfer statistics for all supplied sources.
- * @throws If no sources are provided or the local target is not a directory.
- */
-export async function files_downloadManyWithProgress(
-  sources: readonly string[],
-  localDirectory: string,
-  options: DownloadOptions = {},
-): Promise<DownloadSummary> {
-  const resolved: string[] = [];
-  for (const source of sources) resolved.push(await path_resolveChrisFs(source, {}));
-  return download_many(resolved, localDirectory, options_complete(options));
 }

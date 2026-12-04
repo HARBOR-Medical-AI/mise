@@ -359,11 +359,11 @@ describe('replay', () => {
   });
 
   it('offers no line that would ask again, and holds the path back (--anon)', async () => {
-    const { criteria_standIn } = await import('@fnndsc/salsa');
+    const { field_standIn } = await import('@fnndsc/salsa');
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
     const { rendered: output, model } = await builtin_query(['PatientID:X', '--anon']);
-    const token: string = criteria_standIn({ PatientID: 'X' }).PatientID as string;
+    const token: string = field_standIn('PatientID', 'X');
     expect(output).toContain('answered');
     expect(output).not.toContain('--fresh');
     expect(output).toContain('the path is held back while standing in for this answer');
@@ -522,10 +522,10 @@ describe('a cohort', () => {
 
   it('stands in for the people a cohort answer names, in its studies and its expression (--anon)', async () => {
     pacs_stub();
-    const { criteria_standIn } = await import('@fnndsc/salsa');
+    const { field_standIn } = await import('@fnndsc/salsa');
     const envelope = await builtin_query(['PatientID:1234,4532', '--anon']);
     const data = (envelope.model as { data: { expression: string; studies: Array<{ patientName: string; patientId: string }> } }).data;
-    const tokens: string[] = ['1234', '4532'].map((mrn: string): string => criteria_standIn({ PatientID: mrn }).PatientID as string);
+    const tokens: string[] = ['1234', '4532'].map((mrn: string): string => field_standIn('PatientID', mrn));
     expect(data.expression).toBe(`PatientID:${tokens.join(',')}`);
     expect(data.studies.map((study) => study.patientId)).toEqual(tokens);
     expect(JSON.stringify(data.studies)).not.toContain('DOE^JANE');

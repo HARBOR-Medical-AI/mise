@@ -14,7 +14,13 @@ jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({
 }));
 
 // Import directly from utils.js to avoid potential circular dependencies in index.js
-const { commandArgs_process, path_resolvePure } = await import('../src/builtins/utils.js');
+const { commandArgs_process, homePath_derive } = await import('../src/builtins/utils.js');
+const { path_resolveFrom } = await import('../src/core/paths.js');
+
+/** A path argument resolved against a user's home and a cwd. */
+function path_resolveWithin(inputPath: string, context: { user: string | null; cwd: string }): string {
+  return path_resolveFrom(inputPath, homePath_derive(context.user), context.cwd);
+}
 
 describe('commandArgs_process', () => {
   it('should parse positional arguments', () => {
@@ -53,46 +59,46 @@ describe('commandArgs_process', () => {
   });
 });
 
-describe('path_resolvePure', () => {
+describe('path_resolveFrom', () => {
   const context = { user: 'chris', cwd: '/home/chris/work' };
 
   it('should resolve ~ to user home', () => {
-    const p = path_resolvePure('~', context);
+    const p = path_resolveWithin('~', context);
     expect(p).toBe('/home/chris');
   });
 
   it('should resolve ~/subdir to user home subdir', () => {
-    const p = path_resolvePure('~/data', context);
+    const p = path_resolveWithin('~/data', context);
     expect(p).toBe('/home/chris/data');
   });
 
   it('should resolve relative path against CWD', () => {
-    const p = path_resolvePure('file.txt', context);
+    const p = path_resolveWithin('file.txt', context);
     expect(p).toBe('/home/chris/work/file.txt');
   });
 
   it('should resolve absolute path as is', () => {
-    const p = path_resolvePure('/usr/local/bin', context);
+    const p = path_resolveWithin('/usr/local/bin', context);
     expect(p).toBe('/usr/local/bin');
   });
 
   it('should resolve .. parent directory', () => {
-    const p = path_resolvePure('..', context);
+    const p = path_resolveWithin('..', context);
     expect(p).toBe('/home/chris');
   });
 
   it('should resolve . current directory', () => {
-    const p = path_resolvePure('.', context);
+    const p = path_resolveWithin('.', context);
     expect(p).toBe('/home/chris/work');
   });
 
   it('should handle root path correctly', () => {
-    const p = path_resolvePure('/', context);
+    const p = path_resolveWithin('/', context);
     expect(p).toBe('/');
   });
 
   it('should handle missing user (fallback to root for ~)', () => {
-    const p = path_resolvePure('~', { user: null, cwd: '/' });
+    const p = path_resolveWithin('~', { user: null, cwd: '/' });
     expect(p).toBe('/');
   });
 });

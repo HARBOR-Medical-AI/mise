@@ -31,13 +31,12 @@
  * - SourceFolder: a folder of a source, by its id, its path and its name below the source.
  * - SourceTwin, SourceTree: a name distinct holders share in a source, and a source read whole.
  * - sourceTree_walk: read a proved source folder whole, recursively, by id.
- * - files_copyTree, files_copyRecursively: copy a folder into a destination path, create-only.
- * - files_copy: copy one file to a path nothing holds.
+ * - files_copyTree: copy a folder into a destination path, create-only.
  * - path_copy: the native mount's `cp`, on proof of the source and the destination.
  *
  * Typical usage:
  * ```ts
- * const copied: boolean = await files_copyRecursively('/home/ada/study', '/home/ada/study-copy');
+ * const copied: VfsOutcome = await files_copyTree('/home/ada/study', '/home/ada/study-copy');
  * ```
  *
  * Dependencies: the proofs of `./proof.js` (and its placing of a listing
@@ -516,25 +515,6 @@ export async function files_copyTree(srcPath: string, destPath: string, options:
 }
 
 /**
- * {@link files_copyTree}, answered true or false, the reason on the error stack.
- *
- * @param srcPath - The source folder's path.
- * @param destPath - The folder it becomes.
- * @param options - The check asked of every path the copy writes, its root first.
- * @returns True when every entry was copied; false otherwise (said).
- *
- * @example
- * ```ts
- * const copied: boolean = await files_copyRecursively('/home/ada/study', '/home/ada/study-copy');
- * ```
- */
-export async function files_copyRecursively(srcPath: string, destPath: string, options: Pick<CpOptions, 'finalPath_check'> = {}): Promise<boolean> {
-  const copied: VfsOutcome = await files_copyTree(srcPath, destPath, options);
-  if (!copied.ok) errorStack.stack_push('error', copied.reason ?? errno_words(copied.errno));
-  return copied.ok;
-}
-
-/**
  * The refusal of a copy whose final path is its source, or, for a folder,
  * lies inside it: compared on the paths the copy was given, before anything
  * is read or written.
@@ -586,34 +566,6 @@ async function fileHolder_copy(acts: HolderClient, source: PathHolderRecord, des
   // A copy into a folder never makes it: one gone by the time the store
   // proves its own path refuses, where a free path would make it again.
   return file_store(acts, dest, new Blob([new Uint8Array(bytes)]), 'refuse', into !== null);
-}
-
-/**
- * Copies a single file from one ChRIS path to another nothing holds.
- *
- * @param srcPath - The source file's path.
- * @param destPath - The destination path, including the file's name.
- * @returns True when the destination holds the copy; false otherwise, with
- *   the reason on the error stack.
- *
- * @example
- * ```ts
- * const copied: boolean = await files_copy('/home/ada/a.txt', '/home/ada/b.txt');
- * ```
- */
-export async function files_copy(srcPath: string, destPath: string): Promise<boolean> {
-  const src: string = path.posix.resolve('/', srcPath);
-  const dest: string = path.posix.resolve('/', destPath);
-  const acts: HolderClient | null = await copyClient_bind(dest);
-  if (acts === null) return false;
-  const proof: PathAnswer = await pathHolders_answer(src, acts);
-  if (proof.kind !== 'held' || proof.holder.kind !== 'file') {
-    if (proof.kind !== 'error') errorStack.stack_push('error', `Source not found as one file: ${src}`);
-    return false;
-  }
-  const copied: VfsOutcome<StoreDone> = await fileHolder_copy(acts, proof.holder, dest);
-  if (!copied.ok && copied.reason !== undefined) errorStack.stack_push('error', copied.reason);
-  return copied.ok;
 }
 
 /**
@@ -703,7 +655,7 @@ function folderMissing_refuse(there: AbsentProof | HeldProof, dest: string): Vfs
  * ({@link copyTarget_settle}), never inside what is copied (`EINVAL`), and
  * asked of the dispatcher's check before anything is written. A file is
  * stored create-only (a file there is `EEXIST`); a folder is copied with
- * {@link files_copyRecursively}'s rules, its root's first proof carried
+ * {@link files_copyTree}'s rules, its root's first proof carried
  * through the walk of the source.
  *
  * @param src - The source's absolute path.

@@ -5,7 +5,7 @@
  * @module
  */
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { consoleCage_isActive, consoleCage_start, consoleCage_stop } from '../src/daemon/console';
+import { consoleCage_start, consoleCage_stop } from '../src/daemon/console';
 
 describe('the console cage', () => {
   afterEach(() => {
@@ -16,7 +16,6 @@ describe('the console cage', () => {
     const realWrite = process.stdout.write;
     const spy = jest.spyOn(process.stdout, 'write').mockImplementation((): boolean => true);
     consoleCage_start();
-    expect(consoleCage_isActive()).toBe(true);
     process.stdout.write('[ OK ]    Roster       1 feed moved while away\n');
     process.stderr.write('warning: something\n');
     const held: string[] = consoleCage_stop();
@@ -33,6 +32,6 @@ describe('the console cage', () => {
     consoleCage_start();
     process.stdout.write('one line\n');
     expect(consoleCage_stop()).toEqual(['one line']);
-    expect(consoleCage_isActive()).toBe(false);
+    expect(consoleCage_stop()).toEqual([]);
   });
 });

@@ -13,12 +13,6 @@
  */
 import { z } from 'zod';
 
-/** The kinds every filesystem lists; a backend adds its own beside them. */
-export const LISTING_ITEM_KINDS = ['dir', 'file', 'link', 'vfs'] as const;
-
-/** One of the kinds every filesystem lists. */
-export type ListingItemKind = (typeof LISTING_ITEM_KINDS)[number];
-
 /**
  * One listing entry. Fields beyond these are kept: a backend may carry more
  * about an entry than the core reads.

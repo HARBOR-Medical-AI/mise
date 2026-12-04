@@ -15,8 +15,8 @@ jest.mock('@fnndsc/cumin', () => {
 });
 
 describe('files_cp', () => {
-  const files_copy = salsa.files_copy as jest.Mock;
-  const files_copyRecursively = salsa.files_copyRecursively as jest.Mock;
+  const files_copy = jest.fn();
+  const files_copyRecursively = jest.fn();
   const files_listAll = salsa.files_listAll as jest.Mock;
   const path_resolveChrisFs = jest.spyOn(cliUtils, 'path_resolveChrisFs');
 

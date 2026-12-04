@@ -122,18 +122,6 @@ export function shellWords_values(words: readonly ShellWord[]): ShellArguments {
 }
 
 /**
- * Checks whether one compatibility argument was produced by pathname expansion.
- *
- * @param args - String arguments created by {@link shellWords_values}.
- * @param index - Argument position to inspect.
- * @returns True when the argument was produced by pathname expansion.
- */
-export function shellArguments_pathnameExpanded(args: readonly string[], index: number): boolean {
-  const expanded: readonly boolean[] | undefined = (args as ShellArguments).pathnameExpanded;
-  return expanded?.[index] === true;
-}
-
-/**
  * Applies environment substitution without discarding shell-word provenance.
  *
  * @param args - Compatibility arguments with pathname metadata.

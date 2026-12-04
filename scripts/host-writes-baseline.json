@@ -231,10 +231,6 @@
     "count": 1,
     "reason": "OWN-STATE: a dynamic import of the fixed name 'node-pty' (held in a constant so a missing optional build fails softly), never a session word."
   },
-  "packages/calypso/src/daemon/token.ts::token_writeFile::fs.writeFileSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Writes the attach token (mode 0600) to a path the daemon launcher names (discovery file); exported but no session verb calls it."
-  },
   "packages/chell/src/config/settings.ts::settings_load::node:fs/promises(unresolved)": {
     "count": 1,
     "reason": "chell's own settings file under its config folder"

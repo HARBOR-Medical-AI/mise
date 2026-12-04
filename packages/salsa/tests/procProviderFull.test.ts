@@ -39,7 +39,7 @@ import { ProcVfsProvider, feedStatus_derive } from '../src/vfs/providers/proc';
 import { procPipelineBackfill_status } from '../src/vfs/providers/proc/backfill';
 import { FEED_RECHECK_MS, ROSTER_FULL_WALK_MS, ROSTER_DELTA_PAGE, ROSTER_LIST_BUDGET_MS } from '../src/vfs/providers/proc/book';
 import { procTopologyCatchup_enqueue, procTopologyCatchup_status, procTopologyCatchup_await } from '../src/vfs/providers/proc/catchup';
-import { procFeed_ensureLoaded, feedMeta_ensure, feedStatus_refresh, feedCached_isSettled, procFeed_probe } from '../src/vfs/providers/proc/feedIndex';
+import { procFeed_ensureLoaded, feedMeta_ensure, feedCached_isSettled, procFeed_probe } from '../src/vfs/providers/proc/feedIndex';
 import { feedInstances_ensureLoaded } from '../src/vfs/providers/proc/feedTopology';
 import { procTarget_parse, procTarget_locate } from '../src/vfs/providers/proc/locate';
 import { procPath_parse } from '../src/vfs/providers/proc/path';
@@ -49,7 +49,6 @@ import {
   procTopology_retry,
   procTopology_status,
   procTopology_await,
-  procTopology_reconcileFeeds,
   procCache_refresh,
   procVisitState_reset,
 } from '../src/vfs/providers/proc/sweep';
@@ -937,32 +936,6 @@ describe('cache build / warmup / refresh', () => {
     expect(client.getPluginInstances).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes every targeted status when server pages are capped', async () => {
-    cache.instance_add({
-      id: 20, feedID: 7, parentID: null, pluginName: 'pl-root', params: null, status: 'started',
-    });
-    cache.instance_add({
-      id: 21, feedID: 7, parentID: 20, pluginName: 'pl-child', params: null, status: 'scheduled',
-    });
-    const rows = [
-      { id: 20, feed_id: 7, previous_id: null, plugin_name: 'pl-root', status: 'finishedSuccessfully' },
-      { id: 21, feed_id: 7, previous_id: 20, plugin_name: 'pl-child', status: 'started' },
-    ];
-    const client = {
-      getPluginInstances: jest.fn().mockImplementation(({ offset }: { offset: number }) => ({
-        data: rows.slice(offset, offset + 1),
-        totalCount: rows.length,
-      })),
-    };
-    mockClientGet.mockResolvedValue(client);
-
-    await feedStatus_refresh(7);
-
-    expect(cache.instance_get(20)?.status).toBe('finishedSuccessfully');
-    expect(cache.instance_get(21)?.status).toBe('started');
-    expect(client.getPluginInstances).toHaveBeenCalledTimes(2);
-  });
-
   it('procCache_refresh(feedID) re-fetches a single feed', async () => {
     cache.built_set();
     cache.feed_add(feed({ id: 5, title: 'old' }));
@@ -1018,39 +991,6 @@ describe('cache build / warmup / refresh', () => {
     const targets: number[] = await procCache_refresh();
 
     expect(targets).toEqual([2, 3, 4]);
-  });
-
-  it('reconciles only supplied feeds without opening a global instance sweep', async () => {
-    cache.feed_add(feed({ id: 5, title: 'target' }));
-    const client = pagingClient([{ id: 5, name: 'target' }], [
-      { id: 10, feed_id: 5, previous_id: null, plugin_name: 'pl-x', status: 'finishedSuccessfully' },
-    ]);
-    mockClientGet.mockResolvedValue(client);
-
-    await procTopology_reconcileFeeds([5]);
-
-    expect(client.getPluginInstances).toHaveBeenCalledWith({ feed_id: 5, limit: 100, offset: 0 });
-    expect(client.getPluginInstances).not.toHaveBeenCalledWith({ limit: 100, offset: 0 });
-    expect(cache.instance_get(10)).toBeDefined();
-  });
-
-  it('retries a failed scoped reconciliation from its retained feed set', async () => {
-    cache.feed_add(feed({ id: 5, title: 'target' }));
-    const client = pagingClient([{ id: 5, name: 'target' }], []);
-    client.getPluginInstances
-      .mockRejectedValueOnce(new Error('temporary connection loss'))
-      .mockResolvedValueOnce({
-        data: [{ id: 10, feed_id: 5, previous_id: null, plugin_name: 'pl-x', status: 'finishedSuccessfully' }],
-        totalCount: 1,
-      });
-    mockClientGet.mockResolvedValue(client);
-
-    await expect(procTopology_reconcileFeeds([5])).rejects.toThrow('temporary connection loss');
-    expect(procTopology_status()).toEqual({ state: 'failed', failure: 'temporary connection loss' });
-
-    await procTopology_retry();
-
-    expect(cache.instance_get(10)).toBeDefined();
   });
 
   it('resets completed topology lifecycle before a full cache rebuild', async () => {

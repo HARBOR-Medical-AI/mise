@@ -85,29 +85,3 @@ export function pipelineResource_recall(client: object, pipelineID: number): obj
 export function pipelineResource_keep(client: object, pipelineID: number, resource: object): void {
   memo_resolve(client).resources.set(pipelineID, resource);
 }
-
-/**
- * Forgets one pipeline: its item and every specifier that resolved to it.
- * Called when an item kept turns out not to answer (the pipeline was
- * removed under the session), so the next ask resolves afresh.
- *
- * @param client - The connection's chrisapi client.
- * @param pipelineID - The pipeline's id.
- */
-export function pipeline_forget(client: object, pipelineID: number): void {
-  const memo: PipelineMemo = memo_resolve(client);
-  memo.resources.delete(pipelineID);
-  for (const [specifier, record] of memo.records) {
-    if (record.id === pipelineID) memo.records.delete(specifier);
-  }
-}
-
-/**
- * How many resolutions a client's memo holds (for tests and readouts).
- *
- * @param client - The connection's chrisapi client.
- * @returns The count of specifiers kept.
- */
-export function pipelineMemo_count(client: object): number {
-  return memos.get(client)?.records.size ?? 0;
-}

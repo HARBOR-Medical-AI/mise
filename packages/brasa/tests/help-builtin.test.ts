@@ -13,7 +13,6 @@ import {
   args_checkHasHelpFlag,
   builtin_help,
   builtinCommands_list,
-  builtinCommand_descriptionGet,
 } from '../src/builtins/help.js';
 
 // The core's declared commands (ls) carry their help in their declarations.
@@ -174,14 +173,6 @@ describe('help metadata accessors', () => {
     expect(commands).toContain('cd');
     // `image` is a listable command, so tab-completion offers it.
     expect(commands).toContain('image');
-  });
-
-  it('returns a description for a known command', () => {
-    expect(typeof builtinCommand_descriptionGet('ls')).toBe('string');
-  });
-
-  it('returns undefined for an unknown command description', () => {
-    expect(builtinCommand_descriptionGet('nonexistentcmd')).toBeUndefined();
   });
 });
 

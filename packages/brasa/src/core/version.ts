@@ -250,37 +250,6 @@ export function welcomeLine_compose(pkg: string, version: string, build: string)
   return `${descriptor.name}, v ${version} (${build}).${welcome}`;
 }
 
-/**
- * Builds the stack banner a daemon prints under its own line: every package
- * written out in full, backronym and version aligned, the web surface last
- * when the daemon found one to serve.
- *
- * @param argusVersion - The served argus bundle's version, or null when the
- *   daemon serves no web surface.
- * @returns One `name  version` line per package.
- */
-export function stackBanner_build(argusVersion: string | null): string[] {
-  return stackBanner_compose(versions_get(), argusVersion);
-}
-
-/**
- * Composes the stack banner from explicit versions, so a surface attached to
- * a daemon writes out the daemon's stack rather than its own install's.
- *
- * @param versions - Versions keyed by short package name; a package with no
- *   version (an older daemon that did not report it) gets no row.
- * @param argusVersion - The served web surface's version, or null for no row.
- * @returns One `name  version` line per package known, in stack order.
- */
-export function stackBanner_compose(
-  versions: Partial<StackVersions>,
-  argusVersion: string | null = null,
-): string[] {
-  return stackBanner_rows(versions, argusVersion).map(
-    (row: StackBannerRow): string => `${row.name.padEnd(row.nameWidth)}  ${row.version}`,
-  );
-}
-
 /** One banner row, with the width every name in the banner is padded to. */
 export interface StackBannerRow extends PackageInfo {
   nameWidth: number;

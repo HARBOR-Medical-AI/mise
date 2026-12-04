@@ -121,10 +121,3 @@ export function grid_render(items: ListingItem[], options: ViewOptions = {}): st
 export function long_render(items: ListingItem[], options: ViewOptions = {}): string {
   return listingLong_render(itemsLegacy_sort(items, options), options, chrisListingLook);
 }
-
-/**
- * Renders the items as a JSON string.
- */
-export function json_render(items: ListingItem[]): string {
-  return JSON.stringify(items, null, 2);
-}

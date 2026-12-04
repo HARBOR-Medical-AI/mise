@@ -14,9 +14,6 @@
 import type { PromptSegment } from '@fnndsc/menu';
 import type { StratusSession } from './session.js';
 
-/** The segment keys a stratus prompt uses, in the order they are drawn. */
-export const STRATUS_SEGMENT_KEYS = ['cloud', 'tenancy', 'region', 'user', 'cluster', 'cwd'] as const;
-
 /**
  * Names the cluster a path is inside, when it is one.
  *

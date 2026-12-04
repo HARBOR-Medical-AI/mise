@@ -344,53 +344,6 @@ function panelStack_render(panels: BootPanels, useColor: boolean, useAscii: bool
 }
 
 /**
- * Prints the intro panels side-by-side with the logo.
- *
- * @param logoLines - Rendered logo lines.
- * @param panels - Boot-info panels.
- * @param useColor - Whether to colorize output.
- * @param useAscii - Use ASCII box characters.
- */
-export function bootsequence_printIntroPanels(
-  logoLines: string[],
-  panels: BootPanels,
-  useColor: boolean,
-  useAscii: boolean
-): void {
-  const leftPad: string = '  ';
-  const rightLinesRaw: string[] = panelStack_render(panels, useColor, useAscii);
-  const rightWidth: number = rightLinesRaw.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
-  const rightLines: string[] = rightLinesRaw.map((line: string) => {
-    const currentLen: number = ansi_width(line);
-    if (currentLen >= rightWidth) return line;
-    if (line.startsWith('┌') || line.startsWith('└') || line.startsWith('+') || line.startsWith('│') || line.startsWith('|')) {
-      const padCount: number = rightWidth - currentLen;
-      const lastChar: string = line.slice(-1);
-      const body: string = line.slice(0, -1);
-      return `${body}${' '.repeat(padCount)}${lastChar}`;
-    }
-    return line.padEnd(line.length + (rightWidth - currentLen), ' ');
-  });
-
-  const logoWidth: number = logoLines.reduce((max: number, line: string) => Math.max(max, ansi_width(line)), 0);
-  const paddingBetween: number = 3;
-  const logoBlock: string[] = ['', ...logoLines, ''].map((l: string) => l.padEnd(logoWidth, ' '));
-  const totalWidth: number = logoWidth + paddingBetween + rightWidth;
-  const lineChar: string = useAscii ? '-' : '─';
-  const titleText: string = useColor ? chalk.bold.cyan('ChELL neofetch') : 'ChELL neofetch';
-  const titleLine: string = `${leftPad}${titleText} ${lineChar.repeat(Math.max(0, totalWidth - ansi_width(titleText) - 1))}`;
-  const rows: number = Math.max(logoBlock.length, rightLines.length);
-
-  console.log(titleLine);
-  for (let i = 0; i < rows; i++) {
-    const logoSegment: string = logoBlock[i] ?? ''.padEnd(logoWidth, ' ');
-    const rightSegment: string = rightLines[i] ?? '';
-    const line: string = `${logoSegment}${' '.repeat(paddingBetween)}${rightSegment}`.trimEnd();
-    console.log(`${leftPad}${line}`);
-  }
-}
-
-/**
  * Prints the intro panels stacked vertically with the logo.
  *
  * @param logoLines - Rendered logo lines.

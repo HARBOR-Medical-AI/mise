@@ -41,8 +41,6 @@ import {
   groupUser_remove,
 } from '../src/groups/index';
 import {
-  computeResources_list,
-  computeResources_listAll,
   computeResourceFields_get,
 } from '../src/compute/index';
 import { workflows_list, workflows_listAll, workflowFields_get } from '../src/workflows/index';
@@ -142,7 +140,6 @@ describe('group membership intents', () => {
 describe.each([
   ['tags', tags_list, tags_listAll, tagFields_get],
   ['groups', groups_list, groups_listAll, groupFields_get],
-  ['compute', computeResources_list, computeResources_listAll, computeResourceFields_get],
   ['workflows', workflows_list, workflows_listAll, workflowFields_get],
   ['pluginmetas', pluginMetas_list, pluginMetas_listAll, pluginMetaFields_get],
 ])('%s intent wrappers', (_name, list, listAll, fields) => {
@@ -165,6 +162,15 @@ describe.each([
   it('fields_get returns null when there is no result', async () => {
     asset.resourceFields_get.mockResolvedValue(null);
     expect(await fields()).toBeNull();
+  });
+});
+
+describe('compute resource fields', () => {
+  it('returns the fields array, or null when there is no result', async () => {
+    asset.resourceFields_get.mockResolvedValue({ fields: ['x', 'y'] });
+    expect(await computeResourceFields_get()).toEqual(['x', 'y']);
+    asset.resourceFields_get.mockResolvedValue(null);
+    expect(await computeResourceFields_get()).toBeNull();
   });
 });
 

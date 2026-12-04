@@ -2,8 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
-import { bytes_format, eta_format, files_upload, files_uploadWithProgress, rate_format, type UploadProgressEvent } from '../../../src/commands/fs/upload';
-import { files_downloadManyWithProgress, files_downloadWithProgress } from '../../../src/commands/fs/download';
+import { bytes_format, eta_format, files_upload, files_uploadWithProgress, type UploadProgressEvent } from '../../../src/commands/fs/upload';
+import { files_downloadWithProgress } from '../../../src/commands/fs/download';
 import * as cliUtils from '../../../src/utils/cli';
 import { chrisIO } from '@fnndsc/cumin';
 import { download_many, download_one, fileContent_getBinaryStream, files_listRecursive, files_path_isDirectory, files_uploadPath, pathHolders_prove, uploadPlan_make } from '@fnndsc/salsa';
@@ -205,8 +205,6 @@ describe('fs structured progress producers', () => {
     expect(eta_format(null)).toBe('--');
     expect(eta_format(59.4)).toBe('59s');
     expect(eta_format(3661)).toBe('1h 1m 1s');
-    expect(rate_format(0)).toBe('--');
-    expect(rate_format(2048)).toBe('2 KB/s');
   });
 
   it('expands a host glob for the plain upload entry point', async () => {
@@ -223,11 +221,8 @@ describe('fs structured progress producers', () => {
   it('a download resolves its CLI paths and hands them to salsa with chili\'s question and notices', async () => {
     (cliUtils.path_resolveChrisFs as jest.Mock).mockImplementation(async (p: string) => `/resolved${p}`);
     (download_one as jest.Mock).mockResolvedValue({ transferredCount: 1 });
-    (download_many as jest.Mock).mockResolvedValue({ transferredCount: 2 });
     await files_downloadWithProgress('/remote/image.dcm', '/tmp/out.dcm', {});
     expect(download_one).toHaveBeenCalledWith('/resolved/remote/image.dcm', '/tmp/out.dcm', expect.objectContaining({ confirm: expect.any(Function), onNotice: expect.any(Function) }));
-    await files_downloadManyWithProgress(['/a', '/b'], '/tmp/out', {});
-    expect(download_many).toHaveBeenCalledWith(['/resolved/a', '/resolved/b'], '/tmp/out', expect.any(Object));
     const given = (download_one as jest.Mock).mock.calls[0][2] as { confirm: (message: string) => Promise<void> };
     await given.confirm('Overwrite? (y/N)');
     expect(prompt_confirmOrThrow).toHaveBeenCalledWith('Overwrite? (y/N)');

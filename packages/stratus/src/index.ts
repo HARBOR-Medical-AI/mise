@@ -25,4 +25,4 @@ export type { Installer, InstallerHost, InstallStatus, PlatformManifest } from '
 export { AnswerCache } from './cache.js';
 export { segments_assign, segment_resolve, idSuffix_extract, ambiguity_words, type Named, type Segment, type SegmentMatch } from './names.js';
 export { stratusArgs_parse, type StratusArgs } from './args.js';
-export { stratusSegments_build, cluster_parse, STRATUS_SEGMENT_KEYS } from './prompt.js';
+export { stratusSegments_build, cluster_parse } from './prompt.js';

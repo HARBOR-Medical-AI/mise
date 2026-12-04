@@ -16,7 +16,6 @@ const mockPrefetchWithSpinner = jest.fn(
   async (_label: string, _message: string, _interactive: boolean, action: () => Promise<unknown>, _width?: number): Promise<unknown> => action(),
 );
 const mockTopologyWarmup = jest.fn(async (): Promise<void> => undefined);
-const mockTopologyReconcileFeeds = jest.fn(async (_feedIDs: number[]): Promise<void> => undefined);
 const mockProcCacheRefresh = jest.fn(async (): Promise<number[]> => []);
 const mockVfsRead = jest.fn();
 const mockCheckpointRestore = jest.fn(async () => ({ restored: false, count: 0 }));
@@ -87,7 +86,6 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   procRoster_bootSync: mockRosterBootSync,
   procRoster_sync: mockRosterSync,
   procTopology_status: jest.fn(() => ({ state: 'complete', failure: undefined })),
-  procTopology_reconcileFeeds: mockTopologyReconcileFeeds,
   procTopology_warmup: mockTopologyWarmup,
   procDataFacts_start: mockDataFactsStart,
   pipelinePackages_restore: mockPackagesRestore,
@@ -164,7 +162,6 @@ describe('startupWarmup_run', () => {
     mockStackPop.mockReturnValue(undefined);
     mockProcCacheRefresh.mockResolvedValue([]);
     mockTopologyWarmup.mockResolvedValue(undefined);
-    mockTopologyReconcileFeeds.mockResolvedValue(undefined);
     mockVfsRead.mockResolvedValue({ ok: true, value: 'all_users:x:1:rudolph\npacs_users:x:2:rudolph\n' });
     mockCacheLifecycle = { state: 'empty' };
     mockCheckpointRestore.mockResolvedValue({ restored: false, count: 0 });
@@ -278,7 +275,6 @@ describe('startupWarmup_run', () => {
     expect(mockWarmupComplete).toHaveBeenCalled();
     expect(mockRosterSync).toHaveBeenCalledWith(true);
     expect(mockTopologyWarmup).not.toHaveBeenCalled();
-    expect(mockTopologyReconcileFeeds).not.toHaveBeenCalled();
     expect(report).toHaveBeenCalledWith('ok', 'Roster', '2 feeds moved while away; each refreshes on its next visit');
     // No sweep runs after a restore, so the data facts are read here.
     expect(mockDataFactsStart).toHaveBeenCalled();
