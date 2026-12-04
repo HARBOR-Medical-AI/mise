@@ -4,6 +4,21 @@
     "apps/porter": 3,
     "packages/cumin": 2
   },
+  "code": {
+    "apps/argus": 35588,
+    "apps/porter": 5491,
+    "packages/brasa": 30461,
+    "packages/calypso": 4107,
+    "packages/chell": 6203,
+    "packages/chili": 6188,
+    "packages/cumin": 11061,
+    "packages/fond": 2436,
+    "packages/menu": 3871,
+    "packages/orrery": 5426,
+    "packages/salsa": 10695,
+    "packages/stratus": 14377,
+    "packages/trek": 4374
+  },
   "coverage": {
     "apps/argus": {
       "lines": 69.5,

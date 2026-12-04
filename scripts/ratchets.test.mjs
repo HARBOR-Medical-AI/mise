@@ -5,6 +5,10 @@
  *   cast in an app fails; a cast removed fails until the ceiling is
  *   lowered; a workspace with no ceiling has a ceiling of zero; a tree
  *   with no source is not a pass; a ceiling that is not a count is refused.
+ * - The size ratchet: comments and blank lines are not lines of code, a
+ *   string that holds `/*` is; in the repository made here, comments
+ *   added pass, a line of code added fails, a ceiling raised beside it
+ *   fails against the base, and code taken out fails until `--lower`.
  * - The base a ratchet's ceilings are compared with, for each way a check
  *   is run, in a repository made here: it resolves, or the check fails;
  *   the one case with nothing to compare is a base whose tree has no
@@ -728,6 +732,37 @@ for (const lint of lints) {
   expect_that('--lower over a baseline raised against the base writes nothing and fails', sneaked.status === 1 && sneaked.kept.sites === 3 && sneaked.said.includes('nothing lowered'), sneaked.said);
   const realChili = spawnSync('node', [join(here, 'chili-ratchet.mjs')], { encoding: 'utf8' });
   expect_that('the repository as it stands passes the chili ratchet', realChili.status === 0, `${realChili.stdout}${realChili.stderr}`.slice(-300));
+  // The size ratchet: lines of code, as the compiler reads them.
+  const { codeLines_count, code_count } = await import('./size-ratchet.mjs');
+  const CODE = 'export const one = 1;\nexport function two() {\n  return 2;\n}\n';
+  const COMMENTS = '// a line comment\n/* a block\n   comment */\n\n/**\n * A doc block.\n */\n   \nexport const one = 1; // a trailing comment\nexport function two() {\n  return 2; /* another */\n}\n';
+  expect_that('comments, doc blocks and blank lines are not lines of code', codeLines_count(CODE, 'a.ts') === 4 && codeLines_count(COMMENTS, 'a.ts') === 4, `${codeLines_count(CODE, 'a.ts')} ${codeLines_count(COMMENTS, 'a.ts')}`);
+  expect_that('a string or a regex that holds /* or // is code, and the line after it too', codeLines_count("const s = '/* not a comment';\nconst t = \"// nor this\";\nconst r = /\\/\\*/;\nconst u = 1;\n", 'a.mjs') === 4);
+  expect_that('each line of a template that runs over several is code', codeLines_count('const t = `one\n\n// two\n`;\n', 'a.ts') === 4);
+  /** Runs the size ratchet over the fixture repository with a file of cumin's, ceilings, and a base. */
+  const size_run = (text, code, base, args = []) => {
+    file_put(join(clone, 'packages/cumin/src/size.ts'), text);
+    file_put(join(clone, BASELINE), JSON.stringify({ casts: { 'packages/cumin': 2 }, code }));
+    const ran = spawnSync(process.execPath, [join(here, 'size-ratchet.mjs'), '--root', clone, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, ...base } });
+    return { status: ran.status, said: `${ran.stdout}${ran.stderr}`, kept: JSON.parse(readFileSync(join(clone, BASELINE), 'utf8')).code };
+  };
+  file_put(join(clone, 'packages/cumin/src/size.ts'), CODE);
+  const sized = code_count(clone).counts;
+  const cumin = sized['packages/cumin'];
+  const firstSize = size_run(CODE, sized, { RATCHET_BASE: withBaseline });
+  expect_that('a base from before the size ratchet has nothing to compare with: the first ceilings stand', firstSize.status === 0, firstSize.said);
+  const sizeBase = commit('a baseline with a code section');
+  expect_that('comments and blank lines added pass', size_run(COMMENTS, sized, { RATCHET_BASE: sizeBase }).status === 0);
+  const grown = size_run(`${CODE}export const three = '/* code */';\n`, sized, { RATCHET_BASE: sizeBase });
+  expect_that('a line of code added fails, naming the workspace, its count and its ceiling', grown.status === 1 && grown.said.includes(`packages/cumin: ${cumin + 1} lines of code, its ceiling is ${cumin}`), grown.said);
+  const raisedSize = size_run(`${CODE}export const three = 3;\n`, { ...sized, 'packages/cumin': cumin + 1 }, { RATCHET_BASE: sizeBase });
+  expect_that('a line of code added with its ceiling raised to admit it fails against the base', raisedSize.status === 1 && raisedSize.said.includes(`code: packages/cumin is ${cumin + 1} here and was ${cumin} at the base`), raisedSize.said);
+  const shrunk = size_run('export const one = 1;\n', sized, { RATCHET_BASE: sizeBase });
+  expect_that('code taken out fails until the ceiling is lowered, and says how', shrunk.status === 1 && shrunk.said.includes(`packages/cumin: lines of code fell to ${cumin - 3}`) && shrunk.said.includes('--lower'), shrunk.said);
+  const lowerSize = size_run('export const one = 1;\n', sized, { RATCHET_BASE: sizeBase }, ['--lower']);
+  expect_that('--lower writes the lower count and passes against the base', lowerSize.status === 0 && lowerSize.kept['packages/cumin'] === cumin - 3, lowerSize.said);
+  const realSize = spawnSync('node', [join(here, 'size-ratchet.mjs')], { encoding: 'utf8' });
+  expect_that('the repository as it stands passes the size ratchet', realSize.status === 0, `${realSize.stdout}${realSize.stderr}`.slice(-300));
   // The packed entry points.
   const manifest = { name: '@x/tool', main: 'dist/index.js', types: 'dist/index.d.ts', bin: { tool: 'dist/cli.js' }, exports: { '.': { import: './dist/index.js', types: './dist/index.d.ts' }, './utils': './dist/utils.js', './*': './dist/*', './package.json': './package.json' } };
   const whole = ['package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/cli.js', 'dist/utils.js'];
@@ -977,5 +1012,5 @@ for (const lint of lints) {
   expect_that('every test file in the repository as it stands is run by its jest', real.status === 0, `${real.stdout}${real.stderr}`.slice(-600));
 }
 
-console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the held ceilings and coverage thresholds, the host gate, the packed entry points, and the reach of the test, seam, modularity and shape lints and of the jest roots all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
+console.log(failed === 0 ? `ratchets: the cast ratchet, the coverage ratchet, the base it is compared with, the line-builder lint, the chili ratchet, the size ratchet, the held ceilings and coverage thresholds, the host gate, the packed entry points, and the reach of the test, seam, modularity and shape lints and of the jest roots all hold (made in ${run})` : `ratchets test: ${failed} failed (made in ${run})`);
 process.exit(failed === 0 ? 0 : 1);
