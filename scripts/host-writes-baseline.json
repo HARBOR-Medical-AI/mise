@@ -195,10 +195,6 @@
     "count": 1,
     "reason": "OWN-STATE: Job records and logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive); source ids are engine-declared and job ids engine-validated, not host paths from a line."
   },
-  "packages/brasa/src/core/runner.ts::log_append::fs.mkdirSync": {
-    "count": 1,
-    "reason": "OWN-STATE: Job records and run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive) and its logs/ folder; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a previous run's log is removed only by the exact name its replaced record gave it."
-  },
   "packages/brasa/src/core/runner.ts::previousLog_retire::fs.rmSync": {
     "count": 1,
     "reason": "OWN-STATE: Job records and run logs under $XDG_STATE_HOME/<backend>/jobs/<source>/ (jobsRoot_derive) and its logs/ folder; source ids are engine-declared, job ids engine-validated and run names drawn by the runner (16 hex), never host paths from a line; a previous run's log is removed only by the exact name its replaced record gave it."
@@ -619,6 +615,18 @@
     "count": 1,
     "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
   },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::FileHandle.sync": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::fs.open": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
+  "packages/fond/src/recordFile.ts::folderAsync_sync::node:fs/promises(unresolved)": {
+    "count": 1,
+    "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced (on promises for the async face, opened read-only); removes only a temporary it made itself. Callers name their own state or cache folders."
+  },
   "packages/fond/src/recordFile.ts::recordFile_write::fs.fchmodSync": {
     "count": 1,
     "reason": "OWN-STATE: fond's one writer of a program's own records: a fresh temporary beside the record (O_EXCL|O_NOFOLLOW, exact mode), synced, renamed over, the folder synced; removes only a temporary it made itself. Callers name their own state or cache folders."
@@ -719,9 +727,9 @@
     "count": 1,
     "reason": "OWN-STATE: Spec/state store under the stratus state dir, per validated name."
   },
-  "packages/stratus/src/kept/specStore.ts::folder_settle::fs.rmSync": {
+  "packages/stratus/src/kept/specStore.ts::legacySpec_retire::fs.rmSync": {
     "count": 1,
-    "reason": "OWN-STATE: stratus's kept folders under $XDG_STATE_HOME/stratus/{clusters,nets,vms}/<name>/; the one-way settle removes a legacy spec.yaml only when the state.json read back holds its exact bytes."
+    "reason": "OWN-STATE: stratus kept folders under $XDG_STATE_HOME/stratus/{clusters,nets,vms}/<name>/; removes a legacy spec.yaml only when the state.json read back holds its exact bytes (re-read and compared as UTF-8) or a declaration's state.json write is confirmed durable."
   },
   "packages/stratus/src/kube/chris.ts::hostRun_spawn::child_process.spawn": {
     "count": 1,
