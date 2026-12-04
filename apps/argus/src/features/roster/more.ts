@@ -94,6 +94,13 @@ export interface MoreOptions {
    * stacked, one for each, read as a glitch.
    */
   scrolls?: () => boolean;
+  /**
+   * The owner's signal: aborted, the field lets go of everything the wiring
+   * took (its observers and its listeners). A field made afresh on every
+   * render (a listing's) is let go when the next one is made; a field that
+   * lives as long as its pane or the page passes none.
+   */
+  signal?: AbortSignal;
 }
 
 /** The chip's default words. */
@@ -146,11 +153,12 @@ export function more_wire(field: HTMLElement, options: MoreOptions = {}): HTMLBu
   chip.hidden = true;
   const label: (below: number, atFoot: boolean) => string = options.label ?? moreLabel_default;
   const atFoot = (): boolean => field.scrollTop + field.clientHeight >= field.scrollHeight - 2;
+  const signal: AbortSignal | undefined = options.signal;
   chip.addEventListener('click', (event: Event): void => {
     event.stopPropagation();
     if (options.press !== undefined) { options.press(); return; }
     field.scrollBy({ top: atFoot() ? -field.scrollHeight : Math.max(1, field.clientHeight - chip.offsetHeight), behavior: 'smooth' });
-  });
+  }, { signal });
   const mount: HTMLElement = options.mount ?? field;
   mount.appendChild(chip);
   let settling: boolean = false;
@@ -171,12 +179,17 @@ export function more_wire(field: HTMLElement, options: MoreOptions = {}): HTMLBu
       settling = false;
     }
   };
-  field.addEventListener('scroll', count, { passive: true });
-  edges_wire(field, atFoot);
+  field.addEventListener('scroll', count, { passive: true, signal });
+  edges_wire(field, atFoot, signal);
   // A test's document lays nothing out and has no ResizeObserver; the chip
   // still counts on scroll and refill.
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(count).observe(field);
-  new MutationObserver(count).observe(field, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+  const resized: ResizeObserver | null = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(count) : null;
+  resized?.observe(field);
+  const refilled: MutationObserver = new MutationObserver(count);
+  refilled.observe(field, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+  const observers_release = (): void => { resized?.disconnect(); refilled.disconnect(); };
+  if (signal?.aborted === true) observers_release();
+  else signal?.addEventListener('abort', observers_release, { once: true });
   count();
   return chip;
 }
@@ -188,8 +201,9 @@ export function more_wire(field: HTMLElement, options: MoreOptions = {}): HTMLBu
  *
  * @param field - The scrolling field.
  * @param atFoot - Whether the field stands at its foot.
+ * @param signal - The owner's signal: aborted, the edges stop answering.
  */
-function edges_wire(field: HTMLElement, atFoot: () => boolean): void {
+function edges_wire(field: HTMLElement, atFoot: () => boolean, signal: AbortSignal | undefined): void {
   const overflowing = (): boolean => field.scrollHeight > field.clientHeight + 2;
   const atTop = (): boolean => field.scrollTop <= 0;
   let restedAt: number = field.scrollTop;
@@ -199,22 +213,22 @@ function edges_wire(field: HTMLElement, atFoot: () => boolean): void {
     if (!moved || !overflowing()) return;
     if (atTop()) edge_meet(field, 'top');
     else if (atFoot()) edge_meet(field, 'bottom');
-  });
+  }, { signal });
   field.addEventListener('wheel', (event: WheelEvent): void => {
     if (!overflowing() || event.deltaY === 0) return;
     if (event.deltaY < 0 && atTop()) edge_meet(field, 'top');
     else if (event.deltaY > 0 && atFoot()) edge_meet(field, 'bottom');
-  }, { passive: true });
+  }, { passive: true, signal });
   let touchY: number | null = null;
-  field.addEventListener('touchstart', (event: TouchEvent): void => { touchY = event.touches[0]?.clientY ?? null; }, { passive: true });
+  field.addEventListener('touchstart', (event: TouchEvent): void => { touchY = event.touches[0]?.clientY ?? null; }, { passive: true, signal });
   field.addEventListener('touchmove', (event: TouchEvent): void => {
     const y: number | undefined = event.touches[0]?.clientY;
     if (touchY === null || y === undefined || !overflowing()) return;
     // A finger drawing the list down at its top, or up at its foot, pushes past that edge.
     if (y - touchY > EDGE_PUSH_PX && atTop()) { edge_meet(field, 'top'); touchY = null; }
     else if (touchY - y > EDGE_PUSH_PX && atFoot()) { edge_meet(field, 'bottom'); touchY = null; }
-  }, { passive: true });
+  }, { passive: true, signal });
   field.addEventListener('animationend', (event: AnimationEvent): void => {
     if (event.target === field && event.animationName.startsWith('edge-flare')) delete field.dataset['edge'];
-  });
+  }, { signal });
 }

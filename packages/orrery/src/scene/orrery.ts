@@ -66,6 +66,7 @@ import { PulseWave } from './wave.js';
 import { ReplayTrack, type ReplayStanding } from './replayTrack.js';
 import { GrabSession } from './grab.js';
 import { HoverTip } from './hover.js';
+import { pageWide_gather, renderer_release } from '../draw/release.js';
 
 export type { SpaceNode } from './node.js';
 export type { Approach, UnfoldPlan, Places } from './flights.js';
@@ -431,6 +432,9 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.frame(now);
     this.labels.declutter(this.camera);
     this.renderer.render(this.scene, this.camera);
+    // A molecule zoomed into is drawn lit until it shrinks back to stars;
+    // what it drew with is noted while it stands, before it is let go.
+    if (this.handoffField.solidCount() > 0) pageWide_gather(this.renderer, this.scene);
   }
 
   /** Sets physics terms and re-settles (warm-started, so it morphs). */
@@ -827,9 +831,20 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Tears the scene down and releases the GL context. */
+  /** Tears the scene down and releases the GL context, once: a second call does nothing. */
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
+    try {
+      // Read before the fields let their materials go: the renderer forgets them then.
+      pageWide_gather(this.renderer, this.scene);
+    } finally {
+      this.scene_teardown();
+    }
+  }
+
+  /** What dispose lets go, whatever the reading before it met: the fields, then the renderer and its context. */
+  private scene_teardown(): void {
     this.hierarchy.dispose();
     this.frames.frames_dispose();
     this.gestures?.detach();
@@ -841,8 +856,7 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
     this.starField.clear();
     this.labels.clear();
     this.tubes.clear();
-    this.renderer.dispose();
-    this.renderer.domElement.remove();
+    renderer_release(this.renderer);
     this.spheres.dispose();
   }
 
@@ -1165,6 +1179,9 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
    * @returns The palette this draw paints with.
    */
   private drawn_clear(placed: PlacedNode[]): Palette {
+    // What the last draw drew with, noted while it still stands: a lit
+    // graph redrawn as stars no longer shows the renderer's lit table.
+    pageWide_gather(this.renderer, this.scene);
     this.group.clear();
     this.spheres.clear();
     this.censusField.clear();

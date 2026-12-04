@@ -24,6 +24,7 @@ import { type Cornerstone, type CornerstoneTools, type Loaded, cornerstone_load,
 import { CornerstoneMetadata } from './cornerstoneMetadata.js';
 import { CornerstoneProbe } from './cornerstoneProbe.js';
 import { IMAGE_TOOLS, type ImageColormap, type ImageEngine, type ImageEngineHost, type ImageEngineState, type ImageLayout, type ImageTool } from './engine.js';
+import { cornerstoneContexts_find, glContexts_lose, type GlContext } from './glContexts.js';
 import { refusal_explain } from './refusal.js';
 import type { SlabScene } from './slabScene.js';
 import { byteUrl_absolute } from '../../calypso/routes.js';
@@ -1170,8 +1171,11 @@ export class CornerstoneEngine implements ImageEngine {
       for (const layout of ['single', 'mpr', '3d']) {
         this.libraries.tools.ToolGroupManager.destroyToolGroup(`${this.engineId_get()}-${layout}`);
       }
+      // Cornerstone's destroy frees what its pool drew and leaves each of its contexts to the collector.
+      const contexts: GlContext[] = cornerstoneContexts_find(this.renderingEngine);
       this.renderingEngine.destroy();
       this.renderingEngine = null;
+      glContexts_lose(contexts);
     }
     this.field?.replaceChildren();
   }

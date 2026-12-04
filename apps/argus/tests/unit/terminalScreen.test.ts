@@ -146,6 +146,17 @@ describe('the terminal screen', () => {
     expect(screen.lines_since(screen.mark())).toEqual(['two']);
   });
 
+  it('a buffer reset empties the terminal, scrollback and all, and keeps its session', () => {
+    const wire = wire_make();
+    const screen = new TerminalScreen(document.body.appendChild(document.createElement('div')), wire, (): void => undefined);
+    screen.opened('t1', '', undefined);
+    screen.buffer_reset();
+    expect(FakeXterm.last?.resets).toBe(1);
+    expect(wire.open).toHaveBeenCalledTimes(1);
+    screen.type('ls\r');
+    expect(wire.input).toHaveBeenLastCalledWith('t1', 'ls\r');
+  });
+
   it('control codes and the theme', () => {
     expect(ctrl_apply('c')).toBe('\u0003');
     expect(ctrl_apply('D')).toBe('\u0004');
@@ -191,6 +202,10 @@ describe('the console switch', () => {
     delegate.note('a note');
     expect(client.note_send).toHaveBeenCalledWith('a note');
     expect(container.dataset['terminalState']).toBe('busy');
-    expect((globalThis as unknown as { __argusConsole: { mode: () => string } }).__argusConsole.mode()).toBe('terminal');
+    const hold = (globalThis as unknown as { __argusConsole: { mode: () => string; buffer_reset: () => void } }).__argusConsole;
+    expect(hold.mode()).toBe('terminal');
+    const resets: number = FakeXterm.last?.resets ?? 0;
+    hold.buffer_reset();
+    expect(FakeXterm.last?.resets).toBe(resets + 1);
   });
 });

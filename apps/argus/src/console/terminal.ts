@@ -21,6 +21,15 @@ import type { ExecuteOutcome, OutputChannel } from '../calypso/client.js';
 import { RAISE_PROSE, raiseTitle_derive } from '../features/takeover/raise.js';
 import { StreamLine } from './streamLine.js';
 
+/**
+ * The lines either console keeps: the terminal's scrollback, and the
+ * transcript's record, whose oldest line goes as each new one past this
+ * comes. Notes written while the terminal is the console land in the
+ * transcript too, so a switch back shows them; without a bound a long
+ * session's transcript grew by every note it was ever told.
+ */
+export const CONSOLE_SCROLLBACK_LINES: number = 5000;
+
 /** A completion answer from the wire: candidates and the prefix they complete. */
 export interface CompletionAnswer {
   candidates: string[];
@@ -200,11 +209,15 @@ export class ArgusTerminal {
   private readonly history: string[] = [];
   private historyIndex: number = 0;
   private streamBlock: HTMLElement | null = null;
+  /** When each transcript line was written, in order: what the bound drops first. */
+  private readonly written: WeakMap<Element, number> = new WeakMap<Element, number>();
+  /** The last line's place in that order. */
+  private writtenLast: number = 0;
   /** The trailing element holding the not-yet-completed stream line. */
   private streamPendingElement: HTMLElement | null = null;
   /** The live output's pending line, read through menu's escape grammar. */
   private readonly streamLine: StreamLine = new StreamLine({
-    line_commit: (html: string): void => { this.streamPendingElement?.insertAdjacentHTML('beforebegin', `${html}\n`); },
+    line_commit: (html: string): void => { this.streamLine_commit(html); },
     pending_paint: (html: string): void => { if (this.streamPendingElement !== null) this.streamPendingElement.innerHTML = html; },
   });
 
@@ -312,7 +325,7 @@ export class ArgusTerminal {
       // Its echo moves below what the line before it said, and stops waiting.
       queued.echo.querySelector('.argus-queued-note')?.remove();
       queued.echo.classList.remove('argus-queued');
-      this.output.appendChild(queued.echo);
+      this.transcript_append(queued.echo);
       this.line_start(queued.line, queued.echo, queued.shown);
     }
     this.size_fit();
@@ -347,7 +360,7 @@ export class ArgusTerminal {
     const greeting: HTMLDivElement = document.createElement('div');
     greeting.className = 'argus-splash-greeting';
     splash.append(brain, greeting);
-    this.output.appendChild(splash);
+    this.transcript_append(splash);
     this.splashGreeting = greeting;
   }
 
@@ -878,8 +891,76 @@ export class ArgusTerminal {
     const block: HTMLDivElement = document.createElement('div');
     block.className = `argus-line ${className}`;
     block.innerHTML = html;
-    this.output.appendChild(block);
+    this.transcript_append(block);
     return block;
+  }
+
+  /**
+   * Adds one block to the end of the transcript, noting when it was written,
+   * and holds the transcript to its bound.
+   *
+   * @param block - The block.
+   */
+  private transcript_append(block: HTMLElement): void {
+    this.output.appendChild(block);
+    this.written.set(block, ++this.writtenLast);
+    this.output_trim();
+  }
+
+  /**
+   * Commits one completed line of the running command's output into its
+   * block, ahead of the line still being written, and holds the transcript
+   * to its bound.
+   *
+   * @param html - The line, rendered.
+   */
+  private streamLine_commit(html: string): void {
+    if (this.streamPendingElement === null) return;
+    const line: HTMLSpanElement = document.createElement('span');
+    line.innerHTML = `${html}\n`;
+    this.streamPendingElement.before(line);
+    this.written.set(line, ++this.writtenLast);
+    this.output_trim();
+  }
+
+  /**
+   * Lets the transcript's oldest lines go past CONSOLE_SCROLLBACK_LINES, as
+   * the terminal's scrollback does. The block a running command streams into
+   * counts each line it has completed, and stays on the page, its place kept
+   * and the line still being written with it, until it closes; its lines go
+   * oldest first, in turn with the blocks written after it.
+   */
+  private output_trim(): void {
+    const block: HTMLElement | null = this.streamBlock;
+    // The running command's block counts as the lines it has completed, not as one.
+    let excess: number = this.output.childElementCount - CONSOLE_SCROLLBACK_LINES + (block === null ? 0 : block.childElementCount - 2);
+    let oldest: Element | null = this.output.firstElementChild;
+    while (excess > 0) {
+      if (oldest !== null && oldest === block) oldest = oldest.nextElementSibling;
+      const first: Element | null = block?.firstElementChild ?? null;
+      const line: Element | null = first === this.streamPendingElement ? null : first;
+      if (oldest === null && line === null) return;
+      oldest = this.older_remove(line, oldest);
+      excess -= 1;
+    }
+  }
+
+  /**
+   * Lets go whichever was written first: the running command's oldest
+   * completed line, or the oldest block on the page after it.
+   *
+   * @param line - The running command's oldest completed line, if any.
+   * @param oldest - The oldest block on the page that is not the running command's, if any.
+   * @returns The oldest such block left.
+   */
+  private older_remove(line: Element | null, oldest: Element | null): Element | null {
+    if (line !== null && (oldest === null || (this.written.get(line) ?? 0) < (this.written.get(oldest) ?? 0))) {
+      line.remove();
+      return oldest;
+    }
+    const next: Element | null = oldest?.nextElementSibling ?? null;
+    oldest?.remove();
+    return next;
   }
 
   /**
@@ -895,7 +976,7 @@ export class ArgusTerminal {
       const pending: HTMLSpanElement = document.createElement('span');
       pending.className = 'argus-stream-pending';
       block.appendChild(pending);
-      this.output.appendChild(block);
+      this.transcript_append(block);
       this.streamBlock = block;
       this.streamPendingElement = pending;
       this.streamLine.state_reset();
