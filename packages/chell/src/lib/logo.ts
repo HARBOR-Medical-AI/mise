@@ -172,19 +172,6 @@ export function logo_animatePulse(): void {
 }
 
 /**
- * Starts the brain activity pulsing node animation on the console.
- * Falls back to static plain rendering if non-TTY or color is disabled.
- *
- * @param useColor - True to enable colored pulsing, false for static plain rendering.
- */
-export function logo_animateStart(useColor: boolean): void {
-  logo_print(useColor);
-  if (useColor && process.stdout.isTTY) {
-    logo_animatePulse();
-  }
-}
-
-/**
  * Stops the brain activity pulsing animation, rendering the final steady state.
  */
 /**

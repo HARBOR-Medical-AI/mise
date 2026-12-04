@@ -13,10 +13,10 @@ import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { stratusBackend_make } from '../src/backend.js';
 import { ClusterStore } from '../src/cluster/state.js';
 import { ScriptLibrary, git_run, gitConfig_read, gitProtocols_configured, networkOnly_keys, networkProtocols_allow, scriptsRoot_derive } from '../src/scripts/library.js';
-import { scripts_run } from '../src/commands/scripts.js';
 import { ScriptsProvider } from '../src/vfs/scripts.js';
 import { backend_install, HeadlessSurface, manifestText_read, surface_set } from '@fnndsc/brasa/core';
 import { ansi_strip } from '@fnndsc/menu';
+import { scripts_run } from './support/commandRun.js';
 
 /** Says whose the session's host disk is (the files tier), and whether it may run git there (the shell tier: by default, as the disk). */
 function hostDisk_set(operators: boolean, programs: boolean = true): void {

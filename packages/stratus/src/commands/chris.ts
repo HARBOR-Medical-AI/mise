@@ -33,7 +33,7 @@
  */
 import * as fs from 'fs';
 
-import { command_declare, declaredCommand_run, hostDisk_refusal, repl_confirm, repl_questionHidden, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, hostDisk_refusal, repl_confirm, repl_questionHidden, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import { BERTH_CPUS, BERTH_MEMORY, berthCapacity_derive, CHRIS_PROFILE_OFFERS, EMAIL, envelope_error, GROUP_NAME, HOST_NAME, USER_NAME, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
 import chalk from 'chalk';
 
@@ -711,22 +711,6 @@ export function chrisCommand_make(context: ChrisCommandContext): CommandDeclarat
     },
     handler: (args): Promise<CommandEnvelope> => chrisLine_run(context, args),
   });
-}
-
-/**
- * `chris` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The words after `chris`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await chris_run(context, ['status']);
- * ```
- */
-export async function chris_run(context: ChrisCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(chrisCommand_make(context), [...args]);
 }
 
 /** What `help chris` says of it. */

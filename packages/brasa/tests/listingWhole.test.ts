@@ -98,12 +98,24 @@ jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
   listingLook: { kinds: [...LISTING_CORE_KINDS, { type: 'region', mark: 'r', container: true }], name_colorize: (name: string): string => name, name_width: (coloured: string): number => coloured.length },
 } as never);
 const { VFS } = await import('../src/lib/vfs/vfs.js');
-const { wildcard_expand } = await import('../src/lib/wildcard.js');
+const { shellWord_expand } = await import('../src/lib/wildcard.js');
+const { shellWord_unquoted } = await import('../src/lib/parser.js');
 const { cfsPaths_complete } = await import('../src/lib/completer/cfsPaths.js');
 const { ambient_listen } = await import('../src/core/ambient.js');
 const { builtin_ls, lsCommand } = await import('../src/builtins/fs/ls.js');
 const { input_complete } = await import('../src/lib/completer/index.js');
 (await import('../src/core/commandRegistry.js')).commands_register({ declarations: [lsCommand] });
+
+/**
+ * Expands one typed word as the shell does, to the words' values.
+ *
+ * @param typed - The word as typed.
+ * @returns Its expansion, or a refusal.
+ */
+async function word_expand(typed: string): Promise<{ ok: true; value: string[] } | { ok: false }> {
+  const result = await shellWord_expand(shellWord_unquoted(typed));
+  return result.ok ? { ok: true, value: result.value.map((word: { value: string }): string => word.value) } : { ok: false };
+}
 
 beforeEach(() => {
   active = dispatcher;
@@ -169,7 +181,7 @@ describe('a listing that could not reach the whole folder', () => {
   });
 
   it('wildcard expansion expands nothing on it, says why, and keeps nothing', async () => {
-    const expanded = await wildcard_expand('/t*');
+    const expanded = await word_expand('/t*');
     expect(expanded.ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain("cannot expand '/t*': / could not be read whole (Cannot list /: CUBE answered 500)");
     expect(mockCacheSet).not.toHaveBeenCalled();
@@ -195,7 +207,7 @@ describe('a listing that could not reach the whole folder', () => {
     expect(await cfsPaths_complete('/tools/f')).toEqual(['/tools/fslint']);
     expect(kept.has('/tools')).toBe(true);
     kept.clear();
-    expect((await wildcard_expand('/tools/f*')).ok).toBe(true);
+    expect((await word_expand('/tools/f*')).ok).toBe(true);
     expect(kept.has('/tools')).toBe(true);
   });
 });
@@ -206,14 +218,14 @@ describe('a folder whose links this identity may not read (a shared feed\'s owne
   });
 
   it.each(['/owner/*', '/owner/*.dcm'])('%s expands nothing, and the refusal names the links not read', async (word: string) => {
-    expect((await wildcard_expand(word)).ok).toBe(false);
+    expect((await word_expand(word)).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain(`cannot expand '${word}': /owner could not be read whole (Cannot fully list /owner: could not read links (403 Forbidden))`);
     expect(mockCacheSet).not.toHaveBeenCalled();
   });
 
   it('a refused files listing refuses the same way, naming it', async () => {
     ownerUnread = 'files (403 Forbidden)';
-    expect((await wildcard_expand('/owner/*.dcm')).ok).toBe(false);
+    expect((await word_expand('/owner/*.dcm')).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('could not read files (403 Forbidden)');
   });
 });
@@ -226,7 +238,7 @@ describe('a kept listing gone stale, or a container that would not list', () => 
   it('cp /in/* /backup over a stale /in {a}, live {a,b}: the glob reads /in whole again and gives both', async () => {
     kept.set('/in', { data: [{ name: 'a', type: 'file' }], fresh: false });
     live.set('/in', [row_make('a', 'file'), row_make('b', 'file')]);
-    expect(await wildcard_expand('/in/*')).toEqual({ ok: true, value: ['/in/a', '/in/b'] });
+    expect(await word_expand('/in/*')).toEqual({ ok: true, value: ['/in/a', '/in/b'] });
     expect(kept.get('/in')).toEqual({ data: [expect.objectContaining({ name: 'a' }), expect.objectContaining({ name: 'b' })], fresh: true });
   });
 
@@ -242,7 +254,7 @@ describe('a kept listing gone stale, or a container that would not list', () => 
     live.set('/in', [row_make('east', 'region'), row_make('west', 'region')]);
     live.set('/in/east', [row_make('x', 'file')]);
     live.set('/in/west', '403 Forbidden');
-    expect((await wildcard_expand('/in/*/x')).ok).toBe(false);
+    expect((await word_expand('/in/*/x')).ok).toBe(false);
     expect(errorStack.stack_pop()?.message).toContain('Cannot list /in/west: 403 Forbidden');
   });
 

@@ -1,25 +1,21 @@
 /**
- * Boundary-only tests for peer_search, resultDecode and plugin_executeInPlace.
+ * Boundary-only tests for peer_search and plugin_executeInPlace.
  */
 const mockPluginSearch = jest.fn();
-const mockDecode = jest.fn();
 const mockNewFeed = jest.fn();
 const mockContinueFeed = jest.fn();
 
 jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin'),
   ChRISPlugin: jest.fn().mockImplementation(() => ({ plugin_searchPeerStore: mockPluginSearch })),
-  pacsQuery_resultDecode: mockDecode,
 }));
 jest.mock('../src/plugins/internal/plugin_executeNewFeed', () => ({ plugin_executeNewFeed: mockNewFeed }));
 jest.mock('../src/plugins/internal/plugin_executeContinueFeed', () => ({ plugin_executeContinueFeed: mockContinueFeed }));
 
-import { Ok } from '@fnndsc/cumin';
 import {
   plugins_searchPeers,
   storeName_extractFromUrl,
 } from '../src/plugins/peer_search';
-import { pacsQuery_resultDecode } from '../src/pacs/resultDecode';
 import { plugin_executeInPlace } from '../src/plugins/plugin_executeInPlace';
 
 beforeEach(() => jest.clearAllMocks());
@@ -46,14 +42,6 @@ describe('peer_search', () => {
     expect(storeName_extractFromUrl('not a url')).toBe('not a url');
   });
 
-});
-
-describe('pacsQuery_resultDecode wrapper', () => {
-  it('delegates to cumin', async () => {
-    mockDecode.mockResolvedValue(Ok({ json: {} }));
-    expect((await pacsQuery_resultDecode(7)).ok).toBe(true);
-    expect(mockDecode).toHaveBeenCalledWith(7);
-  });
 });
 
 describe('plugin_executeInPlace', () => {

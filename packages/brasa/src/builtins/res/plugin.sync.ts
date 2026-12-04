@@ -87,9 +87,6 @@ function salsa_load(): Promise<Salsa> {
   return import('@fnndsc/salsa');
 }
 
-/** Long flags of the plugin verbs that take no value. */
-export const PLUGIN_BOOLEAN_FLAGS: readonly string[] = ['plan', 'yes', 'offline', 'reset'];
-
 /** What each plan group reads as, in the order a plan lists them. */
 const GROUP_TITLES: Readonly<Record<SyncGroup, string>> = {
   add: 'add · not in this CUBE',

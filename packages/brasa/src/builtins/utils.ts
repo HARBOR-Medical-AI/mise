@@ -2,8 +2,6 @@
  * @file Builtin Utilities
  * Pure functions for argument parsing and path resolution logic.
  */
-import { session } from '../session/index.js';
-import { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 
 /**
  * Structure for parsed command line arguments.
@@ -11,23 +9,6 @@ import { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 export interface ParsedArgs {
   _: string[];
   [key: string]: string | boolean | string[];
-}
-
-/**
- * Bridges POSIX-parsed builtin arguments to chili's CLI option bag.
- *
- * ParsedArgs and CLIoptions carry incompatible index signatures, so the
- * conversion is a real copy (positional `_` dropped), not a cast.
- *
- * @param parsed - Arguments from `commandArgs_process`.
- * @returns The same flags as a chili CLIoptions object.
- */
-export function cliOptions_extract(parsed: ParsedArgs): CLIoptions {
-  const options: CLIoptions = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key !== '_') options[key] = value;
-  }
-  return options;
 }
 
 /**
@@ -40,25 +21,6 @@ export interface CommandArgsOptions {
   booleanLongOptions?: readonly string[];
 }
 
-
-/**
- * Names the first option a verb does not have, in the words the shell
- * uses on Linux, so a verb refuses it rather than skipping it: an ignored
- * flag reads as done.
- *
- * @param verb - The command, for the message.
- * @param parsed - The parsed arguments.
- * @param known - The option keys the verb reads (single letters for short
- *   flags, names for long ones).
- * @returns The refusal line, or null when every option is known.
- */
-export function optionsUnknown_refusal(verb: string, parsed: ParsedArgs, known: ReadonlyArray<string>): string | null {
-  for (const key of Object.keys(parsed)) {
-    if (key === '_' || known.includes(key)) continue;
-    return key.length === 1 ? `${verb}: invalid option -- '${key}'` : `${verb}: unrecognized option '--${key}'`;
-  }
-  return null;
-}
 
 /**
  * Parses raw argument strings into a structured object.

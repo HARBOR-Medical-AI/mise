@@ -10,9 +10,10 @@ import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { ociServicePrices_read, servicePrices_map, SERVICE_PARTS } from '../src/cloud/oci/prices.js';
 import { balancer_hourly, HOURS_PER_MONTH, instance_hourly, money_words, spend_line, spend_read, volume_hourly } from '../src/cluster/spend.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
-import { spend_run, spendCommand_make } from '../src/commands/spend.js';
+import { spendCommand_make } from '../src/commands/spend.js';
 import type { ClusterCommandContext } from '../src/commands/cluster.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
+import { spend_run } from './support/commandRun.js';
 
 const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const SERVICE: ServicePrices = { volumeGibMonth: 0.0255, vpuGibMonth: 0.0017, balancerHour: 0.0113, balancerMbpsHour: 0.0001, currency: 'USD' };

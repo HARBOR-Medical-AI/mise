@@ -54,14 +54,3 @@ export function barState_clear(bar: HTMLElement | null, state: BarState): void {
 export function barState_toggle(bar: HTMLElement | null, state: BarState, on: boolean): void {
   bar?.classList.toggle(`state-${state}`, on);
 }
-
-/**
- * Whether a bar wears a state.
- *
- * @param bar - The `.pane-state` element, or null.
- * @param state - The state asked about.
- * @returns True when it does.
- */
-export function barState_is(bar: HTMLElement | null, state: BarState): boolean {
-  return bar?.classList.contains(`state-${state}`) ?? false;
-}

@@ -459,21 +459,6 @@ export const qrCommand = command_declare({
 });
 
 /**
- * `qr` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `qr`.
- * @returns The code, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_qr(['https://example.org']);
- * ```
- */
-export async function builtin_qr(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(qrCommand, args);
-}
-
-/**
  * Draws a QR code of the piped text, else the words.
  *
  * @param words - The words given.

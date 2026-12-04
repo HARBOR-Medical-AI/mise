@@ -459,18 +459,3 @@ export const LINES = {
   size: (family?: string): string => family === undefined ? 'cluster size' : `cluster size --family ${family}`,
   tenant: (name: string): string => `play ~/tenant.mise --param NAME=${name}`,
 } as const;
-
-/**
- * Which cluster a line opens the controller on, when it is the controller's.
- *
- * @param line - The line as typed.
- * @param names - The clusters there are.
- * @returns `''` for bare `cluster` (the controller on the first cluster, or NEW), a name for `cluster <name>`, null for any other line.
- */
-export function controllerLine_parse(line: string, names: ReadonlyArray<string>): string | null {
-  const words: string[] = line.trim().split(/\s+/);
-  if (words[0] !== 'cluster') return null;
-  if (words.length === 1) return '';
-  if (words.length === 2 && names.includes(words[1] as string)) return words[1] as string;
-  return null;
-}

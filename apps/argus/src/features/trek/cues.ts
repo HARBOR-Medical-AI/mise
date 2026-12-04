@@ -28,9 +28,6 @@ export interface BridgeVoice {
   cue: (name: CueName) => void;
 }
 
-/** A voice that makes no sound, for a test or a page without audio. */
-export const SILENT_VOICE: BridgeVoice = { pill: (): void => undefined, cue: (): void => undefined };
-
 /** The engine's lines that are heard, most specific first. */
 const LINE_CUES: ReadonlyArray<[RegExp, CueName]> = [
   [/Klingon attack:/, 'incoming'],

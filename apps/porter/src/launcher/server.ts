@@ -30,7 +30,7 @@ const startSchema = z.object({
   gid: z.number().int(),
   cubeUrl: z.string().min(1),
   token: z.string().min(1).nullable(),
-  cohort: z.number().int().positive().nullable().optional(),
+  cohort: z.number().nullable().optional(),
 }).strict();
 
 const stopSchema = z.object({ user: z.string().min(1), cubeUrl: z.string().min(1), restart: z.boolean().optional() }).strict();

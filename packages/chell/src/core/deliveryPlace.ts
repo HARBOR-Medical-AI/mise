@@ -7,12 +7,12 @@
  * before it fetches the bytes, so two deliveries cannot write one file, and the writer writes that same place.
  *
  * Key components:
- * - deliveryPlace_resolve: the place, or a refusal.
+ * - deliveryPlacement_resolve: the place and its folder, or a refusal.
  * - PlacedDelivery: a delivery carrying the place reserved for it.
  *
  * Typical usage:
  * ```ts
- * const place: string = deliveryPlace_resolve(request.destination, request.filename);
+ * const { place } = deliveryPlacement_resolve(request.destination, request.filename);
  * ```
  *
  * Dependencies: brasa's `wireName_place`.
@@ -42,33 +42,6 @@ export interface PlacedDelivery extends FileDeliverRequest {
 }
 
 /**
- * Resolves where a delivered file should be written.
- *
- * A destination naming an existing directory receives the file under its
- * suggested name; anything else is taken as the filename itself. With no
- * destination the file lands in the working directory.
- *
- * The destination is the operator's own word and is taken as written. The
- * suggested name is not: it comes from the engine, which may be across a
- * wire, out of a listing a store made. It is placed inside the folder it
- * belongs in or refused (`wireName_place`): never absolute, never climbing
- * out with `..`, never through a link that leads elsewhere.
- *
- * @param destination - Where the operator asked for it, if they said.
- * @param filename - The suggested name.
- * @returns An absolute path to write.
- * @throws {Error} When the suggested name has no place inside the folder.
- *
- * @example
- * ```ts
- * deliveryPlace_resolve('./out', 'a/1.dcm'); // '/home/me/out/a/1.dcm' when ./out is a folder
- * ```
- */
-export function deliveryPlace_resolve(destination: string | undefined, filename: string): string {
-  return deliveryPlacement_resolve(destination, filename).place;
-}
-
-/**
  * Where a delivered file goes here, and the folder it was placed in by its name (null: the destination is the file).
  *
  * @example
@@ -87,7 +60,8 @@ export interface DeliveryPlacement {
 
 /**
  * Resolves where a delivered file goes here, and how: inside a folder by its name, or as the file the destination
- * names. See `deliveryPlace_resolve`.
+ * names. The destination is the operator's own word and is taken as written; the suggested name, which comes from
+ * the engine, is placed inside the folder it belongs in or refused (`wireName_place`).
  *
  * @param destination - The destination the session named, or none (the working directory).
  * @param filename - The file's name inside the source.

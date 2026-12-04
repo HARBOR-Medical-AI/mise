@@ -15,7 +15,7 @@ export { home_expand, xdgDir_resolve, type XdgKind } from './homePath.js';
 export { recordFile_write, recordFile_writeAsync, type RecordWrite, type RecordWriteOptions } from './recordFile.js';
 // The capabilities seam (placedCapabilities_set) is a test's, imported from the module itself, never the index.
 export { PUBLICATION_UNCONFIRMED, UnconfirmedPublication, publication_isUnconfirmed } from './publication.js';
-export { aclListing_inheritableAllow, localPath_kind, operatorFile_place, operatorFolder_place, PART_PREFIX, placed_child, placed_isOwn, placed_parent, placedFile_write, placedFolder_make, type LocalKind, type PlacedCapabilities, type PlacedOk, type PlacedPath, type PlacedRefusal, type PlacedWrite, type Placing } from './placedPath.js';
+export { aclListing_inheritableAllow, localPath_kind, operatorFile_place, operatorFolder_place, PART_PREFIX, placed_child, placed_parent, placedFile_write, placedFolder_make, type LocalKind, type PlacedCapabilities, type PlacedOk, type PlacedPath, type PlacedRefusal, type PlacedWrite, type Placing } from './placedPath.js';
 export * from './vfs/provider.js';
 export * from './vfs/sort.js';
 export * from './vfs/dispatcher.js';

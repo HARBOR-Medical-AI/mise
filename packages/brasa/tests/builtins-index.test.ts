@@ -64,9 +64,6 @@ const mockComputeFieldsFetch = jest.fn().mockResolvedValue([]);
 const STORE_DEFAULT = 'https://default/api/v1/';
 let mockStoreUrl: string | undefined;
 const mockStorePersist = jest.fn().mockResolvedValue(undefined);
-const mockWildcardExpand = jest.fn();
-const mockWildcardExpandMatches = jest.fn();
-const mockStringCheckHasWildcard = jest.fn();
 
 // Define local Ok, Err, and errorStack for consistent use across mocks and tests
 const Ok = (val: any) => ({ ok: true, value: val });
@@ -202,12 +199,6 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
       client_get: mockClientGet
     }
   }
-}));
-
-jest.unstable_mockModule('../src/builtins/wildcard.js', () => ({
-  wildcard_expand: mockWildcardExpand,
-  wildcard_expandMatches: mockWildcardExpandMatches,
-  string_checkHasWildcard: mockStringCheckHasWildcard,
 }));
 
 // Mock VFS
@@ -492,9 +483,6 @@ describe('Builtins - Core Functions', () => {
       totalFiles: 2,
       transferredCount: 2,
     });
-    mockStringCheckHasWildcard.mockImplementation((value: string): boolean => /[*?[\]]/.test(value));
-    mockWildcardExpand.mockResolvedValue(Ok([]));
-    mockWildcardExpandMatches.mockResolvedValue(Ok([]));
     mockVfsDispatcherList.mockResolvedValue({ ok: true, value: [] });
     mockGetCWD.mockResolvedValue('/home/user');
     mockContextGetSingle.mockReturnValue({

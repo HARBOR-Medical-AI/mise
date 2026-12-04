@@ -474,18 +474,3 @@ export const md5sumCommand = command_declare({
 export async function builtin_sha256sum(args: string[]): Promise<CommandEnvelope> {
   return declaredCommand_run(sha256sumCommand, args);
 }
-
-/**
- * `md5sum` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `md5sum`.
- * @returns The digests, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_md5sum(['a.txt']);
- * ```
- */
-export async function builtin_md5sum(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(md5sumCommand, args);
-}

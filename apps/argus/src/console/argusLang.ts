@@ -960,17 +960,6 @@ export const VIEW_LINES_ALLOWED: Readonly<Record<string, ReadonlySet<string> | n
 };
 
 /**
- * Why a received view may not run a line, or null when it may.
- *
- * @param line - One line of the view.
- * @returns The refusal.
- */
-export function viewLine_refusal(line: string): string | null {
-  const words: string[] | null = line_split(line);
-  return words === null ? 'a quote is left open' : viewWords_refusal(words);
-}
-
-/**
  * Why a received view may not run a line, from the line's words.
  *
  * @param words - The line's words, split once (`line_split`).

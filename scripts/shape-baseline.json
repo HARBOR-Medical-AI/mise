@@ -34,7 +34,7 @@
     "sonarjs/cognitive-complexity": 12
   },
   "packages/stratus": {
-    "complexity": 68,
+    "complexity": 67,
     "max-depth": 2,
     "sonarjs/cognitive-complexity": 50
   }

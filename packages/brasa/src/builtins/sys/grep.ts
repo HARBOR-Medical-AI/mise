@@ -120,19 +120,6 @@ export interface GrepLayout {
   context: number | undefined;
 }
 
-/**
- * The layout of a grep line that asks none: lines as they are.
- *
- * @example
- * ```ts
- * const layout: GrepLayout = { ...GREP_LAYOUT_PLAIN, onlyMatching: true };
- * ```
- */
-export const GREP_LAYOUT_PLAIN: GrepLayout = {
-  lineNumber: false, filesWithMatches: false, onlyMatching: false, noFilename: false, withFilename: false, recursive: false,
-  after: undefined, before: undefined, context: undefined, color: undefined,
-};
-
 /** The switches of a grep line, as the line writes them back. */
 const GREP_SWITCHES: ReadonlyArray<{ readonly letter: string; readonly on: (ask: GrepAsk, layout: GrepLayout) => boolean }> = [
   { letter: 'i', on: (ask: GrepAsk): boolean => ask.insensitive },

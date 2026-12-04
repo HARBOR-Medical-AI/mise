@@ -35,7 +35,19 @@ const cache = cache_make();
 const { backend_install } = await import('../src/core/backend.js');
 const { VFS } = await import('../src/lib/vfs/vfs.js');
 const { cfsPaths_complete } = await import('../src/lib/completer/cfsPaths.js');
-const { wildcard_expand } = await import('../src/lib/wildcard.js');
+const { shellWord_expand } = await import('../src/lib/wildcard.js');
+const { shellWord_unquoted } = await import('../src/lib/parser.js');
+
+/**
+ * Expands one typed word as the shell does, to the words' values.
+ *
+ * @param typed - The word as typed.
+ * @returns Its expansion, or a refusal.
+ */
+async function word_expand(typed: string): Promise<{ ok: true; value: string[] } | { ok: false }> {
+  const result = await shellWord_expand(shellWord_unquoted(typed));
+  return result.ok ? { ok: true, value: result.value.map((word: { value: string }): string => word.value) } : { ok: false };
+}
 
 /** What /in holds now. */
 let held: string[] = [];
@@ -96,12 +108,12 @@ describe('a folder read overtaken by an upload', () => {
   it('is not kept by a completion, and a later wildcard sees the new file', async () => {
     await read_overtake(() => cfsPaths_complete('/in/x'));
     expect(cache.cache_get('/in')).toBeNull();
-    const words = await read_run(() => wildcard_expand('/in/*'));
+    const words = await read_run(() => word_expand('/in/*'));
     expect(words.ok && words.value).toEqual(['/in/a', '/in/b']);
   });
 
   it('is not kept by a wildcard expansion', async () => {
-    await read_overtake(() => wildcard_expand('/in/*'));
+    await read_overtake(() => word_expand('/in/*'));
     expect(cache.cache_get('/in')).toBeNull();
   });
 
@@ -116,7 +128,7 @@ describe('a folder read overtaken by an upload', () => {
   });
 
   it('is kept when nothing overtook it', async () => {
-    await read_run(() => wildcard_expand('/in/*'));
+    await read_run(() => word_expand('/in/*'));
     expect(cache.cache_get<Array<{ name: string }>>('/in')?.data.map((item) => item.name)).toEqual(['a']);
   });
 });

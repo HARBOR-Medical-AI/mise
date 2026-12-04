@@ -16,7 +16,7 @@
  * - {@link AttachWiredError}: a start that failed once wiring had begun.
  * - {@link surfaceStart_run}: the start in order: attach held, wire, release, READY.
  * - {@link failReason_keep} and {@link failReason_take}: carry why a start failed to the clean page.
- * - {@link retryToken_keep} and {@link retryToken_take}: carry the token over the reload.
+ * - {@link retryToken_take}: takes a token a page before this one left for it.
  *
  * Typical usage:
  * - `const start = attachStart_make(ports)`; the attach form's button and its Enter key both call `start(token)`.
@@ -267,29 +267,6 @@ interface RetryHandoff {
  */
 export function retryPlace_name(path: string, socket: string): string {
   return `${path}\n${socket}`;
-}
-
-/**
- * Keeps a token for the page that is about to be loaded afresh. It is kept
- * for this tab only, for the page at this path only, and is taken out again
- * by the first thing that page does; it is never put in the address.
- *
- * @param storageReach - Reaches the tab's session storage; reaching it can itself be refused, so it is asked for here.
- * @param token - The token.
- * @param page - The place it is for (see {@link retryPlace_name}).
- * @returns Whether it was kept; where it could not be, the caller sends the fresh page to its form.
- *
- * @example
- * if (retryToken_keep((): Storage => window.sessionStorage, token, window.location.pathname)) window.location.reload();
- */
-export function retryToken_keep(storageReach: () => Storage, token: string, page: string): boolean {
-  try {
-    const handoff: RetryHandoff = { token, page };
-    storageReach().setItem(RETRY_KEY, JSON.stringify(handoff));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**

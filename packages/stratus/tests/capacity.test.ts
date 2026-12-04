@@ -5,10 +5,11 @@
 import { describe, it, expect } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
-import { capacity_run, capacityCommand_make, capacityRows_read, specFamily_parse } from '../src/commands/capacity.js';
+import { capacityCommand_make, capacityRows_read, specFamily_parse } from '../src/commands/capacity.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
 import { AnswerCache } from '../src/cache.js';
+import { capacity_run } from './support/commandRun.js';
 
 const context_make = (roots: Record<string, string>, region: string | null = 'us-ashburn-1') => ({
   clusters: new ClusterTree({ sources: Object.entries(roots).map(([name, root]) => ({ name, root })), owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-21T12:00:00Z') }),

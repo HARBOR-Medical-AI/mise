@@ -7,7 +7,7 @@
  */
 import chalk from 'chalk';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import { command_declare, declaredCommand_run, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import type { HarborCluster } from '../checkout/harborOci.js';
 import { money_words, spend_line, spend_read, type Spend, type SpendItem } from '../cluster/spend.js';
 import type { ClusterCommandContext } from './cluster.js';
@@ -59,22 +59,6 @@ export function spend_lines(name: string, spend: Spend): string[] {
     ...spend.items.map((item: SpendItem): string => `  ${item.kind.padEnd(15)} ${item.name.padEnd(nameWidth)}  ${rate(item.hourly, '/h').padStart(10)}  ${rate(item.soFar, ' so far').padStart(17)}  ${chalk.gray(item.detail)}`),
     `  ${chalk.yellow(spend_line(spend))}`,
   ];
-}
-
-/**
- * `spend` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The clusters' names.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await spend_run(context, ['harbor']);
- * ```
- */
-export async function spend_run(context: ClusterCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(spendCommand_make(context), [...args]);
 }
 
 /**

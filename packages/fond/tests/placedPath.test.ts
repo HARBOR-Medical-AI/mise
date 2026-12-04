@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { namePart_judge } from '../src/hostPlace.js';
-import { aclListing_inheritableAllow, localPath_kind, placed_isOwn, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
+import { aclListing_inheritableAllow, localPath_kind, operatorFile_place, operatorFolder_place, placedCapabilities_set, placedFile_write, placedFolder_make, placed_child, placed_parent, type PlacedPath, type Placing } from '../src/placedPath.js';
 import { UnconfirmedPublication, publication_isUnconfirmed } from '../src/publication.js';
 import * as fondIndex from '../src/index.js';
 
@@ -295,14 +295,6 @@ describe('what a writer says, and what a place is', () => {
     expect(unconfirmed.code).toBe('PUBLICATION_UNCONFIRMED');
     expect(publication_isUnconfirmed(Object.assign(new Error('x'), { code: 'PUBLICATION_UNCONFIRMED' }))).toBe(false);
     expect(publication_isUnconfirmed('PUBLICATION_UNCONFIRMED')).toBe(false);
-  });
-
-  it('a token is fond\'s own only when fond made it', () => {
-    const real: PlacedPath = placed_take(operatorFolder_place(dest, false));
-    expect(placed_isOwn(real)).toBe(true);
-    expect(placed_isOwn({ ...real })).toBe(false);
-    expect(placed_isOwn(null)).toBe(false);
-    expect(placed_isOwn('x')).toBe(false);
   });
 
   it('a local path is a file, a folder, something else, or nothing', () => {

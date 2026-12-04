@@ -54,15 +54,6 @@ const standsScope: AsyncLocalStorage<boolean> = new AsyncLocalStorage<boolean>()
 let fieldRefusal: string | null = null;
 
 /**
- * Records why a reference was refused, for the line's refusal to say.
- *
- * @param reason - The reason, or null to clear it.
- */
-export function referenceRefusal_set(reason: string | null): void {
-  fieldRefusal = reason;
-}
-
-/**
  * Turns a reading into what the resolver returns, keeping the refusal.
  *
  * @param reading - What reading the variable or built-in gave.

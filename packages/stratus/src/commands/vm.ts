@@ -22,7 +22,7 @@
  *
  * @module
  */
-import { command_declare, declaredCommand_run, hostProcess_refusal, repl_confirm, repl_question, runner_get, sink_dataLine, sink_get, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
+import { command_declare, hostProcess_refusal, repl_confirm, repl_question, runner_get, sink_dataLine, sink_get, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
 import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, taskState_isOver, STRATUS_VM_LIMITS_MODEL_KIND, STRATUS_VM_STATE_EVENT, STRATUS_VM_STATUS_MODEL_KIND, type CommandEnvelope, type VmState, type VmStatusRow, STRATUS_PROMPT_PURPOSES, STRATUS_VM_STEP_EVENT, type VmStepEvent, VM_NAME } from '@fnndsc/menu';
 import chalk from 'chalk';
 
@@ -1184,22 +1184,6 @@ export function vmCommand_make(context: VmCommandContext): CommandDeclaration<ty
     },
     handler: (args): Promise<CommandEnvelope> => vmLine_run(context, args),
   });
-}
-
-/**
- * `vm` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The words after `vm`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await vm_run(context, ['plan', 'store']);
- * ```
- */
-export async function vm_run(context: VmCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(vmCommand_make(context), [...args]);
 }
 
 /** What `help vm` says of it. */

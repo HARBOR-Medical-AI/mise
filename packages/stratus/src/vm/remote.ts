@@ -108,11 +108,10 @@ export interface RemoteDeps {
   readonly store: VmStore;
   readonly nets: NetStore;
   readonly builder: CloudBuilder;
-  /** Makes the remote from `ssh`'s arguments; {@link sshRemote_make} when absent. */
-  readonly remote_make?: (args: ReadonlyArray<string>, signal: AbortSignal) => VmRemote;
-  /** Between tries, in milliseconds; 10 s when absent. */
-  readonly retryMs?: number;
 }
+
+/** Between tries, in milliseconds. */
+const RETRY_MS: number = 10_000;
 
 /** How many times a line is tried when ssh itself fails to carry it. */
 const LINE_TRIES: number = 6;
@@ -162,15 +161,15 @@ export async function vmRemote_open(name: string, deps: RemoteDeps, call: BuildC
   if (open === undefined) throw new Error(`the ${deps.builder.id} cloud opens no shell sessions`);
   const key = deps.store.key_ensure(name);
   const session: ShellSession = await open({ region: record.region, bastionId, privateIp, publicKey: key.publicKey, ttlSeconds: SESSION_TTL_SECONDS, label: name }, call);
-  const remote: VmRemote = (deps.remote_make ?? sshRemote_make)(sshArgs_build(session, key.privatePath, privateIp), call.signal);
+  const remote: VmRemote = sshRemote_make(sshArgs_build(session, key.privatePath, privateIp), call.signal);
   const until: number = Date.now() + 3 * 60_000;
   for (;;) {
     const answer: RemoteAnswer = await remote.run('true');
     if (answer.code === 0) break;
     if (Date.now() > until || call.signal.aborted) throw new Error(`${name}: ssh through the bastion was not admitted in three minutes: ${answer.stderr.trim().split('\n').at(-1) ?? ''}`);
     call.log(`ssh not admitted yet (${answer.stderr.trim().split('\n').at(-1) ?? `exit ${answer.code}`}); trying again`);
-    await pause(deps.retryMs ?? 10_000, call.signal);
+    await pause(RETRY_MS, call.signal);
   }
   call.log(`reached ${name} at ${privateIp} through the bastion`);
-  return remoteRetried_make(remote, call, deps.retryMs ?? 10_000);
+  return remoteRetried_make(remote, call, RETRY_MS);
 }

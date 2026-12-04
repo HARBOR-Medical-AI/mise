@@ -7,7 +7,7 @@
  * - engine creation and cache prefetch
  * - the interactive session runner and `chell_start` entrypoint
  *
- * The parse/dispatch logic it drives lives in `../chell.js`.
+ * The parse/dispatch logic it drives lives in brasa's engine.
  *
  * @module
  */

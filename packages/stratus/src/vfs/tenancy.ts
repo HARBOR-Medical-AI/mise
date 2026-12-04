@@ -18,7 +18,7 @@
  *
  * @module
  */
-import { Err, Ok, errorStack, vfs_fail, vfs_ok, type CpOptions, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
+import { Err, Ok, errorStack, vfs_fail, vfs_ok, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
 import type { CloudAvailability, CloudContainer, CloudDriver, CloudIdentity, CloudLimit, CloudPrice, CloudShape, CloudZone } from '../cloud/driver.js';
 import { AnswerCache } from '../cache.js';
 import { ambiguity_words, idSuffix_extract, segment_resolve, segments_assign, type Segment, type SegmentMatch } from '../names.js';
@@ -468,6 +468,3 @@ function price_fields(price: CloudPrice): Field[] {
     { name: 'currency', text: `${price.currency}\n` },
   ];
 }
-
-/** A `cp` the provider refuses, typed for the interface. */
-export type ReadOnlyCp = (src: string, dest: string, options: CpOptions) => Promise<VfsOutcome>;

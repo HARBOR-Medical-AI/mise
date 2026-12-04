@@ -409,57 +409,6 @@ export const GATHER_COHORT_ROSTER: VerbRoster<GatherCohortFacts> = {
 };
 
 /**
- * A roster whose row type is its own business, so they can be held in one
- * list and walked together. The same visitor idiom the listing façade uses
- * for a child level, and for the same reason: neither side needs to name
- * the other's rows.
- */
-export interface AnyVerbRoster {
-  listing: VerbListing;
-  visit<R>(visitor: <F>(roster: VerbRoster<F>) => R): R;
-}
-
-/**
- * Hides a roster's row type behind a visitor.
- *
- * @param roster - The roster.
- * @returns It, walkable beside the others.
- */
-export function verbRoster_any<F>(roster: VerbRoster<F>): AnyVerbRoster {
-  return {
-    listing: roster.listing,
-    visit<R>(visitor: <X>(one: VerbRoster<X>) => R): R {
-      return visitor(roster);
-    },
-  };
-}
-
-/** Every roster, for a test that means to hold the whole surface to them. */
-export const VERB_ROSTERS: ReadonlyArray<AnyVerbRoster> = [
-  verbRoster_any(FILE_ROW_ROSTER),
-  verbRoster_any(FILES_SELECTION_ROSTER),
-  verbRoster_any(RUNS_ROW_ROSTER),
-  verbRoster_any(PACS_PATIENT_ROSTER),
-  verbRoster_any(PACS_STUDY_ROSTER),
-  verbRoster_any(PACS_SERIES_ROSTER),
-  verbRoster_any(GATHER_COHORT_ROSTER),
-  verbRoster_any(GATHER_SERIES_ROSTER),
-];
-
-/**
- * The labels a row in this state is offered, in track order.
- *
- * @param roster - The listing's roster.
- * @param facts - The row.
- * @returns The labels, in the order the row shows them.
- */
-export function verbs_offered<F>(roster: VerbRoster<F>, facts: F): string[] {
-  return roster.rules
-    .filter((rule: VerbRule<F>): boolean => rule.offered(facts))
-    .map((rule: VerbRule<F>): string => rule.label(facts));
-}
-
-/**
  * One rule by name, for a pane binding what the verb does.
  *
  * @param roster - The listing's roster.

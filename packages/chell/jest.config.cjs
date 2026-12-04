@@ -23,7 +23,6 @@ module.exports = {
     '<rootDir>/src/**/*.ts',
     '!<rootDir>/src/index.ts',
     '!<rootDir>/src/**/*.d.ts',
-    '!<rootDir>/src/chell.ts', // re-export barrel
     '!<rootDir>/src/core/repl.ts', // REPL loop
     '!<rootDir>/src/core/boot.ts', // connection + REPL startup glue
     '!<rootDir>/src/core/prompt/**', // prompt render (index/themes/utils)

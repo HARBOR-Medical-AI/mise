@@ -15,7 +15,7 @@
  */
 import chalk from 'chalk';
 import { envelope_error, envelope_ok, STRATUS_CLUSTERS_MODEL_KIND, type CommandEnvelope, type ClusterSummary, type ClustersModel } from '@fnndsc/menu';
-import { command_declare, declaredCommand_run, type AnyCommandDeclaration, type CommandArguments, type CommandDeclaration, type CommandGrammar, type CommandGroup } from '@fnndsc/brasa/core';
+import { command_declare, type AnyCommandDeclaration, type CommandArguments, type CommandDeclaration, type CommandGrammar, type CommandGroup } from '@fnndsc/brasa/core';
 import type { CloudDriver, ResourceCounts } from '../cloud/driver.js';
 import { TEARDOWN_STEPS, type TeardownStep } from '../cloud/builder.js';
 import type { TeardownRecord } from '../cluster/state.js';
@@ -384,22 +384,6 @@ export function clusterCommand_make(context: ClusterCommandContext): CommandDecl
     },
     handler: (args): Promise<CommandEnvelope> => clusterLine_run(context, args),
   });
-}
-
-/**
- * `cluster` over words already split: the declaration's parse and handler.
- *
- * @param context - The session.
- * @param args - The words after `cluster`.
- * @returns The envelope, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await cluster_run(context, ['status', 'harbor']);
- * ```
- */
-export async function cluster_run(context: ClusterCommandContext, args: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  return declaredCommand_run(clusterCommand_make(context), [...args]);
 }
 
 /**

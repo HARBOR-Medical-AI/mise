@@ -78,15 +78,6 @@ export function symbolId_format(kind: MarkKind, variant: string | null = null): 
 }
 
 /**
- * The names of every symbol the table holds, for a test or a lint.
- *
- * @returns The names (`ship`, `klingon-cruiser`, ...).
- */
-export function symbolNames_list(): ReadonlyArray<string> {
-  return Object.keys(SYMBOLS);
-}
-
-/**
  * Builds the hidden `<svg>` of symbol definitions the marks refer to; one per document.
  *
  * @returns The element to append once, or null when the document already has the symbols.
