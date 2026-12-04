@@ -16,7 +16,7 @@ import { planCounts_alter, plan_count, planCounts_words, teardownStep_run } from
 import { teardownRun_make } from '../src/cluster/teardown.js';
 import { ClusterStore, clustersRoot_derive, clustersRoot_settle, type ClusterRecord } from '../src/cluster/state.js';
 import { SPEC_DEFAULT, specOptions_apply, type ClusterSpec } from '../src/cluster/spec.js';
-import { buildJob_id, buildRun_make, stepNext_find, STEPS_SOURCE, teardownJob_id, type BuildDeps } from '../src/cluster/steps.js';
+import { BUILD_STEPS, buildJob_id, buildRun_make, stepNext_find, STEPS_SOURCE, teardownJob_id, type BuildDeps } from '../src/cluster/steps.js';
 import { cost_words, familyShape_find, specCost_compute, specFit_read } from '../src/cluster/sizing.js';
 import { builtCluster_read, type ShownCluster } from '../src/cluster/view.js';
 import { condition_derive, clusterReadout_build, clusterRun_derive, planSummary_build, refusals_derive } from '../src/cluster/readout.js';
@@ -387,6 +387,27 @@ describe('building a cluster over the fakes', () => {
     // An adopted cluster reads done through what was done before it was adopted, and its build is refused by name.
     store.record_update('trial', (record: ClusterRecord): void => { record.adopted = { from: '/co', at: 'now' }; delete record.declared; delete record.steps['smoke']; });
     expect(await read('cluster build trial')).toBe('ready (adopted from /co: building on it is refused until it is allowed by name)');
+    expect(await read('cluster')).toBe('—');
+    expect(await read('cluster constructor trial')).toBe('—');
+    expect(await read('cluster new trial --unknown')).toBe('ready');
+    expect(await read('cluster new trial --compartment ocid1.compartment.oc1..other')).toBe('ready (--compartment ocid1.compartment.oc1..other: it lives in ocid1.compartment.oc1..fake-trial; the line is refused)');
+    store.record_update('trial', (record: ClusterRecord): void => { delete record.compartmentId; });
+    expect(await read('cluster new trial --compartment ocid1.compartment.oc1..other')).toBe('ready (--compartment ocid1.compartment.oc1..other: it lives in a compartment of its own; the line is refused)');
+    expect(await read('cluster new trial --plane 2x8/24')).toBe('ready (--plane: the control plane is three nodes, one per availability domain)');
+    store.record_update('trial', (record: ClusterRecord): void => {
+      delete record.adopted;
+      for (const s of ['compartment', 'preflight', 'cluster', 'iso', 'infra-plan']) record.steps[s] = { state: 'done' };
+      delete record.steps['infra-apply'];
+    });
+    expect(await read('cluster plan trial')).toBe('done (planned)');
+    expect(await read('cluster build trial')).toBe('ready (next: infra-apply (bills; asks first))');
+    store.record_update('trial', (record: ClusterRecord): void => {
+      for (const s of BUILD_STEPS) record.steps[s] = { state: 'done' };
+      record.steps['verify'] = { state: 'failed', note: '1 fail' };
+    });
+    expect(await read('cluster verify trial')).toBe('ready (last verify failed: 1 fail)');
+    store.record_update('trial', (record: ClusterRecord): void => { record.steps['verify'] = { state: 'failed' }; });
+    expect(await read('cluster verify trial')).toBe('ready (last verify failed: )');
   });
 
   it('cluster new and cluster size find the zone where it lives: the tenancy\'s only one, else one named', async () => {
@@ -418,6 +439,18 @@ describe('building a cluster over the fakes', () => {
     expect(plain((await cluster_run(context, ['plan'])).rendered)).toContain('cluster build trial --through infra-plan makes it');
     store.file_write('trial', 'plan.json', JSON.stringify({ ref: 'p', rows: [{ action: 'create', kind: 'i', name: 'a' }, { action: 'change', kind: 'i', name: 'b', drift: true }] }));
     expect(plain((await cluster_run(context, ['plan', 'trial'])).rendered)).toContain('plan  1 to create, 0 to change and 1 Oracle-Tags drift, 0 to destroy');
+    store.file_write('trial', 'plan.json', JSON.stringify({ ref: 'p', rows: [{ action: 'destroy', kind: 'i', name: 'a' }] }));
+    store.record_update('trial', (rec: ClusterRecord): void => { rec.adopted = { from: '/co', at: 'now' }; });
+    const adoptedPlan = plain((await cluster_run(context, ['plan', 'trial'])).rendered);
+    expect(adoptedPlan).toContain('an apply would touch what exists: refused unless allowed by name');
+    expect(adoptedPlan).toContain('adopted from /co: planned against, never built on');
+    expect(adoptedPlan).toContain('trial has no stack in Resource Manager: nothing to plan against');
+    store.record_update('trial', (rec: ClusterRecord): void => { delete rec.adopted; });
+    const unpricedDriver = Object.assign(Object.create(context.driver) as FakeDriver, { prices_list: async () => [] });
+    expect(plain((await cluster_run({ ...context, driver: unpricedDriver, build: { ...context.build!, driver: unpricedDriver } }, ['plan', 'trial'])).rendered)).toContain('E5 is not in the price list');
+    store.record_update('trial', (rec: ClusterRecord): void => { rec.ids['stackRef'] = 's-1'; rec.ids['isoObject'] = 'iso.img'; });
+    const planBuilder = Object.assign(Object.create(deps.builder) as FakeCloudBuilder, { infra_plan: async () => ({ ref: 'p-1', rows: [] }) });
+    expect(plain((await cluster_run({ ...context, build: { ...context.build!, builder: planBuilder } }, ['plan', 'trial'])).rendered)).toContain('plan  0 to create, 0 to change, 0 to destroy');
     expect((await cluster_run(context, ['plan', 'nope'])).renderedErr).toBe('cluster plan: nope: no such cluster\n');
     expect((await cluster_run(context, ['plan', '-x'])).renderedErr).toBe("cluster: plan: invalid option -- 'x'; usage: cluster plan [name]\n");
     record_new('other');
@@ -565,6 +598,31 @@ describe('building a cluster over the fakes', () => {
     expect((await cluster_run(context, ['build', 'a', 'b'])).renderedErr).toContain("unexpected operand 'b'; usage: cluster build");
     surface_set(new GrantedSurface(false));
     expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toBe(`cluster build: ${TIER_REFUSAL}\n`);
+    surface_set(surface);
+    expect((await cluster_run(context, ['build', 'nope'])).renderedErr).toBe('cluster build: nope: no such cluster\n');
+    store.record_update('trial', (rec: ClusterRecord): void => { rec.adopted = { from: '/co', at: 'now' }; });
+    expect((await cluster_run(context, ['build', 'trial'])).renderedErr).toBe('cluster build: trial: adopted from /co: building on it is refused until it is allowed by name\n');
+    store.record_update('trial', (rec: ClusterRecord): void => { delete rec.adopted; delete rec.steps['cluster']; });
+    const missingAccount = { path: '/tmp/sa', present: (): boolean => false, keep: (): void => undefined };
+    surface.answers = [''];
+    expect((await cluster_run({ ...context, build: { ...context.build!, account: missingAccount } }, ['build', 'trial'])).renderedErr).toBe('cluster build: no client id given; nothing kept, nothing started\n');
+    // Teardown volume read refusal, resume banner, spend stops, and decline:
+    store.record_update('trial', (rec: ClusterRecord): void => {
+      rec.protected = false;
+      rec.ids = { stackRef: 's-1', isoObject: 'iso.img', clusterId: 'c-1' };
+      rec.compartmentId = 'ocid1.compartment.oc1..harbor';
+      rec.teardown = { started: '2026-11-01T10:00:00Z', steps: { destroy: { state: 'done', ended: '2026-11-01T10:05:00Z' } } };
+    });
+    store.secret_write('trial', 'kubeconfig', 'clusters:\n- name: h\n  cluster: {server: "https://api"}\n');
+    surface.answers = ['no'];
+    const tdDeclined = await cluster_run({ ...context, build: { ...context.build!, builder: deps.builder } }, ['teardown', 'trial']);
+    expect(plain(tdDeclined.rendered)).toBe("not torn down: 'no' is not trial\n");
+    expect(surface.asked.at(-1)).toContain('stops billing');
+    // Volume read failure when stack is not empty:
+    store.record_update('trial', (rec: ClusterRecord): void => { delete rec.teardown; });
+    const badKubeReach = { ...fakeVerifyReach(() => []), kube_make: () => ({ json_get: async () => { throw new Error('kube down'); }, text_get: async () => '', json_post: async () => ({}), delete: async () => undefined }) };
+    expect((await cluster_run({ ...context, build: { ...context.build!, builder: deps.builder, verifyReach: badKubeReach } }, ['teardown', 'trial'])).renderedErr).toContain('cannot read the cluster\'s volumes (kube down): refusing, they would be left billing');
+    // Unbuilt / noBuilder / noRunner / noBuild checks last:
     const unbuildable: ClusterCommandContext = { ...context, build: { ...context.build!, deps: null } };
     expect((await cluster_run(unbuildable, ['build', 'trial'])).renderedErr).toContain('build steps are not written yet');
     runner_install(null);
