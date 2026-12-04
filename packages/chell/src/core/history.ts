@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { xdgDir_resolve } from '@fnndsc/fond';
+import { arg_quote, line_scan, PASSWORD_VERBS, secretOptions_list, type LinePiece, word_write } from '@fnndsc/menu';
 
 /** The name a history had when it was written into the folder the shell started in. */
 export const LEGACY_HISTORY_NAME: string = '.chell_history';
@@ -47,12 +48,6 @@ const HISTORY_FOLDER_MODE: number = 0o700;
 
 /** The permission bits of anybody but the owner. */
 const OTHERS_MASK: number = 0o077;
-
-/** Options whose value is a secret, wherever they appear on a line. */
-const SECRET_OPTIONS: ReadonlyArray<string> = ['--password', '--adminPassword', '--token', '--auth-token'];
-
-/** Commands on which `-p` is the password, and a bare `user:password@host` an identity. */
-const PASSWORD_VERBS: ReadonlyArray<string> = ['connect', 'chell', 'calypso'];
 
 /** Where a history is kept, and whether its folder is the shell's own to keep private. */
 export interface HistoryPlace {
@@ -83,77 +78,6 @@ export function historyFile_resolve(configured: string, env: NodeJS.ProcessEnv =
   return { file: path.join(xdgDir_resolve('state', env), 'chell', 'history'), ownFolder: true };
 }
 
-/** The characters a backslash escapes inside double quotes, as the shell reads them (brasa's `lib/quoting.ts`). */
-const DOUBLE_QUOTE_ESCAPES: ReadonlySet<string> = new Set(['"', '\\', '$', '`', '\n']);
-
-/** One piece of a line: a word, or an operator that ends a command. */
-interface LinePiece {
-  /** `word`, or `op` for `;`, `|`, `||`, `&&`, `&`. */
-  readonly kind: 'word' | 'op';
-  /** Where it starts in the line. */
-  readonly start: number;
-  /** One past where it ends. */
-  readonly end: number;
-  /** The word with its quoting and escapes read, as the shell would hand it on. */
-  readonly value: string;
-}
-
-/**
- * Reads a line into shell words: quotes (single, and double with its
- * escapes), a backslash before any character outside quotes, quoted
- * pieces joined to what touches them (`'it''s'`, `a\ b`), and the
- * operators that end a command.
- *
- * @param line - The line as typed.
- * @returns The pieces in order, or null when a quote is left open.
- */
-function line_scan(line: string): LinePiece[] | null {
-  const pieces: LinePiece[] = [];
-  let at: number = 0;
-  while (at < line.length) {
-    const char: string = line[at] as string;
-    if (/\s/.test(char)) { at++; continue; }
-    const two: string = line.slice(at, at + 2);
-    if (two === '&&' || two === '||') { pieces.push({ kind: 'op', start: at, end: at + 2, value: two }); at += 2; continue; }
-    if (char === ';' || char === '|' || char === '&') { pieces.push({ kind: 'op', start: at, end: at + 1, value: char }); at++; continue; }
-    const start: number = at;
-    let value: string = '';
-    while (at < line.length) {
-      const here: string = line[at] as string;
-      if (/\s/.test(here) || here === ';' || here === '|' || here === '&') break;
-      if (here === '\\') {
-        if (at + 1 >= line.length) { at++; break; }
-        value += line[at + 1];
-        at += 2;
-      } else if (here === "'") {
-        const close: number = line.indexOf("'", at + 1);
-        if (close === -1) return null;
-        value += line.slice(at + 1, close);
-        at = close + 1;
-      } else if (here === '"') {
-        let inner: number = at + 1;
-        let closed: boolean = false;
-        while (inner < line.length) {
-          const quoted: string = line[inner] as string;
-          // Inside double quotes a backslash escapes only what the shell says it does (`"`, `\`, `$`, a
-          // backquote); before anything else it is a character of its own and stays with what follows.
-          if (quoted === '\\' && inner + 1 < line.length && DOUBLE_QUOTE_ESCAPES.has(line[inner + 1] as string)) { value += line[inner + 1]; inner += 2; continue; }
-          if (quoted === '"') { closed = true; break; }
-          value += quoted;
-          inner++;
-        }
-        if (!closed) return null;
-        at = inner + 1;
-      } else {
-        value += here;
-        at++;
-      }
-    }
-    pieces.push({ kind: 'word', start, end: at, value });
-  }
-  return pieces;
-}
-
 /** `scheme://user:password@…` at the start of a word. */
 const SCHEME_FIRST: RegExp = /^([a-z][a-z0-9+.-]*:\/\/[^:@/]+):([^@]+)@(.+)$/i;
 
@@ -173,9 +97,7 @@ const BARE: RegExp = /^([^:@/\s]+):([^@]+)@([^@\s]+)$/;
  * @returns The word to write.
  */
 function word_quote(value: string, typed: string): string {
-  const wasQuoted: boolean = /['"\\]/.test(typed);
-  if (!wasQuoted && !/[\s;&|'"\\$`<>()*?[\]{}~!#]/.test(value)) return value;
-  return `'${value.replace(/'/g, `'\\''`)}'`;
+  return /['"\\]/.test(typed) ? arg_quote(value) : word_write(value);
 }
 
 /**
@@ -188,12 +110,12 @@ function word_quote(value: string, typed: string): string {
  * - `--password x`, `--password=x`, `--password "x y"`, `--password 'it''s'`,
  *   and the same for `--adminPassword`, `--token` and `--auth-token`;
  * - `-p x`, `-p=x` and the attached `-px` in a command whose verb is
- *   `connect`, `chell` or `calypso`, wherever on the line that command
+ *   `connect`, `chell`, `calypso` or `auth`, wherever on the line that command
  *   stands (`cd /x; connect -p x`); elsewhere `-p` is not a password;
  * - the line `chell -c "<line>"` carries, kept as that line would be kept;
  * - the password of `scheme://user:password@host` and of
  *   `user:password@scheme://host` in any word, and of a bare
- *   `user:password@host` in a `connect`, `chell` or `calypso` command;
+ *   `user:password@host` in a `connect`, `chell`, `calypso` or `auth` command;
  * - the `token=` of an address.
  *
  * Where a secret stood, the mark stands as one quoted argument (`'***'`),
@@ -202,7 +124,7 @@ function word_quote(value: string, typed: string): string {
  *
  * A line with a quote left open cannot be read that way, and so cannot be
  * shown to hold no secret: it is not kept, whatever it seems to say. A
- * `connect`, `chell` or `calypso` command with a single-dash word that
+ * `connect`, `chell`, `calypso` or `auth` command with a single-dash word that
  * begins with a run of letters holding a `p` or a `c` (other than
  * `-pVALUE`) is not kept either: what such a run attaches is not this
  * reader's to guess.
@@ -231,12 +153,13 @@ export function historyLine_redact(line: string): string | null {
     if (verb === null) verb = (piece.value.replace(/^!/, '').split('/').pop() ?? '');
     const passwordVerb: boolean = PASSWORD_VERBS.includes(verb);
     const next: LinePiece | undefined = pieces[at + 1];
-    const takesNext: boolean = SECRET_OPTIONS.includes(piece.value) || (passwordVerb && piece.value === '-p');
+    const secrets: ReadonlyArray<string> = secretOptions_list(verb);
+    const takesNext: boolean = secrets.includes(piece.value);
     if (takesNext) {
       if (next !== undefined && next.kind === 'word') { swaps.push({ start: next.start, end: next.end, text: REDACTED_WORD }); at++; }
       continue;
     }
-    const inline: string | undefined = [...SECRET_OPTIONS, ...(passwordVerb ? ['-p'] : [])].find((option: string): boolean => piece.value.startsWith(`${option}=`));
+    const inline: string | undefined = secrets.find((option: string): boolean => piece.value.startsWith(`${option}=`));
     if (inline !== undefined) {
       swaps.push({ start: piece.start, end: piece.end, text: `${inline}=${REDACTED_WORD}` });
       continue;

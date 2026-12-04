@@ -44,7 +44,7 @@ import { join, posix } from 'node:path';
 import chalk from 'chalk';
 import { transferPool_run, type TransferFailure, type TransferPoolResult } from '@fnndsc/cumin/transfer-pool';
 import { operatorFolder_place, publication_isUnconfirmed, placedFile_write, placedFolder_make, placed_child, placed_parent, size_format, type PlacedPath, type Placing } from '@fnndsc/fond';
-import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
+import { envelope_error, envelope_ok, feedId_parse, type CommandEnvelope } from '@fnndsc/menu';
 
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
@@ -155,9 +155,9 @@ async function anchorSource_find(resolved: string, home: string): Promise<Anchor
   if (!resolved.startsWith(`${home.replace(/\/$/, '')}/feeds/`)) {
     return { path: resolved, defaultName, node: null, feed: null, nodeName: null };
   }
-  const { path_extractFeedID, path_extractPluginInstanceID } = await import('@fnndsc/cumin');
+  const { path_extractPluginInstanceID } = await import('@fnndsc/cumin');
   const node: number | null = path_extractPluginInstanceID(resolved);
-  const feed: number | null = path_extractFeedID(resolved);
+  const feed: number | null = feedId_parse(resolved);
   if (node === null || feed === null) {
     throw new BerthRefusal(`anchor: ${resolved} is in your feeds but not at a node (…/feeds/feed_N/pl-x_ID)`);
   }

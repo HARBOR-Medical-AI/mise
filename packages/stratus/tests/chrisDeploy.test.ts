@@ -36,9 +36,9 @@ import { VM_JOBS } from '../src/vm/build.js';
 import { USER_JOBS } from '../src/chris/users.js';
 import type { LineStatusProvider } from '@fnndsc/brasa/core';
 import { chrisReach_fake, FakeChrisFleet, FakeChrisVm as FakeVm } from '../src/cloud/fake/chris.js';
-import { LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
+import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const SECRETS: ChrisSecrets = { djangoKey: 'dk', postgresPassword: 'pg', pfconSecretKey: 'ps', pfconPassword: 'pp', adminPassword: 'admin-pass' };
 const VM_LINE: string[] = ['new', 'store', '--net', 'scratch', '--open', '80,443', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--os', 'ubuntu-26.04'];
 
@@ -381,6 +381,7 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     await chris_run(context, ['deploy', 'store', '--profile', 'minimal']);
     expect((await chris_run(context, ['user', 'add', 'jorge'])).renderedErr).toContain('jorge: --email <address> is needed');
     expect((await chris_run(context, ['user', 'add', 'jo', '--email', 'jo@example.org'])).renderedErr).toContain('jo: a user name is 4 to 32');
+    expect((await chris_run(context, ['user', 'add', '@jorge', '--email', 'jo@example.org'])).renderedErr).toContain('@jorge: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @');
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'not-an-address'])).renderedErr).toContain('not an email address');
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--on', 'nowhere'])).renderedErr).toContain('--on nowhere: no such VM');
     expect((await chris_run(context, ['user'])).renderedErr).toContain('chris: user: missing operand <action>; usage: chris user');

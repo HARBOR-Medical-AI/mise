@@ -10,6 +10,7 @@
  * @module
  */
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import chalk from 'chalk';
 import { prompt_render, type PromptContext, type ThemeName } from '../src/core/prompt/index.js';
 
@@ -217,9 +218,8 @@ describe('an open question shows in the prompt', () => {
     it(`${theme}: a ? segment while any surface has a question open, none otherwise`, () => {
       const quiet: string = prompt_render(theme, promptContext_create('/home/user'));
       const asking: string = prompt_render(theme, { ...promptContext_create('/home/user'), questions: 2 });
-      const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
-      expect(plain(quiet)).not.toContain('waiting');
-      expect(plain(asking)).toContain('? 2 waiting');
+      expect(ansi_strip(quiet)).not.toContain('waiting');
+      expect(ansi_strip(asking)).toContain('? 2 waiting');
     });
   }
 });
@@ -234,11 +234,10 @@ describe('prompt segments from a backend', (): void => {
     { key: 'domain', label: 'domain', value: 'harbor', tone: 'work' as const },
     { key: 'cwd', label: 'working directory', value: '/net/oci/fnndsc-bch/domains/harbor/steps', tone: 'path' as const },
   ];
-  const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
   it('draws them in the backend\'s order in both themes, the identity whole when the line is wide', (): void => {
     for (const theme of ['default', 'p10k'] as const) {
-      const rendered: string = plain(prompt_render(theme, { ...promptContext_create('/ignored'), segments }));
+      const rendered: string = ansi_strip(prompt_render(theme, { ...promptContext_create('/ignored'), segments }));
       const positions: number[] = ['OCI', 'fnndsc-bch', 'us-ashburn-1', 'rudolph.pienaar@childrens.harvard.edu', 'harbor', '/net/oci/fnndsc-bch/domains/harbor/steps'].map((value: string): number => rendered.indexOf(value));
       expect(positions.every((at: number): boolean => at >= 0)).toBe(true);
       expect([...positions].sort((a: number, b: number): number => a - b)).toEqual(positions);
@@ -247,7 +246,7 @@ describe('prompt segments from a backend', (): void => {
   });
 
   it('truncates the identity from the left before the path gives way, in the p10k theme', (): void => {
-    const rendered: string = plain(prompt_render('p10k', { ...promptContext_create('/ignored'), terminalWidth: 96, segments }));
+    const rendered: string = ansi_strip(prompt_render('p10k', { ...promptContext_create('/ignored'), terminalWidth: 96, segments }));
     expect(rendered).toContain('…');
     expect(rendered).toContain('harvard.edu');
     expect(rendered).not.toContain('rudolph.pienaar@childrens.harvard.edu');
@@ -256,7 +255,7 @@ describe('prompt segments from a backend', (): void => {
 
   it('keeps the theme\'s own trailing telemetry after the segments', (): void => {
     const ctx = { ...promptContext_create('/ignored'), segments, lastExitCode: 3, p10kSegments: { pacs: false, time: false, duration: false, status: true } };
-    const rendered: string = plain(prompt_render('p10k', ctx));
+    const rendered: string = ansi_strip(prompt_render('p10k', ctx));
     expect(rendered.indexOf(' 3 ')).toBeGreaterThan(rendered.indexOf('steps'));
   });
 });

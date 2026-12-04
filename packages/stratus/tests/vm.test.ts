@@ -31,10 +31,10 @@ import { NetStore } from '../src/net/state.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { net_run, type NetCommandContext } from '../src/commands/net.js';
 import { sshLine_build, vm_run, type VmCommandContext } from '../src/commands/vm.js';
-import { LINE_DECLINED_MODEL_KIND, STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
+import { ansi_strip, LINE_DECLINED_MODEL_KIND, STRATUS_VM_STEP_EVENT } from '@fnndsc/menu';
 import { TIER_REFUSAL } from '../src/tier.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const STORE_LINE: string[] = ['--net', 'scratch', '--open', '443,80', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--data-backup', 'daily', '--os', 'ubuntu-26.04'];
 const SPEC: VmSpec = { net: 'scratch', open: [80, 443], vcpu: 2, memory: 8, disk: 50, data: 50, dataBackup: 'daily', os: 'ubuntu-26.04' };
 const PRICES: CloudPrice[] = [{ shape: 'VM.Standard.E5.Flex', vcpuHour: 0.015, gibHour: 0.002, currency: 'USD' }];

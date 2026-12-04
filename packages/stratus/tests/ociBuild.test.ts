@@ -4,6 +4,7 @@
  * variables and plan, the apply's outputs, the records, and the teardown in
  * its order; and the teardown verb.
  */
+import { ansi_strip } from '@fnndsc/menu';
 import type { ClustersModel } from '@fnndsc/menu';
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -27,7 +28,7 @@ import { clusterVolumes_read } from '../src/cluster/teardown.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 
 /** OCI's other calls, answering from fields and recording what was asked. */
 class RecordedApi implements OciBuildApi {

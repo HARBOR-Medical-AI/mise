@@ -5,6 +5,7 @@
  * typed, never the store path.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -97,7 +98,7 @@ describe('grep -r over a folder read only in part', () => {
     };
     const envelope = await builtin_grep(['-r', 'e', VIA_FEED]);
     expect(envelope.rendered).toBe(`${VIA_FEED}/hello.txt:hello\n`);
-    expect((envelope.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toBe(`grep: ${VIA_FEED}/inner: the folder could not be read whole (Cannot list page 2: CUBE answered 500)\n`);
+    expect(ansi_strip(envelope.renderedErr ?? '')).toBe(`grep: ${VIA_FEED}/inner: the folder could not be read whole (Cannot list page 2: CUBE answered 500)\n`);
     expect(process.exitCode).toBe(1);
   });
 });

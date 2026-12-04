@@ -4,6 +4,7 @@
  * balancer parts; `spend`.
  */
 import { describe, it, expect } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import type { CloudInstance, CloudLoadBalancer, CloudVolume, ServicePrices } from '../src/cloud/driver.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { ociServicePrices_read, servicePrices_map, SERVICE_PARTS } from '../src/cloud/oci/prices.js';
@@ -13,7 +14,7 @@ import { spend_run, spendCommand_make } from '../src/commands/spend.js';
 import type { ClusterCommandContext } from '../src/commands/cluster.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const SERVICE: ServicePrices = { volumeGibMonth: 0.0255, vpuGibMonth: 0.0017, balancerHour: 0.0113, balancerMbpsHour: 0.0001, currency: 'USD' };
 const NOW: Date = new Date('2026-10-07T14:00:00.000Z');
 

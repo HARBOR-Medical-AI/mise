@@ -7,13 +7,9 @@
  */
 
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
+import { ansi_strip, ansi_tokenize } from '@fnndsc/menu';
 import { bootLogger_create, bootsequence_printIntroPanels, bootsequence_printIntroPanelsStacked } from '../src/lib/bootsequence.js';
 import type { BootStatus, BootTerminal } from '../src/lib/bootsequence.js';
-
-/** Strips ANSI colour so column positions can be measured. */
-function plain_make(value: string): string {
-  return value.replace(/\u001b\[[0-9;]*m/g, '');
-}
 
 /** A terminal that records every write, on or off a TTY. */
 function terminal_make(isTTY: boolean, columns: number = 80, rows: number = 40): BootTerminal & { writes: string[] } {
@@ -48,14 +44,14 @@ describe('boot rows', () => {
 
   it('starts every label in the same column, whatever the status', () => {
     rows_render();
-    const columns: number[] = lines.map((line: string): number => plain_make(line).indexOf('Folders'));
+    const columns: number[] = lines.map((line: string): number => ansi_strip(line).indexOf('Folders'));
     expect(columns.every((column: number): boolean => column > 0)).toBe(true);
     expect(new Set(columns).size).toBe(1);
   });
 
   it('starts every message in the same column too', () => {
     rows_render();
-    const columns: number[] = lines.map((line: string): number => plain_make(line).indexOf('message'));
+    const columns: number[] = lines.map((line: string): number => ansi_strip(line).indexOf('message'));
     expect(new Set(columns).size).toBe(1);
   });
 
@@ -63,15 +59,15 @@ describe('boot rows', () => {
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
     logger.row_log('retry', 'Groups', 'retrying');
     logger.row_log('ok', 'Groups', 'done');
-    expect(plain_make(lines[0])).toContain('[RETRY]');
-    expect(plain_make(lines[1])).toContain('[ OK ]');
+    expect(ansi_strip(lines[0])).toContain('[RETRY]');
+    expect(ansi_strip(lines[1])).toContain('[ OK ]');
   });
 
   it('off a terminal, a settled step appends its row: there is no screen to rewrite', () => {
     const logger = bootLogger_create('BOOT', false, { terminal, shared: [] });
     logger.row_log('pending', 'Groups', 'Resolving /etc/group behind the prompt');
     logger.row_log('ok', 'Groups', 'Cached 70 groups');
-    expect(lines.map(plain_make)).toEqual([
+    expect(lines.map(ansi_strip)).toEqual([
       '[PENDING] Groups       Resolving /etc/group behind the prompt\n',
       '[ OK ]    Groups       Cached 70 groups\n',
     ]);
@@ -81,8 +77,9 @@ describe('boot rows', () => {
 describe('a pending row settles in place on a terminal', () => {
   /** Reads the rewrite's cursor climb, in rows, from its escape. */
   function climb_read(write: string): number | null {
-    const match: RegExpMatchArray | null = write.match(/^\x1b\[s\x1b\[(\d+)A/);
-    return match === null ? null : Number(match[1]);
+    const [save, climb] = ansi_tokenize(write);
+    if (save?.kind !== 'cursorSave' || climb?.kind !== 'control' || climb.family !== 'csi' || climb.final !== 'A' || !/^\d+$/.test(climb.params)) return null;
+    return Number(climb.params);
   }
 
   it('rewrites the pending row where it stands, counting the rows printed since', () => {
@@ -96,7 +93,7 @@ describe('a pending row settles in place on a terminal', () => {
     // Three rows were printed after Groups: the cursor climbs three.
     expect(climb_read(rewrite)).toBe(3);
     expect(rewrite).toContain('\r\x1b[2K');
-    expect(plain_make(rewrite)).toContain('[ OK ]    Groups       Cached 70 groups');
+    expect(ansi_strip(rewrite)).toContain('[ OK ]    Groups       Cached 70 groups');
     // And it returns to where it was: the write ends with the restore.
     expect(rewrite.endsWith('\x1b[u')).toBe(true);
     // Nothing was appended for Groups.
@@ -110,8 +107,8 @@ describe('a pending row settles in place on a terminal', () => {
     logger.row_log('ok', 'Queries', 'Indexed 1 PACS query');
     logger.row_log('ok', 'Queries', 'Indexed again');
     expect(climb_read(terminal.writes[1])).toBe(1);
-    expect(terminal.writes[2]).toBe(plain_make(terminal.writes[2]) === terminal.writes[2] ? terminal.writes[2] : terminal.writes[2]);
-    expect(plain_make(terminal.writes[2]).endsWith('Indexed again\n')).toBe(true);
+    expect(terminal.writes[2]).toBe(ansi_strip(terminal.writes[2]) === terminal.writes[2] ? terminal.writes[2] : terminal.writes[2]);
+    expect(ansi_strip(terminal.writes[2]).endsWith('Indexed again\n')).toBe(true);
   });
 
   it('keeps a retry open, so the outcome that follows settles the same row', () => {
@@ -155,7 +152,7 @@ describe('a pending row settles in place on a terminal', () => {
     logger.row_log('ok', 'Groups', 'done');
     const last: string = terminal.writes[terminal.writes.length - 1];
     expect(climb_read(last)).toBeNull();
-    expect(plain_make(last).endsWith('done\n')).toBe(true);
+    expect(ansi_strip(last).endsWith('done\n')).toBe(true);
   });
 
   it('gives up and appends when the outcome needs more rows than the pending row took', () => {
@@ -175,7 +172,7 @@ describe('a pending row settles in place on a terminal', () => {
     terminal.write('\r⣻         Jobs         Indexing /proc/jobs (feed list)... (7.2s)');
     logger.row_log('ok', 'Roster', '1 feed moved while away');
     expect(terminal.writes[2]).toBe('\r\x1b[2K');
-    expect(plain_make(terminal.writes[3]).startsWith('[ OK ]    Roster')).toBe(true);
+    expect(ansi_strip(terminal.writes[3]).startsWith('[ OK ]    Roster')).toBe(true);
     // And a settle during that spinner climbs past the spinner's row without disturbing it.
     terminal.write('\r⣽         Jobs         Indexing /proc/jobs (feed list)... (7.3s)');
     logger.row_log('ok', 'Groups', 'done');

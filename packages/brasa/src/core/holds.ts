@@ -14,11 +14,12 @@
  * @module
  */
 
+import { commandList_parse } from '@fnndsc/menu';
+
 import { commandHolds_get, type SessionPiece } from './commandRegistry.js';
-import { pipes_parse } from './preprocess.js';
-import { semicolons_parse } from '../lib/semicolonParser.js';
-import { assignment_parse, type Assignment } from './variables.js';
 import { jobletLine_parse } from './joblets.js';
+import { pipes_parse } from './preprocess.js';
+import { assignment_parse, type Assignment } from './variables.js';
 
 /** What a line holds: the pieces it changes, or the whole session. */
 export type LineHolds = SessionPiece[] | 'all';
@@ -34,7 +35,7 @@ export function lineHolds_get(line: string): LineHolds {
   // own hold when it runs.
   if (jobletLine_parse(line) !== null) return [];
   const pieces: Set<SessionPiece> = new Set();
-  for (const command of semicolons_parse(line)) {
+  for (const { command } of commandList_parse(line)) {
     const held: LineHolds = commandLine_holds(command.trim());
     if (held === 'all') return 'all';
     for (const piece of held) pieces.add(piece);

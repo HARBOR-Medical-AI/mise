@@ -13,6 +13,7 @@ import { join, posix } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { errorStack } from '@fnndsc/fond';
+import { ansi_strip } from '@fnndsc/menu';
 
 import { cuminMock_install } from './support/cuminMock.js';
 
@@ -157,7 +158,7 @@ function escaped_find(): string[] {
 }
 
 /** Colour codes, gone. */
-const strip = (text: string | undefined): string => (text ?? '').replace(/\u001b\[[0-9;]*m/g, '');
+const strip = (text: string | undefined): string => ansi_strip(text ?? '');
 
 const NODE_DATA: string = '/home/alice/feeds/feed_5/pl-dircopy_7/pl-fshack_41/data';
 let root: string;

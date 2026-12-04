@@ -7,25 +7,26 @@
  * @module
  */
 
-import { plugin_executeInPlace, plugins_list, syncSeams_cube, PluginExecutionResult } from '@fnndsc/salsa';
 import { Dictionary, procCache_get } from '@fnndsc/cumin';
-import { type ListingItem, envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
-import chalk from 'chalk';
-import { session } from '../session/index.js';
-import { vfs } from '../lib/vfs/vfs.js';
-import { newFeed_cacheAdd, run_follow } from './feedCreation.js';
-import { runs_awaitSettled, settlement_render, settlementStatus_derive, type RunSettlement } from './res/runWait.js';
-import { executableArguments_parse } from './argumentTokens.js';
-import { pluginSelector_normalize } from './pluginSelector.js';
-import { sink_dataLine, sink_errLine } from '../core/sink.js';
 import { errorStack, Result, type StackMessage } from '@fnndsc/fond';
+import { type ListingItem, envelope_error, envelope_ok, feedPath_isData, type CommandEnvelope } from '@fnndsc/menu';
+import { plugin_executeInPlace, plugins_list, syncSeams_cube, PluginExecutionResult } from '@fnndsc/salsa';
+import chalk from 'chalk';
+
+import { executableArguments_parse } from './argumentTokens.js';
+import { newFeed_cacheAdd, run_follow } from './feedCreation.js';
+import { operandRuns_split } from './operandRuns.js';
+import { OperandRefusal, operands_read, stage_lines, stage_make, stageMade_lines, stageWriter_default, stageWriter_none, type BinOperands, type Stage } from './operands.js';
+import { pluginSelector_normalize } from './pluginSelector.js';
+import type { CommandDeclaration } from '../core/commandDeclaration.js';
 import { exitCode_set } from '../core/handlerRun.js';
 import { path_resolve } from '../core/paths.js';
-import { OperandRefusal, operands_read, stage_lines, stage_make, stageMade_lines, stageWriter_default, stageWriter_none, type BinOperands, type Stage } from './operands.js';
-import type { CommandDeclaration } from '../core/commandDeclaration.js';
+import { vfs } from '../lib/vfs/vfs.js';
+import { session } from '../session/index.js';
+import { runs_awaitSettled, settlement_render, settlementStatus_derive, type RunSettlement } from './res/runWait.js';
+import { sink_dataLine, sink_errLine } from '../core/sink.js';
 import { pluginDeclaration_get, pluginWords_parse, type PluginLine, type PluginLineParse } from '../chris/binDeclarations.js';
 import { echoNode_render, echoParameters_render, type DeclaredParameter } from './runEcho.js';
-import { operandRuns_split } from './operandRuns.js';
 
 /**
  * Reads a plugin's kind from CUBE: `fs`, `ds` or `ts`.
@@ -419,7 +420,7 @@ async function pluginRun_execute(
 
     // 3. Set default context params if not provided
     const cwd: string = place ?? operandPlace ?? await session.getCWD();
-    const isInFeed: boolean = cwd.includes('/feeds/feed_');
+    const isInFeed: boolean = feedPath_isData(cwd);
 
     // If no context params provided and not in a feed, use directory name as
     // feed title; a stage is named by its subjects, not its id.

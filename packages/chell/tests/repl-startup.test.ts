@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { ansi_tokenize, TERMINAL_STATE_OSC } from '@fnndsc/menu';
 
 const root: string = mkdtempSync(join(tmpdir(), 'chell-repl-'));
 const historyFile: string = join(root, 'history');
@@ -62,7 +63,10 @@ const states: string[] = [];
 const stdoutWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
   const text: string = String(chunk);
-  for (const mark of text.matchAll(/\u001b\]6677;state=([a-z]+)\u0007/g)) states.push(mark[1] as string);
+  const mark: string = `${String(TERMINAL_STATE_OSC)};state=`;
+  for (const token of ansi_tokenize(text)) {
+    if (token.kind === 'control' && token.family === 'osc' && token.payload.startsWith(mark)) states.push(token.payload.slice(mark.length));
+  }
   return text.includes('\u001b]6677;') ? true : (stdoutWrite as (...args: unknown[]) => boolean)(chunk, ...rest);
 }) as typeof process.stdout.write;
 

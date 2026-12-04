@@ -11,7 +11,7 @@
  *
  * @module
  */
-import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc/menu';
+import { CLUSTER_NAME, type ClusterSizeModel, type ClusterSpecModel, type ClusterSummary } from '@fnndsc/menu';
 
 /** The views the gutter offers, in its order. */
 export type ControllerView = 'overview' | 'size' | 'build' | 'cluster' | 'chris' | 'teardown';
@@ -427,9 +427,6 @@ export function newLine_build(name: string, spec: ClusterSpecModel, start: Clust
 export function spec_copy(spec: ClusterSpecModel): ClusterSpecModel {
   return { family: spec.family, controlPlane: { ...spec.controlPlane }, workers: { ...spec.workers }, chris: { ...spec.chris } };
 }
-
-/** A cluster's name is a DNS label: lower-case letters, digits and hyphens, at most 54 (stratus's `CLUSTER_NAME`). */
-export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
 
 /**
  * Whether a name may be a new cluster's, and why not.

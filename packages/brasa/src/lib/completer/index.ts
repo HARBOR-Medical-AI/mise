@@ -10,14 +10,15 @@
  * @module
  */
 import { errorStack } from '@fnndsc/fond';
+import { backslash_escapesNext } from '@fnndsc/menu';
 
-import { backendInstalled_get } from '../../core/backend.js';
-import { builtinCommands_list } from '../../builtins/help.js';
-import { commandDeclaration_get } from '../../core/commandRegistry.js';
-import type { AnyCommandDeclaration, CommandDeclaration } from '../../core/commandDeclaration.js';
 import { declaredWord_complete } from './declared.js';
+import { builtinCommands_list } from '../../builtins/help.js';
+import { backendInstalled_get } from '../../core/backend.js';
+import type { AnyCommandDeclaration, CommandDeclaration } from '../../core/commandDeclaration.js';
+import { commandDeclaration_get } from '../../core/commandRegistry.js';
 import { args_tokenize } from '../parser.js';
-import { backslash_escapesNext } from '../quoting.js';
+
 
 /**
  * Callback function type for autocomplete results.

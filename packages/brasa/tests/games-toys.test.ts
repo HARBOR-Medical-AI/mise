@@ -3,6 +3,7 @@
  * where the original ran forever, and reads what was piped in.
  */
 import { jest, describe, it, expect } from '@jest/globals';
+import { ansi_strip, ansi_tokenize, type AnsiToken } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, model }),
@@ -16,7 +17,6 @@ const { lolcat_paint, rainbow_rgb, builtin_lolcat } = await import('../src/built
 const { morse_encode, morse_decode, builtin_morse } = await import('../src/builtins/games/morse.js');
 const { stdin_set, stdin_take, text_input } = await import('../src/builtins/games/stdin.js');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 describe('piped input', () => {
   it('is taken once, and the arguments stand in for it', () => {
@@ -51,10 +51,10 @@ describe('rev, tac, rot13, seq, shuf, yes', () => {
   });
 
   it('yes is bounded and says so', async () => {
-    const out: string = plain((await builtin_yes([])).rendered);
+    const out: string = ansi_strip((await builtin_yes([])).rendered);
     expect(out.split('\n').filter((l: string): boolean => l === 'y').length).toBe(YES_DEFAULT);
     expect(out).toContain('of forever');
-    const three: string = plain((await builtin_yes(['no', '-n', '3'])).rendered);
+    const three: string = ansi_strip((await builtin_yes(['no', '-n', '3'])).rendered);
     expect(three.startsWith('no\nno\nno\n')).toBe(true);
     expect((await builtin_yes(['-n', 'x'])).status).toBe('error');
   });
@@ -83,7 +83,7 @@ describe('factor, primes, roll, calc, units', () => {
   });
 
   it('roll bare is one d6', async () => {
-    const out: string = plain((await builtin_roll([])).rendered);
+    const out: string = ansi_strip((await builtin_roll([])).rendered);
     expect(out).toMatch(/^1d6: [1-6]\n$/);
   });
 
@@ -112,8 +112,8 @@ describe('factor, primes, roll, calc, units', () => {
   });
 
   it('units takes the joining word, and lists what it knows', async () => {
-    expect(plain((await builtin_units(['72', 'F', 'to', 'C'])).rendered)).toMatch(/^72 F = 22\.2+ C\n$/);
-    expect(plain((await builtin_units(['list'])).rendered)).toContain('GiB');
+    expect(ansi_strip((await builtin_units(['72', 'F', 'to', 'C'])).rendered)).toMatch(/^72 F = 22\.2+ C\n$/);
+    expect(ansi_strip((await builtin_units(['list'])).rendered)).toContain('GiB');
     expect((await builtin_units(['many'])).status).toBe('error');
   });
 });
@@ -149,8 +149,12 @@ describe('cowsay, figlet, lolcat, morse', () => {
 
   it('paints a rainbow, leaving spaces plain and the text intact', () => {
     const painted: string = lolcat_paint('ab c', 24, 0);
-    expect(plain(painted)).toBe('ab c');
-    expect(painted).toMatch(/\x1b\[38;2;\d+;\d+;\d+ma/);
+    expect(ansi_strip(painted)).toBe('ab c');
+    const tokens: AnsiToken[] = ansi_tokenize(painted);
+    const before: AnsiToken | undefined = tokens[tokens.findIndex((token: AnsiToken): boolean => token.kind === 'text' && token.text.startsWith('a')) - 1];
+    // A 24-bit foreground colour (38;2;r;g;b) stands right before the 'a'.
+    expect(before?.kind === 'sgr' ? before.params.map((param: ReadonlyArray<number | null>): number | null => param[0] ?? null).slice(0, 2) : null).toEqual([38, 2]);
+    expect(before?.kind === 'sgr' ? before.params.length : 0).toBe(5);
     expect(painted.includes(' ')).toBe(true);
     const [r, g, b] = rainbow_rgb(0, 24);
     for (const c of [r, g, b]) { expect(c).toBeGreaterThanOrEqual(55); expect(c).toBeLessThanOrEqual(255); }
@@ -161,7 +165,7 @@ describe('cowsay, figlet, lolcat, morse', () => {
     expect(morse_encode('hi there')).toBe('.... .. / - .... . .-. .');
     expect(morse_decode('.... .. / - .... . .-. .')).toBe('HI THERE');
     expect(morse_decode('.... ........')).toBe('H?');
-    expect(plain((await builtin_morse(['-d', '...', '---', '...'])).rendered)).toBe('SOS\n');
+    expect(ansi_strip((await builtin_morse(['-d', '...', '---', '...'])).rendered)).toBe('SOS\n');
     expect((await builtin_morse(['~'])).status).toBe('error');
   });
 });
@@ -203,10 +207,10 @@ describe('the toys as commands', () => {
     expect((await builtin_banner(['HI'])).rendered).toContain('#');
     expect((await builtin_figlet([])).status).toBe('error');
     const painted = await builtin_lolcat(['-p', '10', '-S', '3', 'rainbow']);
-    expect(plain(painted.rendered)).toBe('rainbow\n');
+    expect(ansi_strip(painted.rendered)).toBe('rainbow\n');
     expect(painted.model).toEqual({ kind: 'games.lolcat', data: { text: 'rainbow', spread: 10, phase: 3 } });
     stdin_set('piped\n');
-    expect(plain((await builtin_lolcat([])).rendered)).toBe('piped\n');
+    expect(ansi_strip((await builtin_lolcat([])).rendered)).toBe('piped\n');
     expect((await builtin_lolcat([])).status).toBe('error');
     expect((await builtin_lolcat(['-p', 'x'])).status).toBe('error');
     expect((await builtin_lolcat(['-p', '0'])).status).toBe('error');

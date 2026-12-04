@@ -25,45 +25,50 @@
  * @module
  */
 import { FileReadRefusal } from './fileRefusal.js';
+
 export { FileReadRefusal } from './fileRefusal.js';
 import chalk from 'chalk';
 import type { Regard, WatchState, AmbientEvent, CommandEnvelope } from '@fnndsc/menu';
-import { taskWatch_set, taskWatch_release } from './taskWatch.js';
-import { ambient_listen } from './ambient.js';
-import { session } from '../session/index.js';
-import { cwdScope_run } from '../session/cwdScope.js';
-import { commandList_parse, type ListCommand } from '../lib/semicolonParser.js';
+
+import { vfsDispatcher_get } from './filesystem.js';
+import { exitCode_read, exitCode_set, exitCode_thrownSettle, exitScope_run } from './handlerRun.js';
+import { lineHolds_get, type LineHolds } from './holds.js';
+import { itemType_isContainer } from './itemKinds.js';
+import { joblet_start, jobletLine_parse, joblets_running, jobletsSource, type JobletRunning } from './joblets.js';
+import { lineOrigin_run } from './lineOrigin.js';
 import {
   pipes_parse,
   redirect_parse,
   command_shellEscape_detect,
   type RedirectInfo,
 } from './preprocess.js';
+import { JobRunner, jobsRoot_derive, runner_get, runner_install, type JobSource } from './runner.js';
+import { sink_get, sink_set, type OutputSink } from './sink.js';
+import { capability_require, surface_get, surface_set, type Surface } from './surface.js';
+import { taskWatch_set, taskWatch_release } from './taskWatch.js';
+import { ambient_listen } from './ambient.js';
+import { session } from '../session/index.js';
+import { cwdScope_run } from '../session/cwdScope.js';
 import {
   command_executeToEnvelope,
   command_timingMaybePrint,
   redirect_execute,
   pipe_execute,
 } from './dispatch.js';
-import { capability_require, surface_get, surface_set, type Surface } from './surface.js';
 import { commandCancellation_abort, commandCancellation_stopped, commandCancellation_active, commandCancellation_enable, commandCancellation_request, commandCancellation_run, commandCancellation_signalGet } from './cancellation.js';
+
 import { errorStack } from '@fnndsc/fond';
+
 import { recorder_note } from '../session/recorder.js';
 import { assignment_parse, type Assignment } from './variables.js';
 import { assignment_execute } from './assignment.js';
 import { answerAdapters_register } from '../session/answerAdapters.js';
 import { answerOrigin_forget } from '../session/answer.js';
-import { lineOrigin_run } from './lineOrigin.js';
-import { lineHolds_get, type LineHolds } from './holds.js';
-import { joblet_start, jobletLine_parse, joblets_running, jobletsSource, type JobletRunning } from './joblets.js';
-import { sink_get, sink_set, type OutputSink } from './sink.js';
 import { backend_install, backendInstalled_get, type Backend, type FileByteStream, type TaskSource } from './backend.js';
-import { JobRunner, jobsRoot_derive, runner_get, runner_install, type JobSource } from './runner.js';
-import { vfsDispatcher_get } from './filesystem.js';
-import { itemType_isContainer } from './itemKinds.js';
+
 import type { VFSDispatcher } from '@fnndsc/fond';
-import { quoteOpen_find, type OpenQuote } from '../lib/quoting.js';
-import { exitCode_read, exitCode_set, exitCode_thrownSettle, exitScope_run } from './handlerRun.js';
+import { commandList_parse, quoteOpen_find, type ListCommand, type OpenQuote } from '@fnndsc/menu';
+
 
 /**
  * Result of a completion request: the candidates and the prefix they

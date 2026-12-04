@@ -21,16 +21,16 @@
  *
  * @module
  */
+import { commandList_parse, quoteOpen_find, type ListCommand } from '@fnndsc/menu';
+
+import { storePath_normalise, type DeliveryIntent, type SourceIntent } from './deliveryMatch.js';
+import { downloadCommand } from './download.js';
 import type { CommandDeclaration } from '../../core/commandDeclaration.js';
 import { commandOperands_place } from '../../core/commandParse.js';
 import { jobletLine_parse } from '../../core/joblets.js';
 import { command_shellEscape_detect, pipeSegment_word, pipes_parse, redirect_parse, type RedirectInfo } from '../../core/preprocess.js';
 import { assignment_parse } from '../../core/variables.js';
 import { shellWords_tokenize, type ShellSegment, type ShellWord } from '../../lib/parser.js';
-import { quoteOpen_find } from '../../lib/quoting.js';
-import { commandList_parse, type ListCommand } from '../../lib/semicolonParser.js';
-import { downloadCommand } from './download.js';
-import { storePath_normalise, type DeliveryIntent, type SourceIntent } from './deliveryMatch.js';
 
 export { deliveryIntent_matches, deliverySource_matches, sourceIntents_settle, storePath_normalise, type DeliveredFile, type DeliveryIntent, type SourceIntent } from './deliveryMatch.js';
 

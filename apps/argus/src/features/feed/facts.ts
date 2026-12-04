@@ -11,7 +11,7 @@
  *
  * @module
  */
-import type { FeedDagNode } from '@fnndsc/menu';
+import { dagStatus_isSettled, type FeedDagNode } from '@fnndsc/menu';
 import { duration_format, size_format } from '../dag/roster.js';
 
 /** What a node's overlay can do about it. */
@@ -29,7 +29,7 @@ export interface FeedFactsVerbs {
  * @returns Label and value, in reading order.
  */
 export function feedFacts_rows(payload: FeedDagNode): Array<[string, string]> {
-  const settled: boolean = payload.status === 'finishedSuccessfully' || payload.status === 'finishedWithError' || payload.status === 'cancelled';
+  const settled: boolean = dagStatus_isSettled(payload.status);
   // Metrics ride the warmed process cache; a settled node without them has
   // simply not been backfilled yet.
   const pending: string = settled ? 'awaiting warmup' : 'in flight';

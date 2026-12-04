@@ -1,9 +1,8 @@
 import { describe, it, expect } from '@jest/globals';
 import { feedTree_render } from '../src/builtins/res/feed.tree.render.js';
 import type { FeedGraph } from '@fnndsc/salsa';
+import { ansi_strip } from '@fnndsc/menu';
 
-// eslint-disable-next-line no-control-regex
-const strip = (s: string): string => s.replace(/\[[0-9;]*m/g, '');
 
 function graph_fixture(): FeedGraph {
   return {
@@ -20,7 +19,7 @@ function graph_fixture(): FeedGraph {
 
 describe('feedTree_render', () => {
   it('renders the annotated anchor tree with a join overlay', () => {
-    const out = strip(feedTree_render(graph_fixture(), undefined, 0).rendered);
+    const out = ansi_strip(feedTree_render(graph_fixture(), undefined, 0).rendered);
     expect(out).toContain('feed 5');
     expect(out).toContain('"brain"');
     expect(out).toContain('pl-root_10');
@@ -30,7 +29,7 @@ describe('feedTree_render', () => {
   });
 
   it('scopes to a subtree with focus', () => {
-    const out = strip(feedTree_render(graph_fixture(), 12, 0).rendered);
+    const out = ansi_strip(feedTree_render(graph_fixture(), 12, 0).rendered);
     expect(out).toContain('pl-b_12');
     expect(out).toContain('pl-ts_13');
     expect(out).not.toContain('pl-root_10');
@@ -40,7 +39,7 @@ describe('feedTree_render', () => {
     const r = feedTree_render(graph_fixture(), undefined, 2);
     expect(r.shown).toBe(2);
     expect(r.truncated).toBe(true);
-    expect(strip(r.rendered)).toContain('showing 2');
+    expect(ansi_strip(r.rendered)).toContain('showing 2');
   });
 
   it('does not truncate when maxNodes is 0 (unlimited)', () => {
@@ -67,7 +66,7 @@ function fanout_fixture(): FeedGraph {
 
 describe('feedTree_render collapse', () => {
   it('collapses isomorphic siblings into a ×N group with bar, counts, and anomaly ids', () => {
-    const out = strip(feedTree_render(fanout_fixture(), undefined, 0).rendered);
+    const out = ansi_strip(feedTree_render(fanout_fixture(), undefined, 0).rendered);
     expect(out).toContain('pl-dcm2niix ×5');
     expect(out).toContain('█');            // status bar
     expect(out).toContain('3✓');           // done count
@@ -78,7 +77,7 @@ describe('feedTree_render collapse', () => {
   });
 
   it('flat mode draws every node and labels the header', () => {
-    const out = strip(feedTree_render(fanout_fixture(), undefined, 0, true).rendered);
+    const out = ansi_strip(feedTree_render(fanout_fixture(), undefined, 0, true).rendered);
     expect(out).toContain('[flat]');
     expect(out).toContain('pl-dcm2niix_100');
     expect(out).toContain('pl-dcm2niix_104');

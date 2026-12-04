@@ -4,7 +4,9 @@
  *
  * @module
  */
-import { path_extractPluginInstanceID, path_isInFeed } from '@fnndsc/cumin';
+import { path_extractPluginInstanceID } from '@fnndsc/cumin';
+import { feedPath_isData } from '@fnndsc/menu';
+
 import { OperandRefusal, operands_read, pathKind_read, type BinOperands, type PathKind_read } from './operands.js';
 
 /**
@@ -14,7 +16,7 @@ import { OperandRefusal, operands_read, pathKind_read, type BinOperands, type Pa
  * @returns The node's folder name (`pl-dircopy_741000`), the feed's when the path is at no node, or null outside the tree.
  */
 function operandNode_name(file: string): string | null {
-  if (!path_isInFeed(file)) return null;
+  if (!feedPath_isData(file)) return null;
   const instanceID: number | null = path_extractPluginInstanceID(file);
   const segments: string[] = file.split('/');
   const named: string | undefined = instanceID === null
@@ -58,7 +60,7 @@ export async function operandRuns_split(args: readonly string[], kind_read: Path
   operandNodes_check(operands);
   if (operands.directories.length < 2) return [[...args]];
   for (const [index, directory] of operands.directories.entries()) {
-    if (path_isInFeed(directory) && path_extractPluginInstanceID(directory) === null) {
+    if (feedPath_isData(directory) && path_extractPluginInstanceID(directory) === null) {
       throw new OperandRefusal(`${operands.typed[index]} is in a feed but not at a node (…/feeds/feed_N/pl-x_ID)`);
     }
   }

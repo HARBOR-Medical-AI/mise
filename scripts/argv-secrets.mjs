@@ -42,8 +42,24 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+/** Where the options whose value is a secret are listed, once for every surface. */
+const SECRETS_SOURCE = new URL('../packages/menu/src/secrets.ts', import.meta.url);
+
+/**
+ * The options whose value is a secret, read from menu's list as its source
+ * spells it: this check runs before anything is built.
+ *
+ * @returns {string} The options, as one alternation.
+ */
+function secretLong_read() {
+  const list = /SECRET_LONG_OPTIONS[^=]*=\s*\[([^\]]*)\]/.exec(readFileSync(SECRETS_SOURCE, 'utf8'));
+  const options = list === null ? [] : [...list[1].matchAll(/'(--[A-Za-z-]+)'/g)].map((found) => found[1]);
+  if (options.length === 0) throw new Error(`argv-secrets: no SECRET_LONG_OPTIONS list in ${SECRETS_SOURCE.pathname}`);
+  return options.join('|');
+}
+
 /** The options whose value is a secret. */
-const LONG = String.raw`--password|--token|--auth-token|--adminPassword`;
+const LONG = secretLong_read();
 
 /** In code: a secret option as an element of a list, then an element that is not itself an option's name, across any white space. */
 const CODE_LIST = new RegExp(String.raw`(['"\`])(${LONG}|-p)\1\s*,\s*(?!['"\`]-)(?![\]\)])\S`, 'g');

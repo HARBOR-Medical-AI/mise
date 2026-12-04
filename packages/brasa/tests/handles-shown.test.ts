@@ -3,6 +3,7 @@
  * expands to, short and aligned, with a footer saying what is numbered.
  */
 import { describe, it, expect } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { answerAdapters_register } from '../src/session/answerAdapters.js';
 import { answerNumbering_derive, handle_word, numberedFooter_render } from '../src/session/answer.js';
 import { pacsAnswer_render } from '../src/builtins/net/query.view.js';
@@ -10,7 +11,6 @@ import { pacsAnswer_renderTable } from '../src/builtins/net/query.csv.js';
 
 answerAdapters_register();
 
-const strip = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 function model_make(): never {
   const series = (n: number, description: string) => ({ seriesUID: `s${n}`, description, modality: 'MR', fileCount: 100 + n, vfsPath: `/q/st1/se${n}` });
@@ -35,7 +35,7 @@ describe('the numbered footer', () => {
 describe('a PACS answer with its handles', () => {
   it('prints every patient, study and series with the handle that expands to it, and the footer', () => {
     const model = model_make();
-    const text: string = strip(pacsAnswer_render(model) ?? '');
+    const text: string = ansi_strip(pacsAnswer_render(model) ?? '');
     const numbered = answerNumbering_derive('pacs.query', model) ?? [];
     expect(numbered.filter((one) => one.kind === 'SER').map((one) => one.address)).toEqual(['/q/st1/se1', '/q/st1/se2', '/q/st2/se9']);
     expect(text).toMatch(/@PAT1 +DOE\^JANE \(ID: 1234\)/);
@@ -58,7 +58,7 @@ describe('a PACS answer with its handles', () => {
 describe('help variables', () => {
   it('says how a line names an answer, the built-ins, the backend\'s lines, and the index handles beside them', async () => {
     const { variablesPage_render } = await import('../src/builtins/variablesPage.js');
-    const page: string = strip(variablesPage_render(['  ${gather}        every gathered member']));
+    const page: string = ansi_strip(variablesPage_render(['  ${gather}        every gathered member']));
     expect(page).toContain('VARIABLES');
     expect(page).toContain('A=$(command)');
     expect(page).toContain('${cwd}');

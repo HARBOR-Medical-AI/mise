@@ -35,7 +35,7 @@ const CONNECT_GRAMMAR = {
   ],
   options: {
     user: { long: 'user', summary: 'The ChRIS username', value: { name: 'username', kind: 'word' } },
-    password: { long: 'password', summary: "The user's password", value: { name: 'password', kind: 'word' } },
+    password: { long: 'password', secret: true, summary: "The user's password", value: { name: 'password', kind: 'word' } },
   },
 } as const satisfies CommandGrammar;
 

@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { BERTH_LIMITS_DEFAULT, berthCapacity_derive, profileFloor_get, type BerthLimits, type ChrisProfileFloor, type HostSize, type ChrisBerthModel, type ChrisProfileOffer, type VmStatusRow, word_write } from '@fnndsc/menu';
+import { BERTH_CPUS, BERTH_LIMITS_DEFAULT, BERTH_MEMORY, berthCapacity_derive, EMAIL, HOST_NAME, SSH_KEY_LINE, sshUser_isAdmissible, USER_NAME, profileFloor_get, type BerthLimits, type ChrisProfileFloor, type HostSize, type ChrisBerthModel, type ChrisProfileOffer, type VmStatusRow, word_write } from '@fnndsc/menu';
 import { line_parse, type LineParts, type ScriptLine, type StepKind } from '../script/model.js';
 
 /** The seat a VM's line sits on: the controller's words for the script's verbs. */
@@ -108,12 +108,6 @@ export function vmServices_change(declared: VmServicesDeclared, runs: ReadonlyAr
   return words;
 }
 
-/** One OpenSSH public key line, as the engine takes it (`vm new --ssh-key`). */
-const SSH_KEY_LINE: RegExp = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{16,}( [^\n]*)?$/;
-
-/** A Linux user's name public SSH may admit: not root, not the image's own. */
-const SSH_USER_WORD: RegExp = /^[a-z_][a-z0-9_-]{0,31}$/;
-
 /** A service being added, as typed. */
 export interface ServiceDraft {
   readonly kind: 'WEB' | 'CUSTOM' | 'SSH';
@@ -146,7 +140,7 @@ export function serviceDraft_why(draft: ServiceDraft, open: ReadonlyArray<number
   if (draft.kind !== 'SSH' && port === 22) return '22 IS SSH: ADD PUBLIC SSH';
   if (draft.kind === 'SSH') {
     const user: string = draft.user === '' ? 'ops' : draft.user;
-    if (!SSH_USER_WORD.test(user) || user === 'root' || user === 'ubuntu') return 'A LINUX USER, NOT ROOT OR UBUNTU';
+    if (!sshUser_isAdmissible(user)) return 'A LINUX USER, NOT ROOT OR UBUNTU';
     if (draft.key === '') return 'ITS PUBLIC KEY';
     if (/PRIVATE KEY/.test(draft.key)) return 'THAT IS A PRIVATE KEY';
     const file: boolean = draft.key.startsWith('/') || draft.key.startsWith('~/');
@@ -197,19 +191,6 @@ export function vmKeyless_is(row: VmStatusRow | null): boolean {
 
 /** The seat a machine not yet named starts on. */
 export const NEW_KEY: string = 'new';
-
-/** A VM's name, as the kernel takes it: a hostname label of at most 32. */
-const VM_NAME: RegExp = /^[a-z][a-z0-9-]{0,31}$/;
-
-/**
- * Whether a name is one the kernel would take for a VM.
- *
- * @param name - The name typed.
- * @returns True when `vm new` would take it.
- */
-export function vmName_valid(name: string): boolean {
-  return VM_NAME.test(name);
-}
 
 /**
  * The lines of a script that belong to one VM: its `vm` lines, its `chris
@@ -396,12 +377,6 @@ export const ALL_USERS_GROUP: string = 'all_users';
 /** The admin CUBE makes, whose new password restarts CUBE. */
 export const CHRIS_ADMIN_NAME: string = 'chris';
 
-/** A user name CUBE takes, as stratus checks it: four to thirty-two of Django's letters. */
-const ACCOUNT_NAME: RegExp = /^[A-Za-z0-9_.@+-]{4,32}$/;
-
-/** An email address, as stratus checks it. */
-const ACCOUNT_EMAIL: RegExp = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
-
 /**
  * The groups beside `all_users`, as a `--groups` value names them.
  *
@@ -447,9 +422,9 @@ export function accountChanges_derive(held: ReadonlyArray<HeldAccount>, edits: R
   for (const draft of drafts) drafted.set(draft.name, (drafted.get(draft.name) ?? 0) + 1);
   for (const draft of drafts) {
     const groups: string = groupsWord_derive(draft.groups);
-    const why: string | null = draft.name === '' ? 'a name' : !ACCOUNT_NAME.test(draft.name) ? 'a name is 4 to 32 letters, digits or . @ + - _'
+    const why: string | null = draft.name === '' ? 'a name' : !USER_NAME.test(draft.name) ? 'a name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @'
       : names.has(draft.name) ? `${draft.name} is an account already` : (drafted.get(draft.name) ?? 0) > 1 ? `${draft.name} is written twice`
-        : draft.email === '' ? 'an email' : !ACCOUNT_EMAIL.test(draft.email) ? `${draft.email} is not an email address`
+        : draft.email === '' ? 'an email' : !EMAIL.test(draft.email) ? `${draft.email} is not an email address`
           : emailOwner(draft.email, draft.name) !== undefined ? `${draft.email} is ${emailOwner(draft.email, draft.name) ?? ''}'s already` : null;
     adds.push({
       account: draft.name, declares: true, why,
@@ -466,7 +441,7 @@ export function accountChanges_derive(held: ReadonlyArray<HeldAccount>, edits: R
     if (edit.email !== undefined && edit.email !== account.email) {
       said.push(`email ${account.email || '(none)'} → ${edit.email}`);
       options.push(`--email ${word_write(edit.email)}`);
-      why = !ACCOUNT_EMAIL.test(edit.email) ? `${edit.email} is not an email address` : emailOwner(edit.email, account.username) !== undefined ? `${edit.email} is ${emailOwner(edit.email, account.username) ?? ''}'s already` : null;
+      why = !EMAIL.test(edit.email) ? `${edit.email} is not an email address` : emailOwner(edit.email, account.username) !== undefined ? `${edit.email} is ${emailOwner(edit.email, account.username) ?? ''}'s already` : null;
     }
     if (edit.groups !== undefined) {
       const moved: string = groupsMove_words(account.groups, [...new Set([ALL_USERS_GROUP, ...edit.groups])]);
@@ -544,9 +519,6 @@ export interface SettingRow {
   readonly placeholder: string;
 }
 
-/** A host name as the engine takes one for `--host` and `--porter`. */
-const SETTING_HOST: RegExp = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-
 /** A compute resource's name, as the deploy registers it. */
 const SETTING_COMPUTE: RegExp = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
@@ -560,12 +532,6 @@ export interface SettingRuns {
   /** What one berth may use as the deploy wrote it; null on a record from before limits, whose launcher ran the defaults. */
   readonly berthLimits: BerthLimits | null;
 }
-
-/** A berth's CPUs on the line: a positive number, at most two decimals. */
-const SETTING_BERTH_CPUS: RegExp = /^\d+(\.\d{1,2})?$/;
-
-/** A berth's memory in GiB on the line: a positive number, at most one decimal. */
-const SETTING_BERTH_MEMORY: RegExp = /^\d+(\.\d)?$/;
 
 /** A number as the engine reads it, so `2.0` and `2` are one value; the word itself when it is no number. */
 function number_word(word: string): string {
@@ -597,7 +563,7 @@ export function lineBerthLimits_read(text: string): BerthLimits | null {
   const get = (word: string): string => options.find(([each]): boolean => each === word)?.[1] ?? '';
   const cpus: string = get('--berth-cpus');
   const memory: string = get('--berth-memory');
-  if ((cpus !== '' && !(SETTING_BERTH_CPUS.test(cpus) && Number(cpus) > 0)) || (memory !== '' && !(SETTING_BERTH_MEMORY.test(memory) && Number(memory) > 0))) return null;
+  if ((cpus !== '' && !(BERTH_CPUS.test(cpus) && Number(cpus) > 0)) || (memory !== '' && !(BERTH_MEMORY.test(memory) && Number(memory) > 0))) return null;
   return { cpus: cpus === '' ? BERTH_LIMITS_DEFAULT.cpus : Number(cpus), memoryGib: memory === '' ? BERTH_LIMITS_DEFAULT.memoryGib : Number(memory) };
 }
 
@@ -713,12 +679,12 @@ export function settingValue_why(word: string, value: string, text: string, shap
   }
   if (word === '--berth-cpus' || word === '--berth-memory') {
     const cpus: boolean = word === '--berth-cpus';
-    if (!(cpus ? SETTING_BERTH_CPUS : SETTING_BERTH_MEMORY).test(value) || !(Number(value) > 0)) return cpus ? 'a positive number of CPUs, at most two decimals' : 'a positive number of GiB, at most one decimal';
+    if (!(cpus ? BERTH_CPUS : BERTH_MEMORY).test(value) || !(Number(value) > 0)) return cpus ? 'a positive number of CPUs, at most two decimals' : 'a positive number of GiB, at most one decimal';
     if (get('--porter') === '') return 'berths need a PORTER first';
     if (get('--berths') === 'off') return 'berths are off: set BERTHS on, or leave this empty';
     return limitsFit_why(shape, cpus ? value : get('--berth-cpus'), cpus ? get('--berth-memory') : value, get('--profile'));
   }
-  if (!SETTING_HOST.test(value)) return 'a host name, as cube.example.org';
+  if (!HOST_NAME.test(value)) return 'a host name, as cube.example.org';
   if (word === '--porter') {
     const host: string = get('--host');
     if (host === '') return 'porter needs a HOST first';

@@ -19,6 +19,7 @@ import { SPEC_DEFAULT, type ClusterSpec } from '../src/cluster/spec.js';
 import type { BuildDeps } from '../src/cluster/steps.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { foundCluster_describe } from '../src/cluster/found.js';
 import { cluster_run, foundCluster_make, type ClusterCommandContext } from '../src/commands/cluster.js';
@@ -26,7 +27,6 @@ import { cluster_run, foundCluster_make, type ClusterCommandContext } from '../s
 const REGION: string = 'us-ashburn-1';
 const QUAY_COMPARTMENT: string = 'ocid1.compartment.oc1..quay';
 const QUAY_STACK: string = 'ocid1.ormstack.oc1..quay';
-const ANSI: RegExp = /\u001b\[[0-9;]*m/g;
 
 /** A compartment carrying the cluster tag. */
 function compartment_make(name: string, id: string, state: string = 'active'): CloudContainer {
@@ -151,10 +151,10 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     (bare.driver as unknown as { clusters_find: () => Promise<FoundCluster[]> }).clusters_find = async (): Promise<FoundCluster[]> => [];
     const answer = await cluster_run(bare, []);
     expect((answer.model?.data as { clusters: Array<{ name: string; condition?: string; cost?: { hourly: number } | null }> }).clusters).toEqual([expect.objectContaining({ name: 'quay', condition: 'GONE', cost: { hourly: 0, soFar: 0, currency: 'USD' } })]);
-    expect(answer.rendered.replace(ANSI, '')).toContain('torn down and gone: quay (the record stays in ');
+    expect(ansi_strip(answer.rendered)).toContain('torn down and gone: quay (the record stays in ');
     // Asked by name, it answers where its loop ended, never 'no such cluster'.
     const named = await cluster_run(bare, ['quay']);
-    expect(named.rendered.replace(ANSI, '')).toMatch(/^quay  torn down whole 2026-10-25 04:45; nothing of it stands or bills/);
+    expect(ansi_strip(named.rendered)).toMatch(/^quay  torn down whole 2026-10-25 04:45; nothing of it stands or bills/);
     expect((named.model?.data as { clusters: Array<{ name: string; condition?: string }> }).clusters).toEqual([expect.objectContaining({ name: 'quay', condition: 'GONE' })]);
     // Its tag's carriers still standing, it is found and listed as GONE until they are removed (D15).
     world.stacks.set(QUAY_STACK, { state: 'active', compartmentId: QUAY_COMPARTMENT, baseDomain: 'oci.example.org', spec: SPEC_DEFAULT });
@@ -165,7 +165,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
   it('cluster status lists it as found, not adopted, PARTLY BUILT while nothing lives in its compartment and its stack holds something, with what the cloud says of it', async () => {
     world.stacks.set(QUAY_STACK, { state: 'active', compartmentId: QUAY_COMPARTMENT, baseDomain: 'oci.example.org', spec: SPEC_DEFAULT });
     const answer = await cluster_run(context, []);
-    const text: string = answer.rendered.replace(ANSI, '');
+    const text: string = ansi_strip(answer.rendered);
     expect(text).toContain('quay  quay.oci.example.org');
     expect(text).toContain(`found        stack ${QUAY_STACK} (active), compartment ${QUAY_COMPARTMENT}; not adopted: cluster adopt quay keeps it here`);
     expect(text).toMatch(/01-compartment\s+done\s+found ocid1\.compartment\.oc1\.\.quay/);
@@ -186,7 +186,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     const failing = new FakeDriver(cloud_make());
     failing.clusters_find = async (): Promise<FoundCluster[]> => { throw new Error('search refused'); };
     const unsearched = await cluster_run(context_make(failing), []);
-    expect(unsearched.rendered.replace(ANSI, '')).toContain('no clusters here (the tenancy was not searched: search refused)');
+    expect(ansi_strip(unsearched.rendered)).toContain('no clusters here (the tenancy was not searched: search refused)');
   });
 
   it('a found cluster with nothing left but its tag reads GONE, refuses the build verbs, and cluster teardown removes the tag\'s carriers without an adoption', async () => {
@@ -194,7 +194,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     world.stackResources.set(QUAY_STACK, 0);
     world.compartments.set('quay', QUAY_COMPARTMENT);
     const status = await cluster_run(context, ['quay']);
-    expect(status.rendered.replace(ANSI, '')).toContain('nothing of it is left but its tag: cluster teardown quay removes that');
+    expect(ansi_strip(status.rendered)).toContain('nothing of it is left but its tag: cluster teardown quay removes that');
     const model = status.model?.data as { clusters: Array<{ condition?: string; billing?: boolean; refused?: Record<string, string> }> };
     expect(model.clusters[0]?.condition).toBe('GONE');
     expect(model.clusters[0]?.billing).toBe(false);
@@ -209,7 +209,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     expect(store.record_read('quay')).toBeNull();
     (surface.capabilities as { tasks?: boolean }).tasks = true;
     runner_install(new JobRunner(join(root, 'jobs'), [{ id: STEPS_SOURCE, label: 'steps' }]));
-    expect((await cluster_run(context, ['teardown', 'quay'])).rendered.replace(ANSI, '')).toBe('quay: torn down\n');
+    expect(ansi_strip((await cluster_run(context, ['teardown', 'quay'])).rendered)).toBe('quay: torn down\n');
     expect(world.removed).toEqual(['3 DNS records', 'the stack itself', 'the compartment clusters/quay']);
     const record: ClusterRecord | null = store.record_read('quay');
     expect(record?.adopted?.from).toBe('the tenancy');
@@ -223,7 +223,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     world.stacks.set(QUAY_STACK, { state: 'active', compartmentId: QUAY_COMPARTMENT, baseDomain: 'oci.example.org', spec });
     const adopted = await cluster_run(context, ['adopt', 'quay']);
     expect(adopted.renderedErr ?? '').toBe('');
-    const text: string = adopted.rendered.replace(ANSI, '');
+    const text: string = ansi_strip(adopted.rendered);
     expect(text).toContain(`quay  adopted from the tenancy: stack ${QUAY_STACK} (active), compartment ${QUAY_COMPARTMENT}`);
     expect(text).toContain('the spec its stack says');
     expect(text).toContain('copy them into');

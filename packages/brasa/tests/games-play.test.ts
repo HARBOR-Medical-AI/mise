@@ -4,6 +4,7 @@
  * scripted surface.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 cuminMock_install(() => ({
@@ -24,7 +25,6 @@ jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_dataLine: (text: s
 const { still_render, builtin_sl, builtin_tetris, builtin_cmatrix, builtin_rain, builtin_asciiquarium, builtin_snake, STARSHIP } = await import('../src/builtins/games/show.js');
 const { answer_matches, QUIZ_BANK, QUIZ_ROUND, builtin_quiz, word_mask, builtin_hangman, HANGMAN_WORDS, row_slide, board_move, board_spawn, board_canMove, board_render, builtin_2048 } = await import('../src/builtins/games/play.js');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 beforeEach(() => { answers.length = 0; lines.length = 0; });
 
@@ -35,11 +35,11 @@ describe('showpieces', () => {
     }
     const sl = await builtin_sl([]);
     expect(sl.model).toEqual({ kind: 'games.show', data: { program: 'sl', args: [], arcade: false, pane: false } });
-    expect(plain(sl.rendered)).toContain(STARSHIP[3]);
-    expect(plain(sl.rendered)).toContain('a terminal plays it in place');
+    expect(ansi_strip(sl.rendered)).toContain(STARSHIP[3]);
+    expect(ansi_strip(sl.rendered)).toContain('a terminal plays it in place');
     const tetris = await builtin_tetris(['--pane']);
     expect(tetris.model).toEqual({ kind: 'games.show', data: { program: 'tetris', args: [], arcade: true, pane: true } });
-    expect(plain(tetris.rendered)).toContain('ARGUS draws it in its GAMES pane');
+    expect(ansi_strip(tetris.rendered)).toContain('ARGUS draws it in its GAMES pane');
     const refused = await builtin_tetris(['-x']);
     expect(refused.status).toBe('error');
     expect((refused as { renderedErr?: string }).renderedErr).toContain("invalid option -- 'x'");
@@ -61,8 +61,8 @@ describe('quiz', () => {
     answers.push('wrong', 'q');
     const out = await builtin_quiz([]);
     expect(out.status).toBe('ok');
-    expect(plain(out.rendered)).toContain('0 of 1');
-    expect(lines.some((l: string): boolean => plain(l).startsWith('  no — '))).toBe(true);
+    expect(ansi_strip(out.rendered)).toContain('0 of 1');
+    expect(lines.some((l: string): boolean => ansi_strip(l).startsWith('  no — '))).toBe(true);
     const model = out.model as { kind: string; data: { right: number; asked: number } };
     expect(model.kind).toBe('games.quiz');
     expect(model.data).toMatchObject({ right: 0, asked: 1 });
@@ -85,15 +85,15 @@ describe('hangman', () => {
     answers.push(...HANGMAN_WORDS);
     const won = await builtin_hangman([]);
     const model = won.model as { data: { won: boolean; word: string } };
-    expect(model.data.won || plain(won.rendered).includes('hanged')).toBe(true);
+    expect(model.data.won || ansi_strip(won.rendered).includes('hanged')).toBe(true);
     answers.length = 0;
     answers.push('zz', 'zz', 'zz', 'zz', 'zz', 'zz', 'zz');
     const lost = await builtin_hangman([]);
-    expect(plain(lost.rendered)).toContain('hanged');
+    expect(ansi_strip(lost.rendered)).toContain('hanged');
     expect((lost.model as { data: { misses: number } }).data.misses).toBe(6);
     answers.length = 0;
     answers.push('q');
-    expect(plain((await builtin_hangman([])).rendered)).toMatch(/the word was [a-z]+/);
+    expect(ansi_strip((await builtin_hangman([])).rendered)).toMatch(/the word was [a-z]+/);
   });
 });
 
@@ -124,7 +124,7 @@ describe('2048', () => {
     answers.push('a', 'w', 'x', 'q');
     const out = await builtin_2048([]);
     expect(out.status).toBe('ok');
-    expect(plain(out.rendered)).toMatch(/^final score \d+/);
+    expect(ansi_strip(out.rendered)).toMatch(/^final score \d+/);
     expect((out.model as { kind: string }).kind).toBe('games.2048');
     expect(lines.length).toBeGreaterThanOrEqual(2);
   });

@@ -13,7 +13,7 @@
  * @module
  */
 
-import { arg_quote, line_split, path_quote, word_write } from '@fnndsc/menu';
+import { arg_quote, line_scan, line_split, path_quote, quoteOpen_find, type LinePiece, type OpenQuote, word_write } from '@fnndsc/menu';
 
 /** A flag's value as the line carries it: text, bare (true), or absent. */
 export type RunFlagValue = string | true | null;
@@ -27,37 +27,17 @@ interface RunLineParts {
   executable: string;
 }
 
-/** The kernel's context delimiter, as it stands on a line. */
-const CONTEXT_DELIMITER: RegExp = /\s--(?:\s|$)/;
-
 /**
- * A line with everything inside quotes, and every escaped character, blanked
- * to a letter: the same length, so a place found in it is the place in the
- * line, and nothing a quoted value holds is taken for the line's grammar.
+ * A line's pieces as the shell reads them, a quote left open (a line being
+ * typed) running to the line's end: nothing a quoted value holds is taken
+ * for the line's grammar.
  *
  * @param line - The line.
- * @returns The line, its quoted and escaped characters replaced.
+ * @returns Its words and operators, each where it stands in the line.
  */
-function quoted_blank(line: string): string {
-  let out: string = '';
-  let quote: string | null = null;
-  for (let at = 0; at < line.length; at++) {
-    const char: string = line[at] as string;
-    if (quote !== null) {
-      if (char === quote) quote = null;
-      else if (quote === '"' && char === '\\' && at + 1 < line.length) { out += 'q'; at++; }
-      out += 'q';
-    } else if (char === '\'' || char === '"') {
-      quote = char;
-      out += 'q';
-    } else if (char === '\\' && at + 1 < line.length) {
-      out += 'qq';
-      at++;
-    } else {
-      out += char;
-    }
-  }
-  return out;
+function runLine_pieces(line: string): LinePiece[] {
+  const open: OpenQuote | null = quoteOpen_find(line);
+  return line_scan(open === null ? line : `${line}${open.quote}`) ?? [];
 }
 
 /**
@@ -69,12 +49,15 @@ function quoted_blank(line: string): string {
  */
 function runLine_split(line: string): RunLineParts {
   // The line's grammar (` -- `, `;`) is looked for where it is grammar: outside quotes.
-  const bare: string = quoted_blank(line);
-  const delimiter: RegExpExecArray | null = CONTEXT_DELIMITER.exec(bare);
-  const before: string = delimiter === null ? line : line.slice(0, delimiter.index);
-  const tail: string = delimiter === null ? '' : line.slice(delimiter.index);
-  const lastCommand: number = bare.slice(0, before.length).lastIndexOf(';');
-  const commandStart: number = lastCommand === -1 ? 0 : lastCommand + 1;
+  const pieces: LinePiece[] = runLine_pieces(line);
+  // The kernel's context delimiter: a bare `--` word after a space.
+  const delimiter: LinePiece | undefined = pieces.find((piece: LinePiece): boolean =>
+    piece.kind === 'word' && line.slice(piece.start, piece.end) === '--' && /\s/.test(line[piece.start - 1] ?? ''));
+  const cut: number = delimiter === undefined ? line.length : delimiter.start - 1;
+  const before: string = line.slice(0, cut);
+  const tail: string = line.slice(cut);
+  const lastCommand: LinePiece | undefined = pieces.filter((piece: LinePiece): boolean => piece.kind === 'op' && piece.value === ';' && piece.end <= cut).pop();
+  const commandStart: number = lastCommand === undefined ? 0 : lastCommand.end;
   const command: string = before.slice(commandStart);
   const exe: RegExpExecArray | null = /^\s*\S+/.exec(command);
   const headEnd: number = commandStart + (exe === null ? command.length : exe[0].length);

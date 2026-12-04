@@ -12,6 +12,7 @@ import { NetStore } from '../src/net/state.js';
 import { VmStore } from '../src/vm/state.js';
 import { ScriptLibrary } from '../src/scripts/library.js';
 import { FileReadRefusal, type JobRecord } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { STRATUS_ITEM_KINDS, stratusName_colorize, CONTAINER_TYPES, stateTone_paint } from '../src/vfs/look.js';
@@ -138,7 +139,7 @@ describe('the stratus look', () => {
     for (const type of CONTAINER_TYPES) expect(STRATUS_ITEM_KINDS.find((kind) => kind.type === type)).toMatchObject({ mark: 'c', container: true });
     expect(STRATUS_ITEM_KINDS.find((kind) => kind.type === 'shape')).toMatchObject({ container: true });
     const sizeColumn = STRATUS_ITEM_KINDS.find((kind) => kind.type === 'compartment')!.sizeColumn!;
-    const plainColumn = (text: string | null): string | null => (text === null ? null : text.replace(/\x1b\[[0-9;]*m/g, ''));
+    const plainColumn = (text: string | null): string | null => (text === null ? null : ansi_strip(text));
     expect(plainColumn(sizeColumn({ name: 'a', type: 'compartment', size: 0, owner: 'o', date: '', status: 'active' }))).toBe('active      ');
     expect(plainColumn(sizeColumn({ name: 'a', type: 'compartment', size: 0, owner: 'o', date: '', status: 'odd' }))).toBe('odd         ');
     for (const type of ['instance', 'network', 'subnet', 'securitygroup', 'loadbalancer', 'volume', 'bucket', 'dnszone', 'kind']) {
@@ -147,15 +148,14 @@ describe('the stratus look', () => {
     expect(STRATUS_ITEM_KINDS.find((kind) => kind.type === 'object')?.container).toBeUndefined();
     expect(STRATUS_ITEM_KINDS.find((kind) => kind.type === 'step')).toMatchObject({ mark: 'S', container: true });
     expect(STRATUS_ITEM_KINDS.find((kind) => kind.type === 'secret')).toMatchObject({ mark: '!' });
-    for (const state of ['done', 'unknown', 'expired', 'not done']) expect(stateTone_paint(state, state).replace(/\x1b\[[0-9;]*m/g, '')).toBe(state);
+    for (const state of ['done', 'unknown', 'expired', 'not done']) expect(ansi_strip(stateTone_paint(state, state))).toBe(state);
     const count = STRATUS_ITEM_KINDS.find((kind) => kind.type === 'kind')!.sizeColumn!;
     expect(count({ name: 'instances', type: 'kind', size: 3, owner: 'o', date: '' })).toBeNull();
     expect(count({ name: 'instances', type: 'kind', size: 0, owner: 'o', date: '', status: 'uncounted' })).toBe('-       ');
-    expect(stratusName_colorize('instances', 'kind').replace(/\x1b\[[0-9;]*m/g, '')).toBe('instances');
+    expect(ansi_strip(stratusName_colorize('instances', 'kind'))).toBe('instances');
     expect(sizeColumn({ name: 'a', type: 'compartment', size: 0, owner: 'o', date: '' })).toBeNull();
-    const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
     for (const [type, status] of [['compartment', 'active'], ['instance', 'stopped'], ['instance', 'PROVISIONING'], ['instance', 'failed'], ['compartment', undefined], ['region', undefined], ['cluster', undefined], ['shape', undefined], ['file', undefined], ['instance', 'odd']] as const) {
-      expect(plain(stratusName_colorize('x', type, status))).toBe('x');
+      expect(ansi_strip(stratusName_colorize('x', type, status))).toBe('x');
     }
   });
 });

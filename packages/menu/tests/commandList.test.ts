@@ -1,5 +1,8 @@
 import { describe, it, expect } from '@jest/globals';
-import { commandList_parse, semicolons_parse } from '../src/lib/semicolonParser.js';
+import { commandList_parse, type ListCommand } from '../src/lineGrammar.js';
+
+/** The commands of a line's list, without their conditions. */
+const semicolons_parse = (line: string): string[] => commandList_parse(line).map((item: ListCommand): string => item.command);
 
 describe('semicolons_parse', () => {
   it('should return single command unchanged', () => {

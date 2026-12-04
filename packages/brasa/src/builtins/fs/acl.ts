@@ -27,12 +27,13 @@
  * @module
  */
 import { feed_share, feedShare_group, feedShare_revoke, feedAccess_read, feed_makePublic, feed_makePrivate, type FeedAccess } from '@fnndsc/cumin';
+import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
+import { CommandEnvelope, envelope_ok, envelope_error, feedRef_parse } from '@fnndsc/menu';
+
 import {
-  aclEntry_parse, aclRemoval_parse, aclTarget_resolve, acl_render,
+  aclEntry_parse, aclRemoval_parse, acl_render,
   type AclEntry, type AclRemoval,
 } from './acl.args.js';
-import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 
@@ -65,7 +66,7 @@ const SETFACL_GRAMMAR = {
 function feedIDs_resolve(verb: string, paths: readonly string[], distinct: boolean): number[] | CommandEnvelope {
   const feedIDs: number[] = [];
   for (const path of paths) {
-    const feedID: number | null = aclTarget_resolve(path);
+    const feedID: number | null = feedRef_parse(path);
     if (feedID === null) return envelope_error(`${verb}: '${path}' does not name a feed\n`);
     if (!distinct || !feedIDs.includes(feedID)) feedIDs.push(feedID);
   }
@@ -315,7 +316,7 @@ async function getfacl_run(args: CommandArguments<typeof GETFACL_GRAMMAR>): Prom
   const blocks: string[] = [];
   const model: Array<{ path: string; usernames: string[]; groups: string[]; public: boolean }> = [];
   for (const path of args.operands.path) {
-    const feedID: number | null = aclTarget_resolve(path);
+    const feedID: number | null = feedRef_parse(path);
     if (feedID === null) {
       return envelope_error(`getfacl: '${path}' does not name a feed\n`);
     }

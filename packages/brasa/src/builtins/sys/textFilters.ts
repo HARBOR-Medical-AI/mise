@@ -117,21 +117,6 @@ export function lines_join(lines: ReadonlyArray<string>): string {
 }
 
 /**
- * A word as a POSIX shell reads it back.
- *
- * @param word - The word.
- * @returns The word, quoted when the shell would read it otherwise.
- *
- * @example
- * ```ts
- * word_quote("it's"); // "'it'\\''s'"
- * ```
- */
-export function word_quote(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
-}
-
-/**
  * A filter's refusal: said on the error channel, the line's status 1.
  *
  * @param words - What was wrong.

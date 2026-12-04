@@ -15,12 +15,12 @@
  *
  * @module
  */
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { word_quote } from './textFilters.js';
-import { stdin_take } from '../games/stdin.js';
+import { CommandEnvelope, envelope_ok, envelope_error, word_write } from '@fnndsc/menu';
+
+import type { ExpressionDeclaration } from '../../core/commandDeclaration.js';
 import { listingIn_take } from '../../core/listing.js';
 import { surface_get } from '../../core/surface.js';
-import type { ExpressionDeclaration } from '../../core/commandDeclaration.js';
+import { stdin_take } from '../games/stdin.js';
 
 /**
  * `command <name> [args...]`: the declaration.
@@ -64,6 +64,6 @@ export async function builtin_command(args: string[]): Promise<CommandEnvelope> 
   if (!surface.capabilities.pipeSegments) {
     return envelope_error('', undefined, `command ${args[0]}: this surface cannot run system programs\n`);
   }
-  const out: Buffer = await surface.pipeSegment(`command ${args.map(word_quote).join(' ')}`, Buffer.from(input, 'utf-8'));
+  const out: Buffer = await surface.pipeSegment(`command ${args.map(word_write).join(' ')}`, Buffer.from(input, 'utf-8'));
   return envelope_ok(out.toString('utf-8'));
 }

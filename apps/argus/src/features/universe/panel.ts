@@ -17,7 +17,7 @@
  *
  * @module
  */
-import { PROC_LAYOUT_MODEL_KIND, PROC_UNIVERSE_MODEL_KIND, UNIVERSE_REACH, procLayoutModelSchema, procUniverseModelSchema, universeKey_derive, universeReach_derive, type ProcUniverseModel, type FeedDagModel, type FeedDagNode, type PromptContext, type WireEnvelope, type WatchState } from '@fnndsc/menu';
+import { PROC_LAYOUT_MODEL_KIND, PROC_UNIVERSE_MODEL_KIND, UNIVERSE_REACH, procLayoutModelSchema, procUniverseModelSchema, universeKey_derive, universeReach_derive, type ProcUniverseModel, type FeedDagModel, type FeedDagNode, type PromptContext, type WireEnvelope, type WatchState, feedProc_path } from '@fnndsc/menu';
 import { ranked_layout } from '@fnndsc/orrery';
 
 import { dataGraph_build, dataHubKey_parse, dataHubTip_render } from './dataSpace.js';
@@ -987,10 +987,10 @@ export class UniversePanel {
    */
   private watch_hold(feedId: number | null): void {
     if (this.watchedFeedId === feedId) return;
-    if (this.watchedFeedId !== null) this.handlers.watch_set?.(`/proc/jobs/feed_${this.watchedFeedId}`, false);
+    if (this.watchedFeedId !== null) this.handlers.watch_set?.(feedProc_path(this.watchedFeedId), false);
     this.watchedFeedId = feedId;
     this.liveState = null;
-    if (feedId !== null) this.handlers.watch_set?.(`/proc/jobs/feed_${feedId}`, true);
+    if (feedId !== null) this.handlers.watch_set?.(feedProc_path(feedId), true);
   }
 
   /**
@@ -1001,8 +1001,7 @@ export class UniversePanel {
    * @param state - Its reported state.
    */
   public watched_observe(subject: string, state: WatchState): void {
-    const match: RegExpMatchArray | null = /feed_(\d+)$/.exec(subject);
-    if (match === null || Number(match[1]) !== this.watchedFeedId) return;
+    if (this.watchedFeedId === null || subject !== feedProc_path(this.watchedFeedId)) return;
     this.liveState = state;
     this.titling.title_paint();
   }

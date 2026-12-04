@@ -34,7 +34,7 @@
 import * as fs from 'fs';
 
 import { command_declare, declaredCommand_run, hostDisk_refusal, repl_confirm, repl_questionHidden, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import { berthCapacity_derive, CHRIS_PROFILE_OFFERS, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+import { BERTH_CPUS, BERTH_MEMORY, berthCapacity_derive, CHRIS_PROFILE_OFFERS, EMAIL, envelope_error, GROUP_NAME, HOST_NAME, USER_NAME, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import { job_runFollowed } from './build.js';
@@ -47,7 +47,7 @@ import { chrisPluginApplyRun_make, chrisPluginPlanRun_make, PLUGIN_JOBS, PLUGIN_
 import { BERTH_LIMITS_DEFAULT, CHRIS_PROFILES, floor_short, type ChrisProfile } from '../chris/profiles.js';
 import { host_split, point_plan, pointPlan_words, POINT_TTL, type Registrar } from '../chris/registrar.js';
 import { launcherSecret_ensure, porterSecret_ensure, secret_make, secrets_ensure, secrets_read } from '../chris/secrets.js';
-import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, EMAIL, GROUP_NAME, USER_JOBS, USER_NAME, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
+import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, USER_JOBS, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
 import type { BuildCall } from '../cloud/builder.js';
 import type { CloudBuilder } from '../cloud/builder.js';
 import type { NetStore } from '../net/state.js';
@@ -74,15 +74,6 @@ export interface ChrisCommandContext {
   readonly remote_open?: (name: string, call: BuildCall) => Promise<VmRemote>;
   readonly tickMs?: number;
 }
-
-/** A berth's CPUs: a positive number, at most two decimals. */
-const BERTH_CPUS: RegExp = /^\d+(\.\d{1,2})?$/;
-
-/** A berth's memory in GiB: a positive number, at most one decimal. */
-const BERTH_MEMORY: RegExp = /^\d+(\.\d)?$/;
-
-/** A host name: labels of letters, digits and hyphens. */
-const HOST_NAME: RegExp = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
  * `chris status [<vm>…]`.
@@ -234,7 +225,7 @@ function chrisTarget_pick(context: ChrisCommandContext, on: string | undefined):
  * @returns The envelope.
  */
 async function chrisUserAdd_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const email: string | undefined = options.get('--email');
   if (email === undefined) return envelope_error('', undefined, `chris user add: ${username}: --email <address> is needed (CUBE makes no account without one)\n`);
   if (!EMAIL.test(email)) return envelope_error('', undefined, `chris user add: --email ${email}: not an email address\n`);
@@ -316,7 +307,7 @@ function groups_read(value: string | undefined): { groups: string[] } | { error:
  */
 async function chrisUserMod_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
   if (options.has('--password-file')) return envelope_error('', undefined, 'chris user mod: --password-file: unknown option (--email, --groups, --on): chris passwd changes a password\n');
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const email: string | undefined = options.get('--email');
   if (email !== undefined && !EMAIL.test(email)) return envelope_error('', undefined, `chris user mod: --email ${email}: not an email address\n`);
   const named: string | undefined = options.get('--groups');
@@ -427,7 +418,7 @@ async function chrisPlugin_run(context: ChrisCommandContext, source: string | un
  */
 async function chrisPasswd_run(context: ChrisCommandContext, user: string | undefined, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
   const username: string = user ?? CHRIS_ADMIN;
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const target = chrisTarget_pick(context, options.get('--on'));
   if ('error' in target) return envelope_error('', undefined, `chris passwd: ${target.error}\n`);
   const record: VmRecord | null = context.vms.record_read(target.vm);
@@ -647,7 +638,7 @@ const CHRIS_GRAMMAR = {
       summary: 'Make an account on a ChRIS this stratus deployed, or change its email or groups',
       operands: [
         { name: 'action', kind: 'enum', values: ['add', 'mod'], summary: 'add makes the account; mod changes its email or groups' },
-        { name: 'name', kind: 'word', summary: 'The account: 4 to 32 letters, digits or . @ + - _' },
+        { name: 'name', kind: 'word', summary: 'The account: 4 to 32 letters, digits or . @ + - _, not beginning with - or @' },
       ],
       options: {
         email: { long: 'email', summary: 'Its email address (add needs one)', value: { name: 'address', kind: 'word' } },

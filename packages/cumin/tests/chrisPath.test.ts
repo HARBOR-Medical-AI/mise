@@ -90,6 +90,13 @@ describe('path_extractFeedID()', () => {
   it('returns null when feed_ has no numeric id', () => {
     expect(path_extractFeedID('/home/chris/feeds/feed_x/')).toBeNull();
   });
+
+  it('reads feed_N only where a feed lives, as menu feedId_parse does', () => {
+    // A folder merely named feed_N is not a feed, and the feeds/ segment wins over an outer one.
+    expect(path_extractFeedID('/home/u/data/feed_7')).toBeNull();
+    expect(path_extractFeedID('/x/feed_7/feeds/feed_3/pl-a_5')).toBe(3);
+    expect(path_extractFeedID('feed_9')).toBe(9);
+  });
 });
 
 describe('path_findLatestDircopy()', () => {

@@ -13,7 +13,7 @@
  *
  * @module
  */
-import type { WatchState } from '@fnndsc/menu';
+import { feedProc_path, type WatchState } from '@fnndsc/menu';
 
 import type { DagFace } from './face.js';
 import { barState_set } from '../roster/bar.js';
@@ -55,7 +55,7 @@ export class DagWatch {
     this.watch_release();
     this.watchedFeedId = feedId;
     this.liveState_show(null);
-    this.face.handlers.watch_set?.(`/proc/jobs/feed_${feedId}`, true);
+    this.face.handlers.watch_set?.(feedProc_path(feedId), true);
   }
 
   /**
@@ -68,7 +68,7 @@ export class DagWatch {
    */
   public watch_release(): void {
     if (this.watchedFeedId === null) return;
-    this.face.handlers.watch_set?.(`/proc/jobs/feed_${this.watchedFeedId}`, false);
+    this.face.handlers.watch_set?.(feedProc_path(this.watchedFeedId), false);
     this.watchedFeedId = null;
     this.liveState_show(null);
   }
@@ -101,11 +101,10 @@ export class DagWatch {
    * ```
    */
   public watched_observe(subject: string, state: WatchState): void {
-    const match: RegExpMatchArray | null = /feed_(\d+)$/.exec(subject);
     // Only a watch this pane still holds is its business: the daemon also
     // answers an unwatch with the subject's state, and a pane that just
     // left the feed must not paint that answer.
-    if (!match || Number(match[1]) !== this.watchedFeedId) return;
+    if (this.watchedFeedId === null || subject !== feedProc_path(this.watchedFeedId)) return;
     this.liveState_show(state);
   }
 }

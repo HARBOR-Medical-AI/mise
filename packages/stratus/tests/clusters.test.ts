@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from '@jest/globals';
 import type { VFSItem } from '@fnndsc/fond';
+import { ansi_strip } from '@fnndsc/menu';
 import { envFile_parse, harborCluster_read, lastDone_find, HARBOR_STEPS } from '../src/checkout/harborOci.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { TenancyProvider } from '../src/vfs/tenancy.js';
@@ -14,7 +15,6 @@ import type { CloudDriver, ResourceCounts } from '../src/cloud/driver.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
 
 const NOW = new Date('2026-10-21T12:00:00Z');
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 describe('reading a harbor-oci checkout', () => {
   it('reads KEY=value lines as a shell .env writes them', () => {
@@ -141,7 +141,7 @@ describe('cluster status', () => {
     const root = harborCheckout_make();
     const answer = await cluster_run(context_make({ harbor: root }), []);
     expect(answer.status).toBe('ok');
-    const lines = plain(answer.rendered).split('\n');
+    const lines = ansi_strip(answer.rendered).split('\n');
     expect(lines[0]).toBe('harbor  harbor.oci.chrisproject.org');
     expect(lines[1]).toBe(`checkout     ${root}`);
     expect(lines[3]).toBe('  02-cluster      done      Assisted Installer cluster cluster-1');
@@ -168,13 +168,13 @@ describe('cluster status', () => {
       override async resources_search(): Promise<ResourceCounts> { throw new Error('throttled'); }
     })(fakeCloud_sample());
     const failed = await cluster_run(context_make({ harbor: root }, failing), []);
-    expect(plain(failed.rendered)).toContain('compartment  not counted: throttled');
+    expect(ansi_strip(failed.rendered)).toContain('compartment  not counted: throttled');
     expect((failed.model?.data as { clusters: Array<{ resources: unknown }> }).clusters[0]?.resources).toBeNull();
-    expect(plain((await cluster_run(context_make({ harbor: root }, undefined, null), [])).rendered)).toContain('compartment  not counted: not connected');
+    expect(ansi_strip((await cluster_run(context_make({ harbor: root }, undefined, null), [])).rendered)).toContain('compartment  not counted: not connected');
     const quiet = new (class extends FakeDriver {
       override async resources_search(): Promise<ResourceCounts> { return {}; }
     })(fakeCloud_sample());
-    expect(plain((await cluster_run(context_make({ harbor: root }, quiet), [])).rendered)).toContain('compartment  nothing live (us-ashburn-1)');
+    expect(ansi_strip((await cluster_run(context_make({ harbor: root }, quiet), [])).rendered)).toContain('compartment  nothing live (us-ashburn-1)');
   });
 
   it('says when the daemon has no clusters, refuses an unknown one by name, and a verb not yet written', async () => {

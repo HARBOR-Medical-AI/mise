@@ -74,7 +74,7 @@ const PLUGIN_GRAMMAR = {
         compute: { long: 'compute', summary: 'The compute resources to register it on, comma-separated (default: all)', value: { name: 'resources', kind: 'compute' } },
         store: { long: 'store', summary: 'The peer store to look in (default: cube.chrisproject.org)', value: { name: 'url', kind: 'word' } },
         adminUser: { long: 'adminUser', summary: 'An administrator to act as (sudo asks instead)', value: { name: 'username', kind: 'word' } },
-        adminPassword: { long: 'adminPassword', summary: "That administrator's password (sudo asks instead)", value: { name: 'password', kind: 'word' } },
+        adminPassword: { long: 'adminPassword', secret: true, summary: "That administrator's password (sudo asks instead)", value: { name: 'password', kind: 'word' } },
         publicRepo: { long: 'publicRepo', summary: "The plugin's public repository", value: { name: 'url', kind: 'word' } },
       },
     },

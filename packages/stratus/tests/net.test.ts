@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type PromptRequest } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 import type { CloudDriver, CloudNetwork, ResourceCounts } from '../src/cloud/driver.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import type { BuildCall } from '../src/cloud/builder.js';
@@ -27,7 +28,7 @@ import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { net_run, type NetCommandContext } from '../src/commands/net.js';
 import { TIER_REFUSAL } from '../src/tier.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const call: BuildCall = { log: (): void => {}, signal: new AbortController().signal };
 
 /** Every question the network tests' surface was asked, as it arrived. */

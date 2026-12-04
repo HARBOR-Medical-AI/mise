@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { berth_pathIn, berthKey_compute } from '@fnndsc/calypso/berth';
 import type { BerthLiveness } from '@fnndsc/calypso/berth';
+import { ansi_strip } from '@fnndsc/menu';
 import { ProcessHost, BOOT_LINES_KEPT, identityFile_write, bootRow_parse, type SpawnedSession, type SessionSpawn } from '../../src/host/processHost.js';
 import { restartLine_render, type BootLine } from '../../src/host/sessionHost.js';
 
@@ -130,7 +131,7 @@ describe('ProcessHost', () => {
     expect(seen.map((line: BootLine): [number | undefined, number | undefined] => [line.id, line.replaces])).toEqual([[0, undefined], [1, undefined], [2, undefined], [0, 0], [1, 1], [0, 0]]);
     // The kept boot holds each step once, settled, in the row it opened on.
     const late = host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined });
-    expect(late?.report.lines.map((line: BootLine): string => line.text.replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim())).toEqual([
+    expect(late?.report.lines.map((line: BootLine): string => ansi_strip(line.text).replace(/\s+/g, ' ').trim())).toEqual([
       '[ OK ] Feeds Cached 2477 feeds',
       '[ OK ] Queries 2100 PACS queries indexed, 33 new',
       '[ OK ] Groups Cached 71 groups',

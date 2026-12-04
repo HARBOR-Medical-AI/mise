@@ -3,6 +3,7 @@
  * Discordian date, the sun at a place, and the chimes.
  */
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const published: unknown[] = [];
@@ -19,7 +20,6 @@ jest.unstable_mockModule('../src/builtins/sys/weather.js', () => ({
 const { moon_phase, moon_draw, stardate_derive, ddate_derive, ordinal_format, builtin_pom, builtin_ddate, builtin_sunrise, sun_fetch } = await import('../src/builtins/games/sky.js');
 const { chime_set, chimes_list, chimes_cancel, duration_parse, leave_delay, span_words, builtin_timer, builtin_leave, builtin_stopwatch, stopwatch_reset } = await import('../src/builtins/games/chimes.js');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 describe('pom', () => {
   it('knows a new moon and a full moon', () => {
@@ -36,7 +36,7 @@ describe('pom', () => {
     const rows: string[] = moon_draw(moon_phase(new Date('2000-01-21T04:40:00Z')));
     expect(rows.length).toBe(9);
     expect(rows.join('')).toMatch(/@/);
-    const out: string = plain((await builtin_pom(['2000-01-21T04:40:00Z'])).rendered);
+    const out: string = ansi_strip((await builtin_pom(['2000-01-21T04:40:00Z'])).rendered);
     expect(out).toMatch(/Full Moon: 100% of the Full/);
     expect((await builtin_pom(['never'])).status).toBe('error');
   });
@@ -57,7 +57,7 @@ describe('stardate and ddate', () => {
     expect(ddate_derive(new Date(2028, 1, 29)).tibs).toBe(true);
     expect(ddate_derive(new Date(2028, 2, 1))).toMatchObject({ season: 'Chaos', day: 60 });
     expect(ordinal_format(1)).toBe('1st'); expect(ordinal_format(12)).toBe('12th'); expect(ordinal_format(23)).toBe('23rd'); expect(ordinal_format(57)).toBe('57th');
-    expect(plain((await builtin_ddate(['2026-10-05T12:00:00'])).rendered)).toBe('Today is Pungenday, the 59th day of Bureaucracy in the YOLD 3192\n');
+    expect(ansi_strip((await builtin_ddate(['2026-10-05T12:00:00'])).rendered)).toBe('Today is Pungenday, the 59th day of Bureaucracy in the YOLD 3192\n');
   });
 });
 
@@ -70,7 +70,7 @@ describe('sunrise', () => {
   it('asks for the sun at a place and says the days', async () => {
     const days = await sun_fetch(fakeFetch as never, { name: 'Boston', region: '', country: '', latitude: 1, longitude: 2, timezone: 'auto' });
     expect(days.length).toBe(2);
-    const out: string = plain((await builtin_sunrise([], fakeFetch as never)).rendered);
+    const out: string = ansi_strip((await builtin_sunrise([], fakeFetch as never)).rendered);
     expect(out).toContain('Boston, MA, US');
     expect(out).toMatch(/today\s+2026-10-05\s+sunrise 06:48\s+sunset 18:14\s+11h 26m of daylight/);
     expect((await builtin_sunrise(['Nowhere'], fakeFetch as never)).status).toBe('error');
@@ -114,28 +114,28 @@ describe('chimes', () => {
 
   it('timer sets, lists and cancels; leave sets its three words', async () => {
     jest.useFakeTimers();
-    const set = plain((await builtin_timer(['5m', 'tea'])).rendered);
+    const set = ansi_strip((await builtin_timer(['5m', 'tea'])).rendered);
     expect(set).toMatch(/^timer \d+ set: 5m 00s from now/);
-    expect(plain((await builtin_timer([])).rendered)).toMatch(/timer\s+in 5m 00s\s+tea/);
+    expect(ansi_strip((await builtin_timer([])).rendered)).toMatch(/timer\s+in 5m 00s\s+tea/);
     expect((await builtin_timer(['soon'])).status).toBe('error');
-    expect(plain((await builtin_timer(['cancel'])).rendered)).toBe('1 chime cancelled\n');
-    expect(plain((await builtin_leave(['+0030'])).rendered)).toMatch(/^Alarm set for \d\d:\d\d \(in 30m 00s\)\./);
+    expect(ansi_strip((await builtin_timer(['cancel'])).rendered)).toBe('1 chime cancelled\n');
+    expect(ansi_strip((await builtin_leave(['+0030'])).rendered)).toMatch(/^Alarm set for \d\d:\d\d \(in 30m 00s\)\./);
     expect(chimes_list().filter((c) => c.source === 'leave').length).toBe(4);
-    expect(plain((await builtin_leave([])).rendered)).toMatch(/^leaving at \d\d:\d\d — in 30m 00s/);
-    expect(plain((await builtin_leave(['cancel'])).rendered)).toBe('leave cancelled\n');
+    expect(ansi_strip((await builtin_leave([])).rendered)).toMatch(/^leaving at \d\d:\d\d — in 30m 00s/);
+    expect(ansi_strip((await builtin_leave(['cancel'])).rendered)).toBe('leave cancelled\n');
     expect((await builtin_leave(['noon'])).status).toBe('error');
   });
 
   it('a stopwatch starts, laps, stops and resumes', async () => {
     jest.useFakeTimers();
-    expect(plain((await builtin_stopwatch(['start'])).rendered)).toBe('stopwatch started\n');
+    expect(ansi_strip((await builtin_stopwatch(['start'])).rendered)).toBe('stopwatch started\n');
     jest.advanceTimersByTime(1_500);
-    expect(plain((await builtin_stopwatch(['lap'])).rendered)).toMatch(/^lap 1: 00:01\.5/);
+    expect(ansi_strip((await builtin_stopwatch(['lap'])).rendered)).toMatch(/^lap 1: 00:01\.5/);
     jest.advanceTimersByTime(2_000);
-    expect(plain((await builtin_stopwatch(['stop'])).rendered)).toBe('stopped at 00:03.5\n');
+    expect(ansi_strip((await builtin_stopwatch(['stop'])).rendered)).toBe('stopped at 00:03.5\n');
     jest.advanceTimersByTime(10_000);
-    expect(plain((await builtin_stopwatch([])).rendered)).toMatch(/^00:03\.5 \(stopped\)\n  lap 1  00:01\.5/);
+    expect(ansi_strip((await builtin_stopwatch([])).rendered)).toMatch(/^00:03\.5 \(stopped\)\n  lap 1  00:01\.5/);
     expect((await builtin_stopwatch(['lap'])).status).toBe('error');
-    expect(plain((await builtin_stopwatch(['start'])).rendered)).toContain('resuming at 00:03.5');
+    expect(ansi_strip((await builtin_stopwatch(['start'])).rendered)).toContain('resuming at 00:03.5');
   });
 });

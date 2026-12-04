@@ -6,6 +6,7 @@
  * @module
  */
 import { path_extractPluginInstanceID, path_isInFeed } from '@fnndsc/cumin';
+import { word_write } from '@fnndsc/menu';
 
 /** One parameter a plugin declares, as CUBE lists it. */
 export interface DeclaredParameter {
@@ -23,7 +24,7 @@ export interface DeclaredParameter {
  */
 export function echoValue_render(value: unknown): string {
   const text: string = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
-  return /^[\w./:@%+,-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+  return word_write(text);
 }
 
 /**

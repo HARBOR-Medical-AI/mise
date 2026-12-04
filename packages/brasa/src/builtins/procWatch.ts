@@ -17,7 +17,8 @@
  */
 import type { ProcCache, ProcCacheChange, ProcFeed } from '@fnndsc/cumin';
 import { identityChange_listen, identityCache_usable, identityEpoch_get, identityScope_hold } from '@fnndsc/cumin/identity-epoch';
-import type { WatchState, CommandEnvelope } from '@fnndsc/menu';
+import { feedRef_parse, feedProc_path, type WatchState, type CommandEnvelope } from '@fnndsc/menu';
+
 import { ambient_publish } from '../core/ambient.js';
 
 // The cache, the visit, and the model builder are reached lazily: a host
@@ -108,22 +109,18 @@ async function kickListener_ensure(): Promise<void> {
  * @returns The feed id, or null when the subject is not a feed.
  */
 export function watchSubject_parse(subject: string): number | null {
-  const match: RegExpMatchArray | null = /(?:^|\/)feed_(\d+)\/?$/.exec(subject.trim()) ?? /^(\d+)$/.exec(subject.trim());
-  if (!match) return null;
-  const feedID: number = Number(match[1]);
-  return Number.isInteger(feedID) && feedID > 0 ? feedID : null;
-}
-
-/** The subject address a feed watch is reported under. */
-function subject_format(feedID: number): string {
-  return `/proc/jobs/feed_${feedID}`;
+  const text: string = subject.trim().replace(/\/$/, '');
+  // A watch is of a feed, so a path names one only when it ends at the feed.
+  const feedID: number | null = feedRef_parse(text);
+  if (feedID === null) return null;
+  return /^\d+$/.test(text) || text === `feed_${feedID}` || text.endsWith(`/feed_${feedID}`) ? feedID : null;
 }
 
 /** Records and publishes a watch's state when it changed. */
 function state_set(watch: Watch, state: WatchState): void {
   if (watch.state === state) return;
   watch.state = state;
-  ambient_publish({ kind: 'watched', subject: subject_format(watch.feedID), state });
+  ambient_publish({ kind: 'watched', subject: feedProc_path(watch.feedID), state });
 }
 
 /** Whether a feed can no longer change: every cached node terminal and no work pending. */

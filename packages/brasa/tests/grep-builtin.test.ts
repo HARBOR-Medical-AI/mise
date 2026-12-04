@@ -5,6 +5,7 @@
  * by the parser.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/chris' },
@@ -22,7 +23,6 @@ const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { listingIn_set } = await import('../src/core/listing.js');
 answerAdapters_register();
 
-const strip = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 const series = (study: string, n: number, description: string) => ({ seriesUID: `u${n}`, description, modality: 'MR', fileCount: n * 10, vfsPath: `/q/${study}/se${n}` });
 const answer = {
   queryId: 1, vfsPath: '/q', pacsName: 'P', expression: 'PatientID:1',
@@ -56,9 +56,9 @@ describe('grep arguments', () => {
   it('refuses another flag in the parser\'s words, before it runs', async () => {
     const short = await builtin_grep(['-Q', 'x']);
     expect(short.status).toBe('error');
-    expect(strip(short.renderedErr ?? '')).toContain("grep: invalid option -- 'Q'; usage: grep");
+    expect(ansi_strip(short.renderedErr ?? '')).toContain("grep: invalid option -- 'Q'; usage: grep");
     expect(process.exitCode).toBe(1);
-    expect(strip((await builtin_grep(['--nosuch', 'x'])).renderedErr ?? '')).toContain("grep: unrecognized option '--nosuch'; usage: grep");
+    expect(ansi_strip((await builtin_grep(['--nosuch', 'x'])).renderedErr ?? '')).toContain("grep: unrecognized option '--nosuch'; usage: grep");
   });
 
   it('reads -- as the end of the options: a pattern may start with a dash', async () => {
@@ -81,7 +81,7 @@ describe('grep over a numbered listing', () => {
   it('keeps matching series with their study and patient, and their original handles', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
     const envelope = await builtin_grep(['-i', 't1']);
-    const text: string = strip(envelope.rendered);
+    const text: string = ansi_strip(envelope.rendered);
     expect(text).toMatch(/@SER1 +T1 SAG/);
     expect(text).toMatch(/@SER3 +T1 GADAVIST/);
     expect(text).not.toMatch(/T2 FLAIR|AXIAL|CT Head/);
@@ -93,9 +93,9 @@ describe('grep over a numbered listing', () => {
 
   it('keeps a matched group whole, and -v drops a matched group with all its rows', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
-    expect(strip((await builtin_grep(['-i', 'brain'])).rendered)).toContain('3 of 4 series kept');
+    expect(ansi_strip((await builtin_grep(['-i', 'brain'])).rendered)).toContain('3 of 4 series kept');
     listingIn_set({ kind: 'pacs.query', data: answer });
-    const dropped: string = strip((await builtin_grep(['-vi', 'brain'])).rendered);
+    const dropped: string = ansi_strip((await builtin_grep(['-vi', 'brain'])).rendered);
     expect(dropped).toContain('1 of 4 series kept');
     expect(dropped).toMatch(/@SER4 +AXIAL/);
   });
@@ -105,13 +105,13 @@ describe('grep over a numbered listing', () => {
     expect((await builtin_grep(['-c', '-i', 't1'])).rendered).toBe('2\n');
     expect(answer_get()?.source).toBe('query PatientID:1');
     const kept = await builtin_grep(['-i', 'flair']);
-    expect(strip(kept.rendered)).toContain('PACS answer: query PatientID:1');
+    expect(ansi_strip(kept.rendered)).toContain('PACS answer: query PatientID:1');
     expect(kept.model?.kind).toBe('pacs.query');
   });
 
   it('says so when nothing matched, as grep does (exit 1)', async () => {
     listingIn_set({ kind: 'pacs.query', data: answer });
-    expect(strip((await builtin_grep(['zzz'])).rendered)).toContain('0 of 4 series kept');
+    expect(ansi_strip((await builtin_grep(['zzz'])).rendered)).toContain('0 of 4 series kept');
     expect(process.exitCode).toBe(1);
   });
 
@@ -152,7 +152,7 @@ describe('grep on text', () => {
     expect((await builtin_grep(['-n', '--before-context=1', '-e', 'b', '-e', 'e'])).rendered).toBe('1-a\n2:b\n--\n4-d\n5:e\n');
     stdin_set(six);
     expect((await builtin_grep(['-C', '1', '-e', 'b', '-e', 'd'])).rendered).toBe('a\nb\nc\nd\ne\n');
-    expect(strip((await builtin_grep(['-A', 'x', 'b'])).renderedErr ?? '')).toContain("invalid argument 'x' for '--after-context'");
+    expect(ansi_strip((await builtin_grep(['-A', 'x', 'b'])).renderedErr ?? '')).toContain("invalid argument 'x' for '--after-context'");
   });
 });
 

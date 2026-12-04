@@ -44,6 +44,9 @@ describe('historyLine_redact', () => {
     ["connect --password='a b'\"c\" url", "connect --password='***' url"],
     ['connect -p hunter2 rudolph@https://cube/api/v1/', "connect -p '***' rudolph@https://cube/api/v1/"],
     ['connect -p=hunter2 url', "connect -p='***' url"],
+    // `auth login` takes its password by `-p` as connect does (menu's PASSWORD_VERBS).
+    ['auth login -p hunter2 rudolph', "auth login -p '***' rudolph"],
+    ['auth login -phunter2 rudolph', "auth login -p'***' rudolph"],
     // A password command later on the line is still one.
     ['cd /home/x; connect -p hunter2 url', "cd /home/x; connect -p '***' url"],
     ['ls && connect -p "hunter 2" url || pwd', "ls && connect -p '***' url || pwd"],

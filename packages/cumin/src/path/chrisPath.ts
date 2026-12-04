@@ -73,9 +73,12 @@ export function path_extractPluginInstanceID(dirPath: string): number | null {
 /**
  * Extracts the feed ID from a path.
  *
- * Looks for a `feed_<numeric-id>` directory segment anywhere in the path. This
- * covers both data paths such as `/home/user/feeds/feed_123` and the job-history
- * projection at `/proc/jobs/feed_123`.
+ * The same grammar as menu's `feedId_parse` (cumin is CommonJS and cannot
+ * import it, #230; brasa's feedGrammarParity test pins the two equal): the
+ * `feed_<numeric-id>` segment counts only where a feed lives, under a
+ * `feeds/` folder (`/home/user/feeds/feed_123`) or in the job-history
+ * projection (`/proc/jobs/feed_123`), or as a bare `feed_123`. A folder a
+ * user merely named `feed_7` elsewhere is not a feed.
  *
  * @param dirPath - The directory path to analyze.
  * @returns The feed ID as a number, or null if not found.
@@ -84,17 +87,13 @@ export function path_extractPluginInstanceID(dirPath: string): number | null {
  * ```typescript
  * path_extractFeedID('/home/chris/feeds/feed_123/pl-dircopy_456/data/')
  * // Returns: 123
+ * path_extractFeedID('/home/chris/data/feed_7')
+ * // Returns: null
  * ```
  */
 export function path_extractFeedID(dirPath: string): number | null {
-  const feedPattern: RegExp = /(?:^|\/)feed_(\d+)(?:\/|$)/;
-  const match: RegExpMatchArray | null = dirPath.match(feedPattern);
-
-  if (match) {
-    return parseInt(match[1], 10);
-  }
-
-  return null;
+  const match: RegExpExecArray | null = /(?:^|\/)(?:feeds|proc\/jobs)\/feed_(\d+)(?:\/|$)/.exec(dirPath) ?? /^feed_(\d+)\/?$/.exec(dirPath);
+  return match === null ? null : parseInt(match[1], 10);
 }
 
 /**

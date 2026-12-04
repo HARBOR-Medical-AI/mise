@@ -23,7 +23,7 @@
  *
  * Key components:
  * - ESCAPE_PATTERN: what a pattern may not name.
- * - The config: the rule over every package's sources and scripts.
+ * - The config: the rule over every package's sources, scripts and tests.
  *
  * Typical usage:
  * ```sh
@@ -52,10 +52,20 @@ const MESSAGE =
 
 export default [
   {
-    files: ['packages/*/src/**/*.{ts,mts,cts}', 'apps/*/src/**/*.{ts,mts,cts}', 'packages/*/scripts/**/*.mjs', 'apps/*/scripts/**/*.mjs'],
+    files: [
+      'packages/*/src/**/*.{ts,mts,cts}', 'apps/*/src/**/*.{ts,mts,cts}', 'packages/*/scripts/**/*.mjs', 'apps/*/scripts/**/*.mjs',
+      // A test that reads a terminal's text reads it as the code under test does: by menu's grammar.
+      'packages/*/tests/**/*.{ts,mts,cts,mjs}', 'apps/*/tests/**/*.{ts,mts,cts,mjs}',
+    ],
     ignores: [
       // The grammar itself.
       'packages/menu/src/ansi/**',
+      // The grammar's own test: it sets the grammar against the patterns it replaced, and checks its words hold no ESC.
+      'packages/menu/tests/ansiGrammar.test.ts',
+      // fond does not depend on menu (menu sits above it).
+      'packages/fond/tests/render.test.ts',
+      // trek does not depend on menu.
+      'packages/trek/tests/trek.test.ts',
       // features/dag/refusal.ts still holds its SGR pattern: the S-d disposal work owns features/dag while it is in
       // flight, and this site moves to ansi_strip after it lands. Remove this line then.
       'apps/argus/src/features/dag/refusal.ts',

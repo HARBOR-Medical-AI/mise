@@ -38,9 +38,6 @@ export interface UserModAsk {
 /** The group every CUBE account is in, kept whatever a change names. */
 export const ALL_USERS: string = 'all_users';
 
-/** A CUBE group's name, as a command line carries it. */
-export const GROUP_NAME: RegExp = /^[A-Za-z0-9_.@+-]{1,150}$/;
-
 /** What CUBE said: made, there already (with its email), or the email another's; a password changed, or no such account. */
 export type UserAnswer =
   | { readonly kind: 'added' }
@@ -49,12 +46,6 @@ export type UserAnswer =
   | { readonly kind: 'changed' }
   | { readonly kind: 'absent' }
   | { readonly kind: 'noGroup'; readonly groups: ReadonlyArray<string> };
-
-/** A user name CUBE takes: four to thirty-two of Django's letters, never a comma or a slash. */
-export const USER_NAME: RegExp = /^[A-Za-z0-9_.@+-]{4,32}$/;
-
-/** An email address, as far as a command line can tell. */
-export const EMAIL: RegExp = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
 
 /** The line that runs a program, given on stdin, in the CUBE container with Django set up. */
 export const CUBE_PYTHON_LINE: string = `cd ${CHRIS_DIR} && docker compose exec -T chris python -c 'import django, sys; django.setup(); exec(sys.stdin.read())'`;

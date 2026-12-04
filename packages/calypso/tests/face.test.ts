@@ -25,10 +25,8 @@ import {
   type FaceTelemetry,
 } from '../src/daemon/face.js';
 import { logoRows_count } from '@fnndsc/brasa';
+import { ansi_strip } from '@fnndsc/menu';
 import { byteChunkings_list, textChunkings_list } from '@fnndsc/menu/ansi';
-
-const ESCAPES: RegExp = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
-const plain = (text: string): string => text.replace(ESCAPES, '');
 
 describe('FaceLogRing', () => {
   it('splits writes into lines and keeps the newest for the strip', () => {
@@ -154,7 +152,7 @@ describe('face_frameCompose', () => {
   it('ready is minimal by law: brain, one status line, the hint — nothing else', () => {
     const lines: string[] = face_frameCompose(frame());
     expect(lines.length).toBeGreaterThan(logoRows_count());
-    const text: string = lines.map(plain).join('\n');
+    const text: string = lines.map(ansi_strip).join('\n');
     expect(text).toContain('DAEMON RUNNING · SESSION ESTABLISHED');
     expect(text).toContain('HIT ESC TO TOGGLE THE BOOT LOG');
     // The addresses and telemetry live on the Esc side, not here.
@@ -165,14 +163,14 @@ describe('face_frameCompose', () => {
 
   it('says so while the engine executes', () => {
     const busyFrame = frame({ telemetry: { ...telemetry, busy: true } });
-    const text: string = face_frameCompose(busyFrame).map(plain).join('\n');
+    const text: string = face_frameCompose(busyFrame).map(ansi_strip).join('\n');
     expect(text).toContain('DAEMON RUNNING · ENGINE EXECUTING');
   });
 
   it('drops the brain, never the status line, on a short terminal', () => {
     const lines: string[] = face_frameCompose(frame({ rows: 12 }));
     expect(lines.length).toBeLessThanOrEqual(11);
-    const text: string = lines.map(plain).join('\n');
+    const text: string = lines.map(ansi_strip).join('\n');
     expect(text).toContain('DAEMON RUNNING');
   });
 
@@ -184,7 +182,7 @@ describe('face_frameCompose', () => {
       logTail: ['x'.repeat(500)],
     }));
     for (const line of lines) {
-      expect(plain(line).length).toBeLessThanOrEqual(30);
+      expect(ansi_strip(line).length).toBeLessThanOrEqual(30);
     }
   });
 
@@ -192,7 +190,7 @@ describe('face_frameCompose', () => {
     const text: string = face_frameCompose(frame({
       phase: 'boot',
       logTail: ['Prefetching /bin', 'Indexed 3 feed(s)'],
-    })).map(plain).join('\n');
+    })).map(ansi_strip).join('\n');
     expect(text).toContain('SYSTEMS INITIALIZING');
     expect(text).toContain('Indexed 3 feed(s)');
     expect(text).not.toContain('uptime');
@@ -200,7 +198,7 @@ describe('face_frameCompose', () => {
   });
 
   it('ready phase closes the frame with the toggle hint', () => {
-    const text: string = face_frameCompose(frame()).map(plain).join('\n');
+    const text: string = face_frameCompose(frame()).map(ansi_strip).join('\n');
     expect(text).toContain('HIT ESC TO TOGGLE THE BOOT LOG');
   });
 });

@@ -1,6 +1,7 @@
 /**
- * @file The words of a feed's tags: the one attribute, the targets a feed
- * is named by, and `getfattr`'s dump.
+ * @file The words of a feed's tags: the one attribute and `getfattr`'s
+ * dump. The targets a feed is named by are menu's `feedRef_parse`,
+ * the same for `setfacl` and `setfattr`.
  *
  * A feed's tags are, in POSIX terms, an extended attribute: `setfattr -n
  * tag -v urgent feed_12` hangs one, `getfattr feed_12` reads them. One
@@ -13,32 +14,12 @@
  *
  * @module
  */
-import { aclTarget_resolve } from './acl.args.js';
 
 /** The one attribute a feed carries. */
 export const XATTR_TAG: string = 'tag';
 
 /** The names that attribute answers to: `tag`, and `user.tag` as Linux namespaces it. */
 export const XATTR_NAMES: readonly ['tag', 'user.tag'] = ['tag', 'user.tag'];
-
-/**
- * The feed a path names: an id, a `feed_N`, a path through `/feeds/` as
- * setfacl reads it, or the projection `/proc/jobs/feed_N`.
- *
- * @param target - The path as typed.
- * @returns The feed id, or null.
- *
- * @example
- * ```ts
- * xattrTarget_resolve('/proc/jobs/feed_12'); // 12
- * ```
- */
-export function xattrTarget_resolve(target: string): number | null {
-  const held: number | null = aclTarget_resolve(target);
-  if (held !== null) return held;
-  const projected: RegExpMatchArray | null = target.match(/\/jobs\/feed_(\d+)(?:\/|$)/);
-  return projected !== null ? Number(projected[1]) : null;
-}
 
 /**
  * Renders a feed's tags the way `getfattr` dumps attributes: a `# file:`

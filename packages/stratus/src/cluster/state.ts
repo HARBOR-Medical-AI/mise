@@ -128,9 +128,6 @@ export function clustersRoot_settle(root: string): boolean {
 /** The freeform tag a build or an adoption puts on a cluster's stack and its compartment, `mise-cluster=<name>`: how a session finds the tenancy's clusters. */
 export const CLUSTER_TAG: string = 'mise-cluster';
 
-/** A cluster name is a DNS label: lower-case letters, digits and hyphens, at most 54. */
-export const CLUSTER_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
-
 /** A cluster's `state.json` as it is read back: what every record carries, its domain, its steps and the handles a build reads; the rest kept. */
 const clusterRecordSchema = keptRecordSchema.extend({
   baseDomain: z.string(),

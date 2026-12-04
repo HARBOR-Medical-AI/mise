@@ -9,6 +9,7 @@
  */
 import * as fs from 'fs';
 import { hostDisk_refusal } from '@fnndsc/brasa/core';
+import { SSH_KEY_LINE, sshUser_isAdmissible } from '@fnndsc/menu';
 import * as yaml from 'js-yaml';
 
 /** What a VM is declared with. */
@@ -52,12 +53,6 @@ export interface VmSsh {
 
 /** The administrative user public SSH admits when none is named. */
 export const VM_SSH_USER: string = 'ops';
-
-/** A Linux user's name a door may admit: not root, not the image's own user (the stratus key's). */
-const SSH_USER_WORD: RegExp = /^[a-z_][a-z0-9_-]{0,31}$/;
-
-/** One OpenSSH public key line. */
-const SSH_KEY_LINE: RegExp = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{16,}( [^\n]*)?$/;
 
 /** The smallest disk and data volume any cloud stratus drives will make, GB. */
 export const VM_DISK_FLOOR: number = 50;
@@ -251,7 +246,7 @@ function vmSsh_read(options: ReadonlyMap<string, string>, kept: VmSsh | undefine
   const keyWord: string | undefined = options.get('--ssh-key');
   if (portWord === undefined && userWord === undefined && keyWord === undefined) return kept;
   const user: string = userWord ?? kept?.user ?? VM_SSH_USER;
-  if (!SSH_USER_WORD.test(user) || user === 'root' || user === 'ubuntu') return { error: `--ssh-user ${user}: a Linux user's name (lower case, at most 32), not root or ubuntu (the machine's own)` };
+  if (!sshUser_isAdmissible(user)) return { error: `--ssh-user ${user}: a Linux user's name (lower case, at most 32), not root or ubuntu (the machine's own)` };
   const key: string | undefined = keyWord?.trim() ?? kept?.key;
   if (key !== undefined) {
     const bad: string | null = sshKey_check(key);

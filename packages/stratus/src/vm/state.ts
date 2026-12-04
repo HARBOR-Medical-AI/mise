@@ -97,9 +97,6 @@ export const VM_TAG: string = 'mise-service';
 export const CHRIS_URL_TAG: string = 'mise-chris';
 export const CHRIS_PORTER_TAG: string = 'mise-porter';
 
-/** A VM's name: a hostname label. */
-export const VM_NAME: RegExp = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
-
 /** The user every image stratus builds from logs in as. */
 export const VM_USER: string = 'ubuntu';
 

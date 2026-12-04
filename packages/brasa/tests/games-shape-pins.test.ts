@@ -6,6 +6,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { createHash } from 'node:crypto';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 cuminMock_install(() => ({
@@ -31,7 +32,6 @@ const { moon_phase } = await import('../src/builtins/games/sky.js');
 const { hangman_run, HANGMAN_WORDS } = await import('../src/builtins/games/play.js');
 const { stopwatch_run, stopwatch_reset } = await import('../src/builtins/games/chimes.js');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 beforeEach(() => { answers.length = 0; lines.length = 0; });
 
@@ -138,7 +138,7 @@ describe('hangman: played by a scripted surface', () => {
       answers.length = 0; lines.length = 0;
       answers.push(...script);
       const end = await hangman_run();
-      results.push({ script, end: { ...end, rendered: plain(end.rendered) }, lines: lines.map(plain) });
+      results.push({ script, end: { ...end, rendered: ansi_strip(end.rendered) }, lines: lines.map(ansi_strip) });
     }
     random.mockRestore();
     expect(results).toMatchSnapshot();
@@ -157,7 +157,7 @@ describe('stopwatch: every verb, running and stopped', () => {
     for (const [at, verb] of steps) {
       now.mockReturnValue(at);
       const answer = await stopwatch_run(verb);
-      said.push({ at, verb, ...answer, rendered: plain(answer.rendered) });
+      said.push({ at, verb, ...answer, rendered: ansi_strip(answer.rendered) });
     }
     now.mockRestore();
     expect(said).toMatchSnapshot();

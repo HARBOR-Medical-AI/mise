@@ -37,7 +37,7 @@
  * @module
  */
 import { errorStack, errno_words, type Result, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
-import { envelope_ok, envelope_error, type CommandEnvelope } from '@fnndsc/menu';
+import { envelope_ok, envelope_error, type CommandEnvelope, word_write } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import { answerKinds_get } from '../../core/answerKinds.js';
@@ -58,7 +58,7 @@ import {
 import { stdin_take } from '../games/stdin.js';
 import { storePath_resolve } from '../utils.js';
 import {
-  filterFile_read, filterRead_answer, filterSources_read, FILES_OPERAND, lines_join, lines_split, word_quote,
+  filterFile_read, filterRead_answer, filterSources_read, FILES_OPERAND, lines_join, lines_split,
   type FilterRead, type FilterSource,
 } from './textFilters.js';
 
@@ -234,12 +234,12 @@ function grepLine_render(ask: GrepAsk, layout: GrepLayout): string {
     ...(layout.after !== undefined ? ['-A', String(layout.after)] : []),
     ...(layout.before !== undefined ? ['-B', String(layout.before)] : []),
     ...(layout.context !== undefined ? ['-C', String(layout.context)] : []),
-    ...(layout.color === undefined ? [] : [layout.color === '' ? '--color' : `--color=${word_quote(layout.color)}`]),
+    ...(layout.color === undefined ? [] : [layout.color === '' ? '--color' : `--color=${word_write(layout.color)}`]),
   ];
   const lone: string | undefined = ask.patterns.length === 1 ? ask.patterns[0] : undefined;
   const patterns: string[] = lone !== undefined && !lone.startsWith('-')
-    ? [word_quote(lone)]
-    : ask.patterns.flatMap((pattern: string): string[] => ['-e', word_quote(pattern)]);
+    ? [word_write(lone)]
+    : ask.patterns.flatMap((pattern: string): string[] => ['-e', word_write(pattern)]);
   return ['grep', ...switches, ...counts, ...patterns].join(' ');
 }
 

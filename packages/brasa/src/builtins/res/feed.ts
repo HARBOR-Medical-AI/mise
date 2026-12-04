@@ -13,30 +13,31 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { feeds_fetchList, FeedListResult } from '@fnndsc/chili/commands/feeds/list.js';
-import { feedFields_fetch } from '@fnndsc/chili/commands/feeds/fields.js';
-import { feed_create } from '@fnndsc/chili/commands/feed/create.js';
-import { feed_noteGet, feed_noteUpdate } from '@fnndsc/chili/commands/feed/note.js';
-import type { FeedNote } from '@fnndsc/chili/commands/feed/note.js';
 import { feed_commentsList, feed_commentCreate, feed_commentDelete, feed_commentUpdate } from '@fnndsc/chili/commands/feed/comments.js';
 import type { FeedComment } from '@fnndsc/chili/commands/feed/comments.js';
-import { feedList_render, feedCreate_render, feedNote_render, feedComments_render } from '@fnndsc/chili/views/feed.js';
+import { feed_create } from '@fnndsc/chili/commands/feed/create.js';
+import type { FeedNote } from '@fnndsc/chili/commands/feed/note.js';
+import { feed_noteGet, feed_noteUpdate } from '@fnndsc/chili/commands/feed/note.js';
+import { feedFields_fetch } from '@fnndsc/chili/commands/feeds/fields.js';
+import { feeds_fetchList, FeedListResult } from '@fnndsc/chili/commands/feeds/list.js';
 import { Feed } from '@fnndsc/chili/models/feed.js';
-import type { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 import { table_render } from '@fnndsc/chili/screen/screen.js';
-import { feed_resolve, path_extractFeedID, type FeedRecord } from '@fnndsc/cumin';
-import { builtin_edit } from '../fs/edit.js';
-import { feedTree_handle } from './feed.tree.js';
-import { feedDag_handle, feedDiagram_handle } from './feed.diagram.js';
-import { session } from '../../session/index.js';
+import type { CLIoptions } from '@fnndsc/chili/utils/cli.js';
+import { feedList_render, feedCreate_render, feedNote_render, feedComments_render } from '@fnndsc/chili/views/feed.js';
+import { feed_resolve, type FeedRecord } from '@fnndsc/cumin';
 import { Err, Ok, Result, errorStack } from '@fnndsc/fond';
-import { type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { exitCode_set } from '../../core/handlerRun.js';
-import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
+import { type CommandEnvelope, envelope_ok, envelope_error, feedId_parse, feedRef_parse } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { feedDag_handle, feedDiagram_handle } from './feed.diagram.js';
+import { feedTree_handle } from './feed.tree.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource } from './resourceRecord.js';
+import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
+import { declaredCommand_run } from '../../core/commandParse.js';
+import { exitCode_set } from '../../core/handlerRun.js';
+import { session } from '../../session/index.js';
+import { builtin_edit } from '../fs/edit.js';
 
 /**
  * Resolves an explicit feed specifier or, when omitted, the `feed_N` segment of
@@ -48,14 +49,13 @@ import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource 
 async function feedID_resolve(specifier: string | undefined): Promise<Result<number>> {
   if (specifier === undefined || specifier.length === 0) {
     const cwd: string = await session.getCWD();
-    const contextualID: number | null = path_extractFeedID(cwd);
+    const contextualID: number | null = feedId_parse(cwd);
     if (contextualID !== null) return Ok(contextualID);
     errorStack.stack_push('error', 'Not currently inside a feed directory.');
     return Err();
   }
 
-  if (/^\d+$/.test(specifier)) return Ok(parseInt(specifier, 10));
-  const directoryID: number | null = path_extractFeedID(specifier);
+  const directoryID: number | null = feedRef_parse(specifier);
   if (directoryID !== null) return Ok(directoryID);
 
   const resolved: Result<FeedRecord> = await feed_resolve(specifier);

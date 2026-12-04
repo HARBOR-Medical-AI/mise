@@ -109,14 +109,3 @@ export function procCsv_render(rows: ProcJobEntry[], fields: string[]): string {
   ).join('\n');
   return [header, body].join('\n');
 }
-
-/**
- * Parses a feed identifier of the form `123` or `feed_123`.
- *
- * @param arg - The feed argument.
- * @returns The numeric feed ID, or null if malformed.
- */
-export function feedId_parse(arg: string): number | null {
-  const match: RegExpMatchArray | null = arg.match(/^(?:feed_)?(\d+)$/);
-  return match ? parseInt(match[1], 10) : null;
-}

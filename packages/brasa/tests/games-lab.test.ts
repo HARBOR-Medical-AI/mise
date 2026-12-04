@@ -3,6 +3,7 @@
  * QR encoder's arithmetic.
  */
 import { jest, describe, it, expect } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const mockUrl = jest.fn(async (): Promise<string | null> => 'http://cube.example:8000/api/v1/');
@@ -35,11 +36,10 @@ const { wtf_lookup, builtin_wtf } = await import('../src/builtins/games/wtf.js')
 const { magic_derive, hexdump_render, strings_find, builtin_file, builtin_xxd, builtin_sha256sum } = await import('../src/builtins/games/bytes.js');
 const { rs_remainder, qr_encode, qr_render, penalty_compute } = await import('../src/builtins/games/qr.js');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 describe('who, uptime, ping, chrisfetch, say', () => {
   it('who names the peers and marks you', async () => {
-    const out: string = plain((await builtin_who([])).rendered);
+    const out: string = ansi_strip((await builtin_who([])).rendered);
     expect(out).toMatch(/ada\s+browser\s+s1\s+\(you\)/);
     expect(out).toMatch(/ada\s+chell\s+s2/);
     // A surface with a question open says what it is waiting on.
@@ -59,7 +59,7 @@ describe('who, uptime, ping, chrisfetch, say', () => {
     const samples = await ping_run('http://x', 3, fetchFn);
     expect(samples.map((s) => s.status)).toEqual([401, null, 401]);
     expect(ping_summary(samples)).toMatch(/3 sent, 2 answered, 33% lost/);
-    const out: string = plain((await builtin_ping(['-c', '2'], fetchFn)).rendered);
+    const out: string = ansi_strip((await builtin_ping(['-c', '2'], fetchFn)).rendered);
     expect(out).toContain('PING cube (http://cube.example:8000/api/v1/)');
     expect(out).toMatch(/2 sent/);
     expect(out).toContain('100 ms each on average');
@@ -67,7 +67,7 @@ describe('who, uptime, ping, chrisfetch, say', () => {
   });
 
   it('chrisfetch sets the brain beside the facts', async () => {
-    const out: string = plain((await builtin_chrisfetch([])).rendered);
+    const out: string = ansi_strip((await builtin_chrisfetch([])).rendered);
     expect(out).toContain('ada@cube.example');
     expect(out).toMatch(/Feeds\s+6 \(1 own, 3 shared, 2 public\)/);
     expect(out).toMatch(/Surfaces\s+2 attached \(1 browser, 1 chell\)/);
@@ -76,7 +76,7 @@ describe('who, uptime, ping, chrisfetch, say', () => {
 
   it('say prints the words and carries them in the model', async () => {
     const envelope = await builtin_say(['hello', 'there']);
-    expect(plain(envelope.rendered)).toBe('♪ hello there\n');
+    expect(ansi_strip(envelope.rendered)).toBe('♪ hello there\n');
     expect((envelope.model as { data: { text: string } }).data.text).toBe('hello there');
     expect((await builtin_say([])).status).toBe('error');
   });
@@ -86,10 +86,10 @@ describe('wtf', () => {
   it('knows the lab, forgives "is" and case, and says when it does not know', async () => {
     expect(wtf_lookup('LONK')[0]).toMatch(/Light Oxidicom NotifiKations/);
     expect(wtf_lookup('c-move').length).toBe(1);
-    const out: string = plain((await builtin_wtf(['is', 'cube', 'frobnicator'])).rendered);
+    const out: string = ansi_strip((await builtin_wtf(['is', 'cube', 'frobnicator'])).rendered);
     expect(out).toMatch(/^CUBE — the ChRIS Ultron Back End/m);
     expect(out).toMatch(/FROBNICATOR: nothing known/);
-    expect(plain((await builtin_wtf(['-l'])).rendered)).toContain('pfdcm');
+    expect(ansi_strip((await builtin_wtf(['-l'])).rendered)).toContain('pfdcm');
   });
 });
 
@@ -111,9 +111,9 @@ describe('file, xxd, strings, sha256sum', () => {
   });
 
   it('reads the file the way cat does', async () => {
-    expect(plain((await builtin_file(['a.txt'])).rendered)).toMatch(/^a\.txt: ASCII text/);
-    expect(plain((await builtin_xxd(['a.txt'])).rendered)).toBe('00000000: 6865 6c6c 6f                             hello\n');
-    expect(plain((await builtin_sha256sum(['a.txt'])).rendered)).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  a.txt\n');
+    expect(ansi_strip((await builtin_file(['a.txt'])).rendered)).toMatch(/^a\.txt: ASCII text/);
+    expect(ansi_strip((await builtin_xxd(['a.txt'])).rendered)).toBe('00000000: 6865 6c6c 6f                             hello\n');
+    expect(ansi_strip((await builtin_sha256sum(['a.txt'])).rendered)).toBe('2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  a.txt\n');
     mockCatBinary.mockResolvedValueOnce({ ok: false });
     expect((await builtin_file(['gone'])).status).toBe('error');
   });

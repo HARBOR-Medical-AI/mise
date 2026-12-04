@@ -18,7 +18,9 @@
  * @module
  */
 
-import chalk from 'chalk';
+import type { WorkflowResult } from '@fnndsc/cumin';
+import { errorStack, type Result } from '@fnndsc/fond';
+import { dagStatus_isSettled, type ListingItem } from '@fnndsc/menu';
 import {
   feed_create,
   files_listRecursive,
@@ -31,11 +33,11 @@ import {
   type PipelineReadiness,
   type FsItem,
 } from '@fnndsc/salsa';
-import type { WorkflowResult } from '@fnndsc/cumin';
+import chalk from 'chalk';
+
 import { sink_get } from '../../core/sink.js';
 import { vfs } from '../../lib/vfs/vfs.js';
-import type { ListingItem } from '@fnndsc/menu';
-import { errorStack, type Result } from '@fnndsc/fond';
+
 
 /**
  * The registered pipeline that produces the archive.
@@ -52,11 +54,6 @@ const POLL_INTERVAL_MS: number = 2000;
 
 /** How long to wait before giving up on the archive job, in milliseconds. */
 const POLL_TIMEOUT_MS: number = 15 * 60 * 1000;
-
-/** Terminal job states, successful or not. */
-const SETTLED: readonly string[] = [
-  'finishedSuccessfully', 'finishedWithError', 'cancelled',
-];
 
 /**
  * The archive a run produced.
@@ -82,7 +79,7 @@ async function instance_settle(instanceId: number, label: string): Promise<strin
   const deadline: number = Date.now() + POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const status: Result<string> = await job_statusFetch(instanceId);
-    if (status.ok && SETTLED.includes(status.value)) {
+    if (status.ok && dagStatus_isSettled(status.value)) {
       return status.value;
     }
     sink_get().progress_write({

@@ -23,9 +23,11 @@
  * @module
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { answerRows_derive, type AnswerRow, type SessionAnswer } from '../session/answer.js';
+
+import { backslash_escapesNext } from '@fnndsc/menu';
+
 import { rowOperands_extract } from './listing.js';
-import { backslash_escapesNext } from '../lib/quoting.js';
+import { answerRows_derive, type AnswerRow, type SessionAnswer } from '../session/answer.js';
 
 /** The kind a variable holding text has: a literal, a parameter, or a command with no model. */
 export const TEXT_KIND: string = 'text';

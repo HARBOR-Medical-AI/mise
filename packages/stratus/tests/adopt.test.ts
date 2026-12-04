@@ -8,6 +8,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type CommandEnvelope } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
 import type { BuildCall } from '../src/cloud/builder.js';
@@ -23,7 +24,7 @@ import { ClusterTree } from '../src/vfs/clusters.js';
 import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 
 /** A surface with the tier set as told; its host disk is the operator's unless said otherwise (a checkout is read there). */
 function surface_with(tasks: boolean, files: boolean = true): HeadlessSurface {

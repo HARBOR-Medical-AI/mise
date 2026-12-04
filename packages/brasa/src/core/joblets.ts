@@ -29,9 +29,12 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
-import { ansi_strip, AnsiPlainStream, envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
-import type { OutputSink } from '@fnndsc/menu/surface';
+
 import type { ProgressEvent, TaskProgress } from '@fnndsc/menu';
+import { ansi_strip, AnsiPlainStream, envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
+import { quoteOpen_find } from '@fnndsc/menu';
+import type { OutputSink } from '@fnndsc/menu/surface';
+
 import { ambient_publish } from './ambient.js';
 import { commandCancellation_abort } from './cancellation.js';
 import { lineHolds_get } from './holds.js';
@@ -41,7 +44,6 @@ import { JobRefusal, runner_get, type JobContext, type JobRecord, type JobRunner
 import { sinkScope_run } from './sink.js';
 import { surfaceInstalled_get, surfaceScope_run, type PromptRequest, type Surface } from './surface.js';
 import { variableScope_fork } from './variables.js';
-import { quoteOpen_find } from '../lib/quoting.js';
 import { cwdScope_run } from '../session/cwdScope.js';
 import { session } from '../session/index.js';
 
