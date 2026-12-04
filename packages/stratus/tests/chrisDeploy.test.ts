@@ -847,6 +847,14 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
       for (const [name, asked, made] of cases) expect({ [name]: await deploy(asked, made) }).toStrictEqual({ [name]: GOLDEN[name] });
       expect(GOLDEN['tagThrows']?.events).toContain('log: the instance was not tagged with what runs on it (the cloud refused the tag): a session reading the tenancy will not know it is ChRIS');
       expect(GOLDEN['cubeDown']?.thrown).toBe('CUBE did not answer on 127.0.0.1:8000 in ten minutes; services: chris exited Exited (1); db running Up');
+      // Direct edge cases in chrisDeployRun_make: no public_ip, omitted tickMs/remote_open, untagged instance, null outside status:
+      const noIpStore = Object.assign(Object.create(vms) as VmStore, { record_read: () => ({ ...vms.record_read('store'), dataOutputs: {} }) });
+      await expect(chrisDeployRun_make(request({ host: null, porter: null, berths: false }), { ...deps(), store: noIpStore, tickMs: undefined, remote_open: undefined })(job())).rejects.toThrow('store: it has no public address');
+      const unbuiltNets = Object.assign(Object.create(context.nets), { record_read: () => null });
+      await expect(chrisDeployRun_make(request({ host: null, porter: null, berths: false }), { ...deps(), nets: unbuiltNets, remote_open: undefined })(job())).rejects.toThrow('the network scratch is not declared');
+      const untaggedStore = Object.assign(Object.create(vms) as VmStore, { record_read: () => ({ ...vms.record_read('store'), machineOutputs: {} }) });
+      const nullOutside = await deploy(request({ host: null, porter: null, berths: false }), { ...deps(undefined, { status: (): null => null }), store: untaggedStore });
+      expect(nullOutside.events).toContain('log: from here: http://203.0.113.10/api/v1/ answers nothing');
     });
   });
 

@@ -10,7 +10,7 @@ import { HeadlessSurface, surface_set, type CommandEnvelope } from '@fnndsc/bras
 import { ansi_strip } from '@fnndsc/menu';
 import { kubeconfig_read, KubeError, type KubeApi } from '../src/kube/kube.js';
 import { FakeKube, fakeVerifyReach, type FakeNode } from '../src/kube/fakeKube.js';
-import { cpuQuantity_parse, verify_run, type VerifyContext } from '../src/cluster/verify.js';
+import { cpuFree_read, cpuQuantity_parse, verify_run, type VerifyContext } from '../src/cluster/verify.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { ClusterStore } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
@@ -54,6 +54,15 @@ describe('the ten checks', () => {
     expect(checks[9]).toMatchObject({ how: 'writes', detail: expect.stringContaining('needs MANAGE at the door') });
     expect(checks[8]?.detail).toBe('unrequested cores: 4.5 / 4.5 / 4.5 (a plugin job asks 2)');
     expect(cpuQuantity_parse('250m')).toBe(0.25);
+    const sparseKube: KubeApi = {
+      json_get: async (path: string) => path === '/api/v1/nodes'
+        ? { items: [{ metadata: { name: 'n1' } }] }
+        : { items: [{ status: { phase: 'Succeeded' } }, { status: { phase: 'Failed' } }, { spec: {} }, { spec: { nodeName: 'n1' } }, { spec: { nodeName: 'n1', containers: [{}] } }] },
+      text_get: async () => '', json_post: async () => ({}), delete: async () => undefined,
+    };
+    expect(await cpuFree_read(sparseKube)).toEqual([{ name: 'n1', hostname: 'n1', cores: 0 }]);
+    const emptyKube: KubeApi = { json_get: async () => ({}), text_get: async () => '', json_post: async () => ({}), delete: async () => undefined };
+    expect(await cpuFree_read(emptyKube)).toEqual([]);
   });
 
   it('runs the probe under the tier, and deletes what it made', async () => {

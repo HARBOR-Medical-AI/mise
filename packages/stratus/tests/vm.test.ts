@@ -21,7 +21,7 @@ import { ports_read, vmPorts_open, vmLimits_derive, vmSpec_dataLoss, vmSpec_diff
 import { VmStore, type VmRecord } from '../src/vm/state.js';
 import { vmTakeover_run } from '../src/vm/found.js';
 import { vmCost_estimate } from '../src/vm/build.js';
-import { vmKept_merge, vmKept_write } from '../src/vm/keep.js';
+import { vmKept_gather, vmKept_merge, vmKept_write } from '../src/vm/keep.js';
 import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
 import { vmPlan_judge } from '../src/vm/resize.js';
 import { SSHD_DROP_IN, vmHost_owed, vmHostScript_render } from '../src/vm/host.js';
@@ -64,6 +64,8 @@ describe('a VM\'s spec', () => {
     expect(vmSpec_read(options_make([...STORE_LINE, '--disk', '20']), null)).toEqual({ error: '--disk 20: a whole number from 50 to 32768' });
     expect(vmSpec_read(options_make([...STORE_LINE, '--data-backup', 'hourly']), null)).toEqual({ error: '--data-backup hourly: daily or none' });
     expect(vmSpec_read(options_make([...STORE_LINE, '--os', 'Ubuntu']), null)).toEqual({ error: '--os Ubuntu: a name and a version (ubuntu-26.04)' });
+    expect(vmSpec_read(options_make([...STORE_LINE, '--open', 'nope']), null)).toEqual({ error: '--open nope: a whole number from 1 to 65535' });
+    expect(vmSpec_read(options_make(['--net', 'scratch', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50']), null)).toEqual({ error: '--os is needed (ubuntu-26.04)' });
   });
 
   it('keeps SSH out of --open: public SSH is its own service, for its own user, key-only', () => {
@@ -82,11 +84,17 @@ describe('a VM\'s spec', () => {
     expect(vmPorts_open(closed.spec)).toEqual([80, 443]);
     expect(vmSpec_diff(opened.spec, closed.spec)).toEqual([expect.stringMatching(/^ssh 2222 for ops \(key …[^)]+\) → off \(2222 for ops kept\) \(key …/)]);
     expect(vmSpecYaml_parse(vmSpecYaml_render('store', closed.spec))).toEqual(closed);
-    // Refused: a private key, a port another service has, root, a door without a key.
+    // Refused: a private key, a port another service has, root, a door without a key, --ssh off with a key but no door, invalid port, user without port.
     expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', '2222', '--ssh-key', '-----BEGIN OPENSSH PRIVATE KEY-----']), null)).toEqual({ error: expect.stringContaining('private key') });
     expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', '443', '--ssh-key', key]), null)).toEqual({ error: expect.stringContaining('--open already opens 443') });
     expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', '2222', '--ssh-user', 'root', '--ssh-key', key]), null)).toEqual({ error: expect.stringContaining('not root or ubuntu') });
     expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', '2222']), null)).toEqual({ error: expect.stringContaining('public key') });
+    expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', 'off']), null)).toEqual({ spec: SPEC });
+    expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', 'off', '--ssh-key', key]), null)).toEqual({ error: '--ssh off: no SSH door was declared to close' });
+    expect(vmSpec_read(options_make([...STORE_LINE, '--ssh', 'nope', '--ssh-key', key]), null)).toEqual({ error: '--ssh nope: a whole number from 1 to 65535, or off' });
+    expect(vmSpec_read(options_make([...STORE_LINE, '--ssh-user', 'ops', '--ssh-key', key]), null)).toEqual({ error: '--ssh <port> opens SSH to the internet (22, or another port)' });
+    expect(vmSpec_read(options_make(['--ssh-user', 'admin']), opened.spec)).toEqual({ spec: { ...SPEC, ssh: { port: 2222, user: 'admin', key, on: true } } });
+    expect(vmSpec_read(options_make(['--ssh-user', 'admin']), closed.spec)).toEqual({ spec: { ...SPEC, ssh: { port: 2222, user: 'admin', key, on: false } } });
   });
 
   it('sets the machine up: its firewall admits the ports, public SSH has its user, key and port, 22 kept', () => {
@@ -107,7 +115,10 @@ describe('a VM\'s spec', () => {
     const built: VmRecord = { name: 'store', built: '2026-11-07T00:00:00Z', host: { ports: [80, 443], ssh: null } } as VmRecord;
     expect(vmHost_owed(built, { ...SPEC, ssh: door })).toEqual(['public SSH opened on 2222 for ops, key-only, with sudo']);
     expect(vmHost_owed({ ...built, host: { ports: [80, 443, 2222], ssh: door } } as VmRecord, { ...SPEC, ssh: { ...door, on: false } })).toEqual(['public SSH on 2222 closed (ops and its key kept)']);
+    expect(vmHost_owed({ ...built, host: { ports: [80, 443, 2222], ssh: door } } as VmRecord, { ...SPEC, ssh: { port: 2223, user: 'admin', key: 'ssh-ed25519 BBB', on: true } })).toEqual(['public SSH moved 2222 → 2223', "public SSH's user ops → admin", "admin's SSH key replaced"]);
     expect(vmHost_owed(built, { ...SPEC, open: [80, 443, 8080] })).toEqual(['its firewall admits 80,443,8080']);
+    expect(vmHost_owed(built, { ...SPEC, open: [] })).toEqual(['its firewall admits no port']);
+    expect(vmHost_owed({ name: 'store' } as VmRecord, SPEC)).toEqual([]);
     expect(vmHost_owed(built, SPEC)).toEqual([]);
   });
 
@@ -170,18 +181,33 @@ describe('a VM plan read for what it does to what stands', () => {
     const refused = vmPlan_judge(plan([
       { action: 'change', kind: 'volumes', type: 'oci_core_volume', name: 'v', changes: [{ path: 'size_in_gbs', before: '100', after: '50' }] },
       { action: 'destroy', kind: 'attachments', type: 'oci_core_volume_attachment', name: 'a' },
-      { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'm', changes: [{ path: 'display_name', before: 'a', after: 'b' }] },
+      { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'm', changes: [{ path: 'display_name', before: 'a', after: 'b' }, { path: 'shape_config.baseline_ocpu_utilization', before: 'a', after: 'b' }, { path: 'source_details.boot_volume_size_in_gbs', before: '80', after: '50' }, { path: 'freeform_tags', before: null, after: null }, { path: 'defined_tags', before: null, after: '1' }, { path: 'metadata', before: '1', after: null }] },
       { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'n' },
       { action: 'destroy', kind: 'volumes', type: 'oci_core_volume', name: 'w' }, { action: 'create', kind: 'volumes', type: 'oci_core_volume', name: 'w' },
+      { action: 'destroy', kind: 'networks', type: 'oci_core_vcn', name: 'vcn' }, { action: 'create', kind: 'networks', type: 'oci_core_vcn', name: 'vcn' },
+      { action: 'destroy', kind: 'securitygroups', type: 'oci_core_network_security_group_security_rule', name: 'rule-rep' }, { action: 'create', kind: 'securitygroups', type: 'oci_core_network_security_group_security_rule', name: 'rule-rep' },
+      { action: 'create', kind: 'backuppolicies', type: 'oci_core_volume_backup_policy_assignment', name: 'b-on' },
+      { action: 'destroy', kind: 'instances', type: 'oci_core_instance', name: 'gone-inst' },
+      { action: 'destroy', kind: 'volumes', type: 'oci_core_volume', name: 'gone-vol' },
+      { action: 'destroy', kind: 'networks', type: 'oci_core_vcn', name: 'gone-vcn' },
     ]));
     expect(refused.refused).toEqual([
       'the data volume shrinks 100 → 50 GB (a volume only grows)',
       'the data volume is detached from the machine',
       'm: display_name changes (a → b)',
+      'the boot disk shrinks 80 → 50 GB (a disk only grows)',
+      'm: freeform_tags changes',
+      'm: defined_tags changes (none → 1)',
+      'm: metadata changes (1 → none)',
       'n changes (the plan does not say how)',
       'the data volume is replaced: a new, EMPTY volume',
+      'vcn is replaced',
+      'the machine is removed',
+      'the data volume is removed',
+      'gone-vcn is removed',
     ]);
-    expect(refused.reboot).toBe(false);
+    expect(refused.words).toEqual(['daily backups on']);
+    expect(refused.reboot).toBe(true);
   });
 });
 
@@ -818,6 +844,47 @@ describe('vm, over the fake cloud', () => {
     expect(plain((await vm_run(context, ['store'])).rendered)).toContain('machine torn down');
     expect(store.record_read('store')).toMatchObject({ machineGone: expect.any(String) });
     expect(store.record_read('store')?.built).toBeUndefined();
+    // Additional takeover, reconcile, truth, and keep gather branches:
+    expect(vmKept_gather(store, 'ghost')).toBeNull();
+    store.record_update('store', (rec): void => { delete rec.declared; delete rec.protected; delete rec.chris; });
+    expect(vmKept_gather(store, 'store')?.declared).toBeUndefined();
+    const place: string = store.record_read('store')?.placeId as string;
+    await vm_run(context, ['new', 'peer', ...STORE_LINE]);
+    store.record_update('peer', (rec): void => { rec.placeId = place; });
+    store.file_write('peer', 'plan-machine.json', '{}');
+    store.declare('far', SPEC, 'eu-frankfurt-1');
+    seen.instances = [
+      { name: 'peer', id: 'ocid1.instance.peer', state: 'running', region: 'us-ashburn-1', created: '', tags: { 'mise-service': 'peer' }, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.40.0.12'], containerId: place },
+      { name: 'strthrow', id: 'ocid1.instance.strthrow', state: 'running', region: 'us-ashburn-1', created: '', tags: { 'mise-service': 'strthrow' }, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.40.0.13'], containerId: place },
+    ];
+    builder.moduleStacks_read = async (req) => { if (req.owner === 'strthrow') throw 'string-err'; return stacksRead.call(builder, req); };
+    expect(plain((await vm_run(context, ['status'])).rendered)).toContain('strthrow: not read from the tenancy (string-err)');
+    builder.moduleStacks_read = stacksRead;
+    store.file_write('peer', 'plan-machine.json', '');
+    rmSync(join(store.folder_derive('peer'), 'plan-machine.json'), { force: true });
+    // Now peer has record.built === undefined and seen.instances has peer, then delete seen with undefined vcpus/memoryGib:
+    await vm_run(context, ['status']);
+    store.record_update('peer', (rec): void => { rec.built = 'now'; delete rec.seen; });
+    await vm_run(context, ['status']);
+    expect(store.record_read('peer')?.seen).toEqual({ instanceId: 'ocid1.instance.peer', vcpus: 0, memoryGib: 0 });
+    seen.instances = [];
+    // vmTakeover_run direct error and data-only branches:
+    seen.stacks = [{ tagKey: 'mise-service', name: 'placeless', stack: null, compartmentId: null, region: 'us-ashburn-1' }];
+    expect(await vmTakeover_run({ store, nets, driver: context.driver, builder: context.builder, region: 'us-ashburn-1' }, 'placeless')).toEqual({ error: 'placeless: the cloud does not say where it stands' });
+    seen.stacks = [{ tagKey: 'mise-service', name: 'orphan', stack: null, compartmentId: 'ocid1.compartment.orphan', region: 'us-ashburn-1' }];
+    expect(await vmTakeover_run({ store, nets, driver: context.driver, builder: null, region: 'us-ashburn-1' }, 'orphan')).toEqual({ error: "orphan: this cloud cannot read a VM's stacks back" });
+    world.moduleStacks.set('s-orphan-d', { module: 'vmData', owner: 'orphan', tag: 'mise-service', placeId: 'ocid1.compartment.orphan', planned: {}, applied: {} });
+    expect(await vmTakeover_run({ store, nets, driver: context.driver, builder: context.builder, region: 'us-ashburn-1' }, 'orphan')).toEqual({ error: 'orphan: its network is not found (no mise-net tag on its place)' });
+    seen.stacks.push({ tagKey: 'mise-net', name: 'badnet', stack: null, compartmentId: 'ocid1.compartment.orphan', region: 'us-ashburn-1' } as never);
+    const netFirstDriver = Object.assign(Object.create(context.driver) as CloudDriver, {
+      clusters_find: async (tagKey: string, reg: string) => tagKey === 'mise-net' ? [{ name: 'badnet', stack: null, compartmentId: 'ocid1.compartment.orphan', region: reg }] : context.driver.clusters_find(tagKey, reg),
+    });
+    expect(await vmTakeover_run({ store, nets, driver: netFirstDriver, builder: context.builder, region: 'us-ashburn-1' }, 'orphan')).toEqual({ error: 'orphan: the network badnet: no stack of it was found in its place' });
+    const dataOnlyTook = await vmTakeover_run({ store, nets, driver: context.driver, builder: context.builder, region: 'us-ashburn-1' }, 'store');
+    expect('taken' in dataOnlyTook && dataOnlyTook.taken.builtSpec).toMatchObject({ vcpu: 2, memory: 8, dataBackup: 'daily', os: 'ubuntu-26.04' });
+    world.moduleStacks.set('fake-stack-vmData-store', { module: 'vmData', owner: 'store', tag: 'mise-service', placeId: place, planned: {}, applied: { dataBackup: 'none' } });
+    const dataNoneTook = await vmTakeover_run({ store, nets, driver: context.driver, builder: context.builder, region: 'us-ashburn-1' }, 'store');
+    expect('taken' in dataNoneTook && dataNoneTook.taken.builtSpec?.dataBackup).toBe('none');
   });
 
   it('prices what it can: a price list that fails is not priced, a search that fails or no connection leaves what runs as last read', async () => {

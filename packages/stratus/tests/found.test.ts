@@ -21,7 +21,7 @@ import { ClusterTree } from '../src/vfs/clusters.js';
 import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set } from '@fnndsc/brasa/core';
 import { ansi_strip } from '@fnndsc/menu';
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
-import { foundCluster_describe } from '../src/cluster/found.js';
+import { foundCluster_describe, foundRecord_make } from '../src/cluster/found.js';
 import { foundCluster_make, type ClusterCommandContext } from '../src/commands/cluster.js';
 import { cluster_run } from './support/commandRun.js';
 
@@ -112,6 +112,14 @@ describe('finding clusters by their tag', () => {
     const unread = await foundCluster_describe(found, new FakeDriver(cloud_make()), null);
     expect(unread.cluster).toBeNull();
     expect(unread.found?.condition).toBe('PARTLY BUILT');
+    // Neither compartment nor stack, and multiple zones in tenancy:
+    world.zones.push('second.example');
+    const bareFound = await foundCluster_describe({ name: 'bare', stack: null, compartmentId: null, region: REGION }, new FakeDriver(cloud_make()), builder);
+    expect(bareFound.cluster).toBeNull();
+    expect(bareFound.found?.condition).toBe('GONE');
+    expect(foundRecord_make({ ...bareFound, settings: {}, found: undefined }, '2026-11-01T00:00:00Z', false)).toMatchObject({ region: '', baseDomain: '', ids: {}, steps: { compartment: { state: 'done', note: 'no compartment tagged' } } });
+    expect(foundRecord_make(up, '2026-11-01T00:00:00Z', true).steps['infra-apply']?.note).toBe('1 instance live in its compartment');
+    expect(foundRecord_make({ ...up, found: { ...up.found!, resources: { instances: 2 } } }, '2026-11-01T00:00:00Z', true).steps['infra-apply']?.note).toBe('2 instances live in its compartment');
   });
 
   it('a stack\'s variables read back into the spec and zone they were built from', () => {

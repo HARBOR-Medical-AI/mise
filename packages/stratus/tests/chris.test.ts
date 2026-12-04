@@ -3,7 +3,7 @@
  * rollouts), seed (secret, job, summary) and smoke (uv, then the journey)
  * over a scripted cluster and host, and the 429 a settling API answers.
  */
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -145,6 +145,51 @@ describe('ChRIS on a cluster', () => {
     jobReads = 0;
     await chrisWork_cluster.seed(call_make(kube));
     expect(secrets.get(TEST_PASSWORD_FILE)).toBe(kept);
+    // Old job lingers once before disappearing, status is empty once, and log has no Summary:
+    let lingerReads: number = 0;
+    const lingeringKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => {
+        lingerReads += 1;
+        if (lingerReads === 1) return {};
+        if (lingerReads === 2) throw new KubeError(404, 'gone');
+        if (lingerReads === 3) return {};
+        return { status: { succeeded: 1 } };
+      },
+      [`/api/v1/namespaces/chris/pods?labelSelector=${encodeURIComponent('job-name=chris-seed')}`]: () => ({ items: [] }),
+    });
+    expect(await chrisWork_cluster.seed(call_make(lingeringKube))).toBe('test user smoke, compute resource innetwork, pl-dircopy and pl-simpledsapp');
+    // Seed job fails and logs last lines:
+    let failReads: number = 0;
+    const failingKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => { if (failReads++ === 0) throw new KubeError(404, 'gone'); return { status: { failed: 1 } }; },
+      [`/api/v1/namespaces/chris/pods?labelSelector=${encodeURIComponent('job-name=chris-seed')}`]: () => ({ items: [{ metadata: { name: 'chris-seed-f' } }] }),
+      '/api/v1/namespaces/chris/pods/chris-seed-f/log?tailLines=60': () => 'line 1\n\nline 2\n',
+    });
+    await expect(chrisWork_cluster.seed(call_make(failingKube))).rejects.toThrow('the seed job failed');
+    expect(log).toContain('chrisomatic: line 2');
+    // Seed job times out:
+    let timeoutReads: number = 0;
+    const timeoutKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => { if (timeoutReads++ === 0) throw new KubeError(404, 'gone'); return {}; },
+      [`/api/v1/namespaces/chris/pods?labelSelector=${encodeURIComponent('job-name=chris-seed')}`]: () => ({}),
+    });
+    await expect(chrisWork_cluster.seed({ ...call_make(timeoutKube), waits: { ...call_make(timeoutKube).waits, seedWaitMs: -1 } })).rejects.toThrow('the seed job did not finish in 0 minutes');
+    // Old seed job never disappears within two minutes:
+    let clock: number = 1000;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => { clock += 200_000; return clock; });
+    const stuckOldKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => ({}),
+    });
+    await expect(chrisWork_cluster.seed(call_make(stuckOldKube))).rejects.toThrow('the last seed job chris-seed is still there after two minutes');
+    nowSpy.mockRestore();
   });
 
   it('writes the chrisomatic config as YAML that quotes every value', () => {

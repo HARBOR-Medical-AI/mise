@@ -4,7 +4,7 @@
  * version), and what a deploy would do before it acts (the changes, the
  * restarts, the sessions a porter restart ends, whether it asks).
  */
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import { chrisLive_read, pageNext_resolve, type HttpGet } from '../src/chris/live.js';
 import { chrisPlan_derive, chrisPlan_words } from '../src/chris/plan.js';
 import { CHRIS_IMAGES } from '../src/chris/profiles.js';
@@ -85,6 +85,19 @@ describe('what runs of a ChRIS', () => {
     expect(await chrisLive_read(CHRIS, { ...SECRETS, adminPassword: 'old' }, get)).toMatchObject({ cube: { admin: false }, accounts: null, accountsWhy: 'the admin does not sign in' });
     const silent: HttpGet = async () => null;
     expect(await chrisLive_read(CHRIS, SECRETS, silent)).toMatchObject({ cube: { status: null, admin: null }, porter: { status: null, sessions: null } });
+    // A URL without a trailing slash, malformed group/member rows, a failed group listing, and default fetch against an unreachable port:
+    const oddGroups: HttpGet = async (url) => {
+      if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next: null, results: [null, {}, { id: 1, name: 'all_users' }] } };
+      if (url === 'https://cube.example.org/api/v1/groups/1/users/?limit=100') return { status: 200, body: { next: null, results: [null, {}, { username: 'bob' }] } };
+      return { status: 200, body: {} };
+    };
+    const oddLive = await chrisLive_read({ ...CHRIS, url: 'https://cube.example.org/api/v1', porter: undefined }, SECRETS, oddGroups);
+    expect(oddLive.accounts).toEqual([{ username: 'bob', email: '', id: null, groups: ['all_users'] }]);
+    const failGroups: HttpGet = async (url) => (url.includes('/groups/') ? { status: 500, body: null } : { status: 200, body: {} });
+    expect((await chrisLive_read(CHRIS, SECRETS, failGroups)).accountsWhy).toBe('/api/v1/groups/ answered 500');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'));
+    expect((await chrisLive_read({ ...CHRIS, url: 'https://cube.example.org/api/v1', porter: undefined }, null)).cube.status).toBeNull();
+    fetchSpy.mockRestore();
   });
 
   it('never sends the admin\'s credentials off CUBE\'s origin, whatever next page CUBE names', async () => {
@@ -179,6 +192,12 @@ describe('what a deploy would do', () => {
     expect(chrisPlan_words('store', chrisPlan_derive(unknown, ask, 0))).toBe('chris deploy store: as deployed; restarts CUBE and porter: their files are written again and Docker restarts what changed in them (this deploy\'s record keeps no versions to compare); no porter session is open now');
     // A compute changed alone is a registration: it changes the record and restarts nothing, and still asks with the change.
     expect(chrisPlan_derive(CHRIS, { ...ask, compute: 'store' }, null)).toEqual({ changes: ['compute NERC → store'], restarts: ['porter (rebuilt from the latest release; 0.12.0 runs now): its open sessions end'], sessions: null, asks: true, first: false });
+    // Host added or removed, unknown image without porter, CUBE image upgrade, and porter added for the first time:
+    expect(chrisPlan_derive({ ...CHRIS, host: null, porter: undefined }, { ...ask, porter: null }, null).changes).toEqual(['host none → cube.example.org']);
+    expect(chrisPlan_derive(CHRIS, { ...ask, host: null, porter: null }, null).changes).toEqual(['host cube.example.org → none', 'porter porter.example.org → none']);
+    expect(chrisPlan_derive({ ...CHRIS, image: undefined, porter: undefined }, { ...ask, porter: null }, null).restarts).toEqual(['CUBE: their files are written again and Docker restarts what changed in them (this deploy\'s record keeps no versions to compare)']);
+    expect(chrisPlan_derive({ ...CHRIS, image: 'fnndsc/chris:old', porter: undefined }, { ...ask, porter: null }, null).restarts).toEqual([`CUBE and its workers (fnndsc/chris:old → ${CHRIS_IMAGES.cube})`]);
+    expect(chrisPlan_derive({ ...CHRIS, porter: undefined }, ask, null).restarts).toEqual(['CUBE and its workers (their environment changes)', 'porter is put up']);
   });
 
   it('berths: a first deploy says it puts a berth up for each person; off → on is a change and a porter restart, as deployed asks nothing', () => {

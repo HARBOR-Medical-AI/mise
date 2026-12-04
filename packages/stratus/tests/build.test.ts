@@ -253,6 +253,16 @@ describe('building a cluster over the fakes', () => {
     store.record_update('trial', (record: ClusterRecord): void => { record.steps['cluster'] = { state: 'not done' }; });
     await runner.job_start(STEPS_SOURCE, 'b', 'b', buildRun_make('trial', 'cluster', deps)).finished;
     expect(store.record_read('trial')?.steps['cluster']?.note).toBe('already made: cluster-trial');
+    store.record_update('trial', (record: ClusterRecord): void => {
+      for (const s of BUILD_STEPS) if (s !== 'smoke') record.steps[s] = { state: 'done' };
+      record.ids['clusterId'] = 'cluster-trial';
+      record.ids['infraEnvId'] = 'infraenv-trial';
+      record.billingAccepted = 'now';
+    });
+    store.secret_write('trial', 'kubeconfig', 'clusters:\n- name: h\n  cluster: {server: "https://api"}\n');
+    store.secret_write('trial', 'chris-test-password', 'pw\n');
+    const throughSmoke: JobRecord = await runner.job_start(STEPS_SOURCE, 'c', 'c', buildRun_make('trial', 'smoke', deps)).finished;
+    expect(throughSmoke.data['stoppedBefore']).toBe('');
   });
 
   it('fails a step that fails, saying why, and refuses a plan that alters what exists', async () => {
@@ -297,6 +307,47 @@ describe('building a cluster over the fakes', () => {
     });
     const failed: JobRecord = await runner.job_start(STEPS_SOURCE, 'a', 'a', buildRun_make('stuck', undefined, { ...deps, hostsWaitMs: -1 })).finished;
     expect(failed.outcome).toBe('hosts: 0 of 3 hosts registered, 0 ready, after 0 minutes');
+    // Hosts step with worker node, zoneless host, role already matching, and repeated ready count:
+    const workerSpec: ClusterSpec = { ...SPEC_DEFAULT, workers: { ...SPEC_DEFAULT.workers, count: 1 } };
+    record_new('worked', workerSpec);
+    store.record_update('worked', (record: ClusterRecord): void => {
+      for (const step of ['compartment', 'preflight', 'cluster', 'iso', 'infra-plan', 'infra-apply', 'dns', 'manifests']) record.steps[step] = { state: 'done' };
+      record.ids['clusterId'] = 'cluster-worked';
+      record.ids['infraEnvId'] = 'infraenv-worked';
+      record.billingAccepted = 'now';
+    });
+    let hostPolls: number = 0;
+    const customInstaller = Object.assign(Object.create(deps.installer) as FakeInstaller, {
+      hosts_list: async () => {
+        hostPolls += 1;
+        const base = [
+          { id: 'h0', name: 'worked-cp-0', zone: '', role: 'master' as const, registered: 'now', ready: false },
+          { id: 'h1', name: 'worked-cp-1', zone: 'AD-2', role: 'auto' as const, registered: 'now', ready: false },
+          { id: 'h2', name: 'worked-cp-2', zone: 'AD-3', role: 'auto' as const, registered: 'now', ready: false },
+          { id: 'hw', name: 'worked-w-0', zone: 'AD-1', role: 'worker' as const, registered: 'now', ready: false },
+        ];
+        return hostPolls < 3 ? base : base.map((h) => ({ ...h, ready: true }));
+      },
+    });
+    const hostsDone: JobRecord = await runner.job_start(STEPS_SOURCE, 'hw', 'hw', buildRun_make('worked', 'hosts', { ...deps, installer: customInstaller })).finished;
+    expect(hostsDone.state).toBe('done');
+    // buildRun_make guard clauses: adopted, gone, aborted at start, disappearing record, and string throw:
+    store.record_update('worked', (rec: ClusterRecord): void => { rec.adopted = { from: 'tenancy', at: 'now' }; });
+    expect((await runner.job_start(STEPS_SOURCE, 'ad', 'ad', buildRun_make('worked', undefined, deps)).finished).outcome).toContain('adopted: building on it is refused');
+    store.record_update('worked', (rec: ClusterRecord): void => { delete rec.adopted; rec.gone = 'now'; });
+    expect((await runner.job_start(STEPS_SOURCE, 'gn', 'gn', buildRun_make('worked', undefined, deps)).finished).outcome).toContain('was torn down: cluster new makes another');
+    store.record_update('worked', (rec: ClusterRecord): void => { delete rec.gone; });
+    const abortedCtrl: AbortController = new AbortController();
+    abortedCtrl.abort();
+    await buildRun_make('worked', undefined, deps)({ signal: abortedCtrl.signal, data: {}, progress_set: (): void => undefined, log_write: (): void => undefined, data_set: (): void => undefined });
+    let readCount: number = 0;
+    const vanishingStore = Object.assign(Object.create(store) as ClusterStore, {
+      record_read: (name: string) => (++readCount <= 2 ? store.record_read(name) : null),
+    });
+    await expect(buildRun_make('worked', undefined, { ...deps, store: vanishingStore })({ signal: new AbortController().signal, data: {}, progress_set: (): void => undefined, log_write: (): void => undefined, data_set: (): void => undefined })).rejects.toThrow('worked: no such cluster');
+    store.record_update('worked', (rec: ClusterRecord): void => { delete rec.steps['compartment']; delete rec.compartmentId; });
+    const stringThrowingBuilder = Object.assign(Object.create(deps.builder) as FakeCloudBuilder, { compartment_ensure: async () => { throw 'string compartment fault'; } });
+    expect((await runner.job_start(STEPS_SOURCE, 'st', 'st', buildRun_make('worked', undefined, { ...deps, builder: stringThrowingBuilder })).finished).outcome).toBe('compartment: string compartment fault');
   });
 
   it('shows a built cluster as every cluster is shown', () => {
@@ -693,6 +744,9 @@ describe('the controller readout', () => {
     expect(condition_derive(cluster_with({ run: 'done' }), record_of(), 'build', true)).toBe('ASKING');
     expect(condition_derive(cluster_with({ run: 'done' }), record_of({ gone: 'x' }), null, true)).toBe('GONE');
     expect(condition_derive(cluster_with({ run: 'done' }), null, null, false)).toBe('UP');
+    expect(condition_derive({ ...cluster_with({}), origin: 'found' }, null, null, false)).toBe('PARTLY BUILT');
+    expect(condition_derive(cluster_with({ 'infra-apply': 'done' }), record_of({ adopted: { from: 'the tenancy', at: 'now' } }), null, false)).toBe('UP');
+    expect(condition_derive(cluster_with({ 'infra-apply': 'done' }), record_of({ steps: { 'infra-apply': { state: 'done', started: 'now' } } }), null, false)).toBe('PARTLY BUILT');
     // A teardown under way is said before the steps, the question or the lock; gone only once it ends.
     expect(condition_derive(cluster_with({ run: 'done', smoke: 'done' }), record_of(), 'teardown', true)).toBe('TEARING DOWN');
   });
