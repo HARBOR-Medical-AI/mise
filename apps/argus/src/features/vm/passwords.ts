@@ -110,14 +110,44 @@ export class VmPasswords {
    */
   private passwordReceipt_make(name: string, admin: boolean, run: { state: 'confirm' | 'setting' | 'set' | 'failed' | 'declined'; at: string; why: string } | undefined): HTMLElement | null {
     if (run !== undefined && run.state !== 'confirm') {
-      return el('span', `tdc-prose vm-password-receipt${run.state === 'failed' ? ' ss-would-refused' : ' tdc-quiet'}`,
-        run.state === 'setting' ? `setting ${name}'s password${admin ? ': CUBE is starting again' : ''}…`
-          : run.state === 'set' ? `password set · ${run.at.slice(11, 16)} UTC${admin ? ' · CUBE took it' : ''}`
-            : run.state === 'declined' ? 'NO: the password was not changed' : `not set: ${run.why}`);
-    } else if (admin && run === undefined) {
+      const tone: string = run.state === 'failed' ? ' ss-would-refused' : ' tdc-quiet';
+      return el('span', `tdc-prose vm-password-receipt${tone}`, this.receiptWords_derive(name, admin, run));
+    }
+    if (admin && run === undefined) {
       return el('span', 'tdc-prose tdc-quiet', 'a new password for chris restarts CUBE, asked here first');
     }
     return null;
+  }
+
+  /**
+   * Formats the receipt words for an account's password act.
+   *
+   * @param name - The account.
+   * @param admin - Whether it is the admin.
+   * @param run - The active or finished password run.
+   * @returns The receipt text.
+   */
+  private receiptWords_derive(name: string, admin: boolean, run: NonNullable<ReturnType<VmPasswords['passwordRuns']['get']>>): string {
+    if (run.state === 'setting') return `setting ${name}'s password${admin ? ': CUBE is starting again' : ''}…`;
+    if (run.state === 'set') return `password set · ${run.at.slice(11, 16)} UTC${admin ? ' · CUBE took it' : ''}`;
+    if (run.state === 'declined') return 'NO: the password was not changed';
+    return `not set: ${run.why}`;
+  }
+
+  /**
+   * Formats the note beside SET PASSWORD explaining whether it asks or acts immediately.
+   *
+   * @param hold - Whether the line is held, asks for elevation, or runs directly.
+   * @param why - Why the password pair is invalid, or null.
+   * @param admin - Whether the account is the ChRIS admin.
+   * @param hidden - Whether the SET button is currently hidden.
+   * @returns The note text.
+   */
+  private passwordSays_derive(hold: ReadHold, why: string | null, admin: boolean, hidden: boolean): string {
+    if (hidden) return hold === 'held' && why === null ? READ_HELD_SHORT : '';
+    const prefix: string = hold === 'asks' ? 'asks your password first, then ' : '';
+    const act: string = admin ? 'asks here first: CUBE restarts to take it' : 'sets it now, nothing else changes';
+    return `${prefix}${act}`;
   }
 
   /**
@@ -172,16 +202,17 @@ export class VmPasswords {
     set.disabled = this.face.busy !== null;
     const says: HTMLElement = el('span', 'tdc-prose tdc-quiet vm-password-says', '');
     const refresh = (): void => {
-      const why: string | null = passwordPair_why(draft().typed, draft().again);
-      const started: boolean = draft().typed !== '' || draft().again !== '';
+      const current = draft();
+      const why: string | null = passwordPair_why(current.typed, current.again);
+      const started: boolean = current.typed !== '' || current.again !== '';
       check.textContent = !started ? '' : why ?? 'the two match';
       check.classList.toggle('ss-would-refused', started && why !== null);
-      const generated: string | null = draft().generated;
+      const generated: string | null = current.generated;
       shown.textContent = generated === null ? '' : `generated: ${generated} · shown this once: keep it now`;
       shown.hidden = generated === null;
       // SET stands only when the two can be set and this session can set them.
       set.hidden = why !== null || hold === 'held' || run?.state === 'setting' || run?.state === 'confirm';
-      says.textContent = set.hidden ? (hold === 'held' && why === null ? READ_HELD_SHORT : '') : `${hold === 'asks' ? 'asks your password first, then ' : ''}${admin ? 'asks here first: CUBE restarts to take it' : 'sets it now, nothing else changes'}`;
+      says.textContent = this.passwordSays_derive(hold, why, admin, set.hidden);
     };
     generate.addEventListener('click', (): void => {
       this.face.hooks.voice.pill('GENERATE');
@@ -240,8 +271,25 @@ export class VmPasswords {
     } finally {
       this.passwordFeed = null;
     }
+    this.passwordOutcome_record(name, line, ok);
+  }
+
+  /**
+   * Records the outcome of `chris passwd`, redraws the screen, and keeps the editor in view.
+   *
+   * @param name - The account.
+   * @param line - The command line that ran.
+   * @param ok - Whether the command succeeded.
+   */
+  private passwordOutcome_record(name: string, line: string, ok: boolean): void {
     const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === line;
-    this.passwordRuns.set(name, ok && !declined ? { state: 'set', at: new Date().toISOString(), why: '' } : { state: declined ? 'declined' : 'failed', at: new Date().toISOString(), why: (this.face.refusal?.why ?? 'the session refused it').replace(/^chris passwd: /, '') });
+    const at: string = new Date().toISOString();
+    this.passwordRuns.set(
+      name,
+      ok && !declined
+        ? { state: 'set', at, why: '' }
+        : { state: declined ? 'declined' : 'failed', at, why: (this.face.refusal?.why ?? 'the session refused it').replace(/^chris passwd: /, '') },
+    );
     this.face.screen_draw();
     // The row stays in view: its receipt is where the press was.
     const editor: HTMLElement | null = this.face.parts.body.querySelector('.vm-account-edit');

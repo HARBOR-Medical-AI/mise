@@ -40,21 +40,21 @@ export class TdSections {
     const spec: HTMLElement = section_make('SPEC · THE CLUSTER', 'tdc-col-spec');
     // What the cluster is comes first; for one found in the tenancy, that is what the cloud said of it.
     spec.append(this.classNote_make(cluster), ...this.spec_make(cluster.spec, cluster.origin === 'found'), el('span', 'tdc-section-title tdc-gap', 'SPEC · CHRIS ON IT'), this.chrisSpec_make(cluster.spec));
+    return [spec, this.overviewSteps_make(cluster), this.overviewGlance_make(cluster)];
+  }
 
+  /**
+   * Builds the STEPS column on OVERVIEW: the step grid, the billing boundary, the cluster commands, and any PLAN or SPEND receipt.
+   *
+   * @param cluster - The cluster.
+   * @returns The section.
+   */
+  private overviewSteps_make(cluster: ClusterSummary): HTMLElement {
     const counted: string = cluster.resourcesAt != null ? ` · THE TENANCY COUNTED ${cluster.resourcesAt.slice(11, 16)} UTC` : '';
-    const steps: HTMLElement = section_make(cluster.origin === 'found' ? 'STEPS · AS FAR AS THE CLOUD ATTESTS THEM' : 'STEPS · THE MACHINE, THEN CHRIS', 'tdc-col-steps', `PRESS A STEP · BUILD OPENS ON IT${counted}`);
+    const title: string = cluster.origin === 'found' ? 'STEPS · AS FAR AS THE CLOUD ATTESTS THEM' : 'STEPS · THE MACHINE, THEN CHRIS';
+    const steps: HTMLElement = section_make(title, 'tdc-col-steps', `PRESS A STEP · BUILD OPENS ON IT${counted}`);
     const grid: HTMLElement = el('div', 'tdc-step-grid');
-    for (const look of stepLooks_build(cluster)) {
-      const cell: HTMLButtonElement = el('button', `tdc-step tdc-step-${look.tone}${look.billFrom ? ' tdc-step-billfrom' : ''}${look.unheld ? ' tdc-step-unheld' : ''}`);
-      cell.type = 'button';
-      cell.setAttribute('aria-label', `${look.name}, ${look.word}${look.held !== null ? `, ${look.held}` : ''}`);
-      cell.title = look.note;
-      // The record's word, and beside it what the tenancy holds of what the step makes (a-change-is-a-loop, clause 1).
-      cell.append(el('span', 'tdc-step-n', look.n), el('span', 'tdc-step-name', look.name), el('span', 'tdc-step-note', look.note), el('span', 'tdc-step-word', look.word));
-      if (look.held !== null) cell.append(el('span', 'tdc-step-held', look.held));
-      cell.addEventListener('click', (): void => { this.face.hooks.voice.pill(look.name); this.face.view_show('build'); });
-      grid.append(cell);
-    }
+    for (const look of stepLooks_build(cluster)) grid.append(this.stepCell_make(look));
     steps.append(grid, el('div', 'tdc-billing-line', `BILLING STARTS AT ${(cluster.billingStep ?? 'infra-apply').toUpperCase()} · EVERY STEP AFTER IT RUNS ON PAID MACHINES`));
     const commands: HTMLElement = el('div', 'tdc-commands');
     commands.append(el('span', 'tdc-commands-label', 'CLUSTER'),
@@ -70,26 +70,66 @@ export class TdSections {
     steps.append(commands);
     // PLAN writes a plan job in the tenancy's Resource Manager and nothing else: said beside it, and its answer after.
     steps.append(el('p', 'tdc-prose tdc-quiet', 'PLAN makes a plan job in the tenancy\'s Resource Manager: nothing is built, changed or billed. VERIFY and SPEND only read.'));
-    if (this.face.planned !== null && this.face.planned.cluster === cluster.name && cluster.condition !== 'GONE') {
+    this.receiptNotes_append(steps, cluster);
+    return steps;
+  }
+
+  /**
+   * One cell in OVERVIEW's step grid, opening BUILD when pressed.
+   *
+   * @param look - The step's presentation.
+   * @returns The button cell.
+   */
+  private stepCell_make(look: StepLook): HTMLButtonElement {
+    const cell: HTMLButtonElement = el('button', `tdc-step tdc-step-${look.tone}${look.billFrom ? ' tdc-step-billfrom' : ''}${look.unheld ? ' tdc-step-unheld' : ''}`);
+    cell.type = 'button';
+    cell.setAttribute('aria-label', `${look.name}, ${look.word}${look.held !== null ? `, ${look.held}` : ''}`);
+    cell.title = look.note;
+    // The record's word, and beside it what the tenancy holds of what the step makes (a-change-is-a-loop, clause 1).
+    cell.append(el('span', 'tdc-step-n', look.n), el('span', 'tdc-step-name', look.name), el('span', 'tdc-step-note', look.note), el('span', 'tdc-step-word', look.word));
+    if (look.held !== null) cell.append(el('span', 'tdc-step-held', look.held));
+    cell.addEventListener('click', (): void => { this.face.hooks.voice.pill(look.name); this.face.view_show('build'); });
+    return cell;
+  }
+
+  /**
+   * Appends the last PLAN and SPEND receipts to the OVERVIEW steps column when they belong to this cluster and it stands.
+   *
+   * @param steps - The section to append into.
+   * @param cluster - The cluster.
+   */
+  private receiptNotes_append(steps: HTMLElement, cluster: ClusterSummary): void {
+    if (cluster.condition === 'GONE') return;
+    if (this.face.planned !== null && this.face.planned.cluster === cluster.name) {
       const box: HTMLElement = el('div', 'tdc-note tdc-note-found tdc-note-planned');
       box.append(el('span', 'tdc-note-title', `PLANNED · ${this.face.planned.at.slice(11, 16)}`), ...this.face.planned.said.map((one: string): HTMLElement => el('span', 'tdc-mono', one)));
       steps.append(box);
     }
     // What SPEND answered, with when, beside SPEND.
-    if (this.face.spent !== null && this.face.spent.cluster === cluster.name && cluster.condition !== 'GONE') {
+    if (this.face.spent !== null && this.face.spent.cluster === cluster.name) {
       const box: HTMLElement = el('div', 'tdc-note tdc-note-found tdc-note-spent');
       box.append(el('span', 'tdc-note-title', `SPEND · READ ${this.face.spent.at.slice(11, 16)}`), ...this.face.spent.said.map((one: string): HTMLElement => el('span', 'tdc-mono', one)));
       steps.append(box);
     }
+  }
 
+  /**
+   * Builds THE CLUSTER AT A GLANCE on OVERVIEW: its address, verify summary, running step, and compartment resources.
+   *
+   * @param cluster - The cluster.
+   * @returns The section.
+   */
+  private overviewGlance_make(cluster: ClusterSummary): HTMLElement {
     const glance: HTMLElement = section_make('THE CLUSTER AT A GLANCE', 'tdc-col-glance');
-    const verify: string = cluster.verify === null || cluster.verify === undefined ? this.verifyUnkept_render(cluster)
+    const verify: string = cluster.verify == null
+      ? this.verifyUnkept_render(cluster)
       : `${cluster.condition === 'GONE' ? 'BEFORE ITS TEARDOWN: ' : ''}${verifyWords_render(cluster.verify.checks)} · ${(cluster.verify.at ?? '').slice(0, 19).replace('T', ' ')}`;
-    glance.append(pairs_make([['ADDRESS', cluster.cluster ?? '?'], ['VERIFY', verify], ['RUNNING', cluster.running === null || cluster.running === undefined ? 'nothing' : cluster.running.step ?? 'between steps']]));
+    const running: string = cluster.running == null ? 'nothing' : cluster.running.step ?? 'between steps';
+    glance.append(pairs_make([['ADDRESS', cluster.cluster ?? '?'], ['VERIFY', verify], ['RUNNING', running]]));
     glance.append(el('span', 'tdc-section-title tdc-gap', 'IN ITS COMPARTMENT'));
     glance.append(this.resources_make(cluster));
     glance.append(el('p', 'tdc-prose tdc-quiet', 'Nodes per zone and projects come with the cluster in the tree (cluster/).'));
-    return [spec, steps, glance];
+    return glance;
   }
 
   private spec_make(spec: ClusterSpecModel | null | undefined, found: boolean = false): HTMLElement[] {
@@ -148,12 +188,7 @@ export class TdSections {
     if (cluster.verify === null || cluster.verify === undefined) {
       checks.append(el('p', 'tdc-prose', `${this.verifyUnkept_render(cluster)}. VERIFY runs the checks through the cluster's kubeconfig, which stays on the host, and keeps them.`));
     } else {
-      const grid: HTMLElement = el('div', 'tdc-checks');
-      for (const check of cluster.verify.checks) {
-        const tone: string = check.ok === true ? 'pass' : check.ok === false ? 'fail' : 'skip';
-        grid.append(el('span', `tdc-check-mark tdc-check-${tone}`, check.ok === true ? '✓' : check.ok === false ? '✗' : '–'), el('span', 'tdc-check-name', check.name), el('span', 'tdc-check-detail', check.detail), el('span', `tdc-check-how${check.how === 'writes' ? ' tdc-bill' : ''}`, check.how.toUpperCase()));
-      }
-      checks.append(grid);
+      checks.append(this.verifyGrid_make(cluster.verify.checks));
     }
     const note: HTMLElement = el('div', 'tdc-note tdc-note-bill');
     note.append(el('span', 'tdc-note-title', 'ONE CHECK WRITES'), el('span', 'tdc-prose', 'The block-volume probe makes a claim and a pod, writes, reads back and removes both: it runs only under the tasks tier; without it verify says so and runs the other nine.'));
@@ -164,6 +199,26 @@ export class TdSections {
     const side: HTMLElement = section_make('IN ITS COMPARTMENT', 'tdc-col-side');
     side.append(this.resources_make(cluster), el('span', 'tdc-section-title tdc-gap', 'ACCESS'), pairs_make([['KUBECONFIG', 'ON THE HOST · NEVER SHOWN HERE'], ['KUBEADMIN', 'ON THE HOST · NEVER SHOWN HERE']]), el('p', 'tdc-prose tdc-quiet', 'Nodes per zone and the cluster\'s projects come with the cluster in the tree (cluster/).'));
     return [checks, side];
+  }
+
+  /**
+   * Builds the ten-check grid on CLUSTER from a kept verify reading.
+   *
+   * @param checks - The verify checks.
+   * @returns The grid element.
+   */
+  private verifyGrid_make(checks: NonNullable<ClusterSummary['verify']>['checks']): HTMLElement {
+    const grid: HTMLElement = el('div', 'tdc-checks');
+    for (const check of checks) {
+      const [tone, mark]: [string, string] = check.ok === true ? ['pass', '✓'] : check.ok === false ? ['fail', '✗'] : ['skip', '–'];
+      grid.append(
+        el('span', `tdc-check-mark tdc-check-${tone}`, mark),
+        el('span', 'tdc-check-name', check.name),
+        el('span', 'tdc-check-detail', check.detail),
+        el('span', `tdc-check-how${check.how === 'writes' ? ' tdc-bill' : ''}`, check.how.toUpperCase()),
+      );
+    }
+    return grid;
   }
 
   public chris_make(cluster: ClusterSummary): HTMLElement[] {

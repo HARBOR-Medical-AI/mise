@@ -135,18 +135,57 @@ export class VmMachines {
       facts.append(el('p', 'tdc-prose', `The tenancy runs no machine called ${this.face.vm}.`));
       return [facts];
     }
-    const size: string = row.found !== null && row.found !== undefined ? `${row.found.shape ?? '?'}${row.found.vcpus != null ? ` · ${row.found.vcpus} vCPU` : ''}${row.found.memoryGib != null ? ` · ${row.found.memoryGib} GiB` : ''}` : row.spec !== null ? `${row.spec.vcpu} vCPU · ${row.spec.memory} GiB · disk ${row.spec.disk} GB · data ${row.spec.data} GB` : '—';
-    facts.append(pairs_make([
+    facts.append(this.machinePairs_make(row), el('p', 'tdc-prose', this.machineWhy_text(row)));
+    return [facts];
+  }
+
+  /**
+   * Formats the SIZE line for an unheld machine from what was found or declared.
+   *
+   * @param row - The machine row.
+   * @returns The formatted size text.
+   */
+  private machineSize_text(row: VmStatusRow): string {
+    if (row.found != null) {
+      return `${row.found.shape ?? '?'}${row.found.vcpus != null ? ` · ${row.found.vcpus} vCPU` : ''}${row.found.memoryGib != null ? ` · ${row.found.memoryGib} GiB` : ''}`;
+    }
+    if (row.spec !== null) {
+      return `${row.spec.vcpu} vCPU · ${row.spec.memory} GiB · disk ${row.spec.disk} GB · data ${row.spec.data} GB`;
+    }
+    return '—';
+  }
+
+  /**
+   * Builds the key-value pairs table for an unheld machine on MACHINE.
+   *
+   * @param row - The machine row.
+   * @returns The pairs element.
+   */
+  private machinePairs_make(row: VmStatusRow): HTMLElement {
+    const chris: string = row.found?.chris != null
+      ? `${row.found.chris.url} (as its instance's tag says)`
+      : row.chris != null ? row.chris.url : 'not said on the machine';
+    return pairs_make([
       ['DOING', row.state === 'found' ? (row.found?.state ?? '?') : row.state],
-      ['SIZE', size],
+      ['SIZE', this.machineSize_text(row)],
       ['ADDRESS', `${row.address ?? '—'}${row.inside != null ? ` · inside ${row.inside}` : ''}`],
       ['INSTANCE', row.found?.instanceId ?? row.instance ?? '—'],
-      ['CHRIS', row.found?.chris != null ? `${row.found.chris.url} (as its instance's tag says)` : row.chris != null ? row.chris.url : 'not said on the machine'],
-    ]));
-    const why: string = row.state === 'found'
-      ? (row.found?.tagged === true ? 'found: built by stratus, and its stacks did not read into this host. TEARDOWN removes it.' : 'Made outside stratus: seen here, changed in the cloud\'s own console. TEARDOWN removes it.')
-      : 'Read from the tenancy, which keeps no SSH key for it (built before stratus kept keys there): vm build, on the host that holds the key, keeps it. Its size, build and ChRIS need that key; TEARDOWN removes it.';
-    facts.append(el('p', 'tdc-prose', why));
-    return [facts];
+      ['CHRIS', chris],
+    ]);
+  }
+
+  /**
+   * Explains why only TEARDOWN is offered for a found or keyless machine.
+   *
+   * @param row - The machine row.
+   * @returns The explanation text.
+   */
+  private machineWhy_text(row: VmStatusRow): string {
+    if (row.state === 'found') {
+      return row.found?.tagged === true
+        ? 'found: built by stratus, and its stacks did not read into this host. TEARDOWN removes it.'
+        : 'Made outside stratus: seen here, changed in the cloud\'s own console. TEARDOWN removes it.';
+    }
+    return 'Read from the tenancy, which keeps no SSH key for it (built before stratus kept keys there): vm build, on the host that holds the key, keeps it. Its size, build and ChRIS need that key; TEARDOWN removes it.';
   }
 }

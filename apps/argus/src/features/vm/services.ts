@@ -16,8 +16,9 @@
 import type { ChrisStatusRow, VmStatusRow } from '@fnndsc/menu';
 
 import type { VmFace } from './face.js';
-import { SERVICES_KEY, vmServiceKind_derive, vmServices_change, vmServices_read, serviceDraft_why } from './model.js';
+import { SERVICES_KEY, vmServiceKind_derive, vmServices_change, vmServices_read, serviceDraft_why, type VmServicesDeclared, type VmSshDeclared } from './model.js';
 import { READ_HELD_SHORT } from './parts.js';
+import type { VmRunsRead } from '../script/hooks.js';
 import { line_parse, lineOption_set, stepBuildLine_get, type ScriptLine, type ScriptStep } from '../script/model.js';
 import { el } from '../takeover/el.js';
 import { section_make } from '../takeover/sections.js';
@@ -75,23 +76,51 @@ export class VmServices {
     const built: ScriptLine | undefined = stepBuildLine_get(step);
     const row: VmStatusRow | null = this.face.vmRow_get();
     const runs = this.face.runs_get(line_parse(line.text).subject ?? '');
-    const declared = vmServices_read(line.text, row?.spec?.ssh ?? null);
+    const declared: VmServicesDeclared = vmServices_read(line.text, row?.spec?.ssh ?? null);
     const pane: HTMLElement = section_make('THE SERVICES', 'ss-col-wide vm-services', runs === null ? 'NOT BUILT YET' : `OPEN IN THE TENANCY · READ ${runs.at.slice(11, 16)} UTC`);
     const ours: boolean = this.face.build.run !== null && this.face.build.run.vm === this.face.vm;
     if (ours && this.face.build.run !== null) pane.append(this.face.build.run_make(this.face.build.run));
+    pane.append(
+      this.servicesList_make(line, declared, row, runs),
+      this.serviceAdd_make(line, declared.open, declared.ssh !== null),
+    );
+    const words: string[] = this.servicesChange_get();
+    if (!ours || (this.face.build.run?.outcome != null && words.length > 0)) pane.append(this.servicesCommit_make(step, line, built, words));
+    // The line as it will run: SERVICES writes on the same `vm new` line as SPEC.
+    pane.append(this.servicesScript_make(line));
+    return pane;
+  }
+
+  /**
+   * Builds the list of open ports and public SSH declared on the machine's line.
+   *
+   * @param line - The `vm new` line.
+   * @param declared - What the line declares open.
+   * @param row - The machine status row, or null.
+   * @param runs - What runs of the machine in the tenancy, or null.
+   * @returns The services list element.
+   */
+  private servicesList_make(line: ScriptLine, declared: VmServicesDeclared, row: VmStatusRow | null, runs: VmRunsRead | null): HTMLElement {
     const list: HTMLElement = el('div', 'vm-services-list');
     list.append(this.serviceHead_make());
     for (const port of declared.open) list.append(this.serviceRow_make(line, port, declared.open, runs?.open ?? null));
     if (declared.ssh !== null) list.append(this.sshRow_make(line, declared.ssh, row));
-    if (declared.open.length === 0 && declared.ssh === null) list.append(el('p', 'tdc-prose tdc-quiet', 'Nothing is open to the internet: the network\'s bastion is the only way to the machine.'));
-    pane.append(list, this.serviceAdd_make(line, declared.open, declared.ssh !== null));
-    const words: string[] = this.servicesChange_get();
-    if (!ours || (this.face.build.run?.outcome != null && words.length > 0)) pane.append(this.servicesCommit_make(step, line, built, words));
-    // The line as it will run: SERVICES writes on the same `vm new` line as SPEC.
+    if (declared.open.length === 0 && declared.ssh === null) {
+      list.append(el('p', 'tdc-prose tdc-quiet', 'Nothing is open to the internet: the network\'s bastion is the only way to the machine.'));
+    }
+    return list;
+  }
+
+  /**
+   * Builds the THE SCRIPT block showing the numbered `vm new` line on SERVICES.
+   *
+   * @param line - The `vm new` line.
+   * @returns The script section element.
+   */
+  private servicesScript_make(line: ScriptLine): HTMLElement {
     const script: HTMLElement = el('div', 'vm-size-lines');
     script.append(el('span', 'tdc-section-title', `THE SCRIPT · ${this.face.path === '' ? 'NOT WRITTEN YET' : this.face.path}`), this.face.rows.lineBoxNumbered_make(line));
-    pane.append(script);
-    return pane;
+    return script;
   }
 
   /** The services list's head row. */
@@ -104,10 +133,7 @@ export class VmServices {
   /** One port the line opens: its kind, what answers there (read live for the web's), whether the tenancy opens it, REMOVE. */
   private serviceRow_make(line: ScriptLine, port: number, open: ReadonlyArray<number>, runs: ReadonlyArray<number> | null): HTMLElement {
     const kind: 'WEB' | 'CUSTOM' = vmServiceKind_derive(port);
-    const chris: ChrisStatusRow | null = this.face.chrisRow_get(this.face.vm);
-    const live = chris?.live ?? null;
-    const answers: string = kind === 'CUSTOM' || chris === null ? 'nothing stratus put up answers here'
-      : `Caddy: CUBE ${live === null ? '(not read)' : live.cube.status === null ? 'does not answer' : `answers ${live.cube.status}`}${chris.porter !== null ? ` · porter ${live?.porter == null ? '(not read)' : live.porter.status === null ? 'does not answer' : `answers ${live.porter.status}`}` : ''}${live !== null ? ` · read ${live.at.slice(11, 16)}` : ''}`;
+    const answers: string = this.serviceAnswers_text(kind);
     const item: HTMLElement = el('div', 'vm-service');
     item.append(
       el('span', `vm-service-kind vm-service-${kind.toLowerCase()}`, kind),
@@ -129,13 +155,28 @@ export class VmServices {
     return item;
   }
 
+  /**
+   * Describes what answers on a declared port, reading live status for WEB ports.
+   *
+   * @param kind - Whether the port is `WEB` or `CUSTOM`.
+   * @returns The WHAT ANSWERS cell text.
+   */
+  private serviceAnswers_text(kind: 'WEB' | 'CUSTOM'): string {
+    const chris: ChrisStatusRow | null = this.face.chrisRow_get(this.face.vm);
+    if (kind === 'CUSTOM' || chris === null) return 'nothing stratus put up answers here';
+    const live = chris.live;
+    const cube: string = live === null ? '(not read)' : live.cube.status === null ? 'does not answer' : `answers ${live.cube.status}`;
+    const porter: string = chris.porter === null ? '' : ` · porter ${live?.porter == null ? '(not read)' : live.porter.status === null ? 'does not answer' : `answers ${live.porter.status}`}`;
+    const at: string = live === null ? '' : ` · read ${live.at.slice(11, 16)}`;
+    return `Caddy: CUBE ${cube}${porter}${at}`;
+  }
+
   /** Public SSH: its port, user and key, open or closed as declared and as the machine was set up, the warning, OPEN or CLOSE. */
-  private sshRow_make(line: ScriptLine, ssh: { port: number | null; user: string; key: string | null; keyFile: string | null; on: boolean }, row: VmStatusRow | null): HTMLElement {
+  private sshRow_make(line: ScriptLine, ssh: VmSshDeclared, row: VmStatusRow | null): HTMLElement {
     const box: HTMLElement = el('div', 'vm-service-ssh');
     const item: HTMLElement = el('div', 'vm-service');
-    const host = row?.host?.ssh ?? null;
-    const machine: string = host === null ? 'NOT SET UP YET' : host.on ? `SET UP · OPEN ON ${host.port}` : `SET UP · CLOSED (${host.user} KEPT)`;
-    const key: string = ssh.keyFile !== null ? `key from ${ssh.keyFile}` : ssh.key === null ? 'no key' : `key …${(ssh.key.split(' ')[1] ?? '').slice(-10)}${ssh.key.split(' ')[2] !== undefined ? ` (${ssh.key.split(' ').slice(2).join(' ')})` : ''}`;
+    const machine: string = this.sshMachine_words(row);
+    const key: string = this.sshKey_words(ssh);
     item.append(
       el('span', 'vm-service-kind vm-service-ssh-kind', 'PUBLIC SSH'),
       el('span', 'vm-service-port', ssh.port === null ? '—' : String(ssh.port)),
@@ -157,6 +198,32 @@ export class VmServices {
       ? `SSH answers the internet on port ${ssh.port ?? '?'}: anyone can knock, only ${ssh.user}'s key gets in, and ${ssh.user} has sudo. The network's bastion stays the operator's way in without it.`
       : `Closed: ${ssh.user} and its key stay on the machine; OPEN brings the port back.`));
     return box;
+  }
+
+  /**
+   * Formats the IN THE TENANCY cell for public SSH from the machine's host status.
+   *
+   * @param row - The machine status row, or null.
+   * @returns The cell text.
+   */
+  private sshMachine_words(row: VmStatusRow | null): string {
+    const host = row?.host?.ssh ?? null;
+    if (host === null) return 'NOT SET UP YET';
+    return host.on ? `SET UP · OPEN ON ${host.port}` : `SET UP · CLOSED (${host.user} KEPT)`;
+  }
+
+  /**
+   * Formats the short description of the declared SSH public key or key file.
+   *
+   * @param ssh - The declared SSH settings.
+   * @returns The key description text.
+   */
+  private sshKey_words(ssh: VmSshDeclared): string {
+    if (ssh.keyFile !== null) return `key from ${ssh.keyFile}`;
+    if (ssh.key === null) return 'no key';
+    const parts: string[] = ssh.key.split(' ');
+    const comment: string = parts[2] !== undefined ? ` (${parts.slice(2).join(' ')})` : '';
+    return `key …${(parts[1] ?? '').slice(-10)}${comment}`;
   }
 
   /** ADD SERVICE: a kind, a port, and for public SSH its user and public key (pasted, or a key file on this host); ADD writes it on the line. */

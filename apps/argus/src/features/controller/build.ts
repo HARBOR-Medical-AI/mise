@@ -59,32 +59,78 @@ export class TdBuildRun {
     const running = cluster.running;
     if (running !== null && running !== undefined) middle.append(this.running_make(cluster, running));
     else { const killed: HTMLElement | null = this.killed_make(cluster); if (killed !== null) middle.append(killed); }
+    middle.append(this.planSection_make(cluster));
+    return [this.strip_make(cluster), middle, this.stepLog_make(running ?? null)];
+  }
+
+  /**
+   * THE PLAN on BUILD: the kept plan's counts and resource groups, or why none is kept, with PLAN and BUILD · THROUGH RUN.
+   *
+   * @param cluster - The cluster.
+   * @returns The section.
+   */
+  private planSection_make(cluster: ClusterSummary): HTMLElement {
     const plan: HTMLElement = section_make('THE PLAN', 'tdc-plan', cluster.plan?.at ? `MADE ${cluster.plan.at.slice(0, 16).replace('T', ' ')}` : undefined);
     if (cluster.plan === null || cluster.plan === undefined) {
-      plan.append(el('p', 'tdc-prose', cluster.origin === 'adopted' ? 'No plan kept here. PLAN, under the tasks tier, plans against the adopted state; an apply is refused.' : 'No plan yet. BUILD makes it at infra-plan, and nothing it makes bills.'));
+      const empty: string = cluster.origin === 'adopted'
+        ? 'No plan kept here. PLAN, under the tasks tier, plans against the adopted state; an apply is refused.'
+        : 'No plan yet. BUILD makes it at infra-plan, and nothing it makes bills.';
+      plan.append(el('p', 'tdc-prose', empty));
     } else {
-      const counts: HTMLElement = el('div', 'tdc-plan-counts');
-      const count = (label: string, value: number, tone: string, note?: string): HTMLElement => {
-        const box: HTMLElement = el('div', `tdc-plan-count tdc-plan-${tone}`);
-        box.append(el('span', 'tdc-plan-count-label', label), el('span', 'tdc-plan-count-value', String(value)));
-        if (note !== undefined) box.append(el('span', 'tdc-plan-count-note', note));
-        return box;
-      };
-      counts.append(count('TO CREATE', cluster.plan.create, 'create'), count('TO CHANGE', cluster.plan.change + cluster.plan.replace + cluster.plan.drift, 'change', cluster.plan.drift > 0 ? `${cluster.plan.drift} ORACLE-TAGS DRIFT · ${cluster.plan.change + cluster.plan.replace} REAL` : undefined), count('TO DESTROY', cluster.plan.destroy, 'destroy'));
-      const rows: HTMLElement = el('div', 'tdc-plan-rows');
-      const marks: Readonly<Record<string, string>> = { create: '+', change: '~', drift: '~', replace: '±', destroy: '−' };
-      for (const group of cluster.plan.groups.slice(0, 14)) {
-        rows.append(el('span', `tdc-plan-mark tdc-plan-${group.action}`, marks[group.action] ?? '?'), el('span', 'tdc-plan-kind', `${group.kind}${group.action === 'drift' ? ' · tag drift' : group.action === 'replace' ? ' · replaced' : ''}`), el('span', 'tdc-plan-n', String(group.count)), el('span', 'tdc-plan-names', group.names.slice(0, 4).join(' · ') + (group.names.length > 4 ? ` … ${group.names.length - 4} more` : '')));
-      }
-      plan.append(counts, rows);
+      plan.append(this.planCounts_make(cluster.plan), this.planRows_make(cluster.plan));
     }
     const commands: HTMLElement = el('div', 'tdc-commands');
     // loop: td-plan, td-build
     commands.append(this.face.linePill_make('PLAN', LINES.plan(cluster.name), 'plain', cluster.refused?.['plan']), el('span', 'tdc-flex'), this.face.linePill_make('BUILD · THROUGH RUN', LINES.build(cluster.name), 'bill', cluster.refused?.['build']));
     plan.append(commands);
-    middle.append(plan);
+    return plan;
+  }
 
-    return [this.strip_make(cluster), middle, this.stepLog_make(running ?? null)];
+  /**
+   * The three count boxes of a kept plan: TO CREATE, TO CHANGE (with tag drift noted), and TO DESTROY.
+   *
+   * @param plan - The cluster's kept plan.
+   * @returns The counts row.
+   */
+  private planCounts_make(plan: NonNullable<ClusterSummary['plan']>): HTMLElement {
+    const counts: HTMLElement = el('div', 'tdc-plan-counts');
+    const count_make = (label: string, value: number, tone: string, note?: string): HTMLElement => {
+      const box: HTMLElement = el('div', `tdc-plan-count tdc-plan-${tone}`);
+      box.append(el('span', 'tdc-plan-count-label', label), el('span', 'tdc-plan-count-value', String(value)));
+      if (note !== undefined) box.append(el('span', 'tdc-plan-count-note', note));
+      return box;
+    };
+    const driftNote: string | undefined = plan.drift > 0 ? `${plan.drift} ORACLE-TAGS DRIFT · ${plan.change + plan.replace} REAL` : undefined;
+    counts.append(
+      count_make('TO CREATE', plan.create, 'create'),
+      count_make('TO CHANGE', plan.change + plan.replace + plan.drift, 'change', driftNote),
+      count_make('TO DESTROY', plan.destroy, 'destroy'),
+    );
+    return counts;
+  }
+
+  /**
+   * The resource groups of a kept plan, up to 14 rows.
+   *
+   * @param plan - The cluster's kept plan.
+   * @returns The rows element.
+   */
+  private planRows_make(plan: NonNullable<ClusterSummary['plan']>): HTMLElement {
+    const rows: HTMLElement = el('div', 'tdc-plan-rows');
+    const marks: Readonly<Record<string, string>> = { create: '+', change: '~', drift: '~', replace: '±', destroy: '−' };
+    const suffixes: Readonly<Record<string, string>> = { drift: ' · tag drift', replace: ' · replaced' };
+    for (const group of plan.groups.slice(0, 14)) {
+      const mark: string = Object.hasOwn(marks, group.action) ? (marks[group.action] as string) : '?';
+      const suffix: string = Object.hasOwn(suffixes, group.action) ? (suffixes[group.action] as string) : '';
+      const more: string = group.names.length > 4 ? ` … ${group.names.length - 4} more` : '';
+      rows.append(
+        el('span', `tdc-plan-mark tdc-plan-${group.action}`, mark),
+        el('span', 'tdc-plan-kind', `${group.kind}${suffix}`),
+        el('span', 'tdc-plan-n', String(group.count)),
+        el('span', 'tdc-plan-names', group.names.slice(0, 4).join(' · ') + more),
+      );
+    }
+    return rows;
   }
 
   /**

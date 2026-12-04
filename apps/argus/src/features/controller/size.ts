@@ -17,7 +17,7 @@ import type { ClusterSizeModel, ClusterSpecModel, ClusterSummary } from '@fnndsc
 
 import type { TdFace } from './face.js';
 import { NEW_KEY } from './hooks.js';
-import { HOURS_PER_MONTH, LINES, money_text, nameRefusal_derive, newLine_build, sizeCost_compute, spec_copy, sizeFit_compute, zoneShort_format } from './model.js';
+import { HOURS_PER_MONTH, LINES, money_text, nameRefusal_derive, newLine_build, sizeCost_compute, spec_copy, sizeFit_compute, zoneShort_format, type ZoneFitLook } from './model.js';
 import { el } from '../takeover/el.js';
 import { section_make } from '../takeover/sections.js';
 
@@ -152,7 +152,7 @@ export class TdSizing {
 
   public size_make(cluster: ClusterSummary | null): HTMLElement[] {
     const existing: boolean = cluster !== null;
-    if (existing && cluster?.spec !== null && cluster?.spec !== undefined && (this.levers === null || this.face.current !== NEW_KEY)) this.levers = spec_copy(cluster.spec);
+    this.levers_sync(cluster);
     const levers: HTMLElement = section_make(existing ? `THE SPEC OF ${cluster?.name.toUpperCase()}` : 'A NEW TRUSTED DOMAIN', 'tdc-col-levers');
     if (this.size === null || this.levers === null) {
       levers.append(el('p', 'tdc-prose tdc-quiet', 'reading what a cluster is sized against: cluster size'));
@@ -160,52 +160,82 @@ export class TdSizing {
     }
     const spec: ClusterSpecModel = this.levers;
     const size: ClusterSizeModel = this.size;
-    if (!existing) {
-      const nameRow: HTMLElement = el('div', 'tdc-name-row');
-      const label: HTMLElement = el('label', 'tdc-pair-label', 'NAME');
-      const input: HTMLInputElement = el('input', 'tdc-name-input');
-      input.id = 'tdc-new-name';
-      label.setAttribute('for', input.id);
-      input.value = this.newName;
-      input.placeholder = 'a DNS label, as quay';
-      input.spellcheck = false;
-      input.addEventListener('input', (): void => { this.newName = input.value.trim(); this.sized_redraw(); });
-      nameRow.append(label, input);
-      levers.append(nameRow);
-    } else {
-      levers.append(el('p', 'tdc-prose tdc-quiet', 'A cluster\'s spec is written once, by cluster new. These are its sizes, against the region now; + NEW sizes another.'));
-    }
-    levers.append(this.families_make(spec, size, existing));
-    if (!existing) levers.append(this.zones_make(size));
-    const slider = (id: string, name: string, min: number, max: number, step: number, read: () => number, write: (value: number) => void, note?: string): HTMLElement => this.slider_make(existing, id, name, min, max, step, read, write, note);
-    const maxVcpu: number = size.cores === null ? 64 : Math.min(size.cores.max * size.vcpuPerCore, 128);
-    const maxGib: number = size.memoryGib === null ? 512 : Math.min(size.memoryGib.max, 1024);
-    const group = (title: string, rows: HTMLElement[]): HTMLElement => {
-      const box: HTMLElement = el('div', 'tdc-lever-group');
-      box.append(el('span', 'tdc-section-title', title), ...rows);
-      return box;
-    };
     levers.append(
-      group('CONTROL PLANE', [
-        slider('pc', 'NODES', 3, 3, 1, (): number => spec.controlPlane.count, (): void => {}, 'ONE PER ZONE · FIXED'),
-        slider('pv', 'vCPU EACH', 4, maxVcpu, 2, (): number => spec.controlPlane.vcpu, (value: number): void => { spec.controlPlane.vcpu = value; }),
-        slider('pr', 'GiB EACH', 16, maxGib, 4, (): number => spec.controlPlane.ramGib, (value: number): void => { spec.controlPlane.ramGib = value; }),
-      ]),
-      group('WORKERS', [
-        slider('wc', 'NODES', 0, 12, 1, (): number => spec.workers.count, (value: number): void => { spec.workers.count = value; }, '0 · COMPACT'),
-        slider('wv', 'vCPU EACH', 4, maxVcpu, 2, (): number => spec.workers.vcpu, (value: number): void => { spec.workers.vcpu = value; }),
-        slider('wr', 'GiB EACH', 16, maxGib, 8, (): number => spec.workers.ramGib, (value: number): void => { spec.workers.ramGib = value; }),
-      ]),
-      group('CHRIS', [
-        slider('cd', 'DATA GiB', 20, 2000, 10, (): number => spec.chris.dataGib, (value: number): void => { spec.chris.dataGib = value; }, 'GROWS LATER · NEVER SHRINKS'),
-        slider('cb', 'DATABASE GiB', 5, 200, 5, (): number => spec.chris.databaseGib, (value: number): void => { spec.chris.databaseGib = value; }, 'FIXED AFTER THE FIRST DEPLOY'),
-      ]),
+      existing ? el('p', 'tdc-prose tdc-quiet', 'A cluster\'s spec is written once, by cluster new. These are its sizes, against the region now; + NEW sizes another.') : this.nameRow_make(),
+      this.families_make(spec, size, existing),
     );
+    if (!existing) levers.append(this.zones_make(size));
+    levers.append(...this.leverGroups_make(spec, size, existing));
     const fit: HTMLElement = section_make(`FIT · ${spec.family} PER ZONE, AS SIZED`, 'tdc-col-fit', `FROM ${size.region} · READ ${this.sizeReadAt?.slice(11, 16) ?? '…'} UTC`);
     const cost: HTMLElement = section_make('COST · PER HOUR, FROM THE PRICE LIST', 'tdc-col-cost');
     this.fit_fill(fit);
     this.cost_fill(cost, !existing);
     return [levers, fit, cost];
+  }
+
+  /**
+   * Copies an existing cluster's spec onto the levers when showing a standing cluster.
+   *
+   * @param cluster - The cluster, or null on + NEW.
+   */
+  private levers_sync(cluster: ClusterSummary | null): void {
+    if (cluster?.spec == null) return;
+    if (this.levers === null || this.face.current !== NEW_KEY) this.levers = spec_copy(cluster.spec);
+  }
+
+  /**
+   * Builds the NAME input row for a new cluster on SIZE.
+   *
+   * @returns The row element.
+   */
+  private nameRow_make(): HTMLElement {
+    const nameRow: HTMLElement = el('div', 'tdc-name-row');
+    const label: HTMLElement = el('label', 'tdc-pair-label', 'NAME');
+    const input: HTMLInputElement = el('input', 'tdc-name-input');
+    input.id = 'tdc-new-name';
+    label.setAttribute('for', input.id);
+    input.value = this.newName;
+    input.placeholder = 'a DNS label, as quay';
+    input.spellcheck = false;
+    input.addEventListener('input', (): void => { this.newName = input.value.trim(); this.sized_redraw(); });
+    nameRow.append(label, input);
+    return nameRow;
+  }
+
+  /**
+   * Builds the three lever groups on SIZE: CONTROL PLANE, WORKERS and CHRIS.
+   *
+   * @param spec - The spec on the levers.
+   * @param size - What the region offers.
+   * @param existing - Whether the cluster stands.
+   * @returns The three group boxes.
+   */
+  private leverGroups_make(spec: ClusterSpecModel, size: ClusterSizeModel, existing: boolean): HTMLElement[] {
+    const slider_build = (id: string, name: string, min: number, max: number, step: number, read: () => number, write: (value: number) => void, note?: string): HTMLElement =>
+      this.slider_make(existing, id, name, min, max, step, read, write, note);
+    const maxVcpu: number = size.cores === null ? 64 : Math.min(size.cores.max * size.vcpuPerCore, 128);
+    const maxGib: number = size.memoryGib === null ? 512 : Math.min(size.memoryGib.max, 1024);
+    const group_make = (title: string, rows: HTMLElement[]): HTMLElement => {
+      const box: HTMLElement = el('div', 'tdc-lever-group');
+      box.append(el('span', 'tdc-section-title', title), ...rows);
+      return box;
+    };
+    return [
+      group_make('CONTROL PLANE', [
+        slider_build('pc', 'NODES', 3, 3, 1, (): number => spec.controlPlane.count, (): void => {}, 'ONE PER ZONE · FIXED'),
+        slider_build('pv', 'vCPU EACH', 4, maxVcpu, 2, (): number => spec.controlPlane.vcpu, (value: number): void => { spec.controlPlane.vcpu = value; }),
+        slider_build('pr', 'GiB EACH', 16, maxGib, 4, (): number => spec.controlPlane.ramGib, (value: number): void => { spec.controlPlane.ramGib = value; }),
+      ]),
+      group_make('WORKERS', [
+        slider_build('wc', 'NODES', 0, 12, 1, (): number => spec.workers.count, (value: number): void => { spec.workers.count = value; }, '0 · COMPACT'),
+        slider_build('wv', 'vCPU EACH', 4, maxVcpu, 2, (): number => spec.workers.vcpu, (value: number): void => { spec.workers.vcpu = value; }),
+        slider_build('wr', 'GiB EACH', 16, maxGib, 8, (): number => spec.workers.ramGib, (value: number): void => { spec.workers.ramGib = value; }),
+      ]),
+      group_make('CHRIS', [
+        slider_build('cd', 'DATA GiB', 20, 2000, 10, (): number => spec.chris.dataGib, (value: number): void => { spec.chris.dataGib = value; }, 'GROWS LATER · NEVER SHRINKS'),
+        slider_build('cb', 'DATABASE GiB', 5, 200, 5, (): number => spec.chris.databaseGib, (value: number): void => { spec.chris.databaseGib = value; }, 'FIXED AFTER THE FIRST DEPLOY'),
+      ]),
+    ];
   }
 
   private sized_redraw(): void {
@@ -220,21 +250,47 @@ export class TdSizing {
     section.querySelectorAll('.tdc-zone').forEach((node: Element): void => node.remove());
     if (this.size === null || this.levers === null) return;
     for (const zone of sizeFit_compute(this.size, this.levers, this.newName || this.face.current || 'new')) {
-      const box: HTMLElement = el('div', `tdc-zone${zone.fits === false ? ' tdc-zone-bad' : zone.tightest ? ' tdc-zone-tight' : ''}`);
-      const head: HTMLElement = el('div', 'tdc-zone-head');
-      head.append(el('span', 'tdc-zone-name', zoneShort_format(zone.zone)), el('span', 'tdc-zone-verdict', zone.fits === null ? 'NOT SAID' : zone.fits ? (zone.tightest ? 'FITS · TIGHTEST' : 'FITS') : 'DOES NOT FIT'));
-      const bar = (needed: number, free: number | null, unit: string): HTMLElement => {
-        const row: HTMLElement = el('div', 'tdc-zone-bar');
-        const track: HTMLElement = el('div', 'tdc-zone-track');
-        const take: HTMLElement = el('div', 'tdc-zone-take');
-        take.style.width = free === null || free <= 0 ? '0%' : `${Math.min(100, (needed / free) * 100)}%`;
-        track.append(take);
-        row.append(el('span', 'tdc-zone-unit', unit), track, el('span', 'tdc-zone-text', `${needed} OF ${free ?? '?'}`));
-        return row;
-      };
-      box.append(head, bar(zone.coresNeeded, zone.coresFree, 'CORES'), bar(zone.memoryNeeded, zone.memoryFree, 'GiB'), el('span', 'tdc-zone-nodes', zone.nodes.join(' · ') || 'nothing placed'));
-      section.append(box);
+      section.append(this.zoneBox_make(zone));
     }
+  }
+
+  /**
+   * Builds one zone's fit box on SIZE: its verdict, cores and memory bars, and placed nodes.
+   *
+   * @param zone - The zone's computed fit.
+   * @returns The zone box.
+   */
+  private zoneBox_make(zone: ZoneFitLook): HTMLElement {
+    const tone: string = zone.fits === false ? ' tdc-zone-bad' : zone.tightest ? ' tdc-zone-tight' : '';
+    const verdict: string = zone.fits === null ? 'NOT SAID' : !zone.fits ? 'DOES NOT FIT' : zone.tightest ? 'FITS · TIGHTEST' : 'FITS';
+    const box: HTMLElement = el('div', `tdc-zone${tone}`);
+    const head: HTMLElement = el('div', 'tdc-zone-head');
+    head.append(el('span', 'tdc-zone-name', zoneShort_format(zone.zone)), el('span', 'tdc-zone-verdict', verdict));
+    box.append(
+      head,
+      this.zoneBar_make(zone.coresNeeded, zone.coresFree, 'CORES'),
+      this.zoneBar_make(zone.memoryNeeded, zone.memoryFree, 'GiB'),
+      el('span', 'tdc-zone-nodes', zone.nodes.join(' · ') || 'nothing placed'),
+    );
+    return box;
+  }
+
+  /**
+   * Builds one capacity bar (CORES or GiB) inside a zone fit box.
+   *
+   * @param needed - How much the placed nodes need.
+   * @param free - How much the zone has free, or null when unread.
+   * @param unit - The unit label (`CORES` or `GiB`).
+   * @returns The bar row.
+   */
+  private zoneBar_make(needed: number, free: number | null, unit: string): HTMLElement {
+    const row: HTMLElement = el('div', 'tdc-zone-bar');
+    const track: HTMLElement = el('div', 'tdc-zone-track');
+    const take: HTMLElement = el('div', 'tdc-zone-take');
+    take.style.width = free === null || free <= 0 ? '0%' : `${Math.min(100, (needed / free) * 100)}%`;
+    track.append(take);
+    row.append(el('span', 'tdc-zone-unit', unit), track, el('span', 'tdc-zone-text', `${needed} OF ${free ?? '?'}`));
+    return row;
   }
 
   private cost_fill(section: HTMLElement, committing: boolean): void {

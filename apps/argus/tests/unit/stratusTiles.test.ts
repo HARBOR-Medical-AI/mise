@@ -6,7 +6,7 @@
  * lead with a cluster gone wrong in red, and CAPACITY from `capacity`,
  * teaching the line that names a family when there is none.
  */
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import { limitShort_format, money_text, stratusTiles_make, vmScript_find, zoneShort_format, type StratusTileHooks } from '../../src/compositions/stratus/tiles.js';
 import type { ExecuteOutcome } from '../../src/calypso/client.js';
 import type { VmStatusRow } from '@fnndsc/menu';
@@ -124,6 +124,25 @@ describe('the stratus tiles', () => {
     // With no library answer the tile still stands, empty.
     const none = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY }, []))();
     expect(none.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
+    const malformed = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY, 'ls /scripts': [{}] }, []))();
+    expect(malformed.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
+    // When steps_build throws on the first script of two, the per-script recovery keeps its texts and reads the second.
+    const twoScripts: Record<string, unknown> = {
+      'cluster status': CLUSTERS, capacity: CAPACITY, 'vm status': VM_STATUS, 'vm cost': VM_COST,
+      'ls /scripts': [{ path: '/scripts', items: [{ name: 'mine', type: 'dir' }] }],
+      'ls /scripts/mine': [{ path: '/scripts/mine', items: [{ name: 'first.mise', type: 'script' }, { name: 'second.mise', type: 'script' }] }],
+      'play /scripts/mine/first.mise --status': { manifest: 'first', lines: [{ number: 1, text: 'vm new store --net n --vcpu 2 --memory 8 --disk 50 --data 50 --os ubuntu-26.04', state: 'done', detail: '' }] },
+      'play /scripts/mine/second.mise --status': { manifest: 'second', lines: [{ number: 1, text: 'net new n --cidr 10.0.0.0/16', state: 'done', detail: '' }] },
+    };
+    const atSpy = jest.spyOn(Array.prototype, 'at').mockImplementationOnce(() => {
+      throw new Error('steps_build boom');
+    });
+    const recovered = await stratusTiles_make(hooks_make(twoScripts, []))();
+    atSpy.mockRestore();
+    expect(recovered.afterFiles[1]!.rows.map((r) => [r.text, r.errored])).toEqual([
+      ['first  MINE  NOT READ', false],
+      ['second  MINE  1 DONE', false],
+    ]);
   });
 
   it('a cluster found in the tenancy and not adopted reads its condition in place of a last step, and one with nothing left reads GONE and is counted apart', async () => {
