@@ -8,7 +8,6 @@
  *
  * Key components:
  * - storeCommand: the declaration.
- * - builtin_store: the declaration run over words already split.
  *
  * @module
  */
@@ -30,7 +29,6 @@ import {
 import { errorStack, type Result } from '@fnndsc/fond';
 import { exitCode_set } from '../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../core/commandDeclaration.js';
-import { declaredCommand_run } from '../core/commandParse.js';
 
 /**
  * Renders a store fetch failure as an error envelope, draining the reason the
@@ -172,18 +170,3 @@ export const storeCommand = command_declare({
   },
   handler: store_run,
 });
-
-/**
- * `store` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `store`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_store(['search', 'dicom']);
- * ```
- */
-export async function builtin_store(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(storeCommand, args);
-}

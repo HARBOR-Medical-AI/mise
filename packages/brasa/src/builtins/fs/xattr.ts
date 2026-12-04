@@ -9,11 +9,10 @@
  *
  * Key components:
  * - setfattrCommand, getfattrCommand: the declarations.
- * - builtin_setfattr, builtin_getfattr: each declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_setfattr(['-n', 'tag', '-v', 'urgent', 'feed_12']);
+ * await declaredCommand_run(setfattrCommand, ['-n', 'tag', '-v', 'urgent', 'feed_12']);
  * ```
  *
  * Dependencies: cumin's tag calls; the target and dump words (`xattr.args.ts`).
@@ -28,7 +27,6 @@ import chalk from 'chalk';
 import { error_stripDebugPrefix } from '../utils.js';
 import { xattr_render } from './xattr.args.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { commandUsage_render } from '../../core/commandUsage.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 
@@ -117,21 +115,6 @@ export const getfattrCommand = command_declare({
   holds: [],
   handler: getfattr_run,
 });
-
-/**
- * `getfattr` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `getfattr`.
- * @returns The tags, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_getfattr(['feed_12']);
- * ```
- */
-export async function builtin_getfattr(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(getfattrCommand, args);
-}
 
 /** What a `setfattr` line may hold. */
 const SETFATTR_GRAMMAR = {
@@ -227,18 +210,3 @@ export const setfattrCommand = command_declare({
   },
   handler: setfattr_run,
 });
-
-/**
- * `setfattr` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `setfattr`.
- * @returns An envelope, empty on success, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_setfattr(['-x', 'tag', 'feed_12']);
- * ```
- */
-export async function builtin_setfattr(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(setfattrCommand, args);
-}

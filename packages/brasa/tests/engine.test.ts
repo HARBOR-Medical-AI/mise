@@ -124,7 +124,6 @@ jest.unstable_mockModule('../src/lib/wildcard.js', () => ({ shellWords_expand: j
 const mockHelpRender = jest.fn((cmd: string) => `HELP:${cmd}\n`);
 const mockHasHelpFlag = jest.fn(() => false);
 jest.unstable_mockModule('../src/builtins/help.js', () => ({
-  builtin_help: jest.fn(),
   helpCommand: wordsStandIn_make('help', jest.fn()),
   help_render: mockHelpRender,
   commandHelp_get: jest.fn(() => 'known help'),

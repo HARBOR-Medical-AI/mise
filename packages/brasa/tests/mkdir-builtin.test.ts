@@ -10,6 +10,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { MemoryVfsProvider, VFSDispatcher, errorStack, vfs_okPresent, type VFSProvider, type MemorySeed } from '@fnndsc/fond';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: jest.fn(async () => ({ user: 'chris', URL: 'x', folder: '/home/chris' })),
@@ -35,7 +36,8 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   }),
 }));
 
-const { builtin_mkdir, mkdirCommand } = await import('../src/builtins/fs/mkdir.js');
+const { mkdirCommand } = await import('../src/builtins/fs/mkdir.js');
+const mkdir_words = words_run(mkdirCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
 
@@ -74,13 +76,13 @@ beforeEach(() => {
 
 describe('mkdir', () => {
   it('refuses a line with no arguments', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir([]);
+    const envelope: CommandEnvelope = await mkdir_words([]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('mkdir: missing operand <paths>');
   });
 
   it('makes a folder and invalidates its parent\'s listing', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['newdir']);
+    const envelope: CommandEnvelope = await mkdir_words(['newdir']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('/home/chris/newdir');
     expect(envelope.model?.kind).toBe('fs.mkdir');
@@ -91,15 +93,15 @@ describe('mkdir', () => {
   it('with -p, forgets every listing above the folder up to the first that already held its child', async () => {
     kept.set('/home', [{ name: 'chris' }]);
     kept.set('/home/chris', [{ name: 'here' }]);                  // listed before x was made
-    const envelope: CommandEnvelope = await builtin_mkdir(['-p', 'x/a/b']);
+    const envelope: CommandEnvelope = await mkdir_words(['-p', 'x/a/b']);
     expect(envelope.status).toBe('ok');
     expect(mockInvalidate.mock.calls.map((c) => c[0])).toEqual(['/home/chris/x/a', '/home/chris/x', '/home/chris']);
   });
 
   it('refuses an option it does not have by name, making nothing', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['-v', 'x']);
+    const envelope: CommandEnvelope = await mkdir_words(['-v', 'x']);
     expect(envelope.renderedErr).toContain("mkdir: invalid option -- 'v'");
-    expect((await builtin_mkdir(['--mode=700', 'x'])).renderedErr).toContain("mkdir: unrecognized option '--mode'");
+    expect((await mkdir_words(['--mode=700', 'x'])).renderedErr).toContain("mkdir: unrecognized option '--mode'");
     expect(await itemNames_list('/home/chris')).not.toContain('x:dir');
   });
 
@@ -112,42 +114,42 @@ describe('mkdir', () => {
   it('mkdir -p a/b/c makes the three folders and nothing named after an option word', async () => {
     for (const line of [['-p', 'a/b/c'], ['--parents', 'a/b/c'], ['a/b/c', '-p']]) {
       filesystem_reset();
-      const envelope: CommandEnvelope = await builtin_mkdir(line);
+      const envelope: CommandEnvelope = await mkdir_words(line);
       expect(envelope.status).toBe('ok');
       expect(await itemNames_list('/home/chris/a/b')).toEqual(['c:dir']);
       expect((await itemNames_list('/home/chris')).filter((name: string): boolean => name.startsWith('-'))).toEqual([]);
     }
     filesystem_reset();
-    expect((await builtin_mkdir(['-px', 'a'])).renderedErr).toContain("mkdir: invalid option -- 'x'");
-    expect((await builtin_mkdir(['--parent', 'a'])).status).toBe('error');
+    expect((await mkdir_words(['-px', 'a'])).renderedErr).toContain("mkdir: invalid option -- 'x'");
+    expect((await mkdir_words(['--parent', 'a'])).status).toBe('error');
     expect((await itemNames_list('/home/chris')).filter((name: string): boolean => name === 'a:dir' || name.startsWith('-'))).toEqual([]);
   });
 
   it('mkdir -- -p is the one way to make a folder named -p', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['--', '-p']);
+    const envelope: CommandEnvelope = await mkdir_words(['--', '-p']);
     expect(envelope.status).toBe('ok');
     expect(await itemNames_list('/home/chris')).toContain('-p:dir');
     expect(await itemNames_list('/home/chris/-p')).toEqual([]);
   });
 
   it('without -p, a missing parent is No such file or directory', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['a/b']);
+    const envelope: CommandEnvelope = await mkdir_words(['a/b']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("mkdir: cannot create directory 'a/b': No such file or directory");
   });
 
   it.each([[true], [false]])('with -p, missing parents are made along the way (one step: %s)', async (oneStep: boolean) => {
     filesystem_reset(oneStep);
-    const envelope: CommandEnvelope = await builtin_mkdir(['-p', 'a/b/c']);
+    const envelope: CommandEnvelope = await mkdir_words(['-p', 'a/b/c']);
     expect(envelope.status).toBe('ok');
     expect(await itemNames_list('/home/chris/a/b')).toEqual(['c:dir']);
   });
 
   it('without -p, an existing folder is File exists; with -p it is done', async () => {
-    const plain: CommandEnvelope = await builtin_mkdir(['here']);
+    const plain: CommandEnvelope = await mkdir_words(['here']);
     expect(plain.status).toBe('error');
     expect(plain.renderedErr).toContain("mkdir: cannot create directory 'here': File exists");
-    const parents: CommandEnvelope = await builtin_mkdir(['-p', 'here']);
+    const parents: CommandEnvelope = await mkdir_words(['-p', 'here']);
     expect(parents.status).toBe('ok');
     expect(parents.rendered).toBe('');
   });
@@ -155,12 +157,12 @@ describe('mkdir', () => {
   it.each([[true], [false]])('makes no folder over a file, nor beneath one, -p or not (one step: %s)', async (oneStep: boolean) => {
     filesystem_reset(oneStep);
     for (const args of [['a.txt'], ['-p', 'a.txt']]) {
-      const over: CommandEnvelope = await builtin_mkdir(args);
+      const over: CommandEnvelope = await mkdir_words(args);
       expect(over.status).toBe('error');
       expect(over.renderedErr).toContain("mkdir: cannot create directory 'a.txt': File exists");
     }
     for (const args of [['a.txt/sub'], ['-p', 'a.txt/sub/deeper']]) {
-      const beneath: CommandEnvelope = await builtin_mkdir(args);
+      const beneath: CommandEnvelope = await mkdir_words(args);
       expect(beneath.status).toBe('error');
       expect(beneath.renderedErr).toContain(`mkdir: cannot create directory '${args[args.length - 1]}': Not a directory`);
     }
@@ -172,19 +174,19 @@ describe('mkdir', () => {
     // The listing shows `here` as a folder; the mount's proof found a folder and a file sharing it, or could not say.
     for (const held of [{ kind: 'ambiguous', holders: ['dir', 'file'] }, null] as const) {
       (state.store as Partial<VFSProvider>).mkdirTree = async () => ({ ok: false, errno: 'EEXIST', held });
-      const twins: CommandEnvelope = await builtin_mkdir(['-p', 'here']);
+      const twins: CommandEnvelope = await mkdir_words(['-p', 'here']);
       expect(twins.status).toBe('error');
       expect(twins.renderedErr).toContain("mkdir: cannot create directory 'here': File exists");
     }
     (state.store as Partial<VFSProvider>).mkdirTree = async () => ({ ok: false, errno: 'EEXIST', held: { kind: 'held', holder: 'dir' } });
-    expect((await builtin_mkdir(['-p', 'here'])).status).toBe('ok');
+    expect((await mkdir_words(['-p', 'here'])).status).toBe('ok');
   });
 
   it('a folder there whose maker is not known (the store did not answer) is said as there, never created, and is no failure', async () => {
     (state.store as Partial<VFSProvider>).mkdir = async () => vfs_okPresent(true);
     (state.store as Partial<VFSProvider>).mkdirTree = async () => vfs_okPresent(true);
     for (const args of [['raced'], ['-p', 'raced/deeper']]) {
-      const envelope: CommandEnvelope = await builtin_mkdir(args);
+      const envelope: CommandEnvelope = await mkdir_words(args);
       const shown: string = `/home/chris/${args[args.length - 1]}`;
       expect(envelope.status).toBe('ok');
       expect(envelope.rendered).toContain(`Directory there: ${shown} (CUBE did not answer the request to make it: who made it is not known)`);
@@ -194,7 +196,7 @@ describe('mkdir', () => {
   });
 
   it('says each path\'s refusal without abandoning the rest', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['a.txt', 'b']);
+    const envelope: CommandEnvelope = await mkdir_words(['a.txt', 'b']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('File exists');
     expect(await itemNames_list('/home/chris')).toContain('b:dir');
@@ -203,16 +205,16 @@ describe('mkdir', () => {
 
 describe('mkdir inside a projection (/proc/tags)', () => {
   it('makes a folder through the projection, never the store', async () => {
-    const envelope: CommandEnvelope = await builtin_mkdir(['/proc/tags/new']);
+    const envelope: CommandEnvelope = await mkdir_words(['/proc/tags/new']);
     expect(envelope.status).toBe('ok');
     expect(await itemNames_list('/proc/tags')).toContain('new:dir');
     expect(await itemNames_list('/')).not.toContain('proc:dir');
   });
 
   it("says the projection's refusal in mkdir's words, and takes an existing folder as done under -p", async () => {
-    const refused: CommandEnvelope = await builtin_mkdir(['/proc/tags/qc']);
+    const refused: CommandEnvelope = await mkdir_words(['/proc/tags/qc']);
     expect(refused.renderedErr).toContain("mkdir: cannot create directory '/proc/tags/qc': File exists");
-    const existing: CommandEnvelope = await builtin_mkdir(['-p', '/proc/tags/qc']);
+    const existing: CommandEnvelope = await mkdir_words(['-p', '/proc/tags/qc']);
     expect(existing.status).toBe('ok');
   });
 });

@@ -42,7 +42,6 @@ import chalk from 'chalk';
 
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { storePath_resolve } from '../utils.js';
 
@@ -123,21 +122,6 @@ export const dcmCommand = command_declare({
   holds: [],
   handler: dcm_run,
 });
-
-/**
- * `dcm` over words already split: the declaration's parse and handler.
- *
- * @param args - The subcommand and its words.
- * @returns An envelope with the rendered text and the typed model, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_dcm(['series', '.']);
- * ```
- */
-export async function builtin_dcm(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(dcmCommand, args);
-}
 
 /**
  * `dcm series <folder>`: the folder as a series.

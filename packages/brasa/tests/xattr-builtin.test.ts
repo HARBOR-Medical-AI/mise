@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 type Tags = { ok: boolean; value?: Array<{ id: number; name: string; color: string }> };
 const mockList = jest.fn<(feedId: number) => Promise<Tags>>();
@@ -24,7 +25,9 @@ jest.unstable_mockModule('../src/builtins/utils.js', () => ({
   error_stripDebugPrefix: (message: string): string => message.replace(/^\[[^\]]*\]\s*\|\s*/, ''),
 }));
 
-const { builtin_getfattr, builtin_setfattr, getfattrCommand, setfattrCommand } = await import('../src/builtins/fs/xattr.js');
+const { getfattrCommand, setfattrCommand } = await import('../src/builtins/fs/xattr.js');
+const getfattr_words = words_run(getfattrCommand);
+const setfattr_words = words_run(setfattrCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { declaredWord_complete } = await import('../src/lib/completer/declared.js');
@@ -42,9 +45,9 @@ describe('the tag lines, parsed against their declarations', () => {
   });
 
   it('setfattr: a line that neither sets nor removes, both, or sets without a value, is refused with the usage', async () => {
-    expect((await builtin_setfattr(['feed_12'])).renderedErr).toContain('setfattr: -n tag or -x tag is needed; usage: setfattr ');
-    expect((await builtin_setfattr(['-n', 'tag', '-x', 'tag', 'feed_12'])).renderedErr).toContain('-n sets and -x removes; give one');
-    expect((await builtin_setfattr(['-n', 'tag', 'feed_12'])).renderedErr).toContain('-n tag needs -v <value>');
+    expect((await setfattr_words(['feed_12'])).renderedErr).toContain('setfattr: -n tag or -x tag is needed; usage: setfattr ');
+    expect((await setfattr_words(['-n', 'tag', '-x', 'tag', 'feed_12'])).renderedErr).toContain('-n sets and -x removes; give one');
+    expect((await setfattr_words(['-n', 'tag', 'feed_12'])).renderedErr).toContain('-n tag needs -v <value>');
     expect(mockAdd).not.toHaveBeenCalled();
   });
 
@@ -70,7 +73,7 @@ beforeEach(() => {
 describe('getfattr', () => {
   it("dumps each feed's tags with a model", async () => {
     mockList.mockResolvedValueOnce({ ok: true, value: [tag('urgent'), tag('review')] }).mockResolvedValueOnce({ ok: true, value: [] });
-    const envelope = await builtin_getfattr(['feed_12', '/proc/jobs/feed_13']);
+    const envelope = await getfattr_words(['feed_12', '/proc/jobs/feed_13']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toBe('# file: feed_12\ntag="urgent"\ntag="review"\n\n# file: /proc/jobs/feed_13\n');
     expect(mockList.mock.calls.map((c) => c[0])).toEqual([12, 13]);
@@ -78,49 +81,49 @@ describe('getfattr', () => {
   });
 
   it('refuses a path that names no feed, a bad invocation, and says the kernel\'s words on failure', async () => {
-    expect((await builtin_getfattr(['nowhere'])).rendered).toBe("getfattr: 'nowhere' does not name a feed\n");
+    expect((await getfattr_words(['nowhere'])).rendered).toBe("getfattr: 'nowhere' does not name a feed\n");
     // A line with no feed is refused by the parser, before anything is read.
-    expect((await builtin_getfattr([])).status).toBe('error');
+    expect((await getfattr_words([])).status).toBe('error');
     expect(mockList).not.toHaveBeenCalled();
     mockList.mockResolvedValueOnce({ ok: false });
     mockStackPop.mockReturnValueOnce({ type: 'error', message: 'Not connected to ChRIS.' });
-    expect((await builtin_getfattr(['feed_12'])).rendered).toBe('Not connected to ChRIS.\n');
+    expect((await getfattr_words(['feed_12'])).rendered).toBe('Not connected to ChRIS.\n');
   });
 });
 
 describe('setfattr', () => {
   it('hangs a tag on every feed named, silently', async () => {
-    const envelope = await builtin_setfattr(['-n', 'tag', '-v', 'urgent', 'feed_12', '13']);
+    const envelope = await setfattr_words(['-n', 'tag', '-v', 'urgent', 'feed_12', '13']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toBe('');
     expect(mockAdd.mock.calls).toEqual([[12, 'urgent'], [13, 'urgent']]);
   });
 
   it('takes one tag off, and refuses a value the feed does not wear', async () => {
-    expect((await builtin_setfattr(['-x', 'tag', '-v', 'urgent', 'feed_12'])).status).toBe('ok');
+    expect((await setfattr_words(['-x', 'tag', '-v', 'urgent', 'feed_12'])).status).toBe('ok');
     expect(mockRemove).toHaveBeenCalledWith(12, 'urgent');
     mockRemove.mockResolvedValueOnce({ ok: true, value: false });
-    expect((await builtin_setfattr(['-x', 'tag', '-v', 'absent', 'feed_12'])).rendered).toBe('setfattr: feed_12: tag="absent": No such attribute value\n');
+    expect((await setfattr_words(['-x', 'tag', '-v', 'absent', 'feed_12'])).rendered).toBe('setfattr: feed_12: tag="absent": No such attribute value\n');
   });
 
   it('takes every tag off with -x tag alone', async () => {
     mockList.mockResolvedValueOnce({ ok: true, value: [tag('a'), tag('b')] });
-    expect((await builtin_setfattr(['-x', 'tag', 'feed_12'])).status).toBe('ok');
+    expect((await setfattr_words(['-x', 'tag', 'feed_12'])).status).toBe('ok');
     expect(mockRemove.mock.calls).toEqual([[12, 'a'], [12, 'b']]);
   });
 
   it("refuses a bad target, a bad invocation, and passes the kernel's refusal on", async () => {
-    expect((await builtin_setfattr(['-n', 'tag', '-v', 'x', 'nowhere'])).rendered).toBe("setfattr: 'nowhere' does not name a feed\n");
+    expect((await setfattr_words(['-n', 'tag', '-v', 'x', 'nowhere'])).rendered).toBe("setfattr: 'nowhere' does not name a feed\n");
     // An attribute a feed lacks is refused by the parser, naming the one it has.
-    expect((await builtin_setfattr(['-n', 'color', '-v', 'x', 'feed_12'])).status).toBe('error');
+    expect((await setfattr_words(['-n', 'color', '-v', 'x', 'feed_12'])).status).toBe('error');
     expect(mockAdd).not.toHaveBeenCalled();
     mockAdd.mockResolvedValueOnce({ ok: false });
-    expect((await builtin_setfattr(['-n', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: could not add tag x\n');
+    expect((await setfattr_words(['-n', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: could not add tag x\n');
     // A tag that is not in the vocabulary: the kernel's words, the cure named.
     mockAdd.mockResolvedValueOnce({ ok: false });
     mockStackPop.mockReturnValueOnce({ type: 'error', message: '[feedTag_add      ] | x: No such tag (mkdir /proc/tags/x)' });
-    expect((await builtin_setfattr(['-n', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: x: No such tag (mkdir /proc/tags/x)\n');
+    expect((await setfattr_words(['-n', 'tag', '-v', 'x', 'feed_12'])).rendered).toBe('setfattr: feed_12: x: No such tag (mkdir /proc/tags/x)\n');
     mockList.mockResolvedValueOnce({ ok: false });
-    expect((await builtin_setfattr(['-x', 'tag', 'feed_12'])).rendered).toBe('setfattr: could not read the tags of feed 12\n');
+    expect((await setfattr_words(['-x', 'tag', 'feed_12'])).rendered).toBe('setfattr: could not read the tags of feed 12\n');
   });
 });

@@ -7,6 +7,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { MemoryVfsProvider, VFSDispatcher, errorStack, vfs_fail, vfs_ok, Ok, type HolderProof, type MemorySeed, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({ context_getSingle: jest.fn() }));
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: jest.fn(async () => '/home/chris') } }));
@@ -21,8 +22,10 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   listingCache_get: () => ({ cache_get: () => null, cache_set: jest.fn(), cache_invalidate: jest.fn(), cache_invalidateTree: jest.fn() }),
 }));
 
-const { builtin_cp } = await import('../src/builtins/fs/cp.js');
-const { builtin_mv } = await import('../src/builtins/fs/mv.js');
+const { cpCommand } = await import('../src/builtins/fs/cp.js');
+const cp_words = words_run(cpCommand);
+const { mvCommand } = await import('../src/builtins/fs/mv.js');
+const mv_words = words_run(mvCommand);
 const { shellWords_tokenize, shellWords_values } = await import('../src/lib/parser.js');
 
 const SEED: MemorySeed = { '/home/chris/a.txt': 'alpha', '/home/chris/b.txt': 'beta', '/home/chris/docs/in.txt': 'in', '/backup': null };
@@ -59,7 +62,7 @@ describe('several sources into one destination, proved a folder first', () => {
     ['nothing there', '/home/chris/c', "target '/home/chris/c': No such file or directory"],
     ['a file', '/home/chris/b.txt', "target '/home/chris/b.txt': Not a directory"],
   ])('%s: each verb refused whole, nothing asked of the store, both sources not done', async (_what: string, dest: string, said: string) => {
-    for (const [verb, run] of [['cp', builtin_cp], ['mv', builtin_mv]] as const) {
+    for (const [verb, run] of [['cp', cp_words], ['mv', mv_words]] as const) {
       const envelope: CommandEnvelope = await run(['/home/chris/a.txt', '/home/chris/docs/in.txt', dest]);
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain(`${verb}: ${said}`);
@@ -73,14 +76,14 @@ describe('several sources into one destination, proved a folder first', () => {
     const proved: Record<string, VfsOutcome<HolderProof>> = { '/home/chris/twin': vfs_ok({ kind: 'ambiguous', holders: ['dir', 'file'] }), '/home/chris/far': vfs_fail('EIO', 'CUBE answered 500') };
     const prove = store.holder_prove.bind(store);
     store.holder_prove = async (where: string): Promise<VfsOutcome<HolderProof>> => proved[where] ?? prove(where);
-    expect((await builtin_cp(['a.txt', 'b.txt', 'twin'])).renderedErr).toContain("cp: target '/home/chris/twin': a folder and a file share it; nothing was copied");
-    expect((await builtin_mv(['a.txt', 'b.txt', 'far'])).renderedErr).toContain("mv: target '/home/chris/far': CUBE answered 500; nothing was moved");
+    expect((await cp_words(['a.txt', 'b.txt', 'twin'])).renderedErr).toContain("cp: target '/home/chris/twin': a folder and a file share it; nothing was copied");
+    expect((await mv_words(['a.txt', 'b.txt', 'far'])).renderedErr).toContain("mv: target '/home/chris/far': CUBE answered 500; nothing was moved");
     expect(acts).toEqual([]);
   });
 
   it('a proof that throws refuses it too, each verb whole, saying why, nothing asked of the store', async () => {
     store.holder_prove = async (): Promise<VfsOutcome<HolderProof>> => { throw new Error('socket hang up'); };
-    for (const [verb, run] of [['cp', builtin_cp], ['mv', builtin_mv]] as const) {
+    for (const [verb, run] of [['cp', cp_words], ['mv', mv_words]] as const) {
       const envelope: CommandEnvelope = await run(['/home/chris/a.txt', '/home/chris/b.txt', '/backup']);
       expect(envelope.status).toBe('error');
       expect(envelope.renderedErr).toContain(`${verb}: target '/backup': could not be proved a folder (socket hang up); nothing was`);
@@ -90,7 +93,7 @@ describe('several sources into one destination, proved a folder first', () => {
   });
 
   it('a folder: each act is asked with the folder required', async () => {
-    expect((await builtin_cp(['a.txt', 'b.txt', 'docs'])).status).toBe('ok');
+    expect((await cp_words(['a.txt', 'b.txt', 'docs'])).status).toBe('ok');
     expect(acts.map((act: unknown[]) => act[3])).toEqual([expect.objectContaining({ intoFolder: true, name: 'a.txt' }), expect.objectContaining({ intoFolder: true, name: 'b.txt' })]);
     expect(await names_list('/home/chris/docs')).toEqual(['a.txt:file', 'b.txt:file', 'in.txt:file']);
   });
@@ -98,17 +101,17 @@ describe('several sources into one destination, proved a folder first', () => {
 
 describe('a target directory', () => {
   it('-t and --target-directory onto a file are refused, and nothing is asked', async () => {
-    expect((await builtin_cp(['--target-directory', 'b.txt', 'a.txt'])).renderedErr).toContain("cp: target '/home/chris/b.txt': Not a directory");
-    expect((await builtin_mv(['--target-directory', 'b.txt', 'a.txt'])).renderedErr).toContain("mv: target '/home/chris/b.txt': Not a directory");
-    expect((await builtin_cp(['-t', 'a.txt'])).renderedErr).toContain("cp: target '/home/chris/b.txt': Not a directory");
-    expect((await builtin_mv(['docs/in.txt', 'b.txt/'])).renderedErr).toContain("mv: target '/home/chris/b.txt': Not a directory");
+    expect((await cp_words(['--target-directory', 'b.txt', 'a.txt'])).renderedErr).toContain("cp: target '/home/chris/b.txt': Not a directory");
+    expect((await mv_words(['--target-directory', 'b.txt', 'a.txt'])).renderedErr).toContain("mv: target '/home/chris/b.txt': Not a directory");
+    expect((await cp_words(['-t', 'a.txt'])).renderedErr).toContain("cp: target '/home/chris/b.txt': Not a directory");
+    expect((await mv_words(['docs/in.txt', 'b.txt/'])).renderedErr).toContain("mv: target '/home/chris/b.txt': Not a directory");
     expect(acts).toEqual([]);
   });
 });
 
 describe('one source is handed over as written', () => {
   it('the destination is not joined here: the mount names the copy, by the name the source was written with', async () => {
-    expect((await builtin_cp(['a.txt', 'docs'])).status).toBe('ok');
+    expect((await cp_words(['a.txt', 'docs'])).status).toBe('ok');
     expect(acts).toEqual([['cp', '/home/chris/a.txt', '/home/chris/docs', expect.objectContaining({ name: 'a.txt' })]]);
     expect(acts[0]?.[3]).not.toHaveProperty('intoFolder');
     expect(await names_list('/home/chris/docs')).toEqual(['a.txt:file', 'in.txt:file']);
@@ -116,37 +119,37 @@ describe('one source is handed over as written', () => {
 
   it('`.` is named after the folder it stands for', async () => {
     filesystem_reset({ '/home/chris/a.txt': 'alpha', '/backup': null });
-    expect((await builtin_cp(['-r', '.', '/backup'])).status).toBe('ok');
+    expect((await cp_words(['-r', '.', '/backup'])).status).toBe('ok');
     expect(await names_list('/backup/chris')).toEqual(['a.txt:file']);
   });
 
   it('an absolute path ending in `.` or `..` is named after the folder it stands for', async () => {
     filesystem_reset({ '/home/chris/study/a.txt': 'alpha', '/home/chris/study/sub/b.txt': 'beta', '/backup': null });
-    expect((await builtin_cp(['-r', '/home/chris/study/.', '/backup'])).status).toBe('ok');
+    expect((await cp_words(['-r', '/home/chris/study/.', '/backup'])).status).toBe('ok');
     expect(await names_list('/backup/study')).toEqual(['a.txt:file', 'sub:dir']);
-    expect((await builtin_cp(['-r', '/home/chris/study/sub/..', '/home/chris'])).status).toBe('error');
+    expect((await cp_words(['-r', '/home/chris/study/sub/..', '/home/chris'])).status).toBe('error');
     expect(acts[1]?.[3]).toMatchObject({ name: 'study' });
-    expect((await builtin_cp(['-r', '/home/chris/study/sub/./', '/backup'])).status).toBe('ok');
+    expect((await cp_words(['-r', '/home/chris/study/sub/./', '/backup'])).status).toBe('ok');
     expect(await names_list('/backup/sub')).toEqual(['b.txt:file']);
   });
 });
 
 describe('cp -r docs backup, end to end', () => {
   it('backup absent: backup is the copy', async () => {
-    expect((await builtin_cp(['-r', 'docs', 'backup'])).status).toBe('ok');
+    expect((await cp_words(['-r', 'docs', 'backup'])).status).toBe('ok');
     expect(await names_list('/home/chris/backup')).toEqual(['in.txt:file']);
   });
 
   it('backup a folder: the copy is backup/docs', async () => {
     filesystem_reset({ ...SEED, '/home/chris/backup': null });
-    expect((await builtin_cp(['-r', 'docs', 'backup'])).status).toBe('ok');
+    expect((await cp_words(['-r', 'docs', 'backup'])).status).toBe('ok');
     expect(await names_list('/home/chris/backup')).toEqual(['docs:dir']);
     expect(await names_list('/home/chris/backup/docs')).toEqual(['in.txt:file']);
   });
 
   it('backup/docs a folder already: its children merge create-only, a held one said, never backup/docs/docs', async () => {
     filesystem_reset({ ...SEED, '/home/chris/docs/new.txt': 'new', '/home/chris/backup/docs/in.txt': 'kept' });
-    const envelope: CommandEnvelope = await builtin_cp(['-r', 'docs', 'backup']);
+    const envelope: CommandEnvelope = await cp_words(['-r', 'docs', 'backup']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('the first in.txt (already held: nothing is copied onto it)');
     expect(await names_list('/home/chris/backup/docs')).toEqual(['in.txt:file', 'new.txt:file']);
@@ -170,14 +173,14 @@ describe('a mount with its own verbs', () => {
   it('a one-tag rename is asked of it directly', async () => {
     const { mount, renames } = tags_mount();
     state.dispatcher.provider_register(mount);
-    expect((await builtin_mv(['/proc/tags/a', '/proc/tags/b'])).status).toBe('ok');
+    expect((await mv_words(['/proc/tags/a', '/proc/tags/b'])).status).toBe('ok');
     expect(renames).toEqual([['/proc/tags/a', '/proc/tags/b']]);
   });
 
   it('two tags into a third are refused up front, and nothing is renamed', async () => {
     const { mount, renames } = tags_mount();
     state.dispatcher.provider_register(mount);
-    expect((await builtin_mv(['/proc/tags/a', '/proc/tags/b', '/proc/tags/c'])).renderedErr).toContain("mv: target '/proc/tags/c': its mount does not take entries into a folder; nothing was moved");
+    expect((await mv_words(['/proc/tags/a', '/proc/tags/b', '/proc/tags/c'])).renderedErr).toContain("mv: target '/proc/tags/c': its mount does not take entries into a folder; nothing was moved");
     expect(renames).toEqual([]);
   });
 });
@@ -194,7 +197,7 @@ describe('a PACS series is handed to its mount with the destination as written',
       cp: async (...args: unknown[]): Promise<VfsOutcome> => { asked.push(args); return vfs_ok(true); },
     });
     const series: string = '/net/pacs/queries/q_qid:7/Study_1.2.3_Head/Series_1.2.3.4_AX_T2';
-    expect((await builtin_cp(['-r', series, 'results/'])).status).toBe('ok');
+    expect((await cp_words(['-r', series, 'results/'])).status).toBe('ok');
     expect(asked).toEqual([[series, '/home/chris/results', expect.objectContaining({ recursive: true, name: 'Series_1.2.3.4_AX_T2' })]]);
   });
 });
@@ -214,7 +217,7 @@ describe('a wildcard over a folder not read whole', () => {
   it('cp /in/* /backup with /in read in part: refused with the read\'s reason, nothing copied', async () => {
     filesystem_reset({ '/in/a': 'alpha', '/in/b': 'beta' });
     listing_cut('/in', ['a']);
-    const envelope: CommandEnvelope = await builtin_cp(shellWords_values(shellWords_tokenize('/in/* /backup')));
+    const envelope: CommandEnvelope = await cp_words(shellWords_values(shellWords_tokenize('/in/* /backup')));
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("cannot expand '/in/*': /in could not be read whole (Cannot list /in page 2: CUBE answered 500)");
     expect(acts).toEqual([]);
@@ -224,7 +227,7 @@ describe('a wildcard over a folder not read whole', () => {
   it('a folder between the wildcard and the last name, read in part, refuses it too', async () => {
     filesystem_reset({ '/in/a/x': 'alpha', '/in/b/x': 'beta', '/backup': null });
     listing_cut('/in/a', []);
-    const envelope: CommandEnvelope = await builtin_cp(shellWords_values(shellWords_tokenize('/in/*/x /backup')));
+    const envelope: CommandEnvelope = await cp_words(shellWords_values(shellWords_tokenize('/in/*/x /backup')));
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("/in/a could not be read whole");
     expect(acts).toEqual([]);

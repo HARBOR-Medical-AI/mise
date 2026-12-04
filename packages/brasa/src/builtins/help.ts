@@ -18,7 +18,6 @@ import {
   command_declare, declaration_isParsed,
   type AnyCommandDeclaration, type CommandDeclaration, type CommandArguments, type CommandGrammar, type OptionGrammar, type OptionsGrammar, type SubcommandGrammar,
 } from '../core/commandDeclaration.js';
-import { declaredCommand_run } from '../core/commandParse.js';
 import { commandUsage_render, declarationHelp_derive, subcommandHelp_derive } from '../core/commandUsage.js';
 import { backendInstalled_get } from '../core/backend.js';
 import type { CommandEnvelope } from '@fnndsc/menu';
@@ -384,21 +383,6 @@ export const helpCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof HELP_GRAMMAR>): Promise<CommandEnvelope> => help_answer(args.operands.topic),
 });
-
-/**
- * `help` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `help`.
- * @returns The page, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_help(['ls']);
- * ```
- */
-export async function builtin_help(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(helpCommand, args);
-}
 
 /**
  * The help page a topic names: bare, the table of contents; else a section,

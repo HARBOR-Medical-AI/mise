@@ -10,7 +10,6 @@
  *
  * Key components:
  * - pluginCommand: the declaration.
- * - builtin_plugin: the declaration run over words already split.
  *
  * @module
  */
@@ -29,7 +28,6 @@ import {
 import { errorStack, type Result } from '@fnndsc/fond';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import type { ParsedArgs } from '../utils.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import {
@@ -251,21 +249,6 @@ export const pluginCommand = command_declare({
   },
   handler: pluginLine_run,
 });
-
-/**
- * `plugin` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `plugin`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_plugin(['search', 'name:dircopy']);
- * ```
- */
-export async function builtin_plugin(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(pluginCommand, args);
-}
 
 /**
  * Shows one registered plugin: the manual on the terminal, the whole plugin

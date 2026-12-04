@@ -21,13 +21,12 @@
  *
  * Key components:
  * - expectCommand: the declaration.
- * - builtin_expect: the declaration run over words already split.
  * - claim_holds: whether a reading meets a comparison.
  * - expectSubjects_get: every subject this session can make claims about.
  *
  * Typical usage:
  * ```ts
- * await builtin_expect(['path', '~/results', 'count', 'gt', '0', '--within', '20m']);
+ * await declaredCommand_run(expectCommand, ['path', '~/results', 'count', 'gt', '0', '--within', '20m']);
  * ```
  *
  * Dependencies: the session's filesystem for `path`; the backend's
@@ -40,7 +39,6 @@ import path from 'path';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { path_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { duration_parse } from '../../lib/duration.js';
 
 export { duration_parse };
@@ -322,21 +320,6 @@ export const expectCommand = command_declare({
     deep: args.options.deep,
   }),
 });
-
-/**
- * `expect` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `expect`.
- * @returns An ok envelope when the claim holds, an error envelope when it does not or the line is refused.
- *
- * @example
- * ```ts
- * await builtin_expect(['path', '/here', 'exists']);
- * ```
- */
-export async function builtin_expect(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(expectCommand, args);
-}
 
 /** A claim as the line made it, before its subject reads it. */
 interface ExpectClaim {

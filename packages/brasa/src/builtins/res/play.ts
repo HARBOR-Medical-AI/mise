@@ -21,13 +21,12 @@
  *
  * Key components:
  * - playCommand: the declaration.
- * - builtin_play: the declaration run over words already split.
  * - playArgs_parse: a line's words to the request it makes.
  * - manifest_parse, line_expand: a manifest's text and its lines.
  *
  * Typical usage:
  * ```ts
- * await builtin_play(['~/flows/battery.mise', '--param', 'MRN=1234567']);
+ * await declaredCommand_run(playCommand, ['~/flows/battery.mise', '--param', 'MRN=1234567']);
  * ```
  *
  * Dependencies: the engine's line path (`line_execute`), the session's
@@ -55,7 +54,7 @@ import { shellWord_literal, shellWords_referencesExpand, shellWords_tokenize, ty
 
 
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { commandLine_parse, declaredCommand_run, type LineParse } from '../../core/commandParse.js';
+import { commandLine_parse, type LineParse } from '../../core/commandParse.js';
 import { session } from '../../session/index.js';
 import { recorderMuted_run } from '../../session/recorder.js';
 
@@ -426,21 +425,6 @@ async function manifestStatus_read(manifest: Manifest, name: string, values: Map
   const counted = (state: LineState): number => standings.filter((standing: LineStanding): boolean => standing.state === state).length;
   const summary: string = `play: ${name}: ${counted('done')} done, ${counted('ready')} ready, ${counted('changed')} changed, ${counted('not yet')} not yet, of ${manifest.lines.length} lines`;
   return envelope_ok(`${summary}\n`, { kind: PLAY_STATUS_KIND, data: { manifest: name, lines: standings } });
-}
-
-/**
- * `play` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `play`.
- * @returns An envelope carrying what the play did, or the refusal that stopped it.
- *
- * @example
- * ```ts
- * await builtin_play(['~/flows/battery.mise', '--dry-run']);
- * ```
- */
-export async function builtin_play(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(playCommand, args);
 }
 
 /** Where a play has got: lines run, and where and why it stopped. */

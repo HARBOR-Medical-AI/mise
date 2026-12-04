@@ -7,13 +7,12 @@
  *
  * Key components:
  * - aproposCommand, manCommand: the declarations.
- * - builtin_apropos, builtin_man: the declarations run over words already split.
  * - apropos_run: the typed core of both.
  *
  * Typical usage:
  * ```ts
- * await builtin_apropos(['dicom']);
- * await builtin_man(['-k', 'pull']);
+ * await declaredCommand_run(aproposCommand, ['dicom']);
+ * await declaredCommand_run(manCommand, ['-k', 'pull']);
  * ```
  *
  * @module
@@ -23,7 +22,6 @@ import { apropos_search } from '../helpSections.js';
 import { help_answer, helpLookup_make } from '../help.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What an `apropos` line may hold. */
 const APROPOS_GRAMMAR = {
@@ -122,34 +120,4 @@ async function man_run(topic: readonly string[], keyword: boolean): Promise<Comm
       : 'man: what manual page do you want? man <command>, man <Section>, man -k <word>\n');
   }
   return keyword ? apropos_run(topic) : help_answer(topic);
-}
-
-/**
- * `apropos` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `apropos`.
- * @returns The matches, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_apropos(['dicom']);
- * ```
- */
-export async function builtin_apropos(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(aproposCommand, args);
-}
-
-/**
- * `man` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `man`.
- * @returns The page, the matches, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_man(['ls']);
- * ```
- */
-export async function builtin_man(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(manCommand, args);
 }

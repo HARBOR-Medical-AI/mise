@@ -7,12 +7,11 @@
  *
  * Key components:
  * - duCommand: the declaration.
- * - builtin_du: the declaration run over words already split.
  * - dirSizes_compute: each folder's size from a scan.
  *
  * Typical usage:
  * ```ts
- * await builtin_du(['-sh', '~/uploads']);
+ * await declaredCommand_run(duCommand, ['-sh', '~/uploads']);
  * ```
  *
  * Dependencies: chili's scan for the walk; the listing for what a path is.
@@ -30,7 +29,6 @@ import { bytes_format } from '@fnndsc/chili/commands/fs/upload.js';
 import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import type { Result } from '@fnndsc/fond';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /**
  * Parsed flags controlling `du` output.
@@ -95,16 +93,6 @@ export const duCommand = command_declare({
     maxDepth: args.options.maxDepth,
   }),
 });
-
-/**
- * `du` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `du`.
- * @returns The sizes, or the refusal of a bad line.
- */
-export async function builtin_du(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(duCommand, args);
-}
 
 /**
  * Stat summary for a single `du` target.

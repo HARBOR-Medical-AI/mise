@@ -10,7 +10,6 @@
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar, type ExpressionDeclaration } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The most primes `primes` lists in one call. */
 export const PRIMES_MAX: number = 10_000;
@@ -206,21 +205,6 @@ export const factorCommand = command_declare({
 });
 
 /**
- * `factor` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `factor`.
- * @returns The factorisations, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_factor(['360']);
- * ```
- */
-export async function builtin_factor(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(factorCommand, args);
-}
-
-/**
  * Factors the numbers piped in, else the numbers given.
  *
  * @param numbers - The numbers given, as words.
@@ -273,21 +257,6 @@ export const primesCommand = command_declare({
 });
 
 /**
- * `primes` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `primes`.
- * @returns The primes, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_primes(['20']);
- * ```
- */
-export async function builtin_primes(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(primesCommand, args);
-}
-
-/**
  * Lists the primes in a range.
  *
  * @param nums - `TO`, or `FROM` and `TO`.
@@ -329,21 +298,6 @@ export const rollCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof ROLL_GRAMMAR>): Promise<CommandEnvelope> => roll_run(args.operands.dice),
 });
-
-/**
- * `roll` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `roll`.
- * @returns The rolls, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_roll(['2d6']);
- * ```
- */
-export async function builtin_roll(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(rollCommand, args);
-}
 
 /**
  * Rolls each die spec, one six-sided die when there are none.
@@ -470,21 +424,6 @@ export const unitsCommand = command_declare({
     return units_run(args.operands.value, args.operands.from, destination);
   },
 });
-
-/**
- * `units` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `units`.
- * @returns The conversion, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_units(['10', 'mm', 'in']);
- * ```
- */
-export async function builtin_units(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(unitsCommand, args);
-}
 
 /**
  * The unit a conversion is to: the third word, or the fourth after a joining word.

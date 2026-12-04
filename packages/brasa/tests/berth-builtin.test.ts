@@ -16,6 +16,7 @@ import { errorStack } from '@fnndsc/fond';
 import { ansi_strip } from '@fnndsc/menu';
 
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 /** The fake CUBE: file paths with their bytes and the size the listing reports. */
 interface FakeFile { bytes: Buffer; size: number }
@@ -142,7 +143,8 @@ jest.unstable_mockModule('../src/core/sink.js', () => ({
 }));
 
 backendKinds.kinds = (await import('../src/chris/kinds.js')).chrisArgumentKinds;
-const { builtin_berth, ANCHOR_ASK_BYTES } = await import('../src/builtins/berth/berth.js');
+const { berthCommand, ANCHOR_ASK_BYTES } = await import('../src/builtins/berth/berth.js');
+const berth_words = words_run(berthCommand);
 const { berthState_read, berthState_update, berthState_write, berthPlaces_read, BerthStateError, BERTH_STATE_FILE } = await import('../src/builtins/berth/berthState.js');
 
 /**
@@ -208,13 +210,13 @@ describe('berth on a host', () => {
     delete process.env['MISE_BERTH_ANCHORS'];
     delete process.env['MISE_BERTH_OUTGOING'];
     expect(berthPlaces_read()).toBeNull();
-    const listed = await builtin_berth([]);
+    const listed = await berth_words([]);
     expect(listed.status).toBe('ok');
     expect(strip(listed.rendered)).toBe('berth: this session runs on the host, not in a berth\n');
     expect(process.exitCode).toBe(0);
     for (const words of [['anchor', '~/uploads/weights'], ['drop', 'weights'], ['clear'], ['close']]) {
       process.exitCode = 0;
-      const refused = await builtin_berth(words);
+      const refused = await berth_words(words);
       expect(refused.status).toBe('error');
       expect(strip(refused.renderedErr)).toBe(`berth: ${words[0]}: this session runs on the host, not in a berth\n`);
       expect(process.exitCode).toBe(1);
@@ -231,7 +233,7 @@ describe('berth on a host', () => {
 
 describe('berth anchor: the node is read from the path', () => {
   it('a path inside a node of your feeds has that node, and anchors that part alone', async () => {
-    const result = await builtin_berth(['anchor', '~/feeds/feed_5/pl-dircopy_7/pl-fshack_41/data/sub-01']);
+    const result = await berth_words(['anchor', '~/feeds/feed_5/pl-dircopy_7/pl-fshack_41/data/sub-01']);
     expect(result.status).toBe('ok');
     expect(strip(result.rendered)).toContain('node pl-fshack_41');
     expect(mockStatus).toHaveBeenCalledWith(41);
@@ -244,7 +246,7 @@ describe('berth anchor: the node is read from the path', () => {
   });
 
   it('a path naming the node itself anchors its data, not its child nodes', async () => {
-    const result = await builtin_berth(['anchor', '/home/alice/feeds/feed_5/pl-dircopy_7/pl-fshack_41']);
+    const result = await berth_words(['anchor', '/home/alice/feeds/feed_5/pl-dircopy_7/pl-fshack_41']);
     expect(result.status).toBe('ok');
     expect(existsSync(join(anchors, 'pl-fshack_41', 'sub-01', 'anat', 't1.nii'))).toBe(true);
     expect(existsSync(join(anchors, 'pl-fshack_41', 'sub-02', 't1.nii'))).toBe(true);
@@ -253,15 +255,15 @@ describe('berth anchor: the node is read from the path', () => {
   });
 
   it('a /proc/jobs data path anchors the output its link names, with its node', async () => {
-    const result = await builtin_berth(['anchor', '/proc/jobs/feed_5/pl-dircopy_7/pl-fshack_41/data/sub-02']);
+    const result = await berth_words(['anchor', '/proc/jobs/feed_5/pl-dircopy_7/pl-fshack_41/data/sub-02']);
     expect(result.status).toBe('ok');
     expect(berthState_read(anchors).anchors[0]).toMatchObject({ name: 'sub-02', path: `${NODE_DATA}/sub-02`, node: 41, feed: 5 });
   });
 
   it('an upload, PUBLIC and another person\'s feed have no node, and CUBE is not asked for a status', async () => {
-    expect((await builtin_berth(['anchor', '~/uploads/weights'])).status).toBe('ok');
-    expect((await builtin_berth(['anchor', '/PUBLIC/atlas/weights', 'atlas-weights'])).status).toBe('ok');
-    expect((await builtin_berth(['anchor', '/home/bob/feeds/feed_9/pl-dircopy_10/data/scan'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/weights'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '/PUBLIC/atlas/weights', 'atlas-weights'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '/home/bob/feeds/feed_9/pl-dircopy_10/data/scan'])).status).toBe('ok');
     expect(mockStatus).not.toHaveBeenCalled();
     const state = berthState_read(anchors);
     expect(state.anchors.map((anchor) => [anchor.name, anchor.node, anchor.feed])).toEqual([['weights', null, null], ['atlas-weights', null, null], ['scan', null, null]]);
@@ -269,14 +271,14 @@ describe('berth anchor: the node is read from the path', () => {
   });
 
   it('a single file anchors into a folder of its name', async () => {
-    expect((await builtin_berth(['anchor', 'uploads/notes.txt'])).status).toBe('ok');
+    expect((await berth_words(['anchor', 'uploads/notes.txt'])).status).toBe('ok');
     expect(readFileSync(join(anchors, 'notes.txt', 'notes.txt'), 'utf8')).toBe('notes');
     expect(berthState_read(anchors).anchors[0]?.files).toEqual([{ name: 'notes.txt', size: 5 }]);
   });
 
   it('refuses a node that is not finishedSuccessfully, with its status, and downloads nothing', async () => {
     mockStatus.mockResolvedValueOnce({ ok: true, value: 'started' });
-    const result = await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    const result = await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     expect(result.status).toBe('error');
     expect(strip(result.renderedErr)).toBe('berth: anchor: pl-fshack_41 is started, not finishedSuccessfully; its output may still change\n');
     expect(process.exitCode).toBe(1);
@@ -286,37 +288,37 @@ describe('berth anchor: the node is read from the path', () => {
 
   it('says so when CUBE does not give the node\'s status', async () => {
     mockStatus.mockResolvedValueOnce({ ok: false } as never);
-    const result = await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    const result = await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     expect(strip(result.renderedErr)).toBe('berth: anchor: cannot read the status of plugin instance 41\n');
   });
 
   it('refuses a path in your feeds that is at no node', async () => {
-    const result = await builtin_berth(['anchor', '~/feeds/feed_5']);
+    const result = await berth_words(['anchor', '~/feeds/feed_5']);
     expect(strip(result.renderedErr)).toBe('berth: anchor: /home/alice/feeds/feed_5 is in your feeds but not at a node (…/feeds/feed_N/pl-x_ID)\n');
   });
 
   it('refuses a folder listed only in part, with the read\'s reason, and anchors nothing', async () => {
     cubeCut.set(`${NODE_DATA}/sub-01`, 'Cannot list page 2: CUBE answered 500');
-    const refused = await builtin_berth(['anchor', NODE_DATA]);
+    const refused = await berth_words(['anchor', NODE_DATA]);
     expect(refused.status).toBe('error');
     expect(strip(refused.renderedErr)).toContain(`cannot list ${NODE_DATA}/sub-01 whole: Cannot list page 2: CUBE answered 500`);
     expect(readdirSync(anchors).filter((name: string): boolean => name !== BERTH_STATE_FILE)).toEqual([]);
   });
 
   it('refuses a path that is not there', async () => {
-    const result = await builtin_berth(['anchor', '~/uploads/missing']);
+    const result = await berth_words(['anchor', '~/uploads/missing']);
     expect(strip(result.renderedErr)).toBe('berth: anchor: ~/uploads/missing: no such file or directory\n');
   });
 });
 
 describe('berth anchor: names', () => {
   it('two paths that end alike need a name; the second is refused until it has one', async () => {
-    await builtin_berth(['anchor', '~/uploads/weights']);
-    const refused = await builtin_berth(['anchor', '/PUBLIC/atlas/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
+    const refused = await berth_words(['anchor', '/PUBLIC/atlas/weights']);
     expect(refused.status).toBe('error');
     expect(strip(refused.renderedErr)).toBe('berth: anchor: the anchor weights holds /home/alice/uploads/weights; name this one: berth anchor [-y] [--refresh] [--jobs <N>] <path> <name>\n');
     expect(readFileSync(join(anchors, 'weights', 'model.pt'), 'utf8')).toBe('MODEL');
-    expect((await builtin_berth(['anchor', '/PUBLIC/atlas/weights', 'atlas'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '/PUBLIC/atlas/weights', 'atlas'])).status).toBe('ok');
     expect(berthState_read(anchors).anchors.map((anchor) => anchor.name)).toEqual(['weights', 'atlas']);
   });
 
@@ -324,7 +326,7 @@ describe('berth anchor: names', () => {
     ['../escape.pt'], ['sub/../../escape.pt'], ['..'], ['a\\b.pt'], ['/etc/escape.pt'], ['nul\0.pt'],
   ])('a listing that holds the name %j is refused, and nothing is written', async (odd: string) => {
     cubeOddNames.set('/home/alice/uploads/weights', [odd]);
-    const refused = await builtin_berth(['anchor', '~/uploads/weights']);
+    const refused = await berth_words(['anchor', '~/uploads/weights']);
     expect(refused.status).toBe('error');
     expect(strip(refused.renderedErr)).toContain(`/home/alice/uploads/weights lists ${JSON.stringify(odd)}, which is not a name a file can have here`);
     expect(existsSync(join(anchors, 'weights'))).toBe(false);
@@ -333,13 +335,13 @@ describe('berth anchor: names', () => {
   });
 
   it('a refresh whose listing holds a bad name, deep under a link, keeps the anchor that stands', async () => {
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
     const before: string = readFileSync(join(anchors, 'weights', 'model.pt'), 'utf8');
     cubeFile_put('/home/alice/elsewhere/deep/fine.pt', 'F');
     cubeLinks.set('/home/alice/uploads/weights/linked', '/home/alice/elsewhere');
     cubeOddNames.set('/home/alice/elsewhere/deep', ['../../../escape.pt']);
     process.exitCode = 0;
-    const refused = await builtin_berth(['anchor', '~/uploads/weights', '--refresh']);
+    const refused = await berth_words(['anchor', '~/uploads/weights', '--refresh']);
     expect(refused.status).toBe('error');
     expect(strip(refused.renderedErr)).toContain('/home/alice/elsewhere/deep lists "../../../escape.pt"');
     // The old copy is whole and still recorded: nothing was removed before the listing was known good.
@@ -350,26 +352,26 @@ describe('berth anchor: names', () => {
 
   it('an empty folder anchors as an empty anchor; a refresh to empty leaves an empty one standing', async () => {
     cubeEmpty.add('/home/alice/uploads/empty');
-    expect((await builtin_berth(['anchor', '~/uploads/empty'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/empty'])).status).toBe('ok');
     expect(readdirSync(join(anchors, 'empty'))).toEqual([]);
     expect(berthState_read(anchors).anchors.map((anchor) => anchor.name)).toEqual(['empty']);
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
     for (const path of [...cubeFiles.keys()]) if (path.startsWith('/home/alice/uploads/weights/')) cubeFiles.delete(path);
     cubeEmpty.add('/home/alice/uploads/weights');
     process.exitCode = 0;
-    expect((await builtin_berth(['anchor', '~/uploads/weights', '--refresh'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/weights', '--refresh'])).status).toBe('ok');
     expect(readdirSync(join(anchors, 'weights'))).toEqual([]);
     expect(berthState_read(anchors).anchors.find((anchor) => anchor.name === 'weights')?.files).toEqual([]);
   });
 
   it('an anchor that stands is refused without --refresh, and downloaded again with it', async () => {
-    await builtin_berth(['anchor', '~/uploads/weights']);
-    const again = await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
+    const again = await berth_words(['anchor', '~/uploads/weights']);
     expect(strip(again.renderedErr)).toBe('berth: anchor: weights is anchored already; --refresh downloads it again\n');
     cubeFile_put('/home/alice/uploads/weights/model.pt', 'MODEL2');
     cubeFile_put('/home/alice/uploads/weights/extra.pt', 'X');
     process.exitCode = 0;
-    expect((await builtin_berth(['anchor', '~/uploads/weights', '--refresh'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/weights', '--refresh'])).status).toBe('ok');
     expect(readFileSync(join(anchors, 'weights', 'model.pt'), 'utf8')).toBe('MODEL2');
     const state = berthState_read(anchors);
     expect(state.anchors).toHaveLength(1);
@@ -377,20 +379,20 @@ describe('berth anchor: names', () => {
   });
 
   it('refuses a name that is not one folder name, a folder that is not an anchor, and words it does not know', async () => {
-    expect(strip((await builtin_berth(['anchor', '~/uploads/weights', '.hidden'])).renderedErr)).toContain('berth: anchor: .hidden cannot name an anchor');
-    expect(strip((await builtin_berth(['anchor', '~/uploads/weights', 'a/b'])).renderedErr)).toContain('berth: anchor: a/b cannot name an anchor');
+    expect(strip((await berth_words(['anchor', '~/uploads/weights', '.hidden'])).renderedErr)).toContain('berth: anchor: .hidden cannot name an anchor');
+    expect(strip((await berth_words(['anchor', '~/uploads/weights', 'a/b'])).renderedErr)).toContain('berth: anchor: a/b cannot name an anchor');
     mkdirSync(join(anchors, 'mine'));
-    expect(strip((await builtin_berth(['anchor', '~/uploads/weights', 'mine'])).renderedErr)).toBe(`berth: anchor: ${join(anchors, 'mine')} is there and is not an anchor\n`);
-    expect(strip((await builtin_berth(['anchor', '~/uploads/weights', '--force'])).renderedErr)).toBe("berth: anchor: unrecognized option '--force'; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n");
-    expect(strip((await builtin_berth(['anchor'])).renderedErr)).toBe('berth: anchor: missing operand <path>; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n');
-    expect(strip((await builtin_berth(['anchor', 'a', 'b', 'c'])).renderedErr)).toBe("berth: anchor: unexpected operand 'c'; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n");
+    expect(strip((await berth_words(['anchor', '~/uploads/weights', 'mine'])).renderedErr)).toBe(`berth: anchor: ${join(anchors, 'mine')} is there and is not an anchor\n`);
+    expect(strip((await berth_words(['anchor', '~/uploads/weights', '--force'])).renderedErr)).toBe("berth: anchor: unrecognized option '--force'; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n");
+    expect(strip((await berth_words(['anchor'])).renderedErr)).toBe('berth: anchor: missing operand <path>; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n');
+    expect(strip((await berth_words(['anchor', 'a', 'b', 'c'])).renderedErr)).toBe("berth: anchor: unexpected operand 'c'; usage: berth anchor [-y] [--refresh] [--jobs <N>] <path> [name]\n");
   });
 });
 
 describe('berth anchor: the size', () => {
   it('says the files, the bytes and the room before it downloads, and does not ask under 10 GB', async () => {
     mockFree.mockReturnValue(1024 * 1024);
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     expect(dataLines).toEqual([`berth: anchor: sub-01: 2 files, 10 B; 1 MB free in ${anchors}`]);
     expect(mockFree).toHaveBeenCalledWith(anchors);
     expect(mockConfirm).not.toHaveBeenCalled();
@@ -400,7 +402,7 @@ describe('berth anchor: the size', () => {
     mockFree.mockReturnValue(100 * 1024 ** 4);
     cubeFile_put('/home/alice/uploads/big/huge.bin', 'BIG', ANCHOR_ASK_BYTES + 1);
     mockConfirm.mockResolvedValueOnce(false);
-    const declined = await builtin_berth(['anchor', '~/uploads/big']);
+    const declined = await berth_words(['anchor', '~/uploads/big']);
     expect(mockConfirm).toHaveBeenCalledWith(`berth: anchor: download 10 GB into ${join(anchors, 'big')}?`);
     expect(strip(declined.rendered)).toBe('berth: anchor: big: nothing downloaded\n');
     expect(process.exitCode).toBe(1);
@@ -408,19 +410,19 @@ describe('berth anchor: the size', () => {
     expect(berthState_read(anchors).anchors).toEqual([]);
 
     process.exitCode = 0;
-    expect((await builtin_berth(['anchor', '~/uploads/big'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/big'])).status).toBe('ok');
     expect(mockConfirm).toHaveBeenCalledTimes(2);
     expect(existsSync(join(anchors, 'big', 'huge.bin'))).toBe(true);
 
-    await builtin_berth(['drop', 'big']);
+    await berth_words(['drop', 'big']);
     mockConfirm.mockClear();
-    expect((await builtin_berth(['anchor', '~/uploads/big', '--yes'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/big', '--yes'])).status).toBe('ok');
     expect(mockConfirm).not.toHaveBeenCalled();
   });
 
   it('refuses what does not fit, and advises a folder inside it', async () => {
     mockFree.mockReturnValue(8);
-    const result = await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    const result = await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     expect(strip(result.renderedErr)).toBe('berth: anchor: sub-01 does not fit: 10 B with 8 B free; anchor a folder inside it\n');
     expect(mockOpen).not.toHaveBeenCalled();
     expect(readdirSync(anchors)).toEqual([]);
@@ -428,15 +430,15 @@ describe('berth anchor: the size', () => {
 
   it('a refresh counts the room its old copy frees', async () => {
     mockFree.mockReturnValue(1024 ** 3);
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     mockFree.mockReturnValue(0);
-    expect((await builtin_berth(['anchor', `${NODE_DATA}/sub-01`, '--refresh'])).status).toBe('ok');
+    expect((await berth_words(['anchor', `${NODE_DATA}/sub-01`, '--refresh'])).status).toBe('ok');
   });
 });
 
 describe('berth anchor: the files', () => {
   it('downloads without write permission, streams with progress, and leaves no partial folder', async () => {
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
     for (const file of ['anat/t1.nii', 'func/bold.nii']) {
       expect(statSync(join(anchors, 'sub-01', file)).mode & 0o222).toBe(0);
     }
@@ -445,7 +447,7 @@ describe('berth anchor: the files', () => {
   });
 
   it('writes a PACS series that comes back as whole Buffers', async () => {
-    expect((await builtin_berth(['anchor', '/SERVICES/PACS/orthanc/S1'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '/SERVICES/PACS/orthanc/S1'])).status).toBe('ok');
     expect(readFileSync(join(anchors, 'S1', 'img1.dcm'), 'utf8')).toBe('DICM1');
     expect(readFileSync(join(anchors, 'S1', 'img2.dcm'), 'utf8')).toBe('DICM22');
     expect(statSync(join(anchors, 'S1', 'img2.dcm')).mode & 0o222).toBe(0);
@@ -453,14 +455,14 @@ describe('berth anchor: the files', () => {
   });
 
   it('follows a node\'s link to a PACS series, keeping the node', async () => {
-    expect((await builtin_berth(['anchor', '~/feeds/feed_6/pl-dircopy_9'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/feeds/feed_6/pl-dircopy_9'])).status).toBe('ok');
     expect(readFileSync(join(anchors, 'pl-dircopy_9', 'PACS_S1', 'img1.dcm'), 'utf8')).toBe('DICM1');
     expect(berthState_read(anchors).anchors[0]).toMatchObject({ node: 9, feed: 6 });
   });
 
   it('a file that fails once is tried again, and the anchor is made', async () => {
     mockOpen.mockResolvedValueOnce({ ok: false });
-    const result = await builtin_berth(['anchor', '~/uploads/weights']);
+    const result = await berth_words(['anchor', '~/uploads/weights']);
     expect(result.status).toBe('ok');
     expect(readFileSync(join(anchors, 'weights', 'model.pt'), 'utf8')).toBe('MODEL');
     // The failed attempt's bytes are not counted twice.
@@ -470,7 +472,7 @@ describe('berth anchor: the files', () => {
   it('a file that fails again is named, and nothing is anchored', async () => {
     const opened = mockOpen.getMockImplementation();
     mockOpen.mockImplementation(async (path: string) => (path.endsWith('model.pt') ? { ok: false } : (opened as (p: string) => Promise<unknown>)(path)) as never);
-    const result = await builtin_berth(['anchor', '~/uploads/weights']);
+    const result = await berth_words(['anchor', '~/uploads/weights']);
     mockOpen.mockImplementation(opened as never);
     expect(strip(result.renderedErr)).toBe('berth: anchor: weights: 1 file of 1 failed: model.pt (cannot read /home/alice/uploads/weights/model.pt); nothing anchored\n');
     expect(process.exitCode).toBe(1);
@@ -507,22 +509,22 @@ describe('berth anchor: files at once', () => {
   });
 
   it('moves 8 at a time by default, and every byte arrives', async () => {
-    expect((await builtin_berth(['anchor', '~/uploads/many'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/many'])).status).toBe('ok');
     expect(most).toBe(8);
     expect(readdirSync(join(anchors, 'many'))).toHaveLength(12);
     expect(mockProgress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'complete', current: 74, total: 74 }));
   });
 
   it('takes -j N, and -j 1 is one at a time', async () => {
-    expect((await builtin_berth(['anchor', '-j', '1', '~/uploads/many'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '-j', '1', '~/uploads/many'])).status).toBe('ok');
     expect(most).toBe(1);
     most = 0;
-    expect((await builtin_berth(['anchor', '--jobs', '3', '~/uploads/many', 'again'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '--jobs', '3', '~/uploads/many', 'again'])).status).toBe('ok');
     expect(most).toBe(3);
   });
 
   it('refuses -j above 32 in the parser, before anything is read', async () => {
-    const result = await builtin_berth(['anchor', '-j', '33', '~/uploads/many']);
+    const result = await berth_words(['anchor', '-j', '33', '~/uploads/many']);
     expect(result.status).toBe('error');
     expect(strip(result.renderedErr)).toContain('at most 32');
     expect(mockOpen).not.toHaveBeenCalled();
@@ -531,10 +533,10 @@ describe('berth anchor: files at once', () => {
   it('takes the session\'s TRANSFER_JOBS when the line gives none, and refuses one that is not a number of jobs', async () => {
     const { variable_set, textAnswer_make } = await import('../src/core/variables.js');
     variable_set('TRANSFER_JOBS', textAnswer_make('2', 'TRANSFER_JOBS=2'));
-    expect((await builtin_berth(['anchor', '~/uploads/many'])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/many'])).status).toBe('ok');
     expect(most).toBe(2);
     variable_set('TRANSFER_JOBS', textAnswer_make('lots', 'TRANSFER_JOBS=lots'));
-    const result = await builtin_berth(['anchor', '~/uploads/many', 'again']);
+    const result = await berth_words(['anchor', '~/uploads/many', 'again']);
     expect(strip(result.renderedErr)).toBe('berth: anchor: TRANSFER_JOBS is lots; it says how many files move at once, a whole number from 1 to 32\n');
     expect(process.exitCode).toBe(1);
   });
@@ -542,7 +544,7 @@ describe('berth anchor: files at once', () => {
 
 describe('the state file', () => {
   it('holds every anchor with its path, node, feed, files and time, and the last close', async () => {
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
     const raw: Record<string, unknown> = JSON.parse(readFileSync(join(anchors, BERTH_STATE_FILE), 'utf8')) as Record<string, unknown>;
     expect(raw).toEqual({
       version: 1,
@@ -572,7 +574,7 @@ describe('the state file', () => {
     expect(() => berthState_read(anchors)).toThrow('a file entry wants');
     writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ anchors: 'none' }));
     expect(() => berthState_read(anchors)).toThrow('not a berth state');
-    const listed = await builtin_berth([]);
+    const listed = await berth_words([]);
     expect(strip(listed.renderedErr)).toContain(`berth: ${join(anchors, BERTH_STATE_FILE)}: not a berth state`);
   });
 
@@ -584,23 +586,23 @@ describe('the state file', () => {
       writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ anchors: [], lastClosedAt: null, closed }));
       expect(berthState_read(anchors).closed).toBeNull();
     }
-    expect((await builtin_berth([])).status).toBe('ok');
-    expect((await builtin_berth(['anchor', '~/uploads/weights'])).status).toBe('ok');
+    expect((await berth_words([])).status).toBe('ok');
+    expect((await berth_words(['anchor', '~/uploads/weights'])).status).toBe('ok');
     expect(berthState_read(anchors).anchors).toHaveLength(1);
   });
 });
 
 describe('berth: the listing', () => {
   it('says there are no anchors, and that the berth never closed', async () => {
-    const result = await builtin_berth([]);
+    const result = await berth_words([]);
     expect(strip(result.rendered)).toBe(`no anchors in ${anchors}; berth anchor [-y] [--refresh] [--jobs <N>] <path> [name] downloads one\nlast close: never\n`);
   });
 
   it('lists name, path, node or none, files, size and time, and when the berth last closed', async () => {
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', '~/uploads/weights']);
     berthState_update(anchors, (state) => ({ ...state, lastClosedAt: '2026-11-13T12:00:00.000Z' }));
-    const lines: string[] = strip((await builtin_berth([])).rendered).split('\n');
+    const lines: string[] = strip((await berth_words([])).rendered).split('\n');
     expect(lines[0]).toMatch(/^NAME\s+PATH\s+NODE\s+FILES\s+SIZE\s+ANCHORED$/);
     expect(lines[1]).toMatch(new RegExp(`^sub-01\\s+${NODE_DATA}/sub-01\\s+pl-fshack_41\\s+2\\s+10 B\\s+\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d$`));
     expect(lines[2]).toMatch(/^weights\s+\/home\/alice\/uploads\/weights\s+none\s+1\s+5 B\s+\d{4}-\d\d-\d\d \d\d:\d\d$/);
@@ -610,9 +612,9 @@ describe('berth: the listing', () => {
 
 describe('berth drop', () => {
   it('removes one anchor with no question, and keeps the others', async () => {
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
-    await builtin_berth(['anchor', '~/uploads/weights']);
-    const result = await builtin_berth(['drop', 'sub-01']);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', '~/uploads/weights']);
+    const result = await berth_words(['drop', 'sub-01']);
     expect(strip(result.rendered)).toBe(`dropped sub-01; ChRIS still holds ${NODE_DATA}/sub-01\n`);
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(existsSync(join(anchors, 'sub-01'))).toBe(false);
@@ -621,17 +623,17 @@ describe('berth drop', () => {
   });
 
   it('refuses a name it does not hold, and a missing name', async () => {
-    expect(strip((await builtin_berth(['drop', 'sub-01'])).renderedErr)).toBe('berth: drop: no anchor named sub-01\n');
+    expect(strip((await berth_words(['drop', 'sub-01'])).renderedErr)).toBe('berth: drop: no anchor named sub-01\n');
     expect(process.exitCode).toBe(1);
-    expect(strip((await builtin_berth(['drop'])).renderedErr)).toBe('berth: drop: missing operand <name>; usage: berth drop <name>\n');
+    expect(strip((await berth_words(['drop'])).renderedErr)).toBe('berth: drop: missing operand <name>; usage: berth drop <name>\n');
   });
 });
 
 describe('berth clear', () => {
   it('with nothing unclosed in outgoing, removes every anchor without a question', async () => {
-    await builtin_berth(['anchor', `${NODE_DATA}/sub-01`]);
-    await builtin_berth(['anchor', '~/uploads/weights']);
-    const result = await builtin_berth(['clear']);
+    await berth_words(['anchor', `${NODE_DATA}/sub-01`]);
+    await berth_words(['anchor', '~/uploads/weights']);
+    const result = await berth_words(['clear']);
     expect(strip(result.rendered)).toBe(`cleared 2 anchors and emptied ${outgoing}\n`);
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(readdirSync(anchors)).toEqual([BERTH_STATE_FILE]);
@@ -640,11 +642,11 @@ describe('berth clear', () => {
   });
 
   it('asks when outgoing holds files and the berth never closed; no removes nothing', async () => {
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
     mkdirSync(join(outgoing, 'results'));
     writeFileSync(join(outgoing, 'results', 'seg.nii'), 'SEG');
     mockConfirm.mockResolvedValueOnce(false);
-    const declined = await builtin_berth(['clear']);
+    const declined = await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(`berth: clear: ${outgoing} holds 1 file not yet closed; remove them and every anchor?`);
     expect(strip(declined.rendered)).toBe('berth: clear: nothing removed\n');
     expect(process.exitCode).toBe(1);
@@ -652,7 +654,7 @@ describe('berth clear', () => {
     expect(existsSync(join(anchors, 'weights'))).toBe(true);
 
     process.exitCode = 0;
-    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect((await berth_words(['clear'])).status).toBe('ok');
     expect(readdirSync(outgoing)).toEqual([]);
     expect(existsSync(join(anchors, 'weights'))).toBe(false);
   });
@@ -683,7 +685,7 @@ describe('berth clear', () => {
     writeFileSync(join(outgoing, 'old.txt'), 'old');
     utimesSync(join(outgoing, 'old.txt'), later, later);
     closed_record(['old.txt', 'old']);
-    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect((await berth_words(['clear'])).status).toBe('ok');
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(readdirSync(outgoing)).toEqual([]);
     expect(berthState_read(anchors).lastClosedAt).toBe('2026-11-02T00:00:00.000Z');
@@ -693,7 +695,7 @@ describe('berth clear', () => {
     writeFileSync(join(outgoing, 'new.txt'), 'new');
     utimesSync(join(outgoing, 'new.txt'), earlier, earlier);
     mockConfirm.mockResolvedValueOnce(false);
-    expect(strip((await builtin_berth(['clear'])).rendered)).toBe('berth: clear: nothing removed\n');
+    expect(strip((await berth_words(['clear'])).rendered)).toBe('berth: clear: nothing removed\n');
     expect(mockConfirm).toHaveBeenCalledWith(asked(2));
     expect(readFileSync(join(outgoing, 'old.txt'), 'utf8')).toBe('OLD');
     expect(readFileSync(join(outgoing, 'new.txt'), 'utf8')).toBe('new');
@@ -707,7 +709,7 @@ describe('berth clear', () => {
     }
     writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ version: 1, anchors: [], lastClosedAt: '2026-11-02T00:00:00.000Z' }));
     mockConfirm.mockResolvedValueOnce(false);
-    await builtin_berth(['clear']);
+    await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(2));
     expect(readdirSync(outgoing).sort()).toEqual(['a.txt', 'b.txt']);
   });
@@ -717,7 +719,7 @@ describe('berth clear', () => {
     const entry = { name: 'a.txt', size: 1, sha256: sha('a') };
     writeFileSync(join(anchors, BERTH_STATE_FILE), JSON.stringify({ version: 1, anchors: [], lastClosedAt: null, closed: [entry, entry] }));
     mockConfirm.mockResolvedValueOnce(false);
-    await builtin_berth(['clear']);
+    await berth_words(['clear']);
     expect(dataLines).toContain(`berth: clear: ${join(anchors, BERTH_STATE_FILE)} holds a list of closed files that cannot be read; every file in ${outgoing} counts as not yet closed`);
     expect(mockConfirm).toHaveBeenCalledWith(asked(1));
     expect(existsSync(join(outgoing, 'a.txt'))).toBe(true);
@@ -732,7 +734,7 @@ describe('berth clear', () => {
       writeFileSync(join(outgoing, 'top.txt'), 'TOP');
       return true;
     });
-    const result = await builtin_berth(['clear']);
+    const result = await berth_words(['clear']);
     expect(strip(result.rendered)).toBe(`cleared 0 anchors and ${outgoing} keeps 2 entries that came while clear ran\n`);
     expect(readdirSync(outgoing).sort()).toEqual(['results', 'top.txt']);
     expect(readdirSync(join(outgoing, 'results'))).toEqual(['late.nii']);
@@ -741,13 +743,13 @@ describe('berth clear', () => {
   it('refuses a clear whose outgoing folder cannot be read, before any anchor or the state is touched', async () => {
     // As root every folder can be read.
     if (process.getuid?.() === 0) return;
-    await builtin_berth(['anchor', '~/uploads/weights']);
+    await berth_words(['anchor', '~/uploads/weights']);
     const locked: string = join(root, 'locked');
     mkdirSync(join(locked, 'outgoing'), { recursive: true });
     writeFileSync(join(locked, 'outgoing', 'work.txt'), 'work');
     chmodSync(locked, 0o000);
     process.env['MISE_BERTH_OUTGOING'] = join(locked, 'outgoing');
-    const result = await builtin_berth(['clear']);
+    const result = await berth_words(['clear']);
     chmodSync(locked, 0o755);
     expect(strip(result.renderedErr)).toBe(`berth: clear: cannot read ${join(locked, 'outgoing')} (EACCES)\n`);
     expect(process.exitCode).toBe(1);
@@ -764,7 +766,7 @@ describe('berth clear', () => {
       for (const name of ['a', 'b', 'c']) writeFileSync(Buffer.concat([odd, Buffer.from(`/${name}.txt`)]), name);
     }
     writeFileSync(join(outgoing, 'loose.txt'), 'loose');
-    const result = await builtin_berth(['clear']);
+    const result = await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(1));
     for (const last of [0xfe, 0xff]) expect(readdirSync(Buffer.concat([Buffer.from(outgoing), Buffer.from('/run-'), Buffer.from([last])]))).toHaveLength(3);
     expect(existsSync(join(outgoing, 'loose.txt'))).toBe(false);
@@ -780,7 +782,7 @@ describe('berth clear', () => {
     mkdirSync(join(outgoing, 'a', 'b'), { recursive: true });
     writeFileSync(join(outgoing, 'a', 'b', 'f.txt'), 'f');
     chmodSync(join(outgoing, 'a'), 0o555);
-    const result = await builtin_berth(['clear']);
+    const result = await berth_words(['clear']);
     chmodSync(join(outgoing, 'a'), 0o755);
     expect(existsSync(join(outgoing, 'a', 'b', 'f.txt'))).toBe(false);
     expect(dataLines).toContain(`berth: clear: could not remove ${join(outgoing, 'a', 'b')} (EACCES)`);
@@ -794,7 +796,7 @@ describe('berth clear', () => {
     mkdirSync(join(outgoing, 'locked'));
     writeFileSync(join(outgoing, 'locked', 'held.txt'), 'held');
     chmodSync(join(outgoing, 'locked'), 0o000);
-    const result = await builtin_berth(['clear']);
+    const result = await berth_words(['clear']);
     chmodSync(join(outgoing, 'locked'), 0o755);
     expect(readFileSync(join(outgoing, 'locked', 'held.txt'), 'utf8')).toBe('held');
     expect(dataLines).toContain(`berth: clear: kept ${join(outgoing, 'locked')}: a folder clear cannot look inside (it cannot be read); remove it yourself`);
@@ -805,7 +807,7 @@ describe('berth clear', () => {
     execFileSync('mkfifo', [join(outgoing, 'pipe')]);
     closed_record(['pipe', '']);
     mockConfirm.mockResolvedValueOnce(false);
-    await builtin_berth(['clear']);
+    await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(1));
     expect(lstatSync(join(outgoing, 'pipe')).isFIFO()).toBe(true);
   });
@@ -817,7 +819,7 @@ describe('berth clear', () => {
     closed_record(['secret.txt', 'secret']);
     chmodSync(join(outgoing, 'secret.txt'), 0o000);
     mockConfirm.mockResolvedValueOnce(false);
-    await builtin_berth(['clear']);
+    await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(1));
     chmodSync(join(outgoing, 'secret.txt'), 0o644);
     expect(readFileSync(join(outgoing, 'secret.txt'), 'utf8')).toBe('secret');
@@ -830,21 +832,21 @@ describe('berth clear', () => {
     }
     closed_record([Buffer.from([0x73, 0x63, 0x61, 0x6e, 0x2d, 0xff]).toString('utf8'), 'SCAN']);
     mockConfirm.mockResolvedValueOnce(false);
-    await builtin_berth(['clear']);
+    await berth_words(['clear']);
     expect(mockConfirm).toHaveBeenCalledWith(asked(2));
     expect(readdirSync(top, { encoding: 'buffer' })).toHaveLength(2);
-    expect((await builtin_berth(['clear'])).status).toBe('ok');
+    expect((await berth_words(['clear'])).status).toBe('ok');
     expect(readdirSync(top, { encoding: 'buffer' })).toHaveLength(0);
   });
 
   it('takes no words', async () => {
-    expect(strip((await builtin_berth(['clear', 'now'])).renderedErr)).toBe("berth: clear: unexpected operand 'now'; usage: berth clear\n");
+    expect(strip((await berth_words(['clear', 'now'])).renderedErr)).toBe("berth: clear: unexpected operand 'now'; usage: berth clear\n");
   });
 });
 
 describe('berth: subcommands', () => {
   it('refuses one it does not know, with the usage', async () => {
-    const result = await builtin_berth(['sail']);
+    const result = await berth_words(['sail']);
     expect(strip(result.renderedErr)).toBe("berth: unknown subcommand 'sail' (anchor, close, drop, clear); usage: berth [anchor [-y] [--refresh] [--jobs <N>] <path> [name] | close [-f] [--newfeed] [--infeed <anchor>] [--name <feed>] [--title <text>] | drop <name> | clear]\n");
     expect(process.exitCode).toBe(1);
   });

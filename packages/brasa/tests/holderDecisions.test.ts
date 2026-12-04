@@ -22,6 +22,7 @@ import {
   type VFSProvider,
   type VfsOutcome,
 } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 // CUBE's tag service, standing in behind the real tag projection.
 const tagDelete = jest.fn(async (): Promise<unknown> => ({ ok: true, value: true }));
@@ -44,7 +45,8 @@ jest.unstable_mockModule('@fnndsc/chili/models/listing.js', () => ({}));
 const salsa = await import('@fnndsc/salsa');
 const { rm_run } = await import('../src/builtins/fs/rm.js');
 const { rmdir_run } = await import('../src/builtins/fs/rmdir.js');
-const { builtin_mv, mv_run } = await import('../src/builtins/fs/mv.js');
+const { mvCommand, mv_run } = await import('../src/builtins/fs/mv.js');
+const mv_words = words_run(mvCommand);
 
 /** rm's switches, none set. */
 const RM = { recursive: false, force: false, interactive: false, once: false };
@@ -258,7 +260,7 @@ describe('the tag projection has its own verbs and no proof', () => {
   it('mv of two tags into a third is refused whole, up front: the projection takes nothing into a folder, and no tag is written', async () => {
     const asked: string[] = [];
     session_make(asked);
-    const envelope = await builtin_mv(['/proc/tags/a', '/proc/tags/b', '/proc/tags/c']);
+    const envelope = await mv_words(['/proc/tags/a', '/proc/tags/b', '/proc/tags/c']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("mv: target '/proc/tags/c': its mount does not take entries into a folder; nothing was moved");
     expect(envelope.model?.data).toMatchObject({ moved: 0, failed: 2 });

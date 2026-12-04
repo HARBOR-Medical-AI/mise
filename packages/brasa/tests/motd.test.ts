@@ -2,6 +2,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 import type { SessionMotd } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 const mockContext = jest.fn();
 const mockCache = {
@@ -18,7 +19,8 @@ cuminMock_install(() => ({
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => ({ status: 'error', rendered, renderedErr }),
 }));
 
-const { builtin_motd, motd_gather, motd_render } = await import('../src/builtins/sys/motd.js');
+const { motdCommand, motd_gather, motd_render } = await import('../src/builtins/sys/motd.js');
+const motd_words = words_run(motdCommand);
 
 /** A feed with the given job counters, the rest zero. */
 function feed_make(counts: Partial<Record<'finishedJobs' | 'erroredJobs' | 'startedJobs' | 'scheduledJobs' | 'cancelledJobs' | 'createdJobs', number>>): unknown {
@@ -88,10 +90,10 @@ describe('motd_render', () => {
   });
 });
 
-describe('builtin_motd', () => {
+describe('motd', () => {
   it('greets the connected user with the typed model beneath', async () => {
     mockContext.mockResolvedValue({ user: 'chris', URL: 'https://c/api/v1/' });
-    const envelope: CommandEnvelope = await builtin_motd(['ARGUS']);
+    const envelope: CommandEnvelope = await motd_words(['ARGUS']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered.startsWith('Welcome to ARGUS, chris.\n')).toBe(true);
     expect(envelope.model?.kind).toBe('session.motd');
@@ -99,7 +101,7 @@ describe('builtin_motd', () => {
   });
   it('says so when nobody is connected, and refuses a flag by name', async () => {
     mockContext.mockResolvedValue({ user: null, URL: null });
-    expect((await builtin_motd([])).rendered).toMatch(/not connected/);
-    expect(((await builtin_motd(['--brief'])) as { renderedErr?: string }).renderedErr).toMatch(/unrecognized option '--brief'/);
+    expect((await motd_words([])).rendered).toMatch(/not connected/);
+    expect(((await motd_words(['--brief'])) as { renderedErr?: string }).renderedErr).toMatch(/unrecognized option '--brief'/);
   });
 });

@@ -14,7 +14,6 @@ import { surface_get, type SurfacePeer } from '../../core/surface.js';
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** A span of seconds in words: `2d 3h 04m`, `17m 05s`. */
 export function uptime_words(seconds: number): string {
@@ -51,21 +50,6 @@ export const whoCommand = command_declare({
   holds: [],
   handler: async (): Promise<CommandEnvelope> => who_run(),
 });
-
-/**
- * `who` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `who`: none.
- * @returns The surfaces, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_who([]);
- * ```
- */
-export async function builtin_who(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(whoCommand, args);
-}
 
 /**
  * Lists the surfaces attached to this session.
@@ -157,21 +141,6 @@ export const sayCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof SAY_GRAMMAR>): Promise<CommandEnvelope> => say_run(args.operands.text),
 });
-
-/**
- * `say` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `say`.
- * @returns The words said, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_say(['hello', 'there']);
- * ```
- */
-export async function builtin_say(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(sayCommand, args);
-}
 
 /**
  * Says words: what was piped in, else the words given.

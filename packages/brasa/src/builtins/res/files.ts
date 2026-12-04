@@ -9,7 +9,6 @@
  *
  * Key components:
  * - filesCommand / linksCommand / dirsCommand: the declarations.
- * - builtin_files / builtin_links / builtin_dirs: each run over words already split.
  *
  * @module
  */
@@ -22,7 +21,6 @@ import type { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 import { type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 
 /** The record kinds one grammar lists. */
@@ -138,48 +136,3 @@ export const linksCommand = fileGroupCommand_make('links', 'link');
 
 /** `dirs <list|search|inspect>`: the declaration. */
 export const dirsCommand = fileGroupCommand_make('dirs', 'folder');
-
-/**
- * `files` over words already split: the declaration's parse and handler.
- *
- * @param args - command arguments.
- * @returns An envelope carrying the files listing or fields.
- *
- * @example
- * ```ts
- * await builtin_files(['list', '/home/chris/uploads']);
- * ```
- */
-export async function builtin_files(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(filesCommand, args);
-}
-
-/**
- * `links` over words already split: the declaration's parse and handler.
- *
- * @param args - command arguments.
- * @returns An envelope carrying the links listing or fields.
- *
- * @example
- * ```ts
- * await builtin_links(['list']);
- * ```
- */
-export async function builtin_links(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(linksCommand, args);
-}
-
-/**
- * `dirs` over words already split: the declaration's parse and handler.
- *
- * @param args - command arguments.
- * @returns An envelope carrying the dirs listing or fields.
- *
- * @example
- * ```ts
- * await builtin_dirs(['list']);
- * ```
- */
-export async function builtin_dirs(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(dirsCommand, args);
-}

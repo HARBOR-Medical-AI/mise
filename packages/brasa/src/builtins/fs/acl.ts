@@ -15,11 +15,10 @@
  *
  * Key components:
  * - setfaclCommand, getfaclCommand, chmodCommand: the declarations.
- * - builtin_setfacl, builtin_getfacl, builtin_chmod: each declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_setfacl(['-m', 'u:someone:r', 'feed_12']);
+ * await declaredCommand_run(setfaclCommand, ['-m', 'u:someone:r', 'feed_12']);
  * ```
  *
  * Dependencies: cumin's sharing calls; the words of an entry and of a feed (`acl.args.ts`).
@@ -35,7 +34,6 @@ import {
   type AclEntry, type AclRemoval,
 } from './acl.args.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The feeds a line names, as each of these commands takes them. */
 const FEEDS_OPERAND = {
@@ -141,21 +139,6 @@ export const setfaclCommand = command_declare({
   },
   handler: setfacl_run,
 });
-
-/**
- * `setfacl` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `setfacl`.
- * @returns An envelope naming what was granted, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_setfacl(['-x', 'u:someone', 'feed_12']);
- * ```
- */
-export async function builtin_setfacl(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(setfaclCommand, args);
-}
 
 /**
  * Applies one entry to feeds: a user or group granted read, or the other
@@ -267,21 +250,6 @@ export const chmodCommand = command_declare({
 });
 
 /**
- * `chmod` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `chmod`.
- * @returns An envelope naming what changed, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_chmod(['o+r', 'feed_12']);
- * ```
- */
-export async function builtin_chmod(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(chmodCommand, args);
-}
-
-/**
  * Asks which identity a feed should be shared with.
  *
  * @param feedIDs - The distinct feeds the grant is for, named in the question.
@@ -359,18 +327,3 @@ export const getfaclCommand = command_declare({
   holds: [],
   handler: getfacl_run,
 });
-
-/**
- * `getfacl` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `getfacl`.
- * @returns The access lists, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_getfacl(['feed_12']);
- * ```
- */
-export async function builtin_getfacl(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(getfaclCommand, args);
-}

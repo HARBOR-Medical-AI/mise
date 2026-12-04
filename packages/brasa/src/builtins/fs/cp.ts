@@ -11,12 +11,10 @@
  *
  * Key components:
  * - cpCommand: the declaration.
- * - builtin_cp: the declaration run over words already split.
  * - cp_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_cp(['-r', 'data', 'backup/']);
  * await cp_run({ sources: ['a.txt'], dest: 'b.txt' });
  * ```
  *
@@ -29,7 +27,6 @@ import chalk from 'chalk';
 import path from 'path';
 import { path_resolve, storePath_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import type { ListingCache } from '../../core/backend.js';
 import { destination_ask, destination_missing, operands_fix, targetFolder_prove } from './destination.js';
@@ -128,17 +125,6 @@ export const cpCommand = command_declare({
   },
   handler: cp_handle,
 });
-
-/**
- * `cp` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cp`.
- * @returns An envelope whose rendered text reports progress and results and
- *   whose model carries per-source outcomes, or the refusal of a bad line.
- */
-export async function builtin_cp(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(cpCommand, args);
-}
 
 /** Typed invocation options for cp. */
 export interface CpOptions {

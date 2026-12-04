@@ -12,7 +12,6 @@
 import chalk from 'chalk';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 const MONTHS_LONG: readonly string[] = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -128,21 +127,6 @@ export const calCommand = command_declare({
   handler: async (args: CommandArguments<typeof CAL_GRAMMAR>): Promise<CommandEnvelope> =>
     args.operands.year === undefined ? cal_run(undefined, args.operands.month) : cal_run(args.operands.month, args.operands.year),
 });
-
-/**
- * `cal` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cal`.
- * @returns The calendar, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_cal(['7', '2026']);
- * ```
- */
-export async function builtin_cal(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(calCommand, args);
-}
 
 /**
  * Reports a calendar as a command envelope.

@@ -11,6 +11,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import type { VfsOutcome } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -29,7 +30,11 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/cat.js', () => ({
 }));
 
 const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
-const { builtin_file, builtin_xxd, builtin_strings, builtin_sha256sum } = await import('../src/builtins/games/bytes.js');
+const { fileCommand, xxdCommand, stringsCommand, sha256sumCommand } = await import('../src/builtins/games/bytes.js');
+const file_words = words_run(fileCommand);
+const xxd_words = words_run(xxdCommand);
+const strings_words = words_run(stringsCommand);
+const sha256sum_words = words_run(sha256sumCommand);
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 
 
@@ -41,7 +46,7 @@ beforeEach((): void => {
 
 describe('file through a link', () => {
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('reads the file where the link points, by %s', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_file([`${link}/hello.txt`]);
+    const envelope: CommandEnvelope = await file_words([`${link}/hello.txt`]);
     expect(envelope.status).toBe('ok');
     expect(ansi_strip(envelope.rendered)).toBe(`${link}/hello.txt: ASCII text  (12 bytes)\n`);
     expect(store.calls).toContain(`readBinary ${LINKED}/hello.txt`);
@@ -51,16 +56,16 @@ describe('file through a link', () => {
 
 describe('the byte readers through a link', () => {
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('xxd reads where the link points, by %s, and names the path as typed', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_xxd([`${link}/hello.txt`]);
+    const envelope: CommandEnvelope = await xxd_words([`${link}/hello.txt`]);
     expect(envelope.status).toBe('ok');
     expect(store.calls).toContain(`readBinary ${LINKED}/hello.txt`);
     expect(envelope.model).toEqual({ kind: 'games.xxd', data: { path: `${link}/hello.txt`, offset: 0, shown: 12, total: 12 } });
   });
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('strings and sha256sum read where the link points, by %s', async (_how: string, link: string) => {
-    const found: CommandEnvelope = await builtin_strings([`${link}/hello.txt`]);
+    const found: CommandEnvelope = await strings_words([`${link}/hello.txt`]);
     expect(ansi_strip(found.rendered)).toBe('hello\nworld\n');
-    const digest: CommandEnvelope = await builtin_sha256sum([`${link}/hello.txt`]);
+    const digest: CommandEnvelope = await sha256sum_words([`${link}/hello.txt`]);
     expect(digest.status).toBe('ok');
     expect(ansi_strip(digest.rendered)).toContain(`${link}/hello.txt`);
     expect(store.calls.filter((call: string): boolean => call === `readBinary ${LINKED}/hello.txt`)).toHaveLength(2);

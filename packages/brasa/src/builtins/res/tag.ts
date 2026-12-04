@@ -7,7 +7,6 @@
  *
  * Key components:
  * - tagCommand: the declaration, answered as `tag` and `tags`.
- * - builtin_tag: the declaration run over words already split.
  *
  * @module
  */
@@ -19,7 +18,6 @@ import type { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource } from './resourceRecord.js';
 
@@ -111,18 +109,3 @@ export const tagCommand = command_declare({
   },
   handler: tag_run,
 });
-
-/**
- * `tag` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `tag`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_tag(['list', '--all']);
- * ```
- */
-export async function builtin_tag(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(tagCommand, args);
-}

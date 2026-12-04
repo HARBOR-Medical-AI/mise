@@ -11,6 +11,7 @@ import { chrisHelp_install } from './support/chrisHelp.js';
 chrisHelp_install();
 import { cuminMock_install } from './support/cuminMock.js';
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { words_run } from './support/words.js';
 
 const mockSeries = jest.fn();
 const mockGray = jest.fn();
@@ -50,7 +51,8 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: jest.fn(async () => '/home/chris/uploads') },
 }));
 
-const { builtin_image, imageCommand } = await import('../src/builtins/res/image.js');
+const { imageCommand } = await import('../src/builtins/res/image.js');
+const image_words = words_run(imageCommand);
 // Its help is its declaration's, so the declaration is registered as the ChRIS backend registers it.
 const { commands_register } = await import('../src/core/commandRegistry.js');
 commands_register({ declarations: [imageCommand] }, 'backend');
@@ -84,15 +86,15 @@ beforeEach(() => {
   process.exitCode = 0;
 });
 
-describe('builtin_image grammar', () => {
+describe('image grammar', () => {
   it('refuses an option it lacks, and a second path, before anything is read', async () => {
-    expect((await builtin_image(['--bogus', 'x'])).renderedErr).toContain("image: unrecognized option '--bogus'; usage: image [--force] [path]");
-    expect((await builtin_image(['a', 'b'])).renderedErr).toContain("image: unexpected operand 'b'");
+    expect((await image_words(['--bogus', 'x'])).renderedErr).toContain("image: unrecognized option '--bogus'; usage: image [--force] [path]");
+    expect((await image_words(['a', 'b'])).renderedErr).toContain("image: unexpected operand 'b'");
     expect(mockSeries).not.toHaveBeenCalled();
   });
 
   it('returns help when no path is given', async () => {
-    const envelope: CommandEnvelope = await builtin_image([]);
+    const envelope: CommandEnvelope = await image_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('USAGE');
     expect(envelope.rendered).toContain('image [--force] [path]');
@@ -106,7 +108,7 @@ describe('builtin_image grammar', () => {
 
 describe('image on a volume file', () => {
   it('names a NIfTI without reading it and carries a volume intent', async () => {
-    const envelope: CommandEnvelope = await builtin_image(['/data/brain.nii.gz']);
+    const envelope: CommandEnvelope = await image_words(['/data/brain.nii.gz']);
     expect(mockSeries).not.toHaveBeenCalled();
     expect(envelope.status).toBe('ok');
     expect(envelope.model).toEqual({ kind: 'image.view', data: { path: '/data/brain.nii.gz', target: 'volume' } });
@@ -114,7 +116,7 @@ describe('image on a volume file', () => {
   });
 
   it('carries --force through on the intent', async () => {
-    const envelope: CommandEnvelope = await builtin_image(['--force', '/data/brain.mgz']);
+    const envelope: CommandEnvelope = await image_words(['--force', '/data/brain.mgz']);
     expect(envelope.model).toEqual({ kind: 'image.view', data: { path: '/data/brain.mgz', target: 'volume', force: true } });
   });
 });
@@ -122,7 +124,7 @@ describe('image on a volume file', () => {
 describe('image on a series', () => {
   it('resolves the folder, carries a series intent, and reflects the same facts dcm series shows', async () => {
     mockSeries.mockResolvedValue(ok(seriesSummary));
-    const envelope: CommandEnvelope = await builtin_image(['sag-anon']);
+    const envelope: CommandEnvelope = await image_words(['sag-anon']);
     expect(mockSeries).toHaveBeenCalledWith('/home/chris/uploads/sag-anon', { annotationRoot: '/home/chris/annotations' });
     expect(envelope.status).toBe('ok');
     expect(envelope.model).toEqual({ kind: 'image.view', data: { path: '/home/chris/uploads/sag-anon', target: 'series' } });
@@ -134,7 +136,7 @@ describe('image on a series', () => {
 
   it('reads the folder a .dcm sits in, not the file', async () => {
     mockSeries.mockResolvedValue(ok(seriesSummary));
-    await builtin_image(['/home/chris/uploads/sag-anon/0001-x.dcm']);
+    await image_words(['/home/chris/uploads/sag-anon/0001-x.dcm']);
     expect(mockSeries).toHaveBeenCalledWith('/home/chris/uploads/sag-anon', expect.anything());
   });
 
@@ -142,14 +144,14 @@ describe('image on a series', () => {
     const { linkedStore_install, VIA_PROC, LINKED } = await import('./support/linkedStore.js');
     linkedStore_install();
     mockSeries.mockResolvedValue(ok(seriesSummary));
-    const envelope: CommandEnvelope = await builtin_image([VIA_PROC]);
+    const envelope: CommandEnvelope = await image_words([VIA_PROC]);
     expect(mockSeries).toHaveBeenCalledWith(LINKED, expect.anything());
     expect(envelope.model).toEqual({ kind: 'image.view', data: { path: VIA_PROC, target: 'series' } });
   });
 
   it('refuses by name when the path is not a readable series or volume', async () => {
     mockSeries.mockResolvedValue(err());
-    const envelope: CommandEnvelope = await builtin_image(['nope']);
+    const envelope: CommandEnvelope = await image_words(['nope']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('image: nope: not a readable DICOM series, study, or volume');
     expect(process.exitCode).toBe(1);
@@ -159,7 +161,7 @@ describe('image on a series', () => {
 describe('image thumbnail in the reflection', () => {
   it('draws the middle slice as an ASCII ramp on a plain surface', async () => {
     mockSeries.mockResolvedValue(ok({ ...seriesSummary, files: ['/s/a.dcm', '/s/b.dcm', '/s/c.dcm'] }));
-    const envelope: CommandEnvelope = await builtin_image(['sag-anon']);
+    const envelope: CommandEnvelope = await image_words(['sag-anon']);
     // The middle of three slices, read for the picture.
     expect(mockGray).toHaveBeenCalledWith('/s/b.dcm');
     expect(envelope.rendered).toContain('SERIES');
@@ -170,14 +172,14 @@ describe('image thumbnail in the reflection', () => {
   it('draws half-blocks when the surface renders colour', async () => {
     surfaceColor = true;
     mockSeries.mockResolvedValue(ok(seriesSummary));
-    const envelope: CommandEnvelope = await builtin_image(['sag-anon']);
+    const envelope: CommandEnvelope = await image_words(['sag-anon']);
     expect(envelope.rendered).toContain('▀');
   });
 
   it('says so, without a picture, when the pixels are compressed', async () => {
     mockSeries.mockResolvedValue(ok(seriesSummary));
     mockGray.mockResolvedValue(ok({ kind: 'compressed', transferSyntax: '1.2.840.10008.1.2.4.90' }));
-    const envelope: CommandEnvelope = await builtin_image(['sag-anon']);
+    const envelope: CommandEnvelope = await image_words(['sag-anon']);
     expect(envelope.rendered).toContain('compressed');
     expect(envelope.rendered).toContain('1.2.840.10008.1.2.4.90');
     expect(envelope.rendered).not.toContain('▀');
@@ -186,14 +188,14 @@ describe('image thumbnail in the reflection', () => {
   it('keeps the facts and shows no picture when the slice cannot be read', async () => {
     mockSeries.mockResolvedValue(ok(seriesSummary));
     mockGray.mockResolvedValue(err());
-    const envelope: CommandEnvelope = await builtin_image(['sag-anon']);
+    const envelope: CommandEnvelope = await image_words(['sag-anon']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('SERIES');
     expect(envelope.rendered).not.toContain('▀');
   });
 
   it('reads no pixels for a volume', async () => {
-    await builtin_image(['/data/brain.nii.gz']);
+    await image_words(['/data/brain.nii.gz']);
     expect(mockGray).not.toHaveBeenCalled();
   });
 });
@@ -204,7 +206,7 @@ describe('image, stopped', () => {
       commandCancellation_abort('line-stop');
       return ok(seriesSummary);
     });
-    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => builtin_image(['sag-anon']), 'line-stop');
+    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => image_words(['sag-anon']), 'line-stop');
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toBe('image: stopped\n');
     expect(envelope.model).toBeUndefined();
@@ -217,7 +219,7 @@ describe('image, stopped', () => {
       honoured = commandCancellation_request('line-ctrl-c');
       return ok(seriesSummary);
     });
-    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => builtin_image(['sag-anon']), 'line-ctrl-c');
+    const envelope: CommandEnvelope = await commandCancellation_run((): Promise<CommandEnvelope> => image_words(['sag-anon']), 'line-ctrl-c');
     expect(honoured).toBe(true);
     expect(envelope.renderedErr).toBe('image: stopped\n');
   });

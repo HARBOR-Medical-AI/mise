@@ -6,11 +6,10 @@
  *
  * Key components:
  * - timingCommand: the declaration.
- * - builtin_timing: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_timing(['on']);
+ * await declaredCommand_run(timingCommand, ['on']);
  * ```
  *
  * Dependencies: the session's timing flag.
@@ -21,7 +20,6 @@ import chalk from 'chalk';
 import { session } from '../../session/index.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What a `timing` line may hold. */
 const TIMING_GRAMMAR = {
@@ -89,13 +87,3 @@ export const timingCommand = command_declare({
   },
   handler: timing_run,
 });
-
-/**
- * `timing` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `timing`.
- * @returns The timing state, or the refusal of a bad line.
- */
-export async function builtin_timing(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(timingCommand, args);
-}

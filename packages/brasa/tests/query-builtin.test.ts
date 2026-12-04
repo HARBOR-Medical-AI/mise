@@ -3,6 +3,7 @@ import { chrisHelp_install } from './support/chrisHelp.js';
 
 chrisHelp_install();
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 const mockPush = jest.fn();
 const mockPop = jest.fn();
@@ -71,7 +72,8 @@ jest.unstable_mockModule('../src/builtins/utils.js', () => ({
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
 
-const { pacsQuery_createAndWait, builtin_query, queryCommand } = await import('../src/builtins/net/query.js');
+const { pacsQuery_createAndWait, queryCommand } = await import('../src/builtins/net/query.js');
+const query_words = words_run(queryCommand);
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
@@ -191,7 +193,7 @@ describe('pacsQuery_createAndWait', () => {
   });
 });
 
-describe('builtin_query', () => {
+describe('query', () => {
   it('takes its usage from its declaration, --csv-to\'s path optional', async () => {
     expect(commandUsage_render(queryCommand)).toContain('[--csv-to [<cfs-path>]]');
     expect(commandUsage_render(queryCommand)).toMatch(/\[expression…\]$/);
@@ -211,13 +213,13 @@ describe('builtin_query', () => {
   });
 
   it('requires a query expression', async () => {
-    const envelope = await builtin_query([]);
+    const envelope = await query_words([]);
     expect(envelope.renderedErr).toContain('Missing query expression');
     expect(process.exitCode).toBe(1);
   });
 
   it('rejects an invalid expression before creating anything', async () => {
-    const envelope = await builtin_query(['nocolon']);
+    const envelope = await query_words(['nocolon']);
     expect(envelope.renderedErr).toContain('Invalid expression');
     expect(mockCreate).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
@@ -225,7 +227,7 @@ describe('builtin_query', () => {
 
   it('errors when no PACS server can be resolved', async () => {
     mockServersList.mockResolvedValue(ok([]));
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     expect(envelope.renderedErr).toContain('No PACS server available');
     expect(process.exitCode).toBe(1);
   });
@@ -235,7 +237,7 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockCreate).toHaveBeenCalledWith('4', expect.anything());
   });
 
@@ -244,7 +246,7 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'chris' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    const { rendered: output } = await builtin_query(['PatientID:X']);
+    const { rendered: output } = await query_words(['PatientID:X']);
     expect(output).toContain('Query 9 complete');
     expect(output).toContain('Brain Study');
     expect(output).toContain('T1 MPRAGE');
@@ -256,7 +258,7 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    const envelope = await builtin_query(['PatientID:X', '--table', '--title', 'My Query']);
+    const envelope = await query_words(['PatientID:X', '--table', '--title', 'My Query']);
     expect(envelope.rendered).toContain('TABLE study');
     expect(mockCreate).toHaveBeenCalledWith('PACSDCM', expect.objectContaining({ title: 'My Query' }));
   });
@@ -266,19 +268,19 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    const envelope = await builtin_query(['PatientID:X', '--series']);
+    const envelope = await query_words(['PatientID:X', '--series']);
     expect(envelope.rendered).toContain('TABLE series');
   });
 
   it('refuses a flag it does not know, by name', async () => {
-    const envelope = await builtin_query(['PatientID:X', '--sereis']);
+    const envelope = await query_words(['PatientID:X', '--sereis']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr ?? envelope.rendered).toContain("query: unrecognized option '--sereis'");
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('refuses --csv with --table: two formats for one screen', async () => {
-    const envelope = await builtin_query(['PatientID:X', '--csv', '--table']);
+    const envelope = await query_words(['PatientID:X', '--csv', '--table']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr ?? envelope.rendered).toContain('--csv and --table are two formats');
     expect(mockCreate).not.toHaveBeenCalled();
@@ -288,7 +290,7 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    await builtin_query(['PatientID:X', '--pacsserver', '5']);
+    await query_words(['PatientID:X', '--pacsserver', '5']);
     expect(mockCreate).toHaveBeenCalledWith('5', expect.anything());
     // The override settles the server, so the context is never asked for
     // one. It IS asked who is asking, which the replay lookup is keyed on.
@@ -300,7 +302,7 @@ describe('builtin_query', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: null }));
-    const { rendered: output } = await builtin_query(['PatientID:X']);
+    const { rendered: output } = await query_words(['PatientID:X']);
     expect(output).toContain('no studies found');
     expect(output).not.toContain('VFS path');
     expect(output).not.toContain('pull /net/pacs');
@@ -309,7 +311,7 @@ describe('builtin_query', () => {
   it('reports a generic failure when the error stack is empty', async () => {
     mockCurrentGet.mockResolvedValue('PACSDCM');
     mockCreate.mockResolvedValue(err());
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     expect(envelope.renderedErr).toContain('query: Failed');
     expect(process.exitCode).toBe(1);
   });
@@ -318,7 +320,7 @@ describe('builtin_query', () => {
     mockCurrentGet.mockResolvedValue('PACSDCM');
     mockCreate.mockResolvedValue(err());
     mockGetAll.mockReturnValue([{ message: 'PACS server refused the query' }]);
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     expect(envelope.renderedErr).toContain('PACS server refused the query');
     expect(envelope.renderedErr).not.toContain('pacs_users');
     expect(process.exitCode).toBe(1);
@@ -331,7 +333,7 @@ describe('builtin_query', () => {
       { message: '[pacsServers_list] | Failed to list PACS servers: You do not have permission to perform this action.' },
       { message: '[pacsServer_resolve] | Failed to resolve PACS server "PACSDCM": You do not have permission to perform this action.' },
     ]);
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     expect(envelope.renderedErr).toContain('You do not have permission');
     expect(envelope.renderedErr).toContain('pacs_users');
     expect(process.exitCode).toBe(1);
@@ -362,7 +364,7 @@ describe('replay', () => {
     const { field_standIn } = await import('@fnndsc/salsa');
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: studyPayload }));
-    const { rendered: output, model } = await builtin_query(['PatientID:X', '--anon']);
+    const { rendered: output, model } = await query_words(['PatientID:X', '--anon']);
     const token: string = field_standIn('PatientID', 'X');
     expect(output).toContain('answered');
     expect(output).not.toContain('--fresh');
@@ -375,7 +377,7 @@ describe('replay', () => {
   it('serves a stored answer without troubling the PACS, and says how old it is', async () => {
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 's1' }] }));
-    const { rendered: output } = await builtin_query(['PatientID:X']);
+    const { rendered: output } = await query_words(['PatientID:X']);
     expect(mockCreate).not.toHaveBeenCalled();
     expect(output).toContain('answered');
     expect(output).toContain('days ago');
@@ -387,7 +389,7 @@ describe('replay', () => {
     const entry = held();
     mockIndexFind.mockReturnValue(entry);
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 's1' }] }));
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     const model = (envelope as { model?: { data?: { provenance?: { replayed?: boolean; answeredAt?: string } } } }).model;
     expect(model?.data?.provenance?.replayed).toBe(true);
     expect(model?.data?.provenance?.answeredAt).toBe(entry.answeredAt);
@@ -398,7 +400,7 @@ describe('replay', () => {
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'someone' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
-    const envelope = await builtin_query(['PatientID:X']);
+    const envelope = await query_words(['PatientID:X']);
     const model = (envelope as { model?: { data?: { provenance?: { replayed?: boolean } } } }).model;
     expect(model?.data?.provenance?.replayed).toBe(false);
   });
@@ -408,7 +410,7 @@ describe('replay', () => {
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'someone' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockCreate).toHaveBeenCalled();
   });
 
@@ -417,7 +419,7 @@ describe('replay', () => {
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'someone' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
-    const { rendered: output } = await builtin_query(['PatientID:X', '--fresh']);
+    const { rendered: output } = await query_words(['PatientID:X', '--fresh']);
     expect(mockCreate).toHaveBeenCalled();
     expect(output).not.toContain('answered');
   });
@@ -430,7 +432,7 @@ describe('replay', () => {
       .mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'someone' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockIndexDrop).toHaveBeenCalled();
     expect(mockCreate).toHaveBeenCalled();
   });
@@ -443,7 +445,7 @@ describe('replay', () => {
     mockUserGet.mockResolvedValue('someone');
     mockIndexFind.mockReturnValue(held());
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 's1' }] }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockIndexFind).toHaveBeenCalledWith({ PatientID: 'X' }, 'PACSDCM', 'someone');
   });
 
@@ -452,7 +454,7 @@ describe('replay', () => {
     mockCreate.mockResolvedValue(ok({ id: 9 }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockIndexNote).toHaveBeenCalledWith(expect.objectContaining({
       queryId: 9,
       owner: 'someone',
@@ -465,7 +467,7 @@ describe('replay', () => {
     mockCreate.mockResolvedValue(ok({ id: 9, owner_username: 'someone' }));
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [{ uid: 'fresh' }] }));
-    await builtin_query(['PatientID:X']);
+    await query_words(['PatientID:X']);
     expect(mockCreate).toHaveBeenCalled();
   });
 });
@@ -513,7 +515,7 @@ describe('a cohort', () => {
 
   it('asks one question per MRN and answers with a row for each', async () => {
     const load = pacs_stub();
-    const envelope = await builtin_query(['--patients', '1234,4532,6654']);
+    const envelope = await query_words(['--patients', '1234,4532,6654']);
     expect(load.asked().sort()).toEqual(['1234', '4532', '6654']);
     const patients = patients_derive(envelope);
     expect(patients.map((patient) => patient.patientId)).toEqual(['1234', '4532', '6654']);
@@ -523,7 +525,7 @@ describe('a cohort', () => {
   it('stands in for the people a cohort answer names, in its studies and its expression (--anon)', async () => {
     pacs_stub();
     const { field_standIn } = await import('@fnndsc/salsa');
-    const envelope = await builtin_query(['PatientID:1234,4532', '--anon']);
+    const envelope = await query_words(['PatientID:1234,4532', '--anon']);
     const data = (envelope.model as { data: { expression: string; studies: Array<{ patientName: string; patientId: string }> } }).data;
     const tokens: string[] = ['1234', '4532'].map((mrn: string): string => field_standIn('PatientID', mrn));
     expect(data.expression).toBe(`PatientID:${tokens.join(',')}`);
@@ -533,7 +535,7 @@ describe('a cohort', () => {
 
   it('reads the operator\'s inline comma list as the same cohort', async () => {
     const load = pacs_stub();
-    await builtin_query(['PatientID:1234,4532']);
+    await query_words(['PatientID:1234,4532']);
     expect(load.asked().sort()).toEqual(['1234', '4532']);
   });
 
@@ -541,7 +543,7 @@ describe('a cohort', () => {
   // will eventually be set to fifty.
   it('never has more than four questions in flight', async () => {
     const load = pacs_stub();
-    await builtin_query(['--patients', '1,2,3,4,5,6,7,8,9,10,11,12']);
+    await query_words(['--patients', '1,2,3,4,5,6,7,8,9,10,11,12']);
     expect(load.asked()).toHaveLength(12);
     expect(load.peak()).toBeLessThanOrEqual(4);
     expect(load.peak()).toBeGreaterThan(1);
@@ -551,7 +553,7 @@ describe('a cohort', () => {
   // nothing has told us something, and a clinician acts on the difference.
   it('distinguishes a miss from a question that could not be asked', async () => {
     pacs_stub({ empty: new Set(['4532']), unreachable: new Set(['6654']) });
-    const envelope = await builtin_query(['--patients', '1234,4532,6654']);
+    const envelope = await query_words(['--patients', '1234,4532,6654']);
     const byId = new Map(patients_derive(envelope).map((patient) => [patient.patientId, patient]));
     expect(byId.get('1234')?.status).toBe('found');
     expect(byId.get('4532')?.status).toBe('none');
@@ -567,7 +569,7 @@ describe('a cohort', () => {
 
   it('counts what it found, what it did not, and what it could not ask', async () => {
     pacs_stub({ empty: new Set(['4532']), unreachable: new Set(['6654']) });
-    const envelope = await builtin_query(['--patients', '1234,4532,6654']);
+    const envelope = await query_words(['--patients', '1234,4532,6654']);
     const rendered: string = (envelope as { rendered: string }).rendered;
     expect(rendered).toContain('FOUND 1');
     expect(rendered).toContain('NONE 1');
@@ -580,7 +582,7 @@ describe('a cohort', () => {
       criteria.PatientID === '1234'
         ? { queryId: 77, criteria, owner: 'chris', hasResult: true, answeredAt: '2026-06-14T09:22:00.000Z' }
         : null);
-    const envelope = await builtin_query(['--patients', '1234,4532']);
+    const envelope = await query_words(['--patients', '1234,4532']);
     // The replayed MRN never reached the PACS.
     expect(load.asked()).toEqual(['4532']);
     const byId = new Map(patients_derive(envelope).map((patient) => [patient.patientId, patient]));
@@ -590,7 +592,7 @@ describe('a cohort', () => {
 
   it('reports the whole command as failed only when nothing could be asked', async () => {
     pacs_stub({ unreachable: new Set(['1234', '4532']) });
-    const envelope = await builtin_query(['--patients', '1234,4532']);
+    const envelope = await query_words(['--patients', '1234,4532']);
     expect((envelope as { status: string }).status).toBe('error');
     // The model still crosses: which MRNs went unasked is the useful part.
     expect(patients_derive(envelope)).toHaveLength(2);
@@ -599,14 +601,14 @@ describe('a cohort', () => {
   it('refuses a cross-product that would launch hundreds', async () => {
     pacs_stub();
     const many: string = Array.from({ length: 40 }, (_unused, index) => String(index)).join(',');
-    const envelope = await builtin_query([`PatientID:${many}`]);
+    const envelope = await query_words([`PatientID:${many}`]);
     expect((envelope as { status: string }).status).toBe('error');
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('narrows every question in the cohort by the terms given alongside it', async () => {
     pacs_stub();
-    await builtin_query(['StudyDate:20240101', '--patients', '1234,4532']);
+    await query_words(['StudyDate:20240101', '--patients', '1234,4532']);
     const sent = mockCreate.mock.calls.map((call) => JSON.parse((call[1] as { query: string }).query));
     expect(sent).toEqual([
       { StudyDate: '20240101', PatientID: '1234' },
@@ -635,7 +637,7 @@ describe('several servers', () => {
 
   it('puts one question to each server named', async () => {
     const load = servers_stub();
-    await builtin_query(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
+    await query_words(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
     expect(load.puts()).toEqual([
       { server: 'PACSDCM', mrn: '1234' },
       { server: 'ORTHANC', mrn: '1234' },
@@ -646,7 +648,7 @@ describe('several servers', () => {
   // answered cannot be acted on.
   it('names the server on every row when more than one could have answered', async () => {
     servers_stub();
-    const envelope = await builtin_query(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
+    const envelope = await query_words(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
     const model = (envelope as { model?: { data?: { studies?: Array<Record<string, unknown>>; patients?: Array<Record<string, unknown>> } } }).model;
     expect(model?.data?.studies?.map((study) => study.server)).toEqual(['PACSDCM', 'ORTHANC']);
     expect(model?.data?.patients?.map((patient) => patient.server)).toEqual(['PACSDCM', 'ORTHANC']);
@@ -654,7 +656,7 @@ describe('several servers', () => {
 
   it('says nothing about servers when only one could have answered', async () => {
     servers_stub();
-    const envelope = await builtin_query(['--patients', '1234,4532', '--pacsserver', 'PACSDCM']);
+    const envelope = await query_words(['--patients', '1234,4532', '--pacsserver', 'PACSDCM']);
     const model = (envelope as { model?: { data?: { studies?: Array<Record<string, unknown>>; patients?: Array<Record<string, unknown>> } } }).model;
     expect(model?.data?.studies?.every((study) => study.server === undefined)).toBe(true);
     expect(model?.data?.patients?.every((patient) => patient.server === undefined)).toBe(true);
@@ -664,7 +666,7 @@ describe('several servers', () => {
   // that answered still tells us what it found.
   it('records an unreachable server as unasked, not as a patient with nothing', async () => {
     servers_stub({ unreachable: new Set(['ORTHANC']) });
-    const envelope = await builtin_query(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
+    const envelope = await query_words(['PatientID:1234', '--pacsserver', 'PACSDCM,ORTHANC']);
     const patients = ((envelope as { model?: { data?: { patients?: Array<Record<string, unknown>> } } })
       .model?.data?.patients ?? []);
     expect(patients.map((patient) => [patient.server, patient.status])).toEqual([
@@ -676,14 +678,14 @@ describe('several servers', () => {
   it('counts the servers into the fan-out guard', async () => {
     servers_stub();
     const many: string = Array.from({ length: 20 }, (_unused, index) => String(index)).join(',');
-    const envelope = await builtin_query([`PatientID:${many}`, '--pacsserver', 'A,B']);
+    const envelope = await query_words([`PatientID:${many}`, '--pacsserver', 'A,B']);
     expect((envelope as { status: string }).status).toBe('error');
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
   it('asks one server exactly as it always did', async () => {
     const load = servers_stub();
-    await builtin_query(['PatientID:1234', '--pacsserver', 'PACSDCM']);
+    await query_words(['PatientID:1234', '--pacsserver', 'PACSDCM']);
     expect(load.puts()).toEqual([{ server: 'PACSDCM', mrn: '1234' }]);
   });
 });
@@ -695,7 +697,7 @@ describe('a flag given no value asks', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockPrompt.mockResolvedValue('/home/chris/audits/mine.csv');
 
-    await builtin_query(['PatientID:1234', '--csv-to']);
+    await query_words(['PatientID:1234', '--csv-to']);
 
     expect(mockPrompt).toHaveBeenCalledTimes(1);
     const asked = mockPrompt.mock.calls[0][0] as {
@@ -715,11 +717,11 @@ describe('a flag given no value asks', () => {
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
 
-    const wrote = await builtin_query(['PatientID:1234', '--csv-to', '/home/chris/audits/my table.csv']);
+    const wrote = await query_words(['PatientID:1234', '--csv-to', '/home/chris/audits/my table.csv']);
     expect(wrote.model?.kind).toBe('pacs.query');
     expect((wrote.model?.data as { written?: string }).written).toBe('/home/chris/audits/my table.csv');
 
-    const shown = await builtin_query(['PatientID:1234']);
+    const shown = await query_words(['PatientID:1234']);
     expect(shown.model?.kind).toBe('pacs.query');
     expect('written' in (shown.model?.data as object)).toBe(false);
   });
@@ -733,7 +735,7 @@ describe('a flag given no value asks', () => {
     mockPrompt.mockResolvedValue('/home/chris/x.csv');
     mockCwd.mockResolvedValue('/home/chris/feeds');
 
-    await builtin_query(['PatientID:1234', '--csv-to']);
+    await query_words(['PatientID:1234', '--csv-to']);
 
     const asked = mockPrompt.mock.calls[0][0] as { path?: { anchor?: string } };
     expect(asked.path?.anchor).toBe('/home/chris/feeds');
@@ -745,7 +747,7 @@ describe('a flag given no value asks', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockPrompt.mockResolvedValue('/home/chris/y.csv');
 
-    await builtin_query(['PatientID:1234', '--csv-to', '--series']);
+    await query_words(['PatientID:1234', '--csv-to', '--series']);
 
     expect(mockPrompt).toHaveBeenCalledTimes(1);
     expect(mockFilesCreate).toHaveBeenCalledWith(expect.any(String), '/home/chris/y.csv');
@@ -756,7 +758,7 @@ describe('a flag given no value asks', () => {
     mockQueryGet.mockResolvedValue(ok({ status: 'succeeded' }));
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
 
-    await builtin_query(['PatientID:1234', '--csv-to', '/home/chris/named.csv']);
+    await query_words(['PatientID:1234', '--csv-to', '/home/chris/named.csv']);
 
     expect(mockPrompt).not.toHaveBeenCalled();
     expect(mockFilesCreate).toHaveBeenCalledWith(expect.any(String), '/home/chris/named.csv');
@@ -769,7 +771,7 @@ describe('a flag given no value asks', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockPrompt.mockResolvedValue('/home/chris/x.csv');
 
-    await builtin_query(['PatientID:1234', '--csv-to', '--fresh']);
+    await query_words(['PatientID:1234', '--csv-to', '--fresh']);
 
     expect(mockPrompt).toHaveBeenCalledTimes(1);
   });
@@ -782,7 +784,7 @@ describe('a flag given no value asks', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockPrompt.mockRejectedValue(new Error('the operator abandoned the ask'));
 
-    const envelope = await builtin_query(['PatientID:1234', '--csv-to']);
+    const envelope = await query_words(['PatientID:1234', '--csv-to']);
 
     expect(mockFilesCreate).not.toHaveBeenCalled();
     expect((envelope as { renderedErr?: string }).renderedErr ?? '').toContain('nothing written');
@@ -804,7 +806,7 @@ describe('an ask anchors somewhere a file can land', () => {
     for (const where of ['/bin', '/proc/jobs/feed_21', '/net/pacs/queries', '/usr/bin', '/etc']) {
       mockPrompt.mockClear();
       mockCwd.mockResolvedValue(where);
-      await builtin_query(['PatientID:1234', '--csv-to']);
+      await query_words(['PatientID:1234', '--csv-to']);
       const asked = mockPrompt.mock.calls[0][0] as { path?: { anchor?: string } };
       expect(asked.path?.anchor).toBe('~');
     }
@@ -812,7 +814,7 @@ describe('an ask anchors somewhere a file can land', () => {
 
   it('still anchors where the operator is when that is a real place', async () => {
     mockCwd.mockResolvedValue('/home/chris/feeds/feed_3');
-    await builtin_query(['PatientID:1234', '--csv-to']);
+    await query_words(['PatientID:1234', '--csv-to']);
     const asked = mockPrompt.mock.calls[0][0] as { path?: { anchor?: string } };
     expect(asked.path?.anchor).toBe('/home/chris/feeds/feed_3');
   });
@@ -828,7 +830,7 @@ describe('an abandoned ask keeps the answer', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockPrompt.mockRejectedValue(new Error('the operator abandoned the ask'));
 
-    const envelope = await builtin_query(['PatientID:1234', '--csv-to']);
+    const envelope = await query_words(['PatientID:1234', '--csv-to']);
 
     expect((envelope as { status: string }).status).toBe('error');
     const model = (envelope as { model?: { data?: { studies?: unknown[] } } }).model;
@@ -841,7 +843,7 @@ describe('an abandoned ask keeps the answer', () => {
     mockDecode.mockResolvedValue(ok({ json: [studyPayload[0]] }));
     mockFilesCreate.mockResolvedValue(false);
 
-    const envelope = await builtin_query(['PatientID:1234', '--csv-to', '/home/chris/x.csv']);
+    const envelope = await query_words(['PatientID:1234', '--csv-to', '/home/chris/x.csv']);
 
     expect((envelope as { status: string }).status).toBe('error');
     const model = (envelope as { model?: { data?: { studies?: unknown[] } } }).model;

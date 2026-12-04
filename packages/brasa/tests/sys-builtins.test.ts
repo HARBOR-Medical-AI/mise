@@ -2,6 +2,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { ChrisIdentity, ChrisUser, CommandEnvelope, Result } from '@fnndsc/cumin';
 import { posixIdentityModelSchema } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 const mockContext = jest.fn();
 const mockCurrentIdentity = jest.fn<() => Promise<Result<ChrisIdentity>>>();
@@ -34,10 +35,16 @@ const mockSession = {
 };
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: mockSession }));
 
-const { builtin_id, builtin_whoami, builtin_whereami } = await import('../src/builtins/sys/whoami.js');
-const { builtin_timing } = await import('../src/builtins/sys/timing.js');
-const { builtin_physicalmode } = await import('../src/builtins/sys/physicalmode.js');
-const { builtin_debug } = await import('../src/builtins/debug.js');
+const { idCommand, whoamiCommand, whereamiCommand } = await import('../src/builtins/sys/whoami.js');
+const id_words = words_run(idCommand);
+const whoami_words = words_run(whoamiCommand);
+const whereami_words = words_run(whereamiCommand);
+const { timingCommand } = await import('../src/builtins/sys/timing.js');
+const timing_words = words_run(timingCommand);
+const { physicalmodeCommand } = await import('../src/builtins/sys/physicalmode.js');
+const physicalmode_words = words_run(physicalmodeCommand);
+const { debugCommand } = await import('../src/builtins/debug.js');
+const debug_words = words_run(debugCommand);
 // debug toggles the backend's debugging: ChRIS's, over the connection this file mocks.
 const { chrisDebug_get, chrisDebug_set } = await import('../src/chris/debug.js');
 const { chrisSegment_title } = await import('../src/chris/navigation.js');
@@ -49,12 +56,17 @@ const { chrisSegment_title } = await import('../src/chris/navigation.js');
   // pwd --title asks ChRIS for a segment's title, over the salsa this file mocks.
   vfs: { segment_title: chrisSegment_title } as never,
 });
-const { builtin_pwd } = await import('../src/builtins/fs/pwd.js');
-const { builtin_version } = await import('../src/builtins/sys/version.js');
-const { builtin_fortune, fortune_random } = await import('../src/builtins/sys/fortune.js');
+const { pwdCommand } = await import('../src/builtins/fs/pwd.js');
+const pwd_words = words_run(pwdCommand);
+const { versionCommand } = await import('../src/builtins/sys/version.js');
+const version_words = words_run(versionCommand);
+const { fortuneCommand, fortune_random } = await import('../src/builtins/sys/fortune.js');
+const fortune_words = words_run(fortuneCommand);
 const { FORTUNES } = await import('../src/builtins/sys/fortunes.data.js');
-const { builtin_date, date_format } = await import('../src/builtins/sys/date.js');
-const { builtin_cal } = await import('../src/builtins/sys/cal.js');
+const { dateCommand, date_format } = await import('../src/builtins/sys/date.js');
+const date_words = words_run(dateCommand);
+const { calCommand } = await import('../src/builtins/sys/cal.js');
+const cal_words = words_run(calCommand);
 const { versions_get, versionReport_build, infoReport_build, stackInfo_get, welcomeLine_build, welcomeLine_compose, stackBanner_rows, stackBannerRow_paint, buildHash_get, versions_selectForBackend } = await import('../src/core/version.js');
 
 let logSpy: jest.SpiedFunction<typeof console.log>;
@@ -64,10 +76,10 @@ beforeEach(() => {
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 });
 
-describe('builtin_whoami', () => {
+describe('whoami', () => {
   it('reports the connected user in the envelope', async () => {
     mockContext.mockResolvedValue({ user: 'chris' });
-    const envelope: CommandEnvelope = await builtin_whoami([]);
+    const envelope: CommandEnvelope = await whoami_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('chris');
     expect(envelope.model).toEqual({ kind: 'session.identity', data: { user: 'chris' } });
@@ -75,14 +87,14 @@ describe('builtin_whoami', () => {
   });
   it('reports not-connected with a non-zero exit code', async () => {
     mockContext.mockResolvedValue({ user: null });
-    const envelope: CommandEnvelope = await builtin_whoami([]);
+    const envelope: CommandEnvelope = await whoami_words([]);
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toContain('not connected');
     expect(process.exitCode).toBe(1);
   });
 });
 
-describe('builtin_id', () => {
+describe('id', () => {
   it('reports the CUBE user ID through the Unix identity projection', async () => {
     const user: ChrisUser = {
       id: 42,
@@ -98,7 +110,7 @@ describe('builtin_id', () => {
       },
     });
 
-    const envelope: CommandEnvelope = await builtin_id([]);
+    const envelope: CommandEnvelope = await id_words([]);
 
     expect(envelope).toEqual({
       status: 'ok',
@@ -128,12 +140,12 @@ describe('builtin_id', () => {
   it('keeps the CUBE memberships apart from the projected group: none, or a real group named like the user', async () => {
     const user: ChrisUser = { id: 42, username: 'alice', email: 'alice@example.org', is_staff: false };
     mockCurrentIdentity.mockResolvedValue({ ok: true, value: { user, groups: [] } });
-    const none = posixIdentityModelSchema.parse((await builtin_id([])).model?.data);
+    const none = posixIdentityModelSchema.parse((await id_words([])).model?.data);
     expect(none.groups).toEqual([{ gid: 42, group: 'alice' }]);
     expect(none.memberships).toEqual([]);
     // A CUBE group that happens to bear the user's name (another number) is a membership; the projection is not.
     mockCurrentIdentity.mockResolvedValue({ ok: true, value: { user, groups: [{ id: 5, name: 'alice' }] } });
-    const named = posixIdentityModelSchema.parse((await builtin_id([])).model?.data);
+    const named = posixIdentityModelSchema.parse((await id_words([])).model?.data);
     expect(named.memberships).toEqual([{ gid: 5, group: 'alice' }]);
     expect(named.groups).toEqual([{ gid: 42, group: 'alice' }, { gid: 5, group: 'alice' }]);
   });
@@ -141,7 +153,7 @@ describe('builtin_id', () => {
   it('reports an identity lookup failure with a non-zero exit code', async () => {
     mockCurrentIdentity.mockResolvedValue({ ok: false });
 
-    const envelope: CommandEnvelope = await builtin_id([]);
+    const envelope: CommandEnvelope = await id_words([]);
 
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toContain('identity unavailable');
@@ -149,74 +161,74 @@ describe('builtin_id', () => {
   });
 });
 
-describe('builtin_whereami', () => {
+describe('whereami', () => {
   it('reports the CUBE URL in the envelope', async () => {
     mockContext.mockResolvedValue({ URL: 'http://c/api/' });
-    const envelope: CommandEnvelope = await builtin_whereami([]);
+    const envelope: CommandEnvelope = await whereami_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('http://c/api/');
     expect(envelope.model).toEqual({ kind: 'session.cube', data: { url: 'http://c/api/' } });
   });
   it('reports not-connected when no URL', async () => {
     mockContext.mockResolvedValue({ URL: null });
-    const envelope: CommandEnvelope = await builtin_whereami([]);
+    const envelope: CommandEnvelope = await whereami_words([]);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
   });
 });
 
-describe('builtin_timing', () => {
+describe('timing', () => {
   it('shows enabled status with no argument', async () => {
     mockSession.timingEnabled_get.mockReturnValue(true);
-    const envelope: CommandEnvelope = await builtin_timing([]);
+    const envelope: CommandEnvelope = await timing_words([]);
     expect(envelope.rendered).toContain('enabled');
     expect(envelope.model).toEqual({ kind: 'sys.timing', data: { enabled: true } });
   });
   it('shows disabled status with no argument', async () => {
     mockSession.timingEnabled_get.mockReturnValue(false);
-    const envelope: CommandEnvelope = await builtin_timing([]);
+    const envelope: CommandEnvelope = await timing_words([]);
     expect(envelope.rendered).toContain('disabled');
   });
   it('turns timing on', async () => {
-    const envelope: CommandEnvelope = await builtin_timing(['on']);
+    const envelope: CommandEnvelope = await timing_words(['on']);
     expect(mockSession.timingEnabled_set).toHaveBeenCalledWith(true);
     expect(envelope.model).toEqual({ kind: 'sys.timing', data: { enabled: true } });
   });
   it('turns timing off', async () => {
-    const envelope: CommandEnvelope = await builtin_timing(['off']);
+    const envelope: CommandEnvelope = await timing_words(['off']);
     expect(mockSession.timingEnabled_set).toHaveBeenCalledWith(false);
     expect(envelope.model).toEqual({ kind: 'sys.timing', data: { enabled: false } });
   });
   it('rejects an unknown argument', async () => {
-    const envelope: CommandEnvelope = await builtin_timing(['sideways']);
+    const envelope: CommandEnvelope = await timing_words(['sideways']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("unknown subcommand 'sideways' (on, off)");
   });
 });
 
-describe('builtin_physicalmode', () => {
+describe('physicalmode', () => {
   it('shows status with no argument', async () => {
     mockSession.physicalMode_get.mockReturnValue(true);
-    const envelope: CommandEnvelope = await builtin_physicalmode([]);
+    const envelope: CommandEnvelope = await physicalmode_words([]);
     expect(envelope.rendered).toContain('enabled');
     expect(envelope.model).toEqual({ kind: 'sys.physicalMode', data: { enabled: true } });
   });
   it('turns physical mode on and off', async () => {
-    const onEnvelope: CommandEnvelope = await builtin_physicalmode(['on']);
+    const onEnvelope: CommandEnvelope = await physicalmode_words(['on']);
     expect(mockSession.physicalMode_set).toHaveBeenCalledWith(true);
     expect(onEnvelope.model).toEqual({ kind: 'sys.physicalMode', data: { enabled: true } });
-    const offEnvelope: CommandEnvelope = await builtin_physicalmode(['off']);
+    const offEnvelope: CommandEnvelope = await physicalmode_words(['off']);
     expect(mockSession.physicalMode_set).toHaveBeenCalledWith(false);
     expect(offEnvelope.model).toEqual({ kind: 'sys.physicalMode', data: { enabled: false } });
   });
   it('rejects an unknown argument', async () => {
-    const envelope: CommandEnvelope = await builtin_physicalmode(['sideways']);
+    const envelope: CommandEnvelope = await physicalmode_words(['sideways']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("unknown subcommand 'sideways' (on, off)");
   });
 });
 
-describe('builtin_debug', () => {
+describe('debug', () => {
   beforeEach(() => {
     mockSession.connection.config = { debug: false };
   });
@@ -225,39 +237,39 @@ describe('builtin_debug', () => {
     const { backend_install, backend_get } = await import('../src/core/backend.js');
     const chris = backend_get();
     backend_install({ id: 'plain', session: {} as never });
-    const envelope: CommandEnvelope = await builtin_debug(['on']);
+    const envelope: CommandEnvelope = await debug_words(['on']);
     backend_install(chris);
     expect(envelope.renderedErr).toContain('debug: this session has no debug mode.');
   });
 
   it('errors when the connection config is missing', async () => {
     mockSession.connection.config = null;
-    const envelope: CommandEnvelope = await builtin_debug([]);
+    const envelope: CommandEnvelope = await debug_words([]);
     expect(envelope.status).toBe('error');
     expect(envelope.errors?.[0].message).toContain('not initialized');
   });
   it('shows status with no argument', async () => {
-    const envelope: CommandEnvelope = await builtin_debug([]);
+    const envelope: CommandEnvelope = await debug_words([]);
     expect(envelope.rendered).toContain('Debug mode');
     expect(envelope.model).toEqual({ kind: 'sys.debug', data: { enabled: false } });
   });
   it('turns debug on and off', async () => {
-    await builtin_debug(['on']);
+    await debug_words(['on']);
     expect(mockSession.connection.config?.debug).toBe(true);
-    await builtin_debug(['off']);
+    await debug_words(['off']);
     expect(mockSession.connection.config?.debug).toBe(false);
   });
   it('rejects an unknown argument', async () => {
-    const envelope: CommandEnvelope = await builtin_debug(['sideways']);
+    const envelope: CommandEnvelope = await debug_words(['sideways']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("unknown subcommand 'sideways' (on, off)");
   });
 });
 
-describe('builtin_pwd', () => {
+describe('pwd', () => {
   it('reports the raw cwd without --title', async () => {
     mockSession.getCWD.mockResolvedValue('/home/chris/uploads');
-    const envelope: CommandEnvelope = await builtin_pwd([]);
+    const envelope: CommandEnvelope = await pwd_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toBe('/home/chris/uploads\n');
     expect(envelope.model?.kind).toBe('fs.cwd');
@@ -267,12 +279,12 @@ describe('builtin_pwd', () => {
     mockSession.getCWD.mockResolvedValue('/home/chris/feeds/feed_123/pl-dircopy_456');
     mockFeedsList.mockResolvedValue({ tableData: [{ name: 'Brain Study' }] });
     mockInstancesList.mockResolvedValue({ tableData: [{ plugin_name: 'pl-dircopy', plugin_version: '2.1.1' }] });
-    const envelope: CommandEnvelope = await builtin_pwd(['--title']);
+    const envelope: CommandEnvelope = await pwd_words(['--title']);
     expect(envelope.rendered).toBe('/home/chris/feeds/Brain Study/pl-dircopy v2.1.1\n');
   });
 });
 
-describe('builtin_version', () => {
+describe('version', () => {
   it('resolves a version for every stack layer', () => {
     const versions: Record<string, string> = versions_get();
     for (const layer of ['chell', 'brasa', 'chili', 'salsa', 'cumin', 'calypso']) {
@@ -289,7 +301,7 @@ describe('builtin_version', () => {
   });
 
   it('yields an ok envelope carrying the report and a typed model', async () => {
-    const envelope: CommandEnvelope = await builtin_version([]);
+    const envelope: CommandEnvelope = await version_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('chell');
     expect(envelope.model?.kind).toBe('sys.version');
@@ -352,14 +364,14 @@ describe('builtin_version', () => {
   });
 });
 
-describe('builtin_fortune', () => {
+describe('fortune', () => {
   it('bundles a non-empty set of fortunes', () => {
     expect(FORTUNES.length).toBeGreaterThan(0);
     expect(FORTUNES.every((f: string) => f.length > 0)).toBe(true);
   });
 
   it('returns an ok envelope carrying a bundled fortune and typed model', async () => {
-    const envelope: CommandEnvelope = await builtin_fortune([]);
+    const envelope: CommandEnvelope = await fortune_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered.length).toBeGreaterThan(0);
     expect(envelope.model?.kind).toBe('sys.fortune');
@@ -381,7 +393,7 @@ describe('builtin_fortune', () => {
   });
 });
 
-describe('builtin_date', () => {
+describe('date', () => {
   const fixed = new Date('2026-07-13T22:24:05Z');
 
   it('formats strftime specifiers in UTC', () => {
@@ -393,7 +405,7 @@ describe('builtin_date', () => {
   });
 
   it('returns an ok envelope with the default format and a typed model', async () => {
-    const envelope: CommandEnvelope = await builtin_date([]);
+    const envelope: CommandEnvelope = await date_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered.trim().length).toBeGreaterThan(0);
     expect(envelope.model?.kind).toBe('sys.date');
@@ -401,34 +413,34 @@ describe('builtin_date', () => {
   });
 
   it('honours a +FORMAT argument', async () => {
-    const envelope: CommandEnvelope = await builtin_date(['-u', '+%Y']);
+    const envelope: CommandEnvelope = await date_words(['-u', '+%Y']);
     expect(envelope.rendered).toBe(`${new Date().getUTCFullYear()}\n`);
   });
 });
 
-describe('builtin_cal', () => {
+describe('cal', () => {
   it('renders the current month with the weekday header', async () => {
-    const envelope: CommandEnvelope = await builtin_cal([]);
+    const envelope: CommandEnvelope = await cal_words([]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('Su Mo Tu We Th Fr Sa');
     expect(envelope.model?.kind).toBe('sys.cal');
   });
 
   it('renders a specific month, including a leap-year February', async () => {
-    const envelope: CommandEnvelope = await builtin_cal(['2', '2024']);
+    const envelope: CommandEnvelope = await cal_words(['2', '2024']);
     expect(envelope.rendered).toContain('February 2024');
     expect(envelope.rendered).toContain('29');
   });
 
   it('renders a full year as a grid', async () => {
-    const envelope: CommandEnvelope = await builtin_cal(['2026']);
+    const envelope: CommandEnvelope = await cal_words(['2026']);
     expect(envelope.rendered).toContain('January');
     expect(envelope.rendered).toContain('December');
     expect(envelope.model?.data as { year: number }).toEqual({ year: 2026 });
   });
 
   it('rejects an invalid month', async () => {
-    const envelope: CommandEnvelope = await builtin_cal(['13', '2026']);
+    const envelope: CommandEnvelope = await cal_words(['13', '2026']);
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toContain('not a month number');
   });

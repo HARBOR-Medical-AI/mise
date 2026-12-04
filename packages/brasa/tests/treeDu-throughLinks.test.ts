@@ -5,6 +5,7 @@
  * never from the store path the link points at; `du` names its rows under it.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -26,8 +27,10 @@ const mockArchy = jest.fn((files: Array<{ chrisPath: string }>): string => ['', 
 jest.unstable_mockModule('@fnndsc/chili/path/pathCommand.js', () => ({ scan_do: mockScan, archyTree_create: mockArchy }));
 
 const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
-const { builtin_tree } = await import('../src/builtins/fs/tree.js');
-const { builtin_du } = await import('../src/builtins/fs/du.js');
+const { treeCommand } = await import('../src/builtins/fs/tree.js');
+const tree_words = words_run(treeCommand);
+const { duCommand } = await import('../src/builtins/fs/du.js');
+const du_words = words_run(duCommand);
 
 beforeEach((): void => {
   linkedStore_install();
@@ -37,7 +40,7 @@ beforeEach((): void => {
 
 describe.each([['/proc/jobs', VIA_PROC], ['the feed path', VIA_FEED]])('through a .chrislink by %s', (_how: string, typed: string) => {
   it('tree reads the target and hangs from the path as typed', async () => {
-    const drawn = await builtin_tree([typed]);
+    const drawn = await tree_words([typed]);
     expect(scanned).toEqual([LINKED]);
     const lines: string[] = drawn.rendered.split('\n');
     expect(lines[0]).toBe(typed);
@@ -46,13 +49,13 @@ describe.each([['/proc/jobs', VIA_PROC], ['the feed path', VIA_FEED]])('through 
   });
 
   it('tree --path lists every entry under the path as typed', async () => {
-    const listed = await builtin_tree(['--path', typed]);
+    const listed = await tree_words(['--path', typed]);
     expect(listed.rendered).toContain(`${typed}/hello.txt\n${typed}/inner\n${typed}/inner/deep.txt\n`);
     expect(listed.rendered).not.toContain(LINKED);
   });
 
   it('du sizes the target and names its rows under the path as typed', async () => {
-    const sized = await builtin_du([typed]);
+    const sized = await du_words([typed]);
     expect(scanned).toEqual([LINKED]);
     expect(sized.rendered).toContain(`\t${typed}\n`);
     expect(sized.rendered).toContain(`\t${typed}/inner\n`);
@@ -60,7 +63,7 @@ describe.each([['/proc/jobs', VIA_PROC], ['the feed path', VIA_FEED]])('through 
   });
 
   it('du of a file behind the link names it as typed', async () => {
-    const sized = await builtin_du([`${typed}/hello.txt`]);
+    const sized = await du_words([`${typed}/hello.txt`]);
     expect(sized.rendered).toContain(`\t${typed}/hello.txt\n`);
   });
 });

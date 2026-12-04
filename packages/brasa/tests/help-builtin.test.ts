@@ -11,9 +11,12 @@ import {
   pluginExecutableHelp_render,
   pipelineExecutableHelp_render,
   args_checkHasHelpFlag,
-  builtin_help,
+  helpCommand,
   builtinCommands_list,
 } from '../src/builtins/help.js';
+import { words_run } from './support/words.js';
+
+const help_words = words_run(helpCommand);
 
 // The core's declared commands (ls) carry their help in their declarations.
 declarations_install();
@@ -107,19 +110,19 @@ describe('args_checkHasHelpFlag', () => {
   });
 });
 
-describe('builtin_help in a session with nothing of its own', () => {
+describe('help in a session with nothing of its own', () => {
   it('lists only what the shell answers, and has no page for a verb it cannot run', async () => {
     // Nothing of its own to run: no section of commands, only the Shell.
-    const envelope = await builtin_help([]);
+    const envelope = await help_words([]);
     expect(envelope.rendered).toContain('chell — the ChRIS shell');
     expect(envelope.rendered).not.toContain('sudo');
     expect(envelope.rendered).not.toContain('Imaging');
     // fortune has a help entry and no handler here (cat, cd and ls, declared, bring both).
-    expect((await builtin_help(['fortune'])).rendered).toContain("No help available for 'fortune'");
+    expect((await help_words(['fortune'])).rendered).toContain("No help available for 'fortune'");
   });
 });
 
-describe('builtin_help in a session that has the verbs', () => {
+describe('help in a session that has the verbs', () => {
   beforeAll(() => {
     // The shell's own words, as the core registers them; ls, declared, comes with the stand-ins.
     commands_register({ shellWords: SHELL_WORDS });
@@ -136,27 +139,27 @@ describe('builtin_help in a session that has the verbs', () => {
   });
 
   it('lists sections with their commands, sudo among them when the backend can elevate', async () => {
-    expect((await builtin_help([])).rendered).toContain('Navigation');
-    expect((await builtin_help(['Admin'])).rendered).toContain('sudo');
+    expect((await help_words([])).rendered).toContain('Navigation');
+    expect((await help_words(['Admin'])).rendered).toContain('sudo');
   });
 
   it('shows a specific command help when named', async () => {
-    const envelope = await builtin_help(['ls']);
+    const envelope = await help_words(['ls']);
     expect(envelope.rendered).toContain('USAGE');
   });
 
   it('lists the imaging commands in their own section', async () => {
-    expect((await builtin_help([])).rendered).toContain('Imaging');
-    const envelope = await builtin_help(['Imaging']);
+    expect((await help_words([])).rendered).toContain('Imaging');
+    const envelope = await help_words(['Imaging']);
     // A summary, not the whole description, on the listing line.
     expect(envelope.rendered).toContain('Show a DICOM series or a volume');
   });
 
   it('asks the backend for a name that is not a verb (ChRIS: a plugin version)', async () => {
-    const envelope = await builtin_help(['pl-dircopy-v2.1.3']);
+    const envelope = await help_words(['pl-dircopy-v2.1.3']);
     expect(envelope.rendered).toContain('pl-dircopy-v2.1.3');
     expect(envelope.rendered).toContain('--parameters');
-    expect((await builtin_help(['nosuch'])).rendered).toContain("No help available for 'nosuch'");
+    expect((await help_words(['nosuch'])).rendered).toContain("No help available for 'nosuch'");
   });
 });
 
@@ -178,15 +181,17 @@ describe('help metadata accessors', () => {
 
 describe('apropos and man', () => {
   it('apropos finds by a word, says nothing appropriate (exit 1), and man is help by its Unix name', async () => {
-    const { builtin_apropos, builtin_man } = await import('../src/builtins/sys/apropos.js');
-    expect((await builtin_apropos(['dicom'])).rendered).toContain('image');
-    expect((await builtin_apropos([])).status).toBe('error');
+    const { aproposCommand, manCommand } = await import('../src/builtins/sys/apropos.js');
+    const apropos_words = words_run(aproposCommand);
+    const man_words = words_run(manCommand);
+    expect((await apropos_words(['dicom'])).rendered).toContain('image');
+    expect((await apropos_words([])).status).toBe('error');
     process.exitCode = 0;
-    expect((await builtin_apropos(['zzzq-nothing'])).rendered).toContain('nothing appropriate');
+    expect((await apropos_words(['zzzq-nothing'])).rendered).toContain('nothing appropriate');
     expect(process.exitCode).toBe(1);
     process.exitCode = 0;
-    expect((await builtin_man(['-k', 'dicom'])).rendered).toContain('image');
-    expect((await builtin_man(['ls'])).rendered).toContain('USAGE');
-    expect((await builtin_man([])).status).toBe('error');
+    expect((await man_words(['-k', 'dicom'])).rendered).toContain('image');
+    expect((await man_words(['ls'])).rendered).toContain('USAGE');
+    expect((await man_words([])).status).toBe('error');
   });
 });

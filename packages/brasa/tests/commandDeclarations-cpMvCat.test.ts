@@ -8,6 +8,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -23,9 +24,12 @@ const { linkedStore_install, HOME, LINKED } = await import('./support/linkedStor
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { shellWords_tokenize } = await import('../src/lib/parser.js');
-const { cpCommand, builtin_cp } = await import('../src/builtins/fs/cp.js');
-const { mvCommand, builtin_mv } = await import('../src/builtins/fs/mv.js');
-const { catCommand, builtin_cat } = await import('../src/builtins/fs/cat.js');
+const { cpCommand } = await import('../src/builtins/fs/cp.js');
+const cp_words = words_run(cpCommand);
+const { mvCommand } = await import('../src/builtins/fs/mv.js');
+const mv_words = words_run(mvCommand);
+const { catCommand } = await import('../src/builtins/fs/cat.js');
+const cat_words = words_run(catCommand);
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 type Parsed = Awaited<ReturnType<typeof commandLine_parse>>;
 type Declared = Parameters<typeof commandLine_parse>[0];
@@ -75,9 +79,9 @@ describe('cp and mv parse as they did', () => {
   });
 
   it('refuse an option they do not have, and nothing else runs', async () => {
-    const cp: CommandEnvelope = await builtin_cp(['-x', `${LINKED}/hello.txt`, `${HOME}/c.txt`]);
+    const cp: CommandEnvelope = await cp_words(['-x', `${LINKED}/hello.txt`, `${HOME}/c.txt`]);
     expect(cp.renderedErr).toContain("cp: invalid option -- 'x'; usage: cp [-rt]");
-    const mv: CommandEnvelope = await builtin_mv(['--force', `${LINKED}/hello.txt`, `${HOME}/m.txt`]);
+    const mv: CommandEnvelope = await mv_words(['--force', `${LINKED}/hello.txt`, `${HOME}/m.txt`]);
     expect(mv.renderedErr).toContain("mv: unrecognized option '--force'; usage: mv [-t]");
     expect(process.exitCode).toBe(1);
     expect(store.calls).toEqual([]);
@@ -85,7 +89,7 @@ describe('cp and mv parse as they did', () => {
 
   it('end options at --: a source that starts with a dash', async () => {
     store.entries.set(`${HOME}/-odd.txt`, { type: 'file', content: 'odd\n' });
-    const envelope: CommandEnvelope = await builtin_mv(['--', '-odd.txt', 'even.txt']);
+    const envelope: CommandEnvelope = await mv_words(['--', '-odd.txt', 'even.txt']);
     expect(envelope.status).toBe('ok');
     expect(store.entries.get(`${HOME}/even.txt`)?.content).toBe('odd\n');
   });
@@ -95,7 +99,7 @@ describe('cp and mv into a target directory', () => {
   it('-t asks for the directory, every operand a source', async () => {
     mockQuestion.mockResolvedValueOnce(`${LINKED}/inner`);
     store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
-    const envelope: CommandEnvelope = await builtin_cp(['-t', 'a.txt', `${LINKED}/hello.txt`]);
+    const envelope: CommandEnvelope = await cp_words(['-t', 'a.txt', `${LINKED}/hello.txt`]);
     expect(envelope.status).toBe('ok');
     const asked = mockQuestion.mock.calls[0]?.[0] as { where: { wantsDirectory: boolean }; commit: string };
     expect(asked.where.wantsDirectory).toBe(true);
@@ -106,14 +110,14 @@ describe('cp and mv into a target directory', () => {
 
   it('-t abandoned moves nothing', async () => {
     mockQuestion.mockResolvedValueOnce('  ');
-    const envelope: CommandEnvelope = await builtin_mv(['-t', `${LINKED}/hello.txt`]);
+    const envelope: CommandEnvelope = await mv_words(['-t', `${LINKED}/hello.txt`]);
     expect(envelope.renderedErr).toContain('nothing moved');
     expect(store.entries.has(`${LINKED}/hello.txt`)).toBe(true);
   });
 
   it('--target-directory moves every operand there, without asking', async () => {
     store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
-    const envelope: CommandEnvelope = await builtin_mv(['--target-directory', `${LINKED}/inner`, 'a.txt', `${LINKED}/hello.txt`]);
+    const envelope: CommandEnvelope = await mv_words(['--target-directory', `${LINKED}/inner`, 'a.txt', `${LINKED}/hello.txt`]);
     expect(envelope.status).toBe('ok');
     expect(mockQuestion).not.toHaveBeenCalled();
     expect(store.entries.get(`${LINKED}/inner/a.txt`)?.content).toBe('a\n');
@@ -139,12 +143,12 @@ describe('cat parses as it did', () => {
   it('--no-highlight wins over --highlight, whichever comes last', async () => {
     const source: string = 'def greet():\n    return 42\n';
     store.entries.set(`${HOME}/greet.py`, { type: 'file', content: source });
-    expect((await builtin_cat(['--no-highlight', '--highlight=python', 'greet.py'])).rendered).toBe(source);
-    expect((await builtin_cat(['--highlight=python', '--no-highlight', 'greet.py'])).rendered).toBe(source);
+    expect((await cat_words(['--no-highlight', '--highlight=python', 'greet.py'])).rendered).toBe(source);
+    expect((await cat_words(['--highlight=python', '--no-highlight', 'greet.py'])).rendered).toBe(source);
   });
 
   it('refuses an option it does not have, before any read', async () => {
-    const envelope: CommandEnvelope = await builtin_cat(['-n', `${LINKED}/hello.txt`]);
+    const envelope: CommandEnvelope = await cat_words(['-n', `${LINKED}/hello.txt`]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain("cat: invalid option -- 'n'; usage: cat ");
     expect(process.exitCode).toBe(1);
@@ -153,7 +157,7 @@ describe('cat parses as it did', () => {
 
   it('ends options at --: a file that starts with a dash', async () => {
     store.entries.set(`${HOME}/--binary`, { type: 'file', content: 'dash\n' });
-    const envelope: CommandEnvelope = await builtin_cat(['--', '--binary']);
+    const envelope: CommandEnvelope = await cat_words(['--', '--binary']);
     expect(envelope.rendered).toBe('dash\n');
   });
 });

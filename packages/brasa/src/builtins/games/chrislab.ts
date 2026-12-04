@@ -179,21 +179,6 @@ export const chrisfetchCommand = command_declare({
 });
 
 /**
- * `chrisfetch` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `chrisfetch`: none.
- * @returns The brain beside the facts, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_chrisfetch([]);
- * ```
- */
-export async function builtin_chrisfetch(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(chrisfetchCommand, args);
-}
-
-/**
  * The brain beside the session's facts, neofetch style.
  *
  * @returns The brain and the facts.

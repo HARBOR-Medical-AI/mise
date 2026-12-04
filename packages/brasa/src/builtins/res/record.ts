@@ -10,13 +10,12 @@
  *
  * Key components:
  * - recordCommand: the declaration.
- * - builtin_record: the declaration run over words already split.
  * - identifiers_offer, manifest_render: a recording to a shareable manifest.
  *
  * Typical usage:
  * ```ts
- * await builtin_record(['start', '~/flows/sag.mise']);
- * await builtin_record(['stop']);
+ * await declaredCommand_run(recordCommand, ['start', '~/flows/sag.mise']);
+ * await declaredCommand_run(recordCommand, ['stop']);
  * ```
  *
  * Dependencies: the session's recorder; chili's touch and mkdir to write the file.
@@ -29,7 +28,6 @@ import { files_mkdir as chefs_mkdir_cmd } from '@fnndsc/chili/commands/fs/mkdir.
 import path from 'path';
 import { path_resolve, storePath_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import {
   RecorderState,
   recorder_start,
@@ -169,21 +167,6 @@ export const recordCommand = command_declare({
     return recording_status();
   },
 });
-
-/**
- * `record` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `record`.
- * @returns An envelope reporting what the recorder is doing, or what it wrote; or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_record(['status']);
- * ```
- */
-export async function builtin_record(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(recordCommand, args);
-}
 
 /**
  * Starts recording to a manifest, unless a recording is already under way.

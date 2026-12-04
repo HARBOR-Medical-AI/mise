@@ -7,7 +7,6 @@
  *
  * Key components:
  * - workflowCommand: the declaration, answered as `workflow` and `workflows`.
- * - builtin_workflow: the declaration run over words already split.
  *
  * @module
  */
@@ -19,7 +18,6 @@ import type { CLIoptions } from '@fnndsc/chili/utils/cli.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { RESOURCE_LIST_OPTIONS_GRAMMAR, resourceListBag_build } from './resourceList.js';
 import { RESOURCE_ID_OPERANDS, resourceRecord_render, type ResourceRecordSource } from './resourceRecord.js';
 
@@ -111,18 +109,3 @@ export const workflowCommand = command_declare({
   },
   handler: workflow_run,
 });
-
-/**
- * `workflow` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `workflow`.
- * @returns The answer, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_workflow(['list', '--all']);
- * ```
- */
-export async function builtin_workflow(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(workflowCommand, args);
-}

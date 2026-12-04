@@ -11,7 +11,6 @@
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** The brain, as ASCII has long drawn it. */
 export const BRAIN: ReadonlyArray<string> = [
@@ -153,19 +152,4 @@ export async function cow_run(name: string, words: ReadonlyArray<string>, though
   if (text === null) return envelope_error('', undefined, `${name}: nothing to say (pipe text in, or give it: fortune | ${name})\n`);
   const said: string = text.replace(/\n$/, '');
   return envelope_ok(cowsay_render(said, thought, width ?? COWSAY_WIDTH), { kind: 'games.cowsay', data: { text: said, thought } });
-}
-
-/**
- * `cowsay` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cowsay`.
- * @returns The picture, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_cowsay(['-W', '20', 'moo']);
- * ```
- */
-export async function builtin_cowsay(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(cowsayCommand, args);
 }

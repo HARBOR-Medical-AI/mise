@@ -14,7 +14,7 @@
  * Typical usage:
  * ```ts
  * const store: LinkedStore = linkedStore_install();
- * await builtin_mkdir([`${VIA_PROC}/new`]);
+ * await mkdir_words([`${VIA_PROC}/new`]);
  * expect(store.entries.has(`${LINKED}/new`)).toBe(true);
  * ```
  *

@@ -23,14 +23,13 @@
  *
  * Key components:
  * - berthCommand: the declaration: the verb and its subcommands.
- * - builtin_berth: the declaration run over words already split.
  * - ANCHOR_ASK_BYTES: the size above which an anchor asks first.
  *
  * Typical usage:
  * ```ts
- * await builtin_berth(['anchor', '~/feeds/feed_5/pl-fshack_41/data/sub-01']);
- * await builtin_berth([]);
- * await builtin_berth(['drop', 'sub-01']);
+ * await declaredCommand_run(berthCommand, ['anchor', '~/feeds/feed_5/pl-fshack_41/data/sub-01']);
+ * await declaredCommand_run(berthCommand, []);
+ * await declaredCommand_run(berthCommand, ['drop', 'sub-01']);
  * ```
  *
  * Dependencies: the berth's places from the environment (berthState.ts);
@@ -47,7 +46,6 @@ import { operatorFolder_place, publication_isUnconfirmed, placedFile_write, plac
 import { envelope_error, envelope_ok, feedId_parse, type CommandEnvelope } from '@fnndsc/menu';
 
 import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { commandUsage_render } from '../../core/commandUsage.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
@@ -757,19 +755,3 @@ export const berthCommand = command_declare({
   holds: [],
   handler: berth_run,
 });
-
-/**
- * `berth` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `berth`.
- * @returns The answer, or a refusal in POSIX tone.
- *
- * @example
- * ```ts
- * await builtin_berth(['anchor', '~/uploads/weights', 'w']);
- * await builtin_berth([]); // the anchors
- * ```
- */
-export async function builtin_berth(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(berthCommand, args);
-}

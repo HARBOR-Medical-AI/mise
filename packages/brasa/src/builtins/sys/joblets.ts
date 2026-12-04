@@ -13,7 +13,6 @@
  */
 import { envelope_error, envelope_ok, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { runner_get, type JobRecord, type JobRunner } from '../../core/runner.js';
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
 import { sink_dataLine } from '../../core/sink.js';
@@ -87,36 +86,6 @@ export const fgCommand = command_declare({
   holds: [],
   handler: async (args: CommandArguments<typeof FG_GRAMMAR>): Promise<CommandEnvelope> => fg_run(args.operands.job),
 });
-
-/**
- * `joblets` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `joblets` (none).
- * @returns The listing, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_joblets([]);
- * ```
- */
-export async function builtin_joblets(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(jobletsCommand, args);
-}
-
-/**
- * `fg` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `fg`.
- * @returns The joblet's status, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_fg(['%1']);
- * ```
- */
-export async function builtin_fg(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(fgCommand, args);
-}
 
 /**
  * Every joblet the session has kept, by number.

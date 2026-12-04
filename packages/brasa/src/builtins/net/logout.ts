@@ -5,11 +5,10 @@
  *
  * Key components:
  * - logoutCommand: the declaration.
- * - builtin_logout: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_logout();
+ * await declaredCommand_run(logoutCommand, []);
  * ```
  *
  * Dependencies: chili's logout and its view.
@@ -21,7 +20,6 @@ import { connect_logout } from '@fnndsc/chili/commands/connect/logout.js';
 import { logout_render } from '@fnndsc/chili/views/connect.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What a `logout` line may hold: nothing after the command. */
 const LOGOUT_GRAMMAR = {} as const satisfies CommandGrammar;
@@ -63,13 +61,3 @@ export const logoutCommand = command_declare({
   },
   handler: async (): Promise<CommandEnvelope> => logout_run(),
 });
-
-/**
- * `logout` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `logout`: none.
- * @returns The logout notice, or the refusal of a bad line.
- */
-export async function builtin_logout(args: string[] = []): Promise<CommandEnvelope> {
-  return declaredCommand_run(logoutCommand, args);
-}

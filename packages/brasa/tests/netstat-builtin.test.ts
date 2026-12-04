@@ -6,6 +6,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { CommandEnvelope } from '@fnndsc/cumin';
 import { ansi_strip } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown): CommandEnvelope => ({ status: 'ok', rendered, model } as CommandEnvelope),
@@ -37,7 +38,8 @@ jest.unstable_mockModule('@fnndsc/cumin/request-ledger', () => ({
   requestLedger_reset: mockReset,
 }));
 
-const { builtin_netstat, netstat_render } = await import('../src/builtins/net/netstat.js');
+const { netstatCommand, netstat_render } = await import('../src/builtins/net/netstat.js');
+const netstat_words = words_run(netstatCommand);
 
 /** Strips ANSI colour so the words can be read. */
 
@@ -66,9 +68,9 @@ describe('netstat_render', () => {
   });
 });
 
-describe('builtin_netstat', () => {
+describe('netstat', () => {
   it('answers the snapshot as text and as the net.stats model', async () => {
-    const envelope: CommandEnvelope = await builtin_netstat([]);
+    const envelope: CommandEnvelope = await netstat_words([]);
     expect(envelope.status).toBe('ok');
     expect(ansi_strip(envelope.rendered)).toContain('REQUESTS 3');
     expect((envelope as { model?: { kind: string; data: unknown } }).model).toEqual({ kind: 'net.stats', data: snapshot });
@@ -76,7 +78,7 @@ describe('builtin_netstat', () => {
   });
 
   it('-r resets the ledger after reading it and says so', async () => {
-    const envelope: CommandEnvelope = await builtin_netstat(['-r']);
+    const envelope: CommandEnvelope = await netstat_words(['-r']);
     expect(envelope.status).toBe('ok');
     expect(mockSnapshot).toHaveBeenCalledTimes(1);
     expect(mockReset).toHaveBeenCalledTimes(1);
@@ -84,18 +86,18 @@ describe('builtin_netstat', () => {
   });
 
   it('-n N shows the last N', async () => {
-    const envelope: CommandEnvelope = await builtin_netstat(['-n', '2']);
+    const envelope: CommandEnvelope = await netstat_words(['-n', '2']);
     expect(ansi_strip(envelope.rendered)).toContain('LAST 2');
     expect(mockSnapshot).toHaveBeenCalledWith({ last: 10 });
   });
 
   it('refuses a count that is not one, and an option it does not know, by name', async () => {
-    const bad: CommandEnvelope = await builtin_netstat(['-n', 'x']);
+    const bad: CommandEnvelope = await netstat_words(['-n', 'x']);
     expect(bad.status).toBe('error');
     expect(ansi_strip(bad.renderedErr ?? '')).toContain("netstat: invalid argument 'x' for '-n' (not a whole number)");
-    const negative: CommandEnvelope = await builtin_netstat(['-n', '-1']);
+    const negative: CommandEnvelope = await netstat_words(['-n', '-1']);
     expect(ansi_strip(negative.renderedErr ?? '')).toContain("netstat: invalid argument '-1' for '-n' (at least 0)");
-    const unknown: CommandEnvelope = await builtin_netstat(['--verbose']);
+    const unknown: CommandEnvelope = await netstat_words(['--verbose']);
     expect(unknown.status).toBe('error');
     expect(ansi_strip(unknown.renderedErr ?? '')).toContain("netstat: unrecognized option '--verbose'");
     expect(mockSnapshot).not.toHaveBeenCalled();

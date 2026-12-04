@@ -10,7 +10,6 @@
 import { versionReport_build, versions_get, type StackVersions } from '../../core/version.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What a `version` line may hold: nothing. */
 const VERSION_GRAMMAR = {} as const satisfies CommandGrammar;
@@ -55,19 +54,4 @@ export async function version_run(): Promise<CommandEnvelope> {
     kind: 'sys.version',
     data: versions,
   });
-}
-
-/**
- * `version` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `version` (none).
- * @returns The report, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_version([]);
- * ```
- */
-export async function builtin_version(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(versionCommand, args);
 }

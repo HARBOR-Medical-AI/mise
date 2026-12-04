@@ -7,8 +7,12 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import { JobRunner, runner_install, type JobContext, type JobRun } from '../src/core/runner.js';
-import { builtin_kill, builtin_wait, jobName_resolve } from '../src/builtins/sys/tasks.js';
+import { killCommand, waitCommand, jobName_resolve } from '../src/builtins/sys/tasks.js';
 import { BufferSink, sink_set } from '../src/core/sink.js';
+import { words_run } from './support/words.js';
+
+const kill_words = words_run(killCommand);
+const wait_words = words_run(waitCommand);
 
 /** A job that waits for its release, or for its stop. */
 function job_held(): { run: JobRun; release: () => void } {
@@ -50,29 +54,29 @@ describe('kill and wait', () => {
     // A job that finishes its current operation before it stops.
     let finish: () => void = (): void => {};
     const { finished } = runner.job_start('steps', 'a', 'A', (): Promise<void> => new Promise((resolve: () => void): void => { finish = resolve; }));
-    const first: CommandEnvelope = await builtin_kill(['a']);
+    const first: CommandEnvelope = await kill_words(['a']);
     expect(first).toMatchObject({ status: 'ok', rendered: '' });
-    const second: CommandEnvelope = await builtin_kill(['/proc/steps/a', 'zz']);
+    const second: CommandEnvelope = await kill_words(['/proc/steps/a', 'zz']);
     finish();
     await finished;
     expect(second.status).toBe('error');
     expect(second.renderedErr).toBe('kill: /proc/steps/a: already asked to stop; it ends when its current operation does\nkill: zz: no such task\n');
-    expect((await builtin_kill(['a'])).renderedErr).toBe('kill: a: not running (cancelled)\n');
-    expect((await builtin_kill(['-9', 'a'])).renderedErr).toBe("kill: invalid option -- '9'; usage: kill <task…>\n");
-    expect((await builtin_kill([])).renderedErr).toBe('kill: missing operand <task>; usage: kill <task…>\n');
+    expect((await kill_words(['a'])).renderedErr).toBe('kill: a: not running (cancelled)\n');
+    expect((await kill_words(['-9', 'a'])).renderedErr).toBe("kill: invalid option -- '9'; usage: kill <task…>\n");
+    expect((await kill_words([])).renderedErr).toBe('kill: missing operand <task>; usage: kill <task…>\n');
   });
 
   it('wait follows the log to the end and takes the job\'s status', async () => {
     const held = job_held();
     runner.job_start('steps', 'a', 'A', held.run);
-    const waiting: Promise<CommandEnvelope> = builtin_wait(['a']);
+    const waiting: Promise<CommandEnvelope> = wait_words(['a']);
     held.release();
     expect((await waiting).status).toBe('ok');
     expect(sink.text_get()).toMatch(/\d\d:\d\d:\d\d released\n/);
     await runner.job_start('steps', 'f', 'F', async () => { throw new Error('quota'); }).finished;
-    expect((await builtin_wait(['f'])).renderedErr).toBe('wait: /proc/steps/f: failed (quota)\n');
-    expect((await builtin_wait(['zz'])).renderedErr).toBe('wait: zz: no such task\n');
-    expect((await builtin_wait(['-n'])).renderedErr).toBe("wait: invalid option -- 'n'; usage: wait [task…]\n");
+    expect((await wait_words(['f'])).renderedErr).toBe('wait: /proc/steps/f: failed (quota)\n');
+    expect((await wait_words(['zz'])).renderedErr).toBe('wait: zz: no such task\n');
+    expect((await wait_words(['-n'])).renderedErr).toBe("wait: invalid option -- 'n'; usage: wait [task…]\n");
   });
 
   it('bare wait waits for every running job', async () => {
@@ -80,7 +84,7 @@ describe('kill and wait', () => {
     const two = job_held();
     runner.job_start('steps', 'a', 'A', one.run);
     runner.job_start('other', 'b', 'B', two.run);
-    const waiting: Promise<CommandEnvelope> = builtin_wait([]);
+    const waiting: Promise<CommandEnvelope> = wait_words([]);
     one.release();
     two.release();
     const envelope: CommandEnvelope = await waiting;
@@ -89,8 +93,8 @@ describe('kill and wait', () => {
 
   it('says when the session runs no tasks', async () => {
     runner_install(null);
-    expect((await builtin_kill(['a'])).renderedErr).toBe('kill: this session runs no tasks\n');
-    expect((await builtin_wait(['a'])).renderedErr).toBe('wait: this session runs no tasks\n');
-    expect((await builtin_wait([])).status).toBe('ok');
+    expect((await kill_words(['a'])).renderedErr).toBe('kill: this session runs no tasks\n');
+    expect((await wait_words(['a'])).renderedErr).toBe('wait: this session runs no tasks\n');
+    expect((await wait_words([])).status).toBe('ok');
   });
 });

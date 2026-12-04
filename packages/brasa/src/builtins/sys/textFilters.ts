@@ -14,15 +14,14 @@
  *
  * Key components:
  * - wcCommand, headCommand, tailCommand, sortCommand, uniqCommand, cutCommand: the declarations.
- * - builtin_wc … builtin_cut: each declaration run over words already split.
  * - filter_run: reads the sources and answers them, for any filter; filterFile_read,
  *   filterSources_read and filterRead_answer are its parts, which grep's files use too.
  * - wc_render, head_lines, tail_lines, sort_lines, uniq_lines, cut_lines: the typed cores.
  *
  * Typical usage:
  * ```ts
- * await builtin_wc(['-l', 'notes.txt']);
- * await builtin_head(['-5']);
+ * await declaredCommand_run(wcCommand, ['-l', 'notes.txt']);
+ * await declaredCommand_run(headCommand, ['-5']);
  * ```
  *
  * Dependencies: the session's filesystem (through the one store-path
@@ -39,7 +38,6 @@ import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { storePath_resolve } from '../utils.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /**
  * One text a filter reads: the pipe's, or a file's under its name.
@@ -381,21 +379,6 @@ export const wcCommand = command_declare({
   },
 });
 
-/**
- * `wc` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `wc`.
- * @returns The counts, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_wc(['-l', 'notes.txt']);
- * ```
- */
-export async function builtin_wc(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(wcCommand, args);
-}
-
 // ── head / tail ──────────────────────────────────────────────────────────────
 
 /**
@@ -609,36 +592,6 @@ export const tailCommand = command_declare({
   },
 });
 
-/**
- * `head` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `head`.
- * @returns The lines, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_head(['-5', 'notes.txt']);
- * ```
- */
-export async function builtin_head(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(headCommand, args);
-}
-
-/**
- * `tail` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `tail`.
- * @returns The lines, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_tail(['-n', '+2', 'a.csv']);
- * ```
- */
-export async function builtin_tail(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(tailCommand, args);
-}
-
 // ── sort ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -828,21 +781,6 @@ export const sortCommand = command_declare({
       lines_join(sort_lines(ask, sourceLines_list(sources)))),
 });
 
-/**
- * `sort` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `sort`.
- * @returns The lines in order, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_sort(['-t', ',', '-k', '2', 'a.csv']);
- * ```
- */
-export async function builtin_sort(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(sortCommand, args);
-}
-
 // ── uniq ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -926,21 +864,6 @@ export const uniqCommand = command_declare({
     return filter_run('uniq', files, (sources: FilterSource[]): string => lines_join(uniq_lines(ask, sourceLines_list(sources))));
   },
 });
-
-/**
- * `uniq` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `uniq`.
- * @returns The folded lines, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_uniq(['-c']);
- * ```
- */
-export async function builtin_uniq(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(uniqCommand, args);
-}
 
 // ── cut ──────────────────────────────────────────────────────────────────────
 
@@ -1084,18 +1007,3 @@ export const cutCommand = command_declare({
     askedFilter_run('cut', cutAsk_read(args.options), args.operands.files, (ask: CutAsk, sources: FilterSource[]): string =>
       lines_join(cut_lines(ask, sourceLines_list(sources)))),
 });
-
-/**
- * `cut` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `cut`.
- * @returns The kept parts, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_cut(['-d', ',', '-f', '1', 'a.csv']);
- * ```
- */
-export async function builtin_cut(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(cutCommand, args);
-}

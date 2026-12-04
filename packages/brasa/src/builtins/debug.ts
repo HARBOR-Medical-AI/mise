@@ -7,11 +7,10 @@
  *
  * Key components:
  * - debugCommand: the declaration.
- * - builtin_debug: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_debug(['on']);
+ * await declaredCommand_run(debugCommand, ['on']);
  * ```
  *
  * Dependencies: the installed backend's debug flag.
@@ -22,7 +21,6 @@ import chalk from 'chalk';
 import { backendInstalled_get, type Backend } from '../core/backend.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../core/commandDeclaration.js';
-import { declaredCommand_run } from '../core/commandParse.js';
 
 /** What a `debug` line may hold. */
 const DEBUG_GRAMMAR = {
@@ -104,13 +102,3 @@ export const debugCommand = command_declare({
   },
   handler: debug_run,
 });
-
-/**
- * `debug` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `debug`.
- * @returns The debug state, or the refusal of a bad line.
- */
-export async function builtin_debug(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(debugCommand, args);
-}

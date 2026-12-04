@@ -5,6 +5,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 type R = { ok: boolean; value?: unknown };
 const mockFeedShare = jest.fn<(feedID: number, username: string) => Promise<R>>();
@@ -31,7 +32,10 @@ cuminMock_install(() => ({
 const mockQuestion = jest.fn<(prompt: string) => Promise<string>>();
 jest.unstable_mockModule('../src/core/question.js', () => ({ repl_question: mockQuestion }));
 
-const { builtin_setfacl, builtin_getfacl, builtin_chmod, setfaclCommand, getfaclCommand, chmodCommand } = await import('../src/builtins/fs/acl.js');
+const { setfaclCommand, getfaclCommand, chmodCommand } = await import('../src/builtins/fs/acl.js');
+const setfacl_words = words_run(setfaclCommand);
+const getfacl_words = words_run(getfaclCommand);
+const chmod_words = words_run(chmodCommand);
 const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { commandTools_derive } = await import('../src/core/commandSchema.js');
@@ -100,49 +104,49 @@ beforeEach(() => {
 
 describe('setfacl -m', () => {
   it('grants a user, a group, and makes a feed public or private by the other entry', async () => {
-    expect((await builtin_setfacl(['-m', 'u:someone:r', '/home/me/feeds/feed_12'])).rendered).toBe('someone granted read on feed_12\n');
+    expect((await setfacl_words(['-m', 'u:someone:r', '/home/me/feeds/feed_12'])).rendered).toBe('someone granted read on feed_12\n');
     expect(mockFeedShare).toHaveBeenCalledWith(12, 'someone');
-    expect((await builtin_setfacl(['-m', 'g:lab:r', 'feed_12', 'feed_13'])).rendered).toBe('group lab granted read on feed_12 feed_13\n');
+    expect((await setfacl_words(['-m', 'g:lab:r', 'feed_12', 'feed_13'])).rendered).toBe('group lab granted read on feed_12 feed_13\n');
     expect(mockShareGroup).toHaveBeenCalledTimes(2);
-    expect((await builtin_setfacl(['-m', 'o::r', '/proc/jobs/feed_12'])).rendered).toBe('feed_12 public\n');
+    expect((await setfacl_words(['-m', 'o::r', '/proc/jobs/feed_12'])).rendered).toBe('feed_12 public\n');
     expect(mockPublic).toHaveBeenCalledWith(12);
-    expect((await builtin_setfacl(['-m', 'o::-', 'feed_12'])).rendered).toBe('feed_12 private\n');
+    expect((await setfacl_words(['-m', 'o::-', 'feed_12'])).rendered).toBe('feed_12 private\n');
     expect(mockPrivate).toHaveBeenCalledWith(12);
   });
 
   it('asks who when given a feed and no entry, without saying a grant is permanent', async () => {
     mockQuestion.mockResolvedValue('someone');
-    const envelope = await builtin_setfacl(['/home/me/feeds/feed_12']);
+    const envelope = await setfacl_words(['/home/me/feeds/feed_12']);
     expect(mockQuestion).toHaveBeenCalledWith('Share feed 12 with which user? ');
     expect(mockFeedShare).toHaveBeenCalledWith(12, 'someone');
     expect(envelope.status).toBe('ok');
   });
 
   it('grants nothing when the question is abandoned, nor for something that names no feed', async () => {
-    expect((await builtin_setfacl(['feed_12'])).rendered).toContain('feed_12 shared with no one new');
-    expect((await builtin_setfacl(['/home/me/notes.txt'])).rendered).toContain('does not name a feed');
+    expect((await setfacl_words(['feed_12'])).rendered).toContain('feed_12 shared with no one new');
+    expect((await setfacl_words(['/home/me/notes.txt'])).rendered).toContain('does not name a feed');
     expect(mockFeedShare).not.toHaveBeenCalled();
   });
 
   it('refuses an entry that grants no read to a user or group, and passes the kernel\'s refusal on', async () => {
-    expect((await builtin_setfacl(['-m', 'u:someone:w', 'feed_1'])).status).toBe('error');
+    expect((await setfacl_words(['-m', 'u:someone:w', 'feed_1'])).status).toBe('error');
     expect(mockFeedShare).not.toHaveBeenCalled();
     mockFeedShare.mockResolvedValue({ ok: false });
     mockStackPop.mockReturnValue({ type: 'error', message: 'CUBE refused: not the owner' });
-    expect((await builtin_setfacl(['-m', 'u:someone:r', 'feed_12'])).rendered).toBe('CUBE refused: not the owner\n');
+    expect((await setfacl_words(['-m', 'u:someone:r', 'feed_12'])).rendered).toBe('CUBE refused: not the owner\n');
   });
 });
 
 describe('setfacl -x', () => {
   it('withdraws a user or a group grant, and says when a feed held none', async () => {
-    expect((await builtin_setfacl(['-x', 'u:ann', 'feed_12'])).rendered).toBe('user ann no longer reads feed_12\n');
+    expect((await setfacl_words(['-x', 'u:ann', 'feed_12'])).rendered).toBe('user ann no longer reads feed_12\n');
     expect(mockRevoke).toHaveBeenCalledWith(12, 'user', 'ann');
     mockRevoke.mockResolvedValueOnce({ ok: true, value: false });
-    expect((await builtin_setfacl(['-x', 'g:lab', 'feed_13'])).rendered).toBe('setfacl: feed_13: no entry for group lab\n');
+    expect((await setfacl_words(['-x', 'g:lab', 'feed_13'])).rendered).toBe('setfacl: feed_13: no entry for group lab\n');
   });
 
   it('refuses -x on the other entry and points at o::-', async () => {
-    const envelope = await builtin_setfacl(['-x', 'o', 'feed_1']);
+    const envelope = await setfacl_words(['-x', 'o', 'feed_1']);
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toContain('setfacl -m o::-');
     expect(mockRevoke).not.toHaveBeenCalled();
@@ -151,27 +155,27 @@ describe('setfacl -x', () => {
 
 describe('chmod', () => {
   it('makes a feed public with o+r and private with o-r, and refuses any other mode', async () => {
-    expect((await builtin_chmod(['o+r', 'feed_12'])).rendered).toBe('feed_12 public\n');
-    expect((await builtin_chmod(['o-r', 'feed_12'])).rendered).toBe('feed_12 private\n');
+    expect((await chmod_words(['o+r', 'feed_12'])).rendered).toBe('feed_12 public\n');
+    expect((await chmod_words(['o-r', 'feed_12'])).rendered).toBe('feed_12 private\n');
     // A mode a feed lacks is refused by the parser, naming the two it has.
-    expect((await builtin_chmod(['u+x', 'feed_12'])).status).toBe('error');
+    expect((await chmod_words(['u+x', 'feed_12'])).status).toBe('error');
     expect(process.exitCode).toBe(1);
     expect(mockPublic).toHaveBeenCalledTimes(1);
-    expect((await builtin_chmod(['o+r', '/home/me/uploads'])).rendered).toContain('does not name a feed');
+    expect((await chmod_words(['o+r', '/home/me/uploads'])).rendered).toContain('does not name a feed');
   });
 });
 
 describe('getfacl', () => {
   it('renders users, groups and the other entry', async () => {
-    const envelope = await builtin_getfacl(['/home/me/feeds/feed_12']);
+    const envelope = await getfacl_words(['/home/me/feeds/feed_12']);
     expect(envelope.rendered).toBe(['# file: home/me/feeds/feed_12', 'user::rw-', 'user:ann:r--', 'group:lab:r--', 'other::---'].join('\n') + '\n');
     expect(envelope.model).toEqual({ kind: 'fs.acl', data: [{ path: '/home/me/feeds/feed_12', usernames: ['ann'], groups: ['lab'], public: false }] });
   });
 
   it('asks for a path, and reports a failed read', async () => {
-    expect((await builtin_getfacl([])).status).toBe('error');
+    expect((await getfacl_words([])).status).toBe('error');
     mockAccess.mockResolvedValue({ ok: false });
     mockStackPop.mockReturnValue({ type: 'error', message: 'feed 12 not found' });
-    expect((await builtin_getfacl(['feed_12'])).rendered).toBe('feed 12 not found\n');
+    expect((await getfacl_words(['feed_12'])).rendered).toBe('feed 12 not found\n');
   });
 });

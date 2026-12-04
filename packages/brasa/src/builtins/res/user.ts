@@ -7,12 +7,10 @@
  *
  * Key components:
  * - userCommand: the declaration.
- * - builtin_user: the declaration run over words already split.
  * - user_run: one account operation, typed.
  *
  * Typical usage:
  * ```ts
- * await builtin_user(['inspect', 'jack.bivowac']);
  * await user_run('inspect', 'jack.bivowac');
  * ```
  *
@@ -37,7 +35,6 @@ import { errorStack } from '@fnndsc/fond';
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /**
  * Renders a local-account command error and records a failing process status.
@@ -110,21 +107,6 @@ export const userCommand = command_declare({
   },
   handler: async (args: CommandArguments<typeof USER_GRAMMAR>): Promise<CommandEnvelope> => user_run(args.subcommand, args.operands.username),
 });
-
-/**
- * `user` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `user`.
- * @returns The account operation's result, or the refusal of a bad line.
- *
- * @example
- * ```ts
- * await builtin_user(['disable', 'jack.bivowac']);
- * ```
- */
-export async function builtin_user(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(userCommand, args);
-}
 
 /**
  * Performs one local-account lifecycle operation, after making sure the

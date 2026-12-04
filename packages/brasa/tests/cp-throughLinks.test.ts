@@ -8,6 +8,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { VFSDispatcher } from '@fnndsc/fond';
 import type { CommandEnvelope } from '@fnndsc/menu';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -26,7 +27,8 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 
 const { linkedStore_install, HOME, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
 const { backendInstalled_get } = await import('../src/core/backend.js');
-const { builtin_cp } = await import('../src/builtins/fs/cp.js');
+const { cpCommand } = await import('../src/builtins/fs/cp.js');
+const cp_words = words_run(cpCommand);
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 
 held.dispatcher_get = (): VFSDispatcher => (backendInstalled_get() as unknown as { vfs: { dispatcher: VFSDispatcher } }).vfs.dispatcher;
@@ -40,7 +42,7 @@ beforeEach((): void => {
 
 describe('cp through a link', () => {
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('copies from what the link points at, by %s', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_cp([`${link}/hello.txt`, `${HOME}/copy.txt`]);
+    const envelope: CommandEnvelope = await cp_words([`${link}/hello.txt`, `${HOME}/copy.txt`]);
     expect(envelope.status).toBe('ok');
     expect(store.calls).toContain(`cp ${LINKED}/hello.txt ${HOME}/copy.txt`);
     expect(store.entries.get(`${HOME}/copy.txt`)?.content).toBe('hello\nworld\n');
@@ -49,10 +51,10 @@ describe('cp through a link', () => {
   });
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('copies into the folder the link points at, by %s', async (_how: string, link: string) => {
-    const named: CommandEnvelope = await builtin_cp([`${LINKED}/hello.txt`, `${link}/copy.txt`]);
+    const named: CommandEnvelope = await cp_words([`${LINKED}/hello.txt`, `${link}/copy.txt`]);
     expect(named.status).toBe('ok');
     expect(store.entries.get(`${LINKED}/copy.txt`)?.content).toBe('hello\nworld\n');
-    const into: CommandEnvelope = await builtin_cp([`${LINKED}/hello.txt`, `${link}/inner`]);
+    const into: CommandEnvelope = await cp_words([`${LINKED}/hello.txt`, `${link}/inner`]);
     expect(into.status).toBe('ok');
     expect(store.entries.get(`${LINKED}/inner/hello.txt`)?.content).toBe('hello\nworld\n');
     // Nothing was written at the link's own address.
@@ -61,7 +63,7 @@ describe('cp through a link', () => {
 
   it('copies a linked folder itself into a folder under the link\'s own name, holding what the link points at', async () => {
     store.entries.set(`${HOME}/backup`, { type: 'dir' });
-    const envelope: CommandEnvelope = await builtin_cp(['-r', VIA_FEED, `${HOME}/backup`]);
+    const envelope: CommandEnvelope = await cp_words(['-r', VIA_FEED, `${HOME}/backup`]);
     expect(envelope.status).toBe('ok');
     const copy: string = `${HOME}/backup/home_alice_uploads_set`;
     expect(store.entries.get(copy)?.type).toBe('dir');
@@ -76,14 +78,14 @@ describe('cp through a link', () => {
     store.entries.set(`${HOME}/a.txt`, { type: 'file', content: 'a\n' });
     store.entries.set(`${HOME}/b.txt`, { type: 'file', content: 'b\n' });
     store.entries.set(`${HOME}/c.txt`, { type: 'file', content: 'c\n' });
-    expect((await builtin_cp([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
-    expect((await builtin_cp(['--target-directory', chained, `${HOME}/c.txt`])).status).toBe('ok');
+    expect((await cp_words([`${HOME}/a.txt`, `${HOME}/b.txt`, chained])).status).toBe('ok');
+    expect((await cp_words(['--target-directory', chained, `${HOME}/c.txt`])).status).toBe('ok');
     for (const name of ['a.txt', 'b.txt', 'c.txt']) expect(store.entries.get(`${LINKED}/${name}`)?.content).toBe(`${name[0] ?? ''}\n`);
     expect(store.entries.get(chained)).toEqual({ type: 'link', target: VIA_FEED });
   });
 
   it('forgets the listings of the destination by both its names', async () => {
-    await builtin_cp([`${LINKED}/hello.txt`, `${VIA_PROC}/copy.txt`]);
+    await cp_words([`${LINKED}/hello.txt`, `${VIA_PROC}/copy.txt`]);
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${VIA_PROC}/copy.txt`);
     expect(mockInvalidateTree).toHaveBeenCalledWith(`${LINKED}/copy.txt`);
     expect(mockInvalidate).toHaveBeenCalledWith(VIA_PROC);
@@ -92,7 +94,7 @@ describe('cp through a link', () => {
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('fails, and says so, when the target folder refuses the write, by %s', async (_how: string, link: string) => {
     store.refusing.add(LINKED);
-    const envelope: CommandEnvelope = await builtin_cp([`${LINKED}/hello.txt`, `${link}/copy.txt`]);
+    const envelope: CommandEnvelope = await cp_words([`${LINKED}/hello.txt`, `${link}/copy.txt`]);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toMatch(/^.*cp: /m);
     expect(envelope.renderedErr).toContain('ermission denied');

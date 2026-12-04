@@ -5,15 +5,30 @@
 import { jest, describe, it, expect } from '@jest/globals';
 import { ansi_strip, ansi_tokenize, type AnsiToken } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, model }),
   envelope_error: (rendered: string, _errors?: unknown, renderedErr?: string) => (renderedErr !== undefined ? { status: 'error', rendered, renderedErr } : { status: 'error', rendered }),
 }));
-const { text_rev, text_tac, text_rot13, seq_numbers, lines_shuffle, builtin_yes, builtin_seq, builtin_rev, builtin_tac, builtin_shuf, builtin_rot13, YES_DEFAULT } = await import('../src/builtins/games/text.js');
-const { factors_compute, primes_between, dice_roll, calc_evaluate, units_convert, builtin_units, builtin_roll, builtin_factor, builtin_primes, builtin_calc } = await import('../src/builtins/games/numbers.js');
-const { cowsay_render, text_wrap, bubble_draw, BRAIN, builtin_cowsay } = await import('../src/builtins/games/cowsay.js');
-const { figlet_render, FACE_ROWS, builtin_figlet, builtin_banner } = await import('../src/builtins/games/figlet.js');
-const { lolcat_paint, rainbow_rgb, builtin_lolcat } = await import('../src/builtins/games/lolcat.js');
+const { text_rev, text_tac, text_rot13, seq_numbers, lines_shuffle, yesCommand, seqCommand, revCommand, tacCommand, shufCommand, rot13Command, YES_DEFAULT } = await import('../src/builtins/games/text.js');
+const yes_words = words_run(yesCommand);
+const seq_words = words_run(seqCommand);
+const rev_words = words_run(revCommand);
+const tac_words = words_run(tacCommand);
+const shuf_words = words_run(shufCommand);
+const rot13_words = words_run(rot13Command);
+const { factors_compute, primes_between, dice_roll, calc_evaluate, units_convert, unitsCommand, rollCommand, factorCommand, primesCommand, builtin_calc } = await import('../src/builtins/games/numbers.js');
+const units_words = words_run(unitsCommand);
+const roll_words = words_run(rollCommand);
+const factor_words = words_run(factorCommand);
+const primes_words = words_run(primesCommand);
+const { cowsay_render, text_wrap, bubble_draw, BRAIN, cowsayCommand } = await import('../src/builtins/games/cowsay.js');
+const cowsay_words = words_run(cowsayCommand);
+const { figlet_render, FACE_ROWS, figletCommand, bannerCommand } = await import('../src/builtins/games/figlet.js');
+const figlet_words = words_run(figletCommand);
+const banner_words = words_run(bannerCommand);
+const { lolcat_paint, rainbow_rgb, lolcatCommand } = await import('../src/builtins/games/lolcat.js');
+const lolcat_words = words_run(lolcatCommand);
 const { morse_encode, morse_decode, builtin_morse } = await import('../src/builtins/games/morse.js');
 const { stdin_set, stdin_take, text_input } = await import('../src/builtins/games/stdin.js');
 
@@ -51,18 +66,18 @@ describe('rev, tac, rot13, seq, shuf, yes', () => {
   });
 
   it('yes is bounded and says so', async () => {
-    const out: string = ansi_strip((await builtin_yes([])).rendered);
+    const out: string = ansi_strip((await yes_words([])).rendered);
     expect(out.split('\n').filter((l: string): boolean => l === 'y').length).toBe(YES_DEFAULT);
     expect(out).toContain('of forever');
-    const three: string = ansi_strip((await builtin_yes(['no', '-n', '3'])).rendered);
+    const three: string = ansi_strip((await yes_words(['no', '-n', '3'])).rendered);
     expect(three.startsWith('no\nno\nno\n')).toBe(true);
-    expect((await builtin_yes(['-n', 'x'])).status).toBe('error');
+    expect((await yes_words(['-n', 'x'])).status).toBe('error');
   });
 
   it('reads the pipe before its arguments', async () => {
     stdin_set('piped\n');
-    expect((await builtin_rev(['typed'])).rendered).toBe('depip\n');
-    expect((await builtin_seq(['bogus'])).status).toBe('error');
+    expect((await rev_words(['typed'])).rendered).toBe('depip\n');
+    expect((await seq_words(['bogus'])).status).toBe('error');
   });
 });
 
@@ -83,7 +98,7 @@ describe('factor, primes, roll, calc, units', () => {
   });
 
   it('roll bare is one d6', async () => {
-    const out: string = ansi_strip((await builtin_roll([])).rendered);
+    const out: string = ansi_strip((await roll_words([])).rendered);
     expect(out).toMatch(/^1d6: [1-6]\n$/);
   });
 
@@ -112,9 +127,9 @@ describe('factor, primes, roll, calc, units', () => {
   });
 
   it('units takes the joining word, and lists what it knows', async () => {
-    expect(ansi_strip((await builtin_units(['72', 'F', 'to', 'C'])).rendered)).toMatch(/^72 F = 22\.2+ C\n$/);
-    expect(ansi_strip((await builtin_units(['list'])).rendered)).toContain('GiB');
-    expect((await builtin_units(['many'])).status).toBe('error');
+    expect(ansi_strip((await units_words(['72', 'F', 'to', 'C'])).rendered)).toMatch(/^72 F = 22\.2+ C\n$/);
+    expect(ansi_strip((await units_words(['list'])).rendered)).toContain('GiB');
+    expect((await units_words(['many'])).status).toBe('error');
   });
 });
 
@@ -132,10 +147,10 @@ describe('cowsay, figlet, lolcat, morse', () => {
     expect(picture.split('\n')).toEqual(expect.arrayContaining([...BRAIN]));
     expect(picture).toContain('< moo >');
     stdin_set('from fortune\n');
-    const said: string = (await builtin_cowsay([])).rendered;
+    const said: string = (await cowsay_words([])).rendered;
     expect(said).toContain('< from fortune >');
-    expect((await builtin_cowsay(['-W', '3', 'x'])).status).toBe('error');
-    expect((await builtin_cowsay([])).status).toBe('error');
+    expect((await cowsay_words(['-W', '3', 'x'])).status).toBe('error');
+    expect((await cowsay_words([])).status).toBe('error');
   });
 
   it('sets big letters five rows tall, unknown glyphs as ?', () => {
@@ -173,27 +188,27 @@ describe('cowsay, figlet, lolcat, morse', () => {
 describe('the toys as commands', () => {
   it('tac, shuf and rot13 read the pipe or the words, and refuse nothing to work on', async () => {
     stdin_set('1\n2\n');
-    expect((await builtin_tac([])).rendered).toBe('2\n1\n');
-    expect((await builtin_tac([])).status).toBe('error');
+    expect((await tac_words([])).rendered).toBe('2\n1\n');
+    expect((await tac_words([])).status).toBe('error');
     stdin_set('a\nb\nc\n');
-    const shuffled = await builtin_shuf([]);
+    const shuffled = await shuf_words([]);
     expect(((shuffled.model as { data: { lines: string[] } }).data.lines).sort()).toEqual(['a', 'b', 'c']);
-    expect((await builtin_shuf(['x'])).rendered).toBe('x\n');
-    expect((await builtin_shuf([])).status).toBe('error');
-    expect((await builtin_rot13(['Hello'])).rendered).toBe('Uryyb\n');
-    expect((await builtin_rot13([])).status).toBe('error');
-    expect((await builtin_seq(['x'])).status).toBe('error');
+    expect((await shuf_words(['x'])).rendered).toBe('x\n');
+    expect((await shuf_words([])).status).toBe('error');
+    expect((await rot13_words(['Hello'])).rendered).toBe('Uryyb\n');
+    expect((await rot13_words([])).status).toBe('error');
+    expect((await seq_words(['x'])).status).toBe('error');
   });
 
   it('factor, primes and calc answer and refuse by name', async () => {
-    expect((await builtin_factor(['12', '7'])).rendered).toBe('12: 2 2 3\n7: 7\n');
-    expect((await builtin_factor(['1'])).rendered).toBe('1:\n');
-    expect((await builtin_factor([])).status).toBe('error');
-    expect((await builtin_factor(['-3'])).status).toBe('error');
-    expect((await builtin_primes(['10'])).rendered).toBe('2 3 5 7\n');
-    expect((await builtin_primes(['10', '20'])).rendered).toBe('11 13 17 19\n');
-    expect((await builtin_primes([])).status).toBe('error');
-    expect((await builtin_primes(['a'])).status).toBe('error');
+    expect((await factor_words(['12', '7'])).rendered).toBe('12: 2 2 3\n7: 7\n');
+    expect((await factor_words(['1'])).rendered).toBe('1:\n');
+    expect((await factor_words([])).status).toBe('error');
+    expect((await factor_words(['-3'])).status).toBe('error');
+    expect((await primes_words(['10'])).rendered).toBe('2 3 5 7\n');
+    expect((await primes_words(['10', '20'])).rendered).toBe('11 13 17 19\n');
+    expect((await primes_words([])).status).toBe('error');
+    expect((await primes_words(['a'])).status).toBe('error');
     expect((await builtin_calc(['2^10'])).rendered).toBe('1024\n');
     expect((await builtin_calc(['1/3'])).rendered).toBe('0.333333333333\n');
     expect((await builtin_calc([])).status).toBe('error');
@@ -201,19 +216,19 @@ describe('the toys as commands', () => {
   });
 
   it('figlet and banner set the words; lolcat paints them, with its two flags', async () => {
-    const big = await builtin_figlet(['HI']);
+    const big = await figlet_words(['HI']);
     expect(big.rendered.split('\n').length - 1).toBe(FACE_ROWS);
     expect(big.rendered).toContain('█');
-    expect((await builtin_banner(['HI'])).rendered).toContain('#');
-    expect((await builtin_figlet([])).status).toBe('error');
-    const painted = await builtin_lolcat(['-p', '10', '-S', '3', 'rainbow']);
+    expect((await banner_words(['HI'])).rendered).toContain('#');
+    expect((await figlet_words([])).status).toBe('error');
+    const painted = await lolcat_words(['-p', '10', '-S', '3', 'rainbow']);
     expect(ansi_strip(painted.rendered)).toBe('rainbow\n');
     expect(painted.model).toEqual({ kind: 'games.lolcat', data: { text: 'rainbow', spread: 10, phase: 3 } });
     stdin_set('piped\n');
-    expect(ansi_strip((await builtin_lolcat([])).rendered)).toBe('piped\n');
-    expect((await builtin_lolcat([])).status).toBe('error');
-    expect((await builtin_lolcat(['-p', 'x'])).status).toBe('error');
-    expect((await builtin_lolcat(['-p', '0'])).status).toBe('error');
-    expect((await builtin_lolcat(['-z'])).status).toBe('error');
+    expect(ansi_strip((await lolcat_words([])).rendered)).toBe('piped\n');
+    expect((await lolcat_words([])).status).toBe('error');
+    expect((await lolcat_words(['-p', 'x'])).status).toBe('error');
+    expect((await lolcat_words(['-p', '0'])).status).toBe('error');
+    expect((await lolcat_words(['-z'])).status).toBe('error');
   });
 });

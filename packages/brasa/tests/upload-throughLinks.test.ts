@@ -15,6 +15,7 @@ import { basename, join } from 'node:path';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import type { VfsOutcome } from '@fnndsc/fond';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/alice' },
@@ -46,7 +47,8 @@ jest.unstable_mockModule('@fnndsc/chili/commands/fs/upload.js', () => ({
 }));
 
 const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./support/linkedStore.js');
-const { builtin_upload } = await import('../src/builtins/fs/upload.js');
+const { uploadCommand } = await import('../src/builtins/fs/upload.js');
+const upload_words = words_run(uploadCommand);
 const { surface_set, HeadlessSurface } = await import('../src/core/surface.js');
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 
@@ -76,7 +78,7 @@ describe('upload through a link', () => {
     ['the feed path', VIA_FEED],
     ['the feed path, as a folder', `${VIA_FEED}/`],
   ])('lands in the folder the link points at, by %s', async (_how: string, link: string) => {
-    const envelope: CommandEnvelope = await builtin_upload([LOCAL_FILE, link]);
+    const envelope: CommandEnvelope = await upload_words([LOCAL_FILE, link]);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('Successfully uploaded 1 file');
     expect(store.calls).toContain(`write ${LINKED}/note.txt`);
@@ -89,7 +91,7 @@ describe('upload through a link', () => {
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('fails, and says so, when the folder the link points at refuses the write, by %s', async (_how: string, link: string) => {
     store.refusing.add(LINKED);
-    const envelope: CommandEnvelope = await builtin_upload([LOCAL_FILE, link]);
+    const envelope: CommandEnvelope = await upload_words([LOCAL_FILE, link]);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
     expect(envelope.rendered).toContain('Uploaded 0 file(s), 1 failed');

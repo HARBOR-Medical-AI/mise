@@ -11,11 +11,10 @@
  *
  * Key components:
  * - uploadCommand: the declaration.
- * - builtin_upload: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_upload(['~/data/file.csv', '/home/user/uploads/']);
+ * await declaredCommand_run(uploadCommand, ['~/data/file.csv', '/home/user/uploads/']);
  * ```
  *
  * Dependencies: chili's transfer, cumin's listing cache, the session's surface.
@@ -30,7 +29,6 @@ import { sink_get } from '../../core/sink.js';
 import { surface_get } from '../../core/surface.js';
 import { repl_confirm } from '../../core/question.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { errorStack, type StackMessage } from '@fnndsc/fond';
 import { type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
@@ -92,16 +90,6 @@ export const uploadCommand = command_declare({
   handler: async (args: CommandArguments<typeof UPLOAD_GRAMMAR>): Promise<CommandEnvelope> =>
     upload_run(args.operands.source, args.operands.destination, args.options.jobs),
 });
-
-/**
- * `upload` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `upload`.
- * @returns The upload summary, or the refusal of a bad line.
- */
-export async function builtin_upload(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(uploadCommand, args);
-}
 
 /**
  * Uploads a local file or directory to ChRIS.

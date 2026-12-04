@@ -7,11 +7,10 @@
  *
  * Key components:
  * - downloadCommand: the declaration.
- * - builtin_download: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_download(['/home/chris/uploads/a.nii', './data/']);
+ * await declaredCommand_run(downloadCommand, ['/home/chris/uploads/a.nii', './data/']);
  * ```
  *
  * Dependencies: chili's transfer, salsa's file listing, the session's surface.
@@ -23,7 +22,6 @@ import chalk from 'chalk';
 
 import { sink_get } from '../../core/sink.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { storePath_resolve } from '../utils.js';
 import { surface_get, type Surface } from '../../core/surface.js';
 import { repl_confirm } from '../../core/question.js';
@@ -226,16 +224,6 @@ export const downloadCommand = command_declare({
   handler: async (args: CommandArguments<typeof DOWNLOAD_GRAMMAR>): Promise<CommandEnvelope> =>
     download_run(args.operands.source, args.operands.destination, args.options.force, args.expanded.source, args.options.jobs),
 });
-
-/**
- * `download` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `download`.
- * @returns The download summary, or the refusal of a bad line.
- */
-export async function builtin_download(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(downloadCommand, args);
-}
 
 /**
  * Downloads remote ChRIS files or folders to the local filesystem, or hands

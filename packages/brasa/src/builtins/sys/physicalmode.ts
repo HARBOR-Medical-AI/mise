@@ -7,11 +7,10 @@
  *
  * Key components:
  * - physicalmodeCommand: the declaration.
- * - builtin_physicalmode: the declaration run over words already split.
  *
  * Typical usage:
  * ```ts
- * await builtin_physicalmode(['on']);
+ * await declaredCommand_run(physicalmodeCommand, ['on']);
  * ```
  *
  * Dependencies: the session's physical-mode flag.
@@ -22,7 +21,6 @@ import chalk from 'chalk';
 import { session } from '../../session/index.js';
 import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** What a `physicalmode` line may hold. */
 const PHYSICALMODE_GRAMMAR = {
@@ -90,13 +88,3 @@ export const physicalmodeCommand = command_declare({
   },
   handler: physicalmode_run,
 });
-
-/**
- * `physicalmode` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `physicalmode`.
- * @returns The physical mode state, or the refusal of a bad line.
- */
-export async function builtin_physicalmode(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(physicalmodeCommand, args);
-}

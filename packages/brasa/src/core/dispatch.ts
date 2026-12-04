@@ -73,7 +73,7 @@ import { Result, errorStack, Ok, Err, StackMessage } from '@fnndsc/fond';
 commands_register(coreCommands);
 commandOrder_set({ envelope: ENVELOPE_ORDER, plain: PLAIN_ORDER, help: HELP_ORDER });
 
-export { ENVELOPE_HANDLERS, COMMAND_HANDLERS } from './commandRegistry.js';
+export { COMMAND_HANDLERS } from './commandRegistry.js';
 
 
 /**

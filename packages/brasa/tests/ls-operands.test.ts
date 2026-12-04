@@ -6,6 +6,7 @@
  */
 import { jest, describe, it, expect } from '@jest/globals';
 import { MemoryVfsProvider, VFSDispatcher } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: jest.fn(async () => ({ user: 'chris', URL: 'x', folder: '/home/chris' })),
@@ -38,28 +39,29 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   },
 }));
 
-const { builtin_ls } = await import('../src/builtins/fs/ls.js');
+const { lsCommand } = await import('../src/builtins/fs/ls.js');
+const ls_words = words_run(lsCommand);
 
 describe('ls of several operands', () => {
   it('lists files first, then each folder under its name as typed, a blank line between', async () => {
-    const envelope = await builtin_ls(['docs', 'a.txt', '/home/chris/data']);
+    const envelope = await ls_words(['docs', 'a.txt', '/home/chris/data']);
     expect(envelope.rendered).toBe('a.txt\n\ndocs:\nb.txt\n\n/home/chris/data:\nc.txt\n');
   });
 
   it('gives one operand no header, and -d none either', async () => {
-    expect((await builtin_ls(['docs'])).rendered).toBe('b.txt\n');
-    expect((await builtin_ls(['-d', 'docs', 'data'])).rendered).not.toContain('docs:');
+    expect((await ls_words(['docs'])).rendered).toBe('b.txt\n');
+    expect((await ls_words(['-d', 'docs', 'data'])).rendered).not.toContain('docs:');
   });
 
   it('heads a folder that lists directly though its parent cannot be read', async () => {
-    const envelope = await builtin_ls(['secret/shared', 'docs']);
+    const envelope = await ls_words(['secret/shared', 'docs']);
     expect(envelope.rendered).toBe('secret/shared:\nx\n\ndocs:\nb.txt\n');
     expect(envelope.renderedErr).toContain('ls: secret/shared: page 2 refused');
     expect(envelope.status).toBe('error');
   });
 
   it('heads no folder that could not be listed', async () => {
-    const envelope = await builtin_ls(['docs', 'missing']);
+    const envelope = await ls_words(['docs', 'missing']);
     expect(envelope.rendered).toBe('docs:\nb.txt\n');
     expect(envelope.status).toBe('error');
   });

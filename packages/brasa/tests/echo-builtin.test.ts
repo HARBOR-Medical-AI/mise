@@ -3,8 +3,10 @@
  * subset, and refusing by name what other echos and printfs do but these do not.
  */
 import { describe, it, expect, beforeEach } from '@jest/globals';
+import { words_run } from './support/words.js';
 
-const { builtin_echo, builtin_printf, printf_format } = await import('../src/builtins/sys/echo.js');
+const { builtin_echo, printfCommand, printf_format } = await import('../src/builtins/sys/echo.js');
+const printf_words = words_run(printfCommand);
 
 beforeEach(() => {
   process.exitCode = 0;
@@ -69,13 +71,13 @@ describe('printf', () => {
   });
 
   it('ends the line and answers with text alone', async () => {
-    const envelope = await builtin_printf(['%s-%03d', 'scan', '7']);
+    const envelope = await printf_words(['%s-%03d', 'scan', '7']);
     expect(envelope.rendered).toBe('scan-007\n');
     expect(envelope.model).toBeUndefined();
   });
 
   it('wants a format', async () => {
-    const envelope = await builtin_printf([]);
+    const envelope = await printf_words([]);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
   });

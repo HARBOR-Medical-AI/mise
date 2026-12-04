@@ -7,6 +7,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: async (): Promise<string> => '/home/chris' },
@@ -30,9 +31,12 @@ const mockUpload = jest.fn(async (_local: string, _remote: string, _options: Rec
 jest.unstable_mockModule('@fnndsc/chili/commands/fs/upload.js', () => ({ files_uploadWithProgress: mockUpload, bytes_format: (bytes: number): string => `${bytes} B` }));
 
 const { editCommand, builtin_edit } = await import('../src/builtins/fs/edit.js');
-const { configCommand, builtin_config } = await import('../src/builtins/fs/configWrite.js');
-const { uploadCommand, builtin_upload } = await import('../src/builtins/fs/upload.js');
-const { fileCommand, builtin_file } = await import('../src/builtins/games/bytes.js');
+const { configCommand } = await import('../src/builtins/fs/configWrite.js');
+const config_words = words_run(configCommand);
+const { uploadCommand } = await import('../src/builtins/fs/upload.js');
+const upload_words = words_run(uploadCommand);
+const { fileCommand } = await import('../src/builtins/games/bytes.js');
+const file_words = words_run(fileCommand);
 const { commandUsage_render } = await import('../src/core/commandUsage.js');
 const { surface_set, HeadlessSurface } = await import('../src/core/surface.js');
 const { variable_set, variable_unset, textAnswer_make } = await import('../src/core/variables.js');
@@ -68,21 +72,21 @@ describe('a bad line is refused before the handler runs', () => {
   });
 
   it('config', async () => {
-    refusal_expect(await builtin_config(['write', '--force', '~/x.desk', 'YQ==']), "config: write: unrecognized option '--force'; usage: config write <path> <content>");
-    refusal_expect(await builtin_config(['write', '~/x.desk']), 'config: write: missing operand <content>');
+    refusal_expect(await config_words(['write', '--force', '~/x.desk', 'YQ==']), "config: write: unrecognized option '--force'; usage: config write <path> <content>");
+    refusal_expect(await config_words(['write', '~/x.desk']), 'config: write: missing operand <content>');
     expect(mockUploadPath).not.toHaveBeenCalled();
     expect(mockWrite).not.toHaveBeenCalled();
   });
 
   it('upload', async () => {
-    refusal_expect(await builtin_upload(['--recursive', 'a.txt', 'in']), "upload: unrecognized option '--recursive'; usage: upload [--jobs <N>] <source> <destination>");
-    refusal_expect(await builtin_upload(['a.txt']), 'upload: missing operand <destination>');
+    refusal_expect(await upload_words(['--recursive', 'a.txt', 'in']), "upload: unrecognized option '--recursive'; usage: upload [--jobs <N>] <source> <destination>");
+    refusal_expect(await upload_words(['a.txt']), 'upload: missing operand <destination>');
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
   it('file', async () => {
-    refusal_expect(await builtin_file(['-b', 'a.txt']), "file: invalid option -- 'b'");
-    refusal_expect(await builtin_file([]), 'file: missing operand <path>');
+    refusal_expect(await file_words(['-b', 'a.txt']), "file: invalid option -- 'b'");
+    refusal_expect(await file_words([]), 'file: missing operand <path>');
     expect(mockCatBinary).not.toHaveBeenCalled();
   });
 });
@@ -94,7 +98,7 @@ describe('-- ends the options, and the typed line reaches the handler', () => {
   });
 
   it('config writes the decoded document to the path after `write`', async () => {
-    const envelope: CommandEnvelope = await builtin_config(['write', '--', '-odd.desk', Buffer.from('hi').toString('base64')]);
+    const envelope: CommandEnvelope = await config_words(['write', '--', '-odd.desk', Buffer.from('hi').toString('base64')]);
     expect(envelope.rendered).toContain('wrote /home/chris/-odd.desk (2 bytes)');
     expect(mockWrite).toHaveBeenCalledTimes(1);
     expect(mockWrite.mock.calls[0]?.[0]).toBe('/home/chris/-odd.desk');
@@ -102,14 +106,14 @@ describe('-- ends the options, and the typed line reaches the handler', () => {
   });
 
   it('upload hands chili the host path as typed, a wildcard to match, and the store path', async () => {
-    expect((await builtin_upload(['--', '-local.txt', 'in'])).status).toBe('ok');
+    expect((await upload_words(['--', '-local.txt', 'in'])).status).toBe('ok');
     expect(mockUpload).toHaveBeenCalledWith('-local.txt', '/home/chris/in', expect.objectContaining({ expandLocalGlob: false }));
-    await builtin_upload(['~/Pictures/earth*', 'in']);
+    await upload_words(['~/Pictures/earth*', 'in']);
     expect(mockUpload).toHaveBeenLastCalledWith('~/Pictures/earth*', '/home/chris/in', expect.objectContaining({ expandLocalGlob: true }));
   });
 
   it('file names every path it is given', async () => {
-    const envelope: CommandEnvelope = await builtin_file(['--', '-a.txt', 'b.txt']);
+    const envelope: CommandEnvelope = await file_words(['--', '-a.txt', 'b.txt']);
     expect(envelope.status).toBe('ok');
     expect(mockCatBinary.mock.calls.map((call) => call[0])).toEqual(['/home/chris/-a.txt', '/home/chris/b.txt']);
   });
@@ -122,21 +126,21 @@ describe('upload: files at once', () => {
   beforeEach(() => { variable_unset('TRANSFER_JOBS'); });
 
   it('hands the pool 8 by default, the line\'s -j, the session\'s TRANSFER_JOBS, and the cancel signal', async () => {
-    await builtin_upload(['./study', 'in']);
+    await upload_words(['./study', 'in']);
     expect(optionsGiven()['jobs']).toBe(8);
-    await builtin_upload(['-j', '1', './study', 'in']);
+    await upload_words(['-j', '1', './study', 'in']);
     expect(optionsGiven()['jobs']).toBe(1);
     variable_set('TRANSFER_JOBS', textAnswer_make('12', 'TRANSFER_JOBS=12'));
-    await builtin_upload(['./study', 'in']);
+    await upload_words(['./study', 'in']);
     expect(optionsGiven()['jobs']).toBe(12);
-    await commandCancellation_run(async () => builtin_upload(['./study', 'in']));
+    await commandCancellation_run(async () => upload_words(['./study', 'in']));
     expect(optionsGiven()['signal']).toBeInstanceOf(AbortSignal);
   });
 
   it('refuses -j above 32 and a TRANSFER_JOBS out of range, before anything moves', async () => {
-    refusal_expect(await builtin_upload(['--jobs', '64', './study', 'in']), 'at most 32');
+    refusal_expect(await upload_words(['--jobs', '64', './study', 'in']), 'at most 32');
     variable_set('TRANSFER_JOBS', textAnswer_make('33', 'TRANSFER_JOBS=33'));
-    refusal_expect(await builtin_upload(['./study', 'in']), 'upload: TRANSFER_JOBS is 33; it says how many files move at once, a whole number from 1 to 32');
+    refusal_expect(await upload_words(['./study', 'in']), 'upload: TRANSFER_JOBS is 33; it says how many files move at once, a whole number from 1 to 32');
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
@@ -145,7 +149,7 @@ describe('upload: files at once', () => {
       startTime: 0, endTime: 1, totalFiles: 3, transferredCount: 2, failedCount: 1, transferSize: 2, duration: 1, speed: 2, actualTargetPath: '/home/chris/in/study',
       failedPaths: ['./study/b.dcm'] as never[], cancelledCount: 0,
     });
-    const envelope: CommandEnvelope = await builtin_upload(['./study', 'in']);
+    const envelope: CommandEnvelope = await upload_words(['./study', 'in']);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
     expect(envelope.rendered).toContain('Uploaded 2 file(s), 1 failed');

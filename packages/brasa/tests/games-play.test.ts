@@ -6,6 +6,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown) => ({ status: 'ok', rendered, model }),
@@ -22,8 +23,17 @@ jest.unstable_mockModule('../src/core/question.js', () => ({
 }));
 jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_dataLine: (text: string): void => { lines.push(text); } }));
 
-const { still_render, builtin_sl, builtin_tetris, builtin_cmatrix, builtin_rain, builtin_asciiquarium, builtin_snake, STARSHIP } = await import('../src/builtins/games/show.js');
-const { answer_matches, QUIZ_BANK, QUIZ_ROUND, builtin_quiz, word_mask, builtin_hangman, HANGMAN_WORDS, row_slide, board_move, board_spawn, board_canMove, board_render, builtin_2048 } = await import('../src/builtins/games/play.js');
+const { still_render, slCommand, tetrisCommand, cmatrixCommand, rainCommand, asciiquariumCommand, snakeCommand, STARSHIP } = await import('../src/builtins/games/show.js');
+const sl_words = words_run(slCommand);
+const tetris_words = words_run(tetrisCommand);
+const cmatrix_words = words_run(cmatrixCommand);
+const rain_words = words_run(rainCommand);
+const asciiquarium_words = words_run(asciiquariumCommand);
+const snake_words = words_run(snakeCommand);
+const { answer_matches, QUIZ_BANK, QUIZ_ROUND, quizCommand, word_mask, hangmanCommand, HANGMAN_WORDS, row_slide, board_move, board_spawn, board_canMove, board_render, game2048Command } = await import('../src/builtins/games/play.js');
+const quiz_words = words_run(quizCommand);
+const hangman_words = words_run(hangmanCommand);
+const game2048_words = words_run(game2048Command);
 
 
 beforeEach(() => { answers.length = 0; lines.length = 0; });
@@ -33,17 +43,17 @@ describe('showpieces', () => {
     for (const program of ['sl', 'cmatrix', 'rain', 'aquarium', 'tetris', 'snake'] as const) {
       expect(still_render(program, () => 0.5).length).toBeGreaterThan(3);
     }
-    const sl = await builtin_sl([]);
+    const sl = await sl_words([]);
     expect(sl.model).toEqual({ kind: 'games.show', data: { program: 'sl', args: [], arcade: false, pane: false } });
     expect(ansi_strip(sl.rendered)).toContain(STARSHIP[3]);
     expect(ansi_strip(sl.rendered)).toContain('a terminal plays it in place');
-    const tetris = await builtin_tetris(['--pane']);
+    const tetris = await tetris_words(['--pane']);
     expect(tetris.model).toEqual({ kind: 'games.show', data: { program: 'tetris', args: [], arcade: true, pane: true } });
     expect(ansi_strip(tetris.rendered)).toContain('ARGUS draws it in its GAMES pane');
-    const refused = await builtin_tetris(['-x']);
+    const refused = await tetris_words(['-x']);
     expect(refused.status).toBe('error');
     expect((refused as { renderedErr?: string }).renderedErr).toContain("invalid option -- 'x'");
-    for (const [run, program, arcade] of [[builtin_cmatrix, 'cmatrix', false], [builtin_rain, 'rain', false], [builtin_asciiquarium, 'aquarium', false], [builtin_snake, 'snake', true]] as const) {
+    for (const [run, program, arcade] of [[cmatrix_words, 'cmatrix', false], [rain_words, 'rain', false], [asciiquarium_words, 'aquarium', false], [snake_words, 'snake', true]] as const) {
       expect((await run([])).model).toEqual({ kind: 'games.show', data: { program, args: [], arcade, pane: false } });
     }
   });
@@ -59,7 +69,7 @@ describe('quiz', () => {
 
   it('asks a round, scores it, and stops on q', async () => {
     answers.push('wrong', 'q');
-    const out = await builtin_quiz([]);
+    const out = await quiz_words([]);
     expect(out.status).toBe('ok');
     expect(ansi_strip(out.rendered)).toContain('0 of 1');
     expect(lines.some((l: string): boolean => ansi_strip(l).startsWith('  no — '))).toBe(true);
@@ -69,7 +79,7 @@ describe('quiz', () => {
   });
 
   it('says it cannot ask where there is no surface', async () => {
-    const out = await builtin_quiz([]);
+    const out = await quiz_words([]);
     expect(out.status).toBe('error');
     expect((out as { renderedErr: string }).renderedErr).toContain('cannot ask here');
   });
@@ -83,17 +93,17 @@ describe('hangman', () => {
 
   it('a word guessed whole wins; six misses hang', async () => {
     answers.push(...HANGMAN_WORDS);
-    const won = await builtin_hangman([]);
+    const won = await hangman_words([]);
     const model = won.model as { data: { won: boolean; word: string } };
     expect(model.data.won || ansi_strip(won.rendered).includes('hanged')).toBe(true);
     answers.length = 0;
     answers.push('zz', 'zz', 'zz', 'zz', 'zz', 'zz', 'zz');
-    const lost = await builtin_hangman([]);
+    const lost = await hangman_words([]);
     expect(ansi_strip(lost.rendered)).toContain('hanged');
     expect((lost.model as { data: { misses: number } }).data.misses).toBe(6);
     answers.length = 0;
     answers.push('q');
-    expect(ansi_strip((await builtin_hangman([])).rendered)).toMatch(/the word was [a-z]+/);
+    expect(ansi_strip((await hangman_words([])).rendered)).toMatch(/the word was [a-z]+/);
   });
 });
 
@@ -122,7 +132,7 @@ describe('2048', () => {
 
   it('plays by answer and stops on q', async () => {
     answers.push('a', 'w', 'x', 'q');
-    const out = await builtin_2048([]);
+    const out = await game2048_words([]);
     expect(out.status).toBe('ok');
     expect(ansi_strip(out.rendered)).toMatch(/^final score \d+/);
     expect((out.model as { kind: string }).kind).toBe('games.2048');

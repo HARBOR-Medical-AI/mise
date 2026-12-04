@@ -121,7 +121,6 @@ const mockCommandHelpGet = jest.fn((): string | undefined => 'known help');
 const mockPipelineExecutableHelpRender = jest.fn((name: string): string => `PIPELINE HELP:${name}\n`);
 const mockPluginExecutableHelpRender = jest.fn((name: string): string => `PLUGIN HELP:${name}\n`);
 jest.unstable_mockModule('../src/builtins/help.js', () => ({
-  builtin_help: jest.fn(),
   helpCommand: wordsStandIn_make('help', jest.fn()),
   help_render: mockHelpRender,
   args_checkHasHelpFlag: mockHasHelpFlag,

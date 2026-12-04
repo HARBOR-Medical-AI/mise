@@ -6,13 +6,16 @@ import { jest, describe, it, expect } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 import { GAMES_SHELF, gamesShelf_names, gamesShelf_render } from '../src/builtins/games/shelf.js';
-import { builtin_help, commandSummary_get } from '../src/builtins/help.js';
+import { helpCommand, commandSummary_get } from '../src/builtins/help.js';
 import { chrisHelp_install } from './support/chrisHelp.js';
 import { commandHelpEntry_get, commands_register } from '../src/core/commandRegistry.js';
 import { dateCommand } from '../src/builtins/sys/date.js';
 import { fortuneCommand } from '../src/builtins/sys/fortune.js';
 import { calCommand } from '../src/builtins/sys/cal.js';
 import { weatherCommand } from '../src/builtins/sys/weather.js';
+import { words_run } from './support/words.js';
+
+const help_words = words_run(helpCommand);
 
 // `motd` reads the session's index, which this suite never reaches.
 cuminMock_install(() => ({ procCache_get: jest.fn() }));
@@ -53,10 +56,10 @@ describe('the games shelf', () => {
   });
 
   it('answers help games with the page, and bare help points at it', async () => {
-    const page: string = ansi_strip((await builtin_help(['games'])).rendered);
+    const page: string = ansi_strip((await help_words(['games'])).rendered);
     expect(page).toContain('Time and sky');
     expect(page).toMatch(/weather\s+/);
-    const bare: string = ansi_strip((await builtin_help([])).rendered);
+    const bare: string = ansi_strip((await help_words([])).rendered);
     expect(bare).toContain('Games');
   });
 });

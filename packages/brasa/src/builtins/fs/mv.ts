@@ -11,12 +11,10 @@
  *
  * Key components:
  * - mvCommand: the declaration.
- * - builtin_mv: the declaration run over words already split.
  * - mv_run: the typed core behind both, and the typed API.
  *
  * Typical usage:
  * ```ts
- * await builtin_mv(['old.txt', 'new.txt']);
  * await mv_run({ sources: ['a.txt', 'b.txt'], dest: 'archive/' });
  * ```
  *
@@ -33,7 +31,6 @@ import chalk from 'chalk';
 
 import type { ListingCache } from '../../core/backend.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 import { listingCache_get, vfsDispatcher_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
 import { path_resolve, storePath_resolve } from '../utils.js';
@@ -135,17 +132,6 @@ export const mvCommand = command_declare({
   },
   handler: mv_handle,
 });
-
-/**
- * `mv` over words already split: the declaration's parse and handler.
- *
- * @param args - The words after `mv`.
- * @returns An envelope whose rendered text reports progress and results and
- *   whose model carries per-source outcomes, or the refusal of a bad line.
- */
-export async function builtin_mv(args: string[]): Promise<CommandEnvelope> {
-  return declaredCommand_run(mvCommand, args);
-}
 
 /** One move, as the store is asked it and as mv says it. */
 interface EntryMove {

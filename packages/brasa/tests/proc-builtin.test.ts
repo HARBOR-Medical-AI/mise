@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
+import { words_run } from './support/words.js';
 
 interface TestEnvelope {
   status: 'ok' | 'error';
@@ -186,13 +187,14 @@ jest.unstable_mockModule('../src/builtins/procWatch.js', () => ({
   },
 }));
 
-const { builtin_proc } = await import('../src/builtins/proc.js');
+const { procCommand } = await import('../src/builtins/proc.js');
+const proc_words = words_run(procCommand);
 
-describe('builtin_proc watches', () => {
+describe('proc watches', () => {
   beforeEach(() => { jest.clearAllMocks(); process.exitCode = undefined; });
 
   it('proc watch <feed> opens an operator watch and reports its state', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['watch', 'feed_7']);
+    const envelope: TestEnvelope = await proc_words(['watch', 'feed_7']);
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('watching /proc/jobs/feed_7');
     expect(procWatchAdd_mock).toHaveBeenCalledWith(7, 'operator');
@@ -200,27 +202,27 @@ describe('builtin_proc watches', () => {
 
   it('proc watch with no argument lists the watches', async () => {
     procWatchList_mock.mockReturnValueOnce([{ feedID: 7, owners: 2, state: 'live' }]);
-    const envelope: TestEnvelope = await builtin_proc(['watch']);
+    const envelope: TestEnvelope = await proc_words(['watch']);
     expect(envelope.rendered).toContain('/proc/jobs/feed_7');
     expect(envelope.rendered).toContain('2 owner(s)');
-    expect((await builtin_proc(['watch'])).rendered).toContain('No watches');
+    expect((await proc_words(['watch'])).rendered).toContain('No watches');
   });
 
   it('proc watch refuses a subject that is not a feed', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['watch', '/vfs/home']);
+    const envelope: TestEnvelope = await proc_words(['watch', '/vfs/home']);
     expect(envelope.status).toBe('error');
     expect(process.exitCode).toBe(1);
     expect(procWatchAdd_mock).not.toHaveBeenCalled();
   });
 
   it('proc unwatch <feed> releases the operator watch, and needs a feed', async () => {
-    expect((await builtin_proc(['unwatch', '7'])).rendered).toContain('released /proc/jobs/feed_7');
+    expect((await proc_words(['unwatch', '7'])).rendered).toContain('released /proc/jobs/feed_7');
     expect(procWatchRemove_mock).toHaveBeenCalledWith(7, 'operator');
-    expect((await builtin_proc(['unwatch'])).status).toBe('error');
+    expect((await proc_words(['unwatch'])).status).toBe('error');
   });
 });
 
-describe('builtin_proc warm-up policy', () => {
+describe('proc warm-up policy', () => {
   const previousExitCode: number | string | undefined = process.exitCode;
 
   beforeEach(() => {
@@ -239,7 +241,7 @@ describe('builtin_proc warm-up policy', () => {
   it('refuses a global jobs listing while the index is warming', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('visible-job index is still warming (25/100, 25%)');
@@ -258,7 +260,7 @@ describe('builtin_proc warm-up policy', () => {
       scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     }];
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('restored brain');
@@ -274,14 +276,14 @@ describe('builtin_proc warm-up policy', () => {
       mockTopologyStatus = { state: 'complete' };
     });
 
-    expect((await builtin_proc(['jobs', 'list', '--force'])).status).toBe('ok');
+    expect((await proc_words(['jobs', 'list', '--force'])).status).toBe('ok');
     expect(procTopologyAwait_mock).toHaveBeenCalledTimes(1);
   });
 
   it('refuses a plugin-name search while the index is warming', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['find', 'dircopy']);
+    const envelope: TestEnvelope = await proc_words(['find', 'dircopy']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('visible-job index is still warming (25/100, 25%)');
@@ -292,7 +294,7 @@ describe('builtin_proc warm-up policy', () => {
   it('refuses a feed-title search while the index is warming', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', 'segmentation']);
+    const envelope: TestEnvelope = await proc_words(['feeds', 'segmentation']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('visible-job index is still warming (25/100, 25%)');
@@ -308,7 +310,7 @@ describe('builtin_proc warm-up policy', () => {
       mockTopologyStatus = { state: 'complete' };
     });
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list', '--force']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list', '--force']);
 
     expect(procTopologyAwait_mock).toHaveBeenCalledTimes(1);
     expect(envelope.status).toBe('ok');
@@ -318,7 +320,7 @@ describe('builtin_proc warm-up policy', () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
     procTopologyAwait_mock.mockRejectedValueOnce(new Error('connection lost'));
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list', '--force']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list', '--force']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('proc warm-up failed: connection lost');
@@ -328,7 +330,7 @@ describe('builtin_proc warm-up policy', () => {
   it('blocks global queries while the first topology page is initializing', async () => {
     mockTopologyStatus = { state: 'running' };
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('visible-job index is still warming (initializing)');
@@ -338,7 +340,7 @@ describe('builtin_proc warm-up policy', () => {
   it('keeps global queries disabled after the first topology page fails', async () => {
     mockTopologyStatus = { state: 'failed', failure: 'connection lost' };
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('failed to warm: connection lost');
@@ -349,26 +351,26 @@ describe('builtin_proc warm-up policy', () => {
 
   it('says how far the pipeline-run backfill has read while it reads, and nothing once it is done (#1253)', async () => {
     mockBackfillStatus.mockReturnValueOnce({ pages: 1820, read: 412, running: true });
-    const reading: TestEnvelope = await builtin_proc(['stat']);
+    const reading: TestEnvelope = await proc_words(['stat']);
     expect(reading.rendered).toContain('pipeline runs  : reading behind the prompt, 412/1820 pages');
-    const done: TestEnvelope = await builtin_proc(['stat']);
+    const done: TestEnvelope = await proc_words(['stat']);
     expect(done.rendered).not.toContain('pipeline runs');
   });
 
   it('reports initializing and failed topology lifecycle in proc stat', async () => {
     mockTopologyStatus = { state: 'running' };
-    let envelope: TestEnvelope = await builtin_proc(['stat']);
+    let envelope: TestEnvelope = await proc_words(['stat']);
     expect(envelope.rendered).toContain('initializing');
 
     mockTopologyStatus = { state: 'failed', failure: 'connection lost' };
-    envelope = await builtin_proc(['stat']);
+    envelope = await proc_words(['stat']);
     expect(envelope.rendered).toContain('failed: connection lost');
   });
 
   it('refuses partial results when a previous sweep failed before force waits', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list', '--force']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list', '--force']);
 
     expect(procTopologyAwait_mock).toHaveBeenCalledTimes(1);
     expect(envelope.status).toBe('error');
@@ -383,7 +385,7 @@ describe('builtin_proc warm-up policy', () => {
       value: [{ id: 123, feedID: 1, pluginName: 'pl-test' }],
     });
 
-    const envelope: TestEnvelope = await builtin_proc(['find', '123']);
+    const envelope: TestEnvelope = await proc_words(['find', '123']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('/proc/jobs/feed_1/pl-test_123');
@@ -394,7 +396,7 @@ describe('builtin_proc warm-up policy', () => {
     (mockCache.outputPath_match as jest.Mock).mockReturnValueOnce({ id: 123 });
     mockCache.path_build.mockReturnValueOnce('/proc/jobs/feed_5/pl-root_10');
 
-    const envelope: TestEnvelope = await builtin_proc(['here']);
+    const envelope: TestEnvelope = await proc_words(['here']);
 
     expect(envelope.status).toBe('ok');
     expect(sessionGetCWD_mock).toHaveBeenCalledTimes(1);
@@ -412,7 +414,7 @@ describe('builtin_proc warm-up policy', () => {
     pathIsInFeed_mock.mockReturnValueOnce(true);
     pathExtractFeedID_mock.mockReturnValueOnce(4248);
 
-    const envelope: TestEnvelope = await builtin_proc(['here']);
+    const envelope: TestEnvelope = await proc_words(['here']);
 
     expect(envelope.status).toBe('ok');
     expect(mockCache.outputPath_match).not.toHaveBeenCalled();
@@ -432,14 +434,14 @@ describe('builtin_proc warm-up policy', () => {
     (mockCache.instance_get as jest.Mock).mockReturnValueOnce({ id: 515719, feedID: 4248 });
     mockCache.path_build.mockReturnValueOnce('/proc/jobs/feed_4248/pl-dircopy_515719');
 
-    const envelope: TestEnvelope = await builtin_proc(['here']);
+    const envelope: TestEnvelope = await proc_words(['here']);
 
     expect(envelope.status).toBe('ok');
     expect(builtinCd_mock).toHaveBeenCalledWith(['/proc/jobs/feed_4248/pl-dircopy_515719']);
   });
 
   it('does not infer a producer when output provenance is absent', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['here']);
+    const envelope: TestEnvelope = await proc_words(['here']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('no matching /proc job is known');
@@ -449,7 +451,7 @@ describe('builtin_proc warm-up policy', () => {
   it('allows proc stat while warming', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['stat']);
+    const envelope: TestEnvelope = await proc_words(['stat']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('in progress');
@@ -464,7 +466,7 @@ describe('builtin_proc warm-up policy', () => {
       { id: 5, title: 'newer run', ownerUsername: 'bob', public: true, creationDate: '2026-06-01T00:00:00Z', finishedJobs: 0, erroredJobs: 1, startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0 },
     ];
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds']);
+    const envelope: TestEnvelope = await proc_words(['feeds']);
 
     expect(envelope.status).toBe('ok');
     const model = (envelope as { model?: { kind: string; data: { feeds: Array<Record<string, unknown>> } } }).model;
@@ -481,7 +483,7 @@ describe('builtin_proc warm-up policy', () => {
     expect(model?.data.feeds[1]).toMatchObject({ tags: [] });
     // An index that cannot be read leaves the rows without marks rather than untagged.
     mockFeedTagsByFeed.mockResolvedValueOnce({ ok: false });
-    const unread = (await builtin_proc(['feeds'])) as { model?: { data: { feeds: Array<Record<string, unknown>> } } };
+    const unread = (await proc_words(['feeds'])) as { model?: { data: { feeds: Array<Record<string, unknown>> } } };
     expect(unread.model?.data.feeds[0]).not.toHaveProperty('tags');
   });
 
@@ -489,7 +491,7 @@ describe('builtin_proc warm-up policy', () => {
     mockWarmup = { loaded: 0, total: 0, active: false };
     mockWarmupComplete = true;
 
-    const envelope: TestEnvelope = await builtin_proc(['stat']);
+    const envelope: TestEnvelope = await proc_words(['stat']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('0/0');
@@ -499,7 +501,7 @@ describe('builtin_proc warm-up policy', () => {
     mockWarmup = { loaded: 7009, total: 7009, active: false };
     mockWarmupComplete = true;
 
-    const envelope: TestEnvelope = await builtin_proc(['stat']);
+    const envelope: TestEnvelope = await proc_words(['stat']);
 
     expect(envelope.rendered).toContain('visible feeds');
     expect(envelope.rendered).toContain('691');
@@ -522,7 +524,7 @@ describe('builtin_proc warm-up policy', () => {
       startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     }];
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'list']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'list']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('brain');
@@ -537,7 +539,7 @@ describe('builtin_proc warm-up policy', () => {
       scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     }];
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', 'brain']);
+    const envelope: TestEnvelope = await proc_words(['feeds', 'brain']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('/proc/jobs/feed_5');
@@ -545,9 +547,9 @@ describe('builtin_proc warm-up policy', () => {
 
   it('proc feeds --fresh forces the whole roster walk, off the lane', async () => {
     mockFeeds = [];
-    await builtin_proc(['feeds', '--fresh']);
+    await proc_words(['feeds', '--fresh']);
     expect(procRosterSyncStart_mock).toHaveBeenCalledWith(true);
-    await builtin_proc(['feeds']);
+    await proc_words(['feeds']);
     expect(procRosterSyncStart_mock).toHaveBeenLastCalledWith(false);
   });
 
@@ -557,32 +559,32 @@ describe('builtin_proc warm-up policy', () => {
       { id: 4822, title: 'mine', ownerUsername: 'me', public: false, creationDate: '2026-10-03', finishedJobs: 1, erroredJobs: 0, startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0 },
     ];
     mockCache.unseen_get.mockReturnValue([4389]);
-    const all = (await builtin_proc(['feeds'])) as TestEnvelope & { model?: { data: { feeds: Array<Record<string, unknown>> } } };
+    const all = (await proc_words(['feeds'])) as TestEnvelope & { model?: { data: { feeds: Array<Record<string, unknown>> } } };
     expect(all.rendered).toContain('NEW · from sandip.samal');
     expect(all.model?.data.feeds.find((f) => f['id'] === 4389)).toMatchObject({ new: true });
     expect(all.model?.data.feeds.find((f) => f['id'] === 4822)).not.toHaveProperty('new');
-    const fresh = (await builtin_proc(['feeds', '--new'])) as TestEnvelope & { model?: { data: { feeds: unknown[] } } };
+    const fresh = (await proc_words(['feeds', '--new'])) as TestEnvelope & { model?: { data: { feeds: unknown[] } } };
     expect(fresh.model?.data.feeds).toHaveLength(1);
   });
 
   it('proc seen takes marks off one feed, several, or all', async () => {
     const clear = mockCache.unseen_clear;
     clear.mockImplementation(((ids: number[] | 'all'): number => (ids === 'all' ? 3 : ids.length)) as never);
-    expect((await builtin_proc(['seen', 'feed_4389', '12'])).rendered).toContain('2 NEW marks taken off.');
+    expect((await proc_words(['seen', 'feed_4389', '12'])).rendered).toContain('2 NEW marks taken off.');
     expect(clear).toHaveBeenLastCalledWith([4389, 12]);
-    expect((await builtin_proc(['seen', 'all'])).rendered).toContain('3 NEW marks taken off.');
-    expect((await builtin_proc(['seen', 'brain'])).status).toBe('error');
+    expect((await proc_words(['seen', 'all'])).rendered).toContain('3 NEW marks taken off.');
+    expect((await proc_words(['seen', 'brain'])).status).toBe('error');
   });
 
   it('proc jump goes to the one place a target names', async () => {
     procTargetLocate_mock.mockResolvedValueOnce([{ kind: 'feed', feedId: 4389, name: 'feed_4389', title: '3d-anon' }]);
-    await builtin_proc(['jump', '4389']);
+    await proc_words(['jump', '4389']);
     expect(builtinCd_mock).toHaveBeenCalledWith(['/proc/jobs/feed_4389']);
   });
 
   it('proc jump --where answers without moving the session', async () => {
     procTargetLocate_mock.mockResolvedValueOnce([{ kind: 'feed', feedId: 4389, name: 'feed_4389', title: '3d-anon' }]);
-    const envelope = (await builtin_proc(['jump', '--where', 'feed_4389'])) as TestEnvelope & { model?: { kind: string; data: { choices: unknown[] } } };
+    const envelope = (await proc_words(['jump', '--where', 'feed_4389'])) as TestEnvelope & { model?: { kind: string; data: { choices: unknown[] } } };
     expect(builtinCd_mock).not.toHaveBeenCalled();
     expect(envelope.rendered).toContain('/proc/jobs/feed_4389');
     expect(envelope.model?.kind).toBe('proc.jump');
@@ -594,7 +596,7 @@ describe('builtin_proc warm-up policy', () => {
       { kind: 'feed', feedId: 4389, name: 'feed_4389', title: '3d-anon' },
       { kind: 'node', feedId: 12, nodeId: 4389, name: 'pl-dircopy_4389', title: 'old run' },
     ]);
-    const envelope = (await builtin_proc(['jump', '4389'])) as TestEnvelope & { model?: { data: { choices: unknown[] } } };
+    const envelope = (await proc_words(['jump', '4389'])) as TestEnvelope & { model?: { data: { choices: unknown[] } } };
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('4389 is both a feed and a node; say which:');
     expect(envelope.renderedErr).toContain('proc jump feed_4389');
@@ -605,7 +607,7 @@ describe('builtin_proc warm-up policy', () => {
 
   it('proc jump says why when nothing is visible', async () => {
     procTargetLocate_mock.mockResolvedValueOnce([]);
-    const envelope: TestEnvelope = await builtin_proc(['jump', '999999']);
+    const envelope: TestEnvelope = await proc_words(['jump', '999999']);
     expect(envelope.renderedErr).toContain('not shared with you, or shared to a group you are not in');
   });
 
@@ -616,7 +618,7 @@ describe('builtin_proc warm-up policy', () => {
       scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     }];
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', '4389']);
+    const envelope: TestEnvelope = await proc_words(['feeds', '4389']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('/proc/jobs/feed_4389');
@@ -631,7 +633,7 @@ describe('builtin_proc warm-up policy', () => {
       scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     });
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', '4389']);
+    const envelope: TestEnvelope = await proc_words(['feeds', '4389']);
 
     expect(procFeedProbe_mock).toHaveBeenCalledWith(4389);
     expect(envelope.status).toBe('ok');
@@ -645,7 +647,7 @@ describe('builtin_proc warm-up policy', () => {
     mockFeeds = [];
     procFeedProbe_mock.mockResolvedValueOnce(null);
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', '4389']);
+    const envelope: TestEnvelope = await proc_words(['feeds', '4389']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('CUBE does not list feed_4389 for you: not shared with you, or shared to a group you are not in.');
@@ -654,7 +656,7 @@ describe('builtin_proc warm-up policy', () => {
   it('a title that matches nothing is not asked of CUBE', async () => {
     mockFeeds = [];
 
-    const envelope: TestEnvelope = await builtin_proc(['feeds', 'nothing-here']);
+    const envelope: TestEnvelope = await proc_words(['feeds', 'nothing-here']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('No feed in the roster matches "nothing-here" (title, feed_N or id).');
@@ -668,14 +670,14 @@ describe('builtin_proc warm-up policy', () => {
       scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
     }];
 
-    const envelope: TestEnvelope = await builtin_proc(['stat', 'feed_5']);
+    const envelope: TestEnvelope = await proc_words(['stat', 'feed_5']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('loaded (2 instances)');
   });
 
   it('refreshes a targeted feed: the re-walk is started, not waited for, and the answer says indexing', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['refresh', 'feed_5']);
+    const envelope: TestEnvelope = await proc_words(['refresh', 'feed_5']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('Feed 5: indexing');
@@ -687,7 +689,7 @@ describe('builtin_proc warm-up policy', () => {
   });
 
   it('starts one replacement topology sweep after a full refresh', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['refresh']);
+    const envelope: TestEnvelope = await proc_words(['refresh']);
 
     expect(envelope.status).toBe('ok');
     expect(procCacheRefresh_mock).toHaveBeenCalledWith(undefined);
@@ -698,7 +700,7 @@ describe('builtin_proc warm-up policy', () => {
     mockWarmup = { loaded: 23200, total: 27600, active: false };
     mockTopologyStatus = { state: 'failed', failure: 'connection lost' };
 
-    const envelope: TestEnvelope = await builtin_proc(['retry']);
+    const envelope: TestEnvelope = await proc_words(['retry']);
 
     expect(envelope.status).toBe('ok');
     expect(envelope.rendered).toContain('23200/27600');
@@ -707,7 +709,7 @@ describe('builtin_proc warm-up policy', () => {
   });
 
   it('refuses proc retry when no topology sweep has failed', async () => {
-    const envelope: TestEnvelope = await builtin_proc(['retry']);
+    const envelope: TestEnvelope = await proc_words(['retry']);
 
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('no failed topology sweep');
@@ -717,7 +719,7 @@ describe('builtin_proc warm-up policy', () => {
   it('inspects available job fields without requiring warm-up', async () => {
     mockWarmup = { loaded: 25, total: 100, active: true };
 
-    const envelope: TestEnvelope = await builtin_proc(['jobs', 'inspect']);
+    const envelope: TestEnvelope = await proc_words(['jobs', 'inspect']);
 
     expect(envelope.status).toBe('ok');
     expect(procTopologyAwait_mock).not.toHaveBeenCalled();
@@ -727,13 +729,13 @@ describe('builtin_proc warm-up policy', () => {
 describe('proc layout', () => {
   it('says when no layout is kept, keeps one a surface puts, and answers it as a model', async () => {
     mockLayouts.clear();
-    const none = await builtin_proc(['layout', 'galaxy']);
+    const none = await proc_words(['layout', 'galaxy']);
     expect(none.model).toEqual({ kind: 'proc.layout', data: { name: 'galaxy', positions: null, writtenAt: null, laying: null } });
     expect(none.rendered).toContain('none kept');
-    const put = await builtin_proc(['layout', 'put', 'galaxy', JSON.stringify({ 'feed:1:0': [1, 2, 3], 'shape:x': [0, 0, 0] })]);
+    const put = await proc_words(['layout', 'put', 'galaxy', JSON.stringify({ 'feed:1:0': [1, 2, 3], 'shape:x': [0, 0, 0] })]);
     expect(put.status).toBe('ok');
     expect(put.rendered).toContain('2 places kept');
-    const kept = await builtin_proc(['layout', 'galaxy']);
+    const kept = await proc_words(['layout', 'galaxy']);
     expect((kept.model?.data as { positions: Record<string, number[]> }).positions['feed:1:0']).toEqual([1, 2, 3]);
     expect(kept.rendered).toContain('2 places, kept 2026-09-26');
   });
@@ -745,26 +747,26 @@ describe('proc layout', () => {
     mockTopologyStatus = { state: 'complete' };
     mockUnderWay = { nodes: 26402, fraction: 0.42 };
     universeLayoutsWarm_mock.mockClear();
-    const laying = await builtin_proc(['layout', 'galaxy']);
+    const laying = await proc_words(['layout', 'galaxy']);
     expect((laying.model?.data as { laying: unknown }).laying).toEqual({ nodes: 26402, fraction: 0.42 });
     expect(laying.rendered).toContain('laying out 26,402 spheres · 42%');
     expect(universeLayoutsWarm_mock).toHaveBeenCalledTimes(1);
     mockUnderWay = null;
     mockWarmup = { loaded: 1, total: 10, active: true };
     universeLayoutsWarm_mock.mockClear();
-    await builtin_proc(['layout', 'galaxy']);
+    await proc_words(['layout', 'galaxy']);
     // The index still warming: nothing is laid out from half a universe.
     expect(universeLayoutsWarm_mock).not.toHaveBeenCalled();
   });
 
   it('refuses a name that is not a layout, and places that are not places', async () => {
-    const badName = await builtin_proc(['layout', '../x']);
+    const badName = await proc_words(['layout', '../x']);
     expect(badName.status).toBe('error');
     expect(badName.renderedErr).toContain("not a layout: '../x'");
-    const badPlaces = await builtin_proc(['layout', 'put', 'galaxy', '{"a":[1,2]}']);
+    const badPlaces = await proc_words(['layout', 'put', 'galaxy', '{"a":[1,2]}']);
     expect(badPlaces.status).toBe('error');
     expect(badPlaces.renderedErr).toContain('node ids to [x, y, z]');
-    const notJson = await builtin_proc(['layout', 'put', 'galaxy', '{nope']);
+    const notJson = await proc_words(['layout', 'put', 'galaxy', '{nope']);
     expect(notJson.status).toBe('error');
     process.exitCode = 0;
   });
@@ -777,7 +779,7 @@ describe('proc universe', () => {
       { id: 2, title: 'b', ownerUsername: 'chris', public: false, creationDate: '2026-01-02', finishedJobs: 0, erroredJobs: 1, startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0 } as unknown as TestFeed,
     ];
     mockWarmup = { loaded: 10, total: 100, active: true };
-    const envelope = await builtin_proc(['universe']);
+    const envelope = await proc_words(['universe']);
     expect(envelope.status).toBe('ok');
     expect(envelope.model?.kind).toBe('proc.universe');
     const model = envelope.model?.data as { feeds: Array<{ id: number; chain: string[]; status: string; jobs: number }>; whole: boolean };
@@ -796,11 +798,11 @@ describe('proc universe', () => {
       { id: 1, title: 'a', ownerUsername: 'chris', public: false, creationDate: '2026-01-01', finishedJobs: 2, erroredJobs: 0, startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0 } as unknown as TestFeed,
     ];
     mockDataFacts = { 1: { format: 'dicom', modality: 'MR', seriesDescription: 'SAG MPRAGE' } };
-    const envelope = await builtin_proc(['universe']);
+    const envelope = await proc_words(['universe']);
     const model = envelope.model?.data as { feeds: Array<{ id: number; data?: unknown }> };
     expect(model.feeds[0]?.data).toEqual({ format: 'dicom', modality: 'MR', seriesDescription: 'SAG MPRAGE' });
     mockDataFacts = {};
-    const unread = (await builtin_proc(['universe'])).model?.data as { feeds: Array<{ data?: unknown }> };
+    const unread = (await proc_words(['universe'])).model?.data as { feeds: Array<{ data?: unknown }> };
     expect(unread.feeds[0]?.data).toBeUndefined();
   });
 
@@ -808,7 +810,7 @@ describe('proc universe', () => {
     mockFeeds = [{ id: 1, title: 'a', ownerUsername: 'chris', public: false, creationDate: '2026-01-01', finishedJobs: 1, erroredJobs: 0, startedJobs: 0, scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0 } as unknown as TestFeed];
     mockWarmup = { loaded: 100, total: 100, active: false };
     mockTopologyStatus = { state: 'complete' };
-    const envelope = await builtin_proc(['universe']);
+    const envelope = await proc_words(['universe']);
     expect((envelope.model?.data as { whole: boolean }).whole).toBe(true);
     expect(envelope.rendered).not.toContain('warming');
   });

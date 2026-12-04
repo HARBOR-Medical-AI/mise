@@ -9,6 +9,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { LISTING_CORE_KINDS, MemoryVfsProvider, VFSDispatcher, Err, Ok, errorStack, vfs_fail, type HolderProof, type Result, type VFSItem, type VFSProvider, type VfsOutcome } from '@fnndsc/fond';
+import { words_run } from './support/words.js';
 
 /** A store whose every read fails, as CUBE answering 500 does. */
 const failingStore: VFSProvider = {
@@ -102,7 +103,8 @@ const { shellWord_expand } = await import('../src/lib/wildcard.js');
 const { shellWord_unquoted } = await import('../src/lib/parser.js');
 const { cfsPaths_complete } = await import('../src/lib/completer/cfsPaths.js');
 const { ambient_listen } = await import('../src/core/ambient.js');
-const { builtin_ls, lsCommand } = await import('../src/builtins/fs/ls.js');
+const { lsCommand } = await import('../src/builtins/fs/ls.js');
+const ls_words = words_run(lsCommand);
 const { input_complete } = await import('../src/lib/completer/index.js');
 (await import('../src/core/commandRegistry.js')).commands_register({ declarations: [lsCommand] });
 
@@ -137,7 +139,7 @@ describe('a listing that could not reach the whole folder', () => {
   });
 
   it('ls keeps the rows it read in its model, and fails', async () => {
-    const envelope = await builtin_ls(['/']);
+    const envelope = await ls_words(['/']);
     expect(envelope.status).toBe('error');
     expect(envelope.renderedErr).toContain('CUBE answered 500');
     expect(envelope.model).toEqual({ kind: 'fs.listing', data: [expect.objectContaining({ path: '/', items: [expect.objectContaining({ name: 'tools' })] })] });
@@ -277,7 +279,7 @@ describe('ls over several folders, one read only in part', () => {
     live.set('/a', [row_make('x', 'file')]);
     live.set('/b', [row_make('y', 'file')]);
     liveCut.set('/b', 'Cannot list page 2: CUBE answered 500');
-    const envelope = await builtin_ls(['/a', '/b']);
+    const envelope = await ls_words(['/a', '/b']);
     expect(envelope.status).toBe('error');
     expect(envelope.rendered).toBe('/a:\nx\n\n/b:\ny\n');
     expect(envelope.renderedErr).toContain('ls: /b: Cannot list page 2: CUBE answered 500');
