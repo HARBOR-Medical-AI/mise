@@ -120,4 +120,62 @@ describe('a job\'s runs', () => {
     await runner.job_start('steps', id, 'Long', job_saying('long')).finished;
     expect(lines_of(runner.log_read('steps', id))).toEqual(['long']);
   });
+  it('says a log that does not read, never an empty one, and keeps it at the next run', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    await runner.job_start('steps', 'build', 'Build', job_saying('first')).finished;
+    const firstLog: string = path.join(root, 'steps', 'logs', `${record_read('build').log as string}.log`);
+    fs.chmodSync(firstLog, 0o000);
+    const again: JobRunner = new JobRunner(root, [STEPS], () => true);
+    expect(again.log_read('steps', 'build')).toBe('(its log did not read: EACCES)\n');
+    await again.job_start('steps', 'build', 'Build', job_saying('second')).finished;
+    expect(fs.existsSync(firstLog)).toBe(true);
+    fs.chmodSync(firstLog, 0o600);
+  });
+
+  it('loads only a record that is its file\'s job: another source or id, or a name that is no run, removes nothing', async () => {
+    const outside: string = path.join(root, 'outside');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, 'foo.log'), 'DO_NOT_DELETE\n');
+    const jobs: string = path.join(root, 'jobs');
+    const folder: string = path.join(jobs, 'steps');
+    fs.mkdirSync(folder, { recursive: true });
+    const made = (file: string, record: object): void => fs.writeFileSync(path.join(folder, file), JSON.stringify({ label: 'L', state: 'done', started: '2026-01-01T00:00:00Z', data: {}, ...record }));
+    made('foo.json', { id: 'foo', source: '../outside' });
+    made('bar.json', { id: 'other', source: 'steps' });
+    made('baz.json', { id: 'baz', source: 'steps', log: '../../outside/foo' });
+    fs.writeFileSync(path.join(folder, 'baz.log'), 'not this record\'s\n');
+    const runner: JobRunner = new JobRunner(jobs, [STEPS], () => true);
+    expect(runner.job_get('steps', 'foo')).toBeUndefined();
+    expect(runner.job_get('steps', 'other')).toBeUndefined();
+    expect(runner.log_read('steps', 'baz')).toBe('(its log did not read: its record names no run log)\n');
+    for (const id of ['foo', 'baz']) await runner.job_start('steps', id, 'Real', job_saying('x')).finished;
+    expect(fs.readFileSync(path.join(outside, 'foo.log'), 'utf-8')).toBe('DO_NOT_DELETE\n');
+    expect(fs.readFileSync(path.join(folder, 'baz.log'), 'utf-8')).toBe('not this record\'s\n');
+    expect(fs.existsSync(path.join(folder, 'bar.json'))).toBe(true);
+  });
+
+  it('refuses a start whose log has nowhere to go, before anything is committed', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    await runner.job_start('steps', 'build', 'Build', job_saying('first')).finished;
+    const before: string = fs.readFileSync(path.join(root, 'steps', 'build.json'), 'utf-8');
+    fs.rmSync(path.join(root, 'steps', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'steps', 'logs'), 'a file where the logs folder goes');
+    let ran: number = 0;
+    expect(() => runner.job_start('steps', 'build', 'Build', async () => { ran += 1; })).toThrow(JobRefusal);
+    expect(ran).toBe(0);
+    expect(fs.readFileSync(path.join(root, 'steps', 'build.json'), 'utf-8')).toBe(before);
+  });
+
+  it('records how a job ended though its log cannot be written', async () => {
+    const runner: JobRunner = new JobRunner(root, [STEPS], () => true);
+    const logs: string = path.join(root, 'steps', 'logs');
+    const ended: JobRecord = await runner.job_start('steps', 'build', 'Build', async (context: JobContext): Promise<void> => {
+      fs.rmSync(logs, { recursive: true });
+      fs.writeFileSync(logs, 'a file where the logs folder goes');
+      context.log_write('lost to disk, kept in the tail');
+      throw new Error('boom');
+    }).finished;
+    expect(ended.state).toBe('failed');
+    expect(record_read('build')).toMatchObject({ state: 'failed', outcome: 'boom', ended: expect.any(String) });
+  });
 });
