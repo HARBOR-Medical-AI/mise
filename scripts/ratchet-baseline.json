@@ -6,18 +6,18 @@
   },
   "code": {
     "apps/argus": 35588,
-    "apps/porter": 5491,
-    "packages/brasa": 30461,
-    "packages/calypso": 4107,
-    "packages/chell": 6203,
-    "packages/chili": 6188,
-    "packages/cumin": 11061,
-    "packages/fond": 2436,
-    "packages/menu": 3871,
-    "packages/orrery": 5426,
-    "packages/salsa": 10695,
-    "packages/stratus": 14377,
-    "packages/trek": 4374
+    "apps/porter": 5510,
+    "packages/brasa": 29812,
+    "packages/calypso": 4119,
+    "packages/chell": 6089,
+    "packages/chili": 6099,
+    "packages/cumin": 10916,
+    "packages/fond": 2457,
+    "packages/menu": 4177,
+    "packages/orrery": 5494,
+    "packages/salsa": 10524,
+    "packages/stratus": 14022,
+    "packages/trek": 4373
   },
   "coverage": {
     "apps/argus": {
