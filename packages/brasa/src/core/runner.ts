@@ -17,12 +17,24 @@
  * aborts the job's signal and the job ends when its current operation does;
  * it is never forced.
  *
+ * A job's record is `<source>/<id>.json`, written whole by fond's one
+ * writer; each run of a job writes its own log, `<source>/logs/<run>.log`,
+ * which the record names (`log`). A restart makes a new run: its record is
+ * saved first (the one commit), and only once that commit is confirmed on
+ * disk is the previous run's log removed, by the exact name the replaced
+ * record gave it. Nothing else is ever removed: no sweep at start, and a
+ * record or log that does not read is left as it is. A record written before
+ * runs were named reads its log at `<source>/<id>.log`.
+ *
  * @module
  */
+import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
-import * as fs from 'fs';
+// The module object, read at each call, so a test's spy on a removal sees the runner.
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { recordFile_write, type RecordWrite } from '@fnndsc/fond';
 import { envelope_ok, taskState_isOver, type Task, type TaskProgress, type TaskState } from '@fnndsc/menu';
 import { ambient_publish } from './ambient.js';
 import { aside_await, surface_get } from './surface.js';
@@ -57,6 +69,8 @@ export interface JobRecord {
   ended?: string;
   data: Record<string, unknown>;
   outcome?: string;
+  /** This run's log, `logs/<log>.log` beside the record; absent on a record written before runs were named. */
+  log?: string;
 }
 
 /** What a running job is handed. */
@@ -134,16 +148,22 @@ export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = proc
   return path.join(state, backendId, 'jobs');
 }
 
+/** The folder each source keeps its runs' logs in, beside the records. */
+const LOGS_FOLDER: string = 'logs';
+
+/** A run's name: what its log is called, fresh for each start. */
+const RUN_NAME: RegExp = /^[0-9a-f]{16}$/;
+
 /**
- * Writes a file whole or not at all.
+ * Where a job's log is, as its record names it.
  *
- * @param file - Where.
- * @param text - What.
+ * @param root - The runner's folder.
+ * @param record - The job's record.
+ * @returns The log's path: the run's, or, for a record written before runs were named, `<id>.log`.
  */
-function file_writeAtomic(file: string, text: string): void {
-  const temporary: string = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600 });
-  fs.renameSync(temporary, file);
+function logPath_derive(root: string, record: JobRecord): string {
+  if (typeof record.log === 'string' && RUN_NAME.test(record.log)) return path.join(root, record.source, LOGS_FOLDER, `${record.log}.log`);
+  return path.join(root, record.source, `${record.id}.log`);
 }
 
 /** The runner: every job source of one session. */
@@ -209,7 +229,7 @@ export class JobRunner {
     for (const name of fs.readdirSync(folder).filter((file: string): boolean => file.endsWith('.json'))) {
       try {
         const record: JobRecord = JSON.parse(fs.readFileSync(path.join(folder, name), 'utf-8')) as JobRecord;
-        const tail: string[] = this.logLines_read(source, record.id).slice(-JOB_LOG_TAIL_LINES);
+        const tail: string[] = this.logLines_read(record).slice(-JOB_LOG_TAIL_LINES);
         this.entries.set(this.key_format(source, record.id), { record, tail });
       } catch {
         // A torn record is no job; the next start of that id replaces it.
@@ -218,25 +238,29 @@ export class JobRunner {
   }
 
   /**
-   * A job's log, as lines.
+   * A job's log, as lines: the one its record names.
    *
-   * @param source - Its source.
-   * @param id - Its id.
-   * @returns The lines (none when it has no log).
+   * @param record - The job's record.
+   * @returns The lines (none when it has no log, or the log does not read).
    */
-  private logLines_read(source: string, id: string): string[] {
-    const file: string = path.join(this.root, source, `${id}.log`);
-    if (!fs.existsSync(file)) return [];
-    return fs.readFileSync(file, 'utf-8').split('\n').filter((line: string): boolean => line !== '');
+  private logLines_read(record: JobRecord): string[] {
+    const file: string = logPath_derive(this.root, record);
+    try {
+      return fs.readFileSync(file, 'utf-8').split('\n').filter((line: string): boolean => line !== '');
+    } catch {
+      // A log not there (a run that wrote nothing) or that does not read is no lines; it is never removed for it.
+      return [];
+    }
   }
 
   /**
-   * Saves a job's record.
+   * Saves a job's record, by fond's one writer.
    *
    * @param entry - The job.
+   * @returns Whether the save is confirmed on disk.
    */
-  private record_save(entry: JobEntry): void {
-    file_writeAtomic(path.join(this.folder_make(entry.record.source), `${entry.record.id}.json`), `${JSON.stringify(entry.record, null, 2)}\n`);
+  private record_save(entry: JobEntry): RecordWrite {
+    return recordFile_write(path.join(this.folder_make(entry.record.source), `${entry.record.id}.json`), `${JSON.stringify(entry.record, null, 2)}\n`);
   }
 
   /**
@@ -247,7 +271,9 @@ export class JobRunner {
    */
   private log_append(entry: JobEntry, line: string): void {
     const stamped: string = `${new Date().toISOString().slice(11, 19)} ${line}`;
-    fs.appendFileSync(path.join(this.folder_make(entry.record.source), `${entry.record.id}.log`), `${stamped}\n`, { mode: 0o600 });
+    const file: string = logPath_derive(this.root, entry.record);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, `${stamped}\n`, { mode: 0o600 });
     entry.tail.push(stamped);
     if (entry.tail.length > JOB_LOG_TAIL_LINES) entry.tail.shift();
     this.events.emit(`log:${this.key_format(entry.record.source, entry.record.id)}`, stamped);
@@ -315,13 +341,35 @@ export class JobRunner {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) throw new JobRefusal(`${id}: a task's name is letters, digits, '.', '_' and '-'`);
     const existing: JobEntry | undefined = this.entries.get(this.key_format(source, id));
     if (existing !== undefined && !taskState_isOver(existing.record.state)) throw new JobRefusal(`${id}: already running (/proc/${source}/${id})`);
-    const folder: string = this.folder_make(source);
-    fs.rmSync(path.join(folder, `${id}.log`), { force: true });
-    const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data } }, tail: [] };
+    // A new run, its own log: the record saved first is the one commit, and nothing is removed before it.
+    const entry: JobEntry = { record: { id, source, label, state: 'running', started: new Date().toISOString(), data: { ...data }, log: randomBytes(8).toString('hex') }, tail: [] };
+    let saved: RecordWrite;
+    try {
+      saved = this.record_save(entry);
+    } catch (error: unknown) {
+      throw new JobRefusal(`${id}: its record could not be saved (${error instanceof Error ? error.message : String(error)}); nothing was started, and the job it would replace is as it was`);
+    }
     this.entries.set(this.key_format(source, id), entry);
-    this.record_save(entry);
+    if (existing !== undefined) this.previousLog_retire(existing.record, saved);
     entry.done = this.work_run(entry, run);
     return { record: { ...entry.record }, finished: entry.done };
+  }
+
+  /**
+   * Removes the log of the run a new one replaced, by the exact name its record gave it, once the new record's
+   * commit is confirmed on disk. An unconfirmed commit keeps it (the old record may be what a restart finds); a
+   * removal that fails is no failure of the start: the log stays, and nothing else is ever removed for it.
+   *
+   * @param replaced - The record the new run replaced.
+   * @param saved - The new record's save.
+   */
+  private previousLog_retire(replaced: JobRecord, saved: RecordWrite): void {
+    if (!saved.durable) return;
+    try {
+      fs.rmSync(logPath_derive(this.root, replaced), { force: true });
+    } catch {
+      // Left as it is: a stale log is harmless, and only this exact name was ever the runner's to remove.
+    }
   }
 
   /**
@@ -469,7 +517,8 @@ export class JobRunner {
    * @returns The log, or null when there is none.
    */
   log_read(source: string, id: string): string | null {
-    const lines: string[] = this.logLines_read(source, id);
+    const entry: JobEntry | undefined = this.entries.get(this.key_format(source, id));
+    const lines: string[] = entry === undefined ? [] : this.logLines_read(entry.record);
     return lines.length === 0 && !this.entries.has(this.key_format(source, id)) ? null : lines.map((line: string): string => `${line}\n`).join('');
   }
 
