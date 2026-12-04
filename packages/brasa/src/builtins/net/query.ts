@@ -501,6 +501,31 @@ async function fanout_run(
 }
 
 /**
+ * Renders one patient row in the cohort audit table.
+ *
+ * @param patient - The patient record.
+ * @param manyServers - Whether the SERVER column is shown.
+ * @param serverWidth - Width of the SERVER column.
+ * @returns The formatted row line.
+ */
+function cohortRow_render(patient: PacsPatient, manyServers: boolean, serverWidth: number): string {
+  const answered: string | null = patient.provenance === undefined
+    ? null
+    : age_describe(patient.provenance.answeredAt);
+  const counts: [string, string] = patient.status === 'unasked'
+    ? ['—', '—']
+    : [String(patient.studyCount), String(patient.seriesCount)];
+  const hue = patient.status === 'unasked'
+    ? chalk.red
+    : (patient.status === 'none' ? chalk.gray : chalk.white);
+  const note: string = patient.status === 'unasked'
+    ? chalk.red(patient.error ?? 'unasked')
+    : chalk.gray(answered ?? 'just now');
+  const server: string = manyServers ? (patient.server ?? '').padEnd(serverWidth) : '';
+  return `  ${hue(patient.patientId.padEnd(18))}${server}${counts[0].padEnd(10)}${counts[1].padEnd(9)}${note}`;
+}
+
+/**
  * Renders a cohort as the audit table it is: one row per patient asked.
  *
  * A miss reads as a zero and a failure reads as a dash in an error hue,
@@ -520,20 +545,7 @@ function cohort_render(patients: ReadonlyArray<PacsPatient>): string {
   lines.push(`  ${chalk.bold.white('MRN'.padEnd(18))}${serverCap}${chalk.bold.white('STUDIES'.padEnd(10))}${chalk.bold.white('SERIES'.padEnd(9))}${chalk.bold.white('ANSWERED')}`);
   lines.push(`  ${chalk.gray('─'.repeat(manyServers ? 74 : 60))}`);
   for (const patient of patients) {
-    const answered: string | null = patient.provenance === undefined
-      ? null
-      : age_describe(patient.provenance.answeredAt);
-    const counts: [string, string] = patient.status === 'unasked'
-      ? ['—', '—']
-      : [String(patient.studyCount), String(patient.seriesCount)];
-    const hue = patient.status === 'unasked'
-      ? chalk.red
-      : (patient.status === 'none' ? chalk.gray : chalk.white);
-    const note: string = patient.status === 'unasked'
-      ? chalk.red(patient.error ?? 'unasked')
-      : chalk.gray(answered ?? 'just now');
-    const server: string = manyServers ? server_extract(patient).padEnd(serverWidth) : '';
-    lines.push(`  ${hue(patient.patientId.padEnd(18))}${server}${counts[0].padEnd(10)}${counts[1].padEnd(9)}${note}`);
+    lines.push(cohortRow_render(patient, manyServers, serverWidth));
   }
   return `${lines.join('\n')}\n${cohortTally_render(patients)}`;
 }

@@ -87,6 +87,27 @@ const EXECUTION_VALUES: ReadonlyArray<{
 ];
 
 /**
+ * Appends one node's plugin parameter lines to the rendered output.
+ *
+ * @param node - The pipeline manifest node.
+ * @param selector - The node selector (`title` or `@pipingID`).
+ * @param lines - Output lines accumulator.
+ */
+function nodeParameters_render(node: PipelineManifestNode, selector: string, lines: string[]): void {
+  for (const parameter of node.parameterDefinitions ?? []) {
+    const stored: PipelineManifestParameterDefault | undefined = node.parameterDefaults.find(
+      (candidate: PipelineManifestParameterDefault): boolean => candidate.name === parameter.name,
+    );
+    const effective: unknown = stored?.value ?? parameter.default;
+    const requirement: string = parameter.optional ? 'optional' : 'required';
+    lines.push(
+      `    --${selector}.${parameter.name}  ${parameter.type}  ${requirement}  ` +
+      `${effective === undefined || effective === null ? '(unset)' : String(effective)}`,
+    );
+  }
+}
+
+/**
  * Render contextual, human-readable compound options for one pipeline.
  *
  * @param manifest - Complete manifest including hosted parameter definitions.
@@ -105,17 +126,7 @@ export function pipelineParameters_render(manifest: PipelineManifest): string {
       lines.push(`    --${selector}.${execution.field}  ${value === undefined ? '(unset)' : String(value)}`);
     }
     lines.push('  Plugin parameters:');
-    for (const parameter of node.parameterDefinitions ?? []) {
-      const stored: PipelineManifestParameterDefault | undefined = node.parameterDefaults.find(
-        (candidate: PipelineManifestParameterDefault): boolean => candidate.name === parameter.name,
-      );
-      const effective: unknown = stored?.value ?? parameter.default;
-      const requirement: string = parameter.optional ? 'optional' : 'required';
-      lines.push(
-        `    --${selector}.${parameter.name}  ${parameter.type}  ${requirement}  ` +
-        `${effective === undefined || effective === null ? '(unset)' : String(effective)}`,
-      );
-    }
+    nodeParameters_render(node, selector, lines);
     lines.push('');
   }
   return `${lines.join('\n')}\n`;

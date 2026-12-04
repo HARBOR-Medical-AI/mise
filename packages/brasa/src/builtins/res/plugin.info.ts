@@ -74,6 +74,49 @@ function parameter_project(row: PluginParameterData): PluginParameter {
 }
 
 /**
+ * Returns `value` when it is a non-empty string, else `undefined`.
+ *
+ * @param value - Candidate wire field value.
+ * @returns The non-empty string or `undefined`.
+ */
+function nonEmptyString_pick(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/**
+ * Projects a found plugin's wire data and drained parameters into a {@link PluginInfoModel}.
+ *
+ * @param data - Wire metadata of the found plugin.
+ * @param specifier - Requested plugin identity.
+ * @param rows - Drained parameter rows.
+ * @returns The projected plugin info model.
+ */
+function pluginData_project(
+  data: PluginFound['data'],
+  specifier: PluginSpecifier,
+  rows: PluginParameterData[],
+): PluginInfoModel {
+  const title: string | undefined = nonEmptyString_pick(data.title);
+  const description: string | undefined = nonEmptyString_pick(data.description);
+  const authors: string | undefined = nonEmptyString_pick(data.authors);
+  const documentation: string | undefined = nonEmptyString_pick(data.documentation);
+  const category: string | undefined = nonEmptyString_pick(data.category);
+  return {
+    ...(typeof data.id === 'number' ? { id: data.id } : {}),
+    name: data.name ?? specifier.name,
+    version: data.version ?? specifier.version,
+    type: data.type ?? 'ds',
+    ...(title === undefined ? {} : { title }),
+    ...(description === undefined ? {} : { description }),
+    ...(authors === undefined ? {} : { authors }),
+    ...(documentation === undefined ? {} : { documentation }),
+    ...(category === undefined ? {} : { category }),
+    parameters: rows.map(parameter_project),
+    command: specifier.command,
+  };
+}
+
+/**
  * Reads one registered plugin whole: its identity, its authoring facts, and
  * every parameter it declares.
  *
@@ -99,20 +142,7 @@ export async function pluginInfo_build(
   }
 
   const rows: PluginParameterData[] = await pluginParameters_drain(found.handle);
-  const data = found.data;
-  return Ok({
-    ...(typeof data.id === 'number' ? { id: data.id } : {}),
-    name: data.name ?? specifier.name,
-    version: data.version ?? specifier.version,
-    type: data.type ?? 'ds',
-    ...(typeof data.title !== 'string' || data.title === '' ? {} : { title: data.title }),
-    ...(typeof data.description !== 'string' || data.description === '' ? {} : { description: data.description }),
-    ...(typeof data.authors !== 'string' || data.authors === '' ? {} : { authors: data.authors }),
-    ...(typeof data.documentation !== 'string' || data.documentation === '' ? {} : { documentation: data.documentation }),
-    ...(typeof data.category !== 'string' || data.category === '' ? {} : { category: data.category }),
-    parameters: rows.map(parameter_project),
-    command: specifier.command,
-  });
+  return Ok(pluginData_project(found.data, specifier, rows));
 }
 
 /** Column widths of the rendered parameter table. */

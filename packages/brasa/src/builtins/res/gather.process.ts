@@ -168,6 +168,50 @@ export async function cohortFeed_make(titleGiven: string | null): Promise<{ stat
 }
 
 /**
+ * Refuses `gather process` when any series in the cohort has not yet landed in CUBE.
+ *
+ * @param series - The cohort's members.
+ * @returns A refusal envelope when any member is unplaced, or null when all are in CUBE.
+ */
+function unpulledSeries_refuse(series: ReadonlyArray<GatherMember>): CommandEnvelope | null {
+  const waiting: GatherMember[] = series.filter((member: GatherMember): boolean => member_place(member) === null);
+  if (waiting.length === 0) return null;
+  const named: string = waiting.slice(0, 5).map(member_word).join(', ') + (waiting.length > 5 ? `, and ${waiting.length - 5} more` : '');
+  return process_refuse(`${waiting.length} series ${waiting.length === 1 ? 'is' : 'are'} not pulled yet (${named}); pull \${gather} first`);
+}
+
+/**
+ * Verifies that `/bin` resolves `name` to either a plugin or a pipeline, not both or neither.
+ *
+ * @param name - The executable name requested.
+ * @param matches - The `/bin` matches found.
+ * @returns A refusal envelope when ambiguous or missing, or null when valid.
+ */
+function executableMatches_verify(name: string, matches: BinExecutableMatches): CommandEnvelope | null {
+  if (matches.plugin !== undefined && matches.pipeline !== undefined) {
+    return process_refuse(`${name} names both a plugin and a pipeline in /bin; it cannot tell which to run`);
+  }
+  if (matches.plugin === undefined && matches.pipeline === undefined) {
+    return process_refuse(`no plugin or pipeline named ${name} in /bin`);
+  }
+  return null;
+}
+
+/**
+ * Marks the scheduled run's model with `newFeed: true` when `gather process` created the cohort's feed.
+ *
+ * @param envelope - The plugin or pipeline run envelope.
+ * @param made - Whether the cohort feed was created by this invocation.
+ * @returns The updated envelope.
+ */
+function runEnvelope_markNewFeed(envelope: CommandEnvelope, made: boolean): CommandEnvelope {
+  if (made && envelope.model !== undefined && typeof envelope.model.data === 'object' && envelope.model.data !== null) {
+    return { ...envelope, model: { ...envelope.model, data: { ...envelope.model.data, newFeed: true } } };
+  }
+  return envelope;
+}
+
+/**
  * `gather process <name> [--title T] [--detach] [-- args]`: runs a plugin or
  * a pipeline once over the whole cohort.
  *
@@ -189,19 +233,12 @@ export async function gather_process(asked: GatherProcessRequest): Promise<Comma
   // refused as never pulled.
   const state: GatherState = await cohortFolders_resolve(await cohort_read());
   if (state.series.length === 0) return process_refuse('the cohort is empty; gather add something first');
-  const waiting: GatherMember[] = state.series.filter((member: GatherMember): boolean => member_place(member) === null);
-  if (waiting.length > 0) {
-    const named: string = waiting.slice(0, 5).map(member_word).join(', ') + (waiting.length > 5 ? `, and ${waiting.length - 5} more` : '');
-    return process_refuse(`${waiting.length} series ${waiting.length === 1 ? 'is' : 'are'} not pulled yet (${named}); pull \${gather} first`);
-  }
+  const unpulled: CommandEnvelope | null = unpulledSeries_refuse(state.series);
+  if (unpulled !== null) return unpulled;
 
   const matches: BinExecutableMatches = await binExecutableMatches_get(name);
-  if (matches.plugin !== undefined && matches.pipeline !== undefined) {
-    return process_refuse(`${name} names both a plugin and a pipeline in /bin; it cannot tell which to run`);
-  }
-  if (matches.plugin === undefined && matches.pipeline === undefined) {
-    return process_refuse(`no plugin or pipeline named ${name} in /bin`);
-  }
+  const invalidMatch: CommandEnvelope | null = executableMatches_verify(name, matches);
+  if (invalidMatch !== null) return invalidMatch;
 
   const places: string[] = state.series.map((member: GatherMember): string => member_place(member) as string);
   const title: string = parsed.title ?? state.name ?? 'cohort';
@@ -221,8 +258,5 @@ export async function gather_process(asked: GatherProcessRequest): Promise<Comma
     : await builtin_executePlugin(name, [...detach, ...parsed.forwarded], feed.path);
   // The run went off a root, so it reads as continuing a feed; when that
   // feed was made by this line, the answer says so, as a bare run's would.
-  if (made && envelope.model !== undefined && typeof envelope.model.data === 'object' && envelope.model.data !== null) {
-    return { ...envelope, model: { ...envelope.model, data: { ...envelope.model.data, newFeed: true } } };
-  }
-  return envelope;
+  return runEnvelope_markNewFeed(envelope, made);
 }

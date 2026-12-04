@@ -63,6 +63,24 @@ async function answerSeries_get(queryId: number, folder: string): Promise<Map<st
 }
 
 /**
+ * Copies non-empty series and study facts from a decoded query answer onto a cohort member.
+ *
+ * @param member - The cohort member being annotated.
+ * @param found - The matching series and parent study from the query answer.
+ */
+function memberFacts_apply(member: GatherMember, found: AnsweredSeries): void {
+  const { series, study } = found;
+  if (series.description !== '') member.description = series.description;
+  if (series.modality !== '') member.modality = series.modality;
+  if (series.fileCount !== undefined) member.files = series.fileCount;
+  // MRN first, as the PACS listing reads a patient; the name when the
+  // answer carries no identifier.
+  const patient: string = study.patientId || study.patientName;
+  if (patient !== '') member.patient = patient;
+  if (study.description !== '') member.study = study.description;
+}
+
+/**
  * Fills in each series member's facts from the query answer its path names.
  *
  * A fact the answer does not have is left as it was, and an answer that
@@ -86,16 +104,7 @@ export async function seriesFacts_fill(members: GatherMember[]): Promise<void> {
     const query: { queryId: number; folder: string } | null = pathQuery_parse(member.vfsPath);
     if (query === null) continue;
     const found: AnsweredSeries | undefined = answered.get(query.queryId)?.get(member.seriesUID);
-    if (found === undefined) continue;
-    const { series, study } = found;
-    if (series.description !== '') member.description = series.description;
-    if (series.modality !== '') member.modality = series.modality;
-    if (series.fileCount !== undefined) member.files = series.fileCount;
-    // MRN first, as the PACS listing reads a patient; the name when the
-    // answer carries no identifier.
-    const patient: string = study.patientId || study.patientName;
-    if (patient !== '') member.patient = patient;
-    if (study.description !== '') member.study = study.description;
+    if (found !== undefined) memberFacts_apply(member, found);
   }
 }
 

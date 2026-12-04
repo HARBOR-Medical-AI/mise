@@ -144,6 +144,45 @@ export interface RunWaitCadence {
 }
 
 /**
+ * Selects the next poll interval based on cadence override and elapsed wait time.
+ *
+ * @param cadence - Caller-provided cadence override.
+ * @param elapsed - Milliseconds elapsed since the wait began.
+ * @returns Milliseconds to sleep before the next poll.
+ */
+function pollInterval_pick(cadence: RunWaitCadence, elapsed: number): number {
+  return cadence.pollMs ?? (elapsed < POLL_BRISK_WINDOW_MS ? POLL_FAST_MS : POLL_SLOW_MS);
+}
+
+/**
+ * Merges a batch of status readings into the tracked map, emits progress, and
+ * returns a final settlement when all instances have reached a terminal status.
+ *
+ * @param statuses - Mutable status map by instance ID.
+ * @param read - Latest status batch from CUBE.
+ * @param instanceIDs - The full list of waited instance IDs.
+ * @param label - Progress label.
+ * @param started - Timestamp when the wait began.
+ * @returns The completed {@link RunSettlement}, or `null` when still working.
+ */
+function batchStatuses_merge(
+  statuses: Map<number, string>,
+  read: ReadonlyMap<number, string>,
+  instanceIDs: number[],
+  label: string,
+  started: number,
+): RunSettlement | null {
+  for (const [id, status] of read) statuses.set(id, status);
+  const { settled, failed } = settlement_count(statuses);
+  if (settled === instanceIDs.length) {
+    runProgress_emit(label, settled, instanceIDs.length, failed > 0 ? 'failed' : 'complete');
+    return { instanceIDs, statuses, outcome: 'settled', failed, elapsedMs: Date.now() - started };
+  }
+  runProgress_emit(label, settled, instanceIDs.length, 'working');
+  return null;
+}
+
+/**
  * Waits for every given run to reach a status it does not leave.
  *
  * @param instanceIDs - The plugin instances to wait on.
@@ -179,18 +218,11 @@ export async function runs_awaitSettled(
       }
     } else {
       misses = 0;
-      for (const [id, status] of read) statuses.set(id, status);
-      const { settled, failed } = settlement_count(statuses);
-      if (settled === instanceIDs.length) {
-        runProgress_emit(label, settled, instanceIDs.length, failed > 0 ? 'failed' : 'complete');
-        return { instanceIDs, statuses, outcome: 'settled', failed, elapsedMs: Date.now() - started };
-      }
-      runProgress_emit(label, settled, instanceIDs.length, 'working');
+      const done: RunSettlement | null = batchStatuses_merge(statuses, read, instanceIDs, label, started);
+      if (done !== null) return done;
     }
 
-    const elapsed: number = Date.now() - started;
-    const interval: number = cadence.pollMs
-      ?? (elapsed < POLL_BRISK_WINDOW_MS ? POLL_FAST_MS : POLL_SLOW_MS);
+    const interval: number = pollInterval_pick(cadence, Date.now() - started);
     const slept: boolean = await pause_take(interval, signal);
     if (!slept) {
       const { failed } = settlement_count(statuses);

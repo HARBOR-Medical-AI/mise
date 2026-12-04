@@ -348,6 +348,55 @@ const FEED_GRAMMAR = {
 } as const satisfies CommandGrammar;
 
 /**
+ * Builds the optional `{ user }` filter bag for feed list and search commands.
+ *
+ * @param user - The `--user` option value, if given.
+ * @returns The filter object.
+ */
+function userFilter_build(user: string | undefined): { /** Username filter. */ user?: string } {
+  return user !== undefined ? { user } : {};
+}
+
+/**
+ * Builds the `CLIoptions` bag for `feed create`.
+ *
+ * @param paths - Positional directory paths.
+ * @param dirsOpt - The `--dirs` option value, if given.
+ * @param params - The `--params` option value, if given.
+ * @returns The options bag for `feed_create`.
+ */
+function feedCreateOptions_build(
+  paths: readonly string[],
+  dirsOpt: string | undefined,
+  params: string | undefined,
+): CLIoptions {
+  const dirs: string = [...paths, ...(dirsOpt !== undefined ? [dirsOpt] : [])].join(',');
+  return { ...(dirs !== '' ? { dirs } : {}), ...(params !== undefined ? { params } : {}) };
+}
+
+/**
+ * Formats the envelope returned by `feed create`.
+ *
+ * @param feed - The created feed, or null.
+ * @returns The ok command envelope.
+ */
+function feedCreated_answer(feed: Feed | null): CommandEnvelope {
+  return envelope_ok(feed ? `${feedCreate_render(feed)}\n` : '');
+}
+
+/**
+ * Formats an uncaught error from a `feed` subcommand into an error envelope.
+ *
+ * @param e - The thrown error.
+ * @returns The error command envelope.
+ */
+function feedError_answer(e: unknown): CommandEnvelope {
+  const msg: string = e instanceof Error ? e.message : String(e);
+  exitCode_set(1);
+  return envelope_error('', undefined, `${chalk.red(`Feed error: ${msg}`)}\n`);
+}
+
+/**
  * Runs one `feed` line.
  *
  * @param args - The line, parsed.
@@ -357,14 +406,12 @@ async function feed_run(args: CommandArguments<typeof FEED_GRAMMAR>): Promise<Co
   try {
     switch (args.subcommand) {
       case null:
-      case 'list': return await feedList_handle(resourceListBag_build(args.options, undefined, args.options.user !== undefined ? { user: args.options.user } : {}));
-      case 'search': return await feedList_handle(resourceListBag_build(args.options, args.operands.term, args.options.user !== undefined ? { user: args.options.user } : {}));
+      case 'list': return await feedList_handle(resourceListBag_build(args.options, undefined, userFilter_build(args.options.user)));
+      case 'search': return await feedList_handle(resourceListBag_build(args.options, args.operands.term, userFilter_build(args.options.user)));
       case 'inspect': return args.operands.id === undefined ? await feedInspect_handle() : await resourceRecord_render(FEED_RECORD, args.operands.id);
       case 'create': {
-        const dirs: string = [...args.operands.paths, ...(args.options.dirs !== undefined ? [args.options.dirs] : [])].join(',');
-        const options: CLIoptions = { ...(dirs !== '' ? { dirs } : {}), ...(args.options.params !== undefined ? { params: args.options.params } : {}) };
-        const feed: Feed | null = await feed_create(options);
-        return envelope_ok(feed ? `${feedCreate_render(feed)}\n` : '');
+        const options: CLIoptions = feedCreateOptions_build(args.operands.paths, args.options.dirs, args.options.params);
+        return feedCreated_answer(await feed_create(options));
       }
       case 'note': return await feedNote_handle(args);
       case 'comments': return await feedComments_handle(args.operands.feed);
@@ -378,9 +425,7 @@ async function feed_run(args: CommandArguments<typeof FEED_GRAMMAR>): Promise<Co
         return envelope_error('', undefined, `${chalk.red('feeds share is retired: setfacl -m o::r <feed> (or chmod o+r <feed>) makes a feed public; setfacl -m u:<user>:r or g:<group>:r shares it')}\n`);
     }
   } catch (e: unknown) {
-    const msg: string = e instanceof Error ? e.message : String(e);
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(`Feed error: ${msg}`)}\n`);
+    return feedError_answer(e);
   }
 }
 

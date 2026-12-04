@@ -154,6 +154,58 @@ export const pacsCommand = command_declare({
 });
 
 /**
+ * Streams the current active PACS server state for a bare `pacs` invocation.
+ *
+ * @param active - Current active PACS server identifier or null.
+ * @returns An empty ok envelope.
+ */
+function activeServer_show(active: string | null): CommandEnvelope {
+  if (active) {
+    sink_dataLine(`Active PACS server: ${chalk.cyan(active)}`);
+    sink_dataLine(chalk.gray('  pacs connect         — list all servers'));
+    sink_dataLine(chalk.gray('  pacs disconnect      — clear active server'));
+  } else {
+    sink_dataLine(chalk.yellow('No PACS server set.'));
+    sink_dataLine(chalk.gray('  pacs connect         — list available servers'));
+    sink_dataLine(chalk.gray('  pacs connect <id>    — set active server'));
+  }
+  return envelope_ok('');
+}
+
+/**
+ * Answers a `pacs connect <target>` attempt after setting the context server.
+ *
+ * @param target - The requested PACS server identifier or ID.
+ * @param ok - Whether the context update succeeded.
+ * @returns The command envelope.
+ */
+function serverConnect_answer(target: string, ok: boolean): CommandEnvelope {
+  if (ok) {
+    sink_dataLine(chalk.green(`[+] PACS server set to '${target}'`));
+    return envelope_ok('');
+  }
+  sink_errLine(chalk.red(`pacs connect: Failed to set server '${target}'`));
+  exitCode_set(1);
+  return envelope_error('');
+}
+
+/**
+ * Answers a `pacs disconnect` attempt after clearing the context server.
+ *
+ * @param ok - Whether clearing the context succeeded.
+ * @returns The command envelope.
+ */
+function serverDisconnect_answer(ok: boolean): CommandEnvelope {
+  if (ok) {
+    sink_dataLine(chalk.green('[-] PACS server context cleared.'));
+    return envelope_ok('');
+  }
+  sink_errLine(chalk.red('pacs disconnect: Failed to clear PACS server context.'));
+  exitCode_set(1);
+  return envelope_error('');
+}
+
+/**
  * PACS subsystem command — server context management, query, and pull.
  *
  * @param args - The line, parsed.
@@ -164,16 +216,7 @@ async function pacs_run(args: CommandArguments<typeof PACS_GRAMMAR>): Promise<Co
   // No subcommand — show active server
   if (args.subcommand === null) {
     const active: string | null = await chrisContext.PACSserver_get();
-    if (active) {
-      sink_dataLine(`Active PACS server: ${chalk.cyan(active)}`);
-      sink_dataLine(chalk.gray('  pacs connect         — list all servers'));
-      sink_dataLine(chalk.gray('  pacs disconnect      — clear active server'));
-    } else {
-      sink_dataLine(chalk.yellow('No PACS server set.'));
-      sink_dataLine(chalk.gray('  pacs connect         — list available servers'));
-      sink_dataLine(chalk.gray('  pacs connect <id>    — set active server'));
-    }
-    return envelope_ok('');
+    return activeServer_show(active);
   }
 
   switch (args.subcommand) {
@@ -187,26 +230,11 @@ async function pacs_run(args: CommandArguments<typeof PACS_GRAMMAR>): Promise<Co
         }
         return envelope_ok('');
       }
-      const ok: boolean = await chrisContext.PACSserver_set(target);
-      if (ok) {
-        sink_dataLine(chalk.green(`[+] PACS server set to '${target}'`));
-        return envelope_ok('');
-      }
-      sink_errLine(chalk.red(`pacs connect: Failed to set server '${target}'`));
-      exitCode_set(1);
-      return envelope_error('');
+      return serverConnect_answer(target, await chrisContext.PACSserver_set(target));
     }
 
-    case 'disconnect': {
-      const ok: boolean = await chrisContext.PACSserver_set('');
-      if (ok) {
-        sink_dataLine(chalk.green('[-] PACS server context cleared.'));
-        return envelope_ok('');
-      }
-      sink_errLine(chalk.red('pacs disconnect: Failed to clear PACS server context.'));
-      exitCode_set(1);
-      return envelope_error('');
-    }
+    case 'disconnect':
+      return serverDisconnect_answer(await chrisContext.PACSserver_set(''));
 
     case 'list': {
       const active: string | null = await chrisContext.PACSserver_get();

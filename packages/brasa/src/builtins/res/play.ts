@@ -124,6 +124,34 @@ export interface PlayOutcome {
 }
 
 /**
+ * Parses a `@param` directive's value into its name and optional default.
+ *
+ * @param value - Text following `@param`.
+ * @returns The parsed parameter descriptor.
+ */
+function paramDirective_parse(value: string): ManifestParam {
+  const equals: number = value.indexOf('=');
+  if (equals === -1) return { name: value.trim() };
+  return { name: value.slice(0, equals).trim(), fallback: value.slice(equals + 1).trim() };
+}
+
+/**
+ * Applies a single `@` header directive line to a manifest under construction.
+ *
+ * @param trimmed - Trimmed line starting with `@`.
+ * @param manifest - Mutable manifest being populated.
+ */
+function manifestDirective_apply(trimmed: string, manifest: Manifest): void {
+  const space: number = trimmed.search(/\s/);
+  const directive: string = space === -1 ? trimmed : trimmed.slice(0, space);
+  const value: string = space === -1 ? '' : trimmed.slice(space + 1).trim();
+  if (directive === '@name') manifest.name = value;
+  else if (directive === '@description') manifest.description = value;
+  else if (directive === '@answers') manifest.answers = value;
+  else if (directive === '@param') manifest.params.push(paramDirective_parse(value));
+}
+
+/**
  * Reads a manifest.
  *
  * Header directives are collected wherever they appear and take effect
@@ -133,11 +161,13 @@ export interface PlayOutcome {
  * @returns What the file says, and the lines to run.
  */
 export function manifest_parse(text: string): Manifest {
-  const params: ManifestParam[] = [];
-  const lines: ManifestLine[] = [];
-  let name: string | null = null;
-  let description: string | null = null;
-  let answers: string | null = null;
+  const manifest: Manifest = {
+    name: null,
+    description: null,
+    params: [],
+    answers: null,
+    lines: [],
+  };
 
   const raw: string[] = text.split('\n');
   for (let index = 0; index < raw.length; index++) {
@@ -146,24 +176,14 @@ export function manifest_parse(text: string): Manifest {
     if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
 
     if (trimmed.startsWith('@')) {
-      const space: number = trimmed.search(/\s/);
-      const directive: string = space === -1 ? trimmed : trimmed.slice(0, space);
-      const value: string = space === -1 ? '' : trimmed.slice(space + 1).trim();
-      if (directive === '@name') name = value;
-      else if (directive === '@description') description = value;
-      else if (directive === '@answers') answers = value;
-      else if (directive === '@param') {
-        const equals: number = value.indexOf('=');
-        if (equals === -1) params.push({ name: value.trim() });
-        else params.push({ name: value.slice(0, equals).trim(), fallback: value.slice(equals + 1).trim() });
-      }
+      manifestDirective_apply(trimmed, manifest);
       continue;
     }
 
-    lines.push({ number: index + 1, text: trimmed });
+    manifest.lines.push({ number: index + 1, text: trimmed });
   }
 
-  return { name, description, params, answers, lines };
+  return manifest;
 }
 
 
@@ -239,6 +259,20 @@ async function line_preview(text: string, passed: LinesPassed): Promise<string> 
 }
 
 /**
+ * Records the leading verb of each pipeline stage in a command body.
+ *
+ * @param body - The command or capture body.
+ * @param verbs - The verbs seen so far, added to.
+ */
+function bodyVerbs_note(body: string, verbs: Set<string>): void {
+  for (const piece of pipes_parse(body)) {
+    const words: string[] = shellWords_tokenize(piece).map((word: ShellWord): string => word.value);
+    const verb: string | undefined = words[0] === 'sudo' ? words[1] : words[0];
+    if (verb !== undefined) verbs.add(verb);
+  }
+}
+
+/**
  * Notes what a line could change, for the lines a dry run previews after
  * it: the verb of every command it holds (each side of a pipe, each part of
  * a batch, the command a capture runs) and the variable it assigns.
@@ -253,11 +287,7 @@ function linePassed_note(text: string, verbs: Set<string>, assigned: Set<string>
     if (assignment !== null) assigned.add(assignment.name);
     if (assignment !== null && !('capture' in assignment)) continue;
     const body: string = assignment !== null && 'capture' in assignment ? assignment.capture : command;
-    for (const piece of pipes_parse(body)) {
-      const words: string[] = shellWords_tokenize(piece).map((word: ShellWord): string => word.value);
-      const verb: string | undefined = words[0] === 'sudo' ? words[1] : words[0];
-      if (verb !== undefined) verbs.add(verb);
-    }
+    bodyVerbs_note(body, verbs);
   }
 }
 
@@ -383,6 +413,52 @@ function state_show(state: LineState | null): string {
 }
 
 /**
+ * Merges a line-status provider readout onto a base standing row.
+ *
+ * @param standing - Initial standing row for the line.
+ * @param read - Provider readout, or `null` when the provider declined.
+ * @returns The updated standing row.
+ */
+function standingRead_apply(
+  standing: LineStanding,
+  read: { /** Line state. */ state: LineState; /** Status detail. */ detail: string; /** Running step path. */ running?: string } | null,
+): LineStanding {
+  if (read === null) return standing;
+  return {
+    ...standing,
+    state: read.state,
+    detail: read.detail,
+    ...(read.running === undefined ? {} : { running: read.running }),
+  };
+}
+
+/**
+ * Records a provider error on a standing row.
+ *
+ * @param standing - Initial standing row for the line.
+ * @param error - What the provider threw.
+ * @returns The standing row with error detail.
+ */
+function standingError_apply(standing: LineStanding, error: unknown): LineStanding {
+  return { ...standing, detail: error instanceof Error ? error.message : String(error) };
+}
+
+/**
+ * Formats one standing row for the sink readout.
+ *
+ * @param standing - The line's standing.
+ * @param text - Expanded preview text.
+ * @returns One formatted status line.
+ */
+function lineStanding_format(standing: LineStanding, text: string): string {
+  const pad: string = ' '.repeat(Math.max(1, 8 - (standing.state ?? '—').length));
+  // A line whose task runs now says so after its state: the state is what the records hold, the run is what is happening to them.
+  const running: string = standing.running === undefined ? '' : chalk.yellow(`  ▶ running: ${standing.running} (wait ${standing.running} follows it)`);
+  const detail: string = standing.detail !== '' ? chalk.gray(`  ${standing.detail}`) : '';
+  return `${state_show(standing.state)}${pad}${chalk.cyan(`▸ ${text}`)}${detail}${running}`;
+}
+
+/**
  * Reads where every line of a manifest stands, running none: each line is
  * expanded as a dry run expands it, then its verb's provider on the backend
  * says not yet, ready, done or changed from what it keeps. A verb without a
@@ -409,17 +485,13 @@ async function manifestStatus_read(manifest: Manifest, name: string, values: Map
       let standing: LineStanding = { number: line.number, text, state: null, detail: '' };
       if (provider !== undefined) {
         try {
-          const read = await provider.read(words);
-          if (read !== null) standing = { ...standing, state: read.state, detail: read.detail, ...(read.running === undefined ? {} : { running: read.running }) };
+          standing = standingRead_apply(standing, await provider.read(words));
         } catch (error: unknown) {
-          standing = { ...standing, detail: error instanceof Error ? error.message : String(error) };
+          standing = standingError_apply(standing, error);
         }
       }
       standings.push(standing);
-      const pad: string = ' '.repeat(Math.max(1, 8 - (standing.state ?? '—').length));
-      // A line whose task runs now says so after its state: the state is what the records hold, the run is what is happening to them.
-      const running: string = standing.running === undefined ? '' : chalk.yellow(`  ▶ running: ${standing.running} (wait ${standing.running} follows it)`);
-      sink_dataLine(`${state_show(standing.state)}${pad}${chalk.cyan(`▸ ${text}`)}${standing.detail !== '' ? chalk.gray(`  ${standing.detail}`) : ''}${running}`);
+      sink_dataLine(lineStanding_format(standing, text));
     }
   });
   const counted = (state: LineState): number => standings.filter((standing: LineStanding): boolean => standing.state === state).length;
@@ -609,6 +681,60 @@ async function playLines_walk(
 }
 
 /**
+ * Builds the error envelope for a play that stopped on a refusal or cancellation.
+ *
+ * @param name - The manifest as asked.
+ * @param manifest - The manifest.
+ * @param ran - Number of lines run.
+ * @param stoppedAt - Line number where the play stopped.
+ * @param took - Formatted elapsed duration.
+ * @returns The error envelope.
+ */
+function stoppedOutcome_answer(
+  name: string,
+  manifest: Manifest,
+  ran: number,
+  stoppedAt: number,
+  took: string,
+): CommandEnvelope {
+  exitCode_set(1);
+  // With no line to name (a manifest of none), the play says it stopped before any command ran.
+  const where: string = manifest.lines.length === 0
+    ? 'stopped before any command ran'
+    : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
+  return envelope_error('', undefined, `${chalk.red(`play: ${name} ${where} (${took})`)}\n`);
+}
+
+/**
+ * Builds the completion envelope for a manifest that declares `@answers`.
+ *
+ * @param name - The manifest as asked.
+ * @param what - Verb phrase (`played` or `would play`).
+ * @param ran - Number of lines run.
+ * @param took - Formatted elapsed duration.
+ * @param answerName - Declared `@answers` variable name.
+ * @param answered - Variable captured before scope teardown.
+ * @returns The envelope carrying the answered variable's model, or an error if unset.
+ */
+function answeredOutcome_answer(
+  name: string,
+  what: string,
+  ran: number,
+  took: string,
+  answerName: string,
+  answered: Variable | undefined,
+): CommandEnvelope {
+  if (answered === undefined) {
+    exitCode_set(1);
+    return envelope_error('', undefined, `${chalk.red(`play: ${name} answers ${answerName}, and ${answerName} was never set`)}\n`);
+  }
+  return envelope_ok(
+    `${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${name} (${took}), answering ${answerName}`)}\n`,
+    { kind: answered.answer.kind, data: answered.answer.data },
+  );
+}
+
+/**
  * What a play says once its lines are done: a STOP no line saw still stops
  * it; a play that ran through leaves the session's status as it found it;
  * a declined line is an ok, a stopped one a failure; a manifest that
@@ -656,12 +782,7 @@ function playOutcome_answer(
     return envelope_ok(`${chalk.gray(`play: ${name} stopped at your answer to line ${declinedAt}, after ${ran} of ${manifest.lines.length} lines (${took})`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { manifest: name, line: declinedAt } });
   }
   if (stoppedAt !== null) {
-    exitCode_set(1);
-    // With no line to name (a manifest of none), the play says it stopped before any command ran.
-    const where: string = manifest.lines.length === 0
-      ? 'stopped before any command ran'
-      : `stopped at line ${String(stoppedAt)} after ${String(ran)} of ${String(manifest.lines.length)} lines`;
-    return envelope_error('', undefined, `${chalk.red(`play: ${name} ${where} (${took})`)}\n`);
+    return stoppedOutcome_answer(name, manifest, ran, stoppedAt, took);
   }
 
   const what: string = parsed.dryRun ? 'would play' : 'played';
@@ -669,16 +790,31 @@ function playOutcome_answer(
   // A manifest that declares its answer hands back that variable's model,
   // so `X=$(play f)` holds what the flow made, as a verb's capture would.
   if (!parsed.dryRun && manifest.answers !== null) {
-    if (answered === undefined) {
-      exitCode_set(1);
-      return envelope_error('', undefined, `${chalk.red(`play: ${name} answers ${manifest.answers}, and ${manifest.answers} was never set`)}\n`);
-    }
-    return envelope_ok(
-      `${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${name} (${took}), answering ${manifest.answers}`)}\n`,
-      { kind: answered.answer.kind, data: answered.answer.data },
-    );
+    return answeredOutcome_answer(name, what, ran, took, manifest.answers, answered);
   }
   return envelope_ok(`${chalk.green(`play: ${what} ${ran} line${ran === 1 ? '' : 's'} of ${name} (${took})`)}\n`, model);
+}
+
+/**
+ * Prints the manifest's `@name` and `@description` banner lines when present.
+ *
+ * @param manifest - The parsed manifest.
+ */
+function manifestHeader_print(manifest: Manifest): void {
+  if (manifest.name !== null) sink_dataLine(chalk.bold(manifest.name));
+  if (manifest.description !== null) sink_dataLine(chalk.gray(manifest.description));
+}
+
+/**
+ * Enables command cancellation for a paced play and returns its abort signal.
+ *
+ * @param paceMs - Milliseconds between lines.
+ * @returns The abort signal when paced, else `undefined`.
+ */
+function paceCancellation_enable(paceMs: number): AbortSignal | undefined {
+  if (paceMs <= 0) return undefined;
+  commandCancellation_enable();
+  return commandCancellation_signalGet();
 }
 
 /**
@@ -699,16 +835,14 @@ async function play_run(parsed: PlayArgs): Promise<CommandEnvelope> {
   const values: Map<string, string> | CommandEnvelope = playValues_settle(name, parsed, manifest);
   if (!(values instanceof Map)) return values;
 
-  if (manifest.name !== null) sink_dataLine(chalk.bold(manifest.name));
-  if (manifest.description !== null) sink_dataLine(chalk.gray(manifest.description));
+  manifestHeader_print(manifest);
 
   // A status reads every line against what is kept and runs none: the
   // script screen colours its rail from this, and chell reads it as text.
   if (parsed.status) return await manifestStatus_read(manifest, name, values);
 
   const started: number = Date.now();
-  if (parsed.paceMs > 0) commandCancellation_enable();
-  const signal: AbortSignal | undefined = parsed.paceMs > 0 ? commandCancellation_signalGet() : undefined;
+  const signal: AbortSignal | undefined = paceCancellation_enable(parsed.paceMs);
 
   const { line_execute } = await import('../../core/engine.js');
   const progress: PlayProgress = { ran: 0, stoppedAt: null, declinedAt: null, answered: undefined };

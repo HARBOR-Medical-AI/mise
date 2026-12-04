@@ -45,6 +45,18 @@ export interface AclView {
 const KIND_OF: Readonly<Record<string, AclKind>> = { u: 'user', user: 'user', g: 'group', group: 'group', o: 'other', other: 'other' };
 
 /**
+ * Parses the `other` access control entry (`o::r` or `o:r`).
+ *
+ * @param parts - The colon-split segments of the spec.
+ * @returns The parsed `other` entry, or null when malformed.
+ */
+function otherEntry_parse(parts: readonly string[]): AclEntry | null {
+  // `o::r` names no one; `o:r` is the same entry spelled shorter.
+  const perms: string | null = parts.length === 3 && parts[1] === '' ? (parts[2] ?? '') : parts.length === 2 ? (parts[1] ?? '') : null;
+  return perms !== null && /^[rwx-]*$/.test(perms) ? { kind: 'other', name: '', perms } : null;
+}
+
+/**
  * Reads an access control entry: `u:<user>:<perms>`, `g:<group>:<perms>`,
  * or the other entry `o::<perms>` (also `o:<perms>`); long kinds read too.
  *
@@ -55,11 +67,7 @@ export function aclEntry_parse(spec: string): AclEntry | null {
   const parts: string[] = spec.split(':');
   const kind: AclKind | undefined = KIND_OF[parts[0] ?? ''];
   if (kind === undefined) return null;
-  if (kind === 'other') {
-    // `o::r` names no one; `o:r` is the same entry spelled shorter.
-    const perms: string | null = parts.length === 3 && parts[1] === '' ? (parts[2] ?? '') : parts.length === 2 ? (parts[1] ?? '') : null;
-    return perms !== null && /^[rwx-]*$/.test(perms) ? { kind, name: '', perms } : null;
-  }
+  if (kind === 'other') return otherEntry_parse(parts);
   if (parts.length !== 3) return null;
   const name: string = parts[1] ?? '';
   const perms: string = parts[2] ?? '';

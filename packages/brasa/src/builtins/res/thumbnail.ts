@@ -20,6 +20,29 @@ const RAMP: string = ' .:-=+*#%@';
 export const THUMBNAIL_COLS: number = 44;
 
 /**
+ * Computes the mean luminance across a rectangular `[x0, x1) × [y0, y1)` pixel box.
+ *
+ * @param grid - Source grayscale image.
+ * @param x0 - Inclusive start column.
+ * @param x1 - Exclusive end column.
+ * @param y0 - Inclusive start row.
+ * @param y1 - Exclusive end row.
+ * @returns The box-averaged luminance in `0..255`.
+ */
+function cellBox_average(grid: DicomGray, x0: number, x1: number, y0: number, y1: number): number {
+  const { width: w, gray } = grid;
+  let sum: number = 0;
+  let n: number = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      sum += gray[y * w + x];
+      n++;
+    }
+  }
+  return n === 0 ? 0 : sum / n;
+}
+
+/**
  * Box-averages a grid into `cols`×`rows` cells of 0..255.
  *
  * @param grid - The source luminance.
@@ -28,7 +51,7 @@ export const THUMBNAIL_COLS: number = 44;
  * @returns The downsampled cells, `out[y * cols + x]`.
  */
 function downsample(grid: DicomGray, cols: number, rows: number): Float32Array {
-  const { width: w, height: h, gray } = grid;
+  const { width: w, height: h } = grid;
   const out: Float32Array = new Float32Array(cols * rows);
   for (let cy = 0; cy < rows; cy++) {
     const y0: number = Math.floor((cy * h) / rows);
@@ -36,10 +59,7 @@ function downsample(grid: DicomGray, cols: number, rows: number): Float32Array {
     for (let cx = 0; cx < cols; cx++) {
       const x0: number = Math.floor((cx * w) / cols);
       const x1: number = Math.max(x0 + 1, Math.floor(((cx + 1) * w) / cols));
-      let sum: number = 0;
-      let n: number = 0;
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { sum += gray[y * w + x]; n++; }
-      out[cy * cols + cx] = n === 0 ? 0 : sum / n;
+      out[cy * cols + cx] = cellBox_average(grid, x0, x1, y0, y1);
     }
   }
   return out;

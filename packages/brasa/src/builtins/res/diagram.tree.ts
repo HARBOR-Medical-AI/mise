@@ -103,6 +103,45 @@ function arguments_render(argumentsList: DiagramArgument[]): string {
 }
 
 /**
+ * Selects the box-drawing connector prefix for a diagram tree node.
+ *
+ * @param isRoot - Whether the node is a single tree root.
+ * @param grouped - Whether the node represents a collapsed sibling group (`×N`).
+ * @param isLast - Whether the node is the last child of its parent.
+ * @returns The connector string.
+ */
+function nodeConnector_format(isRoot: boolean, grouped: boolean, isLast: boolean): string {
+  if (isRoot) return '';
+  if (grouped) return isLast ? '╘═ ' : '╞═ ';
+  return isLast ? '└─ ' : '├─ ';
+}
+
+/**
+ * Formats one diagram node line with its connector, optional arguments, and join annotation.
+ *
+ * @param node - The diagram node.
+ * @param prefix - Gutter prefix from ancestor levels.
+ * @param isLast - Whether the node is the last child of its parent.
+ * @param isRoot - Whether the node is a single tree root.
+ * @param withArguments - Whether stored pipeline defaults are appended inline.
+ * @returns The rendered line.
+ */
+function nodeLine_render(
+  node: DiagramNode,
+  prefix: string,
+  isLast: boolean,
+  isRoot: boolean,
+  withArguments: boolean,
+): string {
+  const connector: string = nodeConnector_format(isRoot, node.multiplicity > 1, isLast);
+  const argumentText: string = withArguments ? arguments_render(node.arguments) : '';
+  const joinText: string = node.joinParentIDs.length > 0
+    ? chalk.magenta(`  ⋈ joins ${node.joinParentIDs.join(',')}`)
+    : node.hasJoin ? chalk.magenta('  ⋈') : '';
+  return `${prefix}${connector}${node.label}${argumentText ? ` ${argumentText}` : ''}${joinText}`;
+}
+
+/**
  * Walks nested diagram nodes using the shared shallow box-drawing layout.
  *
  * @param roots - Diagram roots.
@@ -125,13 +164,7 @@ export function diagramTree_walk(
       truncated = true;
       return;
     }
-    const grouped: boolean = node.multiplicity > 1;
-    const connector: string = isRoot ? '' : grouped ? (isLast ? '╘═ ' : '╞═ ') : (isLast ? '└─ ' : '├─ ');
-    const argumentText: string = withArguments ? arguments_render(node.arguments) : '';
-    const joinText: string = node.joinParentIDs.length > 0
-      ? chalk.magenta(`  ⋈ joins ${node.joinParentIDs.join(',')}`)
-      : node.hasJoin ? chalk.magenta('  ⋈') : '';
-    lines.push(`${prefix}${connector}${node.label}${argumentText ? ` ${argumentText}` : ''}${joinText}`);
+    lines.push(nodeLine_render(node, prefix, isLast, isRoot, withArguments));
     shown++;
     const childPrefix: string = isRoot ? '' : prefix + (isLast ? '   ' : '│  ');
     node.children.forEach((child: DiagramNode, index: number): void => {

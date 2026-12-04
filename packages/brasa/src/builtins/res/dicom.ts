@@ -276,17 +276,88 @@ export function series_render(model: DicomSeriesModel): string {
 }
 
 /**
- * Renders a tags model: one file grouped, or a folder's constant groups
- * then its varying tags with first..last and distinct counts.
+ * Renders the top header and any refused-file summary line for a DICOM tags model.
+ *
+ * @param model - The DICOM tags model.
+ * @returns The header lines.
  */
-export function tags_render(model: DicomTagsModel, options: TagsRenderOptions): string {
+function tagsHeader_render(model: DicomTagsModel): string[] {
   const lines: string[] = [];
   const count: string = model.subject === 'file' ? '' : model.read === model.of ? `  ${model.read} files` : `  ${chalk.yellow(`${model.read} of ${model.of} files, sampled evenly`)}`;
   lines.push(`${chalk.bold('TAGS')}  ${model.path}${count}`);
   if (model.refused.length > 0) {
     lines.push(`  ${chalk.red(`REFUSED ${model.refused.length}`)}  ${model.refused.slice(0, 3).join(', ')}${model.refused.length > 3 ? ', …' : ''}`);
   }
+  return lines;
+}
 
+/**
+ * Renders the constant tag groups section.
+ *
+ * @param constant - Filtered constant tags.
+ * @param hasVarying - Whether the folder also has varying tags.
+ * @param subject - Whether the model is for a single file or a folder.
+ * @param nameWidth - Column width for tag names.
+ * @returns The rendered constant tag lines.
+ */
+function constantGroups_render(
+  constant: ReadonlyArray<DicomTag>,
+  hasVarying: boolean,
+  subject: DicomTagsModel['subject'],
+  nameWidth: number,
+): string[] {
+  const lines: string[] = [];
+  if (subject === 'folder' && hasVarying) lines.push(`  ${chalk.bold('CONSTANT')}`);
+  for (const group of DICOM_TAG_GROUPS) {
+    const inGroup: DicomTag[] = constant.filter((tag: DicomTag): boolean => tag.group === group);
+    if (inGroup.length === 0) continue;
+    lines.push(`  ${chalk.magenta(group.toUpperCase())}`);
+    for (const tag of inGroup) lines.push(...tag_lines(tag, nameWidth, 4));
+  }
+  return lines;
+}
+
+/**
+ * Renders the varying tags section for a folder model.
+ *
+ * @param varying - Filtered varying tags.
+ * @param nameWidth - Column width for tag names.
+ * @returns The rendered varying tag lines.
+ */
+function varyingTags_render(varying: ReadonlyArray<DicomVaryingTag>, nameWidth: number): string[] {
+  if (varying.length === 0) return [];
+  const lines: string[] = [`  ${chalk.bold('VARYING')}  ${varying.length} tag${varying.length === 1 ? '' : 's'}`];
+  for (const tag of varying) {
+    const range: string = tag.distinct === 1 ? screen_value(tag.first) : `${screen_value(tag.first)} ${chalk.gray('..')} ${screen_value(tag.last)}`;
+    const missing: number = tag.values.filter((entry): boolean => entry.value === null).length;
+    const note: string = chalk.gray(`(${tag.distinct} distinct${missing > 0 ? `, ${missing} without` : ''})`);
+    lines.push(`    ${chalk.gray(tag.tag)}  ${tag.name.padEnd(nameWidth)}  ${tag.vr}  ${range}  ${note}`);
+  }
+  return lines;
+}
+
+/**
+ * Renders the trailing empty-match and hidden-tag notice lines.
+ *
+ * @param shownCount - Total constant and varying tags shown.
+ * @param hidden - Count of meta/private tags hidden because `--all` was not passed.
+ * @param filter - Optional tag filter substring.
+ * @returns The footer lines.
+ */
+function tagsFooter_render(shownCount: number, hidden: number, filter: string | undefined): string[] {
+  const lines: string[] = [];
+  if (shownCount === 0) {
+    lines.push(`  ${chalk.yellow(filter !== undefined ? `no tags match '${filter}'` : 'no tags')}`);
+  }
+  if (hidden > 0) lines.push(`  ${chalk.gray(`${hidden} meta/private tag${hidden === 1 ? '' : 's'} hidden; --all shows them`)}`);
+  return lines;
+}
+
+/**
+ * Renders a tags model: one file grouped, or a folder's constant groups
+ * then its varying tags with first..last and distinct counts.
+ */
+export function tags_render(model: DicomTagsModel, options: TagsRenderOptions): string {
   const constant: DicomTag[] = model.constant.filter((tag: DicomTag): boolean => tag_shown(tag, options));
   const varying: DicomVaryingTag[] = model.varying.filter((tag: DicomVaryingTag): boolean => tag_shown(tag, options));
   // Hidden means "would have shown but for --all": a tag the filter drops
@@ -298,26 +369,12 @@ export function tags_render(model: DicomTagsModel, options: TagsRenderOptions): 
       model.varying.filter((tag: DicomVaryingTag): boolean => HIDDEN_GROUPS.has(tag.group) && tag_shown(tag, unhidden)).length;
   const nameWidth: number = Math.min(32, Math.max(8, ...[...constant, ...varying].map((tag): number => tag.name.length)));
 
-  if (model.subject === 'folder' && varying.length > 0) lines.push(`  ${chalk.bold('CONSTANT')}`);
-  for (const group of DICOM_TAG_GROUPS) {
-    const inGroup: DicomTag[] = constant.filter((tag: DicomTag): boolean => tag.group === group);
-    if (inGroup.length === 0) continue;
-    lines.push(`  ${chalk.magenta(group.toUpperCase())}`);
-    for (const tag of inGroup) lines.push(...tag_lines(tag, nameWidth, 4));
-  }
-  if (varying.length > 0) {
-    lines.push(`  ${chalk.bold('VARYING')}  ${varying.length} tag${varying.length === 1 ? '' : 's'}`);
-    for (const tag of varying) {
-      const range: string = tag.distinct === 1 ? screen_value(tag.first) : `${screen_value(tag.first)} ${chalk.gray('..')} ${screen_value(tag.last)}`;
-      const missing: number = tag.values.filter((entry): boolean => entry.value === null).length;
-      const note: string = chalk.gray(`(${tag.distinct} distinct${missing > 0 ? `, ${missing} without` : ''})`);
-      lines.push(`    ${chalk.gray(tag.tag)}  ${tag.name.padEnd(nameWidth)}  ${tag.vr}  ${range}  ${note}`);
-    }
-  }
-  if (constant.length === 0 && varying.length === 0) {
-    lines.push(`  ${chalk.yellow(options.filter !== undefined ? `no tags match '${options.filter}'` : 'no tags')}`);
-  }
-  if (hidden > 0) lines.push(`  ${chalk.gray(`${hidden} meta/private tag${hidden === 1 ? '' : 's'} hidden; --all shows them`)}`);
+  const lines: string[] = [
+    ...tagsHeader_render(model),
+    ...constantGroups_render(constant, varying.length > 0, model.subject, nameWidth),
+    ...varyingTags_render(varying, nameWidth),
+    ...tagsFooter_render(constant.length + varying.length, hidden, options.filter),
+  ];
   return lines.join('\n') + '\n';
 }
 

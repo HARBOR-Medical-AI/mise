@@ -139,6 +139,75 @@ function setfattrLine_refuse(reason: string): CommandEnvelope {
 }
 
 /**
+ * Validates `setfattr` options and resolves the operation mode and tag value.
+ *
+ * @param options - The parsed `setfattr` options.
+ * @returns The mode and trimmed value, or a refusal envelope.
+ */
+function setfattrOptions_check(
+  options: CommandArguments<typeof SETFATTR_GRAMMAR>['options'],
+): { /** Operation mode. */ mode: 'set' | 'remove'; /** Trimmed tag value, or null. */ value: string | null } | { /** Refusal envelope. */ refusal: CommandEnvelope } {
+  const { name, remove } = options;
+  if (name !== undefined && remove !== undefined) return { refusal: setfattrLine_refuse('-n sets and -x removes; give one') };
+  if (name === undefined && remove === undefined) return { refusal: setfattrLine_refuse('-n tag or -x tag is needed') };
+  const mode: 'set' | 'remove' = name !== undefined ? 'set' : 'remove';
+  const value: string | null = options.value === undefined ? null : options.value.trim();
+  if (mode === 'set' && (value === null || value === '')) return { refusal: setfattrLine_refuse(`-n ${name ?? 'tag'} needs -v <value>`) };
+  return { mode, value };
+}
+
+/**
+ * Dispatches one tag addition or removal on a feed.
+ *
+ * @param mode - Whether adding (`set`) or removing (`remove`) the tag.
+ * @param feedId - Target feed ID.
+ * @param tagName - Tag name.
+ * @returns The kernel result promise.
+ */
+function feedTag_change(mode: 'set' | 'remove', feedId: number, tagName: string): Promise<Result<boolean>> {
+  return mode === 'set' ? feedTag_add(feedId, tagName) : feedTag_remove(feedId, tagName);
+}
+
+/**
+ * Checks whether a single tag mutation failed or missed an explicit value removal.
+ *
+ * @param done - The mutation result from CUBE.
+ * @param mode - Whether adding (`set`) or removing (`remove`) the tag.
+ * @param value - The explicit tag value from `-v`, or null when removing all tags.
+ * @param path - The feed path as typed.
+ * @param tagName - The tag name attempted.
+ * @returns Whether the tag changed on success, or a refusal envelope on failure.
+ */
+function tagChange_verify(
+  done: Result<boolean>,
+  mode: 'set' | 'remove',
+  value: string | null,
+  path: string,
+  tagName: string,
+): boolean | CommandEnvelope {
+  if (!done.ok) {
+    const said: string = error_stripDebugPrefix(error_said(`could not ${mode === 'set' ? 'add' : 'remove'} tag ${tagName}`));
+    return refusal(`setfattr: ${path}: ${said}`);
+  }
+  if (mode === 'remove' && value !== null && !done.value) {
+    return refusal(`setfattr: ${path}: tag="${tagName}": No such attribute value`);
+  }
+  return done.value;
+}
+
+/**
+ * Extracts the tag names from a feed's tag listing result, or returns a refusal envelope.
+ *
+ * @param held - The feed tag listing result.
+ * @param feedId - The feed ID.
+ * @returns The list of tag names, or a refusal envelope.
+ */
+function heldTagNames_extract(held: Result<FeedTag[]>, feedId: number): string[] | CommandEnvelope {
+  if (!held.ok) return refusal(error_said(`setfattr: could not read the tags of feed ${String(feedId)}`));
+  return held.value.map((tag: FeedTag): string => tag.name);
+}
+
+/**
  * Hangs a tag on feeds (`-n tag -v <value>`), or takes one off (`-x tag -v
  * <value>`), or takes every tag off (`-x tag`, as setfattr removes the
  * whole attribute). Silent on success, as setfattr is; a refusal is named.
@@ -147,34 +216,22 @@ function setfattrLine_refuse(reason: string): CommandEnvelope {
  * @returns An envelope, empty on success.
  */
 async function setfattr_run(args: CommandArguments<typeof SETFATTR_GRAMMAR>): Promise<CommandEnvelope> {
-  const { name, remove } = args.options;
-  if (name !== undefined && remove !== undefined) return setfattrLine_refuse('-n sets and -x removes; give one');
-  if (name === undefined && remove === undefined) return setfattrLine_refuse('-n tag or -x tag is needed');
-  const mode: 'set' | 'remove' = name !== undefined ? 'set' : 'remove';
-  const value: string | null = args.options.value === undefined ? null : args.options.value.trim();
-  if (mode === 'set' && (value === null || value === '')) return setfattrLine_refuse(`-n ${name ?? 'tag'} needs -v <value>`);
-  const changed: Array<{ feedId: number; tag: string; done: boolean }> = [];
+  const checked = setfattrOptions_check(args.options);
+  if ('refusal' in checked) return checked.refusal;
+  const { mode, value } = checked;
+  const changed: Array<{ /** Feed ID. */ feedId: number; /** Tag name. */ tag: string; /** Whether mutated. */ done: boolean }> = [];
   for (const path of args.operands.path) {
     const feedId: number | null = feedRef_parse(path);
     if (feedId === null) return refusal(`setfattr: '${path}' does not name a feed`);
-    let names: string[];
-    if (mode === 'remove' && value === null) {
-      const held: Result<FeedTag[]> = await feedTags_list(feedId);
-      if (!held.ok) return refusal(error_said(`setfattr: could not read the tags of feed ${feedId}`));
-      names = held.value.map((tag: FeedTag): string => tag.name);
-    } else {
-      names = [value ?? ''];
-    }
+    const names: string[] | CommandEnvelope = mode === 'remove' && value === null
+      ? heldTagNames_extract(await feedTags_list(feedId), feedId)
+      : [value ?? ''];
+    if (!Array.isArray(names)) return names;
     for (const tagName of names) {
-      const done: Result<boolean> = mode === 'set' ? await feedTag_add(feedId, tagName) : await feedTag_remove(feedId, tagName);
-      if (!done.ok) {
-        const said: string = error_stripDebugPrefix(error_said(`could not ${mode === 'set' ? 'add' : 'remove'} tag ${tagName}`));
-        return refusal(`setfattr: ${path}: ${said}`);
-      }
-      if (mode === 'remove' && value !== null && !done.value) {
-        return refusal(`setfattr: ${path}: tag="${tagName}": No such attribute value`);
-      }
-      changed.push({ feedId, tag: tagName, done: done.value });
+      const done: Result<boolean> = await feedTag_change(mode, feedId, tagName);
+      const verified: boolean | CommandEnvelope = tagChange_verify(done, mode, value, path, tagName);
+      if (typeof verified !== 'boolean') return verified;
+      changed.push({ feedId, tag: tagName, done: verified });
     }
   }
   return envelope_ok('', { kind: 'fs.xattr.changed', data: { mode, changed } });

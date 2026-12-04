@@ -48,6 +48,28 @@ export function pulledFilters_build(model: PacsQueryModel): SeriesStorageFilter[
 const PULLED_CHECK_CONCURRENCY: number = 4;
 
 /**
+ * Marks each series of the named studies with the storage state CUBE reported in bulk.
+ *
+ * @param studies - The named studies.
+ * @param held - Storage states keyed by SeriesInstanceUID.
+ */
+function studiesHeld_mark(
+  studies: PacsQueryModel['studies'],
+  held: ReadonlyMap<string, { /** Stored file count. */ fileCount: number; /** Stored folder path. */ folderPath: string | null }>,
+): void {
+  for (const study of studies) {
+    for (const series of study.series) {
+      const state = series.seriesUID === undefined ? undefined : held.get(series.seriesUID);
+      if (state === undefined || state.folderPath === null) continue;
+      series.pulled = true;
+      series.pulledFiles = state.fileCount;
+      // Where the series landed, so a surface can open it as an image.
+      series.folderPath = state.folderPath;
+    }
+  }
+}
+
+/**
  * Fills each series' `pulled` state by asking CUBE what it already holds.
  *
  * Asked by STUDY, not by series. The obvious shape — ask about each series
@@ -75,16 +97,7 @@ export async function modelPulledState_fill(model: PacsQueryModel): Promise<void
   if (named.length > 0) {
     const held = await seriesStorage_resolveMany(pulledFilters_build(model));
     if (held.ok) {
-      for (const study of named) {
-        for (const series of study.series) {
-          const state = series.seriesUID === undefined ? undefined : held.value.get(series.seriesUID);
-          if (state === undefined || state.folderPath === null) continue;
-          series.pulled = true;
-          series.pulledFiles = state.fileCount;
-          // Where the series landed, so a surface can open it as an image.
-          series.folderPath = state.folderPath;
-        }
-      }
+      studiesHeld_mark(named, held.value);
     } else {
       // CUBE would not answer in bulk. Ask the old way rather than report a
       // whole answer as unheld, which would offer PULL for series already in.

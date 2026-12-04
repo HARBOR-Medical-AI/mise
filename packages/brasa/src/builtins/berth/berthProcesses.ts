@@ -156,6 +156,18 @@ function procEntries_read(procRoot: string, uid: number): Map<number, ProcEntry>
 }
 
 /**
+ * Reads a process's parent id from the user's entries, or from `/proc` when it belongs to another user.
+ *
+ * @param entries - The user's processes.
+ * @param procRoot - The `/proc` folder.
+ * @param pid - The process id.
+ * @returns The parent's id, or 0 when unknown.
+ */
+function parentPid_read(entries: ReadonlyMap<number, ProcEntry>, procRoot: string, pid: number): number {
+  return entries.get(pid)?.ppid ?? procEntry_read(procRoot, pid)?.ppid ?? 0;
+}
+
+/**
  * The session's own processes: this one, its parents up to PID 1, the
  * console terminals it runs, the chells attached to it, the processes that
  * only hold an attached chell, and the shells those terminals and chells
@@ -168,10 +180,10 @@ function procEntries_read(procRoot: string, uid: number): Map<number, ProcEntry>
  */
 function sessionPids_find(entries: ReadonlyMap<number, ProcEntry>, procRoot: string, self: number): Set<number> {
   const session: Set<number> = new Set([self]);
-  let parent: number = entries.get(self)?.ppid ?? procEntry_read(procRoot, self)?.ppid ?? 0;
+  let parent: number = parentPid_read(entries, procRoot, self);
   while (parent > 0 && !session.has(parent)) {
     session.add(parent);
-    parent = entries.get(parent)?.ppid ?? procEntry_read(procRoot, parent)?.ppid ?? 0;
+    parent = parentPid_read(entries, procRoot, parent);
   }
   const terminals: number[] = [...entries.values()]
     .filter((entry: ProcEntry): boolean => (entry.ppid === self && entry.terminal) || entry.surface)
