@@ -395,9 +395,9 @@ export function connections_build(
       const theirs: THREE.Vector3[] | undefined = shells.get(parentId);
       if (!theirs || theirs.length === 0) continue;
       const width: number = Math.max(0.02, Math.min(shellRadii.get(node.id) ?? 0.1, shellRadii.get(parentId) ?? 0.1) * 0.34);
-      const parentDepth: number = depth_compute(parentId);
-      deepest = Math.max(deepest, parentDepth);
-      parentConnections_append(specs, mine, theirs, width, node.state === 'failed' ? palette.error : bright, tubeMode_derive(node.state), parentDepth * WAVE_STEP_MS);
+      const start: number = depth_compute(parentId) * WAVE_STEP_MS;
+      deepest = Math.max(deepest, depth_compute(parentId));
+      parentConnections_append(specs, node, mine, theirs, width, palette, bright, start);
     }
   }
   return { specs, deepest };
@@ -409,7 +409,7 @@ export function connections_build(
  * @param nodes - The stages.
  * @returns Depth of a stage by id.
  */
-function censusDepth_reader(nodes: ReadonlyArray<CensusNode>): (id: string) => number {
+function censusDepth_reader(nodes: ReadonlyArray<CensusNode>): (id: string, seen?: Set<string>) => number {
   const byId: Map<string, CensusNode> = new Map(nodes.map((node: CensusNode): [string, CensusNode] => [node.id, node]));
   const depth: Map<string, number> = new Map();
   const depth_compute = (id: string, seen: Set<string> = new Set()): number => {
@@ -422,33 +422,35 @@ function censusDepth_reader(nodes: ReadonlyArray<CensusNode>): (id: string) => n
     depth.set(id, d);
     return d;
   };
-  return (id: string): number => depth_compute(id);
+  return depth_compute;
 }
 
 /**
  * Appends the job-to-job tube specs between a stage's shell and one parent stage's shell.
  *
  * @param specs - Destination spec list.
+ * @param node - The child stage.
  * @param mine - Child stage's job positions.
  * @param theirs - Parent stage's job positions.
  * @param width - Tube width.
- * @param color - Tube colour.
- * @param mode - Tube wave mode.
+ * @param palette - The colours.
+ * @param bright - The bright edge colour for non-failed stages.
  * @param start - Wave start offset in ms.
  */
 function parentConnections_append(
   specs: TubeSpec[],
+  node: CensusNode,
   mine: ReadonlyArray<THREE.Vector3>,
   theirs: ReadonlyArray<THREE.Vector3>,
   width: number,
-  color: THREE.Color,
-  mode: number,
+  palette: Palette,
+  bright: THREE.Color,
   start: number,
 ): void {
   for (let k = 0; k < mine.length; k++) {
     const to: THREE.Vector3 | undefined = mine[k];
     const from: THREE.Vector3 | undefined = theirs.length === mine.length ? theirs[k] : theirs[k % theirs.length];
     if (from === undefined || to === undefined) continue;
-    specs.push({ from, to, width, color, mode, start });
+    specs.push({ from, to, width, color: node.state === 'failed' ? palette.error : bright, mode: tubeMode_derive(node.state), start });
   }
 }

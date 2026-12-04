@@ -130,17 +130,25 @@ describe('PulseWave', () => {
     selWave.animate();
     expect((selMeshes.get('a')!.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0.35);
 
-    // Census flare branch
+    // Census flare branch (active and expired)
     let censusFlared = 0;
+    let censusNow = 1000;
     const censusWave = new PulseWave<SpaceNode>({
       nodes: () => [node_make('a', [])],
       mesh: () => undefined,
       census: () => ({ flare: (fn: (id: string) => number | undefined) => { censusFlared = fn('a') ?? -1; return 0; } }) as unknown as import('../src/draw/index.js').CensusField,
       selected: () => null,
       ambient: false,
+      now: () => censusNow,
     });
     censusWave.start();
     censusWave.animate();
     expect(censusFlared).toBe(0);
+    censusNow += WAVE_FLARE_MS + 10;
+    censusWave.animate();
+    // Expired: a third animate does not call census.flare
+    censusFlared = -99;
+    censusWave.animate();
+    expect(censusFlared).toBe(-99);
   });
 });

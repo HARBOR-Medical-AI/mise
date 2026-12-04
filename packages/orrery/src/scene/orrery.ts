@@ -1049,9 +1049,12 @@ export class Orrery<N extends SpaceNode = SpaceNode> {
    * @returns The frozen node ids.
    */
   private frozen_resolve(mode: SettleMode): ReadonlySet<string> {
-    if (mode === 'full' || this.frozen.size > 0) return this.frozen;
-    const standing: string[] = this.graph.nodes.map((node: N): string => node.id).filter((id: string): boolean => this.lastPositions.has(id));
-    return standing.length > 0 ? new Set(standing) : this.frozen;
+    let frozen: ReadonlySet<string> = this.frozen;
+    if (mode !== 'full' && frozen.size === 0) {
+      const standing: string[] = this.graph.nodes.map((node: N): string => node.id).filter((id: string): boolean => this.lastPositions.has(id));
+      if (standing.length > 0) frozen = new Set(standing);
+    }
+    return frozen;
   }
 
   /**

@@ -58,6 +58,7 @@ describe('edges_draw under stars', () => {
       placed('ghostHub', [], 'rest', 0, { ghost: true, caption: 'GHOST' }),
       placed('orphanGhost', [], 'rest', 0, { ghost: true, caption: 'EMPTY' }),
       placed('haloCluster', [], 'rest', 0, { halo: true, ghost: true, caption: 'HALO', count: 5, dim: true }),
+      placed('haloDefaultCount', [], 'rest', 0, { halo: true, ghost: true }),
       placed('haloSolid', [], 'rest', 0, { halo: true, solid: true, caption: 'HALOSOLID' }),
       placed('root', ['ghostHub'], 'done', 1, { caption: 'ROOT', ring: true }),
       placed('solidStar', ['root'], 'done', 2, { solid: true, dim: true }),
@@ -85,10 +86,30 @@ describe('edges_draw under stars', () => {
     const drawnStar = bodies_draw(nodes, palette, portsStar);
     expect(drawnStar.starred.some((s) => s.id === 'root' && s.ring === true)).toBe(true);
     expect(stars.nebulae().some((n) => n.id === 'haloCluster')).toBe(true);
+    expect(stars.nebulae().some((n) => n.id === 'haloDefaultCount')).toBe(true);
     expect(spheres.map.has('solidStar')).toBe(true);
     expect(labels.count()).toBe(5);
     handoff.gather(drawnStar.starred, () => 'mol');
     edges_draw(nodes, drawnStar.byId, palette, portsStar);
+
+    // Solid non-dim edges under sphere mode emit nothing and must not read palette.edge / palette.join
+    const solidNonDim: PlacedNode[] = [
+      placed('s1', [], 'done', 0, { solid: true }),
+      placed('s2', ['s1'], 'done', 1, { solid: true, joinParentIds: ['s1'] }),
+    ];
+    const strictPalette: Palette = {
+      ...palette,
+      get edge(): THREE.Color {
+        throw new Error('solid non-dim parent edge must not read palette.edge');
+      },
+      get join(): THREE.Color {
+        throw new Error('solid non-dim join edge must not read palette.join');
+      },
+    };
+    edges_draw(solidNonDim, new Map(solidNonDim.map((n) => [n.node.id, n])), strictPalette, {
+      ...portsStar,
+      starring: false,
+    });
 
     // Now draw in sphere mode (starring: false)
     spheres.clear();

@@ -107,6 +107,12 @@ describe('stars and nebulae', () => {
     expect(picker.star_under({ clientX: SIZE / 2 + perUnitAt(10), clientY: SIZE / 2 }, false)).toBe('cloud');
     expect(picker.star_under({ clientX: SIZE / 2 + 3 * perUnitAt(10), clientY: SIZE / 2 }, false)).toBeNull();
   });
+
+  it('preserves exact floating-point reach multiplication order at the pixel boundary', () => {
+    const boundaryPicker = new Picker(camera, world, element, { meshes: () => meshes, stars: () => stars, nebulae: () => nebulae, census: () => census }, 1.8);
+    stars = [{ id: 'edge', position: new THREE.Vector3(0, 0, 0), radius: 0.2720128005904158, dim: false }];
+    expect(boundaryPicker.star_under({ clientX: 221, clientY: 200 }, false)).toBe('edge');
+  });
 });
 
 describe('the order of what is picked', () => {

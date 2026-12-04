@@ -168,7 +168,7 @@ export class Picker {
     const screen: ScreenProjector = (p: THREE.Vector3): ScreenPoint | null =>
       screenPoint_project(p, v, e, bounds);
     const floor: number = touch ? TOUCH_REACH_PX : CURSOR_REACH_PX;
-    const hit: string | null = starBest_pick(stars, screen, floor, this.starGlow * perUnit, px, py);
+    const hit: string | null = starBest_pick(stars, screen, floor, this.starGlow, perUnit, px, py);
     if (hit !== null) return hit;
     return nebula_pick(nebulae, screen, perUnit, px, py);
   }
@@ -216,7 +216,8 @@ function screenPoint_project(
  * @param stars - The stars.
  * @param screen - Projects a point to the canvas.
  * @param floor - Minimum pixel reach.
- * @param glowPerUnit - Drawn glow pixels per radius at unit depth.
+ * @param starGlow - How far a star's glow reaches, in radii.
+ * @param perUnit - Pixels per unit at unit depth.
  * @param px - Pointer x in canvas pixels.
  * @param py - Pointer y in canvas pixels.
  * @returns The nearest star's id, or null.
@@ -225,7 +226,8 @@ function starBest_pick(
   stars: Iterable<PickStar>,
   screen: ScreenProjector,
   floor: number,
-  glowPerUnit: number,
+  starGlow: number,
+  perUnit: number,
   px: number,
   py: number,
 ): string | null {
@@ -235,7 +237,7 @@ function starBest_pick(
     if (star.dim) continue;
     const hit = screen(star.position);
     if (hit === null) continue;
-    const reach: number = Math.max(floor, (glowPerUnit * star.radius) / hit.depth);
+    const reach: number = Math.max(floor, (starGlow * star.radius * perUnit) / hit.depth);
     const distance: number = Math.hypot(hit.x - px, hit.y - py);
     if (distance > reach) continue;
     const score: number = distance / reach;

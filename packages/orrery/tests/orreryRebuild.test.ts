@@ -96,15 +96,17 @@ describe('Orrery.rebuild and dispose', () => {
     // Ranked strategy (default)
     orrery.graph_set(smallGraph);
     expect(orrery.state_get()['nodes']).toBe(2);
+    expect(orrery.positions_get()).toEqual({ a: [0, 1.3, 0], b: [0, -1.3, 0] });
 
     // Switch to molecule strategy (small graph -> immediate settle)
     orrery.strategy_set('molecule');
     expect(orrery.strategy_get()).toBe('molecule');
-    expect(Object.keys(orrery.positions_get())).toEqual(['a', 'b']);
+    expect(orrery.positions_get()).toEqual({ a: [-0, 3.87, -0], b: [0, -3.87, 0] });
 
     // Hold mode when all nodes already stand: settle.moving === 0
     orrery.palette_refresh();
     expect(orrery.state_get()['meshes']).toBe(2);
+    expect(orrery.positions_get()).toEqual({ a: [-0, 3.87, -0], b: [0, -3.87, 0] });
 
     // 2D projection and census toggle
     orrery.projection_set('2d');

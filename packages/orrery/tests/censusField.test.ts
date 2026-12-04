@@ -126,7 +126,19 @@ describe('CensusField', () => {
     const cyclic: CensusNode[] = [
       { id: 'a', position: new THREE.Vector3(0, 0, 0), radius: 0.5, count: 2, color: c(), dim: false, ember: false, state: 'done', parents: ['b', 'missing'] },
       { id: 'b', position: new THREE.Vector3(0, 2, 0), radius: 0.5, count: 2, color: c(), dim: false, ember: false, state: 'failed', parents: ['a'] },
-      { id: 'orphan', position: new THREE.Vector3(0, 4, 0), radius: 0.5, count: 1, color: c(), dim: false, ember: false, state: 'done', parents: ['a'] },
+      {
+        id: 'orphan',
+        position: new THREE.Vector3(0, 4, 0),
+        radius: 0.5,
+        count: 1,
+        color: c(),
+        dim: false,
+        ember: false,
+        get state(): CensusNode['state'] {
+          throw new Error('ghost child with no shell points must not read state');
+        },
+        parents: ['a'],
+      },
     ];
     const shells = new Map<string, THREE.Vector3[]>([
       ['a', [new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0)]],

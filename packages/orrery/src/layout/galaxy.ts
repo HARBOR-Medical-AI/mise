@@ -73,8 +73,9 @@ export function galaxy_layout(
   const sim: SimNode[] = galaxyNodes_build(nodes, start);
   const links: GalaxyLink[] = galaxyLinks_build(nodes);
   const radiusOf: Map<string, number> = new Map(nodes.map((node: HierarchyNode): [string, number] => [node.id, node.radius]));
+  const anyFrozen: boolean = sim.some((body: SimNode): boolean => body.fx !== undefined);
   if (!sim.every((body: SimNode): boolean => body.fx !== undefined)) {
-    galaxy_settle(sim, links, radiusOf, physics, unseeded, onProgress);
+    galaxy_settle(sim, links, radiusOf, physics, anyFrozen, unseeded, onProgress);
   }
   const positions: HierarchyPositions = {};
   for (const body of sim) positions[body.id] = [body.x ?? 0, body.y ?? 0, body.z ?? 0];
@@ -123,6 +124,7 @@ function galaxyLinks_build(nodes: ReadonlyArray<HierarchyNode>): GalaxyLink[] {
  * @param links - The simulation links.
  * @param radiusOf - Each node's radius by id.
  * @param physics - The physics terms.
+ * @param anyFrozen - Whether any simulation body is pinned at its seed.
  * @param unseeded - Whether the space started from spokes rather than full seeds.
  * @param onProgress - Progress callback.
  */
@@ -131,10 +133,10 @@ function galaxy_settle(
   links: GalaxyLink[],
   radiusOf: ReadonlyMap<string, number>,
   physics: HierarchyPhysics,
+  anyFrozen: boolean,
   unseeded: boolean,
   onProgress: (fraction: number) => void,
 ): void {
-  const anyFrozen: boolean = sim.some((body: SimNode): boolean => body.fx !== undefined);
   const simulation = forceSimulation(sim, 3)
     .force('link', forceLink(links).id((d: ResolvedEndpoint) => d.id).distance(
       physics.link

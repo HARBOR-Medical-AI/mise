@@ -57,12 +57,12 @@ export function bodies_draw(placed: ReadonlyArray<PlacedNode>, palette: Palette,
   const byId: Map<string, PlacedNode> = new Map(placed.map((p: PlacedNode) => [p.node.id, p]));
   const childrenOf: Map<string, PlacedNode[]> = childrenByParent_index(placed);
   const starred: StarEntry[] = [];
-  for (const item of placed) {
-    if (item.node.caption !== undefined) {
-      nodeCaption_draw(item, item.node.caption, childrenOf, palette, ports);
+  for (const { node, position, radius } of placed) {
+    if (node.caption !== undefined) {
+      nodeCaption_draw(node, position, radius, node.caption, childrenOf, palette, ports);
     }
-    if (item.node.ghost === true && item.node.halo !== true) continue;
-    body_draw(item, starred, palette, ports);
+    if (node.ghost === true && node.halo !== true) continue;
+    body_draw(node, position, radius, starred, palette, ports);
   }
   return { starred, byId };
 }
@@ -97,20 +97,23 @@ function heldCentre_compute(children: ReadonlyArray<PlacedNode>): THREE.Vector3 
 /**
  * Draws a placed node's caption above its sphere, halo, or held children's centre.
  *
- * @param item - The placed node with a caption.
+ * @param node - The placed node with a caption.
+ * @param position - Where the node stands.
+ * @param radius - The node's sphere radius.
  * @param caption - The caption text.
  * @param childrenOf - Children indexed by parent id.
  * @param palette - The colours.
  * @param ports - The draw ports.
  */
 function nodeCaption_draw(
-  item: PlacedNode,
+  node: SpaceNode,
+  position: THREE.Vector3,
+  radius: number,
   caption: string,
   childrenOf: ReadonlyMap<string, PlacedNode[]>,
   palette: Palette,
   ports: DrawPorts,
 ): void {
-  const { node, position, radius } = item;
   // A ghost's words stand over what it holds: the layout parks the
   // anchor itself wherever its pulls cancel, often between clouds.
   const held: THREE.Vector3 | null = node.ghost === true ? heldCentre_compute(childrenOf.get(node.id) ?? []) : null;
@@ -121,13 +124,21 @@ function nodeCaption_draw(
 /**
  * Draws one non-ghost body as a nebula, star, halo, or sphere/disc.
  *
- * @param item - The placed node.
+ * @param node - The placed node.
+ * @param position - Where the node stands.
+ * @param radius - The node's sphere radius.
  * @param starred - Star batch accumulator.
  * @param palette - The colours.
  * @param ports - The draw ports.
  */
-function body_draw(item: PlacedNode, starred: StarEntry[], palette: Palette, ports: DrawPorts): void {
-  const { node, position, radius } = item;
+function body_draw(
+  node: SpaceNode,
+  position: THREE.Vector3,
+  radius: number,
+  starred: StarEntry[],
+  palette: Palette,
+  ports: DrawPorts,
+): void {
   if (ports.starring && node.solid !== true) {
     if (node.halo === true) {
       // A cluster's handle while the scene draws stars: a soft glow at its
@@ -184,7 +195,7 @@ interface ThreadBatch {
  * @param byId - Placed nodes by id.
  * @returns Depth of a node by id.
  */
-function placedDepth_reader(byId: ReadonlyMap<string, PlacedNode>): (id: string) => number {
+function placedDepth_reader(byId: ReadonlyMap<string, PlacedNode>): (id: string, seen?: Set<string>) => number {
   const depth: Map<string, number> = new Map();
   const depth_compute = (id: string, seen: Set<string> = new Set()): number => {
     const known: number | undefined = depth.get(id);
@@ -197,7 +208,7 @@ function placedDepth_reader(byId: ReadonlyMap<string, PlacedNode>): (id: string)
     depth.set(id, d);
     return d;
   };
-  return (id: string): number => depth_compute(id);
+  return depth_compute;
 }
 
 /**
@@ -240,33 +251,37 @@ function thread_append(
  * Draws a single parent or join edge as either a solid dimmed sphere line or a star thread.
  *
  * @param item - The child placed node.
+ * @param node - The child node captured from `item`.
+ * @param position - The child position captured from `item`.
  * @param parent - The parent placed node.
  * @param parentId - The parent node's id.
- * @param color - The edge hue.
+ * @param palette - The colours.
  * @param join - Whether the edge is a join.
  * @param batch - The thread batch.
  * @param ports - The draw ports.
  */
 function edge_route(
   item: PlacedNode,
+  node: SpaceNode,
+  position: THREE.Vector3,
   parent: PlacedNode,
   parentId: string,
-  color: THREE.Color,
+  palette: Palette,
   join: boolean,
   batch: ThreadBatch,
   ports: DrawPorts,
 ): void {
-  if (join && item.node.joinFaint === true) {
-    thread_append(batch, parent.position, item.position, color, true, item.node, parentId, ports);
+  if (join && node.joinFaint === true) {
+    thread_append(batch, parent.position, position, palette.join, true, node, parentId, ports);
     return;
   }
-  const dim: boolean = item.node.dim === true || parent.node.dim === true;
+  const dim: boolean = node.dim === true || parent.node.dim === true;
   const bothSolid: boolean = (!ports.starring || item.node.solid === true) && (!ports.starring || parent.node.solid === true);
   if (bothSolid) {
-    if (!ports.starring && dim) ports.spheres.edge_add(parentId, item.node.id, parent.position, item.position, color, join, dim);
+    if (!ports.starring && dim) ports.spheres.edge_add(parentId, node.id, parent.position, position, join ? palette.join : palette.edge, join, dim);
     return;
   }
-  thread_append(batch, parent.position, item.position, color, dim, item.node, parentId, ports);
+  thread_append(batch, parent.position, position, join ? palette.join : palette.edge, dim, node, parentId, ports);
 }
 
 /**
@@ -291,17 +306,18 @@ export function edges_draw(placed: ReadonlyArray<PlacedNode>, byId: ReadonlyMap<
     depthOf: placedDepth_reader(byId),
   };
   for (const item of placed) {
-    if (item.node.ghost === true) continue;
-    for (const parentId of item.node.parentIds) {
+    const { node, position } = item;
+    if (node.ghost === true) continue;
+    for (const parentId of node.parentIds) {
       const parent: PlacedNode | undefined = byId.get(parentId);
       if (parent !== undefined && parent.node.ghost !== true) {
-        edge_route(item, parent, parentId, palette.edge, false, batch, ports);
+        edge_route(item, node, position, parent, parentId, palette, false, batch, ports);
       }
     }
-    for (const joinId of item.node.joinParentIds) {
+    for (const joinId of node.joinParentIds) {
       const parent: PlacedNode | undefined = byId.get(joinId);
       if (parent !== undefined) {
-        edge_route(item, parent, joinId, palette.join, true, batch, ports);
+        edge_route(item, node, position, parent, joinId, palette, true, batch, ports);
       }
     }
   }
