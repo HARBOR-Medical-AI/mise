@@ -74,6 +74,8 @@ describe('pipeline_resolve memo', () => {
     expect(first.ok && second.ok && byId.ok).toBe(true);
     expect(made.getPipelines).toHaveBeenCalledTimes(1);
     expect(made.getPipeline).not.toHaveBeenCalled();
+    // Both specifiers are kept, the name and the id.
+    expect(pipelineRecord_recall(made.client, 'Foo')?.id).toBe(7);
     expect(pipelineRecord_recall(made.client, '7')?.name).toBe('Foo');
   });
 

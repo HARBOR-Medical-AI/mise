@@ -15,8 +15,8 @@ jest.mock('@fnndsc/cumin', () => {
 });
 
 describe('files_cp', () => {
-  const files_copy = jest.fn();
-  const files_copyRecursively = jest.fn();
+  const fileCopy_stub = jest.fn();
+  const treeCopy_stub = jest.fn();
   const files_listAll = salsa.files_listAll as jest.Mock;
   const path_resolveChrisFs = jest.spyOn(cliUtils, 'path_resolveChrisFs');
 
@@ -51,8 +51,8 @@ describe('files_cp', () => {
         ? dest + '/' + src.split('/').pop()
         : dest;
       const copied: boolean = options.recursive
-        ? await files_copyRecursively(src, finalDest)
-        : await files_copy(src, finalDest);
+        ? await treeCopy_stub(src, finalDest)
+        : await fileCopy_stub(src, finalDest);
       return copied ? { ok: true, value: true } : { ok: false, errno: 'EIO' };
     });
   });
@@ -64,12 +64,12 @@ describe('files_cp', () => {
       }
       return { tableData: [] };
     });
-    files_copy.mockResolvedValue(true);
+    fileCopy_stub.mockResolvedValue(true);
 
     const success = await files_cp('/home/rudolphpienaar/uploads/file.txt', '/home/rudolphpienaar/up2', {});
 
     expect(success).toBe(true);
-    expect(files_copy).toHaveBeenCalledWith(
+    expect(fileCopy_stub).toHaveBeenCalledWith(
       '/home/rudolphpienaar/uploads/file.txt',
       '/home/rudolphpienaar/up2/file.txt'
     );
@@ -86,7 +86,7 @@ describe('files_cp', () => {
     const success = await files_cp('/home/uploads', '/home/target', {});
 
     expect(success).toBe(false);
-    expect(files_copyRecursively).not.toHaveBeenCalled();
+    expect(treeCopy_stub).not.toHaveBeenCalled();
     expect((cumin as any).errorStack.stack_push).toHaveBeenCalled();
   });
 
@@ -100,12 +100,12 @@ describe('files_cp', () => {
       }
       return { tableData: [] };
     });
-    files_copyRecursively.mockResolvedValue(true);
+    treeCopy_stub.mockResolvedValue(true);
 
     const success = await files_cp('/home/uploads', '/home/rudolphpienaar/up2', { recursive: true });
 
     expect(success).toBe(true);
-    expect(files_copyRecursively).toHaveBeenCalledWith(
+    expect(treeCopy_stub).toHaveBeenCalledWith(
       '/home/uploads',
       '/home/rudolphpienaar/up2/uploads'
     );

@@ -8,6 +8,9 @@
  * downstream needs to know; and carrying none of the original, which for a
  * seven-digit record number means a salt rather than a bare digest.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, it, expect } from '@jest/globals';
 import {
   date_convertToMonth,
@@ -121,6 +124,15 @@ describe('every field the roster names', () => {
     InstitutionName: 'BOSTON CHILDRENS',
     InstitutionAddress: '300 LONGWOOD AVE',
   };
+
+  it('has a sample here, so a field added to the roster is a field this notices', () => {
+    // The roster is read from the module's own text: it is private there, and a test-only export of it would be dead code.
+    const source: string = readFileSync(join(__dirname, '../src/pacs/anonymise.ts'), 'utf8');
+    const roster: string = source.slice(source.indexOf('const STAND_INS'), source.indexOf('\n};', source.indexOf('const STAND_INS')));
+    const fields: string[] = [...roster.matchAll(/^ {2}(\w+):/gm)].map((match: RegExpMatchArray): string => match[1] as string);
+    expect(fields.length).toBeGreaterThan(0);
+    expect(fields.sort()).toEqual(Object.keys(SAMPLE).sort());
+  });
 
   for (const field of Object.keys(SAMPLE)) {
     it(`stands in for ${field}`, () => {

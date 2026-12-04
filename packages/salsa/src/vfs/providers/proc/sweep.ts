@@ -292,7 +292,7 @@ export async function procTopology_await(): Promise<void> {
  *
  * A full refresh returns feeds whose topology merits reload after the feed-index
  * comparison. Callers performing an explicit `proc refresh` can ignore that
- * result and run a global topology sweep; restored startup uses it to stay scoped.
+ * result and run a global topology sweep.
  *
  * @param feedID - One feed to force-refresh, or undefined for the full feed index.
  * @returns IDs whose topology is new, changed, or currently active.
