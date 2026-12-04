@@ -29,7 +29,7 @@ import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
 
-import { recordFile_writeAsync } from '@fnndsc/fond';
+import { recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
 
 import {
   procCache_get,
@@ -438,9 +438,15 @@ function shardReadFault_name(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Writes one mode-0600 JSON file through a same-directory atomic rename. */
-async function json_write(path: string, value: unknown): Promise<void> {
-  await recordFile_writeAsync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+/**
+ * Writes one mode-0600 JSON file through a same-directory atomic rename.
+ *
+ * @param path - The file.
+ * @param value - What it holds.
+ * @returns Whether the commit is confirmed on disk.
+ */
+async function json_write(path: string, value: unknown): Promise<RecordWrite> {
+  return recordFile_writeAsync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 });
 }
 
 /** Ensures the checkpoint directory exists, private to the user. */
@@ -637,17 +643,19 @@ function roster_isConsistent(): boolean {
  *
  * @param identity - Canonical ChRIS identity string.
  * @param root - Checkpoint directory override.
- * @returns Promise resolved after the file is durable in place; resolves
- *   without writing when the roster is inconsistent.
+ * @returns True once the roster is written and its commit confirmed on disk;
+ *   false when nothing was written (the roster inconsistent, another
+ *   identity's) or the commit is unconfirmed, and then the cache is not
+ *   marked checkpointed.
  */
 export async function procCheckpointRoster_save(
   identity: string,
   root: string = procCheckpointRoot_get(),
-): Promise<void> {
+): Promise<boolean> {
   // Written only by the session's own identity's work: what other work sees of the tree is not its to save
   // under this name.
-  if (!identityCache_usable()) return;
-  if (!roster_isConsistent()) return;
+  if (!identityCache_usable()) return false;
+  if (!roster_isConsistent()) return false;
   const dir: string = procCheckpointDir_get(identity, root);
   const cache = procCache_get();
   // What is written is the roster as it stands now, taken before anything is waited for: a change of
@@ -661,8 +669,12 @@ export async function procCheckpointRoster_save(
     unseen: cache.unseen_get(),
   };
   await dir_ensure(dir);
-  await json_write(join(dir, ROSTER_FILE), file);
+  const written: RecordWrite = await json_write(join(dir, ROSTER_FILE), file);
+  // A roster in place but not confirmed on disk may come back as the one before after a crash: the cache is
+  // not called checkpointed on it.
+  if (!written.durable) return false;
   if (began === identityEpoch_get()) cache.checkpoint_mark(file.writtenAt);
+  return true;
 }
 
 /**
@@ -703,7 +715,9 @@ export async function procCheckpointFeed_save(
 
 /**
  * Saves the whole process cache: the roster and every feed shard, removing
- * shards for feeds no longer in the roster.
+ * shards for feeds no longer in the roster once that roster is confirmed on
+ * disk (an unconfirmed one may come back as the one before, which still
+ * names them).
  *
  * @param identity - Canonical ChRIS identity string.
  * @param root - Checkpoint directory override.
@@ -720,13 +734,13 @@ export async function procCheckpoint_save(
   const cache = procCache_get();
   const began: number = identityEpoch_get();
   const wanted: Set<number> = new Set(cache.shardedFeedIDs_get());
-  await procCheckpointRoster_save(identity, root);
+  const confirmed: boolean = await procCheckpointRoster_save(identity, root);
   for (const feedID of wanted) {
     // The identity changed part-way: the rest of the tree is the next identity's, and none of it is written here.
     if (began !== identityEpoch_get()) return;
     await procCheckpointFeed_save(identity, feedID, root);
   }
-  if (began !== identityEpoch_get()) return;
+  if (began !== identityEpoch_get() || !confirmed) return;
   for (const name of await fs.readdir(dir)) {
     const match: RegExpMatchArray | null = SHARD_PATTERN.exec(name);
     if (match && !wanted.has(Number(match[1]))) await fs.rm(join(dir, name), { force: true });

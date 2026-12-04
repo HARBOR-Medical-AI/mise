@@ -315,6 +315,33 @@ describe('the warm-up sweep', () => {
     }
   });
 
+  it('stays dirty after a write whose folder would not sync, and writes again though nothing is new', async () => {
+    file_write(CHRIS, [package_make(7, 'brainy')]);
+    registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }, { id: 8, name: 'newcomer' }]));
+    const promises = require('fs').promises;
+    const open = promises.open.bind(promises);
+    const rename = promises.rename.bind(promises);
+    let renames: number = 0;
+    const renameSpy = jest.spyOn(promises, 'rename').mockImplementation(async (from: unknown, to: unknown) => { renames++; await rename(from, to); });
+    const folderSync = jest.spyOn(promises, 'open').mockImplementation(async (at: unknown, ...rest: unknown[]) => {
+      if (require('fs').statSync(String(at), { throwIfNoEntry: false })?.isDirectory()) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return open(at, ...rest);
+    });
+    try {
+      await store.pipelinePackages_sweep(root);
+      expect(await savedIds_read(CHRIS)).toEqual([7, 8]);
+      expect(renames).toBe(1);
+      folderSync.mockRestore();
+      await store.pipelinePackages_sweep(root);
+      expect(renames).toBe(2);
+      await store.pipelinePackages_sweep(root);
+      expect(renames).toBe(2);
+    } finally {
+      folderSync.mockRestore();
+      renameSpy.mockRestore();
+    }
+  });
+
   it('picks up a pipeline registered after the file was written', async () => {
     file_write(CHRIS, [package_make(7, 'brainy')]);
     registry.mockResolvedValue(listed([{ id: 7, name: 'brainy' }]));

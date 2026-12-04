@@ -36,7 +36,7 @@ import {
   type PipelineRegistryRead,
   type Result,
 } from '@fnndsc/cumin';
-import { recordFile_writeAsync } from '@fnndsc/fond';
+import { recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
 import { pipelineManifestForPipeline_get, type PipelineManifest } from './manifest.js';
 
 /** One durably cached registered pipeline: identity plus manifest. */
@@ -277,8 +277,9 @@ async function packagesStore_fill(holding: StoreHolding, root: string): Promise<
  *
  * @param key - The identity.
  * @param root - Store directory override (tests).
+ * @returns Whether the commit is confirmed on disk.
  */
-async function packages_save(key: string, root: string = packagesRoot_get()): Promise<void> {
+async function packages_save(key: string, root: string = packagesRoot_get()): Promise<RecordWrite> {
   // One absolute path for the write, the rename and the cleanup alike, whatever the working directory does meanwhile.
   const path: string = resolve(pipelinePackagesPath_get(key, root));
   const file: PackagesFile = {
@@ -289,7 +290,7 @@ async function packages_save(key: string, root: string = packagesRoot_get()): Pr
   };
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
   // The one writer of a session's records: a failed write leaves the old file and no temporary.
-  await recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
+  return recordFile_writeAsync(path, `${JSON.stringify(file)}\n`, { mode: 0o600 });
 }
 
 /**
@@ -365,8 +366,10 @@ async function store_publish(holding: StoreHolding, pass: Map<number, PipelinePa
   }
   holding.whole = true;
   if (!holding.dirty) return;
-  await packages_save(holding.key, root);
-  holding.dirty = false;
+  const written: RecordWrite = await packages_save(holding.key, root);
+  // A file in place but not confirmed on disk may come back as the one before after a crash: the store stays
+  // dirty, and the next sweep writes it again.
+  holding.dirty = !written.durable;
 }
 
 /**
