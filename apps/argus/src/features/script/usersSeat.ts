@@ -127,7 +127,7 @@ export class UsersSeat {
     const { name, email, passwordFile } = this.userForm;
     // A refusal the line would meet, when the screen can know it, is said on ADD before the press (a-change-is-a-loop, clause 2).
     const chrisWhy: string | null = this.face.userAddChris_why(on);
-    const refusal: string | null = name === '' ? 'NAME' : !USER_NAME.test(name) ? 'NAME IS 4–32 OF A-Z 0-9 . @ + - _' : email === '' ? 'EMAIL' : !EMAIL.test(email) ? 'EMAIL IS AN ADDRESS' : step.lines.some((line: ScriptLine): boolean => line_parse(line.text).subject === name) ? 'ALREADY A LINE' : chrisWhy;
+    const refusal: string | null = name === '' ? 'NAME' : !USER_NAME.test(name) ? 'NAME IS 4–32 OF A-Z 0-9 . @ + - _, NOT LEADING - OR @' : email === '' ? 'EMAIL' : !EMAIL.test(email) ? 'EMAIL IS AN ADDRESS' : step.lines.some((line: ScriptLine): boolean => line_parse(line.text).subject === name) ? 'ALREADY A LINE' : chrisWhy;
     const line: string = userLine_build(name || '<name>', email || '<email>', passwordFile, on);
     // The door's hold comes before the form's: in a READ session that cannot be raised ADD is refused whatever the form holds; one that can asks first.
     const doorHold: ReadHold = this.face.hold_derive('chris user add');

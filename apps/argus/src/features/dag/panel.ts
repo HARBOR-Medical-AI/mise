@@ -15,7 +15,7 @@
  *
  * @module
  */
-import { dagStatus_isLive, feedId_parse, feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
+import { feedId_parse, feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
 
 import type { DagFace, DagPanelHandlers } from './face.js';
 import { FeedFrame, type FeedFrameFacts } from './feedFrame.js';
@@ -48,6 +48,30 @@ const ROSTER_TICK_MS: number = 60_000;
  * terminal.
  */
 const ROSTER_LIVE_TICK_MS: number = 10_000;
+
+/**
+ * The statuses a roster row wears while its feed still has work to do. A
+ * feed's status is the daemon's summary of its jobs (`running` while any is
+ * created, scheduled or started), not a node's status, so it is read here
+ * and not by menu's node predicates.
+ */
+const FEED_LIVE_STATUSES: ReadonlySet<string> = new Set(['running', 'scheduled', 'created', 'started']);
+
+/**
+ * How long the roster waits before it re-asks: the live beat while any row's
+ * feed is still working, the slow one once every row is done.
+ *
+ * @param roster - The rows last shown.
+ * @returns The interval in milliseconds.
+ *
+ * @example
+ * ```ts
+ * rosterTick_ms([{ status: 'running' } as FeedListEntry]); // 10_000
+ * ```
+ */
+export function rosterTick_ms(roster: ReadonlyArray<Pick<FeedListEntry, 'status'>>): number {
+  return roster.some((feed: Pick<FeedListEntry, 'status'>): boolean => FEED_LIVE_STATUSES.has(feed.status)) ? ROSTER_LIVE_TICK_MS : ROSTER_TICK_MS;
+}
 
 /** What a graph's mode blocks read, lower-cased; empty when a block is absent. */
 export interface DagViewModes {
@@ -277,8 +301,7 @@ export class DagPanel {
     this.rosterTimer = setInterval((): void => {
       if (!this.feedList.isConnected || !this.rosterShown) return;
       if (this.rosterPending || document.visibilityState !== 'visible') return;
-      const live: boolean = this.lastRoster.some((feed: FeedListEntry): boolean => dagStatus_isLive(feed.status));
-      const due: number = live ? ROSTER_LIVE_TICK_MS : ROSTER_TICK_MS;
+      const due: number = rosterTick_ms(this.lastRoster);
       if (Date.now() - this.rosterAskedAt < due) return;
       this.rosterAskedAt = Date.now();
       this.handlers.command_run('proc feeds');

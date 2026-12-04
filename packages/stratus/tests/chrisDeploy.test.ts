@@ -381,6 +381,7 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     await chris_run(context, ['deploy', 'store', '--profile', 'minimal']);
     expect((await chris_run(context, ['user', 'add', 'jorge'])).renderedErr).toContain('jorge: --email <address> is needed');
     expect((await chris_run(context, ['user', 'add', 'jo', '--email', 'jo@example.org'])).renderedErr).toContain('jo: a user name is 4 to 32');
+    expect((await chris_run(context, ['user', 'add', '@jorge', '--email', 'jo@example.org'])).renderedErr).toContain('@jorge: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @');
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'not-an-address'])).renderedErr).toContain('not an email address');
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--on', 'nowhere'])).renderedErr).toContain('--on nowhere: no such VM');
     expect((await chris_run(context, ['user'])).renderedErr).toContain('chris: user: missing operand <action>; usage: chris user');

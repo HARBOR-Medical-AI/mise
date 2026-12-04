@@ -225,7 +225,7 @@ function chrisTarget_pick(context: ChrisCommandContext, on: string | undefined):
  * @returns The envelope.
  */
 async function chrisUserAdd_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const email: string | undefined = options.get('--email');
   if (email === undefined) return envelope_error('', undefined, `chris user add: ${username}: --email <address> is needed (CUBE makes no account without one)\n`);
   if (!EMAIL.test(email)) return envelope_error('', undefined, `chris user add: --email ${email}: not an email address\n`);
@@ -307,7 +307,7 @@ function groups_read(value: string | undefined): { groups: string[] } | { error:
  */
 async function chrisUserMod_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
   if (options.has('--password-file')) return envelope_error('', undefined, 'chris user mod: --password-file: unknown option (--email, --groups, --on): chris passwd changes a password\n');
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const email: string | undefined = options.get('--email');
   if (email !== undefined && !EMAIL.test(email)) return envelope_error('', undefined, `chris user mod: --email ${email}: not an email address\n`);
   const named: string | undefined = options.get('--groups');
@@ -418,7 +418,7 @@ async function chrisPlugin_run(context: ChrisCommandContext, source: string | un
  */
 async function chrisPasswd_run(context: ChrisCommandContext, user: string | undefined, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
   const username: string = user ?? CHRIS_ADMIN;
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _\n`);
+  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
   const target = chrisTarget_pick(context, options.get('--on'));
   if ('error' in target) return envelope_error('', undefined, `chris passwd: ${target.error}\n`);
   const record: VmRecord | null = context.vms.record_read(target.vm);
@@ -638,7 +638,7 @@ const CHRIS_GRAMMAR = {
       summary: 'Make an account on a ChRIS this stratus deployed, or change its email or groups',
       operands: [
         { name: 'action', kind: 'enum', values: ['add', 'mod'], summary: 'add makes the account; mod changes its email or groups' },
-        { name: 'name', kind: 'word', summary: 'The account: 4 to 32 letters, digits or . @ + - _' },
+        { name: 'name', kind: 'word', summary: 'The account: 4 to 32 letters, digits or . @ + - _, not beginning with - or @' },
       ],
       options: {
         email: { long: 'email', summary: 'Its email address (add needs one)', value: { name: 'address', kind: 'word' } },

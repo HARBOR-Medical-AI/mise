@@ -826,7 +826,7 @@ describe('the VM controller', () => {
     // all_users is shown as every account's, never a button; the groups CUBE holds beside it are the choice.
     expect([...screen.root.querySelectorAll<HTMLElement>('.vm-account-groups .tdc-family')].map((pill) => `${pill.textContent}${pill.tagName === 'BUTTON' ? '' : ' (fixed)'}`)).toEqual(['all_users (fixed)', 'pacs_users']);
     type('name', 'ana');
-    expect(changeLines(screen.root)).toContain('add user ana · groups all_users · not applied: a name is 4 to 32 letters, digits or . @ + - _');
+    expect(changeLines(screen.root)).toContain('add user ana · groups all_users · not applied: a name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @');
     type('name', 'ana.lima');
     type('email', 'j@example.org');
     expect(changeLines(screen.root)).toContain('add user ana.lima · groups all_users · not applied: j@example.org is jennings\'s already');

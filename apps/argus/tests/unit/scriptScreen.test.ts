@@ -864,6 +864,10 @@ describe('the script screen', () => {
     expect(screen.root.querySelectorAll('.ss-users .ss-line').length).toBe(1);
     expect(button_named(screen.root, 'ADD · NAME')?.disabled).toBe(true);
     const name: HTMLInputElement = screen.root.querySelector('#ss-user-name') as HTMLInputElement;
+    // A name is an operand on `chris user add`: one that begins with a dash would read as an option there, so ADD is never offered for it.
+    name.value = '--on';
+    name.dispatchEvent(new Event('input'));
+    expect(button_named(screen.root, 'ADD · NAME IS 4–32 OF A-Z 0-9 . @ + - _, NOT LEADING - OR @')?.disabled).toBe(true);
     name.value = 'jennings';
     name.dispatchEvent(new Event('input'));
     expect(button_named(screen.root, 'ADD · EMAIL')?.disabled).toBe(true);

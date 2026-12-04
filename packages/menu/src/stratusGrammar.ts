@@ -40,8 +40,12 @@ export const SSH_USER_RESERVED: ReadonlyArray<string> = ['root', 'ubuntu'];
 /** One OpenSSH public key line. */
 export const SSH_KEY_LINE: RegExp = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]{16,}( [^\n]*)?$/;
 
-/** A user name CUBE takes: four to thirty-two of Django's letters, never a comma or a slash. */
-export const USER_NAME: RegExp = /^[A-Za-z0-9_.@+-]{4,32}$/;
+/**
+ * A user name CUBE takes: four to thirty-two of Django's letters, never a comma or a slash,
+ * and never beginning with `-` or `@`: a name is an operand on `chris user add`, and a
+ * leading dash would read as an option there.
+ */
+export const USER_NAME: RegExp = /^[A-Za-z0-9_.+][A-Za-z0-9_.@+-]{3,31}$/;
 
 /** An email address, as far as a command line can tell; never a comma (a `--groups`-style list would split it). */
 export const EMAIL: RegExp = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;

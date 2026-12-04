@@ -63,6 +63,13 @@ describe('CUBE account words', () => {
     expect(USER_NAME.test('ab')).toBe(false);
     expect(USER_NAME.test('a'.repeat(33))).toBe(false);
     expect(USER_NAME.test('al ice')).toBe(false);
+    // A name is an operand on `chris user add`: a leading dash would read as an option.
+    expect(USER_NAME.test('--on')).toBe(false);
+    expect(USER_NAME.test('-abcd')).toBe(false);
+    expect(USER_NAME.test('@abcd')).toBe(false);
+    expect(USER_NAME.test('a-bc')).toBe(true);
+    expect(USER_NAME.test('_abc')).toBe(true);
+    expect(USER_NAME.test('a'.repeat(32))).toBe(true);
   });
 
   it('refuses a comma in an e-mail — the users seat once took one', () => {

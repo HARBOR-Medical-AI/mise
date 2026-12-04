@@ -44,7 +44,11 @@ describe("cumin's mirrors of menu's feed grammar", () => {
   });
 
   it('read the same feed id off a feed data path', () => {
-    for (const path of ['/home/chris/feeds/feed_12', '/home/chris/feeds/feed_12/pl-dircopy_3/data', '/home/chris/uploads']) {
+    const paths: string[] = [
+      '/home/chris/feeds/feed_12', '/home/chris/feeds/feed_12/pl-dircopy_3/data', '/home/chris/uploads', '/proc/jobs/feed_12/pl-a_5',
+      '/home/u/data/feed_7', '/x/feed_7/feeds/feed_3/pl-a_5', 'feed_9', 'feed_9/', 'feed_9/pl-a_5', '/home/chris/feeds/feed_12x',
+    ];
+    for (const path of paths) {
       expect(path_extractFeedID(path)).toBe(feedId_parse(path));
     }
   });

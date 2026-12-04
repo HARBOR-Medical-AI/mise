@@ -422,7 +422,7 @@ export function accountChanges_derive(held: ReadonlyArray<HeldAccount>, edits: R
   for (const draft of drafts) drafted.set(draft.name, (drafted.get(draft.name) ?? 0) + 1);
   for (const draft of drafts) {
     const groups: string = groupsWord_derive(draft.groups);
-    const why: string | null = draft.name === '' ? 'a name' : !USER_NAME.test(draft.name) ? 'a name is 4 to 32 letters, digits or . @ + - _'
+    const why: string | null = draft.name === '' ? 'a name' : !USER_NAME.test(draft.name) ? 'a name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @'
       : names.has(draft.name) ? `${draft.name} is an account already` : (drafted.get(draft.name) ?? 0) > 1 ? `${draft.name} is written twice`
         : draft.email === '' ? 'an email' : !EMAIL.test(draft.email) ? `${draft.email} is not an email address`
           : emailOwner(draft.email, draft.name) !== undefined ? `${draft.email} is ${emailOwner(draft.email, draft.name) ?? ''}'s already` : null;
