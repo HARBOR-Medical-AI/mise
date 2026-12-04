@@ -5,7 +5,7 @@
     "sonarjs/cognitive-complexity": 95
   },
   "apps/porter": {
-    "complexity": 7,
+    "complexity": 6,
     "sonarjs/cognitive-complexity": 6
   },
   "packages/brasa": {

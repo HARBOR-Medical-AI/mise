@@ -94,7 +94,10 @@ export interface GrepAsk {
  *
  * @example
  * ```ts
- * const layout: GrepLayout = { ...GREP_LAYOUT_PLAIN, lineNumber: true, after: 2 };
+ * const layout: GrepLayout = {
+ *   lineNumber: true, filesWithMatches: false, onlyMatching: false, noFilename: false, withFilename: false, recursive: false,
+ *   after: 2, before: undefined, context: undefined, color: undefined,
+ * };
  * ```
  */
 export interface GrepLayout {
@@ -427,7 +430,7 @@ interface GrepAnswer {
  *
  * @example
  * ```ts
- * textSources_grep(/b/, ask, GREP_LAYOUT_PLAIN, [{ name: null, text: 'a\nb\n' }], false).text; // 'b\n'
+ * textSources_grep(/b/, ask, layout, [{ name: null, text: 'a\nb\n' }], false).text; // 'b\n'
  * ```
  */
 export function textSources_grep(
