@@ -21,10 +21,9 @@
  * @module
  */
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
-import { recordFile_write } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_write } from '@fnndsc/fond';
 import { z } from 'zod';
 
 import { specYaml_parse, specYaml_render, type ClusterSpec } from './spec.js';
@@ -107,7 +106,7 @@ export interface TeardownRecord {
  * @returns `$XDG_STATE_HOME/stratus/clusters`, or `~/.local/state/stratus/clusters`.
  */
 export function clustersRoot_derive(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state'), 'stratus', 'clusters');
+  return path.join(xdgDir_resolve('state', env), 'stratus', 'clusters');
 }
 
 /**

@@ -32,9 +32,8 @@ import { randomBytes } from 'crypto';
 import { EventEmitter } from 'events';
 // The module object, read at each call, so a test's spy on a removal sees the runner.
 import fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
-import { recordFile_write, type RecordWrite } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_write, type RecordWrite } from '@fnndsc/fond';
 import { envelope_ok, taskState_isOver, type Task, type TaskProgress, type TaskState } from '@fnndsc/menu';
 import { ambient_publish } from './ambient.js';
 import { aside_await, surface_get } from './surface.js';
@@ -144,8 +143,7 @@ interface JobEntry {
  * @returns The folder.
  */
 export function jobsRoot_derive(backendId: string, env: NodeJS.ProcessEnv = process.env): string {
-  const state: string = env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state');
-  return path.join(state, backendId, 'jobs');
+  return path.join(xdgDir_resolve('state', env), backendId, 'jobs');
 }
 
 /** The folder each source keeps its runs' logs in, beside the records. */

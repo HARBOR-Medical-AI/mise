@@ -15,8 +15,8 @@
  * @module
  */
 import { readFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { xdgDir_resolve } from '@fnndsc/fond';
 
 /** The servers known to ignore description keys, when no file says otherwise. */
 const IGNORED_DEFAULT: Readonly<Record<string, ReadonlyArray<string>>> = {
@@ -30,7 +30,7 @@ const IGNORED_DEFAULT: Readonly<Record<string, ReadonlyArray<string>>> = {
  * @returns Server identifier to the keys it ignores.
  */
 export function ignoredKeys_read(env: NodeJS.ProcessEnv = process.env): Readonly<Record<string, ReadonlyArray<string>>> {
-  const file: string = path.join(env['XDG_CONFIG_HOME'] || path.join(os.homedir(), '.config'), 'mise', 'pacs.json');
+  const file: string = path.join(xdgDir_resolve('config', env), 'mise', 'pacs.json');
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
     const lists: unknown = (parsed as { ignoredKeys?: unknown }).ignoredKeys;

@@ -11,8 +11,8 @@
  */
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { xdgDir_resolve } from '@fnndsc/fond';
 import { z } from 'zod';
 
 import { keptRecordSchema, SpecStore, type DeclareOptions, type KeptRecord } from '../kept/specStore.js';
@@ -110,7 +110,7 @@ export const VM_USER: string = 'ubuntu';
  * @returns `$XDG_STATE_HOME/stratus/vms`.
  */
 export function vmsRoot_derive(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state'), 'stratus', 'vms');
+  return path.join(xdgDir_resolve('state', env), 'stratus', 'vms');
 }
 
 /** A deploy's record as a keep holds it: the fields adoption hands the cache, by type; the rest kept. */

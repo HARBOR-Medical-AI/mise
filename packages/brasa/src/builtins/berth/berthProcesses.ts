@@ -31,9 +31,10 @@
  */
 import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { CONSOLE_ENV, TERMINAL_ID_ENV } from '@fnndsc/menu';
 
 /** The environment marks of a console terminal calypso starts. */
-const TERMINAL_MARKS: readonly string[] = ['CHELL_TERMINAL=', 'CHELL_CONSOLE='];
+const TERMINAL_MARKS: readonly string[] = [`${TERMINAL_ID_ENV}=`, `${CONSOLE_ENV}=`];
 
 /** The commands that are a shell a console terminal opens. */
 const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'fish', 'ksh', 'tcsh', 'csh']);

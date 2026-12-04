@@ -7,8 +7,10 @@
  *
  * @module
  */
-import * as os from 'os';
 import * as path from 'path';
+
+import { xdgDir_resolve } from '@fnndsc/fond';
+
 import { netSpecYaml_parse, netSpecYaml_render, type NetSpec } from './spec.js';
 import { keptRecordSchema, SpecStore, type KeptRecord } from '../kept/specStore.js';
 
@@ -51,7 +53,7 @@ export const NET_NAME: RegExp = /^[a-z]([a-z0-9-]{0,52}[a-z0-9])?$/;
  * @returns `$XDG_STATE_HOME/stratus/nets`, or `~/.local/state/stratus/nets`.
  */
 export function netsRoot_derive(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state'), 'stratus', 'nets');
+  return path.join(xdgDir_resolve('state', env), 'stratus', 'nets');
 }
 
 /** The networks this daemon builds, on its host. */

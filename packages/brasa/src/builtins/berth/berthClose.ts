@@ -49,7 +49,7 @@ import { posix } from 'node:path';
 
 import chalk from 'chalk';
 import { size_format } from '@fnndsc/fond';
-import { envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
+import { BERTH_IMAGE_ENV, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 
 import { exitCode_set } from '../../core/handlerRun.js';
 import { repl_confirm } from '../../core/question.js';
@@ -72,9 +72,6 @@ export const WORK_PLUGIN: string = 'pl-dsdircopy';
 
 /** The work node's title unless one is given. */
 export const WORK_TITLE: string = 'berth work';
-
-/** The environment variable naming the berth's image. */
-const BERTH_IMAGE_ENV: string = 'MISE_BERTH_IMAGE';
 
 /** The folder under the person's home the work is uploaded into, one folder per close. */
 const BERTH_FILES_FOLDER: string = 'berth';

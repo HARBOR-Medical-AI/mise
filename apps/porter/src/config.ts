@@ -9,11 +9,14 @@
  *
  * @module
  */
-import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
+import { dirname, join } from 'node:path';
+
+import { porterStateRoot_resolve } from '@fnndsc/calypso/berth';
+import { PORTER_DEFAULT_PORT, type PorterEnv as PorterDeployEnv } from '@fnndsc/menu';
+
 import { doorOrigins_resolve, type DoorOrigins } from './origin.js';
 
 /** Everything a porter needs to know, resolved. */
@@ -67,28 +70,8 @@ export interface PorterConfig {
   berths: { mode: 'local' } | { mode: 'launcher'; listen: string; secretFile: string };
 }
 
-/** The environment variables a porter reads, and no others. */
-export interface PorterEnv {
-  PORTER_CUBE_URL?: string;
-  PORTER_STATE_DIR?: string;
-  PORTER_HOST?: string;
-  PORTER_PORT?: string;
-  /** The proxies whose forwarded headers are believed, comma-separated; unset, none. */
-  PORTER_TRUSTED_PROXIES?: string;
-  /** The origins a browser reaches this door as, comma-separated; unset, only this machine's own names at the port. */
-  PORTER_PUBLIC_ORIGIN?: string;
-  PORTER_CHELL?: string;
-  PORTER_SECRET?: string;
-  PORTER_COOKIE_HOURS?: string;
-  PORTER_IDLE_HOURS?: string;
-  PORTER_TOKEN_DAYS?: string;
-  PORTER_TOKENS_FILE?: string;
-  PORTER_SOUNDS_DIR?: string;
-  PORTER_BERTHS?: string;
-  PORTER_LAUNCHER?: string;
-  PORTER_LAUNCHER_SECRET_FILE?: string;
-  XDG_STATE_HOME?: string;
-}
+/** The environment a porter reads: the deploy contract's names (menu) and where its state goes by default. */
+export type PorterEnv = PorterDeployEnv & { XDG_STATE_HOME?: string };
 
 /**
  * Where the door's token store is: `PORTER_TOKENS_FILE`, else beside the
@@ -99,11 +82,8 @@ export interface PorterEnv {
  * @returns The file's path.
  */
 export function porterTokensFile_resolve(env: PorterEnv): string {
-  return env.PORTER_TOKENS_FILE !== undefined && env.PORTER_TOKENS_FILE.length > 0 ? env.PORTER_TOKENS_FILE : join(porterStateDir_resolve(env), 'tokens.json');
+  return env.PORTER_TOKENS_FILE !== undefined && env.PORTER_TOKENS_FILE.length > 0 ? env.PORTER_TOKENS_FILE : join(porterStateRoot_resolve(env), 'tokens.json');
 }
-
-/** The port a porter takes when told none. */
-export const PORTER_DEFAULT_PORT: number = 4180;
 
 /**
  * How long a browser stays let in when the deployment does not say: a day,
@@ -148,26 +128,6 @@ export function stratusEntry_locate(): string | null {
   } catch {
     return null;
   }
-}
-
-/**
- * Where the porter keeps its sessions' state, from the environment alone.
- *
- * Asked separately because `porter --status` reads the directory and
- * starts nothing: it has no business demanding the CUBE, the port or a
- * secret it will not use.
- *
- * @param env - The environment; `process.env` in production.
- * @param home - The account's home as spelled; `HOME`, else the account's.
- * @returns The state directory.
- */
-export function porterStateDir_resolve(env: PorterEnv, home: string = process.env['HOME'] || homedir()): string {
-  // Joined as spelled, not normalised: a `..` in XDG_STATE_HOME is refused by the state root's check
-  // (`stateRoot_settle`), never folded away first.
-  // An empty XDG_STATE_HOME is unset (the XDG rule, and calypso's): the home's state folder.
-  // The home as spelled too (HOME, else the account's), for the same reason.
-  const stateBase: string = env.XDG_STATE_HOME !== undefined && env.XDG_STATE_HOME !== '' ? env.XDG_STATE_HOME : `${home.replace(/\/+$/, '')}/.local/state`;
-  return env.PORTER_STATE_DIR ?? `${stateBase.replace(/\/+$/, '')}/porter`;
 }
 
 /** The ranges a proxy may be named by, besides an address or a CIDR range. */
@@ -231,7 +191,7 @@ export function porterConfig_resolve(env: PorterEnv, locateChell: () => string =
   if (!Number.isFinite(tokenDays) || tokenDays <= 0) {
     throw new Error(`PORTER_TOKEN_DAYS is not a span of days: ${daysText}`);
   }
-  const stateDir: string = porterStateDir_resolve(env);
+  const stateDir: string = porterStateRoot_resolve(env);
   // A secret nobody set is made up here: the door still works, but every
   // browser is asked again when this porter restarts. Said out loud at start.
   const secretGiven: boolean = env.PORTER_SECRET !== undefined && env.PORTER_SECRET.length >= 20;

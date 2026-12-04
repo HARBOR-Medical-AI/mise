@@ -15,6 +15,7 @@
  * @module
  */
 import type { IncomingMessage } from 'node:http';
+import { UPLOAD_HELD_ENV } from './settings.js';
 
 /** The ceiling when none is set: bytes of uploads held at once. */
 export const UPLOAD_HELD_DEFAULT: number = 512 * 1024 * 1024;
@@ -29,7 +30,7 @@ export const UPLOAD_RETRY_SECONDS: number = 5;
  * @returns The ceiling; the default when the variable is unset or is not a positive whole number.
  */
 export function uploadCeiling_read(env: NodeJS.ProcessEnv): number {
-  const text: string | undefined = env['CALYPSO_UPLOAD_HELD'];
+  const text: string | undefined = env[UPLOAD_HELD_ENV];
   if (text === undefined || !/^[0-9]+$/.test(text)) return UPLOAD_HELD_DEFAULT;
   const ceiling: number = Number(text);
   return Number.isSafeInteger(ceiling) && ceiling > 0 ? ceiling : UPLOAD_HELD_DEFAULT;

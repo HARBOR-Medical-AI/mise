@@ -44,6 +44,7 @@ import { script_execute } from './scriptRun.js';
 import { queryCheckpoint_flush, queryCheckpoint_prime, startupWarmup_run, type StartupWarmupCache, type StartupWarmupFlags } from '@fnndsc/brasa';
 import { passwordLogin_run } from './passwordLogin.js';
 import { daemonSession_run } from './startupWarmup.js';
+import { HOST_CONTROL_ENV } from '@fnndsc/menu';
 
 /**
  * Prompts the user for a password without echoing input. A standard input
@@ -501,7 +502,7 @@ async function daemonMode_run(
     flags.isInteractiveSession,
     boot ?? bootLogger_create('ChELL Boot', flags.useAsciiBoot),
     undefined,
-    { flag: config.hostControl, env: process.env['CALYPSO_HOST_CONTROL'], exposed: config.exposeHostControl === true },
+    { flag: config.hostControl, env: process.env[HOST_CONTROL_ENV], exposed: config.exposeHostControl === true },
     // A boot ends at a login only where there is a terminal to log in on.
     // Off a TTY — a service manager, a login front holding the pipe — a
     // console spawned onto stdin would attach a surface to nothing and

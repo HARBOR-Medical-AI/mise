@@ -20,8 +20,9 @@
  * @module
  */
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+
+import { xdgDir_resolve } from '@fnndsc/fond';
 
 /** The name a history had when it was written into the folder the shell started in. */
 export const LEGACY_HISTORY_NAME: string = '.chell_history';
@@ -79,9 +80,7 @@ export interface HistoryPlace {
  */
 export function historyFile_resolve(configured: string, env: NodeJS.ProcessEnv = process.env): HistoryPlace {
   if (configured !== LEGACY_HISTORY_NAME && path.isAbsolute(configured)) return { file: configured, ownFolder: false };
-  const given: string | undefined = env['XDG_STATE_HOME'];
-  const state: string = given !== undefined && path.isAbsolute(given) ? given : path.join(os.homedir(), '.local', 'state');
-  return { file: path.join(state, 'chell', 'history'), ownFolder: true };
+  return { file: path.join(xdgDir_resolve('state', env), 'chell', 'history'), ownFolder: true };
 }
 
 /** The characters a backslash escapes inside double quotes, as the shell reads them (brasa's `lib/quoting.ts`). */

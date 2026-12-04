@@ -29,6 +29,7 @@
  *
  * @module
  */
+import { BERTH_LAUNCHER_SECRET_FILE, BERTH_POLICY_FILE, PORTER_DEFAULT_PORT, type BerthLauncherEnvName, type PorterEnvName } from '@fnndsc/menu';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
 
@@ -95,9 +96,6 @@ export const PFCON_USER: string = 'pfcon';
 
 /** Where porter keeps its session folders, in the container (a volume). */
 export const PORTER_STATE: string = '/var/lib/porter/sessions';
-
-/** The port porter answers on, inside the network. */
-export const PORTER_PORT: number = 4180;
 
 /**
  * The link between Caddy and porter: a network of its own that only those
@@ -224,19 +222,19 @@ export function pfconEnv_render(secrets: ChrisSecrets): string {
 export function porterEnv_render(target: ChrisTarget, secrets: ChrisSecrets): string {
   if (target.host === null || secrets.porterSecret === undefined) throw new Error('porter needs the host CUBE answers to and its own secret');
   if (berths_has(target) && secrets.launcherSecret === undefined) throw new Error('berths need the launcher\'s secret');
-  const pairs: Array<[string, string]> = [
+  const pairs: Array<[PorterEnvName, string]> = [
     ['PORTER_CUBE_URL', apiUrl_derive(target)],
     ['PORTER_STATE_DIR', PORTER_STATE],
     ['PORTER_HOST', '0.0.0.0'],
-    ['PORTER_PORT', String(PORTER_PORT)],
+    ['PORTER_PORT', String(PORTER_DEFAULT_PORT)],
     // What browsers reach this porter as: the name Caddy serves it under, over HTTPS. The porter takes a
     // password, and anything on its cookie, only from a page of that origin.
-    ...(target.porter !== undefined && target.porter !== null ? [['PORTER_PUBLIC_ORIGIN', `https://${target.porter}`]] as Array<[string, string]> : []),
+    ...(target.porter !== undefined && target.porter !== null ? [['PORTER_PUBLIC_ORIGIN', `https://${target.porter}`]] as Array<[PorterEnvName, string]> : []),
     // Who a visitor is, is Caddy's word and nobody else's: Caddy reaches porter over the door link, from
     // the one address named here.
     ['PORTER_TRUSTED_PROXIES', DOOR_CADDY_ADDRESS],
     ['PORTER_SECRET', secrets.porterSecret],
-    ...(berths_has(target) ? [['PORTER_BERTHS', 'launcher'], ['PORTER_LAUNCHER', BERTH_SOCKET], ['PORTER_LAUNCHER_SECRET_FILE', `${BERTH_MOUNT}/launcher.secret`]] as Array<[string, string]> : []),
+    ...(berths_has(target) ? [['PORTER_BERTHS', 'launcher'], ['PORTER_LAUNCHER', BERTH_SOCKET], ['PORTER_LAUNCHER_SECRET_FILE', `${BERTH_MOUNT}/${BERTH_LAUNCHER_SECRET_FILE}`]] as Array<[PorterEnvName, string]> : []),
   ];
   return `${pairs.map(([key, value]): string => `${key}=${value}`).join('\n')}\n`;
 }
@@ -251,13 +249,13 @@ export function porterEnv_render(target: ChrisTarget, secrets: ChrisSecrets): st
  * @returns `launcher.env`.
  */
 export function launcherEnv_render(profile: ChrisProfile, target: ChrisTarget): string {
-  const pairs: Array<[string, string]> = [
+  const pairs: Array<[BerthLauncherEnvName, string]> = [
     ['BERTH_LAUNCHER_LISTEN', BERTH_SOCKET],
-    ['BERTH_LAUNCHER_SECRET_FILE', `${BERTH_MOUNT}/launcher.secret`],
-    ['BERTH_POLICY_FILE', `${BERTH_MOUNT}/policy.json`],
+    ['BERTH_LAUNCHER_SECRET_FILE', `${BERTH_MOUNT}/${BERTH_LAUNCHER_SECRET_FILE}`],
+    ['BERTH_POLICY_FILE', `${BERTH_MOUNT}/${BERTH_POLICY_FILE}`],
     ['BERTH_PROFILE', profile.name],
     ['BERTH_PORTER_CONTAINER', PORTER_CONTAINER],
-    ...(target.host !== null ? [['BERTH_CUBE_HOST', target.host] as [string, string]] : []),
+    ...(target.host !== null ? [['BERTH_CUBE_HOST', target.host] as [BerthLauncherEnvName, string]] : []),
   ];
   return `${pairs.map(([key, value]): string => `${key}=${value}`).join('\n')}\n`;
 }
@@ -271,7 +269,7 @@ export function launcherEnv_render(profile: ChrisProfile, target: ChrisTarget): 
  */
 export function caddyfile_render(target: ChrisTarget): string {
   const site: string = target.host !== null ? target.host : ':80';
-  const porter: string = target.porter !== undefined && target.porter !== null ? `\n${target.porter} {\n\treverse_proxy ${DOOR_PORTER_ADDRESS}:${PORTER_PORT}\n}\n` : '';
+  const porter: string = target.porter !== undefined && target.porter !== null ? `\n${target.porter} {\n\treverse_proxy ${DOOR_PORTER_ADDRESS}:${PORTER_DEFAULT_PORT}\n}\n` : '';
   return `${site} {\n\treverse_proxy chris:8000\n}\n${porter}`;
 }
 
@@ -370,7 +368,7 @@ function doorServices_build(target: ChrisTarget | null, porter: boolean, berths:
       ...porterBuild,
       env_file: ['porter.env'],
       networks: { default: {}, [DOOR_NETWORK]: { ipv4_address: DOOR_PORTER_ADDRESS } },
-      volumes: ['porter:/var/lib/porter', ...(berths ? [`./berth/launcher.secret:${BERTH_MOUNT}/launcher.secret:ro`, `./berth/run:${BERTH_MOUNT}/run`] : [])],
+      volumes: ['porter:/var/lib/porter', ...(berths ? [`./berth/${BERTH_LAUNCHER_SECRET_FILE}:${BERTH_MOUNT}/${BERTH_LAUNCHER_SECRET_FILE}:ro`, `./berth/run:${BERTH_MOUNT}/run`] : [])],
       restart: 'unless-stopped',
       depends_on: { caddy: { condition: 'service_started' }, ...(berths ? { 'berth-launcher': { condition: 'service_started' } } : {}) },
     },
@@ -381,7 +379,7 @@ function doorServices_build(target: ChrisTarget | null, porter: boolean, berths:
       env_file: ['launcher.env'],
       group_add: [String(berths_has(target) ? target.berths.dockerGid : 0)],
       network_mode: 'none',
-      volumes: ['/var/run/docker.sock:/var/run/docker.sock', `./berth/launcher.secret:${BERTH_MOUNT}/launcher.secret:ro`, `./berth/policy.json:${BERTH_MOUNT}/policy.json:ro`, `./berth/run:${BERTH_MOUNT}/run`],
+      volumes: ['/var/run/docker.sock:/var/run/docker.sock', `./berth/${BERTH_LAUNCHER_SECRET_FILE}:${BERTH_MOUNT}/${BERTH_LAUNCHER_SECRET_FILE}:ro`, `./berth/${BERTH_POLICY_FILE}:${BERTH_MOUNT}/${BERTH_POLICY_FILE}:ro`, `./berth/run:${BERTH_MOUNT}/run`],
       restart: 'unless-stopped',
       healthcheck: { test: ['CMD', 'test', '-S', BERTH_SOCKET], interval: '5s', timeout: '3s', retries: 12, start_period: '10s' },
     },

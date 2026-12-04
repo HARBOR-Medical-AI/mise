@@ -30,7 +30,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { identityName_spell } from '@fnndsc/cumin/identity-epoch';
-import { ownFile_read, ownFile_take, ownFile_write, ownFolder_settle, trustedRoot_settle, type OwnFolder, type OwnHeld, type OwnRead, type OwnRefusal } from '@fnndsc/fond';
+import { ownFile_read, ownFile_take, ownFile_write, ownFolder_settle, trustedRoot_settle, xdgDir_resolve, type OwnFolder, type OwnHeld, type OwnRead, type OwnRefusal } from '@fnndsc/fond';
 import { CLOSING_CAUSES, type ClosingCause } from '@fnndsc/menu';
 
 // A host that keeps berth folders under a root of its own asks this before it starts (porter's state root).
@@ -121,7 +121,7 @@ export function berthKey_compute(identity: string): string {
 export function berthDir_path(): string {
   const runtimeDir: string | undefined = process.env.XDG_RUNTIME_DIR;
   // Joined as spelled, not normalised: a `..` in it is refused by the folder check, never folded away first.
-  if (runtimeDir) return spelled_join(runtimeDir, BERTH_SUBDIR);
+  if (runtimeDir) return berthFolder_pathIn(runtimeDir);
   // No runtime directory: a folder of this account's own name under the shared temporary folder, so no other
   // account can hold the name for everyone (held to this account by ownFolder_settle before use).
   // Read as os.tmpdir() reads it on Linux (TMPDIR, TMP, TEMP, else the platform's), but from this process's own
@@ -189,7 +189,7 @@ export function berth_path(identity: string): string {
  * @returns The berth file path (may not exist).
  */
 export function berth_pathIn(runtimeDir: string, identity: string): string {
-  return spelled_join(runtimeDir, BERTH_SUBDIR, `${BERTH_FILE_PREFIX}${berthKey_compute(identity)}.json`);
+  return spelled_join(berthFolder_pathIn(runtimeDir), `${BERTH_FILE_PREFIX}${berthKey_compute(identity)}.json`);
 }
 
 /**
@@ -269,6 +269,68 @@ export function berthOwn_read(identity: string): Berth | null {
   return berthFile_read(berth_path(identity), identity);
 }
 
+/** The folder of porter's state root a session's runtime is kept in: `<root>/<key>/run` (porter's own layout). */
+const PORTER_SESSION_RUNTIME: string = 'run';
+
+/**
+ * Where a porter keeps its sessions' state, from the environment alone: `PORTER_STATE_DIR` when it is set,
+ * else `porter` under the XDG state folder (`xdgDir_resolve`). The one reading porter starts by and a client
+ * looks for sessions by.
+ *
+ * Spelled, not normalised: a `..` in either reaches the state root's check (`trustedRoot_settle`), never
+ * folded away first. An empty `PORTER_STATE_DIR` is unset, as an empty XDG variable is, and a trailing `/`
+ * is trimmed, so both sides name one root by one string.
+ *
+ * @param env - The environment; `process.env` in production.
+ * @param home - The account's home as spelled; `HOME`, else the account's.
+ * @returns The state root.
+ *
+ * @example
+ * ```ts
+ * porterStateRoot_resolve({ XDG_STATE_HOME: '/state' }); // '/state/porter'
+ * porterStateRoot_resolve({ PORTER_STATE_DIR: '/srv/porter/' }); // '/srv/porter'
+ * ```
+ */
+export function porterStateRoot_resolve(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = process.env.HOME || homedir(),
+): string {
+  const configured: string | undefined = env['PORTER_STATE_DIR'];
+  if (configured !== undefined && configured !== '') return configured.replace(/(.)\/+$/, '$1');
+  return spelled_join(xdgDir_resolve('state', { XDG_STATE_HOME: env['XDG_STATE_HOME'] }, (): string => home), 'porter');
+}
+
+/**
+ * A porter session's runtime folder: `<root>/<session>/run`, where its calypso writes its berth.
+ *
+ * @param root - The porter state root.
+ * @param session - The session's folder under it: its identity's `berthKey_compute`.
+ * @returns The runtime folder.
+ *
+ * @example
+ * ```ts
+ * porterSessionRuntime_path('/srv/porter', berthKey_compute(identity)); // '/srv/porter/<key>/run'
+ * ```
+ */
+export function porterSessionRuntime_path(root: string, session: string): string {
+  return spelled_join(root, session, PORTER_SESSION_RUNTIME);
+}
+
+/**
+ * The folder a daemon started with a runtime folder keeps its berth and closing files in.
+ *
+ * @param runtimeDir - The runtime folder.
+ * @returns `<runtimeDir>/calypso`.
+ *
+ * @example
+ * ```ts
+ * berthFolder_pathIn('/run/mise'); // '/run/mise/calypso'
+ * ```
+ */
+export function berthFolder_pathIn(runtimeDir: string): string {
+  return spelled_join(runtimeDir, BERTH_SUBDIR);
+}
+
 /**
  * The state directories a porter on this machine keeps its sessions under,
  * in the order looked: the porter's own setting, the user's state directory
@@ -277,10 +339,9 @@ export function berthOwn_read(identity: string): Berth | null {
  * @returns The candidate roots.
  */
 export function porterStateRoots_get(): string[] {
-  const roots: string[] = [];
-  if (process.env.PORTER_STATE_DIR) roots.push(process.env.PORTER_STATE_DIR);
-  // The home as spelled too (HOME, else the account's): a `..` in it reaches the check, never folded away first.
-  roots.push(spelled_join(process.env.XDG_STATE_HOME || spelled_join(process.env.HOME || homedir(), '.local', 'state'), 'porter'));
+  const roots: string[] = [porterStateRoot_resolve(process.env)];
+  // A porter run as this user without the setting, when this process has it.
+  roots.push(porterStateRoot_resolve({ XDG_STATE_HOME: process.env.XDG_STATE_HOME }));
   roots.push('/var/lib/porter/sessions');
   return [...new Set(roots)];
 }
@@ -295,7 +356,7 @@ export function porterStateRoots_get(): string[] {
 export function berthPaths_list(identity: string): string[] {
   return [
     berth_path(identity),
-    ...porterRootsHeld_get().map((root: string): string => berth_pathIn(spelled_join(root, berthKey_compute(identity), 'run'), identity)),
+    ...porterRootsHeld_get().map((root: string): string => berth_pathIn(porterSessionRuntime_path(root, berthKey_compute(identity)), identity)),
   ];
 }
 
@@ -422,7 +483,7 @@ function porterSessionDirs_get(): string[] {
   for (const root of porterRootsHeld_get()) {
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isDirectory()) dirs.push(spelled_join(root, entry.name, 'run', BERTH_SUBDIR));
+        if (entry.isDirectory()) dirs.push(berthFolder_pathIn(porterSessionRuntime_path(root, entry.name)));
       }
     } catch {
       // No porter here, or not one this user may read.
@@ -879,7 +940,7 @@ const CLOSING_FILE_PREFIX: string = 'closing-';
  * @returns The path.
  */
 export function closing_pathIn(runtimeDir: string, identity: string): string {
-  return spelled_join(runtimeDir, BERTH_SUBDIR, `${CLOSING_FILE_PREFIX}${berthKey_compute(identity)}.json`);
+  return spelled_join(berthFolder_pathIn(runtimeDir), `${CLOSING_FILE_PREFIX}${berthKey_compute(identity)}.json`);
 }
 
 /**

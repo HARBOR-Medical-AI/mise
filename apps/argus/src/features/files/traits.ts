@@ -13,8 +13,9 @@
  *
  * @module
  */
-import { executableVersion_parse, type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, actionKind_derive, size_format } from './entries.js';
+import { executableVersion_parse, type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, actionKind_derive } from './entries.js';
 import type { FilesFace } from './face.js';
+import { size_format } from '../dag/roster.js';
 import type { ListingTrait } from '../roster/row.js';
 
 /**
@@ -114,7 +115,7 @@ export class FileTraits {
         label: 'SIZE',
         className: 'files-size',
         width: '6em',
-        cell: (row: FileRow): string => (row.updir || row.entry.type === 'dir' ? '' : size_format(row.entry.size)),
+        cell: (row: FileRow): string => (row.updir || row.entry.type === 'dir' ? '' : size_format(row.entry.size, { bare: true })),
         compare: (row: FileRow): number => row.entry.size,
       },
       {

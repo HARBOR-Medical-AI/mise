@@ -20,10 +20,13 @@
  * const env: NodeJS.ProcessEnv = sessionEnv_build(process.env, { HOME: home, TMPDIR: tmp });
  * ```
  *
- * Dependencies: none.
+ * Dependencies: `@fnndsc/calypso/settings` (the daemon's settings), `@fnndsc/menu` (the names one mise program hands another).
  *
  * @module
  */
+
+import { OPERATOR_SETTINGS_ENV } from '@fnndsc/calypso/settings';
+import { DOOR_HOST_ENV } from '@fnndsc/menu';
 
 /** The names a session is given as they are, each because the session needs it. */
 const SESSION_NAMES: ReadonlySet<string> = new Set([
@@ -38,15 +41,15 @@ const SESSION_NAMES: ReadonlySet<string> = new Set([
   'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
   // The hosts reached without the proxy: a list of names, nothing secret.
   'NO_PROXY', 'no_proxy',
-  // The daemon's own settings that are the operator's to make: where ARGUS is served from, no terminals, the upload ceiling.
-  'CALYPSO_WEB_ROOT', 'CALYPSO_NO_PTY', 'CALYPSO_UPLOAD_HELD',
+  // The daemon's own settings that are the operator's to make: calypso's list, so a new one is not stripped.
+  ...OPERATOR_SETTINGS_ENV,
 ]);
 
 /**
  * The names a session is given only as a plain address: a proxy the host
  * reaches the CUBE through, and the door's address `url` writes links with.
  */
-const SESSION_ADDRESSES: ReadonlySet<string> = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'CHELL_DOOR']);
+const SESSION_ADDRESSES: ReadonlySet<string> = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', DOOR_HOST_ENV]);
 
 /** Porter's own names, never given to a session whatever the lists say. */
 const PORTER_PREFIX: string = 'PORTER_';

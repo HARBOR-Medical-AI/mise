@@ -8,7 +8,7 @@
 import { IStorageProvider } from "../io/io.js";
 import { errorStack } from "../error/errorStack.js";
 import * as path from "path";
-import * as os from "os";
+import { xdgDir_resolve } from "@fnndsc/fond";
 
 const name: string = "@fnndsc/cumin";
 
@@ -87,9 +87,7 @@ export class ConnectionConfig {
     storageProvider: IStorageProvider
   ) {
     this.storageProvider = storageProvider;
-    const configBase =
-      process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-    this.configDir = path.join(configBase, name);
+    this.configDir = path.join(xdgDir_resolve("config"), name);
     this.userFile = options.userFile || "lastUser.txt";
     this.userFilepath =
       options.userFilepath || path.join(this.configDir, this.userFile);

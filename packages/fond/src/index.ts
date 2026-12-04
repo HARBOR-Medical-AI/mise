@@ -11,6 +11,7 @@
 export * from './result.js';
 export * from './errorStack.js';
 export * from './hostPlace.js';
+export { home_expand, xdgDir_resolve, type XdgKind } from './homePath.js';
 export { recordFile_write, recordFile_writeAsync, type RecordWrite, type RecordWriteOptions } from './recordFile.js';
 // The capabilities seam (placedCapabilities_set) is a test's, imported from the module itself, never the index.
 export { PUBLICATION_UNCONFIRMED, UnconfirmedPublication, publication_isUnconfirmed } from './publication.js';

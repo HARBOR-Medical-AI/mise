@@ -37,7 +37,7 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { getCWD: jest.fn(async () => '/home/chris/feeds/feed_1/pl-dircopy_2/data') },
 }));
 
-const { builtin_dcm, bytes_format, DCM_TAGS_FILE_CAP } = await import('../src/builtins/res/dicom.js');
+const { builtin_dcm, DCM_TAGS_FILE_CAP } = await import('../src/builtins/res/dicom.js');
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const err = () => ({ ok: false as const });
@@ -303,14 +303,5 @@ describe('dcm tags on a folder', () => {
     mockFolderList.mockResolvedValue(ok({ files: files(1), order: 'filename' }));
     mockHeaderGet.mockResolvedValue(err());
     expect((await builtin_dcm(['tags', '/f'])).status).toBe('error');
-  });
-});
-
-describe('bytes_format', () => {
-  it('names the nearest unit', () => {
-    expect(bytes_format(512)).toBe('512 B');
-    expect(bytes_format(2048)).toBe('2.0 KB');
-    expect(bytes_format(2_500_000)).toBe('2.4 MB');
-    expect(bytes_format(3 * 1024 ** 4)).toBe('3.0 TB');
   });
 });

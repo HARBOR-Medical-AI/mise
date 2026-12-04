@@ -23,8 +23,10 @@
  * @module
  */
 import { randomBytes } from 'node:crypto';
+
+import { ATTACH_TOKEN_ENV, TERMINAL_ID_ENV } from '@fnndsc/menu';
+
 import type { DaemonConsoleTarget, SurfaceLaunch } from './consoleSession.js';
-import { ATTACH_TOKEN_ENV } from './token.js';
 
 /** A running pseudo-terminal, as much of node-pty's IPty as is used. */
 export interface PtyProcess {
@@ -274,7 +276,7 @@ export class Terminals {
         // A terminal draws colour, whatever the daemon's own environment said;
         // CHELL_TERMINAL names the terminal, so the chell can say on attach
         // whose console it is.
-        env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_COLOR: '3', CHELL_TERMINAL: id, [ATTACH_TOKEN_ENV]: target.token },
+        env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', FORCE_COLOR: '3', [TERMINAL_ID_ENV]: id, [ATTACH_TOKEN_ENV]: target.token },
       },
     );
     const terminal: Terminal = { id, pty, buffer: [], bufferSize: 0, viewer: null, idle: null, exited: false };

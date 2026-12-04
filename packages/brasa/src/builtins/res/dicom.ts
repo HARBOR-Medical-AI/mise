@@ -21,8 +21,8 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
+import type { Result } from '@fnndsc/fond';
+import { DICOM_MODEL_KINDS, DICOM_TAG_GROUPS, type DicomSeriesModel, type DicomTagsModel, type CommandEnvelope, envelope_ok, envelope_error, bytes_format } from '@fnndsc/menu';
 import {
   context_getSingle,
   dicomSeries_summarize,
@@ -38,12 +38,13 @@ import {
   type DicomVaryingTag,
   type DicomTagGroup,
 } from '@fnndsc/salsa';
-import { DICOM_MODEL_KINDS, DICOM_TAG_GROUPS, type DicomSeriesModel, type DicomTagsModel, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { storePath_resolve } from '../utils.js';
-import type { Result } from '@fnndsc/fond';
-import { exitCode_set } from '../../core/handlerRun.js';
+import chalk from 'chalk';
+
+import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
+import { exitCode_set } from '../../core/handlerRun.js';
+import { storePath_resolve } from '../utils.js';
 
 /** The most files a folder's tags are read from before sampling evenly. */
 export const DCM_TAGS_FILE_CAP: number = 512;
@@ -383,18 +384,4 @@ function tag_lines(tag: DicomTag, nameWidth: number, indent: number): string[] {
 function screen_value(value: string): string {
   if (value.length <= VALUE_SCREEN_LIMIT) return value;
   return `${value.slice(0, VALUE_SCREEN_LIMIT)}${chalk.gray(`… (+${value.length - VALUE_SCREEN_LIMIT})`)}`;
-}
-
-/**
- * Bytes in the nearest unit.
- */
-export function bytes_format(bytes: number): string {
-  const units: string[] = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value: number = bytes;
-  let unit: number = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return unit === 0 ? `${bytes} B` : `${value.toFixed(1)} ${units[unit]}`;
 }

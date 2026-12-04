@@ -18,6 +18,7 @@
  */
 import type { DicomTag, DicomTagGroup, DicomTagsModel, DicomVaryingTag } from '@fnndsc/menu';
 
+import { pane_find } from '../../frame/dom.js';
 import { listingChild_declare, type ListingStateParts } from '../roster/declaration.js';
 import { Listing } from '../roster/listing.js';
 import type { ListingTrait } from '../roster/row.js';
@@ -85,11 +86,11 @@ export class TagsPanel {
   constructor(mount: HTMLElement, handlers: TagsPanelHandlers) {
     this.handlers = handlers;
     this.pane = mount;
-    this.title = element_find(mount, '.pane-title');
-    this.modeSpan = element_find(mount, '.pane-mode');
-    this.redactBlock = element_find(mount, '.tags-redact') as HTMLButtonElement;
+    this.title = pane_find(mount, '.pane-title', 'tags pane');
+    this.modeSpan = pane_find(mount, '.pane-mode', 'tags pane');
+    this.redactBlock = pane_find(mount, '.tags-redact', 'tags pane') as HTMLButtonElement;
     this.redactBlock.addEventListener('click', (): void => this.redact_set(!this.redact));
-    const panel: HTMLElement = element_find(mount, '.tags-panel');
+    const panel: HTMLElement = pane_find(mount, '.tags-panel', 'tags pane');
     this.listing = new Listing<GroupRow>({
       mount: panel,
       traits: this.groupTraits_declare(),
@@ -399,10 +400,4 @@ function note_make(text: string): HTMLElement {
   note.className = 'tags-note';
   note.textContent = text;
   return note;
-}
-
-function element_find(mount: HTMLElement, selector: string): HTMLElement {
-  const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
-  if (found === null) throw new Error(`tags pane: missing ${selector}`);
-  return found;
 }

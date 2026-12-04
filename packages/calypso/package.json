@@ -30,6 +30,10 @@
       "import": "./dist/daemon/berth.js",
       "types": "./dist/daemon/berth.d.ts"
     },
+    "./settings": {
+      "import": "./dist/daemon/settings.js",
+      "types": "./dist/daemon/settings.d.ts"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

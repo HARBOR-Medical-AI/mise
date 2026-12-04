@@ -16,7 +16,7 @@
  * @module
  */
 
-import { terminalState_render, type TerminalState } from '@fnndsc/menu';
+import { TERMINAL_ID_ENV, terminalState_render, type TerminalState } from '@fnndsc/menu';
 
 import { terminalId_parse } from './terminalId.js';
 
@@ -115,7 +115,7 @@ export function output_above(text: string, write: (chunk: string) => void = (chu
  * @param write - Where it goes; the terminal by default.
  */
 export function terminalState_mark(state: TerminalState, write: (chunk: string) => void = (chunk: string): void => { process.stdout.write(chunk); }): void {
-  if (terminalId_parse(process.env['CHELL_TERMINAL']) === null) return;
+  if (terminalId_parse(process.env[TERMINAL_ID_ENV]) === null) return;
   write(terminalState_render(state));
 }
 

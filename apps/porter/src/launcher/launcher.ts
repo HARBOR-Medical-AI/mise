@@ -21,8 +21,9 @@
  *
  * @module
  */
-import { berthKey_compute, identity_normalise } from '@fnndsc/calypso/berth';
-import { ansi_strip, berthCapacity_derive, profileFloor_get, type ChrisProfileFloor, type HostSize } from '@fnndsc/menu';
+import { berth_pathIn, berthKey_compute, identity_normalise } from '@fnndsc/calypso/berth';
+import { BIND_ENV } from '@fnndsc/calypso/settings';
+import { ansi_strip, BERTH_ANCHORS_ENV, BERTH_IMAGE_ENV, BERTH_OUTGOING_ENV, berthCapacity_derive, profileFloor_get, type ChrisProfileFloor, type HostSize } from '@fnndsc/menu';
 
 import type { BerthAccess } from '../host/sessionHost.js';
 import { bootLine_redact } from '../host/bootLines.js';
@@ -431,12 +432,12 @@ export function berthContainer_spec(options: Pick<LauncherOptions, 'image' | 'pr
       `MISE_CUBE_URL=${ask.cubeUrl}`,
       `MISE_COHORT=${cohort}`,
       // The session's `berth` verbs read these two; absent, the session is not in a berth.
-      `MISE_BERTH_ANCHORS=${BERTH_ANCHORS_DIR}`,
-      `MISE_BERTH_OUTGOING=${BERTH_OUTGOING_DIR}`,
-      `MISE_BERTH_IMAGE=${imageRecord}`,
+      `${BERTH_ANCHORS_ENV}=${BERTH_ANCHORS_DIR}`,
+      `${BERTH_OUTGOING_ENV}=${BERTH_OUTGOING_DIR}`,
+      `${BERTH_IMAGE_ENV}=${imageRecord}`,
       'MISE_HOST_CONTROL=shell',
       // Porter reaches the session over the berth's wire, never loopback.
-      'CALYPSO_BIND=0.0.0.0',
+      `${BIND_ENV}=0.0.0.0`,
     ],
     Labels: { [BERTH_LABEL]: options.prefix, [`${BERTH_LABEL}.identity`]: identity, [`${BERTH_LABEL}.user`]: ask.user, [`${BERTH_LABEL}.cohort`]: cohort },
     HostConfig: {
@@ -1174,7 +1175,7 @@ export class BerthLauncher {
     const docker: DockerApi = this.options.docker;
     const inspected: DockerAnswer = await docker.call('GET', `/containers/${names.container}/json`);
     const user: unknown = field_get(inspected.body, 'Config', 'User');
-    const read = await docker.exec(names.container, ['sh', '-c', `cat ${BERTH_TOKEN_DIR}/calypso/berth-${berthKey_compute(identity)}.json`], typeof user === 'string' ? user : '65534:65534', null);
+    const read = await docker.exec(names.container, ['sh', '-c', `cat ${berth_pathIn(BERTH_TOKEN_DIR, identity)}`], typeof user === 'string' ? user : '65534:65534', null);
     if (read.code !== 0) throw new Error(BERTH_UNREAD.missing);
     // The file holds the attach token: a parse error, which may quote it, is never passed on.
     let berth: unknown;

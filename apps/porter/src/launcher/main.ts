@@ -19,15 +19,18 @@
  * @module
  */
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
+
+import type { BerthLauncherEnv } from '@fnndsc/menu';
+
 import { entry_isMain } from '../entry.js';
-import { launcherSecret_read } from './secret.js';
 import { DockerSocket } from './docker.js';
 import { BERTH_IMAGE_DEFAULT, BerthLauncher } from './launcher.js';
 import { berthPolicy_read, type BerthPolicy } from './policy.js';
+import { launcherSecret_read } from './secret.js';
 import { launcherServer_create } from './server.js';
 
 async function launcher_start(): Promise<void> {
-  const env: NodeJS.ProcessEnv = process.env;
+  const env: BerthLauncherEnv = process.env;
   const listen: string | undefined = env['BERTH_LAUNCHER_LISTEN'];
   // A socket an earlier run left is removed first, so a launcher that stops below never looks as if it answers.
   if (listen !== undefined && listen !== '' && !/^(127\.0\.0\.1|localhost|::1):\d+$/.test(listen) && existsSync(listen)) unlinkSync(listen);

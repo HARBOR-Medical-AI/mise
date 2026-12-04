@@ -15,7 +15,7 @@ import chalk from 'chalk';
 import { serverMessage_parse, CONTRACT_VERSION, RequestBroker, type ServerMessage } from '@fnndsc/calypso';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import type { BrasaEngine, CompletionResult } from '@fnndsc/brasa';
-import { SERVER_MESSAGE_TYPES, type ClosingCause, type FileDeliverRequest, type FileDeliverResult } from '@fnndsc/menu';
+import { SERVER_MESSAGE_TYPES, TERMINAL_ID_ENV, type ClosingCause, type FileDeliverRequest, type FileDeliverResult } from '@fnndsc/menu';
 import { builtinCommand_has, coreCommand_has, deliveryIntents_read, lineHostOperations_read, sourceIntents_settle, envelope_deliver, sink_get, sink_set, surface_set, type EngineRuns, type WordRoute, type LineHostOperations, type OutputSink, type Surface } from '@fnndsc/brasa';
 import type { LocalEditResult } from '@fnndsc/menu/surface';
 import { HeldOutput, closedMessage_settles, closedRequest_refusal } from './heldOutput.js';
@@ -234,7 +234,7 @@ export class RemoteEngine implements BrasaEngine {
             localFilesystem: options.onDeliver !== undefined,
             // A browser's terminal names itself, so the daemon knows whose
             // console this chell is (the daemon sets CHELL_TERMINAL).
-            ...(terminalId_parse(process.env['CHELL_TERMINAL']) !== null ? { terminal: terminalId_parse(process.env['CHELL_TERMINAL']) as string } : {}),
+            ...(terminalId_parse(process.env[TERMINAL_ID_ENV]) !== null ? { terminal: terminalId_parse(process.env[TERMINAL_ID_ENV]) as string } : {}),
             // A terminal of its own: a `!` the daemon runs gets a pty drawn here.
             ...(tty !== undefined ? { tty } : {}),
           },

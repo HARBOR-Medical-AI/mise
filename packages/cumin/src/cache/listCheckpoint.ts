@@ -13,10 +13,9 @@
  */
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
 import { dirname, join } from 'path';
 
-import { recordFile_writeAsync } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_writeAsync } from '@fnndsc/fond';
 
 import { checkpointWatch_start } from './checkpointWatch';
 import { listCache_get, type ListCacheEntrySnapshot, type ListCacheSnapshot } from './listCache';
@@ -48,8 +47,7 @@ export interface ListCheckpointRestoreResult {
 
 /** Returns the default directory for persistent listing files. */
 function listCheckpointRoot_get(): string {
-  const cacheHome: string = process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache');
-  return join(cacheHome, 'chell', 'vfs');
+  return join(xdgDir_resolve('cache'), 'chell', 'vfs');
 }
 
 /**

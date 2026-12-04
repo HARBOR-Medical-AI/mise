@@ -10,19 +10,20 @@
  */
 import { existsSync } from 'node:fs';
 
-import { CredentialStore } from './creds.js';
-import { sessionEnv_withheld } from './host/sessionEnv.js';
-import { doorOrigins_resolve, type DoorOrigins } from './origin.js';
-import { porterConfig_resolve, porterStateDir_resolve, porterTokensFile_resolve, chellEntry_locate, stratusEntry_locate, PORTER_DEFAULT_TOKEN_DAYS, type PorterConfig } from './config.js';
-import { TokenStore, type DoorToken, type MintedToken, type StoreHooks } from './tokens.js';
-import { identity_normalise } from '@fnndsc/calypso/berth';
-import { ProcessHost, stateRoot_settle, type StateRoot } from './host/processHost.js';
-import { LauncherHost } from './host/launcherHost.js';
-import { launcherSecret_read } from './launcher/secret.js';
-import { porterApp_build, type PorterApp } from './app.js';
-import type { SessionHost, SessionSighting } from './host/sessionHost.js';
+import { identity_normalise, porterStateRoot_resolve } from '@fnndsc/calypso/berth';
 import { berthKey_compute } from '@fnndsc/calypso/berth';
+
+import { porterApp_build, type PorterApp } from './app.js';
+import { porterConfig_resolve, porterTokensFile_resolve, chellEntry_locate, stratusEntry_locate, PORTER_DEFAULT_TOKEN_DAYS, type PorterConfig } from './config.js';
+import { CredentialStore } from './creds.js';
 import { entry_isMain } from './entry.js';
+import { LauncherHost } from './host/launcherHost.js';
+import { ProcessHost, stateRoot_settle, type StateRoot } from './host/processHost.js';
+import { sessionEnv_withheld } from './host/sessionEnv.js';
+import type { SessionHost, SessionSighting } from './host/sessionHost.js';
+import { launcherSecret_read } from './launcher/secret.js';
+import { doorOrigins_resolve, type DoorOrigins } from './origin.js';
+import { TokenStore, type DoorToken, type MintedToken, type StoreHooks } from './tokens.js';
 import { versionReport_build } from './versions.js';
 
 /**
@@ -299,7 +300,7 @@ function creds_import(env: NodeJS.ProcessEnv, user: string, config: string, prof
     process.exit(1);
   }
   const identity: string = identity_normalise(user, cubeUrl.endsWith('/') ? cubeUrl : `${cubeUrl}/`);
-  const kept = new CredentialStore(porterStateDir_resolve(env)).oci_import(identity, config, profile);
+  const kept = new CredentialStore(porterStateRoot_resolve(env)).oci_import(identity, config, profile);
   if ('error' in kept) {
     console.error(`[!] --creds: ${kept.error}; nothing filed`);
     process.exit(1);
@@ -322,8 +323,8 @@ async function porter_start(): Promise<void> {
     process.exit(1);
   }
   if (ask.mode === 'version') { console.log(versionReport_build()); return; }
-  if (ask.mode === 'status') { await status_print(porterStateDir_resolve(process.env)); return; }
-  if (ask.mode === 'end') { await session_end(porterStateDir_resolve(process.env), ask.who); return; }
+  if (ask.mode === 'status') { await status_print(porterStateRoot_resolve(process.env)); return; }
+  if (ask.mode === 'end') { await session_end(porterStateRoot_resolve(process.env), ask.who); return; }
   if (ask.mode === 'tokens') { await tokens_print(porterTokensFile_resolve(process.env)); return; }
   if (ask.mode === 'revoke') { await token_revoke(porterTokensFile_resolve(process.env), ask.user, ask.name); return; }
   if (ask.mode === 'mint') { await token_mint(process.env, ask.user, ask.name); return; }

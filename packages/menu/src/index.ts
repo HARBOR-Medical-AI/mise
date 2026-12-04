@@ -417,6 +417,9 @@ export {
   type VmStatusModel,
 } from './script.js';
 export { SERIES_FOLDER_PATTERN, PACS_TREE_ROOT, seriesFolder_is } from './seriesFolder.js';
+export { bytes_format } from './bytes.js';
+export { ATTACH_TOKEN_ENV, TERMINAL_ID_ENV, CONSOLE_ENV, HOST_CONTROL_ENV, DOOR_HOST_ENV, BERTH_ANCHORS_ENV, BERTH_OUTGOING_ENV, BERTH_IMAGE_ENV } from './env.js';
+export { PORTER_ENV_NAMES, BERTH_LAUNCHER_ENV_NAMES, PORTER_DEFAULT_PORT, BERTH_LAUNCHER_SECRET_FILE, BERTH_POLICY_FILE, type PorterEnvName, type PorterEnv, type BerthLauncherEnvName, type BerthLauncherEnv } from './porterDeploy.js';
 export { arg_quote, word_write, path_quote, path_write, home_path, line_split, line_tokens, script_lines, script_commands } from './line.js';
 export {
   AnsiTokenizer,

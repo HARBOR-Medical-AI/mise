@@ -12,15 +12,13 @@
  *
  * @module
  */
+import { CommandEnvelope, DOOR_HOST_ENV, envelope_ok } from '@fnndsc/menu';
 import chalk from 'chalk';
-import { CommandEnvelope, envelope_ok } from '@fnndsc/menu';
-import { session } from '../../session/index.js';
-import { path_resolve } from '../utils.js';
+
 import { command_declare, type CommandDeclaration, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
-
-/** The environment variable naming the door (porter) a link opens through. */
-export const URL_DOOR_ENV: string = 'CHELL_DOOR';
+import { session } from '../../session/index.js';
+import { path_resolve } from '../utils.js';
 
 /**
  * The address a link opens: the door with the path as its fragment.
@@ -49,10 +47,10 @@ const URL_GRAMMAR = {
  */
 async function url_answer(path: string | undefined, env: NodeJS.ProcessEnv): Promise<CommandEnvelope> {
   const absolute: string = path === undefined ? await session.getCWD() : await path_resolve(path);
-  const door: string = (env[URL_DOOR_ENV] ?? '').trim();
+  const door: string = (env[DOOR_HOST_ENV] ?? '').trim();
   const link: string = url_compose(door, absolute);
   const rendered: string = door === ''
-    ? `${link}\n${chalk.dim(`No door is known to this session (${URL_DOOR_ENV} is unset): put the door's address in front, e.g. https://titan.tch.harvard.edu/${link}`)}\n`
+    ? `${link}\n${chalk.dim(`No door is known to this session (${DOOR_HOST_ENV} is unset): put the door's address in front, e.g. https://titan.tch.harvard.edu/${link}`)}\n`
     : `${link}\n`;
   return envelope_ok(rendered, { kind: 'fs.url', data: { path: absolute, url: link } });
 }
@@ -69,7 +67,7 @@ function urlCommand_make(env: NodeJS.ProcessEnv): CommandDeclaration<typeof URL_
     grammar: URL_GRAMMAR,
     help: {
       summary: 'Print a link (a web address) that opens ARGUS at a path, to send to a colleague',
-      description: `Print a web address that opens ARGUS at a path: a feed or a node lands in RUNS, anything else in FILES. The path is the session's resolved absolute path, so the link names the same place for anyone the feed is shared with. The door comes from ${URL_DOOR_ENV}; without it the fragment alone is printed, with a word on what to put in front.`,
+      description: `Print a web address that opens ARGUS at a path: a feed or a node lands in RUNS, anything else in FILES. The path is the session's resolved absolute path, so the link names the same place for anyone the feed is shared with. The door comes from ${DOOR_HOST_ENV}; without it the fragment alone is printed, with a word on what to put in front.`,
       category: 'Sharing',
       examples: [
         'url                                   # Where you stand',

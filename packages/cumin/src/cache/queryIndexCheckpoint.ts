@@ -15,10 +15,9 @@
  */
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
 import { dirname, join } from 'path';
 
-import { recordFile_writeAsync } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_writeAsync } from '@fnndsc/fond';
 
 import { checkpointWatch_start } from './checkpointWatch';
 import {
@@ -59,8 +58,7 @@ export interface QueryIndexRestoreResult {
 
 /** Returns the default directory for persistent index files. */
 function queryIndexRoot_get(): string {
-  const cacheHome: string = process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache');
-  return join(cacheHome, 'chell', 'vfs');
+  return join(xdgDir_resolve('cache'), 'chell', 'vfs');
 }
 
 /**

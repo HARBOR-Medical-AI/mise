@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostControl_parseArgv } from '@fnndsc/calypso';
 import { berthKey_compute } from '@fnndsc/calypso/berth';
+import { OPERATOR_SETTINGS_ENV } from '@fnndsc/calypso/settings';
+import { DOOR_HOST_ENV } from '@fnndsc/menu';
 import type { Berth, BerthLiveness } from '@fnndsc/calypso/berth';
 import * as nodeFs from 'node:fs';
 import { identityFile_read, identityFile_write, ProcessHost, sessionDir_settle, type SettleFs, type SpawnedSession, type SessionSpawn } from '../../src/host/processHost.js';
@@ -120,6 +122,13 @@ describe('sessionEnv_build', () => {
 
   it('lets the session\'s own names win, and never a PORTER_ name from either side', () => {
     expect(sessionEnv_build({ PATH: '/a', PORTER_SECRET: 's' }, { PATH: '/b', PORTER_X: 'x' })).toEqual({ PATH: '/b' });
+  });
+
+  it('passes every operator setting calypso lists, as it is, and the door by menu\'s name', () => {
+    const parent: NodeJS.ProcessEnv = Object.fromEntries(OPERATOR_SETTINGS_ENV.map((name: string): [string, string] => [name, `v-${name}`]));
+    const env: NodeJS.ProcessEnv = sessionEnv_build({ ...parent, [DOOR_HOST_ENV]: 'https://door.example.org' }, {});
+    expect(env).toEqual({ ...parent, [DOOR_HOST_ENV]: 'https://door.example.org' });
+    expect(OPERATOR_SETTINGS_ENV).toEqual(expect.arrayContaining(['CALYPSO_WEB_ROOT', 'CALYPSO_NO_PTY', 'CALYPSO_UPLOAD_HELD']));
   });
 
   it('names what it withholds for not being a plain address, never its value', () => {
