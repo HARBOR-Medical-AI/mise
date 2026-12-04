@@ -71,6 +71,50 @@ export const DAG_NODE_STATUSES = [
 export const dagNodeStatusSchema = z.enum(DAG_NODE_STATUSES).catch('unknown');
 
 /**
+ * The CUBE job statuses of a job that has not finished yet: it is queued,
+ * running, or registering its output files.
+ */
+export const DAG_LIVE_STATUSES = ['created', 'waiting', 'scheduled', 'started', 'registeringFiles'] as const;
+
+/** The CUBE job statuses of a job that will not change again. */
+export const DAG_SETTLED_STATUSES = ['finishedSuccessfully', 'finishedWithError', 'cancelled'] as const;
+
+const LIVE: ReadonlySet<string> = new Set(DAG_LIVE_STATUSES);
+const SETTLED: ReadonlySet<string> = new Set(DAG_SETTLED_STATUSES);
+
+/**
+ * Whether a CUBE job status names a job that has not finished.
+ *
+ * @param status - A status word as CUBE or the wire reports it; may be absent.
+ * @returns True for one of `DAG_LIVE_STATUSES`; false for settled, `unknown`, or any other word.
+ *
+ * @example
+ * ```ts
+ * dagStatus_isLive('waiting');  // true
+ * dagStatus_isLive('cancelled'); // false
+ * ```
+ */
+export function dagStatus_isLive(status: string | null | undefined): boolean {
+  return typeof status === 'string' && LIVE.has(status);
+}
+
+/**
+ * Whether a CUBE job status names a job that will not change again.
+ *
+ * @param status - A status word as CUBE or the wire reports it; may be absent.
+ * @returns True for one of `DAG_SETTLED_STATUSES`; false for live, `unknown`, or any other word.
+ *
+ * @example
+ * ```ts
+ * dagStatus_isSettled('finishedWithError'); // true
+ * dagStatus_isSettled('started');           // false
+ * ```
+ */
+export function dagStatus_isSettled(status: string | null | undefined): boolean {
+  return typeof status === 'string' && SETTLED.has(status);
+}
+
+/**
  * Roll-up of an isomorphic ×N group collapsed behind one rendered node.
  * Present only when `count > 1`; error visibility is not optional — a group
  * carrying failures lists its first anomalous members for jump-to-error.

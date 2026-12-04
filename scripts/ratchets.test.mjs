@@ -187,8 +187,9 @@ const ESCAPE_RAW = "export const strip = (text) => text.replace(/\x1b\\[[0-9;]*m
 const ESCAPE_EXCUSED = `// eslint-disable-next-line no-restricted-syntax -- trying\n${ESCAPE_REGEX}`;
 const ESCAPE_CLEAN = "export const red = (text) => `\\x1b[31m${text}\\x1b[0m`;\n";
 const SEAM_CONFIGS = ['eslint.seam.config.mjs', 'eslint.escapes.config.mjs'];
-// The escape guard reaches the package and app scripts too: a clean one in each, so every pattern of the command matches.
-const SEAM_SCRIPTS = [['packages/alpha/scripts/clean.mjs', 'export const one = 1;\n'], ['apps/beta/scripts/clean.mjs', 'export const one = 1;\n']];
+// The escape guard reaches the package and app scripts and tests too: a clean one in each, so every pattern of the command matches.
+const SEAM_SCRIPTS = [['packages/alpha/scripts/clean.mjs', 'export const one = 1;\n'], ['apps/beta/scripts/clean.mjs', 'export const one = 1;\n'],
+  ['packages/alpha/tests/clean.test.ts', 'export const one = 1;\n'], ['apps/beta/tests/clean.test.ts', 'export const one = 1;\n']];
 const lints = [
   { script: 'lint:tests', configs: ['eslint.tests.config.mjs'], rule: 'jest/expect-expect', text: NO_EXPECT, clean: CLEAN_TEST, extra: [],
     planted: ['packages/alpha/tests/planted.test.ts', 'packages/alpha/test/planted.test.js', 'apps/beta/tests/unit/planted.test.ts', 'apps/beta/test/planted.test.js'] },
@@ -196,7 +197,9 @@ const lints = [
     planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts'] },
   ...[ESCAPE_REGEX, ESCAPE_RAW, ESCAPE_EXCUSED].map((text) => ({
     script: 'lint:seam', configs: SEAM_CONFIGS, rule: 'no-restricted-syntax', text, clean: ESCAPE_CLEAN, extra: SEAM_SCRIPTS,
-    planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts', 'packages/alpha/src/planted.mts', 'apps/beta/src/deep/planted.cts', 'packages/alpha/scripts/planted.mjs', 'apps/beta/scripts/planted.mjs'],
+    planted: ['packages/alpha/src/planted.ts', 'apps/beta/src/deep/planted.ts', 'packages/alpha/src/planted.mts', 'apps/beta/src/deep/planted.cts', 'packages/alpha/scripts/planted.mjs', 'apps/beta/scripts/planted.mjs',
+      // A test reads a terminal's text by menu's grammar as the code does.
+      'packages/alpha/tests/planted.test.ts', 'apps/beta/tests/unit/planted.test.ts', 'packages/alpha/tests/planted.test.mjs'],
   })),
   // Each C1 control that opens or ends a sequence (CSI, OSC, DCS, SOS, PM, APC, ST), spelled as an escape and written raw.
   ...['9b', '9d', '90', '98', '9e', '9f', '9c'].flatMap((code) => [

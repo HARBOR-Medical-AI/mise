@@ -118,7 +118,7 @@
       "shells": [],
       "pipes": [
         {
-          "command": "command ls -la",
+          "command": "command ls '-la'",
           "required": false
         }
       ],

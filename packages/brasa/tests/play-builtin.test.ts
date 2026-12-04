@@ -7,6 +7,7 @@
  * and a dry run touches nothing.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 /** Lines the fake session was asked to run. */
@@ -168,7 +169,7 @@ describe('play --status reads each line against what is kept, running none', () 
     expect(result.status).toBe('ok');
     expect(ran).toEqual([]);
     expect(statusAsked.map((words: string[]): string => words.join(' '))).toEqual(['vm new store --vcpu 2', 'vm build store', 'vm cost store --memory 16', 'vm build blt']);
-    const plain = output.map((line: string): string => line.replace(/\x1b\[[0-9;]*m/g, ''));
+    const plain = output.map((line: string): string => ansi_strip(line));
     expect(plain).toEqual([
       'done    ▸ vm new store --vcpu 2  unchanged',
       'ready   ▸ vm build store',
@@ -176,7 +177,7 @@ describe('play --status reads each line against what is kept, running none', () 
       'not yet ▸ vm build blt  blt: not declared',
       '—       ▸ ls /',
     ]);
-    expect(result.rendered.replace(/\x1b\[[0-9;]*m/g, '')).toBe('play: f.mise: 1 done, 1 ready, 0 changed, 1 not yet, of 5 lines\n');
+    expect(ansi_strip(result.rendered)).toBe('play: f.mise: 1 done, 1 ready, 0 changed, 1 not yet, of 5 lines\n');
     expect((result.model as { kind: string; data: { lines: Array<{ number: number; state: string | null }> } }).kind).toBe('manifest.status');
     expect((result.model as { data: { lines: Array<{ number: number; state: string | null }> } }).data.lines.map((line): string => `${line.number}:${line.state}`)).toEqual(['1:done', '2:ready', '3:null', '4:not yet', '5:null']);
     expect(mockSetCwd).not.toHaveBeenCalled();
@@ -188,7 +189,7 @@ describe('play --status reads each line against what is kept, running none', () 
     try {
       const result = await builtin_play(['f.mise', '--status']);
       expect(result.status).toBe('ok');
-      const plain = output.map((line: string): string => line.replace(/\x1b\[[0-9;]*m/g, ''));
+      const plain = output.map((line: string): string => ansi_strip(line));
       expect(plain[1]).toBe('ready   ▸ vm build store  ▶ running: /proc/steps/vm-store-apply-machine (wait /proc/steps/vm-store-apply-machine follows it)');
       const lines = (result.model as { data: { lines: Array<{ number: number; running?: string }> } }).data.lines;
       expect(lines.map((line): string | undefined => line.running)).toEqual([undefined, '/proc/steps/vm-store-apply-machine']);

@@ -30,9 +30,9 @@ import { lineStatusProviders_make } from '../src/commands/lineStatus.js';
 import { NetStore } from '../src/net/state.js';
 import { VmStore } from '../src/vm/state.js';
 import type { LineStatusProvider } from '@fnndsc/brasa/core';
-import { STRATUS_CLUSTER_SIZE_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, type ClusterSizeModel, type ClusterSummary, type ClustersModel } from '@fnndsc/menu';
+import { ansi_strip, STRATUS_CLUSTER_SIZE_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, type ClusterSizeModel, type ClusterSummary, type ClustersModel } from '@fnndsc/menu';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 
 /** A surface that may start tasks and answers every question as told. */
 class GrantedSurface extends HeadlessSurface {

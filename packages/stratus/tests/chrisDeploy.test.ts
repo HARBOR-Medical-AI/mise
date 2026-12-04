@@ -36,9 +36,9 @@ import { VM_JOBS } from '../src/vm/build.js';
 import { USER_JOBS } from '../src/chris/users.js';
 import type { LineStatusProvider } from '@fnndsc/brasa/core';
 import { chrisReach_fake, FakeChrisFleet, FakeChrisVm as FakeVm } from '../src/cloud/fake/chris.js';
-import { LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
+import { ansi_strip, LINE_DECLINED_MODEL_KIND } from '@fnndsc/menu';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const SECRETS: ChrisSecrets = { djangoKey: 'dk', postgresPassword: 'pg', pfconSecretKey: 'ps', pfconPassword: 'pp', adminPassword: 'admin-pass' };
 const VM_LINE: string[] = ['new', 'store', '--net', 'scratch', '--open', '80,443', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--os', 'ubuntu-26.04'];
 

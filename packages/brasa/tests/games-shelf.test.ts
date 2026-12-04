@@ -3,6 +3,7 @@
  * category, and never one that has not landed.
  */
 import { jest, describe, it, expect } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 import { GAMES_SHELF, gamesShelf_names, gamesShelf_render } from '../src/builtins/games/shelf.js';
 import { builtin_help, commandSummary_get } from '../src/builtins/help.js';
@@ -24,7 +25,6 @@ chrisHelp_install();
 commands_register({ declarations: [dateCommand, fortuneCommand, calCommand, weatherCommand] });
 commands_register({ declarations: [motdCommand] }, 'backend');
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 describe('the games shelf', () => {
   it('names each command once', () => {
@@ -43,7 +43,7 @@ describe('the games shelf', () => {
   });
 
   it('renders the page by category with each command and its summary, leaving a category with nothing landed off', () => {
-    const page: string = plain(gamesShelf_render((command: string): string | undefined => (command === 'fortune' ? 'Print a random fortune' : undefined)));
+    const page: string = ansi_strip(gamesShelf_render((command: string): string | undefined => (command === 'fortune' ? 'Print a random fortune' : undefined)));
     expect(page).toContain('/usr/games');
     expect(page).toContain('Text toys');
     expect(page).toMatch(/fortune\s+Print a random fortune/);
@@ -53,10 +53,10 @@ describe('the games shelf', () => {
   });
 
   it('answers help games with the page, and bare help points at it', async () => {
-    const page: string = plain((await builtin_help(['games'])).rendered);
+    const page: string = ansi_strip((await builtin_help(['games'])).rendered);
     expect(page).toContain('Time and sky');
     expect(page).toMatch(/weather\s+/);
-    const bare: string = plain((await builtin_help([])).rendered);
+    const bare: string = ansi_strip((await builtin_help([])).rendered);
     expect(bare).toContain('Games');
   });
 });

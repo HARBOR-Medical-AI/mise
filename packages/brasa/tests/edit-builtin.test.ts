@@ -1,4 +1,5 @@
 import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const mockVfsRead = jest.fn(async (_p: string): Promise<{ ok: boolean; value?: string; errno?: string }> => ({ ok: true, value: 'the note' }));
@@ -167,7 +168,7 @@ describe('builtin_edit', () => {
     mockWrite.mockImplementation(write_refuse('[file_write] | Could not write /home/chris/notes.txt: there was no connection to CUBE when the file was read. Nothing was written.'));
     const env = await builtin_edit(['notes.txt']);
     expect(mockWrite.mock.calls[0]?.[2]).toBeNull();
-    expect((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toContain('Your edits are preserved at: ');
+    expect(ansi_strip(env.renderedErr ?? '')).toContain('Your edits are preserved at: ');
   });
 
   it('a connection changed while the editor was open refuses the save, and the edit is kept', async () => {
@@ -175,7 +176,7 @@ describe('builtin_edit', () => {
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
     mockWrite.mockImplementation(write_refuse('[file_write] | Could not write /home/chris/notes.txt: the connection to CUBE changed after the file was read. Nothing was written.'));
     const env = await builtin_edit(['notes.txt']);
-    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    const said: string = ansi_strip(env.renderedErr ?? '');
     expect(said).toContain('the connection to CUBE changed after the file was read');
     expect(said).toContain('Your edits are preserved at: ');
     expect(process.exitCode).toBe(1);
@@ -190,7 +191,7 @@ describe('builtin_edit', () => {
     expect(env.renderedErr).toContain('preserved at');
     expect(process.exitCode).toBe(1);
     // The preserved copy is the edit itself, 0600, in a folder of its own that only this account can open.
-    const kept: string = /preserved at: (.+)$/m.exec((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))?.[1] ?? '';
+    const kept: string = /preserved at: (.+)$/m.exec(ansi_strip(env.renderedErr ?? ''))?.[1] ?? '';
     const { readFileSync, statSync } = await import('node:fs');
     const { dirname } = await import('node:path');
     expect(readFileSync(kept, 'utf8')).toBe('EDITED CONTENT');
@@ -205,7 +206,7 @@ describe('builtin_edit', () => {
       { type: 'error', message: '[file_replace] | Could not rewrite /home/chris/notes.txt: the file there could not be set aside. It is as it was.' },
       { type: 'warning', message: '[leftover_remove] | The new content was left at /home/chris/.notes.txt.mise-new-1a2b' }));
     const env = await builtin_edit(['notes.txt']);
-    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    const said: string = ansi_strip(env.renderedErr ?? '');
     expect(said).toContain('edit: Save failed — Could not rewrite /home/chris/notes.txt: the file there could not be set aside. It is as it was.');
     expect(said).toContain('edit: warning: The new content was left at /home/chris/.notes.txt.mise-new-1a2b');
     expect(said).toContain('preserved at');
@@ -216,7 +217,7 @@ describe('builtin_edit', () => {
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
     mockWrite.mockImplementation(write_leave(true, { type: 'warning', message: '[leftover_remove] | /home/chris/notes.txt was rewritten; the old content was left at /home/chris/.notes.txt.mise-old-1a2b' }));
     const env = await builtin_edit(['notes.txt']);
-    const said: string = (env.rendered ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    const said: string = ansi_strip(env.rendered ?? '');
     expect(said).toContain('Saved: notes.txt');
     expect(said).toContain('edit: warning: /home/chris/notes.txt was rewritten; the old content was left at /home/chris/.notes.txt.mise-old-1a2b');
   });
@@ -226,7 +227,7 @@ describe('builtin_edit', () => {
     mockLocalEdit.mockResolvedValue({ content: 'EDITED CONTENT', changed: true });
     mockWrite.mockRejectedValue(new Error('the store is away'));
     const env = await builtin_edit(['notes.txt']);
-    const kept: string = /preserved at: (.+)$/m.exec((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))?.[1] ?? '';
+    const kept: string = /preserved at: (.+)$/m.exec(ansi_strip(env.renderedErr ?? ''))?.[1] ?? '';
     const { readFileSync } = await import('node:fs');
     expect(env.renderedErr).toContain('the store is away');
     expect(readFileSync(kept, 'utf8')).toBe('EDITED CONTENT');
@@ -240,7 +241,7 @@ describe('builtin_edit', () => {
     mockInvalidate.mockClear();
     const env = await builtin_edit(['notes.txt']);
     expect(mockInvalidate).toHaveBeenCalledTimes(2);
-    const kept: string = /preserved at: (.+)$/m.exec((env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, ''))?.[1] ?? '';
+    const kept: string = /preserved at: (.+)$/m.exec(ansi_strip(env.renderedErr ?? ''))?.[1] ?? '';
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(kept, 'utf8')).toBe('EDITED CONTENT');
     // A listing that cannot be refreshed does not hide where the edit is kept.

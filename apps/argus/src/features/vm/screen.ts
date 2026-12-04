@@ -19,14 +19,14 @@
  * Built on the script screen's bodies, which are the same forms over the
  * same lines; this file holds what differs.
  */
-import { type ChrisStatusRow, type PromptKind, type VmStatusRow, type VmStepEvent, chrisStatusModelSchema, STRATUS_CHRIS_STATUS_MODEL_KIND, STRATUS_VM_STATUS_MODEL_KIND, vmStatusModelSchema, path_write, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+import { type ChrisStatusRow, type PromptKind, type VmStatusRow, type VmStepEvent, chrisStatusModelSchema, STRATUS_CHRIS_STATUS_MODEL_KIND, STRATUS_VM_STATUS_MODEL_KIND, vmStatusModelSchema, path_write, STRATUS_PROMPT_PURPOSES, VM_NAME } from '@fnndsc/menu';
 
 import { VmAccounts } from './accounts.js';
 import { VmBuild } from './build.js';
 import { ChrisDeploy } from './deploy.js';
 import type { VmFace } from './face.js';
 import { VmMachines } from './machines.js';
-import { FACTS_KEY, MACHINES_KEY, NEW_KEY, SERVICES_KEY, TEARDOWN_KEY, VM_SEAT_LABELS, vmCondition_derive, vmKeyless_is, vmLines_filter, vmName_valid, vmNewLine_compose, vmScript_append, vmScript_complete, vmScript_synthesize } from './model.js';
+import { FACTS_KEY, MACHINES_KEY, NEW_KEY, SERVICES_KEY, TEARDOWN_KEY, VM_SEAT_LABELS, vmCondition_derive, vmKeyless_is, vmLines_filter, vmNewLine_compose, vmScript_append, vmScript_complete, vmScript_synthesize } from './model.js';
 import { VmNew } from './newMachine.js';
 import { NET_DEFAULT, duration_text } from './parts.js';
 import { VmPasswords } from './passwords.js';
@@ -568,7 +568,7 @@ export class VmScreen extends ScriptScreen {
   private async new_build(): Promise<void> {
     const name: string = this.newMachine.newForm.name.trim();
     const net: string = this.newMachine.newForm.net.trim();
-    if (!vmName_valid(name) || net === '') return;
+    if (!VM_NAME.test(name) || net === '') return;
     const build: string = `vm build ${name}`;
     if (this.hold_derive(build) === 'asks' && this.hooks.elevate_ask !== null && !(await this.hooks.elevate_ask(build))) return;
     this.vm = name;

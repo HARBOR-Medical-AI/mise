@@ -49,7 +49,6 @@ export * from './lib/prefetch.js';
 export * from './lib/count.js';
 export * from './lib/parser.js';
 export * from './lib/pipe.js';
-export * from './lib/semicolonParser.js';
 export * from './builtins/fs/deliveryIntent.js';
 export { lineHostOperations_read, type EngineRuns, type LineHostOperations, type PipeGrant, type WordRoute } from './builtins/sys/hostGrants.js';
 export { builtinCommand_has, coreCommand_has } from './core/commandRegistry.js';

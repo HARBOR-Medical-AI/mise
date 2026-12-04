@@ -8,6 +8,7 @@
  * held name, and a write that fails says the write's own reason.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const fileWrite = jest.fn<(target: string, content: Blob, bound?: unknown) => Promise<boolean>>();
@@ -84,7 +85,7 @@ describe('config write', () => {
       return false;
     });
     const env = await builtin_config(['write', '/home/t/x.desk', encode('new')]);
-    const said: string = (env.renderedErr ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+    const said: string = ansi_strip(env.renderedErr ?? '');
     expect(said).toContain('config write: /home/t/x.desk was not written: Could not rewrite /home/t/x.desk: the file there could not be set aside. It is as it was.\n');
     expect(said).toContain('config write: warning: The new content was left at /home/t/.x.desk.mise-new-1a2b');
   });
@@ -96,7 +97,7 @@ describe('config write', () => {
     });
     const env = await builtin_config(['write', '/home/t/x.desk', encode('new')]);
     expect(env.status).toBe('ok');
-    expect((env.rendered ?? '').replace(/\x1b\[[0-9;]*m/g, '')).toContain('config write: warning: /home/t/x.desk was rewritten; the old content was left at /home/t/.x.desk.mise-old-1a2b');
+    expect(ansi_strip(env.rendered ?? '')).toContain('config write: warning: /home/t/x.desk was rewritten; the old content was left at /home/t/.x.desk.mise-old-1a2b');
   });
 
   it('a write that fails says its own reason, the document kept, and is not reported saved', async () => {

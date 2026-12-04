@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-import { line_split } from './line.js';
+import { line_commands, options_bind, type BoundOptions, type OptionShape } from './lineGrammar.js';
 
 /** The model kind `play --status` carries. */
 export const MANIFEST_STATUS_MODEL_KIND = 'manifest.status' as const;
@@ -332,30 +332,76 @@ export const STRATUS_READ_FORMS: Readonly<Partial<Record<StratusActingVerb, Read
 };
 
 /**
- * The acting verb a line runs, read from its words as the engine splits them
- * (`line_split`: quotes removed, `'vm' build` is `vm build`), or null for a
- * line that runs none or does not split.
+ * The options that take a value, of each acting verb that has read forms:
+ * the engine binds the word after one as its value, so a read form standing
+ * there (`--compute --plan`) is a value, not the read form. Pinned against
+ * the declared grammars by stratus's tests.
+ */
+export const STRATUS_VALUE_OPTIONS: Readonly<Partial<Record<StratusActingVerb, ReadonlyArray<string>>>> = {
+  'chris deploy': ['--profile', '--compute', '--host', '--porter', '--berths', '--berth-cpus', '--berth-memory', '--admin-password-file'],
+  'play': ['--param', '--pace', '--text'],
+};
+
+/**
+ * The acting verb a command's words begin with, or null.
+ *
+ * @param words - The command's words, quotes read.
+ * @returns The verb, or null.
+ */
+function actingVerb_match(words: ReadonlyArray<string>): StratusActingVerb | null {
+  return STRATUS_ACTING_VERBS.find((verb: StratusActingVerb): boolean => verb.split(' ').every((word: string, index: number): boolean => words[index] === word)) ?? null;
+}
+
+/**
+ * Whether one command acts: it runs an acting verb, and its read forms, if
+ * any, are not among the switches the engine binds.
+ *
+ * @param words - The command's words, quotes read.
+ * @returns True when it acts.
+ */
+function command_acts(words: ReadonlyArray<string>): boolean {
+  const verb: StratusActingVerb | null = actingVerb_match(words);
+  if (verb === null) return false;
+  const reads: ReadonlyArray<string> = STRATUS_READ_FORMS[verb] ?? [];
+  const shapes: OptionShape[] = [
+    ...(STRATUS_VALUE_OPTIONS[verb] ?? []).map((option: string): OptionShape => ({ long: option.slice(2), value: true })),
+    ...reads.map((option: string): OptionShape => ({ long: option.slice(2), value: false })),
+  ];
+  const bound: BoundOptions = options_bind(words.slice(verb.split(' ').length), shapes);
+  return !bound.switches.some((name: string): boolean => reads.includes(`--${name}`));
+}
+
+/**
+ * The acting verb a line runs, read from its commands as the engine reads
+ * them (`line_commands`: quotes removed, `'vm' build` is `vm build`, split
+ * at `;`, `&&`, `||`, `|` and `&`): the first command's that runs one, or
+ * null for a line that runs none or does not split.
  *
  * @param line - The line.
  * @returns The verb, or null.
  *
  * @example
  * ```ts
- * stratusActingVerb_find('"vm" build store'); // 'vm build'
- * stratusActingVerb_find('vm builder');       // null
+ * stratusActingVerb_find('"vm" build store');       // 'vm build'
+ * stratusActingVerb_find('echo ok && vm build x');  // 'vm build'
+ * stratusActingVerb_find('vm builder');             // null
  * ```
  */
 export function stratusActingVerb_find(line: string): StratusActingVerb | null {
-  const words: string[] | null = line_split(line.trim());
-  if (words === null) return null;
-  return STRATUS_ACTING_VERBS.find((verb: StratusActingVerb): boolean => verb.split(' ').every((word: string, index: number): boolean => words[index] === word)) ?? null;
+  for (const words of line_commands(line.trim()) ?? []) {
+    const verb: StratusActingVerb | null = actingVerb_match(words);
+    if (verb !== null) return verb;
+  }
+  return null;
 }
 
 /**
- * Whether a line acts outside this host, and so needs MANAGE: it runs one of
- * the acting verbs, and not in a form the engine answers at any tier
- * (`STRATUS_READ_FORMS`). A line that does not split is not run, so it acts
- * on nothing.
+ * Whether a line acts outside this host, and so needs MANAGE: any of its
+ * commands runs one of the acting verbs, and not in a form the engine
+ * answers at any tier (`STRATUS_READ_FORMS`). A read form counts only where
+ * the engine binds it as a switch: not as an option's value
+ * (`--compute --plan`), not after `--`. A line that does not split is
+ * refused by the engine, so it acts on nothing.
  *
  * @param line - The line.
  * @returns True when it acts.
@@ -364,15 +410,12 @@ export function stratusActingVerb_find(line: string): StratusActingVerb | null {
  * ```ts
  * stratusLine_acts('vm build store');                   // true
  * stratusLine_acts('chris deploy store --plan');        // false
- * stratusLine_acts('vm status');                        // false
+ * stratusLine_acts('vm status; vm teardown store');     // true
+ * stratusLine_acts('play -- --status');                 // true
  * ```
  */
 export function stratusLine_acts(line: string): boolean {
-  const verb: StratusActingVerb | null = stratusActingVerb_find(line);
-  if (verb === null) return false;
-  const words: string[] = line_split(line.trim()) ?? [];
-  const reads: ReadonlyArray<string> = STRATUS_READ_FORMS[verb] ?? [];
-  return !words.some((word: string): boolean => reads.some((flag: string): boolean => word === flag || word.startsWith(`${flag}=`)));
+  return (line_commands(line.trim()) ?? []).some(command_acts);
 }
 
 /** The states a VM stands in, as `vm status` words them: a kept VM's, or `found` for one the tenancy runs that this session keeps no record of. */

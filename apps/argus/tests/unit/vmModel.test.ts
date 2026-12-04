@@ -7,7 +7,7 @@
 import { describe, it, expect } from '@jest/globals';
 import type { VmStatusRow } from '@fnndsc/menu';
 import { lines_build } from '../../src/features/script/model.js';
-import { access_words, bytes_words, berthsHold_words, lineBerthLimits_read, lineBerths_read, settingRows_derive, settingValue_why, vmCondition_derive, vmLines_filter, vmName_valid, vmNewLine_compose, vmScript_append, vmScript_complete, vmScript_synthesize } from '../../src/features/vm/model.js';
+import { access_words, bytes_words, berthsHold_words, lineBerthLimits_read, lineBerths_read, settingRows_derive, settingValue_why, vmCondition_derive, vmLines_filter, vmNewLine_compose, vmScript_append, vmScript_complete, vmScript_synthesize } from '../../src/features/vm/model.js';
 
 const SCRIPT: string = [
   'net new n --cidr 10.20.0.0/16',
@@ -45,9 +45,7 @@ describe('the VM controller model', () => {
     expect(vmScript_append('net new n --cidr 10.0.0.0/16\n', 'x', 'vm new x --net n')).toBe('net new n --cidr 10.0.0.0/16\nvm new x --net n\n');
   });
 
-  it('takes a hostname label as a name, and words the machine\'s condition', () => {
-    expect(['store', 'blt-2', 'a1'].every(vmName_valid)).toBe(true);
-    expect(['Store', '1a', '-a', 'a'.repeat(33), ''].some(vmName_valid)).toBe(false);
+  it('words the machine\'s condition', () => {
     expect(vmCondition_derive(null, false)).toBe('NEW');
     expect(vmCondition_derive(ROW, false)).toBe('BUILT');
     expect(vmCondition_derive({ ...ROW, state: 'data only' }, false)).toBe('DATA ONLY');

@@ -35,24 +35,29 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { duration_parse } from '../../lib/duration.js';
-import { recorderMuted_run } from '../../session/recorder.js';
-import { session } from '../../session/index.js';
-import { sink_dataLine, sink_errLine } from '../../core/sink.js';
-import { commandCancellation_enable, commandCancellation_signalGet, commandCancellation_stopped } from '../../core/cancellation.js';
-import { backendInstalled_get, type LineState, type LineStatusProvider } from '../../core/backend.js';
-import { exitCode_read, exitCode_set } from '../../core/handlerRun.js';
-import { reference_changedBy, reference_isReserved, reference_resolve, unresolvedStands_run, type LinesPassed } from '../../core/expansion.js';
-import { pipes_parse } from '../../core/preprocess.js';
-import { commandList_parse, semicolons_parse, type ListCommand } from '../../lib/semicolonParser.js';
-import { VARIABLE_NAME, assignment_parse, variable_get, variableScope_run, type Assignment, type Variable } from '../../core/variables.js';
-import { shellWord_literal, shellWords_referencesExpand, shellWords_tokenize, type ReferenceExpansion, type ReferenceValue, type ShellWord } from '../../lib/parser.js';
-import { manifestText_read, type ManifestRead } from './manifestRead.js';
-import { CommandEnvelope, envelope_ok, envelope_error, LINE_DECLINED_MODEL_KIND, MANIFEST_STATUS_MODEL_KIND } from '@fnndsc/menu';
 import { AsyncLocalStorage } from 'node:async_hooks';
+
+import { commandList_parse, type ListCommand } from '@fnndsc/menu';
+import { CommandEnvelope, envelope_ok, envelope_error, LINE_DECLINED_MODEL_KIND, MANIFEST_STATUS_MODEL_KIND } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { manifestText_read, type ManifestRead } from './manifestRead.js';
+import { backendInstalled_get, type LineState, type LineStatusProvider } from '../../core/backend.js';
+import { commandCancellation_enable, commandCancellation_signalGet, commandCancellation_stopped } from '../../core/cancellation.js';
+import { reference_changedBy, reference_isReserved, reference_resolve, unresolvedStands_run, type LinesPassed } from '../../core/expansion.js';
+import { exitCode_read, exitCode_set } from '../../core/handlerRun.js';
+import { pipes_parse } from '../../core/preprocess.js';
+import { sink_dataLine, sink_errLine } from '../../core/sink.js';
+import { VARIABLE_NAME, assignment_parse, variable_get, variableScope_run, type Assignment, type Variable } from '../../core/variables.js';
+import { duration_parse } from '../../lib/duration.js';
+import { shellWord_literal, shellWords_referencesExpand, shellWords_tokenize, type ReferenceExpansion, type ReferenceValue, type ShellWord } from '../../lib/parser.js';
+
+
+
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { commandLine_parse, declaredCommand_run, type LineParse } from '../../core/commandParse.js';
+import { session } from '../../session/index.js';
+import { recorderMuted_run } from '../../session/recorder.js';
 
 /** The model kind under which a played manifest's outcome travels. */
 export const PLAY_MODEL_KIND: string = 'manifest.played';
@@ -244,7 +249,7 @@ async function line_preview(text: string, passed: LinesPassed): Promise<string> 
  * @param assigned - The variables assigned so far, added to.
  */
 function linePassed_note(text: string, verbs: Set<string>, assigned: Set<string>): void {
-  for (const command of semicolons_parse(text.trim())) {
+  for (const { command } of commandList_parse(text.trim())) {
     const assignment: Assignment | null = assignment_parse(command.trim());
     if (assignment !== null) assigned.add(assignment.name);
     if (assignment !== null && !('capture' in assignment)) continue;

@@ -6,8 +6,9 @@
  */
 
 import { describe, it, expect } from '@jest/globals';
+import { feedRef_parse } from '@fnndsc/menu';
 import {
-  aclEntry_parse, aclRemoval_parse, aclTarget_resolve, acl_render,
+  aclEntry_parse, aclRemoval_parse, acl_render,
 } from '../src/builtins/fs/acl.args.js';
 
 describe('access control entries', () => {
@@ -39,16 +40,16 @@ describe('access control entries', () => {
 
 describe('acl target', () => {
   it('accepts an id, the name a listing shows, any path through /feeds/, and /proc/jobs/feed_N', () => {
-    expect(aclTarget_resolve('12')).toBe(12);
-    expect(aclTarget_resolve('feed_12')).toBe(12);
-    expect(aclTarget_resolve('/home/someone/feeds/feed_12/pl-dircopy_3/data')).toBe(12);
-    expect(aclTarget_resolve('/SHARED/someone/feeds/feed_4299')).toBe(4299);
-    expect(aclTarget_resolve('/proc/jobs/feed_880')).toBe(880);
+    expect(feedRef_parse('12')).toBe(12);
+    expect(feedRef_parse('feed_12')).toBe(12);
+    expect(feedRef_parse('/home/someone/feeds/feed_12/pl-dircopy_3/data')).toBe(12);
+    expect(feedRef_parse('/SHARED/someone/feeds/feed_4299')).toBe(4299);
+    expect(feedRef_parse('/proc/jobs/feed_880')).toBe(880);
   });
 
   it('refuses what names no feed', () => {
-    expect(aclTarget_resolve('/home/someone/uploads')).toBeNull();
-    expect(aclTarget_resolve('0')).toBeNull();
+    expect(feedRef_parse('/home/someone/uploads')).toBeNull();
+    expect(feedRef_parse('0')).toBeNull();
   });
 });
 

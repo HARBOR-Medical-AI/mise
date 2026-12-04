@@ -142,6 +142,8 @@ export interface OptionGrammar {
    * (`query --anon`).
    */
   readonly withholds?: boolean;
+  /** Its value is a secret: menu's `SECRET_LONG_OPTIONS` lists it, and a test holds the two to one list. */
+  readonly secret?: true;
   /**
    * Not one option but a family of long ones: every `--<name>` whose name
    * the pattern matches (`--<node>.<field>`, one per field of a pipeline's

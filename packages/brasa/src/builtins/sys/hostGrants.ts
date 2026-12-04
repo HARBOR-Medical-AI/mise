@@ -21,21 +21,20 @@
  * // { shells: [], pipes: [' tr a b'], edits: [] }
  * ```
  *
- * Dependencies: the engine's line parsers (preprocess, joblets, variables, semicolonParser, quoting, parser), the
+ * Dependencies: the engine's line parsers (preprocess, joblets, variables, parser; the line grammar and word rule are menu's), the
  * command registry (which words are builtins), grep's and command's own renderings of what they hand the host.
  *
  * @module
  */
 
+import { commandList_parse, quoteOpen_find, word_write } from '@fnndsc/menu';
+
 import { grepHostLine_read } from './grep.js';
-import { word_quote } from './textFilters.js';
 import { builtinCommand_has } from '../../core/commandRegistry.js';
 import { jobletLine_parse } from '../../core/joblets.js';
 import { command_shellEscape_detect, pipeSegment_word, pipes_parse, redirect_parse } from '../../core/preprocess.js';
 import { assignment_parse } from '../../core/variables.js';
 import { shellWords_tokenize, type ShellWord } from '../../lib/parser.js';
-import { quoteOpen_find } from '../../lib/quoting.js';
-import { commandList_parse } from '../../lib/semicolonParser.js';
 import { args_checkHasHelpFlag } from '../help.js';
 
 /**
@@ -118,7 +117,7 @@ async function delegation_read(segment: string): Promise<string | null> {
   const rest: ShellWord[] = words.slice(1);
   if (args_checkHasHelpFlag(rest.map((word: ShellWord): string => word.value), verb)) return null;
   if (verb === 'grep') return grepHostLine_read(rest);
-  if (verb === 'command' && rest.length > 0) return `command ${rest.map((word: ShellWord): string => word_quote(word.value)).join(' ')}`;
+  if (verb === 'command' && rest.length > 0) return `command ${rest.map((word: ShellWord): string => word_write(word.value)).join(' ')}`;
   return null;
 }
 

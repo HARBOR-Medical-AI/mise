@@ -1,6 +1,7 @@
 /**
- * @file The words of a feed's access list: `setfacl`'s entries, the
- * targets a feed is named by, and `getfacl`'s block.
+ * @file The words of a feed's access list: `setfacl`'s entries and
+ * `getfacl`'s block. The targets a feed is named by are menu's
+ * `feedRef_parse`.
  *
  * A feed shared with another identity is, in POSIX terms, an access
  * control entry: `setfacl -m u:someone:r <path>`, `setfacl -m g:lab:r`,
@@ -82,22 +83,6 @@ export function aclRemoval_parse(spec: string): AclRemoval | string {
   if (kind === 'other') return "setfacl: the other entry cannot be removed; make the feed private with setfacl -m o::- (or chmod o-r)";
   if (kind === undefined || name === '') return `setfacl: '${spec}' names no user or group (want u:<user> or g:<group>)`;
   return { kind, name };
-}
-
-/**
- * Resolves a feed id from an id, a `feed_N` name, a path through `/feeds/`,
- * or its projection `/proc/jobs/feed_N`.
- *
- * @param target - What the operator typed.
- * @returns The feed id, or null when nothing in it names a feed.
- */
-export function aclTarget_resolve(target: string): number | null {
-  const bare: number = Number(target);
-  if (Number.isInteger(bare) && bare > 0) return bare;
-  const named: RegExpMatchArray | null = target.match(/^feed_(\d+)$/);
-  if (named !== null) return Number(named[1]);
-  const inPath: RegExpMatchArray | null = target.match(/\/(?:feeds|proc\/jobs)\/feed_(\d+)(?:\/|$)/);
-  return inPath !== null ? Number(inPath[1]) : null;
 }
 
 /**

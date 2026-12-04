@@ -18,7 +18,7 @@ import {
   commandCancellation_enable, commandCancellation_signalGet, JobRefusal, repl_confirm, repl_question, repl_questionHidden, runner_get, sink_dataLine, sink_get,
   type JobRecord, type JobRunner,
 } from '@fnndsc/brasa/core';
-import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CLUSTER_STATE_EVENT, STRATUS_PROMPT_PURPOSES, taskState_isOver, type CommandEnvelope } from '@fnndsc/menu';
+import { CLUSTER_NAME, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, options_bind, STRATUS_CLUSTER_STATE_EVENT, STRATUS_PROMPT_PURPOSES, taskState_isOver, type BoundOptions, type CommandEnvelope, type OptionShape } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import type { VerifyReach } from './verify.js';
@@ -31,7 +31,7 @@ import { clusterLock_write } from '../cluster/keep.js';
 import { clusterSummary_read } from '../cluster/readout.js';
 import { cost_words, familyShape_find, specCostWhole_compute, specFit_read, type SpecCost, type ZoneFit } from '../cluster/sizing.js';
 import { clusterSpec_diff, SPEC_DEFAULT, specOptions_apply, type ClusterSpec } from '../cluster/spec.js';
-import { CLUSTER_NAME, CLUSTER_TAG, type ClusterRecord, type ClusterStore } from '../cluster/state.js';
+import { CLUSTER_TAG, type ClusterRecord, type ClusterStore } from '../cluster/state.js';
 import { BUILD_STEPS, buildJob_id, buildRun_make, FIRST_BILLING_STEP, planRun_make, stepNext_find, STEPS_SOURCE, STEPS_WRITTEN, type BuildDeps } from '../cluster/steps.js';
 import type { InstallerAccountKeeper } from '../installer/account.js';
 import { TIER_HELD, TIER_REFUSAL, tasks_granted, tierRefusal_get } from '../tier.js';
@@ -88,25 +88,29 @@ export function sizingOptions_pick(options: ReadonlyMap<string, string>): Map<st
 }
 
 /**
- * Reads `--name value` and `--name=value` pairs.
+ * Reads `--name value` and `--name=value` pairs, bound as the engine binds
+ * them (menu's `options_bind`): every option named takes a value, `--` ends
+ * the options, and any other word that begins with a dash is refused.
  *
  * @param words - The words.
  * @param known - The options taken.
  * @returns The options and the other words, or the word refused.
  */
 export function options_read(words: ReadonlyArray<string>, known: ReadonlyArray<string>): { options: Map<string, string>; rest: string[] } | { error: string } {
+  const end: number = words.indexOf('--');
+  const bound: BoundOptions = options_bind(words, known.map((option: string): OptionShape => ({ long: option.slice(2), value: true })));
+  const unknown: string | undefined = bound.switches.length > 0
+    ? `--${bound.switches[0]}`
+    : words.slice(0, end === -1 ? words.length : end).find((word: string): boolean => /^-[^-]/.test(word) && bound.operands.includes(word));
+  if (unknown !== undefined) return { error: `${unknown}: unknown option` };
   const options: Map<string, string> = new Map();
-  const rest: string[] = [];
-  for (let i: number = 0; i < words.length; i++) {
-    const word: string = words[i] as string;
-    if (!word.startsWith('-')) { rest.push(word); continue; }
-    const name: string = word.includes('=') ? word.slice(0, word.indexOf('=')) : word;
-    if (!known.includes(name)) return { error: `${name}: unknown option` };
-    const value: string | undefined = word.includes('=') ? word.slice(word.indexOf('=') + 1) : words[++i];
-    if (value === undefined || value === '') return { error: `${name} takes a value` };
-    options.set(name, value);
+  for (const [name, values] of bound.values) {
+    const value: string = values[values.length - 1] as string;
+    if (value === '') return { error: `--${name} takes a value` };
+    options.set(`--${name}`, value);
   }
-  return { options, rest };
+  if (bound.wanting.length > 0) return { error: `--${bound.wanting[0]} takes a value` };
+  return { options, rest: bound.operands };
 }
 
 /**

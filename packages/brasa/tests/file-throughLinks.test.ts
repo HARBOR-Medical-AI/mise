@@ -8,6 +8,7 @@
  * `file` asked for.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import type { CommandEnvelope } from '@fnndsc/menu';
 import type { VfsOutcome } from '@fnndsc/fond';
 
@@ -31,7 +32,6 @@ const { linkedStore_install, VIA_PROC, VIA_FEED, LINKED } = await import('./supp
 const { builtin_file, builtin_xxd, builtin_strings, builtin_sha256sum } = await import('../src/builtins/games/bytes.js');
 type LinkedStore = ReturnType<typeof linkedStore_install>;
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 let store: LinkedStore;
 beforeEach((): void => {
@@ -43,7 +43,7 @@ describe('file through a link', () => {
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('reads the file where the link points, by %s', async (_how: string, link: string) => {
     const envelope: CommandEnvelope = await builtin_file([`${link}/hello.txt`]);
     expect(envelope.status).toBe('ok');
-    expect(plain(envelope.rendered)).toBe(`${link}/hello.txt: ASCII text  (12 bytes)\n`);
+    expect(ansi_strip(envelope.rendered)).toBe(`${link}/hello.txt: ASCII text  (12 bytes)\n`);
     expect(store.calls).toContain(`readBinary ${LINKED}/hello.txt`);
     expect(envelope.model).toEqual({ kind: 'games.file', data: { files: [{ path: `${LINKED}/hello.txt`, kind: 'ASCII text', bytes: 12 }] } });
   });
@@ -59,10 +59,10 @@ describe('the byte readers through a link', () => {
 
   it.each([['the graph address', VIA_PROC], ['the feed path', VIA_FEED]])('strings and sha256sum read where the link points, by %s', async (_how: string, link: string) => {
     const found: CommandEnvelope = await builtin_strings([`${link}/hello.txt`]);
-    expect(plain(found.rendered)).toBe('hello\nworld\n');
+    expect(ansi_strip(found.rendered)).toBe('hello\nworld\n');
     const digest: CommandEnvelope = await builtin_sha256sum([`${link}/hello.txt`]);
     expect(digest.status).toBe('ok');
-    expect(plain(digest.rendered)).toContain(`${link}/hello.txt`);
+    expect(ansi_strip(digest.rendered)).toContain(`${link}/hello.txt`);
     expect(store.calls.filter((call: string): boolean => call === `readBinary ${LINKED}/hello.txt`)).toHaveLength(2);
   });
 });

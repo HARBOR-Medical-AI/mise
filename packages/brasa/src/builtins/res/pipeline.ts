@@ -16,9 +16,18 @@
  * @module
  */
 
-import chalk from 'chalk';
-import { path_extractPluginInstanceID, path_isInFeed, pipeline_resolve, procCache_get, type PipelineRecord } from '@fnndsc/cumin';
-import { session } from '../../session/index.js';
+import { pipelineFields_fetch } from '@fnndsc/chili/commands/pipeline/fields.js';
+import { table_render } from '@fnndsc/chili/screen/screen.js';
+import { path_extractPluginInstanceID, pipeline_resolve, procCache_get, type PipelineRecord } from '@fnndsc/cumin';
+
+import { path_resolve as pathLogical_resolve, storePath_resolve } from '../../core/paths.js';
+import { runs_awaitSettled, settlement_render, settlementStatus_derive, type RunSettlement } from './runWait.js';
+import type { PipelineNode, PipelineScheduled } from '../../api/models.js';
+import { pipelineDiagram_handle, type PipelineDiagramMode } from './pipeline.diagram.js';
+import { pipelineManifest_render, pipelineParameters_render } from './pipeline.manifest.js';
+import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
+import { type CommandEnvelope, envelope_ok, envelope_error, feedPath_isData } from '@fnndsc/menu';
+import type { PipelineInvocationBinding } from '@fnndsc/salsa';
 import {
   pipelines_list,
   pipeline_run,
@@ -35,23 +44,16 @@ import {
   type WorkflowResult,
   procCache_refresh,
 } from '@fnndsc/salsa';
+import chalk from 'chalk';
 import { load as yamlLoad } from 'js-yaml';
-import { pipelineFields_fetch } from '@fnndsc/chili/commands/pipeline/fields.js';
-import { table_render } from '@fnndsc/chili/screen/screen.js';
-import { sink_get, sink_dataLine, sink_errLine } from '../../core/sink.js';
-import { echoValue_render } from '../runEcho.js';
-import { argumentValue_coerce } from '../argumentTokens.js';
-import type { PipelineInvocationBinding } from '@fnndsc/salsa';
+
 import { command_declare, type CommandArguments, type CommandGrammar, type FamilyValue, type SubcommandArguments } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
-import { path_resolve as pathLogical_resolve, storePath_resolve } from '../../core/paths.js';
-import { runs_awaitSettled, settlement_render, settlementStatus_derive, type RunSettlement } from './runWait.js';
-import type { PipelineNode, PipelineScheduled } from '../../api/models.js';
-import { pipelineDiagram_handle, type PipelineDiagramMode } from './pipeline.diagram.js';
-import { pipelineManifest_render, pipelineParameters_render } from './pipeline.manifest.js';
-import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
-import { type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { sink_get, sink_dataLine, sink_errLine } from '../../core/sink.js';
+import { session } from '../../session/index.js';
+import { argumentValue_coerce } from '../argumentTokens.js';
+import { echoValue_render } from '../runEcho.js';
 
 const PIPELINE_PROGRESS_DELAY_MS: number = 300;
 const PIPELINE_PROGRESS_LABEL: string = 'Reading registered pipeline…';
@@ -127,7 +129,7 @@ export async function pipelineInfo_handle(nameOrId: string): Promise<CommandEnve
  * @returns The instance id, or null outside a feed node.
  */
 function feedNodeInstance_find(place: string): number | null {
-  return path_isInFeed(place) ? path_extractPluginInstanceID(place) : null;
+  return feedPath_isData(place) ? path_extractPluginInstanceID(place) : null;
 }
 
 /**

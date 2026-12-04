@@ -9,9 +9,9 @@
     "sonarjs/cognitive-complexity": 6
   },
   "packages/brasa": {
-    "complexity": 55,
+    "complexity": 54,
     "max-depth": 23,
-    "sonarjs/cognitive-complexity": 82
+    "sonarjs/cognitive-complexity": 80
   },
   "packages/calypso": {
     "complexity": 5,
@@ -19,9 +19,9 @@
     "sonarjs/cognitive-complexity": 4
   },
   "packages/chell": {
-    "complexity": 14,
-    "max-depth": 9,
-    "sonarjs/cognitive-complexity": 14
+    "complexity": 13,
+    "max-depth": 3,
+    "sonarjs/cognitive-complexity": 13
   },
   "packages/chili": {
     "complexity": 4,

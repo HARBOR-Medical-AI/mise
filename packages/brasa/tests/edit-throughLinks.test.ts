@@ -9,7 +9,7 @@
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { rmSync } from 'node:fs';
-import type { CommandEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type CommandEnvelope } from '@fnndsc/menu';
 import type { VfsOutcome } from '@fnndsc/fond';
 import { cuminMock_install } from './support/cuminMock.js';
 
@@ -90,7 +90,7 @@ describe('edit through a link', () => {
     expect(envelope.renderedErr).toContain(`could not write ${LINKED}/hello.txt`);
     expect(store.entries.get(`${LINKED}/hello.txt`)?.content).toBe('hello\nworld\n');
     // The edits are kept on the host for the operator; this test has no use for them.
-    const kept: string | undefined = /preserved at: ([^\s\x1b]+)/.exec(envelope.renderedErr ?? '')?.[1];
+    const kept: string | undefined = /preserved at: (\S+)/.exec(ansi_strip(envelope.renderedErr ?? ''))?.[1];
     if (kept !== undefined) rmSync(kept, { force: true });
   });
 });

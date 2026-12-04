@@ -8,12 +8,8 @@
  *
  * @module
  */
+import { dagStatus_isLive } from '@fnndsc/menu';
 import type { FeedGraph, FeedNode } from '@fnndsc/salsa';
-
-/** Job statuses treated as "still working" for the status distribution. */
-const ACTIVE_STATUSES: ReadonlySet<string> = new Set<string>([
-  'started', 'scheduled', 'created', 'registeringFiles', 'waiting', 'copying', 'running',
-]);
 
 /** A bucketed count of statuses across a set of instances. */
 export interface StatusTally {
@@ -46,7 +42,7 @@ export interface CollapsedNode {
 function status_bucket(status: string | null): keyof Omit<StatusTally, 'total'> {
   if (status === 'finishedSuccessfully') return 'done';
   if (status === 'finishedWithError') return 'error';
-  if (status !== null && ACTIVE_STATUSES.has(status)) return 'running';
+  if (dagStatus_isLive(status)) return 'running';
   return 'other';
 }
 

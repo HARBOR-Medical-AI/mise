@@ -10,36 +10,38 @@
  *
  * @module
  */
+import path from 'path';
+
+import { path_extractPluginInstanceID } from '@fnndsc/cumin';
+import { feedPath_isData, type CommandEnvelope } from '@fnndsc/menu';
+import { feed_create, type FeedCreationResult } from '@fnndsc/salsa';
 import chalk from 'chalk';
-import { variablesPage_render } from '../builtins/variablesPage.js';
-import type { CommandEnvelope } from '@fnndsc/menu';
-import type { BackendFallback } from '../core/backend.js';
-import type { CommandDeclaration, ExpressionDeclaration } from '../core/commandDeclaration.js';
-import { envelope_deliver, sink_get } from '../core/sink.js';
-import { exitCode_read, exitCode_set, handler_runDirect } from '../core/handlerRun.js';
-import { runs_awaitSettled, settlement_render, type RunSettlement } from '../builtins/res/runWait.js';
+
+import {
+  binDeclaration_get, binEntry_resolve, pipelineDeclaration_get, pipelineWords_parse, pluginDeclaration_get,
+  type BinEntry, type PipelineLine, type PipelineLineParse,
+} from './binDeclarations.js';
 import { binExecutableMatches_get, binPluginHighest_find, type BinExecutableMatches, type BinPluginHighest } from './binExecutables.js';
+import { chiliCommand_run, chiliCommand_exists, chiliDelegationNotice_build } from './chiliDelegate.js';
+import type { PipelineScheduled } from '../api/models.js';
 import {
   pipelineDiagramCommand_handle, pipelineInfo_handle, pipelineManifestCommand_handle, pipelineRun_execute, pipelineSource_handle, type PipelineRunRequest,
 } from '../builtins/res/pipeline.js';
-import type { PipelineScheduled } from '../api/models.js';
+import { runs_awaitSettled, settlement_render, type RunSettlement } from '../builtins/res/runWait.js';
+import { variablesPage_render } from '../builtins/variablesPage.js';
+import type { BackendFallback } from '../core/backend.js';
+import type { CommandDeclaration, ExpressionDeclaration } from '../core/commandDeclaration.js';
+import { exitCode_read, exitCode_set, handler_runDirect } from '../core/handlerRun.js';
+import { envelope_deliver, sink_get } from '../core/sink.js';
 import { builtin_executePlugin } from '../builtins/pluginExecute.js';
 import { pluginExecutable_handle } from '../builtins/executable.js';
 import { pipelineExecutableHelp_render, pluginExecutableHelp_render } from '../builtins/help.js';
-import { chiliCommand_run, chiliCommand_exists, chiliDelegationNotice_build } from './chiliDelegate.js';
-import { feed_create, type FeedCreationResult } from '@fnndsc/salsa';
-import { path_extractPluginInstanceID, path_isInFeed } from '@fnndsc/cumin';
-import path from 'path';
 import { path_resolve } from '../core/paths.js';
 import { newFeed_cacheAdd } from '../builtins/feedCreation.js';
 import { OperandRefusal, operands_read, stage_lines, stage_make, stageMade_lines, stageWriter_default, stageWriter_none, type BinOperands, type Stage } from '../builtins/operands.js';
 import { echoNode_render } from '../builtins/runEcho.js';
 import { operandRuns_split } from '../builtins/operandRuns.js';
 import { shellWords_values, type ShellArguments, type ShellWord } from '../lib/parser.js';
-import {
-  binDeclaration_get, binEntry_resolve, pipelineDeclaration_get, pipelineWords_parse, pluginDeclaration_get,
-  type BinEntry, type PipelineLine, type PipelineLineParse,
-} from './binDeclarations.js';
 
 /** The built-in names the ChRIS session answers, for `help variables`. */
 export const CHRIS_BUILTIN_LINES: ReadonlyArray<string> = [
@@ -84,14 +86,14 @@ async function pipelineOperand_place(name: string, line: PipelineLine, dry: bool
     // as the directory operand would (#1364).
     if (line.previous !== undefined) return { previous: line.previous, dryNewFeed: false, rooted: false };
     const cwd: string = await path_resolve('.');
-    if (path_isInFeed(cwd)) return { dryNewFeed: false, rooted: false };
+    if (feedPath_isData(cwd)) return { dryNewFeed: false, rooted: false };
     operands = { ...operands, directory: cwd, typed: [cwd] };
   }
   if (line.previous !== undefined) {
     sink_get().err_write(chalk.red(`${name}: the operand and --previous say the input twice\n`));
     return null;
   }
-  if (operands.directory !== null && path_isInFeed(operands.directory)) {
+  if (operands.directory !== null && feedPath_isData(operands.directory)) {
     const here: number | null = path_extractPluginInstanceID(operands.directory);
     if (here === null) {
       sink_get().err_write(chalk.red(`${name}: ${operands.typed[0]} is in a feed but not at a node (…/feeds/feed_N/pl-x_ID)\n`));

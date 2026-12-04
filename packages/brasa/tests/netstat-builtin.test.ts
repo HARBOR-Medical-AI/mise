@@ -5,6 +5,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { cuminMock_install } from './support/cuminMock.js';
 import type { CommandEnvelope } from '@fnndsc/cumin';
+import { ansi_strip } from '@fnndsc/menu';
 
 cuminMock_install(() => ({
   envelope_ok: (rendered: string, model?: unknown): CommandEnvelope => ({ status: 'ok', rendered, model } as CommandEnvelope),
@@ -39,7 +40,6 @@ jest.unstable_mockModule('@fnndsc/cumin/request-ledger', () => ({
 const { builtin_netstat, netstat_render } = await import('../src/builtins/net/netstat.js');
 
 /** Strips ANSI colour so the words can be read. */
-const plain = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, '');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -47,7 +47,7 @@ beforeEach(() => {
 
 describe('netstat_render', () => {
   it('reads the total, every family and the last requests, timed', () => {
-    const out: string = plain(netstat_render(snapshot, 10));
+    const out: string = ansi_strip(netstat_render(snapshot, 10));
     expect(out).toContain('REQUESTS 3 since 12:00:00');
     expect(out).toContain('450 ms on the wire');
     expect(out).toMatch(/filebrowser\/search\s+2\s+300 ms/);
@@ -59,8 +59,8 @@ describe('netstat_render', () => {
   });
 
   it('shows only the last N asked for, and nothing of an empty ledger but its count', () => {
-    expect(plain(netstat_render(snapshot, 1))).toContain('LAST 1');
-    const empty: string = plain(netstat_render({ total: 0, ms: 0, since: '12:00:00', families: [], last: [] }, 10));
+    expect(ansi_strip(netstat_render(snapshot, 1))).toContain('LAST 1');
+    const empty: string = ansi_strip(netstat_render({ total: 0, ms: 0, since: '12:00:00', families: [], last: [] }, 10));
     expect(empty).toContain('REQUESTS 0 since');
     expect(empty).not.toContain('LAST');
   });
@@ -70,7 +70,7 @@ describe('builtin_netstat', () => {
   it('answers the snapshot as text and as the net.stats model', async () => {
     const envelope: CommandEnvelope = await builtin_netstat([]);
     expect(envelope.status).toBe('ok');
-    expect(plain(envelope.rendered)).toContain('REQUESTS 3');
+    expect(ansi_strip(envelope.rendered)).toContain('REQUESTS 3');
     expect((envelope as { model?: { kind: string; data: unknown } }).model).toEqual({ kind: 'net.stats', data: snapshot });
     expect(mockReset).not.toHaveBeenCalled();
   });
@@ -80,24 +80,24 @@ describe('builtin_netstat', () => {
     expect(envelope.status).toBe('ok');
     expect(mockSnapshot).toHaveBeenCalledTimes(1);
     expect(mockReset).toHaveBeenCalledTimes(1);
-    expect(plain(envelope.rendered)).toContain('count reset');
+    expect(ansi_strip(envelope.rendered)).toContain('count reset');
   });
 
   it('-n N shows the last N', async () => {
     const envelope: CommandEnvelope = await builtin_netstat(['-n', '2']);
-    expect(plain(envelope.rendered)).toContain('LAST 2');
+    expect(ansi_strip(envelope.rendered)).toContain('LAST 2');
     expect(mockSnapshot).toHaveBeenCalledWith({ last: 10 });
   });
 
   it('refuses a count that is not one, and an option it does not know, by name', async () => {
     const bad: CommandEnvelope = await builtin_netstat(['-n', 'x']);
     expect(bad.status).toBe('error');
-    expect(plain(bad.renderedErr ?? '')).toContain("netstat: invalid argument 'x' for '-n' (not a whole number)");
+    expect(ansi_strip(bad.renderedErr ?? '')).toContain("netstat: invalid argument 'x' for '-n' (not a whole number)");
     const negative: CommandEnvelope = await builtin_netstat(['-n', '-1']);
-    expect(plain(negative.renderedErr ?? '')).toContain("netstat: invalid argument '-1' for '-n' (at least 0)");
+    expect(ansi_strip(negative.renderedErr ?? '')).toContain("netstat: invalid argument '-1' for '-n' (at least 0)");
     const unknown: CommandEnvelope = await builtin_netstat(['--verbose']);
     expect(unknown.status).toBe('error');
-    expect(plain(unknown.renderedErr ?? '')).toContain("netstat: unrecognized option '--verbose'");
+    expect(ansi_strip(unknown.renderedErr ?? '')).toContain("netstat: unrecognized option '--verbose'");
     expect(mockSnapshot).not.toHaveBeenCalled();
     process.exitCode = 0;
   });

@@ -18,28 +18,30 @@
  *
  * @module
  */
-import chalk from 'chalk';
-import { context_getSingle, procCache_refresh, procFeed_ensureLoaded, procFeed_probe, procTarget_locate, type ProcLocation, procFeed_refreshStart, type FeedTopologyReadiness, procRoster_sync, procTopologyCatchup_status, procPipelineBackfill_status, procRoster_syncStart, procTopology_await, procTopology_retry, procTopology_status, procTopology_warmup, jobs_find, type ProcTopologyStatus } from '@fnndsc/salsa';
-import { path_extractFeedID, path_extractPluginInstanceID, path_isInFeed, procCache_get, feedStatus_deriveFromCounts, procLayout_get, procLayout_set, procLayoutName_check, procLayoutPositions_check, type ProcLayoutRecord, type ProcCacheLifecycle, type ProcFeed, type ProcFeedScopeCounts, type ProcInstance, type ProcWarmupProgress, type SingleContext, feedTags_readByFeed } from '@fnndsc/cumin';
-import { FEED_LIST_MODEL_KIND, PROC_JUMP_MODEL_KIND, type ProcJumpModel, PROC_LAYOUT_MODEL_KIND, PROC_UNIVERSE_MODEL_KIND, type FeedListModel, type ProcLayoutModel, type ProcUniverseModel, type CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
-import { spinner } from '../lib/spinner.js';
-import { universeLayout_underWay, universeLayouts_warm } from '../chris/universeLayout.js';
-import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../core/commandDeclaration.js';
-import { declaredCommand_run } from '../core/commandParse.js';
-import { builtin_cd } from './fs/cd.js';
-import { procWatch_add, procWatch_remove, procWatch_list, watchSubject_parse, type ProcWatchEntry } from './procWatch.js';
-import { feedIndexing_envelope } from './res/feed.diagram.js';
-import { feedTotals_derive } from './feedTotals.js';
-import { session } from '../session/index.js';
-import { list_applySort } from '@fnndsc/chili/utils/sort.js';
 import { screen, table_render } from '@fnndsc/chili/screen/screen.js';
+import { list_applySort } from '@fnndsc/chili/utils/sort.js';
+import { path_extractPluginInstanceID, procCache_get, feedStatus_deriveFromCounts, procLayout_get, procLayout_set, procLayoutName_check, procLayoutPositions_check, type ProcLayoutRecord, type ProcCacheLifecycle, type ProcFeed, type ProcFeedScopeCounts, type ProcInstance, type ProcWarmupProgress, type SingleContext, feedTags_readByFeed } from '@fnndsc/cumin';
+import { type Result, errorStack } from '@fnndsc/fond';
+import { FEED_LIST_MODEL_KIND, PROC_JUMP_MODEL_KIND, type ProcJumpModel, PROC_LAYOUT_MODEL_KIND, PROC_UNIVERSE_MODEL_KIND, type FeedListModel, type ProcLayoutModel, type ProcUniverseModel, type CommandEnvelope, envelope_ok, envelope_error, feedId_parse, feedRef_parse, feedPath_isData, feedProc_path } from '@fnndsc/menu';
+import { context_getSingle, procCache_refresh, procFeed_ensureLoaded, procFeed_probe, procTarget_locate, type ProcLocation, procFeed_refreshStart, type FeedTopologyReadiness, procRoster_sync, procTopologyCatchup_status, procPipelineBackfill_status, procRoster_syncStart, procTopology_await, procTopology_retry, procTopology_status, procTopology_warmup, jobs_find, type ProcTopologyStatus } from '@fnndsc/salsa';
+import chalk from 'chalk';
+
+import { feedTotals_derive } from './feedTotals.js';
 import {
   ProcJobEntry, ALL_JOB_FIELDS,
   feedStatus_derive, statusColor, jobFields_select,
-  procEntries_filterBySearch, procCsv_render, feedId_parse,
+  procEntries_filterBySearch, procCsv_render,
 } from './proc.helpers.js';
-import { type Result, errorStack } from '@fnndsc/fond';
+import { procWatch_add, procWatch_remove, procWatch_list, watchSubject_parse, type ProcWatchEntry } from './procWatch.js';
+import { universeLayout_underWay, universeLayouts_warm } from '../chris/universeLayout.js';
+import { command_declare, type CommandArguments, type CommandGrammar, type SubcommandArguments } from '../core/commandDeclaration.js';
+import { declaredCommand_run } from '../core/commandParse.js';
+import { spinner } from '../lib/spinner.js';
+import { builtin_cd } from './fs/cd.js';
+import { feedIndexing_envelope } from './res/feed.diagram.js';
 import { exitCode_set } from '../core/handlerRun.js';
+import { session } from '../session/index.js';
+
 
 type ProcCache = ReturnType<typeof procCache_get>;
 
@@ -235,7 +237,7 @@ async function procRefresh_handle(feedArg: string | undefined): Promise<CommandE
   let feedID: number | undefined;
 
   if (feedArg) {
-    const parsedId: number | null = feedId_parse(feedArg);
+    const parsedId: number | null = feedRef_parse(feedArg);
     if (parsedId === null) {
       exitCode_set(1);
       return envelope_error('', undefined, `${chalk.red(`proc refresh: invalid feed ID '${feedArg}'`)}\n`);
@@ -361,12 +363,12 @@ async function procFind_handle(query: string, force: boolean): Promise<CommandEn
  * @returns The matching `/proc` path, or null when the CFS path is not canonical.
  */
 async function procHere_canonicalPath_get(cwd: string, cache: ProcCache): Promise<string | null> {
-  if (!path_isInFeed(cwd)) return null;
-  const feedID: number | null = path_extractFeedID(cwd);
+  if (!feedPath_isData(cwd)) return null;
+  const feedID: number | null = feedId_parse(cwd);
   if (feedID === null || !cache.feed_get(feedID)) return null;
 
   const instanceID: number | null = path_extractPluginInstanceID(cwd);
-  if (instanceID === null) return `/proc/jobs/feed_${feedID}`;
+  if (instanceID === null) return feedProc_path(feedID);
 
   let instance: ProcInstance | undefined = cache.instance_get(instanceID);
   if (!instance || instance.feedID !== feedID) {
@@ -752,7 +754,7 @@ async function procStat_handle(feedArg: string | undefined): Promise<CommandEnve
     return envelope_ok(rendered);
   }
 
-  const feedID: number | null = feedId_parse(feedArg);
+  const feedID: number | null = feedRef_parse(feedArg);
   if (feedID === null) {
     exitCode_set(1);
     return envelope_error('', undefined, `${chalk.red(`proc stat: invalid feed ID '${feedArg}'`)}\n`);

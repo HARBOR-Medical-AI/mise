@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HeadlessSurface, surface_set, type CommandEnvelope } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 import { kubeconfig_read, KubeError, type KubeApi } from '../src/kube/kube.js';
 import { FakeKube, fakeVerifyReach, type FakeNode } from '../src/kube/fakeKube.js';
 import { cpuQuantity_parse, verify_run, type VerifyContext } from '../src/cluster/verify.js';
@@ -18,7 +19,7 @@ import { cluster_run, type ClusterCommandContext } from '../src/commands/cluster
 import { checkout_read } from '../src/cluster/adopt.js';
 import { harborCheckout_make } from './support/harborCheckout.js';
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 const NODES: FakeNode[] = [0, 1, 2].map((n: number): FakeNode => ({ name: `harbor-cp-${n}`, zone: `AD-${n + 1}`, shape: 'VM.Standard.E5.Flex' }));
 
 /** A context over a cluster, the fake world's DNS and console. */

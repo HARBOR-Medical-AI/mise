@@ -4,6 +4,7 @@
  * model; the NEWS file is the same, plain.
  */
 import { jest, describe, it, expect } from '@jest/globals';
+import { ansi_present, ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 cuminMock_install(() => ({
@@ -16,7 +17,6 @@ const { commandLine_parse } = await import('../src/core/commandParse.js');
 const { shellWord_literal } = await import('../src/lib/parser.js');
 type PackageNotes = import('../src/builtins/sys/notes.js').PackageNotes;
 
-const plain = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 
 const SHIPPED: Record<string, PackageNotes> = {
   '@fnndsc/argus': { package: '@fnndsc/argus', version: '0.24.1', releases: [
@@ -78,25 +78,25 @@ describe('notes', () => {
   it('renders a heading per release and a row per headline, bodies when long', () => {
     const { releases } = notes_gather(loader);
     const ask = { since: 2, all: false, long: true };
-    const text = plain(notes_render(notes_select(releases, ask), ask));
+    const text = ansi_strip(notes_render(notes_select(releases, ask), ask));
     expect(text).toContain('2026-10-05 · argus 0.24.1 · brasa 0.32.1');
     expect(text).toMatch(/argus\s+sl flies the Enterprise\./);
     expect(text).toContain('A GAMES pane runs the showpieces.');
     expect(text).toContain('internal changes only');
-    expect(plain(notes_render([], ask))).toContain('no release notes installed here');
+    expect(ansi_strip(notes_render([], ask))).toContain('no release notes installed here');
   });
 
   it('as a command answers the model and says how many releases are earlier', async () => {
     const out = await builtin_notes([], loader);
     expect(out.status).toBe('ok');
-    expect(plain(out.rendered)).toContain('2 earlier releases: notes --since N');
+    expect(ansi_strip(out.rendered)).toContain('2 earlier releases: notes --since N');
     const model = out.model as { kind: string; data: { source: string; installed: Record<string, string>; releases: unknown[]; total: number; all: boolean } };
     expect(model.kind).toBe('session.notes');
     expect(model.data).toMatchObject({ source: 'daemon', installed: { argus: '0.24.1' }, total: 3, all: false });
     expect(model.data.releases.length).toBe(1);
     expect((await builtin_notes(['--since', 'x'], loader)).status).toBe('error');
     const news = news_text(loader);
-    expect(news).not.toMatch(/\x1b/);
+    expect(ansi_present(news)).toBe(false);
     expect(news).toContain('undated · argus 0.23.0');
   });
 });

@@ -9,7 +9,7 @@
  *
  * @module
  */
-import { DAG_MODEL_KINDS, feedDagModelSchema, type FeedDagModel, path_quote } from '@fnndsc/menu';
+import { DAG_MODEL_KINDS, feedData_path, feedDagModelSchema, feedId_parse, type FeedDagModel, path_quote } from '@fnndsc/menu';
 import type { ArgusClient, ExecuteOutcome } from '../../calypso/client.js';
 import { DagPanel } from '../../features/dag/panel.js';
 import type { UniversePanelHandlers } from '../../features/universe/face.js';
@@ -23,7 +23,6 @@ import type { CatalogueBinding } from '../../app/desktop.js';
 import type { ArgusTerminal } from '../../console/terminal.js';
 import { localKeyStore } from '../../app/dormant.js';
 import { feedRowHandlers_make, type FeedVerbs } from '../../app/feedRows.js';
-import { feedOf_path } from '../../app/browser.js';
 import { element_require, template_stamp, pane_find } from '../../frame/dom.js';
 
 /** What the ChRIS panes reach in the running surface. */
@@ -57,6 +56,21 @@ export interface ChrisPanes {
   universe_build(id: string): PaneInstance;
   /** A RUNS pane; the primary one summons RUNS when it shows a feed. */
   dag_build(id: string, primary: boolean): PaneInstance;
+}
+
+/**
+ * The place a run from a graph node will `cd` into: the node's own data under
+ * its feed's *owner's* home (a shared feed is not under the viewer's), or the
+ * node's address as given when the owner is unknown or it is no projection.
+ *
+ * @param ctx - What the pane reaches: the roster's owners and the session's user.
+ * @param feed - The node's feed, or null.
+ * @param vfsPath - The node's address, as the graph gives it.
+ * @returns The data path a run starts from.
+ */
+function nodeData_path(ctx: ChrisPaneContext, feed: number | null, vfsPath: string): string {
+  const owner: string | null = (feed === null ? null : ctx.dag_primary().feedOwner_get(feed)) ?? ctx.promptUser();
+  return owner === null ? vfsPath : feedData_path(owner, vfsPath) ?? vfsPath;
 }
 
 /**
@@ -103,13 +117,8 @@ function universeHandlers_make(ctx: ChrisPaneContext, id: string, panelGet: () =
       ctx.nodeOverlay_open(id, vfsPath.replace(/\/data$/, ''));
     },
     node_process: (node: { vfsPath: string; instanceId: number; label: string }): void => {
-      const feed: number | null = feedOf_path(node.vfsPath)
-        ?? (/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) === null
-          ? null
-          : Number((/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) as RegExpExecArray)[1]));
-      const input: string = ctx.promptUser() === null
-        ? node.vfsPath
-        : node.vfsPath.replace(/^\/proc\/jobs\//, `/home/${ctx.promptUser()}/feeds/`);
+      const feed: number | null = feedId_parse(node.vfsPath);
+      const input: string = nodeData_path(ctx, feed, node.vfsPath);
       ctx.process_open(id, { input, feed, node: node.instanceId });
     },
     feed_open: (feedId: number): void => {
@@ -239,15 +248,10 @@ function dag_build(ctx: ChrisPaneContext, id: string, primary: boolean): PaneIns
         node_process: (node: { vfsPath: string; instanceId: number; label: string }): void => {
           // The graph addresses a node by its projection; the catalogue is
           // bound to the place a run will `cd` into, which is the node's own
-          // data under the session's home. Same place, two names — and the
+          // data under its feed's owner's home. Same place, two names — and the
           // kernel appends to the instance it finds at the path.
-          const feed: number | null = feedOf_path(node.vfsPath)
-            ?? (/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) === null
-              ? null
-              : Number((/\/feed_(\d+)(?:\/|$)/.exec(node.vfsPath) as RegExpExecArray)[1]));
-          const input: string = ctx.promptUser() === null
-            ? node.vfsPath
-            : node.vfsPath.replace(/^\/proc\/jobs\//, `/home/${ctx.promptUser()}/feeds/`);
+          const feed: number | null = feedId_parse(node.vfsPath);
+          const input: string = nodeData_path(ctx, feed, node.vfsPath);
           ctx.process_open(id, { input, feed, node: node.instanceId });
         },
         feed_regard: (procPath: string): void => {

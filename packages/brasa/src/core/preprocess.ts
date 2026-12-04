@@ -4,12 +4,15 @@
  *
  * @module
  */
-import * as path from 'path';
 import { statSync } from 'fs';
+import * as path from 'path';
+
+import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
+import { backslash_escapesNext } from '@fnndsc/menu';
+
 import { catArgument_isOption } from '../builtins/fs/cat.args.js';
 import { args_tokenize } from '../lib/parser.js';
-import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
-import { backslash_escapesNext } from '../lib/quoting.js';
+
 
 /**
  * Returns true if the input line is a shell escape (starts with `!`).

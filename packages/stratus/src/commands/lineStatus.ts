@@ -13,7 +13,7 @@
  * @module
  */
 import { runner_get, type JobRecord, type JobRunner, type LineStatus, type LineStatusProvider } from '@fnndsc/brasa/core';
-import { taskState_isOver } from '@fnndsc/menu';
+import { STRATUS_VALUE_OPTIONS, taskState_isOver } from '@fnndsc/menu';
 import { CHRIS_JOBS } from '../chris/deploy.js';
 import { CHRIS_PROFILES } from '../chris/profiles.js';
 import { USER_JOBS } from '../chris/users.js';
@@ -231,7 +231,7 @@ function chrisDeploy_read(deps: LineStatusDeps, words: ReadonlyArray<string>, th
   const record: VmRecord | null = deps.vms.record_read(third);
   if (record === null) return { state: 'not yet', detail: `${third}: not declared (vm new ${third})` };
   if (record.built === undefined || record.gone !== undefined || record.machineGone !== undefined) return { state: 'not yet', detail: `${third}: not built (vm build ${third})` };
-  const read = options_parse(words, 3, ['--profile', '--compute', '--host', '--porter', '--admin-password-file']);
+  const read = options_parse(words, 3, STRATUS_VALUE_OPTIONS['chris deploy'] ?? []);
   if (read === null) return { state: 'ready', detail: '' };
   const profile: string | undefined = read.options.get('--profile');
   if (profile !== undefined && CHRIS_PROFILES[profile] === undefined) return { state: 'ready', detail: `--profile ${profile}: one of ${Object.keys(CHRIS_PROFILES).join(', ')}` };

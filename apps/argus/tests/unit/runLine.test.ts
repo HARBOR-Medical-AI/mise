@@ -52,6 +52,17 @@ describe('runLine', () => {
     expect(runLine_flagSet(line, '--prefix', 'r')).toBe('cd "/x"; pl-a --prefix r --dummyInt -3');
   });
 
+  it('reads the line as menu\'s line grammar does: a quoted ; or -- is a value, and a quote left open runs to the end', () => {
+    const quoted: string = "cd 'a; b -- c'; pl-x --prefix 'p -- q' -- feed_title=T";
+    expect(runLine_executable(quoted)).toBe('pl-x');
+    expect(runLine_flagGet(quoted, '--prefix')).toBe('p -- q');
+    expect(runLine_hasTitle(quoted)).toBe(true);
+    const typing: string = 'cd "/x; pl-a --prefix 1';
+    expect(runLine_executable(typing)).toBe('cd');
+    expect(runLine_hasTitle('pl-x --prefix "a -- feed_title=T')).toBe(false);
+    expect(runLine_executable('cd /x\\; y; pl-b --n 1')).toBe('pl-b');
+  });
+
   it('appends the title the kernel takes, once', () => {
     expect(runLine_hasTitle(base)).toBe(false);
     const titled: string = runLine_titleAppend(base, 'say "hi"');

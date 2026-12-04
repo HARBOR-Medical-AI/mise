@@ -7,6 +7,7 @@
  * subjects, an fs plugin takes the operand as its dir, a refusal runs nothing.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 
 const mockExecuteInPlace = jest.fn();
@@ -62,7 +63,6 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 const { builtin_executePlugin } = await import('../src/builtins/pluginExecute.js');
 // The ChRIS kinds a line's run fields name (compute, cpu, memory), as the session installs them.
 (await import('../src/core/backend.js')).backend_install({ id: 'chris', session: {} as never, argumentKinds: (await import('../src/chris/kinds.js')).chrisArgumentKinds });
-const strip = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, '');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -93,7 +93,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect(made).toEqual([stage, `${stage}/sub-01`]);
     expect(copied).toEqual([['/home/u/uploads/t1.nii', `${stage}/sub-01/t1.nii`]]);
     expect(mockExecuteInPlace).toHaveBeenCalledWith('name_exact:pl-freesurfer,version:1.0.4', {}, { feed_title: 'sub-01' }, stage, ['pl-dircopy-v2.1.2']);
-    const said: string[] = lines.map(strip);
+    const said: string[] = lines.map(ansi_strip);
     expect(said).toContain('subject sub-01 from /home/u/uploads/t1.nii');
     expect(said).toContain(`made /home/u/feeds/feed_9/pl-dircopy_40/data/${stage.slice(1).replace(/\//g, '_')}/sub-01/t1.nii`);
   });
@@ -105,7 +105,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect(mockExecuteInPlace).toHaveBeenCalledWith('name_exact:pl-dircopy,version:2.1.2', { dir: '/home/u/uploads/t1.nii' }, { feed_title: 'uploads' }, '/home/u/uploads', ['pl-dircopy-v2.1.2']);
     const refused = await builtin_executePlugin('pl-dircopy-v2.1.2', ['/home/u/uploads/t1.nii', 'as', 'x']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain('an fs plugin takes paths as its dir, not subjects');
+    expect(errors.map(ansi_strip).join('\n')).toContain('an fs plugin takes paths as its dir, not subjects');
   });
 
   it('runs once per directory when the line names several, and nothing when one of them is refused (#1449)', async () => {
@@ -115,7 +115,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect(mockExecuteInPlace).toHaveBeenCalledTimes(2);
     expect(mockExecuteInPlace).toHaveBeenNthCalledWith(1, 'name_exact:pl-freesurfer,version:1.0.4', { threads: 2 }, { feed_title: 'subjects' }, '/home/u/uploads/subjects', ['pl-dircopy-v2.1.2']);
     expect(mockExecuteInPlace).toHaveBeenNthCalledWith(2, 'name_exact:pl-freesurfer,version:1.0.4', { threads: 2 }, { feed_title: 'sub-02' }, '/home/u/uploads/sub-02', ['pl-dircopy-v2.1.2']);
-    expect(lines.map(strip)).toEqual(expect.arrayContaining(['pl-freesurfer-v1.0.4 /home/u/uploads/subjects:', 'pl-freesurfer-v1.0.4 /home/u/uploads/sub-02:']));
+    expect(lines.map(ansi_strip)).toEqual(expect.arrayContaining(['pl-freesurfer-v1.0.4 /home/u/uploads/subjects:', 'pl-freesurfer-v1.0.4 /home/u/uploads/sub-02:']));
     mockExecuteInPlace.mockClear();
     const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects', '/home/u/uploads/none']);
     expect(refused.status).toBe('error');
@@ -127,7 +127,7 @@ describe('builtin_executePlugin with an operand', () => {
     const two: string[] = ['/home/u/feeds/feed_3/pl-dircopy_12/data/a.nii', '/home/u/feeds/feed_3/pl-x_13/data/b.nii'];
     const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', two);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain('pl-freesurfer-v1.0.4: the operands are in two nodes, pl-dircopy_12 and pl-x_13; a run attaches at one');
+    expect(errors.map(ansi_strip).join('\n')).toContain('pl-freesurfer-v1.0.4: the operands are in two nodes, pl-dircopy_12 and pl-x_13; a run attaches at one');
     expect(made).toEqual([]);
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
     mockPluginsList.mockResolvedValue({ tableData: [{ id: 2, name: 'pl-dircopy', version: '2.1.2', type: 'fs' }] });
@@ -145,19 +145,19 @@ describe('builtin_executePlugin with an operand', () => {
 
   it('echoes the resolved call before dispatch: the node or the new feed, the parameters, defaults marked (#1443)', async () => {
     await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects', '--threads', '2']);
-    expect(lines.map(strip)).toEqual(expect.arrayContaining([
+    expect(lines.map(ansi_strip)).toEqual(expect.arrayContaining([
       '  on   a new feed, rooted by pl-dircopy of /home/u/uploads/subjects, titled "subjects"',
       "  with --threads 2  --dirFilter '' (default)",
     ]));
     lines.length = 0;
     world['/home/u/feeds/feed_3/pl-dircopy_12/data'] = 'dir';
     await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/feeds/feed_3/pl-dircopy_12/data']);
-    expect(lines.map(strip)).toEqual(expect.arrayContaining(['  on   feed_3 / pl-dircopy_12', "  with --threads 1 (default)  --dirFilter '' (default)"]));
+    expect(lines.map(ansi_strip)).toEqual(expect.arrayContaining(['  on   feed_3 / pl-dircopy_12', "  with --threads 1 (default)  --dirFilter '' (default)"]));
     // CUBE not saying the plugin's parameters costs the defaults, never the run.
     lines.length = 0;
     mockDescriptorRead.mockRejectedValue(new Error('down'));
     await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects', '--threads', '2']);
-    expect(lines.map(strip)).toContain('  with --threads 2  (defaults not read)');
+    expect(lines.map(ansi_strip)).toContain('  with --threads 2  (defaults not read)');
     expect(mockExecuteInPlace).toHaveBeenCalledTimes(3);
   });
 
@@ -169,7 +169,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect((await dry(['/home/u/feeds/feed_3/pl-dircopy_12/data'])).status).toBe('ok');
     expect((await dry(['/home/u/uploads/t1.nii', 'as', 'sub-01'])).status).toBe('ok');
     expect((await dry(['/home/u/uploads/subjects', '/home/u/uploads/sub-02'])).status).toBe('ok');
-    const said: string[] = lines.map(strip);
+    const said: string[] = lines.map(ansi_strip);
     expect(said).toEqual(expect.arrayContaining([
       '  on   a new feed, rooted by pl-dircopy of /home/u/uploads/subjects, titled "subjects"',
       '  on   feed_3 / pl-dircopy_12',
@@ -180,7 +180,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect(said.some((line) => line.startsWith('would stage under /home/u/.mise/stage/'))).toBe(true);
     const refused = await dry(['/home/u/uploads/none']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain('/home/u/uploads/none: no such file or directory');
+    expect(errors.map(ansi_strip).join('\n')).toContain('/home/u/uploads/none: no such file or directory');
     expect(made).toEqual([]);
     expect(copied).toEqual([]);
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('builtin_executePlugin with an operand', () => {
   it('runs nothing when the operand is refused, or the plugin kind cannot be read', async () => {
     const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/none.nii']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain('pl-freesurfer-v1.0.4: /home/u/uploads/none.nii: no such file or directory');
+    expect(errors.map(ansi_strip).join('\n')).toContain('pl-freesurfer-v1.0.4: /home/u/uploads/none.nii: no such file or directory');
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
     mockPluginsList.mockResolvedValue(null);
     const unknown = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects']);
@@ -211,10 +211,10 @@ describe('builtin_executePlugin with an operand', () => {
 
   it('shows the run\'s fields under whatif and posts nothing; a bad limit is refused before anything runs', async () => {
     await builtin_executePlugin('pl-dircopy-v2.1.2', ['--dir', '/home/u/uploads', '--title', 't', '--compute', 'moc'], undefined, true);
-    expect(lines.map(strip)).toEqual(expect.arrayContaining([expect.stringMatching(/^ {2}with --title t {2}--compute_resource_name moc {2}--dir \/home\/u\/uploads/)]));
+    expect(lines.map(ansi_strip)).toEqual(expect.arrayContaining([expect.stringMatching(/^ {2}with --title t {2}--compute_resource_name moc {2}--dir \/home\/u\/uploads/)]));
     const refused = await builtin_executePlugin('pl-dircopy-v2.1.2', ['--dir', '/home/u/uploads', '--cpu_limit', 'x']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain("pl-dircopy-v2.1.2: invalid argument 'x' for '--cpu_limit' (millicores: 2000m, or 2000)");
+    expect(errors.map(ansi_strip).join('\n')).toContain("pl-dircopy-v2.1.2: invalid argument 'x' for '--cpu_limit' (millicores: 2000m, or 2000)");
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
   });
 
@@ -228,7 +228,7 @@ describe('builtin_executePlugin with an operand', () => {
     const answered = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2']);
     expect(mockNewFeed).toHaveBeenCalledWith({ feedID: 9, title: 'uploads', ownerUsername: 'u', rootInstanceID: 40, child: { id: 77, pluginName: 'pl-freesurfer' } });
     expect(mockFollow).toHaveBeenCalledWith(9);
-    expect(lines.map(strip)).toEqual(expect.arrayContaining(['Feed created: 9', 'Job scheduled: pl-freesurfer-v1.0.4 (ID: 77)', 'Output will be in: /home/u/feeds/feed_9/pl-dircopy_40/pl-freesurfer_77/data/', 'settled']));
+    expect(lines.map(ansi_strip)).toEqual(expect.arrayContaining(['Feed created: 9', 'Job scheduled: pl-freesurfer-v1.0.4 (ID: 77)', 'Output will be in: /home/u/feeds/feed_9/pl-dircopy_40/pl-freesurfer_77/data/', 'settled']));
     expect(answered.model).toEqual({ kind: 'run.scheduled', data: { pluginName: 'pl-freesurfer-v1.0.4', instanceId: 77, feedId: 9, newFeed: true, outputPath: '/home/u/feeds/feed_9/pl-dircopy_40/pl-freesurfer_77/data/', status: 'finishedSuccessfully' } });
   });
 
@@ -239,7 +239,7 @@ describe('builtin_executePlugin with an operand', () => {
     expect(mockNewFeed).not.toHaveBeenCalled();
     expect(added).toEqual([{ id: 88, feedID: 3, parentID: 12, pluginName: 'pl-freesurfer', params: null, status: 'scheduled' }]);
     expect(mockFollow).toHaveBeenCalledWith(3);
-    expect(lines.map(strip)).not.toContain('settled');
+    expect(lines.map(ansi_strip)).not.toContain('settled');
     expect(answered.model).toEqual({ kind: 'run.scheduled', data: { pluginName: 'pl-freesurfer-v1.0.4', instanceId: 88, feedId: 3, newFeed: false, outputPath: '/home/u/feeds/feed_3/pl-dircopy_12/pl-freesurfer_88/data/', status: 'detached' } });
   });
 
@@ -250,14 +250,14 @@ describe('builtin_executePlugin with an operand', () => {
     });
     const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip)).toEqual(['Plugin execution failed:', '  - first', '  - second']);
+    expect(errors.map(ansi_strip)).toEqual(['Plugin execution failed:', '  - first', '  - second']);
     expect(mockNewFeed).not.toHaveBeenCalled();
   });
 
   it('refuses a context word that is not an assignment, before anything runs', async () => {
     const refused = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['--threads', '2', '--', 'oops']);
     expect(refused.status).toBe('error');
-    expect(errors.map(strip).join('\n')).toContain('Error parsing context parameters: Unexpected value without an option: oops');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error parsing context parameters: Unexpected value without an option: oops');
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
   });
 });

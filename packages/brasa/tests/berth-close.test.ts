@@ -14,6 +14,7 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, join, posix } from 'node:path';
 
 import { errorStack } from '@fnndsc/fond';
+import { ansi_strip } from '@fnndsc/menu';
 
 import { cuminMock_install } from './support/cuminMock.js';
 
@@ -148,7 +149,7 @@ const { anchorChanges_compare, berthSource_read } = await import('../src/builtin
 const { anchorPrefixes_refuse } = await import('../src/builtins/berth/berthClose.js');
 
 /** Colour codes, gone. */
-const strip = (text: string | undefined): string => (text ?? '').replace(/\u001b\[[0-9;]*m/g, '');
+const strip = (text: string | undefined): string => ansi_strip(text ?? '');
 
 /** Made-up anchors: two under one node, one under another, two with none. */
 const SUB01 = { name: 'sub-01', path: '/home/alice/feeds/feed_5/pl-dircopy_7/pl-fshack_41/data/sub-01', node: 41, feed: 5, files: [{ name: 't1.nii', size: 4 }], anchoredAt: '2026-11-13T10:00:00.000Z' };

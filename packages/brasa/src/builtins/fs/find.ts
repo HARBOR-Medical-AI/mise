@@ -26,17 +26,19 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import path from 'path';
-import { path_resolve, storePath_resolve } from '../utils.js';
-import type { ExpressionDeclaration } from '../../core/commandDeclaration.js';
-import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
-import { vfsDispatcher_get } from '../../core/filesystem.js';
-import { spinner } from '../../lib/spinner.js';
-import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
+
 import { errorStack, type Result, type VFSSubtree } from '@fnndsc/fond';
-import { envelope_error, type CommandEnvelope, type ListingItem } from '@fnndsc/menu';
+import { DAG_LIVE_STATUSES, DAG_SETTLED_STATUSES, envelope_error, type CommandEnvelope, type ListingItem } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
+import type { ExpressionDeclaration } from '../../core/commandDeclaration.js';
+import { vfsDispatcher_get } from '../../core/filesystem.js';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { spinner } from '../../lib/spinner.js';
+import { vfs, type VfsListing } from '../../lib/vfs/vfs.js';
+import { path_resolve, storePath_resolve } from '../utils.js';
 
 /** One entry the walk visits. */
 export interface FindNode {
@@ -648,8 +650,8 @@ const FIND_TAKES_ARGUMENT: ReadonlySet<string> = new Set([
   '-name', '-iname', '-path', '-ipath', '-wholename', '-type', '-newermt', '-status', '-plugin', '-pipeline', '-workflow', '-maxdepth', '-mindepth',
 ]);
 
-/** The statuses `-status` most often asks for. */
-const FIND_STATUSES: ReadonlyArray<string> = ['finishedSuccessfully', 'finishedWithError', 'started', 'scheduled', 'waiting', 'cancelled'];
+/** The statuses `-status` completes: every CUBE job status but `unknown`. */
+const FIND_STATUSES: ReadonlyArray<string> = [...DAG_LIVE_STATUSES, ...DAG_SETTLED_STATUSES];
 
 /**
  * Completes one word of a `find` line: a path among the starting points, a

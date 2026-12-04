@@ -34,7 +34,7 @@
 import * as fs from 'fs';
 
 import { command_declare, declaredCommand_run, hostDisk_refusal, repl_confirm, repl_questionHidden, type CommandArguments, type CommandDeclaration, type CommandGrammar } from '@fnndsc/brasa/core';
-import { berthCapacity_derive, CHRIS_PROFILE_OFFERS, envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
+import { BERTH_CPUS, BERTH_MEMORY, berthCapacity_derive, CHRIS_PROFILE_OFFERS, EMAIL, envelope_error, GROUP_NAME, HOST_NAME, USER_NAME, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_CHRIS_STATUS_MODEL_KIND, type ChrisProfileOffer, type ChrisStatusRow, type CommandEnvelope, STRATUS_PROMPT_PURPOSES } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 import { job_runFollowed } from './build.js';
@@ -47,7 +47,7 @@ import { chrisPluginApplyRun_make, chrisPluginPlanRun_make, PLUGIN_JOBS, PLUGIN_
 import { BERTH_LIMITS_DEFAULT, CHRIS_PROFILES, floor_short, type ChrisProfile } from '../chris/profiles.js';
 import { host_split, point_plan, pointPlan_words, POINT_TTL, type Registrar } from '../chris/registrar.js';
 import { launcherSecret_ensure, porterSecret_ensure, secret_make, secrets_ensure, secrets_read } from '../chris/secrets.js';
-import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, EMAIL, GROUP_NAME, USER_JOBS, USER_NAME, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
+import { ALL_USERS, chrisUserAddRun_make, chrisUserModRun_make, USER_JOBS, type UserAddResult, type UserAnswer, type UserModAsk } from '../chris/users.js';
 import type { BuildCall } from '../cloud/builder.js';
 import type { CloudBuilder } from '../cloud/builder.js';
 import type { NetStore } from '../net/state.js';
@@ -74,15 +74,6 @@ export interface ChrisCommandContext {
   readonly remote_open?: (name: string, call: BuildCall) => Promise<VmRemote>;
   readonly tickMs?: number;
 }
-
-/** A berth's CPUs: a positive number, at most two decimals. */
-const BERTH_CPUS: RegExp = /^\d+(\.\d{1,2})?$/;
-
-/** A berth's memory in GiB: a positive number, at most one decimal. */
-const BERTH_MEMORY: RegExp = /^\d+(\.\d)?$/;
-
-/** A host name: labels of letters, digits and hyphens. */
-const HOST_NAME: RegExp = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
  * `chris status [<vm>…]`.

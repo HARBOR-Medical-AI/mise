@@ -11,12 +11,8 @@
  *
  * @module
  */
+import { dagStatus_isLive } from '@fnndsc/menu';
 import type { NodeLook, NodeState, Paint } from '@fnndsc/orrery';
-
-/** ChRIS statuses of a stage at work. */
-export const RUNNING_STATUSES: ReadonlySet<string> = new Set([
-  'created', 'waiting', 'scheduled', 'started', 'registeringFiles',
-]);
 
 /**
  * What a look is read from: a node's status (none for a stage never run),
@@ -40,7 +36,7 @@ export interface ChrisLookInput {
  * @returns Its state.
  */
 export function chrisState_derive(node: ChrisLookInput): NodeState {
-  if (node.status !== undefined && RUNNING_STATUSES.has(node.status)) return 'live';
+  if (dagStatus_isLive(node.status)) return 'live';
   if (node.status === 'finishedWithError' || (node.share !== undefined && node.share >= 1)) return 'failed';
   if (node.status === 'finishedSuccessfully' || (node.share !== undefined && node.status !== undefined)) return 'done';
   return 'rest';
@@ -65,7 +61,7 @@ export function chrisPaint_derive(node: ChrisLookInput): Paint {
   if (node.parentIds.length === 0 && node.joinParentIds.length === 0) return { token: 'root' };
   if (node.status === undefined) return { token: 'template' };
   if (node.status === 'finishedSuccessfully') return { token: 'done' };
-  if (RUNNING_STATUSES.has(node.status)) return { token: 'running' };
+  if (dagStatus_isLive(node.status)) return { token: 'running' };
   return { token: 'unknown' };
 }
 

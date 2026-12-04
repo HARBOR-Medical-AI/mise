@@ -7,6 +7,7 @@
  *
  * @module
  */
+import { word_write } from '@fnndsc/menu';
 import chalk from 'chalk';
 
 /** One command argument displayed by a shallow pipeline diagram. */
@@ -90,9 +91,7 @@ function argumentValue_render(value: unknown): string {
   const raw: string = typeof value === 'object' && value !== null
     ? JSON.stringify(value)
     : String(value);
-  if (raw.length === 0) return "''";
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(raw)) return raw;
-  return `'${raw.replace(/'/g, `'"'"'`)}'`;
+  return word_write(raw);
 }
 
 /** Renders concrete non-null arguments in their stored order. */

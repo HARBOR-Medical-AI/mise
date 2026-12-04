@@ -16,6 +16,7 @@ import { ScriptLibrary, git_run, gitConfig_read, gitProtocols_configured, networ
 import { scripts_run } from '../src/commands/scripts.js';
 import { ScriptsProvider } from '../src/vfs/scripts.js';
 import { backend_install, HeadlessSurface, manifestText_read, surface_set } from '@fnndsc/brasa/core';
+import { ansi_strip } from '@fnndsc/menu';
 
 /** Says whose the session's host disk is (the files tier), and whether it may run git there (the shell tier: by default, as the disk). */
 function hostDisk_set(operators: boolean, programs: boolean = true): void {
@@ -24,7 +25,7 @@ function hostDisk_set(operators: boolean, programs: boolean = true): void {
   surface_set(surface);
 }
 
-const plain = (text: string | undefined): string => (text ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
 
 /** A bare-ish repository on disk with a folder of scripts, to clone from. */
 function repo_make(root: string): string {

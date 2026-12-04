@@ -27,6 +27,25 @@ describe('the forms that only read, and the words as the engine splits them', ()
     expect(stratusLine_acts('vm build "store')).toBe(false);
     expect(stratusLine_acts('chris deploy store "--plan"')).toBe(false);
   });
+
+  it('reads option values, `--` and compound lines as the engine binds them', () => {
+    // A value option takes the next word, whatever it spells.
+    expect(stratusLine_acts("chris deploy store --profile minimal --compute '--plan'")).toBe(true);
+    expect(stratusLine_acts('chris deploy store --profile minimal --compute --plan')).toBe(true);
+    expect(stratusLine_acts('chris deploy store --compute=--plan')).toBe(true);
+    expect(stratusLine_acts('chris deploy store --compute=x --plan')).toBe(false);
+    // `--` ends the options: what follows is an operand.
+    expect(stratusLine_acts('play -- --status')).toBe(true);
+    expect(stratusLine_acts('chris deploy store -- --plan')).toBe(true);
+    // A compound line acts when any of its commands acts.
+    expect(stratusLine_acts('play /scripts/store.mise --status && vm build store')).toBe(true);
+    expect(stratusLine_acts('echo ok && vm build store')).toBe(true);
+    expect(stratusLine_acts('vm status; vm teardown store --all')).toBe(true);
+    expect(stratusLine_acts('vm status || vm teardown store')).toBe(true);
+    expect(stratusLine_acts('vm status | vm build store')).toBe(true);
+    expect(stratusLine_acts('vm status; chris deploy store --plan')).toBe(false);
+    expect(stratusActingVerb_find('vm build store; vm status')).toBe('vm build');
+  });
 });
 
 describe('the acting verbs', () => {

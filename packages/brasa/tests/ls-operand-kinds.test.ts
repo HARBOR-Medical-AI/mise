@@ -9,6 +9,7 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { Err, MemoryVfsProvider, Ok, VFSDispatcher, type Result, type VFSItem, type VFSProvider } from '@fnndsc/fond';
 import { EtcVfsProvider } from '@fnndsc/salsa';
+import { ansi_strip } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: jest.fn(async () => '/home/chris') } }));
 
@@ -46,12 +47,6 @@ const { backend_install } = await import('../src/core/backend.js');
 backend_install({ id: 'test', session: { home_get: async (): Promise<string> => '/home/chris' }, vfs: { dispatcher, cache } } as never);
 const { builtin_ls } = await import('../src/builtins/fs/ls.js');
 
-/** The text without its colours. */
-function plain_get(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\u001b\[[0-9;]*m/g, '');
-}
-
 beforeEach((): void => {
   cache.cache_invalidate();
 });
@@ -59,24 +54,24 @@ beforeEach((): void => {
 describe('ls of several operands, a mount whose files do not list', () => {
   it('draws /etc/passwd as a file before the folders', async () => {
     const envelope = await builtin_ls(['-1', '/docs', '/etc/passwd']);
-    expect(plain_get(envelope.rendered)).toBe('passwd\n\n/docs:\nb.txt\n');
+    expect(ansi_strip(envelope.rendered)).toBe('passwd\n\n/docs:\nb.txt\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('draws a job\'s note and title as files, not as two feed blocks', async () => {
     const envelope = await builtin_ls(['-1', '/jobs/feed_5/note', '/jobs/feed_5/title']);
-    expect(plain_get(envelope.rendered)).toBe('note\ntitle\n');
+    expect(ansi_strip(envelope.rendered)).toBe('note\ntitle\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('names /etc/passwd alone as a file', async () => {
     const envelope = await builtin_ls(['-1', '/etc/passwd']);
-    expect(plain_get(envelope.rendered)).toBe('passwd\n');
+    expect(ansi_strip(envelope.rendered)).toBe('passwd\n');
     expect(envelope.status).toBe('ok');
   });
 
   it('still heads a folder its parent names one', async () => {
     const envelope = await builtin_ls(['-1', '/jobs/feed_5/note', '/jobs/feed_5/data']);
-    expect(plain_get(envelope.rendered)).toBe('note\n\n/jobs/feed_5/data:\nnote\ntitle\ndata/\n');
+    expect(ansi_strip(envelope.rendered)).toBe('note\n\n/jobs/feed_5/data:\nnote\ntitle\ndata/\n');
   });
 });

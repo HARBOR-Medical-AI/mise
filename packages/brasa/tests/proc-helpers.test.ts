@@ -6,7 +6,7 @@
 import { describe, it, expect } from '@jest/globals';
 import {
   feedStatus_derive, statusColor, jobFields_select,
-  procEntries_filterBySearch, procCsv_render, feedId_parse, DEFAULT_JOB_FIELDS,
+  procEntries_filterBySearch, procCsv_render, DEFAULT_JOB_FIELDS,
   type ProcJobEntry,
 } from '../src/builtins/proc.helpers.js';
 
@@ -46,16 +46,5 @@ describe('procCsv_render', () => {
   it('emits a quoted header and rows, escaping quotes', () => {
     const rows = [{ id: 1, title: 'a"b' }] as unknown as ProcJobEntry[];
     expect(procCsv_render(rows, ['id', 'title'])).toBe('"id","title"\n"1","a""b"');
-  });
-});
-
-describe('feedId_parse', () => {
-  it('parses bare and feed_ prefixed ids', () => {
-    expect(feedId_parse('123')).toBe(123);
-    expect(feedId_parse('feed_45')).toBe(45);
-  });
-  it('returns null for malformed input', () => {
-    expect(feedId_parse('feed_x')).toBeNull();
-    expect(feedId_parse('abc')).toBeNull();
   });
 });

@@ -20,12 +20,13 @@
  *
  * @module
  */
-import chalk from 'chalk';
 import { feedTags_list, feedTag_add, feedTag_remove, type FeedTag } from '@fnndsc/cumin';
-import { xattrTarget_resolve, xattr_render } from './xattr.args.js';
-import { error_stripDebugPrefix } from '../utils.js';
 import { errorStack, type Result, type StackMessage } from '@fnndsc/fond';
-import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
+import { CommandEnvelope, envelope_ok, envelope_error, feedRef_parse } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { error_stripDebugPrefix } from '../utils.js';
+import { xattr_render } from './xattr.args.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { declaredCommand_run } from '../../core/commandParse.js';
 import { commandUsage_render } from '../../core/commandUsage.js';
@@ -80,7 +81,7 @@ async function getfattr_run(args: CommandArguments<typeof GETFATTR_GRAMMAR>): Pr
   const blocks: string[] = [];
   const model: Array<{ path: string; feedId: number; tags: string[] }> = [];
   for (const path of args.operands.path) {
-    const feedId: number | null = xattrTarget_resolve(path);
+    const feedId: number | null = feedRef_parse(path);
     if (feedId === null) return refusal(`getfattr: '${path}' does not name a feed`);
     const held: Result<FeedTag[]> = await feedTags_list(feedId);
     if (!held.ok) return refusal(error_said(`getfattr: could not read the tags of feed ${feedId}`));
@@ -171,7 +172,7 @@ async function setfattr_run(args: CommandArguments<typeof SETFATTR_GRAMMAR>): Pr
   if (mode === 'set' && (value === null || value === '')) return setfattrLine_refuse(`-n ${name ?? 'tag'} needs -v <value>`);
   const changed: Array<{ feedId: number; tag: string; done: boolean }> = [];
   for (const path of args.operands.path) {
-    const feedId: number | null = xattrTarget_resolve(path);
+    const feedId: number | null = feedRef_parse(path);
     if (feedId === null) return refusal(`setfattr: '${path}' does not name a feed`);
     let names: string[];
     if (mode === 'remove' && value === null) {

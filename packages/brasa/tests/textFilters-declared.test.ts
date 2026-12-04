@@ -5,6 +5,7 @@
  * written back from the typed options.
  */
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { ansi_strip } from '@fnndsc/menu';
 
 const FILES: Record<string, string> = {
   '/home/chris/-n': 'dash\n',
@@ -34,7 +35,6 @@ const { builtin_head, builtin_tail, builtin_sort, builtin_uniq, builtin_cut, bui
 const { builtin_grep } = await import('../src/builtins/sys/grep.js');
 const { stdin_set } = await import('../src/builtins/games/stdin.js');
 
-const strip = (text: string): string => text.replace(/\x1b\[[0-9;]*m/g, '');
 const twelve: string = FILES['/home/chris/ten.txt'] as string;
 
 beforeEach(() => { stdin_set(null); process.exitCode = 0; surface.capabilities.pipeSegments = false; surface.pipeSegment.mockClear(); });
@@ -44,27 +44,27 @@ describe('a flag a filter does not take', () => {
     stdin_set('a\n');
     const short = await builtin_head(['-q']);
     expect(short.status).toBe('error');
-    expect(strip(short.renderedErr ?? '')).toContain("head: invalid option -- 'q'; usage: head");
+    expect(ansi_strip(short.renderedErr ?? '')).toContain("head: invalid option -- 'q'; usage: head");
     expect(process.exitCode).toBe(1);
-    expect(strip((await builtin_cut(['--nosuch', '-f', '1'])).renderedErr ?? '')).toContain("cut: unrecognized option '--nosuch'; usage: cut");
+    expect(ansi_strip((await builtin_cut(['--nosuch', '-f', '1'])).renderedErr ?? '')).toContain("cut: unrecognized option '--nosuch'; usage: cut");
   });
 
   it('refuses a value the handler does not take, in its own words', async () => {
     stdin_set('a b\n');
-    expect(strip((await builtin_sort(['-k2n'])).renderedErr ?? '')).toContain("sort: -k takes whole fields, N or N,M, not '2n'");
+    expect(ansi_strip((await builtin_sort(['-k2n'])).renderedErr ?? '')).toContain("sort: -k takes whole fields, N or N,M, not '2n'");
     stdin_set('a b\n');
-    expect(strip((await builtin_sort(['-k2n'])).renderedErr ?? '')).toContain('command sort');
+    expect(ansi_strip((await builtin_sort(['-k2n'])).renderedErr ?? '')).toContain('command sort');
     stdin_set('a b\n');
-    expect(strip((await builtin_sort(['-t', '::'])).renderedErr ?? '')).toContain("sort: -t takes one character, not '::'");
+    expect(ansi_strip((await builtin_sort(['-t', '::'])).renderedErr ?? '')).toContain("sort: -t takes one character, not '::'");
     stdin_set('a\n');
-    expect(strip((await builtin_cut(['-f', '1', '-c', '2'])).renderedErr ?? '')).toContain('cut: only one of -f, -c or -b');
+    expect(ansi_strip((await builtin_cut(['-f', '1', '-c', '2'])).renderedErr ?? '')).toContain('cut: only one of -f, -c or -b');
     stdin_set('a\n');
-    expect(strip((await builtin_head(['-n', '+3'])).renderedErr ?? '')).toContain("head: -n takes a number (-N: all but the last N), not '+3'");
+    expect(ansi_strip((await builtin_head(['-n', '+3'])).renderedErr ?? '')).toContain("head: -n takes a number (-N: all but the last N), not '+3'");
   });
 
   it('refuses uniq\'s second operand (an output file) as the grammar does', async () => {
     const two = await builtin_uniq(['ten.txt', 'out.txt']);
-    expect(strip(two.renderedErr ?? '')).toContain("uniq: unexpected operand 'out.txt'; usage: uniq");
+    expect(ansi_strip(two.renderedErr ?? '')).toContain("uniq: unexpected operand 'out.txt'; usage: uniq");
   });
 });
 

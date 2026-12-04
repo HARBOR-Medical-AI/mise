@@ -15,7 +15,7 @@
  *
  * @module
  */
-import { feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
+import { dagStatus_isLive, feedId_parse, feedDagModelSchema, feedIndexingModelSchema, type FeedIndexingModel, feedListModelSchema, DAG_MODEL_KINDS, FEED_LIST_MODEL_KIND, type FeedDagModel, type FeedDagNode, type FeedListEntry, type PromptContext, type WireEnvelope } from '@fnndsc/menu';
 
 import type { DagFace, DagPanelHandlers } from './face.js';
 import { FeedFrame, type FeedFrameFacts } from './feedFrame.js';
@@ -48,15 +48,6 @@ const ROSTER_TICK_MS: number = 60_000;
  * terminal.
  */
 const ROSTER_LIVE_TICK_MS: number = 10_000;
-
-/** Statuses a feed wears while it still has work to do. */
-const FEED_LIVE_STATUSES: ReadonlySet<string> = new Set(['running', 'scheduled', 'created', 'started']);
-
-/** Feed-id extraction from a working directory. */
-const CWD_FEED_PATTERNS: readonly RegExp[] = [
-  /\/proc\/jobs\/feed_(\d+)(?:\/|$)/,
-  /\/feeds?\/feed_(\d+)(?:\/|$)/,
-];
 
 /** What a graph's mode blocks read, lower-cased; empty when a block is absent. */
 export interface DagViewModes {
@@ -286,7 +277,7 @@ export class DagPanel {
     this.rosterTimer = setInterval((): void => {
       if (!this.feedList.isConnected || !this.rosterShown) return;
       if (this.rosterPending || document.visibilityState !== 'visible') return;
-      const live: boolean = this.lastRoster.some((feed: FeedListEntry): boolean => FEED_LIVE_STATUSES.has(feed.status));
+      const live: boolean = this.lastRoster.some((feed: FeedListEntry): boolean => dagStatus_isLive(feed.status));
       const due: number = live ? ROSTER_LIVE_TICK_MS : ROSTER_TICK_MS;
       if (Date.now() - this.rosterAskedAt < due) return;
       this.rosterAskedAt = Date.now();
@@ -781,7 +772,7 @@ export class DagPanel {
     if (!moved) {
       return;
     }
-    const feedId: number | null = cwdFeed_find(context.cwd);
+    const feedId: number | null = feedId_parse(context.cwd);
     if (feedId === null) {
       return;
     }
@@ -1150,6 +1141,17 @@ export class DagPanel {
   }
 
   /**
+   * The owner of a listed feed: whose home its data is under, which for a
+   * feed shared with the viewer is not the viewer's.
+   *
+   * @param feedId - The feed.
+   * @returns The owner's username, or null when the roster has not listed it.
+   */
+  public feedOwner_get(feedId: number): string | null {
+    return this.lastRoster.find((feed: FeedListEntry): boolean => feed.id === feedId)?.owner ?? null;
+  }
+
+  /**
    * Shows a readout beside an indicated row's verbs.
    *
    * Dropped when the operator has moved on: a readout about a row nobody is
@@ -1340,21 +1342,4 @@ export class DagPanel {
     }
     return false;
   }
-}
-
-/**
- * Extracts a feed id from a working directory, wherever a feed's tree is
- * mounted in the VFS.
- *
- * @param cwd - The session's working directory.
- * @returns The feed id, or null when the cwd is outside any feed.
- */
-export function cwdFeed_find(cwd: string): number | null {
-  for (const pattern of CWD_FEED_PATTERNS) {
-    const match: RegExpMatchArray | null = cwd.match(pattern);
-    if (match?.[1] !== undefined) {
-      return parseInt(match[1], 10);
-    }
-  }
-  return null;
 }

@@ -13,10 +13,10 @@
  *
  * @module
  */
-import type { VmLimitsModel, VmStatusRow } from '@fnndsc/menu';
+import { VM_NAME, type VmLimitsModel, type VmStatusRow } from '@fnndsc/menu';
 
 import type { VmFace } from './face.js';
-import { NEW_KEY, vmName_valid, vmNewLine_compose } from './model.js';
+import { NEW_KEY, vmNewLine_compose } from './model.js';
 import { UNNAMED, NET_DEFAULT } from './parts.js';
 import { line_parse, line_render, vmSliders_build, type ScriptLine, type ScriptStep } from '../script/model.js';
 import { el } from '../takeover/el.js';
@@ -151,7 +151,7 @@ export class VmNew {
     const name: string = this.newForm.name;
     // Held until priced: BUILD bills, so the offer's price stands before it can be pressed (a-change-is-a-loop, clause 2).
     const priced: boolean = this.face.pricing.stepCost !== null && this.face.pricing.stepCost.cost !== null;
-    const refusal: string | null = name === '' ? 'NAME IT' : !vmName_valid(name) ? 'NAME IS A HOSTNAME' : this.face.vms.some((row: VmStatusRow): boolean => row.name === name) ? 'ALREADY IN THE TENANCY' : this.newForm.net === '' ? 'NETWORK' : !priced ? 'PRICING' : null;
+    const refusal: string | null = name === '' ? 'NAME IT' : !VM_NAME.test(name) ? 'NAME IS A HOSTNAME' : this.face.vms.some((row: VmStatusRow): boolean => row.name === name) ? 'ALREADY IN THE TENANCY' : this.newForm.net === '' ? 'NETWORK' : !priced ? 'PRICING' : null;
     commit.textContent = refusal === null ? 'BUILD' : `BUILD · ${refusal}`;
     commit.disabled = refusal !== null || this.face.busy !== null;
   }

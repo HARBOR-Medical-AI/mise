@@ -7,9 +7,8 @@
  * or a line splits one way and its words read another.
  */
 import { describe, it, expect } from '@jest/globals';
-import { backslash_escapesNext, quoteOpen_find } from '../src/lib/quoting.js';
+import { backslash_escapesNext, commandList_parse, quoteOpen_find } from '@fnndsc/menu';
 import { args_tokenize } from '../src/lib/parser.js';
-import { semicolons_parse } from '../src/lib/semicolonParser.js';
 import { pipes_parse, redirect_parse } from '../src/core/preprocess.js';
 import { substitution_end } from '../src/core/variables.js';
 
@@ -60,7 +59,7 @@ describe('every splitter agrees with the words', () => {
   ];
   for (const row of table) {
     it(`splits ${row.line} the same way the words read it`, () => {
-      expect(semicolons_parse(row.line)).toHaveLength(row.commands);
+      expect(commandList_parse(row.line)).toHaveLength(row.commands);
       expect(pipes_parse(row.line)).toHaveLength(row.segments);
       expect(redirect_parse(row.line) !== null).toBe(row.redirect);
     });

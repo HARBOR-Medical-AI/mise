@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { BrasaEngine, OutputSink } from '@fnndsc/brasa';
-import type { CommandEnvelope } from '@fnndsc/menu';
+import { ansi_strip, type CommandEnvelope } from '@fnndsc/menu';
 
 // The sink boundary the greeting uses: a host sink, a scope that swaps it
 // for the length of one call, and delivery to whichever is active.
@@ -58,7 +58,7 @@ describe('greeting_print', () => {
 
   it('prints what motd answers once, dim, and nothing through the session\'s sink', async () => {
     await greeting_print(engine_answering({ status: 'ok', rendered: 'Welcome, chris.\n' }));
-    expect(logged.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ''))).toEqual(['Welcome, chris.', '']);
+    expect(logged.map((line) => ansi_strip(line))).toEqual(['Welcome, chris.', '']);
     expect(written).toEqual([]);
   });
 

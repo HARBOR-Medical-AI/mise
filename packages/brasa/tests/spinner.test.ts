@@ -8,6 +8,7 @@
  * two events as a spin of one tick.
  */
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ansi_present } from '@fnndsc/menu';
 import type { ProgressEvent } from '../src/core/progress.js';
 import { Spinner } from '../src/lib/spinner.js';
 import { sink_set, StdoutSink } from '../src/core/sink.js';
@@ -53,8 +54,13 @@ describe('Spinner', () => {
     spinner.updateMessage('Scanning /home');
     spinner.stop();
 
-    const text: string = JSON.stringify(events);
-    expect(text).not.toMatch(/\\u001b|\\r/);
+    // Every string the events carry, however deep.
+    const words: string[] = [];
+    JSON.stringify(events, (_key: string, value: unknown): unknown => {
+      if (typeof value === 'string') words.push(value);
+      return value;
+    });
+    expect(words.filter((word: string): boolean => ansi_present(word) || word.includes('\r'))).toEqual([]);
   });
 
   it('emits one event per state change, not per animation frame', () => {

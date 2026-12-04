@@ -4,15 +4,16 @@
  * (`xattr-builtin.test.ts`).
  */
 import { describe, it, expect } from '@jest/globals';
-import { xattrTarget_resolve, xattr_render } from '../src/builtins/fs/xattr.args.js';
+import { feedRef_parse } from '@fnndsc/menu';
+import { xattr_render } from '../src/builtins/fs/xattr.args.js';
 
 describe('targets and rendering', () => {
   it('resolves a feed by id, feed_N, a /feeds/ path, or its /proc projection', () => {
-    expect(xattrTarget_resolve('12')).toBe(12);
-    expect(xattrTarget_resolve('feed_12')).toBe(12);
-    expect(xattrTarget_resolve('/home/me/feeds/feed_12/pl-dircopy_3')).toBe(12);
-    expect(xattrTarget_resolve('/proc/jobs/feed_12')).toBe(12);
-    expect(xattrTarget_resolve('/home/me/uploads')).toBeNull();
+    expect(feedRef_parse('12')).toBe(12);
+    expect(feedRef_parse('feed_12')).toBe(12);
+    expect(feedRef_parse('/home/me/feeds/feed_12/pl-dircopy_3')).toBe(12);
+    expect(feedRef_parse('/proc/jobs/feed_12')).toBe(12);
+    expect(feedRef_parse('/home/me/uploads')).toBeNull();
   });
 
   it("renders getfattr's dump shape, quoting a value's quotes", () => {

@@ -22,7 +22,7 @@ describe('command', () => {
       listingIn_set({ kind: 'pacs.query', data: {} });
       const envelope = await builtin_command(['grep', '-i', 't1', 'a b']);
       expect(envelope.rendered).toBe('T1 SAG\n');
-      expect(seen).toEqual([{ line: "command grep -i t1 'a b'", input: 'T1 SAG\nT2 AX\n' }]);
+      expect(seen).toEqual([{ line: "command grep '-i' t1 'a b'", input: 'T1 SAG\nT2 AX\n' }]);
     } finally {
       surface_set(previous);
     }
