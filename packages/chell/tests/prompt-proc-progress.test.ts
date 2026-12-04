@@ -74,4 +74,43 @@ describe('prompt /proc progress', () => {
     expect(prompt_render('default', context)).toContain('proc cached, refreshing: 25/100 25%');
     expect(prompt_render('p10k', context)).toContain('proc cached, refreshing: 25/100 25%');
   });
+
+  it('renders failed proc state, feeds array, roster walk modes, warmupFailures, physicalMode, and segments without cwd', () => {
+    const ctx: PromptContext = promptContext_createWithProgress(10, 0);
+    ctx.physicalMode = true;
+    ctx.procWarmup = {
+      loaded: 10,
+      state: 'failed',
+      roster: 'full',
+      feeds: [
+        { id: 10, loaded: 5, total: 10, failed: 'timeout' },
+        { id: 11, loaded: 2, total: 10 },
+      ],
+    };
+    ctx.warmupFailures = [{ label: 'Public', error: 'timeout' }];
+    const defOut: string = prompt_render('default', ctx);
+    expect(defOut).toContain('[PHYSICAL]');
+    expect(defOut).toContain('proc failed: 10');
+    expect(defOut).toContain('feed 10 indexing: FAILED at 5/10 50%');
+    expect(defOut).toContain('feed 11 indexing: 2/10 20%');
+    expect(defOut).toContain('[roster: full walk]');
+    expect(defOut).toContain('public');
+
+    const p10kFull: string = prompt_render('p10k', ctx);
+    expect(p10kFull).toContain('feed 10: FAILED at 5/10 50%');
+    expect(p10kFull).toContain('feed 11: 2/10 20%');
+    expect(p10kFull).toContain('roster: full walk');
+
+    ctx.procWarmup = { loaded: 0, sweeping: false, roster: 'delta' };
+    expect(prompt_render('default', ctx)).toContain('[roster: delta]');
+    expect(prompt_render('p10k', ctx)).toContain('roster: delta');
+
+    const segNoCwd: PromptContext = {
+      ...promptContext_createWithProgress(0, 0),
+      cwd: '/fallback/cwd',
+      segments: [{ key: 'cloud', label: 'cloud', value: 'OCI', tone: 'leader' }],
+    };
+    expect(prompt_render('default', segNoCwd)).toContain('OCI:/fallback/cwd');
+    expect(prompt_render('p10k', segNoCwd)).toContain('/fallback/cwd');
+  });
 });

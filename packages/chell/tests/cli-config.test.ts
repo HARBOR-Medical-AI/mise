@@ -173,3 +173,58 @@ describe('the default door', () => {
     expect(cliConfig_parse(undefined, { command: 'pwd' }, noFile, none).mode).toBe('execute');
   });
 });
+
+describe('settings_load and settings_save', () => {
+  it('loads valid settings, ignores missing files, and warns on corrupt JSON', async () => {
+    const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'chell-settings-'));
+    const savedXdg = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = dir;
+    try {
+      const { jest } = await import('@jest/globals');
+      let storedUrl: string | undefined;
+      let storedIndex: string | undefined;
+      jest.resetModules();
+      jest.unstable_mockModule('@fnndsc/brasa', () => ({
+        storeUrl_set: (u: string): void => { storedUrl = u; },
+        storeUrlOverride_get: (): string | undefined => storedUrl,
+        storeConfigPersist_install: (): void => undefined,
+        pluginIndex_set: (u: string): void => { storedIndex = u; },
+        pluginIndexOverride_get: (): string | undefined => storedIndex,
+        indexConfigPersist_install: (): void => undefined,
+      }));
+      const { settings, settings_load, settings_save } = await import('../src/config/settings.js');
+      // Missing file: ENOENT is silent
+      await settings_load();
+      expect(settings.config.promptTheme).toBe('default');
+
+      // Valid settings file
+      mkdirSync(join(dir, 'chell'), { recursive: true });
+      writeFileSync(join(dir, 'chell', 'settings.json'), JSON.stringify({
+        promptTheme: 'p10k',
+        p10kSegments: { pacs: false, time: true, duration: 'not-bool' },
+        storeUrl: 'https://store.example.org',
+        pluginIndex: 'https://index.example.org',
+      }));
+      await settings_load();
+      expect(settings.config.promptTheme).toBe('p10k');
+      expect(settings.config.p10kSegments.pacs).toBe(false);
+      expect(settings.config.p10kSegments.time).toBe(true);
+      await settings_save();
+
+      // Corrupt JSON: warns on stderr
+      const errs: string[] = [];
+      const spy = jest.spyOn(console, 'error').mockImplementation((l?: unknown): void => { errs.push(String(l)); });
+      writeFileSync(join(dir, 'chell', 'settings.json'), '{not-json');
+      await settings_load();
+      spy.mockRestore();
+      expect(errs.join('\n')).toContain('Could not load settings');
+    } finally {
+      if (savedXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = savedXdg;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -229,6 +229,25 @@ describe('fs structured progress producers', () => {
     await given.confirm('Overwrite? (y/N)');
     expect(prompt_confirmOrThrow).toHaveBeenCalledWith('Overwrite? (y/N)');
   });
+
+  it('handles an empty directory upload with 100% progress and forwards an AbortSignal', async () => {
+    const emptyDir: string = path.join(tmpDir, 'empty-dir');
+    await fs.promises.mkdir(emptyDir);
+    const events: UploadProgressEvent[] = [];
+    const controller = new AbortController();
+
+    const summary = await files_uploadWithProgress(emptyDir, '/remote', {
+      force: true,
+      signal: controller.signal,
+      onProgress: (e) => { events.push(e); },
+    });
+
+    expect(summary.totalFiles).toBe(0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ phase: 'transferring', total: 0, percent: 100 }),
+      expect.objectContaining({ phase: 'complete', total: 0, percent: 100, status: 'done' }),
+    ]));
+  });
 });
 
 describe('transfers through the pool', () => {

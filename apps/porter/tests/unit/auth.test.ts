@@ -29,10 +29,16 @@ describe('cubeToken_mint', () => {
   it('says CUBE refused on a 400 or 401', async () => {
     expect((await cubeToken_mint('https://cube/api/v1/', 'chris', 'wrong', answer(400, {}))).reason).toBe('CUBE refused the login');
     expect((await cubeToken_mint('https://cube/api/v1/', 'chris', 'wrong', answer(401, {}))).reason).toBe('CUBE refused the login');
+    expect(await cubeToken_mint('https://cube/api/v1/', 'chris', 'wrong', answer(403, {}))).toEqual({ token: null, why: 'rejected', reason: 'CUBE answered 403' });
   });
 
   it('reports any other status by number', async () => {
     expect((await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', answer(503, {}))).reason).toBe('CUBE answered 503');
+  });
+
+  it('reports a non-Error rejection from fetchLike', async () => {
+    const nonError: FetchLike = jest.fn(async () => { throw 'socket-dropped'; }) as unknown as FetchLike;
+    expect(await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', nonError)).toEqual({ token: null, why: 'unavailable', reason: 'CUBE unreachable: socket-dropped' });
   });
 
   it('reports an answer without a token', async () => {

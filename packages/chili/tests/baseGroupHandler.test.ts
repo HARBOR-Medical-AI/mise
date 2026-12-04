@@ -170,6 +170,14 @@ describe('resources_delete', () => {
     });
     expect(await handler.resources_delete([1], false)).toBe(true); // loop continues, no delete
     expect(asset.resourceItem_delete).not.toHaveBeenCalled();
+
+    (readline.createInterface as jest.Mock).mockReturnValue({
+      question: (_q: string, cb: (a: string) => void) => cb('y'),
+      close: jest.fn(),
+    });
+    asset.resourceItem_delete.mockResolvedValue(true);
+    expect(await handler.resources_delete([1], false)).toBe(true);
+    expect(asset.resourceItem_delete).toHaveBeenCalledWith(1);
   });
 });
 

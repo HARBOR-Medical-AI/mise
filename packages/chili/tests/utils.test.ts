@@ -1,5 +1,14 @@
 import { path_resolveChrisFs, CLIoptions } from '../src/utils/cli';
 import { chrisContext, Context } from '@fnndsc/cumin';
+import * as salsa from '@fnndsc/salsa';
+
+jest.mock('@fnndsc/salsa', () => {
+  const actual = jest.requireActual('@fnndsc/salsa');
+  return {
+    ...actual,
+    logicalPath_resolve: jest.fn(actual.logicalPath_resolve),
+  };
+});
 
 jest.mock('@fnndsc/cumin', () => {
   const actual = jest.requireActual('@fnndsc/cumin');
@@ -90,5 +99,18 @@ describe('path_resolveChrisFs', () => {
     const options: CLIoptions = {};
     const result = await path_resolveChrisFs(fileIdentifier, options);
     expect(result).toBe('/root_file.txt');
+  });
+
+  it('normalizes a relative baseDir and falls back to logicalPath when logicalPath_resolve fails', async () => {
+    const relBase = await path_resolveChrisFs('file.txt', { path: 'rel/base' });
+    expect(relBase).toBe('/rel/base/file.txt');
+
+    (salsa.logicalPath_resolve as jest.Mock).mockResolvedValueOnce({ ok: false });
+    const fallbackNoFile = await path_resolveChrisFs(undefined, { path: '/some/dir' });
+    expect(fallbackNoFile).toBe('/some/dir');
+
+    (salsa.logicalPath_resolve as jest.Mock).mockResolvedValueOnce({ ok: false });
+    const fallbackWithFile = await path_resolveChrisFs('sub.txt', { path: '/some/dir' });
+    expect(fallbackWithFile).toBe('/some/dir/sub.txt');
   });
 });

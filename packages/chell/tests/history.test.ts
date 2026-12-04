@@ -81,6 +81,10 @@ describe('historyLine_redact', () => {
     ['!chell x@y -c "connect --password hunter2 url"', "!chell x@y -c 'connect --password '\\''***'\\'' url'"],
     ['!chell x@y --command="connect -p hunter2 url; ls"', "!chell x@y --command='connect -p '\\''***'\\'' url; ls'"],
     ['chell x@y -c "plugin add pl-x --adminPassword \\"chris 1234\\""', "chell x@y -c 'plugin add pl-x --adminPassword '\\''***'\\'''"],
+    // Consecutive secret options and trailing/operator-bounded options keep cursor advancement in the outer loop.
+    ['connect --password hunter2 --token secret2 url', "connect --password '***' --token '***' url"],
+    ['connect -p hunter2 --auth-token secret2 url', "connect -p '***' --auth-token '***' url"],
+    ['connect --password ; connect -p hunter2 url', "connect --password ; connect -p '***' url"],
   ])('%j is kept as %j', (typed: string, kept: string) => {
     const out: string | null = historyLine_redact(typed);
     expect(out).toBe(kept);
@@ -105,6 +109,10 @@ describe('historyLine_redact', () => {
     ['chell x@y -s -e -c ls'],
     ['mkdir -pv a/b'],
     ['chell x@y -c "ls -lh; pwd"'],
+    ['chell x@y --command=ls'],
+    ['chell x@y -c'],
+    ['chell x@y -c ; pwd'],
+    ['connect --password'],
     ['ls -pa'],
     [''],
   ])('%j carries no secret and is kept as typed', (typed: string) => {
@@ -229,10 +237,18 @@ describe('the history file', () => {
     expect(mode_of(folder)).toBe(0o755);
   });
 
-  it('redacts what an older shell wrote, as it is read', async () => {
+  it('redacts what an older shell wrote, as it is read, and drops whole refused lines through the public reader', async () => {
     const place = { file: join(root, 'old-history'), ownFolder: false };
-    writeFileSync(place.file, 'ls\nconnect --password hunter2 url\nconnect --password "open\n\npwd\n', { mode: 0o600 });
-    expect(await history_readPrivate(place)).toEqual(['ls', "connect --password '***' url", 'pwd']);
+    writeFileSync(place.file, [
+      'ls',
+      'connect --password hunter2 --token tok2 url',
+      'connect --password "open',
+      '!chell x@y -ep hunter2 -c version',
+      '!chell x@y -c "connect -xp hunter2 url"',
+      '',
+      'pwd',
+    ].join('\n'), { mode: 0o600 });
+    expect(await history_readPrivate(place)).toEqual(['ls', "connect --password '***' --token '***' url", 'pwd']);
   });
 
   it('writes nothing through a link, and nothing into what is not a file', async () => {

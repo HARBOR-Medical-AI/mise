@@ -66,7 +66,7 @@ describe('where an attach came from', () => {
     }
     expect(attachOrigin_allowed(['http://127.0.0.1:4000', 'http://127.0.0.1:4000'], '127.0.0.1:4000', [])).toBe(false);
     // A Host that is more than a host is not compared at all.
-    for (const host of ['127.0.0.1:4000/x', 'user@127.0.0.1:4000', '127.0.0.1:4000?x', 'not a host']) expect(attachOrigin_allowed('http://127.0.0.1:4000', host, [])).toBe(false);
+    for (const host of ['127.0.0.1:4000/x', 'user@127.0.0.1:4000', 'user:pw@127.0.0.1:4000', '127.0.0.1:4000?x', '127.0.0.1:4000#x', 'not a host']) expect(attachOrigin_allowed('http://127.0.0.1:4000', host, [])).toBe(false);
     // Another port on this machine is another page: there is no pass for loopback.
     expect(attachOrigin_allowed('http://127.0.0.1:5173', '127.0.0.1:4000', [])).toBe(false);
     expect(attachOrigin_allowed('http://localhost:4000', '127.0.0.1:4000', [])).toBe(false);
@@ -169,6 +169,38 @@ describe('a download\'s stop', () => {
       }
       expect(ledger.report('dl-one111')?.phase).toBe('opening');
       expect(ledger.report('dl-two222')?.phase).toBe('opening');
+      expect((await http_ask('DELETE', `${base}&path=/f`)).status).toBe(405);
+      expect((await http_ask('GET', `http://127.0.0.1:${port}/vfs?path=/f`)).status).toBe(404);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it('serves HEAD and propagates kernel status/reason or 404 on file_read failure', async () => {
+    let failKind: 'none' | 'named' | 'generic' = 'none';
+    const engine: HostedEngine = {
+      ...stubEngine_create(),
+      file_read: async (): Promise<Buffer> => {
+        if (failKind === 'named') throw Object.assign(new Error('denied'), { status: 403, reason: 'forbidden by policy' });
+        if (failKind === 'generic') throw new Error('missing');
+        return Buffer.from('hello');
+      },
+    };
+    const daemon = new CalypsoDaemon({ engine, token: TOKEN });
+    const port: number = await daemon.start();
+    try {
+      const base: string = `http://127.0.0.1:${port}/vfs?token=${TOKEN}&path=%2Ftest.txt`;
+      const head = await http_ask('HEAD', base);
+      expect(head.status).toBe(200);
+      expect(head.body).toBe('');
+      failKind = 'named';
+      const denied = await http_ask('GET', base);
+      expect(denied.status).toBe(403);
+      expect(denied.body).toBe('forbidden by policy');
+      failKind = 'generic';
+      const missing = await http_ask('GET', base);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toBe('not found');
     } finally {
       await daemon.stop();
     }

@@ -68,6 +68,13 @@ describe('PluginGroupHandler', () => {
     mockSearchByTerm.mockResolvedValue([]);
     await new PluginGroupHandler().plugins_delete('id:9', {});
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('No plugins found matching'));
+
+    mockSearchByTerm.mockResolvedValue([{ id: 8, name: 'pl-y', version: '2' }]);
+    mockConfirm.mockResolvedValue(true);
+    mockDeleteById.mockResolvedValue(false);
+    await new PluginGroupHandler().plugins_delete('id:8', {});
+    expect(mockDeleteById).toHaveBeenCalledWith(8);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to delete plugin 8'));
   });
 
   it('registers group subcommands', () => {

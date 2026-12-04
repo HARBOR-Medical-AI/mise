@@ -409,6 +409,36 @@ describe('remote_run', () => {
     expect(printed).toContain('Attached to CALYPSO daemon');
   });
 
+  it('prints build mismatch and hostControl warnings, and suppresses welcome/banner on the daemon console', async () => {
+    const log_spy = jest.spyOn(console, 'log').mockImplementation((): void => undefined);
+    remoteConnect_mock.mockResolvedValue({
+      close: remoteClose_mock,
+      exitCode_take: exitTake_mock,
+      promptLine: jest.fn((): string => ''),
+      daemonStack: jest.fn(() => ({ chell: '5.3.0', calypso: '0.5.0', build: '1111111' })),
+      hostControl: ['shell', 'pipes'],
+    });
+    const { buildHash_get } = await import('@fnndsc/brasa');
+    (buildHash_get as unknown as jest.Mock).mockReturnValueOnce('2222222');
+    await remote_run(berth.identity);
+    const printed: string = log_spy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+    expect(printed).toContain('HOST CONTROL: shell pipes');
+    expect(printed).toContain('1111111');
+
+    log_spy.mockClear();
+    const { CONSOLE_ENV } = await import('@fnndsc/menu');
+    process.env[CONSOLE_ENV] = '1';
+    try {
+      await remote_run(berth.identity);
+      const consolePrinted: string = log_spy.mock.calls.map((c: unknown[]) => String(c[0])).join('\n');
+      expect(consolePrinted).toContain('Attached to CALYPSO daemon');
+      expect(consolePrinted).not.toContain('Welcome.');
+    } finally {
+      delete process.env[CONSOLE_ENV];
+      log_spy.mockRestore();
+    }
+  });
+
   it('wires interactive daemon callbacks to the local surface', async () => {
     const stdout_spy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const exit_spy = jest.spyOn(process, 'exit').mockImplementation(((): never => {

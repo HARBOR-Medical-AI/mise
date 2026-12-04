@@ -432,6 +432,7 @@ describe('a porter\'s sessions', () => {
     const root: string = join(runtimeDir, 'state', 'porter');
     const path: string = berth_pathIn(join(root, berthKey_compute(identity), 'run'), identity);
     folder_put(join(path, '..'));
+    writeFileSync(join(root, 'tokens.json'), '{}');
     const berth = berth_of(identity, 'ws://127.0.0.1:9999');
     record_put(path, JSON.stringify(berth));
     const located = await new LocalBerthResolver().listLocated();

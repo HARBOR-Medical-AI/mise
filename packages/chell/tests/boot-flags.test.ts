@@ -59,10 +59,13 @@ describe('bootFlags_compute', () => {
   });
 
   it('honours explicit opt-outs', () => {
-    const f = bootFlags_compute({ mode: 'interactive', prefetchPlugins: false, showLogo: false }, true);
+    const f = bootFlags_compute({ mode: 'interactive', prefetchPlugins: false, showLogo: false, asciiBoot: true, prefetchPublicFeeds: false, prefetchJobs: false }, true);
     expect(f.prefetchPlugins).toBe(false);
     expect(f.showLogo).toBe(false);
-    expect(f.prefetchJobs).toBe(true);
+    expect(f.useAsciiBoot).toBe(true);
+    expect(f.prefetchPublicFeeds).toBe(false);
+    expect(f.prefetchJobs).toBe(false);
+    expect(bootFlags_compute({ mode: 'script' }, true).isInteractiveSession).toBe(false);
   });
 });
 

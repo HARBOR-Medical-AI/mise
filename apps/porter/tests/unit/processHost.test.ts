@@ -30,7 +30,7 @@ class FakeChild extends EventEmitter implements SpawnedSession {
     this.stdin.on('data', (chunk: Buffer): void => { this.stdinText += chunk.toString(); });
   }
   kill(signal?: NodeJS.Signals): boolean { this.killed = signal ?? 'SIGTERM'; this.exit(143); return true; }
-  exit(code: number): void { this.exitCode = code; this.emit('exit', code); }
+  exit(code: number | null): void { this.exitCode = code ?? 0; this.emit('exit', code); }
 }
 
 let stateDir: string;
@@ -176,6 +176,15 @@ describe('ProcessHost', () => {
     child.exit(1);
     await new Promise((r) => setTimeout(r, 60));
     expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report).toMatchObject({ state: 'failed', reason: 'the session exited during boot (code 1)' });
+  });
+
+  it('records exit code 0 when a booting child exits by signal with null code', async () => {
+    const host: ProcessHost = host_make();
+    host.spawn_begin(IDENTITY, 'chris', 'https://cube.example.org/api/v1/', 'BAD');
+    await new Promise((r) => setTimeout(r, 10));
+    child.exit(null);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report).toMatchObject({ state: 'failed', reason: 'the session exited during boot (code 0)' });
   });
 
   it('evicts a session it started, and says so', async () => {

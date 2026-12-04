@@ -36,4 +36,42 @@ describe('the published package', () => {
     const files: string[] = (packed[0]?.files ?? []).map((file: { path: string }): string => file.path);
     expect(files).toContain('config/colors.yml');
   }, 60_000);
+
+  it('fileSystemItem_colorize styles specialPaths, plugins, pipelines, jobs, fileTypes, and unknown/constructor types', () => {
+    const modUrl: string = path.join(packageRoot, 'dist', 'config', 'colorConfig.js');
+    const script: string = `
+      import { fileSystemItem_colorize } from ${JSON.stringify(modUrl)};
+      const out = [
+        fileSystemItem_colorize('bin', 'dir', '/bin'),
+        fileSystemItem_colorize('/usr', 'dir'),
+        fileSystemItem_colorize('etc', 'dir'),
+        fileSystemItem_colorize('pl-dircopy-v2.1.0', 'plugin'),
+        fileSystemItem_colorize('pl-dircopy', 'plugin'),
+        fileSystemItem_colorize('pipe-1', 'pipeline'),
+        fileSystemItem_colorize('feed_12', 'job'),
+        fileSystemItem_colorize('notes.txt', 'file'),
+        fileSystemItem_colorize('mystery', 'unknown-kind'),
+        fileSystemItem_colorize('proto', 'constructor'),
+      ];
+      console.log(JSON.stringify(out));
+    `;
+    const raw: string = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: packageRoot,
+      env: { ...process.env, FORCE_COLOR: '1' },
+      encoding: 'utf8',
+    });
+    const out = JSON.parse(raw.trim()) as string[];
+    expect(out).toHaveLength(10);
+    expect(out[0]).toContain('bin');
+    expect(out[1]).toContain('/usr');
+    expect(out[2]).toContain('etc');
+    expect(out[3]).toContain('pl-dircopy');
+    expect(out[3]).toContain('-v2.1.0');
+    expect(out[4]).toContain('pl-dircopy');
+    expect(out[5]).toContain('pipe-1');
+    expect(out[6]).toContain('feed_12');
+    expect(out[7]).toContain('notes.txt');
+    expect(out[8]).toContain('mystery');
+    expect(out[9]).toContain('proto');
+  });
 });

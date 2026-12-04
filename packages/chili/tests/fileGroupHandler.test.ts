@@ -107,6 +107,15 @@ describe('FileGroupHandler.files_delete', () => {
     await (await group()).files_delete('id:9', {});
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('No files found matching'));
   });
+  it('uses path or id fallback displayName, respects confirmation, and logs failed delete', async () => {
+    mockSearchByTerm.mockResolvedValue([{ id: 10, path: '/p' }, { id: 11 }]);
+    mockConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    mockDeleteById.mockResolvedValue(false);
+    await (await group()).files_delete('id:10', {});
+    expect(mockDeleteById).toHaveBeenCalledTimes(1);
+    expect(mockDeleteById).toHaveBeenCalledWith(11, 'files');
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to delete files 11'));
+  });
 });
 
 describe('FileGroupHandler.files_share', () => {

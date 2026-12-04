@@ -24,6 +24,10 @@ const events: string[] = [];
 let afterBerth: { note: boolean; sigterm: boolean } | null = null;
 /** How many SIGTERM handlers there were before the launch. */
 let sigtermBefore: number = 0;
+let mockRival: unknown = null;
+let mockNotePath: string | null = null;
+let mockClosingCause: string | null = null;
+let mockCodeWatchReject: boolean = false;
 
 /** A spawn that is never called: the launch only offers terminals with it. */
 const spawnUnused: PtySpawn = (): PtyProcess => { throw new Error('no pty is started at launch'); };
@@ -34,13 +38,17 @@ jest.unstable_mockModule('../src/daemon/berth.js', () => ({
     events.push('berth');
     queueMicrotask((): void => { afterBerth = { note: events.includes('note'), sigterm: process.listenerCount('SIGTERM') > sigtermBefore }; });
   },
-  closing_take: (): null => null,
+  closing_take: (): string | null => mockClosingCause,
 }));
-jest.unstable_mockModule('../src/daemon/rival.js', () => ({ ...rivalActual, rival_read: async (): Promise<null> => null }));
-jest.unstable_mockModule('../src/daemon/attachFile.js', () => ({ ...attachFileActual, attachFile_write: (): null => { events.push('note'); return null; } }));
+jest.unstable_mockModule('../src/daemon/rival.js', () => ({ ...rivalActual, rival_read: async (): Promise<unknown> => mockRival }));
+jest.unstable_mockModule('../src/daemon/attachFile.js', () => ({ ...attachFileActual, attachFile_write: (): string | null => { events.push('note'); return mockNotePath; } }));
 jest.unstable_mockModule('../src/daemon/codeIdentity.js', () => ({
   ...codeIdentityActual,
-  codeWatch_start: async () => ({ check: async (): Promise<boolean> => false, stop: (): void => undefined }),
+  codeWatch_start: async (onStale?: (stale: boolean) => void) => {
+    if (mockCodeWatchReject) throw new Error('no watch');
+    onStale?.(false);
+    return { check: async (): Promise<boolean> => false, stop: (): void => undefined };
+  },
 }));
 jest.unstable_mockModule('../src/daemon/terminals.js', () => ({ ...terminalsActual, ptySpawn_load: async (): Promise<PtySpawn> => spawnUnused }));
 
@@ -123,5 +131,38 @@ describe('daemon_launch', () => {
     stops.push((): Promise<void> => info.daemon.stop());
     expect(events.indexOf('webRoot')).toBeGreaterThan(events.indexOf('cwd'));
     expect(events.indexOf('cwd')).toBeGreaterThanOrEqual(0);
+  });
+
+  it('runs beforeListen, logs elevation, handles SIGINT/SIGTERM, and refuses rivals or exposed hostControl', async () => {
+    process.env['CALYPSO_NO_PTY'] = '1';
+    process.env['CALYPSO_ELEVATION_URL'] = 'https://cube.example.org/api/v1/';
+    process.env['CALYPSO_ELEVATION_USER'] = 'chris';
+    mockNotePath = '/tmp/attach.txt';
+    mockCodeWatchReject = true;
+    const beforeListen = jest.fn(async (): Promise<void> => { events.push('beforeListen'); });
+    const info = await daemon_launch(engine, beforeListen, { webRoot: null });
+    stops.push((): Promise<void> => info.daemon.stop());
+    expect(beforeListen).toHaveBeenCalledTimes(1);
+    expect(events.indexOf('beforeListen')).toBeLessThan(events.indexOf('berth'));
+    delete process.env['CALYPSO_ELEVATION_URL'];
+    delete process.env['CALYPSO_ELEVATION_USER'];
+    mockNotePath = null;
+    mockCodeWatchReject = false;
+
+    const errSpy = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
+    const exitSpy = jest.spyOn(process, 'exit').mockImplementation(((): never => { throw new Error('__EXIT__'); }) as typeof process.exit);
+    try {
+      mockRival = { state: 'live', berth: { identity: 'demo@test.invalid', url: 'ws://127.0.0.1:9', token: 't' } };
+      await expect(daemon_launch(engine)).rejects.toThrow('__EXIT__');
+      mockRival = null;
+
+      process.env['CALYPSO_BIND'] = '0.0.0.0';
+      await expect(daemon_launch(engine, undefined, { hostControl: { tiers: new Set(['shell']), exposed: false } })).rejects.toThrow('__EXIT__');
+    } finally {
+      delete process.env['CALYPSO_BIND'];
+      mockRival = null;
+      errSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 });

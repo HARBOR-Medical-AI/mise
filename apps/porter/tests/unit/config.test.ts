@@ -71,8 +71,14 @@ describe('porterConfig_resolve', () => {
     expect(() => porterConfig_resolve({}, locate)).toThrow('PORTER_CUBE_URL is required');
     expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'not a url' }, locate)).toThrow('PORTER_CUBE_URL is not a URL');
     expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_PORT: 'eighty' }, locate)).toThrow('PORTER_PORT is not a port');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_PORT: '0' }, locate)).toThrow('PORTER_PORT is not a port');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_PORT: '70000' }, locate)).toThrow('PORTER_PORT is not a port');
     expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_SECRET: 'short' }, locate)).toThrow('PORTER_SECRET is too short');
     expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_COOKIE_HOURS: 'forever' }, locate)).toThrow('PORTER_COOKIE_HOURS is not a span');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_COOKIE_HOURS: '0' }, locate)).toThrow('PORTER_COOKIE_HOURS is not a span');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_IDLE_HOURS: '0' }, locate)).toThrow('PORTER_IDLE_HOURS is not a span');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_BERTHS: 'pods' }, locate)).toThrow('PORTER_BERTHS is local or launcher');
+    expect(() => porterConfig_resolve({ PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_BERTHS: 'launcher', PORTER_LAUNCHER: '/run/s' }, locate)).toThrow('needs PORTER_LAUNCHER');
   });
 });
 
