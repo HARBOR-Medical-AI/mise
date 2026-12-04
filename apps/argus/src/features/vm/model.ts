@@ -64,17 +64,15 @@ function openPorts_parse(openWord: string | null): number[] {
 }
 
 /**
- * Resolves the declared SSH public key value, falling back to the kept record when no key file is named.
+ * Resolves the declared SSH public key value, falling back to the kept record only when neither `--ssh-key` nor `--ssh-key-file` is named.
  *
  * @param option_get - Lookup function for option values on the line.
  * @param keyFile - The `--ssh-key-file` option value, or null.
- * @param keptKey - The kept SSH key on the record, or null.
+ * @param kept - Public SSH as the record keeps it, or null.
  * @returns The resolved SSH key string, or null.
  */
-function sshKey_resolve(option_get: (word: string) => string | null, keyFile: string | null, keptKey: string | null): string | null {
-  const inlineKey: string | null = option_get('--ssh-key');
-  if (inlineKey !== null) return inlineKey;
-  return keyFile === null ? keptKey : null;
+function sshKey_resolve(option_get: (word: string) => string | null, keyFile: string | null, kept: NonNullable<NonNullable<VmStatusRow['spec']>['ssh']> | null): string | null {
+  return option_get('--ssh-key') ?? (keyFile === null ? kept?.key ?? null : null);
 }
 
 /**
@@ -90,7 +88,7 @@ function sshDeclared_read(option_get: (word: string) => string | null, kept: Non
   const on: boolean = sshWord === null ? kept?.on ?? false : sshWord !== 'off';
   const port: number | null = sshWord !== null && sshWord !== 'off' ? Number(sshWord) : kept?.port ?? null;
   const keyFile: string | null = option_get('--ssh-key-file');
-  return { port, user: option_get('--ssh-user') ?? kept?.user ?? 'ops', key: sshKey_resolve(option_get, keyFile, kept?.key ?? null), keyFile, on };
+  return { port, user: option_get('--ssh-user') ?? kept?.user ?? 'ops', key: sshKey_resolve(option_get, keyFile, kept), keyFile, on };
 }
 
 /**
@@ -160,10 +158,10 @@ function sshModified_change(want: VmSshDeclared, sshNow: NonNullable<NonNullable
  *
  * @param want - Public SSH as declared on the line, or null.
  * @param sshNow - Public SSH as last set up on the host, or null.
+ * @param sshOpenNow - The SSH port currently open on the host, or null.
  * @returns The SSH change phrases.
  */
-function sshService_change(want: VmSshDeclared | null, sshNow: NonNullable<VmStatusRow['host']>['ssh'] | null): string[] {
-  const sshOpenNow: number | null = sshNow !== null && sshNow.on ? sshNow.port : null;
+function sshService_change(want: VmSshDeclared | null, sshNow: NonNullable<VmStatusRow['host']>['ssh'] | null, sshOpenNow: number | null): string[] {
   if (want === null || !want.on) {
     return sshOpenNow === null ? [] : [`public SSH on ${sshOpenNow} closed`];
   }
@@ -188,7 +186,7 @@ function sshService_change(want: VmSshDeclared | null, sshNow: NonNullable<VmSta
 export function vmServices_change(declared: VmServicesDeclared, runs: ReadonlyArray<number> | null, host: VmStatusRow['host'] | null | undefined): string[] {
   const sshNow = host?.ssh ?? null;
   const sshOpenNow: number | null = sshNow !== null && sshNow.on ? sshNow.port : null;
-  return [...openPorts_change(declared, runs, sshOpenNow), ...sshService_change(declared.ssh, sshNow)];
+  return [...openPorts_change(declared, runs, sshOpenNow), ...sshService_change(declared.ssh, sshNow, sshOpenNow)];
 }
 
 /** A service being added, as typed. */
@@ -892,8 +890,9 @@ function limitsFit_why(shape: { readonly vcpu: number | null; readonly memory: n
  */
 function emptySetting_why(word: string, option_get: (each: string) => string): string | null {
   if (word === '--host' && option_get('--porter') !== '') return 'porter needs a host: clear PORTER first';
-  const hasBerthOption: boolean = option_get('--berths') === 'on' || option_get('--berth-cpus') !== '' || option_get('--berth-memory') !== '';
-  if (word === '--porter' && hasBerthOption) return 'berths need a porter: clear BERTHS, BERTH CPU and BERTH MEMORY first';
+  if (word === '--porter' && (option_get('--berths') === 'on' || option_get('--berth-cpus') !== '' || option_get('--berth-memory') !== '')) {
+    return 'berths need a porter: clear BERTHS, BERTH CPU and BERTH MEMORY first';
+  }
   return null;
 }
 

@@ -104,10 +104,13 @@ const CONDITION_WHY_WORDS: Readonly<Record<string, string>> = Object.freeze({
  */
 export function conditionWhy_derive(cluster: ClusterSummary): { text: string; billing: boolean } {
   const billing: boolean = cluster.billing === true;
-  const condition: string = cluster.condition ?? '';
-  const why: string = cluster.origin === 'adopted'
-    ? 'ADOPTED'
-    : Object.hasOwn(CONDITION_WHY_WORDS, condition) ? (CONDITION_WHY_WORDS[condition] as string) : condition;
+  let why: string;
+  if (cluster.origin === 'adopted') {
+    why = 'ADOPTED';
+  } else {
+    const condition: string = cluster.condition ?? '';
+    why = Object.hasOwn(CONDITION_WHY_WORDS, condition) ? (CONDITION_WHY_WORDS[condition] as string) : condition;
+  }
   return billing ? { text: `BILLING · ${why}`, billing } : { text: `${why} · NOTHING BILLED`, billing };
 }
 

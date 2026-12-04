@@ -82,6 +82,13 @@ function controller_make(size: ClusterSizeModel = SIZE): { controller: TdControl
 
 describe('TD controller model branch pins', () => {
   it('covers conditionWhy_derive, teardownLooks_build and since_build edge branches', () => {
+    const adoptedWithTrap = cluster_make('quay', { origin: 'adopted' });
+    Object.defineProperty(adoptedWithTrap, 'condition', {
+      get(): string {
+        throw new Error('condition must not be read on adopted cluster');
+      },
+    });
+    expect(conditionWhy_derive(adoptedWithTrap)).toEqual({ text: 'ADOPTED · NOTHING BILLED', billing: false });
     expect(conditionWhy_derive({ ...cluster_make('quay'), condition: undefined })).toEqual({ text: ' · NOTHING BILLED', billing: false });
     expect(conditionWhy_derive(cluster_make('quay', { condition: 'GONE' }))).toEqual({ text: 'TORN DOWN · NOTHING BILLED', billing: false });
     expect(conditionWhy_derive(cluster_make('quay', { condition: 'TEARING DOWN', billing: true }))).toEqual({ text: 'BILLING · BEING TORN DOWN', billing: true });
@@ -158,6 +165,7 @@ describe('TD controller views and screen branch pins', () => {
           { action: 'replace', kind: 'volume', count: 1, names: ['v1'] },
           { action: 'destroy', kind: 'bucket', count: 1, names: ['b1'] },
           { action: 'other', kind: 'custom', count: 1, names: ['x1'] },
+          { action: 'constructor', kind: 'custom', count: 1, names: ['c1'] },
         ],
       },
     })]);
@@ -168,6 +176,7 @@ describe('TD controller views and screen branch pins', () => {
     expect(body().textContent).toContain('subnet · tag drift');
     expect(body().textContent).toContain('volume · replaced');
     expect(body().textContent).toContain('?');
+    expect(body().querySelector('.tdc-plan-mark.tdc-plan-constructor')?.textContent).toBe('?');
 
     // Plan without `at` and with `drift: 0`
     controller.clusters_take([cluster_make('quay', {

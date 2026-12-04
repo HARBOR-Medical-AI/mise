@@ -284,8 +284,12 @@ export class VmPasswords {
   private passwordOutcome_record(name: string, line: string, ok: boolean): void {
     const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === line;
     const at: string = new Date().toISOString();
-    const why: string = (this.face.refusal?.why ?? 'the session refused it').replace(/^chris passwd: /, '');
-    this.passwordRuns.set(name, ok && !declined ? { state: 'set', at, why: '' } : { state: declined ? 'declined' : 'failed', at, why });
+    this.passwordRuns.set(
+      name,
+      ok && !declined
+        ? { state: 'set', at, why: '' }
+        : { state: declined ? 'declined' : 'failed', at, why: (this.face.refusal?.why ?? 'the session refused it').replace(/^chris passwd: /, '') },
+    );
     this.face.screen_draw();
     // The row stays in view: its receipt is where the press was.
     const editor: HTMLElement | null = this.face.parts.body.querySelector('.vm-account-edit');

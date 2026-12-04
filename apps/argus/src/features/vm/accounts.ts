@@ -282,14 +282,16 @@ export class VmAccounts {
     const moved: string = wanted === null ? '' : groupsMove_words(account.groups, wanted);
     const email: string = edit?.email !== undefined && edit.email !== account.email ? `${edit.email} (was ${account.email || 'none'})` : account.email || '—';
     const id: string = account.id === null ? '—' : String(account.id);
-    const keptGroups: string = account.groups.filter((name: string): boolean => wanted?.includes(name) ?? true).join(', ');
+    const groups: string = moved === ''
+      ? account.groups.join(', ')
+      : `${account.groups.filter((name: string): boolean => wanted?.includes(name) ?? true).join(', ')} · ${moved}`;
     return {
       key: account.username,
       kind: 'held',
       uid: id,
       gid: id,
       name: account.username === CHRIS_ADMIN_NAME ? `${account.username} · admin` : account.username,
-      groups: moved === '' ? account.groups.join(', ') : `${keptGroups} · ${moved}`,
+      groups,
       email,
       password: this.face.passwords.passwordCell_words(account.username),
       access: access_words(berths, account.username),

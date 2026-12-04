@@ -180,20 +180,29 @@ function listingItems_extract(answer: ExecuteOutcome): Array<{ /** The item name
 }
 
 /**
- * Derives one library script's tile entry from its `play --status` model.
+ * Reads one library script's standing via `play <path> --status`, recovering to `NOT READ` while retaining any lines already extracted.
  *
+ * @param ask - Asks the session quietly.
  * @param path - The script's path.
  * @param folder - The source folder under `/scripts/`.
- * @param status - The manifest status model, or null when unread.
  * @returns The script entry for the tile.
  */
-function scriptStanding_derive(path: string, folder: string, status: ManifestStatusModel | null): ScriptSeen {
-  if (status === null) return { path, source: folder, standing: 'NOT READ', running: null, lines: [] };
-  const texts: string[] = status.lines.map((line): string => line.text);
-  const lines = lines_build(texts.join('\n'), status.lines);
-  const running: string | null = runningStep_find(steps_build(lines))?.label ?? null;
-  // A script with a step running says so in place of its counts: the run is what matters to a glance.
-  const standing: string = running === null ? counts_words(states_count(lines)) : `RUNNING · ${running}`;
+async function scriptStanding_read(ask: (line: string) => Promise<ExecuteOutcome>, path: string, folder: string): Promise<ScriptSeen> {
+  let standing: string = 'NOT READ';
+  let running: string | null = null;
+  let texts: string[] = [];
+  try {
+    const status: ManifestStatusModel | null = answerModel_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
+    if (status !== null) {
+      texts = status.lines.map((line): string => line.text);
+      const lines = lines_build(texts.join('\n'), status.lines);
+      running = runningStep_find(steps_build(lines))?.label ?? null;
+      // A script with a step running says so in place of its counts: the run is what matters to a glance.
+      standing = running === null ? counts_words(states_count(lines)) : `RUNNING · ${running}`;
+    }
+  } catch {
+    // The tile shows the script and says its standing was not read.
+  }
   return { path, source: folder, standing, running, lines: texts };
 }
 
@@ -214,14 +223,7 @@ async function scripts_read(ask: (line: string) => Promise<ExecuteOutcome>): Pro
     let scripts: string[] = [];
     try { scripts = listingItems_extract(await ask(`ls ${path_write(`/scripts/${folder}`)}`)).filter((item): boolean => item.type === 'script' || item.name.endsWith('.mise')).map((item): string => item.name); } catch { continue; }
     for (const name of scripts) {
-      const path: string = `/scripts/${folder}/${name}`;
-      let status: ManifestStatusModel | null = null;
-      try {
-        status = answerModel_extract(await ask(`play ${path_write(path)} --status`), MANIFEST_STATUS_MODEL_KIND, (data) => manifestStatusModelSchema.safeParse(data));
-      } catch {
-        // The tile shows the script and says its standing was not read.
-      }
-      seen.push(scriptStanding_derive(path, folder, status));
+      seen.push(await scriptStanding_read(ask, `/scripts/${folder}/${name}`, folder));
     }
   }
   return seen;

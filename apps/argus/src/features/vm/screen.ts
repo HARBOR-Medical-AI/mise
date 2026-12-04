@@ -288,7 +288,7 @@ export class VmScreen extends ScriptScreen {
       await this.script_read();
       if (!this.openSession_stands(session, mine)) return false;
     } else {
-      const text: string = this.synthesizedOpen_prepare(name, opened);
+      const text: string = this.synthesizedOpen_prepare(name);
       const standings = await this.status_read(this.path, text);
       if (!this.openSession_stands(session, mine)) return false;
       this.lines = lines_build(text, standings?.lines ?? []);
@@ -338,13 +338,13 @@ export class VmScreen extends ScriptScreen {
   }
 
   /**
-   * Prepares `/scripts/mine/<name>.mise` as an unsaved script synthesized from the machine's record.
+   * Prepares `/scripts/mine/<name>.mise` as an unsaved script synthesized from the machine's current record.
    *
    * @param name - The VM name.
-   * @param row - The machine status row, if present.
    * @returns The synthesized script text.
    */
-  private synthesizedOpen_prepare(name: string, row: VmStatusRow | null): string {
+  private synthesizedOpen_prepare(name: string): string {
+    const row: VmStatusRow | null = this.vms.find((each: VmStatusRow): boolean => each.name === name) ?? null;
     this.path = `/scripts/mine/${name}.mise`;
     this.unsaved = true;
     this.edited = false;

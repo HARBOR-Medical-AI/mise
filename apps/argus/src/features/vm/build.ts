@@ -134,9 +134,9 @@ export class VmBuild {
   private sizeAside_text(name: string, lineText: string, runs: VmRunsRead | null): string {
     const deploy: ScriptStep | undefined = this.face.steps.find((each: ScriptStep): boolean => each.kind === 'chris deploy');
     const deployText: string | null = deploy?.lines[0]?.text ?? null;
-    const chris = this.face.chrisRow_get(name);
-    const profile: string = chris?.profile ?? (deployText === null ? null : lineOption_get(deployText, '--profile')) ?? 'minimal';
-    const holds: string | null = this.face.settings.berthsHold_get(deployText, this.face.settings.settingRuns_get(chris), profile, true, lineText);
+    const runningSettings = this.face.settings.settingRuns_get(this.face.chrisRow_get(name));
+    const profile: string = this.face.chrisRow_get(name)?.profile ?? (deployText === null ? null : lineOption_get(deployText, '--profile')) ?? 'minimal';
+    const holds: string | null = this.face.settings.berthsHold_get(deployText, runningSettings, profile, true, lineText);
     const readWords: string = runs === null ? 'NOT BUILT YET' : `RUNS AS READ FROM THE TENANCY ${runs.at.slice(11, 16)} UTC`;
     return `${readWords}${holds === null ? '' : ` · ${holds.toUpperCase()}`}`;
   }

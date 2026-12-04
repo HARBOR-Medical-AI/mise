@@ -18,6 +18,7 @@ import type { ChrisStatusRow, VmStatusRow } from '@fnndsc/menu';
 import type { VmFace } from './face.js';
 import { SERVICES_KEY, vmServiceKind_derive, vmServices_change, vmServices_read, serviceDraft_why, type VmServicesDeclared, type VmSshDeclared } from './model.js';
 import { READ_HELD_SHORT } from './parts.js';
+import type { VmRunsRead } from '../script/hooks.js';
 import { line_parse, lineOption_set, stepBuildLine_get, type ScriptLine, type ScriptStep } from '../script/model.js';
 import { el } from '../takeover/el.js';
 import { section_make } from '../takeover/sections.js';
@@ -80,7 +81,7 @@ export class VmServices {
     const ours: boolean = this.face.build.run !== null && this.face.build.run.vm === this.face.vm;
     if (ours && this.face.build.run !== null) pane.append(this.face.build.run_make(this.face.build.run));
     pane.append(
-      this.servicesList_make(line, declared, row, runs?.open ?? null),
+      this.servicesList_make(line, declared, row, runs),
       this.serviceAdd_make(line, declared.open, declared.ssh !== null),
     );
     const words: string[] = this.servicesChange_get();
@@ -96,13 +97,13 @@ export class VmServices {
    * @param line - The `vm new` line.
    * @param declared - What the line declares open.
    * @param row - The machine status row, or null.
-   * @param runsOpen - The ports open in the tenancy, or null.
+   * @param runs - What runs of the machine in the tenancy, or null.
    * @returns The services list element.
    */
-  private servicesList_make(line: ScriptLine, declared: VmServicesDeclared, row: VmStatusRow | null, runsOpen: ReadonlyArray<number> | null): HTMLElement {
+  private servicesList_make(line: ScriptLine, declared: VmServicesDeclared, row: VmStatusRow | null, runs: VmRunsRead | null): HTMLElement {
     const list: HTMLElement = el('div', 'vm-services-list');
     list.append(this.serviceHead_make());
-    for (const port of declared.open) list.append(this.serviceRow_make(line, port, declared.open, runsOpen));
+    for (const port of declared.open) list.append(this.serviceRow_make(line, port, declared.open, runs?.open ?? null));
     if (declared.ssh !== null) list.append(this.sshRow_make(line, declared.ssh, row));
     if (declared.open.length === 0 && declared.ssh === null) {
       list.append(el('p', 'tdc-prose tdc-quiet', 'Nothing is open to the internet: the network\'s bastion is the only way to the machine.'));

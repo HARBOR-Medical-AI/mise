@@ -1110,6 +1110,30 @@ describe('VM owners and screen branch pins', () => {
     await openLs;
     await openAfterLs;
 
+    // row_take updating the VM while ls /scripts awaits in vm_open synthesizes from the updated row
+    const initialFresh: VmStatusRow = {
+      name: 'fresh', state: 'built', region: 'us-ashburn-1',
+      spec: { ...SPEC, vcpu: 2, memory: 8 },
+      address: null, inside: null, protected: false, built: '2026-11-01T00:00:00Z', chris: null,
+    };
+    let finishFreshLs: () => void = (): void => undefined;
+    (screen as unknown as { hooks: ScriptHooks }).hooks.ask = async (l: string): Promise<QuietAnswer> => {
+      if (l === 'vm status') {
+        return { envelopes: [{ rendered: '', status: 'ok', model: { kind: 'stratus.vm.status', data: { vms: [initialFresh] } } }] };
+      }
+      if (l.startsWith('ls ')) {
+        await new Promise<void>((r): void => { finishFreshLs = r; });
+        return { envelopes: [{ rendered: '', status: 'ok', model: { kind: 'fs.listing', data: [] } }] };
+      }
+      return { envelopes: [{ rendered: '', status: 'ok' }] };
+    };
+    const openFresh = screen.vm_open('fresh');
+    await new Promise((r) => { setTimeout(r, 10); });
+    screen.row_take({ ...initialFresh, spec: { ...SPEC, vcpu: 16, memory: 64 } });
+    finishFreshLs();
+    await openFresh;
+    expect(internal.lines.map((l) => l.text).join('\n')).toContain('--vcpu 16 --memory 64');
+
     expect(html_normalize(screen.root)).toContain('vm-band');
     screen.dispose();
     screen.root.remove();

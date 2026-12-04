@@ -308,8 +308,7 @@ export class ChrisDeploy {
    * @returns The session note element, or null when porter does not restart or sessions are unread.
    */
   private porterSessions_line(plan: ChrisPlanModel): HTMLElement | null {
-    const porterRestarts: boolean = plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'));
-    if (plan.sessions === null || !porterRestarts) return null;
+    if (plan.sessions === null || !plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'))) return null;
     const text: string = plan.sessions === 0
       ? 'no porter session is open now'
       : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`;
@@ -358,19 +357,19 @@ export class ChrisDeploy {
     this.chrisRun = { vm: this.face.vm, label, since: Date.now(), ask: asks ? 'waiting' : 'skipped', deploy: asks ? 'waiting' : 'going', outcome: null };
     this.face.screen_draw();
     const ok: boolean = await this.face.line_send(line.text, step.key);
-    this.chrisRun_finish(line.text, label, ok);
+    this.chrisRun_finish(line, label, ok);
   }
 
   /**
    * Settles `chrisRun` after `chris deploy` completes, opening the log on failure and redrawing.
    *
-   * @param lineText - The deploy command line that ran.
+   * @param line - The deploy script line that ran.
    * @param label - The button label that started the run.
    * @param ok - Whether the command succeeded.
    */
-  private chrisRun_finish(lineText: string, label: string, ok: boolean): void {
+  private chrisRun_finish(line: ScriptLine, label: string, ok: boolean): void {
     if (this.chrisRun === null) return;
-    const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === lineText;
+    const declined: boolean = this.face.refusal?.declined === true && this.face.refusal.line === line.text;
     const tone: 'done' | 'declined' | 'failed' = !ok ? 'failed' : declined ? 'declined' : 'done';
     this.chrisRun = {
       ...this.chrisRun,
