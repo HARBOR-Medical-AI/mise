@@ -19,6 +19,8 @@
  * @module
  */
 
+import { Readable } from 'node:stream';
+
 import { pace_isPageMethod, pace_note } from './pace.js';
 import { rows_check, shape_object, ShapeError, type Shape } from './shape.js';
 import Client, { ListResource, PACSRetrieve, Request } from '@fnndsc/chrisapi';
@@ -794,6 +796,81 @@ export interface FileBytesSource {
   getFileBlob(timeout?: number): Promise<unknown>;
 }
 
+/** A refusal from CUBE that carries its HTTP status, where the file lookup reads it. */
+class CubeStatusError extends Error {
+  /** The HTTP status CUBE refused with. */
+  readonly status: number;
+
+  /**
+   * @param message - What was refused, in an operator's words.
+   * @param status - The HTTP status CUBE refused with.
+   */
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'CubeStatusError';
+    this.status = status;
+  }
+}
+
+/** One request for a file's listing or its bytes, with the client's token. */
+interface FileAsk {
+  /** The address, already held to CUBE's own origin. */
+  readonly address: URL;
+  /** The media type asked for. */
+  readonly accept: string;
+  /** Milliseconds before the request is abandoned; 0 for no deadline. */
+  readonly timeout: number;
+  /** The request, in an operator's words (`the file's bytes`). */
+  readonly what: string;
+}
+
+/**
+ * One GET of a file's listing or bytes, with the client's token, following
+ * no redirect: chrisapi's Request follows them, and the token would go on
+ * to wherever CUBE, or anything between, pointed.
+ *
+ * @param client - The connected client.
+ * @param ask - The address, the media type, the deadline and the request's name.
+ * @returns CUBE's answer, a success.
+ * @throws {Error} When CUBE answers with a redirect, or a refusal (carrying its status).
+ */
+async function fileAsk_send(client: Client, ask: FileAsk): Promise<Response> {
+  const headers: Headers = new Headers();
+  headers.set('Authorization', `Token ${client_authGet(client).token}`);
+  headers.set('Accept', ask.accept);
+  const response: Response = await fetch(ask.address.href, {
+    headers,
+    redirect: 'manual',
+    signal: ask.timeout > 0 ? AbortSignal.timeout(ask.timeout) : undefined,
+  });
+  redirectAnswer_refuse(response, ask.what, ask.address.origin);
+  if (!response.ok) throw new CubeStatusError(`CUBE refused ${ask.what} (HTTP ${String(response.status)})`, response.status);
+  return response;
+}
+
+/**
+ * The address a file browser listing names for a file's bytes, held to the
+ * API root's origin: CUBE's listing names it, and the token goes with it.
+ *
+ * @param href - The `file_resource` link.
+ * @param root - The API root the client was made with.
+ * @returns The address.
+ * @throws {Error} When the link is outside the API root's origin, or names a user.
+ */
+function fileResource_hold(href: string, root: URL): URL {
+  let address: URL | null = null;
+  try {
+    address = new URL(href, root);
+  } catch {
+    address = null;
+  }
+  if (address === null || address.origin !== root.origin || address.username !== '' || address.password !== '') {
+    // The foreign address is never named: it may carry a user, a query or a fragment.
+    throw new Error(`CUBE named a file's bytes outside its own origin (${root.origin}); the token goes only there, so nothing was sent`);
+  }
+  return address;
+}
+
 /**
  * A file through the file browser (`/filebrowser/files/<id>/`), the
  * resource CUBE serves a feed's files under to everyone the feed is
@@ -801,27 +878,51 @@ export interface FileBytesSource {
  * but its owner, so a colleague's shared output could be listed and not
  * downloaded (ekanite, 2026-10-14: file 30916964, 200 here, 403 there).
  *
+ * Every request goes to the API root's origin and follows no redirect: the
+ * listing's address is built from the root, and the bytes' address the
+ * listing names is refused when it is elsewhere.
+ *
  * @param client - The connected client.
  * @param fileId - The file's id.
  * @returns The file, or null when the file browser does not serve it.
- * @throws {Error} When CUBE refuses; the caller reads the status from it.
+ * @throws {Error} When CUBE refuses (the status on the error), answers with
+ *   a redirect, or names the bytes outside its own origin.
+ *
+ * @example
+ * ```ts
+ * const file = await filebrowserFile_get(client, 41);
+ * const bytes = await file?.getFileBlob();
+ * ```
  */
 export async function filebrowserFile_get(client: Client, fileId: number): Promise<FileBytesSource | null> {
-  const base: string = String(client.url ?? '').replace(/\/?$/, '/');
-  const auth: ClientAuth = client_authGet(client);
-  const listing: Request = new Request(auth, 'application/vnd.collection+json');
-  const document = (await listing.get(`${base}filebrowser/files/${fileId}/`)).data as {
+  const root: URL | null = apiRoot_read(client);
+  if (root === null) throw new Error("the client holds no API root of CUBE's own to ask for the file; nothing was sent");
+  const listing: Response = await fileAsk_send(client, {
+    address: new URL(`filebrowser/files/${String(fileId)}/`, root),
+    accept: 'application/vnd.collection+json',
+    timeout: 30000,
+    what: "the file's listing",
+  });
+  const document = (await listing.json()) as {
     collection?: { items?: Array<{ data?: Array<{ name: string; value: unknown }>; links?: Array<{ rel: string; href: string }> }> };
   };
   const item = document.collection?.items?.[0];
   const href: string | undefined = item?.links?.find((link: { rel: string }): boolean => link.rel === 'file_resource')?.href;
   if (item === undefined || href === undefined) return null;
+  const address: URL = fileResource_hold(href, root);
   const data: Record<string, unknown> = Object.fromEntries((item.data ?? []).map((field: { name: string; value: unknown }): [string, unknown] => [field.name, field.value]));
+  const bytes_ask = (timeout: number): Promise<Response> =>
+    fileAsk_send(client, { address, accept: 'application/octet-stream', timeout, what: "the file's bytes" });
   return {
     data,
-    getFileStream: (timeout: number = 30000): Promise<unknown> =>
-      new Request(auth, 'application/octet-stream', timeout).getStream(href),
+    getFileStream: async (timeout: number = 30000): Promise<unknown> => {
+      const response: Response = await bytes_ask(timeout);
+      const length: string | null = response.headers.get('content-length');
+      // A Node stream, as chrisapi's own downloads give: the reader pipes it and watches it for stalls.
+      const stream: unknown = Readable.from(response.body ?? []);
+      return { data: stream, headers: length === null ? {} : { 'content-length': length } };
+    },
     getFileBlob: async (timeout: number = 30000): Promise<unknown> =>
-      (await new Request(auth, 'application/octet-stream', timeout).get(href)).data,
+      (await bytes_ask(timeout)).arrayBuffer(),
   };
 }

@@ -164,7 +164,8 @@ describe('what CUBE is asked when a lookup comes back with nothing', () => {
     expect(await io().file_download(41)).toBeNull();
     const said: string = pushSpy.mock.calls.map((call: unknown[]): string => String(call[1])).find((line: string): boolean => line.includes('File ID 41')) ?? '';
     expect(said).toContain('refused access (403)');
-    expect(asked.filter((one) => one.url.includes('/userfiles/41/'))).toEqual([{ url: 'https://cube.admin/api/v1/userfiles/41/', token: 'Token ADMIN' }]);
+    // The file browser's own lookup now asks directly, and its 403 answers before any probe is needed.
+    expect(asked).toEqual([{ url: 'https://cube.admin/api/v1/filebrowser/files/41/', token: 'Token ADMIN' }]);
   });
 });
 

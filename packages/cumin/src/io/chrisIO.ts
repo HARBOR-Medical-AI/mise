@@ -132,6 +132,22 @@ function streamSize_read(response: FileStreamResponse): number | undefined {
 }
 
 /**
+ * A file's bytes, from every shape the resources give them in: text, a
+ * Buffer or other byte view, an ArrayBuffer, a Blob. A view is kept, not
+ * copied.
+ *
+ * @param blob - What the resource gave.
+ * @returns The bytes, or null for a shape none of those.
+ */
+async function blobBytes_read(blob: unknown): Promise<Uint8Array | null> {
+  if (typeof blob === "string") return new TextEncoder().encode(blob);
+  if (blob instanceof Uint8Array) return blob;
+  if (blob instanceof ArrayBuffer) return new Uint8Array(blob);
+  if (blob instanceof Blob) return new Uint8Array(await blob.arrayBuffer());
+  return null;
+}
+
+/**
  * The full path an upload is stored at: the directory without a leading
  * slash (CUBE's paths have none), then the filename.
  *
@@ -406,19 +422,9 @@ export class ChrisIO {
          return null;
       }
 
-      if (typeof blob === "string") {
-        return Buffer.from(blob);
-      } else if (Buffer.isBuffer(blob)) {
-        // Already a Node.js Buffer
-        return blob;
-      } else if (blob instanceof ArrayBuffer) {
-        return Buffer.from(blob);
-      } else if (blob instanceof Blob) {
-        const arrayBuffer: ArrayBuffer = await blob.arrayBuffer();
-        return Buffer.from(arrayBuffer);
-      } else {
-        throw new Error(`Unexpected blob type: ${typeof blob}`);
-      }
+      const bytes: Uint8Array | null = await blobBytes_read(blob);
+      if (bytes === null) throw new Error(`Unexpected blob type: ${typeof blob}`);
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     } catch (error: unknown) {
       // Catch network errors, timeouts, or specific API error messages
       const msg: string = error instanceof Error ? error.message : String(error);
