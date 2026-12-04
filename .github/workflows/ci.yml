@@ -110,6 +110,8 @@ jobs:
       - run: npm run lint:seam
       # Cast ratchet: each workspace's `as unknown as` count may only decrease, and its ceiling with it.
       - run: npm run lint:casts
+      # Size ratchet: each workspace's lines of code (comments and blank lines not counted) match its ceiling; growth is a raised ceiling in the diff.
+      - run: npm run lint:size
       # Each workspace's jest coverage thresholds, kept in scripts/ratchet-baseline.json, may rise and never fall.
       - run: npm run lint:coverage-thresholds
       # The ratchets' own tests, and every test file reached by its workspace's jest (scripts/test-roots.mjs).

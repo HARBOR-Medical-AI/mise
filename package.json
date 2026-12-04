@@ -15,6 +15,7 @@
     "lint:tests": "eslint --config eslint.tests.config.mjs \"packages/*/{test,tests}/**/*.{ts,js}\" \"apps/*/{test,tests}/**/*.{ts,js}\"",
     "lint:seam": "eslint --config eslint.seam.config.mjs \"packages/*/src/**/*.ts\" \"apps/*/src/**/*.ts\" && eslint --no-inline-config --config eslint.escapes.config.mjs \"packages/*/src/**/*.{ts,mts,cts}\" \"apps/*/src/**/*.{ts,mts,cts}\" \"packages/*/scripts/**/*.mjs\" \"apps/*/scripts/**/*.mjs\" \"packages/*/tests/**/*.{ts,mts,cts,mjs}\" \"apps/*/tests/**/*.{ts,mts,cts,mjs}\"",
     "lint:casts": "node scripts/cast-ratchet.mjs",
+    "lint:size": "node scripts/size-ratchet.mjs",
     "lint:coverage-thresholds": "node scripts/coverage-thresholds.mjs",
     "test:ratchets": "node scripts/ratchets.test.mjs",
     "lint:kernel": "node scripts/kernel-isolation.mjs",
