@@ -10,7 +10,7 @@
  * can say which origins ever saw the token.
  */
 
-import { authToken_get, client_adminPluginUpload, client_adminRequest, client_adminUrlEnsure, type Client } from '../src/chrisapi/adapter';
+import { authToken_get, client_adminPluginUpload, client_adminRequest, client_adminUrlEnsure, client_create, type Client } from '../src/chrisapi/adapter';
 import { cubeTransport_make, type Answer, type CubeTransport, type Seen } from './cubeTransport';
 
 const ROOT: string = 'https://cube/api/v1/';
@@ -215,5 +215,22 @@ describe('a login', () => {
     global.fetch = transport_make({ 'https://elsewhere/auth-token/': { status: 200, body: '{"token":"X"}' } });
     await expect(authToken_get('https://elsewhere/auth-token/', 'ada', 'pw-secret', new URL(ROOT))).rejects.toThrow('outside its own origin (https://cube)');
     expect(seen).toEqual([]);
+  });
+});
+
+describe('a client as chrisapi makes it', () => {
+  it('reads the root once for the admin link, its initial empty adminUrl taken as not yet learnt', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ collection: { links: [{ rel: 'admin', href: 'https://cube.test/chris-admin/api/v1/' }] } }), { status: 200 }),
+    );
+    try {
+      const client: Client = client_create('https://cube.test/api/v1/', 'TOK');
+      expect(Reflect.get(client, 'adminUrl')).toBe('');
+      expect(await client_adminUrlEnsure(client)).toBe('https://cube.test/chris-admin/api/v1/');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toBe('https://cube.test/api/v1/?limit=1');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

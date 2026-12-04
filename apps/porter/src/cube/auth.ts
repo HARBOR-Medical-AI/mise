@@ -133,7 +133,9 @@ async function mintedToken_read(response: MintAnswer): Promise<TokenMint> {
     body = await response.json();
   } catch (error: unknown) {
     await response.body?.cancel().catch((): void => undefined);
-    return { token: null, why: 'unavailable', reason: `CUBE did not finish answering the login: ${error instanceof Error ? error.message : String(error)}` };
+    // Fixed words only: a JSON parse error quotes the body, and the reason reaches the login page's address.
+    const stalled: boolean = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+    return { token: null, why: 'unavailable', reason: stalled ? 'CUBE did not finish answering the login in time' : 'CUBE answered the login with something that is not JSON' };
   }
   const token: unknown = typeof body === 'object' && body !== null ? (body as { token?: unknown }).token : undefined;
   if (typeof token !== 'string' || token.length === 0) {

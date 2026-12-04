@@ -85,6 +85,7 @@
     "figlet": "^1.7.0",
     "@fnndsc/fond": "^0.6.2",
     "@fnndsc/menu": "^0.41.0",
+    "proxy-from-env": "^2.1.0",
     "undici": "^7.30.1"
   }
 }

@@ -46,7 +46,15 @@ describe('cubeToken_mint', () => {
       json: async (): Promise<unknown> => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); },
     })) as unknown as FetchLike;
     const minted = await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', stalled);
-    expect(minted).toEqual({ token: null, why: 'unavailable', reason: 'CUBE did not finish answering the login: The operation was aborted due to timeout' });
+    expect(minted).toEqual({ token: null, why: 'unavailable', reason: 'CUBE did not finish answering the login in time' });
+  });
+
+  it('says a malformed 200 body in fixed words, never quoting what CUBE sent', async () => {
+    // Node's own parse error quotes the body; the reason travels to the login page's address.
+    const malformed: FetchLike = jest.fn(async () => new Response('{"token": MARKER-7f3a', { status: 200 })) as unknown as FetchLike;
+    const minted = await cubeToken_mint('https://cube/api/v1/', 'chris', 'pw', malformed);
+    expect(minted).toEqual({ token: null, why: 'unavailable', reason: 'CUBE answered the login with something that is not JSON' });
+    expect(JSON.stringify(minted)).not.toContain('MARKER');
   });
 
   it('reports an unreachable CUBE', async () => {

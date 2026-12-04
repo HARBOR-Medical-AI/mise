@@ -124,6 +124,8 @@ describe('the token check, through the proxy the environment names', () => {
     proxy.on('connect', (request: IncomingMessage, client: Socket, head: Buffer): void => {
       tunnelled.push(request.url ?? '');
       const [host, port] = (request.url ?? '').split(':');
+      // Names under .invalid never resolve; the proxy only records that it was asked.
+      if (host.endsWith('.invalid')) { client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); return; }
       const upstream: Socket = connect(Number(port), host, (): void => {
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         upstream.write(head);
@@ -169,6 +171,19 @@ describe('the token check, through the proxy the environment names', () => {
     process.env['NO_PROXY'] = '127.0.0.1';
     await expect(token_verify(`${cube.origin}/refuse/api/v1/`, 'TOK')).rejects.toThrow('HTTP 401');
     expect(cube.seen).toEqual([{ path: '/refuse/api/v1/users/', authorization: 'Token TOK' }]);
+    expect(tunnelled).toEqual([]);
+  });
+
+  it('proxies a subdomain of a NO_PROXY name, as chrisapi does (no leading dot, exact match only)', async () => {
+    process.env['HTTPS_PROXY'] = proxyOrigin;
+    process.env['NO_PROXY'] = 'lab.invalid';
+    await expect(token_verify('https://cube.lab.invalid/api/v1/', 'TOK')).rejects.toThrow();
+    expect(tunnelled).toEqual(['cube.lab.invalid:443']);
+  });
+
+  it('goes directly to an https CUBE when only HTTP_PROXY is set, as chrisapi does', async () => {
+    process.env['HTTP_PROXY'] = proxyOrigin;
+    await expect(token_verify(`${cube.origin.replace('http://', 'https://')}/api/v1/`, 'TOK')).rejects.toThrow();
     expect(tunnelled).toEqual([]);
   });
 });

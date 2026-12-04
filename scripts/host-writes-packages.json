@@ -61,6 +61,7 @@
   "oci-vault": "reader",
   "omelette": "writer",
   "open": "writer",
+  "proxy-from-env": "reader",
   "table": "reader",
   "three": "reader",
   "undici": "reader",

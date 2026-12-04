@@ -313,7 +313,8 @@ export async function client_adminUrlEnsure(client: Client): Promise<string | nu
  */
 async function adminLink_learn(client: Client, root: URL): Promise<string | null> {
   const slice: AdminUrlHolder = client as unknown as AdminUrlHolder;
-  if (typeof slice.adminUrl === 'string') return slice.adminUrl;
+  // chrisapi starts a client with `adminUrl: ''`: not yet learnt, so the root is read; any other held value is CUBE's word.
+  if (typeof slice.adminUrl === 'string' && slice.adminUrl !== '') return slice.adminUrl;
   try {
     const answer: CubeAnswer = await cube_sendOk({
       root,

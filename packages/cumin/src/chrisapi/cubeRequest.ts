@@ -22,8 +22,9 @@
  * ```
  *
  * Dependencies: Node's fetch, AbortController, web streams and `node:stream`;
- * `undici`'s proxy agent, so the proxy named in the environment
- * (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) is used as chrisapi's requests use it.
+ * `proxy-from-env` and `undici`'s proxy agent, so the proxy named in the
+ * environment (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) is chosen per address
+ * exactly as chrisapi's axios chooses it.
  *
  * @module
  */
@@ -31,34 +32,41 @@
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
-import { EnvHttpProxyAgent, type Dispatcher } from 'undici';
+import { getProxyForUrl } from 'proxy-from-env';
+import { ProxyAgent, type Dispatcher } from 'undici';
 
-/** The proxy names read from the environment, as chrisapi's requests read them. */
-const PROXY_NAMES: readonly string[] = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy'];
-
-/** The proxy agent made for the environment last seen, and what that environment named. */
-let proxyHeld: { readonly named: string; readonly agent: Dispatcher | undefined } | null = null;
+/** The proxy agents made so far, by the proxy's address. */
+const proxyAgents: Map<string, Dispatcher> = new Map();
 
 /**
- * How a request reaches CUBE: through the proxy the environment names
- * (`HTTPS_PROXY` or `HTTP_PROXY`, unless `NO_PROXY` names the host), or
- * directly when none is named. The agent is made again only when those
- * names change. It follows no redirect itself.
+ * How a request reaches CUBE: through the proxy the environment names for
+ * this address, chosen as chrisapi's axios chooses it (proxy-from-env:
+ * `HTTPS_PROXY` for an https address, `HTTP_PROXY` for an http one, none
+ * when `NO_PROXY` names the host), or directly when none is named. One
+ * agent is made per proxy. It follows no redirect itself.
  *
+ * @param address - The address asked.
  * @returns The proxy agent, or undefined for fetch's own direct way.
+ * @throws {Error} When the proxy named is not an address; the proxy itself is never named, as it may carry a password.
  *
  * @example
  * ```ts
- * const dispatcher: Dispatcher | undefined = proxy_pick();
+ * const dispatcher: Dispatcher | undefined = proxy_pick(new URL('https://cube/api/v1/'));
  * ```
  */
-function proxy_pick(): Dispatcher | undefined {
-  const named: string = PROXY_NAMES.map((name: string): string => `${name}=${process.env[name] ?? ''}`).join('\n');
-  if (proxyHeld?.named !== named) {
-    const proxied: boolean = PROXY_NAMES.slice(0, 4).some((name: string): boolean => (process.env[name] ?? '').trim() !== '');
-    proxyHeld = { named, agent: proxied ? new EnvHttpProxyAgent() : undefined };
+function proxy_pick(address: URL): Dispatcher | undefined {
+  const proxy: string = getProxyForUrl(address.href);
+  if (proxy === '') return undefined;
+  let agent: Dispatcher | undefined = proxyAgents.get(proxy);
+  if (agent === undefined) {
+    try {
+      agent = new ProxyAgent(proxy);
+    } catch {
+      throw new Error(`the proxy the environment names for ${address.protocol.replace(':', '')} is not an address; nothing was sent`);
+    }
+    proxyAgents.set(proxy, agent);
   }
-  return proxyHeld.agent;
+  return agent;
 }
 
 /** How long a body may fall silent before the request is abandoned. */
@@ -214,7 +222,7 @@ export async function cube_send(ask: CubeAsk): Promise<CubeAnswer> {
   let response: Response;
   try {
     const init: RequestInit = { method: ask.method ?? 'GET', headers, body: ask.body, redirect: 'manual', signal };
-    const dispatcher: Dispatcher | undefined = proxy_pick();
+    const dispatcher: Dispatcher | undefined = proxy_pick(address);
     response = await fetch(address.href, dispatcher === undefined ? init : Object.assign(init, { dispatcher }));
   } finally {
     // The wait is for the answer to begin; a body that flows is watched for silence instead.
