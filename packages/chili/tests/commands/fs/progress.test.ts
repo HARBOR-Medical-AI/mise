@@ -18,7 +18,6 @@ jest.mock('@fnndsc/cumin', () => ({
   ...jest.requireActual('@fnndsc/cumin/transfer-pool'),
   chrisIO: {
     client_get: jest.fn(),
-    file_upload: jest.fn(),
   },
 }));
 jest.mock('@fnndsc/salsa', () => ({
@@ -32,6 +31,9 @@ jest.mock('@fnndsc/salsa', () => ({
   pathHolders_prove: jest.fn(),
   uploadPlan_make: jest.fn(),
 }));
+
+/** The stand-in upload the fake plan stores each file through: true when CUBE took it. */
+const uploadStandIn: jest.Mock = jest.fn();
 
 /**
  * salsa's upload plan, as far as chili's hand-off reads it: each folder
@@ -47,7 +49,7 @@ async function uploadPlan_fake(targets: readonly string[], confirm: ((message: s
     file_store: async (target: string, content: Blob): Promise<void> => {
       const since: number = errorStack.checkpoint_mark();
       const cut: number = target.lastIndexOf('/');
-      if (await (chrisIO.file_upload as jest.Mock)(content, target.slice(0, cut) || '/', target.slice(cut + 1))) return;
+      if (await uploadStandIn(content, target.slice(0, cut) || '/', target.slice(cut + 1))) return;
       const reasons: string = errorStack.checkpoint_drain(since).map((note: { message: string }): string => note.message.replace(/^\[[^\]]*\]\s*\|\s*/, '').trim()).join('; ');
       throw new Error(reasons.length > 0 ? reasons : 'CUBE did not take it');
     },
@@ -63,7 +65,7 @@ describe('fs structured progress producers', () => {
     (cliUtils.path_resolveChrisFs as jest.Mock).mockImplementation(async (p: string | undefined) => p ?? '/');
     (files_path_isDirectory as jest.Mock).mockResolvedValue(false);
     (chrisIO.client_get as jest.Mock).mockResolvedValue(null);
-    (chrisIO.file_upload as jest.Mock).mockResolvedValue(true);
+    uploadStandIn.mockResolvedValue(true);
     (prompt_confirmOrThrow as jest.Mock).mockResolvedValue(undefined);
     (pathHolders_prove as jest.Mock).mockResolvedValue({ ok: true, value: { kind: 'absent' } });
     (uploadPlan_make as jest.Mock).mockImplementation(uploadPlan_fake);
@@ -103,8 +105,8 @@ describe('fs structured progress producers', () => {
     expect(summary.totalFiles).toBe(2);
     expect(summary.transferredCount).toBe(2);
     expect(summary.transferSize).toBe(6);
-    expect(chrisIO.file_upload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'earthandmoon-1.png');
-    expect(chrisIO.file_upload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'earthandmoon-2.png');
+    expect(uploadStandIn).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'earthandmoon-1.png');
+    expect(uploadStandIn).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'earthandmoon-2.png');
   });
 
   it('reports a host glob with no matches before transferring', async () => {
@@ -112,7 +114,7 @@ describe('fs structured progress producers', () => {
       force: true,
     })).rejects.toThrow(`No local files matched '${path.join(tmpDir, 'missing*')}'`);
 
-    expect(chrisIO.file_upload).not.toHaveBeenCalled();
+    expect(uploadStandIn).not.toHaveBeenCalled();
   });
 
   it('does not interpret a literal host wildcard as a glob', async () => {
@@ -122,14 +124,14 @@ describe('fs structured progress producers', () => {
       expandLocalGlob: false,
     })).rejects.toThrow(`No local file exists at '${path.join(tmpDir, 'scan-*.txt')}'`);
 
-    expect(chrisIO.file_upload).not.toHaveBeenCalled();
+    expect(uploadStandIn).not.toHaveBeenCalled();
   });
 
   it('emits failed upload completion when one file does not upload', async () => {
     const localFile = path.join(tmpDir, 'bad.dcm');
     await fs.promises.writeFile(localFile, 'abc');
     const events: UploadProgressEvent[] = [];
-    (chrisIO.file_upload as jest.Mock).mockResolvedValue(false);
+    uploadStandIn.mockResolvedValue(false);
 
     const summary = await files_uploadWithProgress(localFile, '/remote', {
       onProgress: event => { events.push(event); },
@@ -171,7 +173,7 @@ describe('fs structured progress producers', () => {
 
     expect(pathHolders_prove).not.toHaveBeenCalled();
     expect(prompt_confirmOrThrow).not.toHaveBeenCalled();
-    expect(chrisIO.file_upload).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm');
+    expect(uploadStandIn).toHaveBeenCalledWith(expect.any(Blob), '/remote', 'scan.dcm');
   });
 
   it('uses caller-owned confirmation and notices instead of terminal I/O', async () => {
@@ -272,7 +274,7 @@ describe('transfers through the pool', () => {
     const tries: Map<string, number> = new Map();
     let open: number = 0;
     let most: number = 0;
-    (chrisIO.file_upload as jest.Mock).mockImplementation(async (_blob: Blob, _dir: string, name: string): Promise<boolean> => {
+    uploadStandIn.mockImplementation(async (_blob: Blob, _dir: string, name: string): Promise<boolean> => {
       tries.set(name, (tries.get(name) ?? 0) + 1);
       open++;
       most = Math.max(most, open);

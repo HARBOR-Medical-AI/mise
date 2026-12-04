@@ -30,7 +30,7 @@ const ITEM: string = JSON.stringify({ collection: { items: [{ data: [{ name: 'na
  * @returns The fake client.
  */
 function client_fake(adminUrl?: string): Record<string, unknown> {
-  return { adminUrl, auth: { token: 'TOK' }, setUrls: async (): Promise<void> => undefined };
+  return { url: 'https://cube/api/v1/', adminUrl, auth: { token: 'TOK' }, setUrls: async (): Promise<void> => undefined };
 }
 
 beforeEach(() => {
@@ -41,19 +41,20 @@ beforeEach(() => {
 
 describe('client_adminPluginUpload', () => {
   it('posts a descriptor as multipart fname with the compute names', async () => {
-    mockFetch.mockResolvedValue({ ok: true, status: 201, text: async () => ITEM });
+    mockFetch.mockImplementation(async () => new Response(ITEM, { status: 201 }));
     const fields = await client_adminPluginUpload(client_fake('https://cube/chris-admin/api/v1/') as never, ['host', 'gpu'], { descriptor: '{"name":"pl-x"}' });
     expect(fields).toEqual({ name: 'pl-x', version: '1.0' });
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://cube/chris-admin/api/v1/');
-    expect((init.headers as Record<string, string>)['Authorization']).toBe('Token TOK');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Token TOK');
+    expect(init.redirect).toBe('manual');
     const form: FormData = init.body as FormData;
     expect(form.get('compute_names')).toBe('host,gpu');
     expect(await (form.get('fname') as Blob).text()).toBe('{"name":"pl-x"}');
   });
 
   it('posts a store URL as plugin_store_url', async () => {
-    mockFetch.mockResolvedValue({ ok: true, status: 201, text: async () => ITEM });
+    mockFetch.mockImplementation(async () => new Response(ITEM, { status: 201 }));
     await client_adminPluginUpload(client_fake('https://cube/chris-admin/api/v1/') as never, ['host'], { storeUrl: 'https://peer/api/v1/plugins/9/' });
     const form: FormData = (mockFetch.mock.calls[0] as [string, RequestInit])[1].body as FormData;
     expect(form.get('plugin_store_url')).toBe('https://peer/api/v1/plugins/9/');
@@ -61,7 +62,7 @@ describe('client_adminPluginUpload', () => {
   });
 
   it('carries CUBE\'s reason on a refusal, and refuses a non-administrator', async () => {
-    mockFetch.mockResolvedValue({ ok: false, status: 400, text: async () => JSON.stringify({ non_field_errors: ['Plugin with name pl-x and version 1.0 already exists.'] }) });
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify({ non_field_errors: ['Plugin with name pl-x and version 1.0 already exists.'] }), { status: 400 }));
     await expect(client_adminPluginUpload(client_fake('https://cube/a/') as never, ['host'], { descriptor: '{}' }))
       .rejects.toThrow('CUBE refused the plugin (HTTP 400): non_field_errors: Plugin with name pl-x and version 1.0 already exists.');
     await expect(client_adminPluginUpload(client_fake() as never, ['host'], { descriptor: '{}' })).rejects.toThrow('Administrator privileges');
@@ -79,14 +80,14 @@ describe('collectionItemFields_decode', () => {
 describe('pluginAdmin_upload', () => {
   it('uploads as the session', async () => {
     mockClientGet.mockResolvedValue(client_fake('https://cube/a/'));
-    mockFetch.mockResolvedValue({ ok: true, status: 201, text: async () => ITEM });
+    mockFetch.mockImplementation(async () => new Response(ITEM, { status: 201 }));
     expect(await pluginAdmin_upload({ descriptor: '{}' }, ['host'])).toEqual({ ok: true, value: { name: 'pl-x', version: '1.0' } });
   });
 
   it('uploads as an administrator token', async () => {
     mockUrlGet.mockResolvedValue('https://cube/api/v1/');
     mockClientCreate.mockReturnValue(client_fake('https://cube/a/'));
-    mockFetch.mockResolvedValue({ ok: true, status: 201, text: async () => ITEM });
+    mockFetch.mockImplementation(async () => new Response(ITEM, { status: 201 }));
     expect((await pluginAdmin_upload({ descriptor: '{}' }, ['host'], 'ADMIN')).ok).toBe(true);
     expect(mockClientCreate).toHaveBeenCalledWith('https://cube/api/v1/', 'ADMIN');
   });

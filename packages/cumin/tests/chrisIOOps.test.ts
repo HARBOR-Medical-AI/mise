@@ -11,6 +11,8 @@ jest.mock('../src/connect/chrisConnection', () => ({
 
 import { chrisConnection } from '../src/connect/chrisConnection';
 import { ChrisIO } from '../src/io/chrisIO';
+import type { UploadReceipt } from '../src/io/holderUpload';
+import type { Result } from '../src/utils/result';
 import { folderLookup_memoize } from '../src/filebrowser/folderMemo';
 import { listCache_get } from '../src/cache/listCache';
 import { errorStack } from '../src/error/errorStack';
@@ -121,23 +123,44 @@ describe('whose client a transfer uses', () => {
   });
 });
 
+/**
+ * Stands in for CUBE by address: each request answered by the route that
+ * names its address, anything else 404.
+ *
+ * @param routes - The answers, by address.
+ * @returns The requests seen, by address and the Authorization they carried.
+ */
+function cube_route(routes: Record<string, () => Promise<Response> | Response>): Array<{ url: string; token: string }> {
+  const asked: Array<{ url: string; token: string }> = [];
+  fetchSpy?.mockRestore();
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    asked.push({ url: String(input), token: new Headers(init?.headers).get('Authorization') ?? '' });
+    const route = routes[String(input)];
+    return route === undefined ? new Response(null, { status: 404 }) : route();
+  });
+  return asked;
+}
+
+/** CUBE's listing of one file, its bytes at `href`. */
+function listing_answer(fields: Record<string, unknown>, href: string): Response {
+  const data = Object.entries(fields).map(([name, value]) => ({ name, value }));
+  return new Response(JSON.stringify({ collection: { items: [{ data, links: [{ rel: 'file_resource', href }] }] } }), { status: 200 });
+}
+
 describe('why a file could not be read', () => {
   it('is said of each download for itself when two are under way at once', async () => {
-    const refusal = (status: number): Error => Object.assign(new Error(String(status)), { response: { status } });
     let firstPacs: (reason: Error) => void = (): void => undefined;
-    const client = {
-      url: '',
+    const at = 'https://cube/api/v1/';
+    cube_route({
       // File 1 is refused (403) at once; file 2 is not there (404).
-      getUserFile: jest.fn(async (id: number) => { throw refusal(id === 1 ? 403 : 404); }),
+      [`${at}userfiles/1/`]: () => new Response(null, { status: 403 }),
       // File 1's second look is still out while file 2 is looked for from start to end.
-      getPACSFile: jest.fn((id: number): Promise<never> => id === 1
-        ? new Promise((_resolve: (value: never) => void, reject: (reason: Error) => void): void => { firstPacs = reject; })
-        : Promise.reject(refusal(404))),
-    };
-    mockClientGet.mockResolvedValue(client);
+      [`${at}pacs/files/1/`]: () => new Promise<Response>((_resolve, reject: (reason: Error) => void): void => { firstPacs = reject; }),
+    });
+    mockClientGet.mockResolvedValue(rootClient());
     const one: ChrisIO = io();
     const first: Promise<Buffer | null> = one.file_download(1);
-    await Promise.resolve(); await Promise.resolve();
+    for (let tick: number = 0; tick < 10; tick++) await Promise.resolve();
     expect(await one.file_download(2)).toBeNull();
     firstPacs(new Error('no status'));
     expect(await first).toBeNull();
@@ -150,21 +173,24 @@ describe('why a file could not be read', () => {
 
 describe('what CUBE is asked when a lookup comes back with nothing', () => {
   it('is asked as the user the lookup was made as: with that client\'s own address and token', async () => {
-    const asked: Array<{ url: string; token: string }> = [];
-    fetchSpy?.mockRestore();
-    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const token: string = new Headers(init?.headers).get('Authorization') ?? '';
-      asked.push({ url: String(input), token });
-      // CUBE refuses the admin and has never heard of the file for the user: two answers, told apart by who asks.
-      return { status: token === 'Token ADMIN' ? 403 : 404 } as Response;
+    const at = 'https://cube.admin/api/v1/';
+    // CUBE refuses the admin everywhere.
+    const asked = cube_route({
+      [`${at}userfiles/41/`]: () => new Response(null, { status: 403 }),
+      [`${at}pacs/files/41/`]: () => new Response(null, { status: 403 }),
+      [`${at}filebrowser/files/41/`]: () => new Response(null, { status: 403 }),
     });
     // A lookup made with one client (a sudo's, say) while the connection's current client is another's.
-    const lookupClient = { url: 'https://cube.admin/api/v1/', auth: { token: 'ADMIN' }, getUserFile: jest.fn(async () => null), getPACSFile: jest.fn(async () => null) };
-    mockClientGet.mockResolvedValue(lookupClient);
+    mockClientGet.mockResolvedValue({ url: at, auth: { token: 'ADMIN' } });
     expect(await io().file_download(41)).toBeNull();
     const said: string = pushSpy.mock.calls.map((call: unknown[]): string => String(call[1])).find((line: string): boolean => line.includes('File ID 41')) ?? '';
     expect(said).toContain('refused access (403)');
-    expect(asked.filter((one) => one.url.includes('/userfiles/41/'))).toEqual([{ url: 'https://cube.admin/api/v1/userfiles/41/', token: 'Token ADMIN' }]);
+    // Every lookup asks at that client's own address with its token, and the 403s answer before any probe is needed.
+    expect(asked).toEqual([
+      { url: `${at}userfiles/41/`, token: 'Token ADMIN' },
+      { url: `${at}pacs/files/41/`, token: 'Token ADMIN' },
+      { url: `${at}filebrowser/files/41/`, token: 'Token ADMIN' },
+    ]);
   });
 });
 
@@ -209,32 +235,44 @@ describe('folder_deleteByPath', () => {
   });
 });
 
+/**
+ * A client whose user file CUBE lists at its own address, its bytes there
+ * too, which the stand-in CUBE answers with `body`.
+ *
+ * @param body - The bytes, or null for CUBE answering 500.
+ * @param data - The file's fields.
+ * @returns The client.
+ */
+function bytesClient_make(body: string | null, data: Record<string, unknown> = { fname: 'home/chris/a.txt' }): Record<string, unknown> {
+  const href = 'https://cube/api/v1/files/1/a.txt';
+  cube_route({
+    'https://cube/api/v1/userfiles/1/': () => listing_answer({ id: 1, ...data }, href),
+    [href]: () => (body === null ? new Response('no', { status: 500 }) : new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })),
+  });
+  return rootClient();
+}
+
 describe('file_downloadStream', () => {
   it('returns the stream with size and filename', async () => {
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({
-        data: { fname: 'home/chris/a.txt' },
-        getFileStream: jest.fn(async () => ({ data: 'STREAM', headers: { 'content-length': '42' } })),
-      })),
-    });
+    mockClientGet.mockResolvedValue(bytesClient_make('hello'));
     const result = await io().file_downloadStream(1);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual({ stream: 'STREAM', size: 42, filename: 'home/chris/a.txt' });
+    if (!result.ok) return;
+    expect(result.value.size).toBe(5);
+    expect(result.value.filename).toBe('home/chris/a.txt');
+    const chunks: Buffer[] = [];
+    for await (const chunk of result.value.stream as AsyncIterable<Uint8Array>) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).toString()).toBe('hello');
   });
 
-  it('errors on a missing file, empty response, or thrown fetch', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => null) });
+  it('errors on a missing file, or a refused read', async () => {
+    mockClientGet.mockResolvedValue(rootClient());
+    cube_route({});
     expect((await io().file_downloadStream(1)).ok).toBe(false);
 
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileStream: jest.fn(async () => ({})) })),
-    });
+    mockClientGet.mockResolvedValue(bytesClient_make(null));
     expect((await io().file_downloadStream(1)).ok).toBe(false);
-
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileStream: jest.fn(async () => { throw new Error('x'); }) })),
-    });
-    expect((await io().file_downloadStream(1)).ok).toBe(false);
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('HTTP 500'));
   });
 
   it('errors when not connected', async () => {
@@ -244,44 +282,20 @@ describe('file_downloadStream', () => {
 });
 
 describe('file_download', () => {
-  const withBlob = (blob: unknown): void => {
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileBlob: jest.fn(async () => blob) })),
-    });
-  };
-
-  it('converts a string blob to a Buffer', async () => {
-    withBlob('hello');
+  it('reads the bytes into a Buffer', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make('hello'));
     expect((await io().file_download(1))?.toString()).toBe('hello');
   });
 
-  it('passes a Buffer through', async () => {
-    withBlob(Buffer.from('buf'));
-    expect((await io().file_download(1))?.toString()).toBe('buf');
+  it('reads an empty file as empty', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make(''));
+    expect((await io().file_download(1))?.length).toBe(0);
   });
 
-  it('converts an ArrayBuffer', async () => {
-    withBlob(new TextEncoder().encode('ab').buffer);
-    expect((await io().file_download(1))?.toString()).toBe('ab');
-  });
-
-  it('converts a Blob', async () => {
-    withBlob(new Blob(['bl']));
-    expect((await io().file_download(1))?.toString()).toBe('bl');
-  });
-
-  it('rejects an unexpected blob type', async () => {
-    withBlob(42);
+  it('returns null for a refused read, saying why', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make(null));
     expect(await io().file_download(1)).toBeNull();
-    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Unexpected blob type'));
-  });
-
-  it('returns null for a missing file or empty blob', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => null) });
-    expect(await io().file_download(1)).toBeNull();
-
-    withBlob(null);
-    expect(await io().file_download(1)).toBeNull();
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Download failed for file 1'));
   });
 });
 
@@ -332,89 +346,31 @@ function cube_fake(upload: FakeUpload = {}): jest.SpyInstance {
   return fetchSpy;
 }
 
-/** A connected client as the upload uses it: its API root and token, and the file lookup a rename needs. */
+/** A connected client as the upload uses it: its API root and token. */
 const uploadClient = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   url: 'https://cube.example.org/api/v1/',
   auth: { token: 'T0K' },
   ...extra,
 });
 
-describe('file_upload', () => {
+describe('the upload: where it goes, and when it fails', () => {
   beforeEach(() => { posted = []; });
   afterEach(() => { fetchSpy?.mockRestore(); fetchSpy = undefined; });
 
-  it('posts the bytes to the user files with the token, and leaves a correctly-named file alone', async () => {
+  it('posts the bytes to the user files with the token', async () => {
     cube_fake();
-    const getUserFile = jest.fn();
-    mockClientGet.mockResolvedValue(uploadClient({ getUserFile }));
-    expect(await io().file_upload(new Blob(['xyz']), '/home/chris/up', 'a.txt')).toBe(true);
+    mockClientGet.mockResolvedValue(uploadClient());
+    expect((await io().file_uploadReceipted(new Blob(['xyz']), '/home/chris/up', 'a.txt')).ok).toBe(true);
     expect(posted).toEqual([{ url: 'https://cube.example.org/api/v1/userfiles/', uploadPath: 'home/chris/up/a.txt', bytes: 3, authorization: 'Token T0K' }]);
-    expect(getUserFile).not.toHaveBeenCalled();
   });
 
   it('posts to the address built from the API root, never asking the client for the links its root advertises', async () => {
     cube_fake();
     const setUrls: jest.Mock = jest.fn(async () => undefined);
     mockClientGet.mockResolvedValue(uploadClient({ userFilesUrl: 'https://cube.example.org/archive/api/v1/userfiles/', setUrls }));
-    expect(await io().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(true);
+    expect((await io().file_uploadReceipted(new Blob(['x']), 'up', 'a.txt')).ok).toBe(true);
     expect(setUrls).not.toHaveBeenCalled();
     expect(posted[0]?.url).toBe('https://cube.example.org/api/v1/userfiles/');
-  });
-
-  it('renames a collision-renamed upload back when the wanted path is FREE', async () => {
-    // The case the rename-back exists for: CUBE suffixed a name whose path
-    // had been deleted and not yet committed, so nothing holds it now.
-    cube_fake({ fname: () => 'home/chris/up/a_XYZ.txt' });
-    const put = jest.fn(async () => ({}));
-    const getUserFile = jest.fn(async () => ({ put }));
-    mockClientGet.mockResolvedValue(uploadClient({ getUserFile, getUserFiles: jest.fn(async () => ({ getItems: () => [] })) }));
-    expect(await io().file_upload(new Blob(['x']), 'home/chris/up/', 'a.txt')).toBe(true);
-    expect(getUserFile).toHaveBeenCalledWith(41);
-    expect(put).toHaveBeenCalledWith({ upload_path: 'home/chris/up/a.txt' });
-  });
-
-  it('never renames onto a path something else holds', async () => {
-    // The write that damages a folder: a PUT onto an occupied path leaves a
-    // row CUBE cannot serve afterwards (docs/CUBE-gaps.adoc). The upload
-    // keeps the name it was given, and says so.
-    cube_fake({ fname: () => 'home/chris/up/a_XYZ.txt' });
-    const getUserFile = jest.fn();
-    mockClientGet.mockResolvedValue(uploadClient({
-      getUserFile,
-      getUserFiles: jest.fn(async () => ({ getItems: () => [{ data: { fname: 'home/chris/up/a.txt' } }] })),
-    }));
-    expect(await io().file_upload(new Blob(['x']), 'home/chris/up/', 'a.txt')).toBe(true);
-    expect(getUserFile).not.toHaveBeenCalled();
-    expect(pushSpy).toHaveBeenCalledWith('warning', expect.stringContaining('already exists'));
-  });
-
-  it('treats a held file whose name is not text as a probe that cannot answer: occupied', async () => {
-    cube_fake({ fname: () => 'home/chris/up/a_XYZ.txt' });
-    const getUserFile = jest.fn();
-    mockClientGet.mockResolvedValue(uploadClient({
-      getUserFile,
-      getUserFiles: jest.fn(async () => ({ getItems: () => [{ data: { fname: 7 } }] })),
-    }));
-    expect(await io().file_upload(new Blob(['x']), 'home/chris/up/', 'a.txt')).toBe(true);
-    expect(getUserFile).not.toHaveBeenCalled();
-  });
-
-  it('treats a probe that cannot answer as occupied', async () => {
-    cube_fake({ fname: () => 'home/chris/up/a_XYZ.txt' });
-    const getUserFile = jest.fn();
-    mockClientGet.mockResolvedValue(uploadClient({ getUserFile, getUserFiles: jest.fn(async () => { throw new Error('500'); }) }));
-    expect(await io().file_upload(new Blob(['x']), 'home/chris/up/', 'a.txt')).toBe(true);
-    expect(getUserFile).not.toHaveBeenCalled();
-  });
-
-  it('keeps the upload successful when a legitimate rename-back fails', async () => {
-    cube_fake({ fname: () => 'home/chris/up/a_XYZ.txt' });
-    mockClientGet.mockResolvedValue(uploadClient({
-      getUserFile: jest.fn(async () => ({ put: jest.fn(async () => { throw new Error('403'); }) })),
-      getUserFiles: jest.fn(async () => ({ getItems: () => [] })),
-    }));
-    expect(await io().file_upload(new Blob(['x']), 'home/chris/up', 'a.txt')).toBe(true);
-    expect(pushSpy).toHaveBeenCalledWith('warning', expect.stringContaining('rename to'));
   });
 
   // Eight slices of 64 KiB.
@@ -423,9 +379,9 @@ describe('file_upload', () => {
   it('keeps a slow upload that keeps moving, however long it takes in all', async () => {
     cube_fake({ pauseMs: 20_000 });
     mockClientGet.mockResolvedValue(uploadClient());
-    const pending: Promise<boolean> = io().file_upload(big(), 'up', 'a.txt');
+    const pending: Promise<Result<UploadReceipt>> = io().file_uploadReceipted(big(), 'up', 'a.txt');
     await jest.advanceTimersByTimeAsync(200_000);
-    expect(await pending).toBe(true);
+    expect((await pending).ok).toBe(true);
     expect(posted[0]?.bytes).toBe(524288);
     expect(pushSpy).not.toHaveBeenCalledWith('error', expect.anything());
   });
@@ -433,10 +389,10 @@ describe('file_upload', () => {
   it('fails an upload that stops moving, saying how far it got, and abandons the request', async () => {
     const spy: jest.SpyInstance = cube_fake({ pauseMs: 1_000, slices: 3 });
     mockClientGet.mockResolvedValue(uploadClient());
-    const pending: Promise<boolean> = io().file_upload(big(), 'up', 'a.txt');
+    const pending: Promise<Result<UploadReceipt>> = io().file_uploadReceipted(big(), 'up', 'a.txt');
     await jest.advanceTimersByTimeAsync(60_000);
     await jest.advanceTimersByTimeAsync(70_000);
-    expect(await pending).toBe(false);
+    expect((await pending).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', 'Failed to upload file a.txt to up: CUBE stopped taking a.txt after 196608 of 524288 bytes (nothing for 120 s)');
     expect((spy.mock.calls[0]?.[1] as RequestInit).signal?.aborted).toBe(true);
   });
@@ -444,26 +400,26 @@ describe('file_upload', () => {
   it('fails an upload CUBE took whole and never answered, and one it took nothing of', async () => {
     cube_fake({ slices: 8 });
     mockClientGet.mockResolvedValue(uploadClient());
-    const answerless: Promise<boolean> = io().file_upload(big(), 'up', 'a.txt');
+    const answerless: Promise<Result<UploadReceipt>> = io().file_uploadReceipted(big(), 'up', 'a.txt');
     await jest.advanceTimersByTimeAsync(121_000);
-    expect(await answerless).toBe(false);
+    expect((await answerless).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('CUBE took all 524288 bytes of a.txt and did not answer for 120 s'));
 
     cube_fake({ slices: 0 });
-    const untouched: Promise<boolean> = io().file_upload(new Blob(['x']), 'up', 'b.txt');
+    const untouched: Promise<Result<UploadReceipt>> = io().file_uploadReceipted(new Blob(['x']), 'up', 'b.txt');
     await jest.advanceTimersByTimeAsync(121_000);
-    expect(await untouched).toBe(false);
+    expect((await untouched).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('CUBE took none of the 1 bytes of b.txt for 120 s'));
   });
 
   it('fails with CUBE\'s refusal, or when the client is missing', async () => {
     cube_fake({ status: 400 });
     mockClientGet.mockResolvedValue(uploadClient());
-    expect(await io().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(false);
+    expect((await io().file_uploadReceipted(new Blob(['x']), 'up', 'a.txt')).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('CUBE refused the upload (HTTP 400)'));
 
     mockClientGet.mockResolvedValue(null);
-    expect(await io().file_upload(new Blob(['x']), 'up', 'a.txt')).toBe(false);
+    expect((await io().file_uploadReceipted(new Blob(['x']), 'up', 'a.txt')).ok).toBe(false);
   });
 });
 

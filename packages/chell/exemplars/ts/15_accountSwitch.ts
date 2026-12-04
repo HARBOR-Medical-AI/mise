@@ -111,10 +111,14 @@ interface MadeFolder {
  * @returns What was made, or null when CUBE did not make it (the name is taken, the answer is not a usable receipt).
  */
 async function folder_make(url: string, token: string, folderPath: string): Promise<MadeFolder | null> {
+  // Every request here follows no redirect (`redirect: 'manual'`): a 3xx is
+  // not a success, so it fails like any other refusal and the credential is
+  // never sent on.
   const response: Response = await fetch(`${url}filebrowser/`, {
     method: 'POST',
     headers: { Authorization: `Token ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: folderPath }),
+    redirect: 'manual',
   });
   if (response.status !== 201) return null;
   const body = (await response.json().catch((): null => null)) as { id?: unknown; path?: unknown } | null;
@@ -132,7 +136,7 @@ async function folder_make(url: string, token: string, folderPath: string): Prom
  * @throws {Error} On any other answer: a failure to ask is neither.
  */
 async function folder_askById(url: string, token: string, folder: MadeFolder): Promise<'given' | 'denied'> {
-  const response: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' } });
+  const response: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' }, redirect: 'manual' });
   if (response.status === 403 || response.status === 404) return 'denied';
   if (!response.ok) throw new Error(`CUBE answered ${response.status} when asked for folder ${String(folder.id)}`);
   const body = (await response.json()) as { id?: unknown; path?: unknown };
@@ -149,12 +153,12 @@ async function folder_askById(url: string, token: string, folder: MadeFolder): P
  * @returns Whether CUBE confirms it gone (404 for its id, asked by its owner).
  */
 async function folder_unmake(url: string, token: string, folder: MadeFolder): Promise<boolean> {
-  const response: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } });
+  const response: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` }, redirect: 'manual' });
   if (response.status !== 202 && response.status !== 204) return false;
   // Gone is the owner's 404 for that id. A 403 says only that the owner may no longer have it, which is not
   // "removed": that, and any other answer, leaves the removal unconfirmed.
   const gone = await poll_until<boolean>(async () => {
-    const asked: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' } });
+    const asked: Response = await fetch(`${url}filebrowser/${String(folder.id)}/`, { headers: { Authorization: `Token ${token}`, Accept: 'application/json' }, redirect: 'manual' });
     return asked.status === 404 ? true : null;
   }, 30_000, 2_000);
   return gone.ok;

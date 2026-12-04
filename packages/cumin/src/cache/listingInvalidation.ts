@@ -76,7 +76,7 @@ function window_open(): void {
   if (windowTimer !== null) return;
   windowTimer = setTimeout((): void => { pending_flush(); }, LISTING_INVALIDATION_WINDOW_MS);
   // A pending mark must never hold a process open on its own.
-  windowTimer.unref?.();
+  windowTimer.unref();
 }
 
 /**

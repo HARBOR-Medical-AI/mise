@@ -16,63 +16,26 @@ import {
   itemStatus_probe,
   type DeleteAnswer,
 } from "./holderIO.js";
-import { userFilesUrl_build } from "./holderRequest.js";
 import { file_uploadReceipted as fileReceipted_upload, type UploadReceipt } from "./holderUpload.js";
 import { localPath_upload, type LocalFileStore } from "./localUpload.js";
 import { folderKey_spell, listCache_get } from "../cache/listCache.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import {
-  client_userFileUpload,
   filebrowserFile_get,
-  itemData_get,
-  resource_call,
   resource_invoke,
+  fileById_read,
   type FileBytesSource,
   type Client,
   type FileBrowserFolder,
-  type UserFile,
-  shape_nullable,
-  shape_build,
-  type Shape,
 } from "../chrisapi/adapter.js";
 import { errorStack } from "../error/errorStack.js";
 import { IStorageProvider } from "./io.js";
 import { Err, Ok, Result } from "../utils/result.js";
-import { STREAM_STALL_MS, stream_watchStalls, upload_watchStalls, type UploadWatch } from "./streamWatch.js";
+import { STREAM_STALL_MS, stream_watchStalls } from "./streamWatch.js";
 import type { Readable } from "node:stream";
 
 export type { UploadReceipt } from "./holderUpload.js";
 export type { LocalFileStore } from "./localUpload.js";
-
-/**
- * UserFile data with fname field.
- */
-interface UserFileData {
-  fname?: string | null;
-  [key: string]: unknown;
-}
-
-/** A file's data where its name is read: through a default, so nothing is read unchecked. */
-const USER_FILE_DATA_SHAPE: Shape<UserFileData> = shape_build<UserFileData>('a file')(
-  ['fname', 'string?|null'],
-);
-
-/** A file resource that can be downloaded: its bytes are fetched by calling it, as a stream or as a blob. */
-const DOWNLOADABLE_FILE_SHAPE: Shape<UserFile> = shape_build<UserFile>('a file resource')(['getFileStream', 'function'], ['getFileBlob', 'function']);
-
-/**
- * UserFile with data property.
- */
-interface UserFileWithData extends UserFile {
-  data: UserFileData;
-}
-
-/**
- * UserFile with getFileStream method.
- */
-interface UserFileWithStream extends UserFile {
-  getFileStream(timeout?: number): Promise<FileStreamResponse>;
-}
 
 /**
  * Response from getFileStream method.
@@ -112,9 +75,11 @@ function httpStatus_extract(error: unknown): number | null {
 /** What a lookup of a file's resource found: the resource, or none and what CUBE refused it with. */
 interface FileLookup {
   /** The file's resource, or null when no collection this client can read holds it. */
-  file: UserFile | FileBytesSource | null;
+  file: FileBytesSource | null;
   /** The HTTP status CUBE refused the lookup with, when it gave one. */
   refusal: number | null;
+  /** Why the last way of asking was refused when CUBE gave no status (an address held back, a redirect not followed). */
+  reason?: string;
 }
 
 /**
@@ -129,23 +94,6 @@ function streamSize_read(response: FileStreamResponse): number | undefined {
     response.headers?.["content-length"] ||
     response.headers?.["Content-Length"];
   return typeof lengthHeader === "string" ? parseInt(lengthHeader, 10) : undefined;
-}
-
-/**
- * The full path an upload is stored at: the directory without a leading
- * slash (CUBE's paths have none), then the filename.
- *
- * @param uploadDir - The directory to upload to, with or without leading and trailing slashes.
- * @param filename - The name of the file.
- * @returns The path, filename included.
- */
-function uploadPath_build(uploadDir: string, filename: string): string {
-  // ChRIS API expects paths WITHOUT leading slash
-  // upload_path should be the FULL PATH including filename
-  const normalizedUploadDir: string = uploadDir.startsWith('/') ? uploadDir.substring(1) : uploadDir;
-  return normalizedUploadDir.endsWith('/')
-    ? normalizedUploadDir + filename
-    : normalizedUploadDir + '/' + filename;
 }
 
 export class ChrisIO {
@@ -238,7 +186,9 @@ export class ChrisIO {
     // lookups under way at once each say their own reason.
     let refusal: number | null = null;
     try {
-      const userFile: UserFile | null = await client.getUserFile(fileId);
+      // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
+      // whatever collection CUBE's root advertises and follows its links anywhere.
+      const userFile: FileBytesSource | null = await fileById_read(client, 'userfiles', fileId);
       if (userFile) return { file: userFile, refusal: null };
     } catch (error: unknown) {
       // A refusal is not an absence. CUBE answers 403 for a file this
@@ -248,18 +198,23 @@ export class ChrisIO {
       refusal = httpStatus_extract(error);
     }
     try {
-      const pacsFile: UserFile | null = await resource_call(client, shape_nullable(DOWNLOADABLE_FILE_SHAPE), 'getPACSFile', fileId);
+      const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacs/files', fileId);
       if (pacsFile) return { file: pacsFile, refusal: null };
     } catch (error: unknown) {
       refusal ??= httpStatus_extract(error);
     }
     // A file in a feed shared with this identity: CUBE serves it through
     // the file browser while `/userfiles/` answers 403.
+    let reason: string | undefined;
     try {
       const shared: FileBytesSource | null = await filebrowserFile_get(client, fileId);
       if (shared) return { file: shared, refusal: null };
     } catch (error: unknown) {
-      refusal ??= httpStatus_extract(error);
+      // A status CUBE gave earlier (the 403 of `/userfiles/`) stays the reason: a fallback refused for its own
+      // cause does not replace it.
+      const status: number | null = httpStatus_extract(error);
+      refusal ??= status;
+      if (status === null && error instanceof Error) reason = error.message;
     }
     // The client answers a refusal with null as readily as it does an
     // absence, so neither branch above necessarily carries a status. Ask
@@ -267,7 +222,7 @@ export class ChrisIO {
     // only: an operator told "not found" about a file they can see listed
     // will go looking for the wrong problem.
     refusal ??= await this.fileStatus_probe(client, fileId);
-    return { file: null, refusal };
+    return refusal === null && reason !== undefined ? { file: null, refusal, reason } : { file: null, refusal };
   }
 
   /**
@@ -290,9 +245,10 @@ export class ChrisIO {
    *
    * @param fileId - The file the operator asked for.
    * @param refusal - The status CUBE refused that lookup with, when it gave one.
+   * @param reason - Why the lookup was refused when CUBE gave no status.
    * @returns A sentence naming what CUBE actually answered.
    */
-  private fileRefusal_describe(fileId: number, refusal: number | null): string {
+  private fileRefusal_describe(fileId: number, refusal: number | null, reason?: string): string {
     if (refusal === 403) {
       return `File ID ${fileId}: CUBE refused access (403). It is listed but not readable by this identity — a feed shared with you grants the listing, not the contents.`
     }
@@ -302,6 +258,7 @@ export class ChrisIO {
     if (refusal !== null) {
       return `File ID ${fileId} could not be read: CUBE answered ${refusal}.`;
     }
+    if (reason !== undefined) return `File ID ${fileId} could not be read: ${reason}.`;
     return `File ID ${fileId} is not in the file collections this client can read.`;
   }
 
@@ -316,12 +273,12 @@ export class ChrisIO {
 
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
+      const userFile: FileBytesSource | null = looked.file;
 
       if (!userFile) {
         errorStack.stack_push(
           "error",
-          this.fileRefusal_describe(fileId, looked.refusal)
+          this.fileRefusal_describe(fileId, looked.refusal, looked.reason)
         );
         return Err();
       }
@@ -329,7 +286,7 @@ export class ChrisIO {
       // No deadline on the transfer (chrisapi's default is 30 s, which a
       // large file's wait for its first byte alone can exceed): a watchdog
       // fails the stream when it falls silent instead, and says so.
-      const response: FileStreamResponse = await (userFile as UserFileWithStream).getFileStream(0);
+      const response: FileStreamResponse = await userFile.getFileStream(0);
       if (!response || response.data === undefined) {
         errorStack.stack_push("error", `File ID ${fileId} returned no data.`);
         return Err();
@@ -345,7 +302,7 @@ export class ChrisIO {
       return Ok({
         stream: watched,
         size: Number.isFinite(size) ? size : undefined,
-        filename: ((name: unknown): string | undefined => (typeof name === 'string' ? name : undefined))((userFile as UserFileWithData).data?.fname),
+        filename: ((name: unknown): string | undefined => (typeof name === 'string' ? name : undefined))(userFile.data.fname),
       });
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
@@ -368,8 +325,8 @@ export class ChrisIO {
     if (!client) return null;
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
-      const fsize: unknown = (userFile as UserFileWithData | null)?.data?.fsize;
+      const userFile: FileBytesSource | null = looked.file;
+      const fsize: unknown = userFile?.data.fsize;
       return typeof fsize === "number" ? fsize : null;
     } catch {
       return null;
@@ -391,34 +348,16 @@ export class ChrisIO {
 
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
+      const userFile: FileBytesSource | null = looked.file;
 
       if (!userFile) {
         // This is a common case: the file ID was scraped from a listing, but
         // the file itself is not retrievable (e.g. 404, or permissions)
-        errorStack.stack_push("error", this.fileRefusal_describe(fileId, looked.refusal));
+        errorStack.stack_push("error", this.fileRefusal_describe(fileId, looked.refusal, looked.reason));
         return null;
       }
 
-      const blob: unknown = await userFile.getFileBlob();
-      if (!blob) {
-         errorStack.stack_push("error", `File ID ${fileId} exists but returned no content/blob.`);
-         return null;
-      }
-
-      if (typeof blob === "string") {
-        return Buffer.from(blob);
-      } else if (Buffer.isBuffer(blob)) {
-        // Already a Node.js Buffer
-        return blob;
-      } else if (blob instanceof ArrayBuffer) {
-        return Buffer.from(blob);
-      } else if (blob instanceof Blob) {
-        const arrayBuffer: ArrayBuffer = await blob.arrayBuffer();
-        return Buffer.from(arrayBuffer);
-      } else {
-        throw new Error(`Unexpected blob type: ${typeof blob}`);
-      }
+      return Buffer.from(await userFile.getFileBlob());
     } catch (error: unknown) {
       // Catch network errors, timeouts, or specific API error messages
       const msg: string = error instanceof Error ? error.message : String(error);
@@ -431,87 +370,12 @@ export class ChrisIO {
   }
 
   /**
-   * Uploads a file to ChRIS.
-   *
-   * The upload has no deadline as a whole; it fails when it has made no
-   * progress for `STREAM_STALL_MS`, with a sentence saying how far it got.
-   *
-   * @param fileBlob - The file content as a Blob.
-   * @param uploadDir - The directory path in ChRIS to upload to.
-   * @param filename - The name of the file to create.
-   * @returns A Promise resolving to true on success, false on failure.
-   */
-  async file_upload(fileBlob: Blob, uploadDir: string, filename: string): Promise<boolean> {
-    const client: Client | null = await this.client_get();
-    if (!client) {
-      console.error("ChRIS client is not initialized");
-      return false;
-    }
-
-    try {
-      const fullPath: string = uploadPath_build(uploadDir, filename);
-
-      // No deadline on the whole upload (CUBE takes bytes at about 0.4 MB/s,
-      // so any fixed one fails a healthy large file): the watch fails it when
-      // it stops moving, abandons the request, and says how far it got.
-      const watch: UploadWatch = upload_watchStalls(fileBlob, filename, STREAM_STALL_MS);
-      const abandon: AbortController = new AbortController();
-      watch.stalled.catch((stall: unknown): void => { abandon.abort(stall); });
-      let uploaded: Record<string, unknown>;
-      try {
-        uploaded = await client_userFileUpload(client, { url: userFilesUrl_build(client), uploadPath: fullPath, file: watch.file, signal: abandon.signal });
-      } finally {
-        watch.stop();
-      }
-
-      // ChRIS may rename the file to avoid collisions (e.g. world.txt → world_XXXXXXX.txt)
-      // when the path was recently deleted and not yet committed. Renaming
-      // it back is right THEN and catastrophic when the path is genuinely
-      // occupied: a write onto a path the store already holds leaves a row
-      // CUBE's own API cannot serve, and one such row makes every listing
-      // of that folder fail (docs/CUBE-gaps.adoc). So the rename happens
-      // only when the wanted path is free, and a check that cannot answer
-      // counts as occupied — the safe reading, since the cost of guessing
-      // wrong is the operator's folder.
-      const actualFname: string = typeof uploaded.fname === 'string' ? uploaded.fname : '';
-      const normalizedActual: string = actualFname.startsWith('/') ? actualFname.substring(1) : actualFname;
-      if (!normalizedActual || normalizedActual === fullPath) return true;
-      const free: boolean = await this.path_isFree(client, fullPath, normalizedActual);
-      if (!free) {
-        errorStack.stack_push(
-          'warning',
-          `'${fullPath}' already exists — the upload landed as '${actualFname}' rather than overwriting it`,
-        );
-        return true;
-      }
-      try {
-        const userFile: UserFile | null = typeof uploaded.id === 'number' ? await client.getUserFile(uploaded.id) : null;
-        if (userFile === null) throw new Error('CUBE did not name the uploaded file');
-        await userFile.put({ upload_path: fullPath });
-      } catch (renameErr: unknown) {
-        const renameMsg: string = renameErr instanceof Error ? renameErr.message : String(renameErr);
-        errorStack.stack_push('warning', `Uploaded as '${actualFname}' — rename to '${fullPath}' failed: ${renameMsg}`);
-        // Don't fail the upload — file was uploaded, just at wrong name
-      }
-
-      return true;
-    } catch (error: unknown) {
-      const errorMsg: string = error instanceof Error ? error.message : String(error);
-      errorStack.stack_push(
-        "error",
-        `Failed to upload file ${filename} to ${uploadDir}: ${errorMsg}`
-      );
-      return false;
-    }
-  }
-
-  /**
    * Uploads a file and answers what CUBE stored, without touching it after.
    *
-   * {@link file_upload} answers only yes or no, and on a name CUBE changed
-   * it may rename the file back. A caller that goes on to act on the file
-   * (to move it, or to delete it) needs to know which file it is: its id,
-   * and the path it actually landed at, which is not always the one asked.
+   * A caller that goes on to act on the file (to move it, or to delete it)
+   * needs to know which file it is: its id, and the path it actually landed
+   * at, which is not always the one asked (CUBE may suffix the name). The
+   * name is never changed back here.
    *
    * @param fileBlob - The file content.
    * @param uploadDir - The ChRIS folder to upload into.
@@ -570,36 +434,6 @@ export class ChrisIO {
     if (asked.value === "accepted") return Ok(true);
     errorStack.stack_push("error", `The delete of file ID ${String(fileId)} was asked and CUBE gave no reply: it may or may not be gone`);
     return Err<boolean>();
-  }
-
-  /**
-   * Whether a path is free to be written to.
-   *
-   * Asked by exact name rather than by listing the folder: one request, and
-   * it still answers when the folder's own listing is broken. Anything the
-   * server will not answer counts as occupied.
-   *
-   * @param client - The connected client.
-   * @param wanted - The path a write wants, without a leading slash.
-   * @param mine - The path the just-uploaded file currently occupies, which
-   *   is not a collision with itself.
-   * @returns True when nothing else holds the path.
-   */
-  private async path_isFree(client: Client, wanted: string, mine: string): Promise<boolean> {
-    try {
-      // listing-bound: one exact path can only be held by one file; five is
-      // room for a server that answers loosely, not a page of a collection.
-      const held = await client.getUserFiles({ limit: 5, fname_exact: wanted });
-      const items: unknown[] = held.getItems() ?? [];
-      for (const item of items) {
-        const fname: string = itemData_get(item as never, USER_FILE_DATA_SHAPE)?.fname ?? '';
-        const normalized: string = fname.startsWith('/') ? fname.substring(1) : fname;
-        if (normalized !== mine) return false;
-      }
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   /**
@@ -775,30 +609,6 @@ export class ChrisIO {
     return localPath_upload(this.storageProvider, localPath, remotePath, store, folderName);
   }
 
-  /**
-   * Performs a dummy upload for testing purposes.
-   * @returns A Promise resolving to true on success, or null if client is missing.
-   */
-  async dummy_upload(): Promise<boolean | null> {
-    const client: Client | null = await this.client_get();
-    if (!client) {
-      return null;
-    }
-    
-    // dummy_upload is deprecated/test logic, fixing for compilation
-    const data: { upload_path: string } = {
-      upload_path: this.chrisFolder,
-    };
-
-    const fileContent: string = "This is a test file";
-    const fileData: string = JSON.stringify(fileContent);
-    const uploadFileBlob: Blob = new Blob([fileData], {
-      type: "application/json",
-    });
-    const filename: string = "dummy.json";
-    
-    return await this.file_upload(uploadFileBlob, this.chrisFolder, filename);
-  }
 }
 
 /**

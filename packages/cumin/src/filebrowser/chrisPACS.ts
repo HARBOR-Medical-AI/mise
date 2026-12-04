@@ -8,16 +8,16 @@
  * @module
  */
 
-import type { Client, PACSFile } from "../chrisapi/adapter.js";
+import { fileById_read, type Client, type FileBytesSource } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import { errorStack } from "../error/errorStack.js";
 import { Result, Ok, Err } from "../utils/result.js";
 
 /**
- * How long a PACS file's bytes may take to arrive, whole. CUBE serves a PACS
- * file only whole (the client has no stream for one), and the client's own
- * 30 s default failed every X-ray over about 9 MB on a CUBE that sends at
- * 0.3 MB/s. Ten minutes holds a 180 MB file at that rate.
+ * How long CUBE may take to begin sending a PACS file's bytes. Once they
+ * flow only silence ends them, never a deadline over the whole transfer:
+ * chrisapi's 30 s default over the whole file failed every X-ray over about
+ * 9 MB on a CUBE that sends at 0.3 MB/s.
  */
 export const PACS_FILE_FETCH_MS: number = 10 * 60 * 1000;
 
@@ -48,40 +48,17 @@ export async function pacsFile_getBlob(fileId: number): Promise<Result<Buffer>> 
   }
 
   try {
-    const pacsFile: PACSFile | null = await client.getPACSFile(fileId);
+    // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
+    // whatever collection CUBE's root advertises; the bytes too, never chrisapi's, which follow CUBE's link anywhere.
+    const pacsFile: FileBytesSource | null = await fileById_read(client, 'pacs/files', fileId);
 
     if (!pacsFile) {
       errorStack.stack_push("error", `Could not retrieve PACSFile resource for ID ${fileId}`);
       return Err();
     }
 
-    // Download the file blob using the PACS-specific method
-    const blob: unknown = await pacsFile.getFileBlob(PACS_FILE_FETCH_MS);
-
-    if (!blob) {
-      errorStack.stack_push("error", `PACS file ID ${fileId} exists but returned no content/blob.`);
-      return Err();
-    }
-
-    // Convert blob to Buffer (handle different blob types)
-    // Note: In Node.js, chrisapi may return string/ArrayBuffer/Blob depending on axios config
-    let buffer: Buffer;
-    if (typeof blob === "string") {
-      // Use 'binary' encoding to preserve binary data integrity
-      // This handles the case where axios returns a string in Node.js
-      buffer = Buffer.from(blob, 'binary');
-    } else if (blob instanceof ArrayBuffer) {
-      buffer = Buffer.from(blob);
-    } else if (blob instanceof Blob) {
-      const arrayBuffer: ArrayBuffer = await blob.arrayBuffer();
-      buffer = Buffer.from(arrayBuffer);
-    } else if (Buffer.isBuffer(blob)) {
-      buffer = blob;
-    } else {
-      throw new Error(`Unexpected blob type for PACS file: ${typeof blob}`);
-    }
-
-    return Ok(buffer);
+    const bytes: ArrayBuffer = await pacsFile.getFileBlob(PACS_FILE_FETCH_MS);
+    return Ok(Buffer.from(bytes));
 
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);

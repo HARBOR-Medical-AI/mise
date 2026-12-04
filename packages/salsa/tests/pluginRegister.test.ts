@@ -12,6 +12,8 @@ let mockRuntimeOutputData: jest.Mock;
 let mockRuntimeOutputErr: jest.Mock;
 
 jest.mock('@fnndsc/cumin', () => ({
+  authToken_get: (...args: unknown[]): Promise<unknown> => mockGetAuthToken(...args),
+  apiRoot_parse: (raw: string): URL => (jest.requireActual('@fnndsc/cumin') as { apiRoot_parse: (raw: string) => URL }).apiRoot_parse(raw),
   ChRISPlugin: class {
     client_get(): Promise<unknown> { return mockClientGet(); }
     plugin_registerWithAdmin(...args: unknown[]): Promise<unknown> { return mockRegisterWithAdmin(...args); }
@@ -64,7 +66,7 @@ describe('plugin_registerWithAdmin', () => {
 
     const created = await plugin_registerWithAdmin(descriptor, ['host'], { username: 'a', password: 'p' });
     expect(created).toMatchObject({ id: 9 });
-    expect(mockGetAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'a', 'p');
+    expect(mockGetAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'a', 'p', new URL('https://cube/api/v1/'));
     expect(mockRegisterWithAdmin).toHaveBeenCalledWith(descriptor, ['host'], 'ADMIN_TOKEN');
   });
 

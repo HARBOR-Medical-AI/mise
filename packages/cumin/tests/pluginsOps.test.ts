@@ -155,38 +155,62 @@ describe('ChRISPlugin.plugin_getComputeResources', () => {
 
 describe('ChRISPlugin.plugin_registerWithAdmin', () => {
   const descriptor: Record<string, unknown> = { name: 'pl-new', dock_image: 'org/pl-new' };
+  const ADMIN: string = 'https://cube/chris-admin/api/v1/';
+  const created = (fields: Record<string, unknown>): Response =>
+    new Response(JSON.stringify(cjBody([cjItem(fields, `${ADMIN}9/`)])), { status: 201 });
+  const adminClient = (adminUrl?: string): Record<string, unknown> =>
+    ({ url: 'https://cube/api/v1/', adminUrl, auth: { token: 'TOK' }, setUrls: jest.fn(async () => undefined) });
 
-  it('registers via an explicit admin token', async () => {
+  it('registers via an explicit admin token, through cumin\'s administrative upload', async () => {
     mockUrlGet.mockResolvedValue('https://cube/api/v1/');
-    const adminUploadPlugin = jest.fn(async () => ({ data: { id: 9, name: 'pl-new' } }));
-    mockClientCreate.mockReturnValue({ adminUrl: 'https://cube/chris-admin/api/v1/', adminUploadPlugin });
-    const created = await new ChRISPlugin().plugin_registerWithAdmin(descriptor, ['host', 'gpu'], 'ADMIN');
-    expect(created).toMatchObject({ id: 9 });
+    mockClientCreate.mockReturnValue(adminClient(ADMIN));
+    mockFetch.mockImplementation(async () => created({ id: 9, name: 'pl-new' }));
+    const registered = await new ChRISPlugin().plugin_registerWithAdmin(descriptor, ['host', 'gpu'], 'ADMIN');
+    expect(registered).toMatchObject({ id: 9 });
     expect(mockClientCreate).toHaveBeenCalledWith('https://cube/api/v1/', 'ADMIN');
-    expect(adminUploadPlugin).toHaveBeenCalledWith({ compute_names: 'host,gpu' }, expect.anything());
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(ADMIN);
+    expect(init.redirect).toBe('manual');
+    expect((init.body as FormData).get('compute_names')).toBe('host,gpu');
   });
 
   it('registers via the session client when no token is given', async () => {
-    mockClientGet.mockResolvedValue({
-      adminUrl: 'https://cube/chris-admin/api/v1/',
-      adminUploadPlugin: jest.fn(async () => ({ data: { id: 10 } })),
-    });
+    mockClientGet.mockResolvedValue(adminClient(ADMIN));
+    mockFetch.mockImplementation(async () => created({ id: 10 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toMatchObject({ id: 10 });
   });
 
   it('fails when the user has no admin URL', async () => {
-    mockClientGet.mockResolvedValue({ setUrls: jest.fn(async () => undefined) });
+    mockClientGet.mockResolvedValue(adminClient());
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Admin credentials required'));
   });
 
   it('maps a 403 into an admin-credentials error', async () => {
-    mockClientGet.mockResolvedValue({
-      adminUrl: 'x',
-      adminUploadPlugin: jest.fn(async () => { throw new Error('403 Forbidden'); }),
-    });
+    mockClientGet.mockResolvedValue(adminClient(ADMIN));
+    mockFetch.mockImplementation(async () => new Response('{"detail":"You do not have permission."}', { status: 403 }));
     expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Admin credentials required'));
+  });
+
+  it('a redirect is refused and an advertised admin address on another origin is never sent to', async () => {
+    mockClientGet.mockResolvedValue(adminClient(ADMIN));
+    mockFetch.mockImplementation(async () => new Response('', { status: 302 }));
+    expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('redirect (HTTP 302)'));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    // The preflight holds the foreign link to the API root's origin, so it reads as no admin access.
+    mockClientGet.mockResolvedValue(adminClient('https://elsewhere/chris-admin/api/v1/'));
+    expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
+    expect(pushSpy).toHaveBeenLastCalledWith('error', expect.stringContaining('Admin credentials required'));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails when CUBE answers with no fields', async () => {
+    mockClientGet.mockResolvedValue(adminClient(ADMIN));
+    mockFetch.mockImplementation(async () => new Response('{}', { status: 201 }));
+    expect(await new ChRISPlugin().plugin_registerWithAdmin(descriptor)).toBeNull();
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('No data in response'));
   });
 
   it('fails when the admin token is given but no URL is known', async () => {

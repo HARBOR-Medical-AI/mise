@@ -59,7 +59,6 @@ export {
   type PreparedPipelineInvocation,
   type PreparedWorkflowNode,
 } from './invocation.js';
-import axios from 'axios';
 import {
   pipelineManifestForPipeline_get,
   pipelineManifest_get,
@@ -353,30 +352,6 @@ export async function pipeline_sourceGet(
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);
     errorStack.stack_push('error', `pipeline_sourceGet: ${msg}`);
-    return Err();
-  }
-}
-
-/**
- * Gets raw content from a pipeline source URL (legacy helper).
- *
- * @param url - Direct URL to the pipeline source file.
- */
-export async function pipeline_getContent(url: string): Promise<Result<string>> {
-  const token: string | null = await chrisConnection.authToken_get();
-  if (!token) {
-    errorStack.stack_push('error', 'Not connected to ChRIS');
-    return Err();
-  }
-
-  try {
-    const response = await axios.get(url, {
-      headers: { Authorization: `Token ${token}` },
-    });
-    return Ok(response.data);
-  } catch (error: unknown) {
-    const msg: string = error instanceof Error ? error.message : String(error);
-    errorStack.stack_push('error', `pipeline_getContent: ${msg}`);
     return Err();
   }
 }

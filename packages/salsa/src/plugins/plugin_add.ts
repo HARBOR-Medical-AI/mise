@@ -39,7 +39,9 @@
  */
 
 import {
-  Client,
+  apiRoot_parse,
+  authToken_get,
+  type Client,
   chrisConnection,
   computeResourceNames_parse,
   computeResources_getAll,
@@ -441,7 +443,9 @@ async function adminToken_get(creds?: AdminCredentials): Promise<string | undefi
   const url: string | null = await chrisConnection.chrisURL_get();
   if (!url) return undefined;
   try {
-    return await Client.getAuthToken(`${url.endsWith('/') ? url : `${url}/`}auth-token/`, creds.username, creds.password);
+    // Resolved below the root, never joined as text, and the password held to the root's origin.
+    const root: URL = apiRoot_parse(url);
+    return await authToken_get(new URL('auth-token/', root).href, creds.username, creds.password, root);
   } catch (error: unknown) {
     errorStack.stack_push('warning', `Failed to get admin token: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;

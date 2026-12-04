@@ -10,8 +10,6 @@ const mockGetAuthToken = jest.fn();
 const mockRetrieveDelete = jest.fn();
 const clientConstructorArgs: Array<[string, { token: string }]> = [];
 const retrieveConstructorArgs: Array<[string, Record<string, unknown>]> = [];
-const mockRequestGet = jest.fn();
-const requestConstructorArgs: Array<[Record<string, unknown>, string, number]> = [];
 
 jest.mock('@fnndsc/chrisapi', () => {
   class MockClient {
@@ -31,18 +29,11 @@ jest.mock('@fnndsc/chrisapi', () => {
       retrieveConstructorArgs.push([url, auth]);
     }
   }
-  class MockRequest {
-    get = mockRequestGet;
-    constructor(auth: Record<string, unknown>, contentType: string, timeout: number) {
-      requestConstructorArgs.push([auth, contentType, timeout]);
-    }
-  }
   return {
     __esModule: true,
     default: MockClient,
     ListResource: MockListResource,
     PACSRetrieve: MockPACSRetrieve,
-    Request: MockRequest,
   };
 });
 
@@ -54,6 +45,7 @@ import {
   client_create,
   client_authGet,
   client_adminUrlEnsure,
+  apiRoot_parse,
   resource_isList,
   listData_get,
   itemData_get,
@@ -73,15 +65,21 @@ beforeEach(() => {
   jest.clearAllMocks();
   clientConstructorArgs.length = 0;
   retrieveConstructorArgs.length = 0;
-  requestConstructorArgs.length = 0;
 });
 
 describe('lifecycle', () => {
-  it('authToken_get delegates to Client.getAuthToken', async () => {
-    mockGetAuthToken.mockResolvedValue('TOKEN');
-    const token: string = await authToken_get('https://cube/api/v1/auth-token/', 'chris', 'pw');
-    expect(token).toBe('TOKEN');
-    expect(mockGetAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'pw');
+  it('authToken_get posts the credentials to CUBE itself, following no redirect, rather than through Client.getAuthToken', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{"token":"TOKEN"}', { status: 200 }));
+    try {
+      const token: string = await authToken_get('https://cube/api/v1/auth-token/', 'chris', 'pw');
+      expect(token).toBe('TOKEN');
+      expect(mockGetAuthToken).not.toHaveBeenCalled();
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://cube/api/v1/auth-token/');
+      expect(init).toMatchObject({ method: 'POST', redirect: 'manual', body: JSON.stringify({ username: 'chris', password: 'pw' }) });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('client_create constructs a Client with url and token', () => {
@@ -100,29 +98,85 @@ describe('lifecycle', () => {
 describe('client_adminUrlEnsure', () => {
   it('returns an already-present admin URL without calling setUrls', async () => {
     const setUrls = jest.fn();
-    const client = { adminUrl: 'https://cube/chris-admin/api/v1/', setUrls } as unknown as Client;
+    const client = { url: 'https://cube/api/v1/', adminUrl: 'https://cube/chris-admin/api/v1/', setUrls } as unknown as Client;
     expect(await client_adminUrlEnsure(client)).toBe('https://cube/chris-admin/api/v1/');
     expect(setUrls).not.toHaveBeenCalled();
   });
 
-  it('populates URLs when the admin URL is missing', async () => {
-    const client = {
-      adminUrl: undefined as string | undefined,
-      setUrls: jest.fn(async function (this: { adminUrl?: string }) {
-        this.adminUrl = 'https://cube/chris-admin/api/v1/';
-      }),
-    };
-    expect(await client_adminUrlEnsure(client as unknown as Client)).toBe('https://cube/chris-admin/api/v1/');
-    expect(client.setUrls).toHaveBeenCalled();
+  it.each([
+    ['blank', '   '],
+    ['off-origin', 'https://evil.example/chris-admin/api/v1/'],
+    ['naming a user', 'https://chris:pw@cube/chris-admin/api/v1/'],
+  ])('refuses a held admin link that is %s, asking nothing', async (_label: string, held: string) => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch');
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' }, adminUrl: held } as unknown as Client;
+      expect(await client_adminUrlEnsure(client)).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
-  it('returns null when setUrls fails to produce an admin URL', async () => {
-    const client = { setUrls: jest.fn(async () => { throw new Error('403'); }) };
-    expect(await client_adminUrlEnsure(client as unknown as Client)).toBeNull();
+  it('refuses, and does not keep, an admin link the root advertises off its origin', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ collection: { links: [{ rel: 'admin', href: 'https://evil.example/chris-admin/api/v1/' }] } }), { status: 200 }),
+    );
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' }, adminUrl: undefined as string | undefined };
+      expect(await client_adminUrlEnsure(client as unknown as Client)).toBeNull();
+      expect(client.adminUrl).toBeUndefined();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
-  it('returns null when the client has no setUrls at all', async () => {
+  it('learns the admin URL from the root through the guarded request, never through setUrls', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ collection: { links: [{ rel: 'admin', href: 'https://cube/chris-admin/api/v1/' }] } }), { status: 200 }),
+    );
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' }, adminUrl: undefined as string | undefined, setUrls: jest.fn() };
+      expect(await client_adminUrlEnsure(client as unknown as Client)).toBe('https://cube/chris-admin/api/v1/');
+      expect(client.adminUrl).toBe('https://cube/chris-admin/api/v1/');
+      expect(client.setUrls).not.toHaveBeenCalled();
+      expect(fetchSpy.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns null when the root cannot be read or names no admin URL', async () => {
+    const fetchSpy: jest.SpyInstance = jest.spyOn(global, 'fetch')
+      .mockResolvedValueOnce(new Response('{}', { status: 403 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ collection: { links: [] } }), { status: 200 }));
+    try {
+      const client = { url: 'https://cube/api/v1/', auth: { token: 'T' } } as unknown as Client;
+      expect(await client_adminUrlEnsure(client)).toBeNull();
+      expect(await client_adminUrlEnsure(client)).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns null when the client holds no API root', async () => {
     expect(await client_adminUrlEnsure({} as unknown as Client)).toBeNull();
+  });
+});
+
+describe('apiRoot_parse', () => {
+  it.each([
+    ['https://cube/api/v1', 'https://cube/api/v1/'],
+    ['https://cube/api/v1/', 'https://cube/api/v1/'],
+    ['https://cube/api/v1?x=1#f', 'https://cube/api/v1/'],
+    ['https://cube/api/v1/?x=1', 'https://cube/api/v1/'],
+    ['https://cube#f', 'https://cube/'],
+  ])('reads %s as the root %s, its query and fragment gone before the slash', (raw: string, root: string) => {
+    expect(apiRoot_parse(raw).href).toBe(root);
+  });
+
+  it.each(['', '   ', 'ftp://cube/api/v1/', 'not a url'])('refuses %j, naming no address', (raw: string) => {
+    expect(() => apiRoot_parse(raw)).toThrow('not an http or https address');
   });
 });
 
@@ -308,15 +362,30 @@ describe('rootLinks_share', () => {
 });
 
 describe('token_verify', () => {
-  it('asks users/ with the token, not the API root', async () => {
-    mockRequestGet.mockResolvedValue({ data: {} });
+  let fetchSpy: jest.SpyInstance | undefined;
+  afterEach(() => { fetchSpy?.mockRestore(); fetchSpy = undefined; });
+
+  it('asks users/ with the token, not the API root, following no redirect', async () => {
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response('{}', { status: 200 }));
     await token_verify('https://cube/api/v1/', 'TOKEN');
-    expect(requestConstructorArgs).toEqual([[{ token: 'TOKEN' }, 'application/vnd.collection+json', TOKEN_CHECK_TIMEOUT_MS]]);
-    expect(mockRequestGet).toHaveBeenCalledWith('https://cube/api/v1/users/');
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://cube/api/v1/users/');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Token TOKEN');
+    expect(init.redirect).toBe('manual');
+    expect(TOKEN_CHECK_TIMEOUT_MS).toBeGreaterThan(0);
   });
 
-  it('passes CUBE\'s refusal through', async () => {
-    mockRequestGet.mockRejectedValue(Object.assign(new Error('Invalid token.'), { response: { status: 401 } }));
-    await expect(token_verify('https://cube/api/v1/', 'BAD')).rejects.toThrow('Invalid token.');
+  it('passes CUBE\'s refusal through, its status on the error', async () => {
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response('{"detail":"Invalid token."}', { status: 401 }));
+    const refused: unknown = await token_verify('https://cube/api/v1/', 'BAD').catch((error: unknown) => error);
+    expect((refused as { response?: { status?: number } }).response?.status).toBe(401);
+    // CUBE's own words are not echoed.
+    expect((refused as Error).message).toBe('CUBE refused the token check (HTTP 401)');
+  });
+
+  it('passes a failed connection through as fetch reports it, its cause kept', async () => {
+    const failure: Error = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) });
+    fetchSpy = jest.spyOn(global, 'fetch').mockRejectedValue(failure);
+    await expect(token_verify('https://cube/api/v1/', 'TOKEN')).rejects.toBe(failure);
   });
 });

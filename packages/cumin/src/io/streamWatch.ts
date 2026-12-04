@@ -79,7 +79,7 @@ export function upload_watchStalls(blob: Blob, filename: string, stallMs: number
       stopped = true;
       fail(error);
     }, stallMs);
-    timer.unref?.();
+    timer.unref();
   };
   const stop = (): void => {
     stopped = true;
@@ -152,7 +152,7 @@ export function stream_watchStalls(source: Readable, stallMs: number, what: stri
       source.destroy(error);
       watched.destroy(error);
     }, stallMs);
-    timer.unref?.();
+    timer.unref();
   };
   const clock_stop = (): void => {
     if (timer !== null) clearTimeout(timer);

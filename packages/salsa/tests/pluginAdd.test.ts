@@ -14,7 +14,8 @@ const mockSearchPeers = jest.fn();
 const mockImport = jest.fn();
 
 jest.mock('@fnndsc/cumin', () => ({
-  Client: { getAuthToken: (...a: unknown[]): unknown => mockAuthToken(...a) },
+  authToken_get: (...a: unknown[]): unknown => mockAuthToken(...a),
+  apiRoot_parse: (raw: string): URL => (jest.requireActual('@fnndsc/cumin') as { apiRoot_parse: (raw: string) => URL }).apiRoot_parse(raw),
   chrisConnection: {
     client_get: (...a: unknown[]): unknown => mockClientGet(...a),
     chrisURL_get: (...a: unknown[]): unknown => mockUrlGet(...a),
@@ -113,7 +114,7 @@ describe('plugin_addDescriptor', () => {
     expect(mockUpload).toHaveBeenLastCalledWith({ descriptor: '{"a":1}' }, ['host'], undefined);
     mockAuthToken.mockResolvedValueOnce('TOKEN');
     await plugin_addDescriptor('{}', ['host'], { username: 'chris', password: 'p' });
-    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'p');
+    expect(mockAuthToken).toHaveBeenCalledWith('https://cube/api/v1/auth-token/', 'chris', 'p', new URL('https://cube/api/v1/'));
     expect(mockUpload).toHaveBeenLastCalledWith({ descriptor: '{}' }, ['host'], 'TOKEN');
   });
 

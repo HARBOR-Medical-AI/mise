@@ -7,31 +7,10 @@
  * @module
  */
 
-import {
-  items_get,
-  itemData_get,
-  type Client,
-  type PipelineSourceFile,
-  type PipelineSourceFileList,
-  shape_build,
-  type Shape,
-} from "../chrisapi/adapter.js";
+import { files_list, type Client, type FileBytesSource } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
 import { errorStack } from "../error/errorStack.js";
 import { Result, Ok, Err } from "../utils/result.js";
-
-/** Payload slice of a pipeline source file item. */
-interface PipelineSourceFileData {
-  fname: string;
-}
-
-/** A pipeline source file resource: its blob is fetched by calling it. */
-const SOURCE_FILE_SHAPE: Shape<PipelineSourceFile> = shape_build<PipelineSourceFile>('a pipeline source file')(['getFileBlob', 'function']);
-
-/** Its data: the name is only compared, so nothing in it is read without a check. */
-const SOURCE_FILE_DATA_SHAPE: Shape<PipelineSourceFileData> = shape_build<PipelineSourceFileData>('a pipeline source file')(
-  ['fname', 'string'],
-);
 
 /**
  * Downloads a pipeline source file by path and returns the raw binary content.
@@ -63,59 +42,23 @@ export async function pipelineFile_getByPath(filePath: string): Promise<Result<B
   const expectedFname: string = filePath.startsWith('/') ? filePath.substring(1) : filePath;
 
   try {
-    // Filter server-side by fname; fall back to client-side filter on the returned items
-    // in case the backend does not support fname as a query param.
-    // listing-bound: a filter on the exact fname, so this asks for the one
-    // file at a path rather than for a collection; the window only has to be
-    // wider than a server that ignores the filter would answer with.
-    const pipelineSourceFileListResult: PipelineSourceFileList | null =
-      // listing-bound: filtered to one exact fname, so this asks for the file
-      // at a path rather than for a collection; the window only has to exceed
-      // what a server ignoring the filter would answer with.
-      await client.getPipelineSourceFiles({ fname: expectedFname, limit: 1000 });
-
-    if (pipelineSourceFileListResult === null) {
-      errorStack.stack_push("error", `Failed to retrieve pipeline source file list.`);
-      return Err();
-    }
-
-    const allItems: PipelineSourceFile[] = items_get(pipelineSourceFileListResult, SOURCE_FILE_SHAPE);
+    // Filtered server-side to the one exact fname: CUBE filters only at `search/`, and its plain collection
+    // would answer with its first page alone. The match below still checks the name.
+    // Asked through cumin's guarded request at CUBE's own address, never chrisapi's lookup, which asks
+    // whatever collection CUBE's root advertises; the bytes too, never chrisapi's, which follow CUBE's link anywhere.
+    const query: URLSearchParams = new URLSearchParams({ fname_exact: expectedFname });
+    const allItems: FileBytesSource[] = await files_list(client, `pipelines/sourcefiles/search/?${query.toString()}`, 'the pipeline source file list');
 
     // Filter by full fname path (API returns full path like "PIPELINES/user/file.yml")
-    const matchingPipelineFiles: PipelineSourceFile[] = allItems.filter((item: PipelineSourceFile) => {
-        const itemData: PipelineSourceFileData | null = itemData_get(item, SOURCE_FILE_DATA_SHAPE);
-        return itemData?.fname === expectedFname;
-    });
+    const pipelineSourceFile: FileBytesSource | undefined = allItems.find((item: FileBytesSource): boolean => item.data['fname'] === expectedFname);
 
-    if (matchingPipelineFiles.length === 0) {
+    if (pipelineSourceFile === undefined) {
       errorStack.stack_push("error", `Pipeline source file not found: ${filePath}`);
       return Err();
     }
 
-    const pipelineSourceFile: PipelineSourceFile = matchingPipelineFiles[0]!;
-    const blob: unknown = await pipelineSourceFile.getFileBlob();
-
-    if (!blob) {
-      errorStack.stack_push("error", `Pipeline source file ${filePath} exists but returned no content/blob.`);
-      return Err();
-    }
-
-    // Convert blob to Buffer (handle different blob types)
-    let buffer: Buffer;
-    if (typeof blob === "string") {
-      buffer = Buffer.from(blob);
-    } else if (blob instanceof ArrayBuffer) {
-      buffer = Buffer.from(blob);
-    } else if (blob instanceof Blob) {
-      const arrayBuffer: ArrayBuffer = await blob.arrayBuffer();
-      buffer = Buffer.from(arrayBuffer);
-    } else if (Buffer.isBuffer(blob)) {
-      buffer = blob;
-    } else {
-      throw new Error(`Unexpected blob type for pipeline file: ${typeof blob}`);
-    }
-
-    return Ok(buffer);
+    const bytes: ArrayBuffer = await pipelineSourceFile.getFileBlob();
+    return Ok(Buffer.from(bytes));
 
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);

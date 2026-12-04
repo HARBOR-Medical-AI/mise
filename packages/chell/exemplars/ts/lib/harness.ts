@@ -351,10 +351,14 @@ export class CleanupPlan {
  * @throws {Error} On a non-OK response.
  */
 export async function restToken_get(url: string, user: string, password: string): Promise<string> {
+  // Every request here follows no redirect (`redirect: 'manual'`): a 3xx is
+  // not a success, so it fails like any other refusal and the credential is
+  // never sent on.
   const response: Response = await fetch(`${url}auth-token/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: user, password }),
+    redirect: 'manual',
   });
   if (!response.ok) {
     throw new Error(`auth-token request failed: ${response.status}`);
@@ -375,6 +379,7 @@ export async function folderId_find(url: string, token: string, folderPath: stri
   const search: string = `${url}filebrowser/search/?path=${encodeURIComponent(folderPath)}`;
   const response: Response = await fetch(search, {
     headers: { Authorization: `Token ${token}`, Accept: 'application/json' },
+    redirect: 'manual',
   });
   if (!response.ok) return null;
   const body: { count: number; results: Array<{ id: number }> } =
@@ -403,6 +408,7 @@ export async function folder_deleteAndConfirm(url: string, token: string, folder
   const response: Response = await fetch(`${url}filebrowser/${folderId}/`, {
     method: 'DELETE',
     headers: { Authorization: `Token ${token}` },
+    redirect: 'manual',
   });
   if (response.status !== 202 && response.status !== 204) return false;
 
@@ -429,6 +435,7 @@ export async function pacsQuery_deleteById(url: string, token: string, queryId: 
   const response: Response = await fetch(`${url}pacs/queries/${queryId}/`, {
     method: 'DELETE',
     headers: { Authorization: `Token ${token}` },
+    redirect: 'manual',
   });
   return response.status === 204;
 }

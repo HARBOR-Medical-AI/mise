@@ -193,8 +193,13 @@ describe('local account operations', () => {
   });
 
   it('checks administrator access before collecting account credentials', async () => {
-    mockClientGet.mockResolvedValue({ adminUrl: 'https://cube.example/chris-admin/api/v1/' });
+    mockClientGet.mockResolvedValue({ url: 'https://cube.example/api/v1/', adminUrl: 'https://cube.example/chris-admin/api/v1/' });
     await expect(localAccount_adminAccessEnsure()).resolves.toEqual({ ok: true, value: undefined });
+  });
+
+  it.each(['   ', 'https://elsewhere.example/chris-admin/api/v1/'])('refuses administrator access when the held admin link is %j', async (held: string) => {
+    mockClientGet.mockResolvedValue({ url: 'https://cube.example/api/v1/', adminUrl: held });
+    await expect(localAccount_adminAccessEnsure()).resolves.toEqual({ ok: false });
   });
 });
 

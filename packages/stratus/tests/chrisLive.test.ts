@@ -5,7 +5,7 @@
  * restarts, the sessions a porter restart ends, whether it asks).
  */
 import { describe, it, expect } from '@jest/globals';
-import { chrisLive_read, type HttpGet } from '../src/chris/live.js';
+import { chrisLive_read, pageNext_resolve, type HttpGet } from '../src/chris/live.js';
 import { chrisPlan_derive, chrisPlan_words } from '../src/chris/plan.js';
 import { CHRIS_IMAGES } from '../src/chris/profiles.js';
 import type { VmRecord } from '../src/vm/state.js';
@@ -85,6 +85,67 @@ describe('what runs of a ChRIS', () => {
     expect(await chrisLive_read(CHRIS, { ...SECRETS, adminPassword: 'old' }, get)).toMatchObject({ cube: { admin: false }, accounts: null, accountsWhy: 'the admin does not sign in' });
     const silent: HttpGet = async () => null;
     expect(await chrisLive_read(CHRIS, SECRETS, silent)).toMatchObject({ cube: { status: null, admin: null }, porter: { status: null, sessions: null } });
+  });
+
+  it('never sends the admin\'s credentials off CUBE\'s origin, whatever next page CUBE names', async () => {
+    const credentialed: string[] = [];
+    const nextNaming = (next: string): HttpGet => async (url, auth) => {
+      if (auth !== null) credentialed.push(new URL(url).origin);
+      if (url === 'https://porter.example.org/healthz') return { status: 200, body: { ok: true, sessions: 0, version: '0.9.11' } };
+      if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next, results: [{ id: 7, name: 'all_users' }] } };
+      if (url.startsWith('https://cube.example.org/')) return { status: 200, body: { next: null, results: [] } };
+      return { status: 200, body: { next: null, results: [] } };
+    };
+    // A path that reads as another authority, a link relative to the scheme, and an absolute link elsewhere.
+    for (const next of ['http://cube.example.org//evil.example/steal', '//evil.example/steal', 'https://evil.example/api/v1/groups/?offset=100', 'https://chris:pw@evil.example/x']) {
+      credentialed.length = 0;
+      await chrisLive_read(CHRIS, SECRETS, nextNaming(next));
+      expect(credentialed.filter((origin: string): boolean => origin !== 'https://cube.example.org' && origin !== 'https://porter.example.org')).toEqual([]);
+    }
+    expect(pageNext_resolve('https://cube.example.org/api/v1/', 'https://evil.example/api/v1/groups/?offset=100')).toBe('https://cube.example.org/api/v1/groups/?offset=100');
+    expect(pageNext_resolve('https://cube.example.org/api/v1/', 'http://cube.example.org//evil.example/steal')).toBe('https://cube.example.org//evil.example/steal');
+    expect(pageNext_resolve('https://chris:pw@cube.example.org/api/v1/', '/api/v1/x')).toBeNull();
+  });
+
+  it('reads a group\'s second page when CUBE names it by its query alone, on the page it came on', async () => {
+    const asked: string[] = [];
+    const get: HttpGet = async (url, auth) => {
+      asked.push(url);
+      if (url === 'https://porter.example.org/healthz') return { status: 200, body: { ok: true, sessions: 0, version: '0.9.11' } };
+      if (auth === null) return { status: 401, body: null };
+      if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next: null, results: [{ id: 7, name: 'all_users' }] } };
+      if (url === 'https://cube.example.org/api/v1/groups/7/users/?limit=100') return { status: 200, body: { next: '?limit=100&offset=100', results: [{ user_id: 3, user_username: 'rudolph', user_email: 'r@example.org' }] } };
+      if (url === 'https://cube.example.org/api/v1/groups/7/users/?limit=100&offset=100') return { status: 200, body: { next: null, results: [{ user_id: 4, user_username: 'jennings', user_email: 'j@example.org' }] } };
+      return url.startsWith('https://cube.example.org/') ? { status: 200, body: {} } : { status: 404, body: null };
+    };
+    const live = await chrisLive_read(CHRIS, SECRETS, get);
+    expect(live.accounts?.map((one) => one.username)).toEqual(['jennings', 'rudolph']);
+    expect(asked).not.toContain('https://cube.example.org/api/v1/?limit=100&offset=100');
+    expect(pageNext_resolve('https://cube.example.org/api/v1/', '?offset=100', 'https://cube.example.org/api/v1/groups/7/users/?limit=100')).toBe('https://cube.example.org/api/v1/groups/7/users/?offset=100');
+  });
+
+  it('ends a list at an empty next link, and refuses a page CUBE names twice, never looping', async () => {
+    const nextNaming = (next: string): { get: HttpGet; asked: string[] } => {
+      const asked: string[] = [];
+      const get: HttpGet = async (url, auth) => {
+        asked.push(url);
+        if (url === 'https://porter.example.org/healthz') return { status: 200, body: { ok: true, sessions: 0, version: '0.9.11' } };
+        if (auth === null) return { status: 401, body: null };
+        if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next: null, results: [{ id: 7, name: 'all_users' }] } };
+        if (url === 'https://cube.example.org/api/v1/groups/7/users/?limit=100') return { status: 200, body: { next, results: [{ user_id: 3, user_username: 'rudolph', user_email: 'r@example.org' }] } };
+        if (url === 'https://cube.example.org/api/v1/groups/7/users/?offset=100') return { status: 200, body: { next: '?limit=100', results: [] } };
+        return url.startsWith('https://cube.example.org/') ? { status: 200, body: {} } : { status: 404, body: null };
+      };
+      return { get, asked };
+    };
+    const empty = nextNaming('');
+    expect((await chrisLive_read(CHRIS, SECRETS, empty.get)).accounts?.map((one) => one.username)).toEqual(['rudolph']);
+    expect(empty.asked.filter((url: string): boolean => url.includes('/groups/7/users/'))).toHaveLength(1);
+    for (const next of ['?limit=100', '?offset=100']) {
+      const looping = nextNaming(next);
+      expect(await chrisLive_read(CHRIS, SECRETS, looping.get)).toMatchObject({ accounts: null, accountsWhy: expect.stringContaining('as its own next page') });
+      expect(looping.asked.filter((url: string): boolean => url.includes('/groups/7/users/')).length).toBeLessThanOrEqual(2);
+    }
   });
 });
 

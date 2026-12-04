@@ -31,7 +31,7 @@
  * @module
  */
 
-import { client_authGet, type Client } from "../chrisapi/adapter.js";
+import { apiRoot_read, client_authGet, type Client } from "../chrisapi/adapter.js";
 
 /** How long one request may take: chrisapi's own default. */
 export const REQUEST_TIMEOUT_MS: number = 30_000;
@@ -116,27 +116,6 @@ interface TemplateField {
   readonly name: string;
   /** Its value. */
   readonly value: string;
-}
-
-/**
- * The API root a client was made with, as a URL: http or https, with no
- * query or fragment.
- *
- * @param client - The client.
- * @returns The root, ending in a slash; null when the client holds none usable.
- */
-function apiRoot_read(client: Client): URL | null {
-  const raw: unknown = Reflect.get(client, "url");
-  if (typeof raw !== "string" || raw === "") return null;
-  try {
-    const root: URL = new URL(raw.endsWith("/") ? raw : `${raw}/`);
-    if (root.protocol !== "https:" && root.protocol !== "http:") return null;
-    root.search = "";
-    root.hash = "";
-    return root;
-  } catch {
-    return null;
-  }
 }
 
 /**
