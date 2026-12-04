@@ -33,6 +33,7 @@ import { Terminals, ptySpawn_load, type PtySpawn } from './terminals.js';
 import { HOST_CONTROL_OFF, daemonCapabilities_compose, pipeSegment_run, hostControl_guard, hostControl_tiers, hostShell_run, hostShellTerminal_refusal, type HostControlPolicy } from './hostControl.js';
 import { rival_read, rivalRefusal_lines, type RivalStanding } from './rival.js';
 import { launchBanner_lines } from './launchBanner.js';
+import { BIND_ENV, NO_PTY_ENV, WEB_ROOT_ENV } from './settings.js';
 
 /** What a launched daemon hands back to its host (the console face's feed). */
 export interface DaemonLaunchInfo {
@@ -190,7 +191,7 @@ export interface DaemonLaunchOptions {
  */
 function launchWebRoot_resolve(options: DaemonLaunchOptions): string | null {
   return webRoot_resolve([
-    process.env['CALYPSO_WEB_ROOT'],
+    process.env[WEB_ROOT_ENV],
     path.join(process.cwd(), 'apps', 'argus', 'dist'),
     bundledWebRoot_find() ?? undefined,
     options.webRoot ?? undefined,
@@ -367,7 +368,7 @@ export async function daemon_launch(
   // opt-out for demos on a trusted network. The attach token still gates
   // every session, but the web bundle and the wire become reachable from
   // any host that can route here.
-  const bindHost: string = process.env['CALYPSO_BIND'] ?? '127.0.0.1';
+  const bindHost: string = process.env[BIND_ENV] ?? '127.0.0.1';
   const hostControl: HostControlPolicy = options.hostControl ?? HOST_CONTROL_OFF;
   const refusal: string | null = hostControl_guard(hostControl, bindHost);
   if (refusal !== null) {
@@ -407,7 +408,7 @@ export async function daemon_launch(
   const url: string = `ws://${displayHost}:${String(port)}`;
   const booted: string = launchBerth_publish(daemon, identity, url, token);
   // CALYPSO_NO_PTY=1 makes a daemon a machine with no ptys, so the fallback can be exercised where a pty builds.
-  const ptySpawn: PtySpawn | null = process.env['CALYPSO_NO_PTY'] === '1' ? null : await ptySpawn_load();
+  const ptySpawn: PtySpawn | null = process.env[NO_PTY_ENV] === '1' ? null : await ptySpawn_load();
   launchTerminals_offer(daemon, ptySpawn, identity, port, token, bindHost, options);
 
   // The boot animation keeps repainting this terminal, and scrollback dies with

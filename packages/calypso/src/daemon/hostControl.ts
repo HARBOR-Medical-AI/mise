@@ -24,6 +24,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import { accessSync, constants as fsConstants, realpathSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import * as path from 'node:path';
+import { HOST_CONTROL_ENV } from '@fnndsc/menu';
 
 /**
  * What the engine may do on this host, by the operator's grant alone: its disk (the `files` tier), programs of its
@@ -264,7 +265,7 @@ export function hostControl_parseArgv(argv: readonly string[], env: NodeJS.Proce
       flag = word.slice('--host-control='.length);
     }
   }
-  return hostControl_build({ flag, env: env['CALYPSO_HOST_CONTROL'], exposed: argv.includes('--expose-host-control') });
+  return hostControl_build({ flag, env: env[HOST_CONTROL_ENV], exposed: argv.includes('--expose-host-control') });
 }
 
 /**

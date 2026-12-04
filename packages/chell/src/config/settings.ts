@@ -11,10 +11,9 @@
  */
 
 import * as fs from 'fs';
-import * as path from 'path';
 import * as os from 'os';
-import type { ThemeName, P10kSegmentConfig } from '../core/prompt/index.js';
-import { THEME_NAMES, P10K_OPTIONAL_SEGMENTS } from '../core/prompt/index.js';
+import * as path from 'path';
+
 import {
   storeUrl_set,
   storeUrlOverride_get,
@@ -23,6 +22,10 @@ import {
   pluginIndexOverride_get,
   indexConfigPersist_install,
 } from '@fnndsc/brasa';
+import { xdgDir_resolve } from '@fnndsc/fond';
+
+import type { ThemeName, P10kSegmentConfig } from '../core/prompt/index.js';
+import { THEME_NAMES, P10K_OPTIONAL_SEGMENTS } from '../core/prompt/index.js';
 
 /**
  * User-configurable chell settings.
@@ -55,7 +58,7 @@ function configDir_get(): string {
   } else if (platform === 'darwin') {
     base = path.join(home, 'Library', 'Application Support');
   } else {
-    base = process.env.XDG_CONFIG_HOME ?? path.join(home, '.config');
+    base = xdgDir_resolve('config', process.env, (): string => home);
   }
 
   return path.join(base, 'chell');

@@ -26,6 +26,7 @@
  */
 import { STALE_PAGE_READOUT, stalePage_is } from '../../app/stalePage.js';
 import { barState_set } from '../roster/bar.js';
+import { bytes_format } from '@fnndsc/menu';
 import type { DicomSeriesModel, DicomTagsModel } from '@fnndsc/menu';
 import {
   IMAGE_COLORMAPS,
@@ -42,6 +43,7 @@ import {
   type ImageTool,
   windowLevelPreset_find,
 } from './engine.js';
+import { pane_find } from '../../frame/dom.js';
 
 /** Host callbacks. */
 export interface ImagePanelHandlers {
@@ -102,18 +104,6 @@ export const OPENING_STOPPED_READOUT: string = 'STOPPED';
 
 /** Bytes a series may reach before a volume layout waits for LOAD. */
 export const VOLUME_GUARD_BYTES: number = 256 * 1024 * 1024;
-
-/** Bytes in the nearest unit, for the bar. */
-function bytes_format(bytes: number): string {
-  const units: string[] = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value: number = bytes;
-  let unit: number = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return unit === 0 ? `${bytes} B` : `${value.toFixed(1)} ${units[unit]}`;
-}
 
 /** The hue a modality wears on the frame. */
 function modalityHue_derive(modality: string): string {
@@ -231,24 +221,24 @@ export class ImagePanel {
   constructor(mount: HTMLElement, handlers: ImagePanelHandlers) {
     this.handlers = handlers;
     this.pane = mount;
-    this.field = element_find(mount, '.image-field');
-    this.title = element_find(mount, '.pane-title');
-    this.modeSpan = element_find(mount, '.pane-mode');
-    this.stateSpan = element_find(mount, '.pane-state');
+    this.field = pane_find(mount, '.image-field', 'image pane');
+    this.title = pane_find(mount, '.pane-title', 'image pane');
+    this.modeSpan = pane_find(mount, '.pane-mode', 'image pane');
+    this.stateSpan = pane_find(mount, '.pane-state', 'image pane');
     for (const pill of mount.querySelectorAll<HTMLButtonElement>('.image-layout')) {
       const layout: ImageLayout = (pill.dataset['layout'] ?? 'single') as ImageLayout;
       this.layoutPills.set(layout, pill);
       pill.addEventListener('click', (): void => void this.layout_set(layout));
     }
-    this.overlayPill = element_find(mount, '.image-overlay') as HTMLButtonElement;
+    this.overlayPill = pane_find(mount, '.image-overlay', 'image pane') as HTMLButtonElement;
     this.overlayPill.addEventListener('click', (): void => void this.overlay_set(!this.overlay));
-    this.colormapPill = element_find(mount, '.image-colormap') as HTMLButtonElement;
-    this.savePill = element_find(mount, '.image-save') as HTMLButtonElement;
-    this.loadPill = element_find(mount, '.image-load') as HTMLButtonElement;
-    this.retryPill = element_find(mount, '.image-retry') as HTMLButtonElement;
-    this.stopPill = element_find(mount, '.image-stop') as HTMLButtonElement;
-    this.presetPill = element_find(mount, '.image-preset') as HTMLButtonElement;
-    this.focusMark = element_find(mount, '.image-focus');
+    this.colormapPill = pane_find(mount, '.image-colormap', 'image pane') as HTMLButtonElement;
+    this.savePill = pane_find(mount, '.image-save', 'image pane') as HTMLButtonElement;
+    this.loadPill = pane_find(mount, '.image-load', 'image pane') as HTMLButtonElement;
+    this.retryPill = pane_find(mount, '.image-retry', 'image pane') as HTMLButtonElement;
+    this.stopPill = pane_find(mount, '.image-stop', 'image pane') as HTMLButtonElement;
+    this.presetPill = pane_find(mount, '.image-preset', 'image pane') as HTMLButtonElement;
+    this.focusMark = pane_find(mount, '.image-focus', 'image pane');
     this.field.tabIndex = 0;
 
     this.colormapPill.addEventListener('click', (): void => void this.colormap_cycle());
@@ -257,9 +247,9 @@ export class ImagePanel {
     this.retryPill.addEventListener('click', (): void => void this.retry_press());
     this.stopPill.addEventListener('click', (): void => void this.stop_press());
     this.presetPill.addEventListener('click', (): void => this.preset_cycle());
-    element_find(mount, '.image-tags').addEventListener('click', (): void => this.handlers.tags_open());
+    pane_find(mount, '.image-tags', 'image pane').addEventListener('click', (): void => this.handlers.tags_open());
     for (const tool of IMAGE_TOOLS) {
-      const pill: HTMLButtonElement = element_find(mount, `.image-tool[data-tool="${tool}"]`) as HTMLButtonElement;
+      const pill: HTMLButtonElement = pane_find(mount, `.image-tool[data-tool="${tool}"]`, 'image pane') as HTMLButtonElement;
       this.toolPills.set(tool, pill);
       pill.addEventListener('click', (): void => void this.tool_set(tool));
     }
@@ -1124,10 +1114,4 @@ export class ImagePanel {
     this.focusMark.hidden = !on;
     this.pane.classList.toggle('image-field-focused', on);
   }
-}
-
-function element_find(mount: HTMLElement, selector: string): HTMLElement {
-  const found: HTMLElement | null = mount.querySelector<HTMLElement>(selector);
-  if (found === null) throw new Error(`image pane: missing ${selector}`);
-  return found;
 }

@@ -3,7 +3,9 @@
  */
 import { join } from 'node:path';
 import { describe, it, expect } from '@jest/globals';
-import { porterConfig_resolve, porterStateDir_resolve, chellEntry_locate, PORTER_DEFAULT_PORT } from '../../src/config.js';
+import { porterStateRoot_resolve } from '@fnndsc/calypso/berth';
+import { PORTER_DEFAULT_PORT } from '@fnndsc/menu';
+import { porterConfig_resolve, chellEntry_locate } from '../../src/config.js';
 
 const locate = (): string => '/opt/chell/dist/index.js';
 
@@ -80,28 +82,28 @@ describe('chellEntry_locate', () => {
   });
 });
 
-describe('porterStateDir_resolve', () => {
+describe('porterStateRoot_resolve', () => {
   it('answers from the environment alone, with no CUBE in sight', () => {
-    expect(porterStateDir_resolve({ PORTER_STATE_DIR: '/var/lib/porter' })).toBe('/var/lib/porter');
-    expect(porterStateDir_resolve({ XDG_STATE_HOME: '/state' })).toBe('/state/porter');
-    expect(porterStateDir_resolve({}).endsWith('/.local/state/porter')).toBe(true);
+    expect(porterStateRoot_resolve({ PORTER_STATE_DIR: '/var/lib/porter' })).toBe('/var/lib/porter');
+    expect(porterStateRoot_resolve({ XDG_STATE_HOME: '/state' })).toBe('/state/porter');
+    expect(porterStateRoot_resolve({}).endsWith('/.local/state/porter')).toBe(true);
   });
   it('builds the default from HOME as spelled, so a `..` in it is kept for the state root\'s check to refuse', async () => {
-    expect(porterStateDir_resolve({}, '/home/me/x/..')).toBe('/home/me/x/../.local/state/porter');
+    expect(porterStateRoot_resolve({}, '/home/me/x/..')).toBe('/home/me/x/../.local/state/porter');
     const { stateRoot_settle } = await import('../../src/host/processHost.js');
-    const refused = stateRoot_settle(porterStateDir_resolve({}, '/home/me/x/..'));
+    const refused = stateRoot_settle(porterStateRoot_resolve({}, '/home/me/x/..'));
     expect(refused.ok ? '' : refused.said).toContain("names '..'");
   });
 
   it('takes an empty XDG_STATE_HOME as unset, and PORTER_STATE_DIR before either', () => {
-    expect(porterStateDir_resolve({ XDG_STATE_HOME: '' })).toBe(porterStateDir_resolve({}));
-    expect(porterStateDir_resolve({ XDG_STATE_HOME: '' }).endsWith('/.local/state/porter')).toBe(true);
-    expect(porterStateDir_resolve({ XDG_STATE_HOME: '', PORTER_STATE_DIR: '/srv/porter' })).toBe('/srv/porter');
-    expect(porterStateDir_resolve({ XDG_STATE_HOME: '/state', PORTER_STATE_DIR: '/srv/porter' })).toBe('/srv/porter');
+    expect(porterStateRoot_resolve({ XDG_STATE_HOME: '' })).toBe(porterStateRoot_resolve({}));
+    expect(porterStateRoot_resolve({ XDG_STATE_HOME: '' }).endsWith('/.local/state/porter')).toBe(true);
+    expect(porterStateRoot_resolve({ XDG_STATE_HOME: '', PORTER_STATE_DIR: '/srv/porter' })).toBe('/srv/porter');
+    expect(porterStateRoot_resolve({ XDG_STATE_HOME: '/state', PORTER_STATE_DIR: '/srv/porter' })).toBe('/srv/porter');
   });
   it('is the directory the full configuration uses', () => {
     const env = { PORTER_CUBE_URL: 'https://c/api/v1/', PORTER_STATE_DIR: '/srv/porter' };
-    expect(porterConfig_resolve(env, () => '/chell').stateDir).toBe(porterStateDir_resolve(env));
+    expect(porterConfig_resolve(env, () => '/chell').stateDir).toBe(porterStateRoot_resolve(env));
   });
 });
 

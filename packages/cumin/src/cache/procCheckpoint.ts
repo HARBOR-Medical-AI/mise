@@ -26,10 +26,9 @@
  */
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
 import { dirname, join } from 'path';
 
-import { recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
 
 import {
   procCache_get,
@@ -123,8 +122,7 @@ export interface ProcCheckpointRestoreResult {
 
 /** Returns the default directory for persistent process-cache files. */
 function procCheckpointRoot_get(): string {
-  const cacheHome: string = process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache');
-  return join(cacheHome, 'chell', 'proc');
+  return join(xdgDir_resolve('cache'), 'chell', 'proc');
 }
 
 /** Hashes an identity into a short, non-revealing directory key. */

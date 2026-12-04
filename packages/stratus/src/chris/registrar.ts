@@ -9,9 +9,9 @@
  * @module
  */
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
+import { xdgDir_resolve } from '@fnndsc/fond';
 import { elements_read } from '@fnndsc/menu';
 import { z } from 'zod';
 
@@ -130,7 +130,7 @@ export function pointPlan_words(plan: PointPlan, name: string, address: string):
  * @returns `$XDG_CONFIG_HOME/stratus/godaddy`, or under `~/.config`.
  */
 export function goDaddyToken_path(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_CONFIG_HOME'] || path.join(os.homedir(), '.config'), 'stratus', 'godaddy');
+  return path.join(xdgDir_resolve('config', env), 'stratus', 'godaddy');
 }
 
 /**

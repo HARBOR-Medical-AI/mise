@@ -499,8 +499,8 @@ describe('a porter restarted', () => {
     expect(stickySaid).not.toContain('chmod');
     expect(stickySaid).toContain("Set PORTER_STATE_DIR to a folder of porter's own on a trusted path");
     // A state home spelled with `..` keeps it, and the check refuses it.
-    const { porterStateDir_resolve } = await import('../../src/config.js');
-    const spelled: string = porterStateDir_resolve({ XDG_STATE_HOME: `${stateDir}/x/..` });
+    const { porterStateRoot_resolve } = await import('@fnndsc/calypso/berth');
+    const spelled: string = porterStateRoot_resolve({ XDG_STATE_HOME: `${stateDir}/x/..` });
     expect(spelled).toBe(`${stateDir}/x/../porter`);
     const climbed = stateRoot_settle(spelled);
     expect(climbed.ok ? '' : climbed.said).toContain("names '..'");

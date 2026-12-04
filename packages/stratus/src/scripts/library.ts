@@ -10,10 +10,9 @@
  */
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { hostProcess_refusal } from '@fnndsc/brasa/core';
-import { wireName_place, type HostPlace } from '@fnndsc/fond';
+import { xdgDir_resolve, wireName_place, type HostPlace } from '@fnndsc/fond';
 
 /** One source: a repository, and the folder in it the library shows (its root when absent). */
 export interface ScriptSource {
@@ -35,7 +34,7 @@ export const SOURCE_NAME: RegExp = /^[a-z][a-z0-9-]{0,31}$/;
  * @returns `$XDG_STATE_HOME/stratus/scripts`, or under `~/.local/state`.
  */
 export function scriptsRoot_derive(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_STATE_HOME'] || path.join(os.homedir(), '.local', 'state'), 'stratus', 'scripts');
+  return path.join(xdgDir_resolve('state', env), 'stratus', 'scripts');
 }
 
 /** What a pull or clone answered. */

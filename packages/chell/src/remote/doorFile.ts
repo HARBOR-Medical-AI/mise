@@ -18,10 +18,10 @@
  * @module
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { recordFile_write } from '@fnndsc/fond';
+import { recordFile_write, xdgDir_resolve } from '@fnndsc/fond';
+import { DOOR_HOST_ENV } from '@fnndsc/menu';
 
 /** What the file holds. */
 export interface DoorFile {
@@ -50,8 +50,7 @@ export const DOOR_USER_ENV: string = 'CHELL_DOOR_USER';
 
 /** Where the door files live: `$XDG_CONFIG_HOME/chell/doors`, else `~/.config/chell/doors`. */
 export function doorsDir_get(env: NodeJS.ProcessEnv = process.env): string {
-  const base: string = env['XDG_CONFIG_HOME'] !== undefined && env['XDG_CONFIG_HOME'].length > 0 ? env['XDG_CONFIG_HOME'] : join(homedir(), '.config');
-  return join(base, 'chell', 'doors');
+  return join(xdgDir_resolve('config', env), 'chell', 'doors');
 }
 
 /**
@@ -169,9 +168,6 @@ export function doorsKept_read(env: NodeJS.ProcessEnv = process.env): Array<{ do
 function defaultPath_get(env: NodeJS.ProcessEnv): string {
   return join(doorsDir_get(env), 'default');
 }
-
-/** The env var a host sets for its own door, the default for everyone on it who chose none. */
-export const DOOR_HOST_ENV: string = 'CHELL_DOOR';
 
 /**
  * The door chell goes through when none is given: the user's own default

@@ -6,11 +6,14 @@
  *
  * @module
  */
+import { existsSync } from 'fs';
+
+import { ATTACH_TOKEN_ENV } from '@fnndsc/menu';
+import chalk from 'chalk';
+import { Command, type Help } from 'commander';
+
 import { authArgs_parse, type AuthAsk } from '../remote/auth.js';
 import { doorDefault_read } from '../remote/doorFile.js';
-import { Command, type Help } from 'commander';
-import { existsSync } from 'fs';
-import chalk from 'chalk';
 
 /**
  * Parsed chell CLI configuration.
@@ -111,9 +114,6 @@ export interface CliActionOptions {
   savedToken?: boolean;
   info?: boolean;
 }
-
-/** The environment variable a daemon hands its attach token in (calypso's `ATTACH_TOKEN_ENV`). */
-export const ATTACH_TOKEN_ENV: string = 'CHELL_ATTACH_TOKEN';
 
 /**
  * Takes the attach token a daemon handed over in the environment, and

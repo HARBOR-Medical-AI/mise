@@ -37,12 +37,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { recordFile_write } from '@fnndsc/fond';
-
-/** The environment variable naming a berth's anchors folder. */
-export const BERTH_ANCHORS_ENV: string = 'MISE_BERTH_ANCHORS';
-
-/** The environment variable naming a berth's outgoing folder. */
-export const BERTH_OUTGOING_ENV: string = 'MISE_BERTH_OUTGOING';
+import { BERTH_ANCHORS_ENV, BERTH_OUTGOING_ENV } from '@fnndsc/menu';
 
 /** The state file's name, inside the anchors folder. */
 export const BERTH_STATE_FILE: string = '.berth.json';

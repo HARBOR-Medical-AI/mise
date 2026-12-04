@@ -9,6 +9,8 @@
  * @module
  */
 
+import { ELEVATION_URL_ENV, ELEVATION_USER_ENV } from './settings.js';
+
 /** The door: whose password, and how it is checked. */
 export interface ElevationDoor {
   /** The person, as the door knows them. */
@@ -17,9 +19,6 @@ export interface ElevationDoor {
   readonly verify: (password: string) => Promise<boolean>;
 }
 
-/** The environment names the door a porter gives a daemon it starts. */
-export const ELEVATION_URL_ENV: string = 'CALYPSO_ELEVATION_URL';
-export const ELEVATION_USER_ENV: string = 'CALYPSO_ELEVATION_USER';
 
 /**
  * Checks a password at a CUBE: `auth-token/` answers 200 with a token for

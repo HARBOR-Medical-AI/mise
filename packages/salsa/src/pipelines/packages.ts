@@ -20,7 +20,6 @@
  */
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
 import { dirname, join, resolve } from 'path';
 import {
   chrisConnection,
@@ -36,7 +35,7 @@ import {
   type PipelineRegistryRead,
   type Result,
 } from '@fnndsc/cumin';
-import { recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
+import { xdgDir_resolve, recordFile_writeAsync, type RecordWrite } from '@fnndsc/fond';
 import { pipelineManifestForPipeline_get, type PipelineManifest } from './manifest.js';
 
 /** One durably cached registered pipeline: identity plus manifest. */
@@ -112,8 +111,7 @@ identityChange_listen((): void => {
 
 /** Returns the default directory for persistent pipeline-package files. */
 function packagesRoot_get(): string {
-  const cacheHome: string = process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache');
-  return join(cacheHome, 'chell', 'pipelines');
+  return join(xdgDir_resolve('cache'), 'chell', 'pipelines');
 }
 
 /**

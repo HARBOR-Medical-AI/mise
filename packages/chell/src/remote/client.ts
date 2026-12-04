@@ -23,7 +23,7 @@ import type { ConsentAsk } from './hostConsent.js';
 import { REPL } from '../core/repl.js';
 import { RemoteEngine, type DaemonStack } from './remoteEngine.js';
 import { buildMismatch_line, closingLine_render, staleLines_render, surfaceNews_read } from './buildMatch.js';
-import type { ClosingCause } from '@fnndsc/menu';
+import { CONSOLE_ENV, type ClosingCause } from '@fnndsc/menu';
 import { berthInstance_probe, LocalBerthResolver, type Berth } from '@fnndsc/calypso';
 import { berthIdentities_derive } from './berthTarget.js';
 import { splashLines_render } from './splash.js';
@@ -437,7 +437,7 @@ function remoteGreeting_print(engine: RemoteEngine, berth: Berth, splash: Remote
   // The daemon console skips the greeting: it sits on the daemon's own
   // terminal, directly under the banner the daemon just printed.
   const stack: DaemonStack | undefined = engine.daemonStack();
-  const onDaemonTerminal: boolean = process.env['CHELL_CONSOLE'] === '1';
+  const onDaemonTerminal: boolean = process.env[CONSOLE_ENV] === '1';
   if (!onDaemonTerminal) {
     const welcome: string = stack !== undefined
       ? welcomeLine_compose('chell', stack.chell, stack.build)

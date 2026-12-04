@@ -19,17 +19,19 @@
  * @module
  */
 import type { JobContext, JobRun } from '@fnndsc/brasa/core';
-import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
-import { CHRIS_PORTER_TAG, CHRIS_URL_TAG } from '../vm/state.js';
-import type { NetStore } from '../net/state.js';
-import { pause, vmRemote_open, type RemoteAnswer, type VmRemote } from '../vm/remote.js';
-import { vmKept_write } from '../vm/keep.js';
-import { vm_read } from '../vm/build.js';
-import type { BerthLimits, VmRecord, VmStore } from '../vm/state.js';
+import { BERTH_LAUNCHER_SECRET_FILE, BERTH_POLICY_FILE } from '@fnndsc/menu';
+
 import { apiUrl_derive, BERTH_DIR, caddyfile_render, CHRIS_DIR, compose_render, cubeEnv_render, LAUNCHER_CONTAINER, launcherEnv_render, PFCON_HOST, PFCON_USER, pfconEnv_render, PORTER_IMAGE, PORTER_IMAGE_LABEL, PORTER_UID, porterEnv_render, type ChrisSecrets, type ChrisTarget } from './compose.js';
-import { BERTH_LIMITS_DEFAULT, CHRIS_IMAGES, type ChrisProfile } from './profiles.js';
 import { berthLimits_equal } from './plan.js';
+import { BERTH_LIMITS_DEFAULT, CHRIS_IMAGES, type ChrisProfile } from './profiles.js';
 import { adminHomeProgram_render, CUBE_PYTHON_LINE, HOME_MARK } from './users.js';
+import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
+import type { NetStore } from '../net/state.js';
+import { vm_read } from '../vm/build.js';
+import { vmKept_write } from '../vm/keep.js';
+import { pause, vmRemote_open, type RemoteAnswer, type VmRemote } from '../vm/remote.js';
+import { CHRIS_PORTER_TAG, CHRIS_URL_TAG } from '../vm/state.js';
+import type { BerthLimits, VmRecord, VmStore } from '../vm/state.js';
 
 /** What a deploy is asked for. */
 export interface DeployRequest {
@@ -149,7 +151,7 @@ export async function until(test: () => Promise<boolean>, tries: number, everyMs
  * @returns The limits, or null when the file is no policy (the launcher is then restarted to be sure).
  */
 async function berthLimits_read(remote: VmRemote): Promise<BerthLimits | null> {
-  const answer: RemoteAnswer = await remote.run(`sudo cat ${BERTH_DIR}/policy.json 2>/dev/null`);
+  const answer: RemoteAnswer = await remote.run(`sudo cat ${BERTH_DIR}/${BERTH_POLICY_FILE} 2>/dev/null`);
   if (answer.code !== 0 || answer.stdout.trim() === '') return BERTH_LIMITS_DEFAULT;
   let parsed: unknown;
   try {
@@ -258,9 +260,9 @@ async function berthPolicy_write(remote: VmRemote, request: DeployRequest, recor
   // porter's and the launcher's own user (the image's node) reads the secret and makes the socket; nobody else.
   if (request.secrets.launcherSecret === undefined) throw new Error('berths need the launcher\'s secret');
   await run_must(remote, `sudo install -d -o ${PORTER_UID} -g ${PORTER_UID} -m 0700 ${BERTH_DIR} ${BERTH_DIR}/run`, `making ${BERTH_DIR}`);
-  const berthFiles: Array<[string, string, string]> = [['launcher.secret', `${request.secrets.launcherSecret}\n`, '0600'], ['policy.json', `${JSON.stringify({ cpus: berthLimits.cpus, memoryGib: berthLimits.memoryGib })}\n`, '0644']];
+  const berthFiles: Array<[string, string, string]> = [[BERTH_LAUNCHER_SECRET_FILE, `${request.secrets.launcherSecret}\n`, '0600'], [BERTH_POLICY_FILE, `${JSON.stringify({ cpus: berthLimits.cpus, memoryGib: berthLimits.memoryGib })}\n`, '0644']];
   for (const [file, text, mode] of berthFiles) await run_must(remote, `sudo sh -c 'umask 077 && cat > ${BERTH_DIR}/${file}.new && chown ${PORTER_UID}:${PORTER_UID} ${BERTH_DIR}/${file}.new && chmod ${mode} ${BERTH_DIR}/${file}.new && mv ${BERTH_DIR}/${file}.new ${BERTH_DIR}/${file}'`, `writing ${file}`, text);
-  context.log_write(`wrote launcher.secret and policy.json (${berthLimits.cpus} CPU, ${berthLimits.memoryGib} GiB a berth) to ${BERTH_DIR} (the image's node user's)`);
+  context.log_write(`wrote ${BERTH_LAUNCHER_SECRET_FILE} and ${BERTH_POLICY_FILE} (${berthLimits.cpus} CPU, ${berthLimits.memoryGib} GiB a berth) to ${BERTH_DIR} (the image's node user's)`);
   return launcherRestart;
 }
 

@@ -13,9 +13,9 @@
  * @module
  */
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { berthKey_compute } from '@fnndsc/calypso/berth';
+import { home_expand } from '@fnndsc/fond';
 
 /** One OCI profile, as `~/.oci/config` holds it. */
 export interface OciProfile {
@@ -94,11 +94,11 @@ export class CredentialStore {
    * @returns What was kept, or why nothing was.
    */
   oci_import(identity: string, configPath: string, profile: string = 'DEFAULT'): { config: string; user: string; tenancy: string } | { error: string } {
-    const source: string = home_expand(configPath);
+    const source: string = credsPath_resolve(configPath);
     if (!existsSync(source)) return { error: `${source}: no such file` };
     const read: OciProfile | { error: string } = ociProfile_read(readFileSync(source, 'utf-8'), profile);
     if ('error' in read) return read;
-    const keySource: string = home_expand(read.keyFile);
+    const keySource: string = credsPath_resolve(read.keyFile);
     if (!existsSync(keySource)) return { error: `${keySource}: the profile's key is not there` };
     const folder: string = this.folder_derive(identity, 'oci');
     mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -114,11 +114,18 @@ export class CredentialStore {
 }
 
 /**
- * Expands a leading `~`.
+ * A path from an OCI config or the operator's line, absolute: its `~` the
+ * home folder (fond's one rule), and a relative path taken from porter's
+ * working folder, since the copy is filed under another folder.
  *
  * @param path - A path.
  * @returns It, absolute.
+ *
+ * @example
+ * ```ts
+ * credsPath_resolve('~/.oci/config'); // '/home/porter/.oci/config'
+ * ```
  */
-function home_expand(path: string): string {
-  return resolve(path.startsWith('~') ? join(homedir(), path.slice(1)) : path);
+export function credsPath_resolve(path: string): string {
+  return resolve(home_expand(path));
 }

@@ -4,9 +4,9 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { CredentialStore, ociProfile_read } from '../../src/creds.js';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { CredentialStore, credsPath_resolve, ociProfile_read } from '../../src/creds.js';
 
 const OWNER: string = 'rudolph@https://cube.example.org/api/v1/';
 
@@ -37,3 +37,16 @@ describe('the credential store', () => {
     expect(store.oci_import(OWNER, join(root, 'nope'))).toMatchObject({ error: expect.stringContaining('no such file') });
   });
 });
+
+describe('credsPath_resolve', () => {
+  it('makes `~` the home folder, as everywhere', () => {
+    expect(credsPath_resolve('~/.oci/config')).toBe(join(homedir(), '.oci/config'));
+  });
+
+  // Where porter differs from fond's rule, and relies on it: an OCI config's key is copied under another
+  // folder, so a relative path is made absolute from porter's working folder before it is read.
+  it('makes a relative path absolute from the working folder', () => {
+    expect(credsPath_resolve('keys/oci.pem')).toBe(resolve(process.cwd(), 'keys/oci.pem'));
+  });
+});
+

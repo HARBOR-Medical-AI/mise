@@ -19,7 +19,8 @@
 import { spawn as childSpawn, type ChildProcess } from 'node:child_process';
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, existsSync, realpathSync, type Dirent, type Stats } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { berthFolder_read, berthInstance_probe, berthKey_compute, closing_write, trustedRoot_settle, type BerthLiveness, type LocatedBerth, type OwnFolder, type OwnRefusal } from '@fnndsc/calypso/berth';
+import { berthFolder_pathIn, berthFolder_read, berthInstance_probe, berthKey_compute, closing_write, porterSessionRuntime_path, trustedRoot_settle, type BerthLiveness, type LocatedBerth, type OwnFolder, type OwnRefusal } from '@fnndsc/calypso/berth';
+import { ELEVATION_URL_ENV, ELEVATION_USER_ENV } from '@fnndsc/calypso/settings';
 import { recordFile_write } from '@fnndsc/fond';
 import { sessionEnv_build } from './sessionEnv.js';
 import { restartLine_render, type Berth, type BootLine, type BootListener, type BootReport, type RestartWhy, type SessionHost, type SessionSighting } from './sessionHost.js';
@@ -623,7 +624,7 @@ export class ProcessHost implements SessionHost {
     const root: string = join(this.stateDir, berthKey_compute(identity));
     return {
       config: join(root, 'config'),
-      runtime: join(root, 'run'),
+      runtime: porterSessionRuntime_path(this.stateDir, berthKey_compute(identity)),
       cache: join(root, 'cache'),
       tmp: join(root, 'tmp'),
     };
@@ -640,7 +641,7 @@ export class ProcessHost implements SessionHost {
    */
   private berths_read(identity: string): Berth[] {
     const key: string = berthKey_compute(identity);
-    return berthFolder_read(join(this.dirs_build(identity).runtime, 'calypso'))
+    return berthFolder_read(berthFolder_pathIn(this.dirs_build(identity).runtime))
       .map((located: LocatedBerth): Berth => located.berth)
       .filter((berth: Berth): boolean => this.sightingIdentity_read(key, berth) === identity);
   }
@@ -692,7 +693,7 @@ export class ProcessHost implements SessionHost {
       // One session at a time: a folder that is refused or cannot be read is said by the reader and passed over,
       // never the end of the others.
       const byIdentity: Map<string, Berth[]> = new Map();
-      for (const located of berthFolder_read(join(this.stateDir, folder, 'run', 'calypso'))) {
+      for (const located of berthFolder_read(berthFolder_pathIn(porterSessionRuntime_path(this.stateDir, folder)))) {
         // Whose it is, before anything is asked of it: a sighting not believed is not probed either.
         const identity: string | null = this.sightingIdentity_read(folder, located.berth);
         if (identity !== null) byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), located.berth]);
@@ -895,8 +896,8 @@ export class ProcessHost implements SessionHost {
     if (launch.kind === 'stratus') {
       // The door the session can be raised at: a READ session asks the person's password once and is MANAGE after (D14).
       if (launch.door !== undefined) {
-        own['CALYPSO_ELEVATION_URL'] = launch.door.cubeUrl;
-        own['CALYPSO_ELEVATION_USER'] = launch.door.user;
+        own[ELEVATION_URL_ENV] = launch.door.cubeUrl;
+        own[ELEVATION_USER_ENV] = launch.door.user;
       }
     }
     // Never porter's own environment: it holds the key that signs every door cookie (sessionEnv.ts).

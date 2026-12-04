@@ -12,14 +12,14 @@
  * @module
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
+import { xdgDir_resolve } from '@fnndsc/fond';
 import type { BackendSession, SessionIdentity } from '@fnndsc/brasa/core';
 import type { CloudDriver, CloudIdentity } from './cloud/driver.js';
 
 /** Where mise keeps a user's configuration. */
 export function configDir_default(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(env['XDG_CONFIG_HOME'] ?? path.join(homedir(), '.config'), 'mise', 'stratus');
+  return path.join(xdgDir_resolve('config', env), 'mise', 'stratus');
 }
 
 /** How a session is made. */

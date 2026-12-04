@@ -34,9 +34,11 @@ import type { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+
+import { ATTACH_TOKEN_ENV, CONSOLE_ENV } from '@fnndsc/menu';
 import chalk from 'chalk';
+
 import { consoleCage_start, consoleCage_stop } from './console.js';
-import { ATTACH_TOKEN_ENV } from './token.js';
 
 /** What the console needs to know about the daemon it attaches to. */
 export interface DaemonConsoleTarget {
@@ -128,7 +130,7 @@ export function surface_spawn(
   const child: SpawnedChild = spawn(
     launch.exec,
     [...launch.prefixArgs, '--remote', target.identity, '--attach', target.url],
-    { stdio: 'inherit', env: { ...process.env, CHELL_CONSOLE: '1', [ATTACH_TOKEN_ENV]: target.token } },
+    { stdio: 'inherit', env: { ...process.env, [CONSOLE_ENV]: '1', [ATTACH_TOKEN_ENV]: target.token } },
   );
   const exited: Promise<number> = new Promise<number>((resolve: (code: number) => void): void => {
     child.once('exit', (code: number | null): void => { resolve(code ?? 0); });
