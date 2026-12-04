@@ -9,7 +9,7 @@ import { Result, Ok, Err, errorStack } from '@fnndsc/fond';
 import type { ListingItem } from '@fnndsc/menu';
 import { Minimatch, minimatch } from 'minimatch';
 
-import { ShellWord, shellWord_literal, shellWord_unquoted } from './parser.js';
+import { ShellWord, shellWord_literal } from './parser.js';
 import { folderListing_keep, folderListing_read, type FolderListing } from './vfs/folderListing.js';
 import type { KeptListing, ListingCache } from '../core/backend.js';
 import { error_stripDebugPrefix } from '../core/errorText.js';

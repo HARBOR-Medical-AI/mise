@@ -12,7 +12,6 @@
 import { text_input } from './stdin.js';
 import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
-import { declaredCommand_run } from '../../core/commandParse.js';
 
 /** Data codewords per version at level L (1..10). */
 const DATA_CODEWORDS: ReadonlyArray<number> = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232, 274];
