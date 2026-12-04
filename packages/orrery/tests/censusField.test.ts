@@ -7,7 +7,7 @@
 import { beforeAll, describe, it, expect } from '@jest/globals';
 import * as THREE from 'three';
 import { held_watch, held_left, type HeldWatch } from './support/heldWatch.js';
-import { CensusField, censusDetail_derive, type CensusNode } from '../src/draw/censusField.js';
+import { CensusField, CENSUS_GLOW_CAP, censusDetail_derive, connections_build, type CensusNode } from '../src/draw/censusField.js';
 import { StarField } from '../src/draw/starField.js';
 import { TubeField } from '../src/draw/tubeField.js';
 import type { Palette } from '../src/draw/palette.js';
@@ -107,11 +107,35 @@ describe('CensusField', () => {
   it('picks the stage behind the job a ray meets, lighting it', () => {
     const { field } = census();
     field.build(nodes(1), false, palette);
+    expect(field.positions().length).toBe(2);
     const ray = new THREE.Raycaster(new THREE.Vector3(0, 5, 10), new THREE.Vector3(0, 0, -1));
     expect(field.pick(ray)).toBe('f');
+    const miss = new THREE.Raycaster(new THREE.Vector3(100, 100, 10), new THREE.Vector3(0, 0, -1));
+    expect(field.pick(miss)).toBeNull();
     field.clear();
+    expect(field.flare(() => 0, 10, c(0, 1, 1), 100)).toBe(0);
     expect(field.pick(ray)).toBeNull();
     expect(field.ids().length).toBe(0);
+  });
+
+  it('handles an empty or ghost-only census and cycles or failed stages in connections', () => {
+    const { field, tubes } = census();
+    field.build([{ id: 'hub', position: new THREE.Vector3(), radius: 0.3, count: 1, color: c(), dim: false, ember: false, state: 'rest', parents: [], ghost: true }], false, palette);
+    expect(tubes.censusCount()).toBe(0);
+    expect(tubes.censusLineCount()).toBe(0);
+    const cyclic: CensusNode[] = [
+      { id: 'a', position: new THREE.Vector3(0, 0, 0), radius: 0.5, count: 2, color: c(), dim: false, ember: false, state: 'done', parents: ['b', 'missing'] },
+      { id: 'b', position: new THREE.Vector3(0, 2, 0), radius: 0.5, count: 2, color: c(), dim: false, ember: false, state: 'failed', parents: ['a'] },
+      { id: 'orphan', position: new THREE.Vector3(0, 4, 0), radius: 0.5, count: 1, color: c(), dim: false, ember: false, state: 'done', parents: ['a'] },
+    ];
+    const shells = new Map<string, THREE.Vector3[]>([
+      ['a', [new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0)]],
+      ['b', [new THREE.Vector3(0, 2, 0), new THREE.Vector3(1, 2, 0)]],
+    ]);
+    const radii = new Map<string, number>([['a', 0.2]]);
+    const built = connections_build(cyclic, shells, radii, palette);
+    expect(built.specs.some((s) => s.color === palette.error)).toBe(true);
+    expect(built.specs.length).toBe(4);
   });
 });
 
@@ -138,9 +162,15 @@ describe('census glows', () => {
     expect(glows().length).toBe(0);
   });
 
-  it('blooms none under stars', () => {
+  it('blooms none under stars or past the glow cap', () => {
     const { field, parent } = census();
     field.build(nodes(12), true, palette);
     expect(parent.children.some((o) => o instanceof THREE.Sprite)).toBe(false);
+    const crowd: CensusNode[] = Array.from({ length: CENSUS_GLOW_CAP + 1 }, (_v, i): CensusNode => ({
+      id: `n:${i}`, position: new THREE.Vector3(i, 0, 0), radius: 0.5, count: 1, color: c(), dim: false, ember: false, state: 'done', parents: [],
+    }));
+    const { field: bigField, parent: bigParent } = census();
+    bigField.build(crowd, false, palette);
+    expect(bigParent.children.some((o) => o instanceof THREE.Sprite)).toBe(false);
   });
 });

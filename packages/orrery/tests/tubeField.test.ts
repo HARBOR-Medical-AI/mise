@@ -141,10 +141,45 @@ describe('TubeField', () => {
     field.release(owner.tubes as THREE.InstancedMesh);
     expect(field.materialCount()).toBe(0);
     expect(parent.children.length).toBe(0);
+    field.census_build([], 0);
+    expect(field.censusCount()).toBe(0);
+    field.censusLines_build([], 0, { tint: 1, opacity: 1, additive: true });
+    expect(field.censusLineCount()).toBe(0);
+    field.frame(100);
     field.census_build([{ from: new THREE.Vector3(), to: new THREE.Vector3(0, 1, 0), width: 0.1, color: palette.edge, mode: 2, start: 0 }], 0);
     expect(field.censusCount()).toBe(1);
     field.clear();
     expect(field.censusCount()).toBe(0);
     expect(field.materialCount()).toBe(0);
+  });
+
+  it('handles resting tubes, zero-length tubes, cycles, blinking stages, and vanished spheres', () => {
+    (globalThis as { document?: unknown }).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => null }) };
+    const { field, owner, entries, members, nodes, spheres, parent } = scene({ r: 'rest', a: 'rest', b: 'rest', c: 'rest' });
+    // Empty edges (no valid parents in members)
+    field.build(owner, ['r', 'missing'], new Set(['r']));
+    expect(owner.tubes).toBeNull();
+    // Resting tubes: lamps.size === 0 && blinks.size === 0
+    field.build(owner, entries, members);
+    field.frame(100);
+    field.clear();
+    // Zero-length edge, cycle, and blinking stage that also has a lamp vs standalone blink
+    nodes.get('a')!.position.copy(nodes.get('r')!.position);
+    nodes.get('r')!.parents = ['c'];
+    nodes.get('b')!.state = 'live';
+    nodes.get('c')!.state = 'done';
+    owner.thickness = 0.5;
+    field.build(owner, entries, members);
+    const born = ((owner.tubes as THREE.InstancedMesh).material as THREE.ShaderMaterial).uniforms['born']?.value as number;
+    // Frame at bloom time for blink ('b' at trip = 10 < LAMP_BLOOM_MS) and lamp ('r' at local = 10)
+    spheres.get('r')!.geometry = new THREE.BufferGeometry();
+    field.frame(born + 10);
+    expect(parent.children.some((o) => o instanceof THREE.Sprite && o.visible)).toBe(true);
+    // Advance past bloom so glow is not in `shown`, then delete sphere 'r' so its glow is cleaned up
+    spheres.delete('r');
+    spheres.delete('a');
+    field.follow();
+    field.frame(born + 350);
+    expect(parent.children.filter((o) => o instanceof THREE.Sprite).length).toBe(1);
   });
 });

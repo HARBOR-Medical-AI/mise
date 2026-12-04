@@ -67,9 +67,27 @@ describe('HandoffField', () => {
     expect(tubes.materialCount()).toBe(0);
   });
 
-  it('forgets everything on a redraw', () => {
-    const { handoff } = world();
+  it('forgets everything on a redraw, and handles ungrouped stars, behind-eye stars, and missing looks', () => {
+    const { handoff, stars } = world();
+    handoff.thread_note('m', 0);
+    handoff.thread_note('unknown', 0);
+    // Behind-camera view: depth remains Infinity -> px = 0 -> mix = target (0) -> continue
+    const behind = new THREE.Matrix4().makeTranslation(0, 0, 100);
+    handoff.step(behind, 1000, 900);
+    expect(handoff.solidCount()).toBe(0);
     handoff.clear();
     expect(handoff.size()).toBe(0);
+    // Step on empty groups returns early
+    handoff.step(new THREE.Matrix4(), 1000, 1000);
+    // Gather with null key and missing look
+    const entries: StarEntry[] = [
+      { id: 'unkeyed', position: new THREE.Vector3(0, 0, -5), radius: 0.5, color: c(), dim: false, ember: false },
+      { id: 'nolook', position: new THREE.Vector3(0, 0, -5), radius: 0.5, color: c(), dim: false, ember: false },
+    ];
+    stars.draw(entries, 1, 1000, 50);
+    handoff.gather(entries, (id: string): string | null => (id === 'unkeyed' ? null : 'g'));
+    expect(handoff.size()).toBe(1);
+    handoff.step(new THREE.Matrix4(), 1000, 1100);
+    expect(handoff.solidCount()).toBe(1);
   });
 });

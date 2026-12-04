@@ -8,7 +8,7 @@ import { describe, it, expect } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { hierarchy_layout, type HierarchyNode } from '../src/layout/hierarchy.js';
 import { galaxy_layout } from '../src/layout/galaxy.js';
-import { molecule_prepare, moleculeRadii_compute, type MoleculeNode } from '../src/layout/molecule.js';
+import { molecule_layout, molecule_prepare, moleculeRadii_compute, type MoleculeNode } from '../src/layout/molecule.js';
 import { ranked_layout } from '../src/layout/ranked.js';
 import type { PhysicsTerms, Vec3 } from '../src/layout/types.js';
 
@@ -129,6 +129,29 @@ describe('hierarchy and galaxy, pinned', () => {
   }
   it('a fully seeded galaxy needs no random source and matches the scene exactly', () => {
     const seeded: HierarchyNode[] = universeNodes().map((n: HierarchyNode, i: number): HierarchyNode => ({ ...n, seed: [i * 0.1, -i * 0.2, i * 0.05], frozen: i % 7 === 0 }));
-    expect(positions_deviation(galaxy_layout(seeded, physics, () => {}), hierarchy['galaxySeeded'])).toBeLessThan(1e-4);
+    expect(positions_deviation(galaxy_layout(seeded, physics), hierarchy['galaxySeeded'])).toBeLessThan(1e-4);
+  });
+
+  it('handles off-physics terms, frozen galaxies, and molecule_layout defaults', () => {
+    const flatPhys: PhysicsTerms = { link: false, charge: false, collide: false, gravity: false };
+    const small: HierarchyNode[] = [
+      { id: 'hub', parents: [], radius: 0.3, group: null },
+      { id: 'f0', parents: ['hub', 'missing'], radius: 0.4, group: 'g0' },
+      { id: 'f1', parents: ['f0'], radius: 0.4, group: 'g0' },
+      { id: 'f2', parents: ['f0', 'f1'], radius: 0.4, group: 'g1' },
+    ];
+    const gPos = galaxy_layout(small, flatPhys);
+    expect(Object.keys(gPos)).toHaveLength(4);
+    const hPos = hierarchy_layout(small, flatPhys, () => {}, 'spokes');
+    expect(Object.keys(hPos)).toHaveLength(4);
+    const cPos = hierarchy_layout(small, flatPhys, () => {}, 'clumps');
+    expect(Object.keys(cPos)).toHaveLength(4);
+    const allFrozen: HierarchyNode[] = small.map((n, i) => ({ ...n, seed: [i, 0, 0] as Vec3, frozen: true }));
+    expect(galaxy_layout(allFrozen, flatPhys)['f0']).toEqual([1, 0, 0]);
+    expect(hierarchy_layout(allFrozen, flatPhys, () => {}, 'spokes')['f0']).toEqual([1, 0, 0]);
+    // molecule_prepare and molecule_layout with default args and off-physics
+    const mNodes: MoleculeNode[] = [{ id: 'a', parents: [] }, { id: 'b', parents: ['a'] }];
+    expect(molecule_layout(mNodes)).toHaveLength(2);
+    expect(molecule_prepare(mNodes, 3, new Map([['a', [0, 0, 0]], ['b', [1, 0, 0]]]), flatPhys, new Set(['a', 'b'])).total).toBe(0);
   });
 });

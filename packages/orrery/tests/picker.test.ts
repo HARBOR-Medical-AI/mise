@@ -82,7 +82,7 @@ describe('stars and nebulae', () => {
   const star = (id: string, x: number, radius: number = 0.1, dim: boolean = false): PickStar => ({ id, position: new THREE.Vector3(x, 0, 0), radius, dim });
 
   it('takes a star within its drawn size, nearest for its size winning', () => {
-    stars = [star('near', 0.05), star('far', 0.5)];
+    stars = [star('far', 0.5), star('near', 0.05), star('middle', 0.25)];
     expect(picker.star_under(centre, false)).toBe('near');
   });
 
@@ -99,8 +99,11 @@ describe('stars and nebulae', () => {
     expect(picker.star_under(centre, false)).toBeNull();
   });
 
-  it('takes a nebula the pointer is inside when no star answers', () => {
-    nebulae = [{ id: 'cloud', position: new THREE.Vector3(0, 0, 0), radius: 2 }];
+  it('takes a nebula the pointer is inside when no star answers, ignoring one behind the eye', () => {
+    nebulae = [
+      { id: 'behind', position: new THREE.Vector3(0, 0, 20), radius: 2 },
+      { id: 'cloud', position: new THREE.Vector3(0, 0, 0), radius: 2 },
+    ];
     expect(picker.star_under({ clientX: SIZE / 2 + perUnitAt(10), clientY: SIZE / 2 }, false)).toBe('cloud');
     expect(picker.star_under({ clientX: SIZE / 2 + 3 * perUnitAt(10), clientY: SIZE / 2 }, false)).toBeNull();
   });

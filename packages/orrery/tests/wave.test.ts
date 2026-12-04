@@ -104,7 +104,7 @@ describe('PulseWave', () => {
     }
   });
 
-  it('starts no wave when no node fired', () => {
+  it('starts no wave when no node fired, and handles census flare, selected sphere, and missing mesh', () => {
     const nodes: SpaceNode[] = [node_make('a', [], false)];
     const meshes: Map<string, THREE.Mesh> = new Map([['a', mesh_make()]]);
     const { wave, tick } = wave_make(nodes, meshes);
@@ -112,5 +112,35 @@ describe('PulseWave', () => {
     tick(1);
     wave.animate();
     expect((meshes.get('a') as THREE.Mesh).scale.x).toBe(1);
+
+    // Selected sphere and missing mesh
+    const selNodes: SpaceNode[] = [node_make('a', []), node_make('missing', ['a'])];
+    const selMeshes: Map<string, THREE.Mesh> = new Map([['a', mesh_make()]]);
+    let t: number = 1000;
+    const selWave = new PulseWave<SpaceNode>({
+      nodes: () => selNodes,
+      mesh: (id: string) => selMeshes.get(id),
+      census: () => null,
+      selected: () => 'a',
+      ambient: false,
+      now: () => t,
+    });
+    selWave.start();
+    t += WAVE_FLARE_MS * 2;
+    selWave.animate();
+    expect((selMeshes.get('a')!.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(0.35);
+
+    // Census flare branch
+    let censusFlared = 0;
+    const censusWave = new PulseWave<SpaceNode>({
+      nodes: () => [node_make('a', [])],
+      mesh: () => undefined,
+      census: () => ({ flare: (fn: (id: string) => number | undefined) => { censusFlared = fn('a') ?? -1; return 0; } }) as unknown as import('../src/draw/index.js').CensusField,
+      selected: () => null,
+      ambient: false,
+    });
+    censusWave.start();
+    censusWave.animate();
+    expect(censusFlared).toBe(0);
   });
 });
