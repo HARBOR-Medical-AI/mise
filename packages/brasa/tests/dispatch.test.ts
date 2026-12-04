@@ -47,7 +47,7 @@ jest.unstable_mockModule('../src/session/index.js', () => ({
   session: { timingEnabled_get: mockTiming },
 }));
 
-// VFS — command_dispatch consults /bin for plugin/pipeline names.
+// VFS — command_dispatchEnvelope consults /bin for plugin/pipeline names.
 const mockDataGet = jest.fn();
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: mockDataGet } }));
 // The operand of a /bin run looks at CFS through the dispatcher (#1303); a
@@ -125,7 +125,7 @@ jest.unstable_mockModule('../src/builtins/executable.js', () => ({ pluginExecuta
 const mockSudoCommandRun = jest.fn();
 jest.unstable_mockModule('../src/core/elevation.js', () => ({ sudoCommand_run: mockSudoCommandRun }));
 
-const { command_dispatch, command_dispatchEnvelope, command_executeToEnvelope } = await import('../src/core/dispatch.js');
+const { command_dispatchEnvelope, command_executeToEnvelope } = await import('../src/core/dispatch.js');
 // The ChRIS backend's commands, registered as brasa's entry registers them for
 // every consumer (the engine's core imports none of them).
 const { chrisCommands } = await import('../src/chris/chrisCommands.js');
@@ -159,7 +159,7 @@ beforeEach(() => {
   }) as never);
 });
 
-describe('command_dispatch', () => {
+describe('command_dispatchEnvelope: dispatch by word', () => {
   it('expands a declared command\'s globbing operand after its line is parsed, and hands the handler the typed line', async () => {
     mockExecutePlugin.mockResolvedValueOnce(null);
     mockShellWordsExpand.mockResolvedValueOnce(Ok([
@@ -240,7 +240,7 @@ describe('command_dispatch', () => {
   });
 
   it('routes a known command to its built-in handler', async () => {
-    await command_dispatch('ls', ['-l']);
+    await command_dispatchEnvelope('ls', ['-l']);
     expect(mockLs).toHaveBeenCalledWith(expect.objectContaining({ operands: { path: [] }, options: expect.objectContaining({ long: true }) }));
     expect(mockChiliRun).not.toHaveBeenCalled();
   });
@@ -260,24 +260,24 @@ describe('command_dispatch', () => {
   });
 
   it('routes id to the identity builtin', async () => {
-    await command_dispatch('id', []);
+    await command_dispatchEnvelope('id', []);
     expect(mockId).toHaveBeenCalledWith({ subcommand: null, operands: {}, options: {}, expanded: {} });
     expect(mockChiliRun).not.toHaveBeenCalled();
   });
 
   // Expansion belongs to the LINE path now, where quoting is still known.
-  // `command_dispatch` takes words a caller has already split, so it has
+  // `command_dispatchEnvelope` takes words a caller has already split, so it has
   // nothing left to expand — and nothing in the stack calls it with raw
   // references.
   it('takes already-expanded words without expanding again', async () => {
-    await command_dispatch('ls', ['/home/chris/data with spaces', '-l']);
+    await command_dispatchEnvelope('ls', ['/home/chris/data with spaces', '-l']);
     expect(mockShellWordsExpand).not.toHaveBeenCalled();
     expect(mockLs).toHaveBeenCalledWith(expect.objectContaining({ operands: { path: ['/home/chris/data with spaces'] }, options: expect.objectContaining({ long: true }) }));
   });
 
   it('runs an exact /bin plugin match via builtin_executePlugin', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'pl-dircopy', type: 'plugin' }]));
-    await command_dispatch('pl-dircopy', ['--dir', '/a']);
+    await command_dispatchEnvelope('pl-dircopy', ['--dir', '/a']);
     expect(mockExecutePlugin).toHaveBeenCalledWith('pl-dircopy', ['--dir', '/a']);
   });
 
@@ -285,7 +285,7 @@ describe('command_dispatch', () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'pl-freesurfer-v1.0.1', type: 'plugin' }, { name: 'pl-freesurfer-v1.0.4', type: 'plugin' }]));
     const { sink_get } = await import('../src/core/sink.js');
     const dataWrite = jest.spyOn(sink_get(), 'data_write').mockImplementation(() => undefined);
-    await command_dispatch('pl-freesurfer', ['--threads', '2']);
+    await command_dispatchEnvelope('pl-freesurfer', ['--threads', '2']);
     expect(mockExecutePlugin).toHaveBeenCalledWith('pl-freesurfer-v1.0.4', ['--threads', '2']);
     expect(dataWrite.mock.calls.map((call) => String(call[0]))).toContainEqual(expect.stringContaining('running pl-freesurfer-v1.0.4 (highest of 1.0.1, 1.0.4)'));
     dataWrite.mockRestore();
@@ -303,10 +303,10 @@ describe('command_dispatch', () => {
     mockPipeline.mockResolvedValue({ status: 'ok', rendered: '' });
     world['/home/u/feeds/feed_3/pl-dircopy_12'] = 'dir';
     world['/home/u/uploads/subjects'] = 'dir';
-    await command_dispatch('myPipe', ['/home/u/feeds/feed_3/pl-dircopy_12', '--compute', 'host']);
+    await command_dispatchEnvelope('myPipe', ['/home/u/feeds/feed_3/pl-dircopy_12', '--compute', 'host']);
     expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe', '--previous', '12', '--compute', 'host']);
     mockFeedCreate.mockResolvedValue({ id: 9, name: 'subjects', owner_username: 'u', pluginInstance: { data: { id: 40 } } });
-    await command_dispatch('myPipe', ['/home/u/uploads/subjects']);
+    await command_dispatchEnvelope('myPipe', ['/home/u/uploads/subjects']);
     expect(mockFeedCreate).toHaveBeenCalledWith(['/home/u/uploads/subjects'], { title: 'subjects' });
     expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe', '--previous', '40']);
   });
@@ -325,12 +325,12 @@ describe('command_dispatch', () => {
     // Inside a feed node nothing is rooted: the run reads the node from where it stands.
     cwdNow = '/home/u/feeds/feed_3/pl-dircopy_12/data';
     mockFeedCreate.mockClear();
-    await command_dispatch('myPipe', []);
+    await command_dispatchEnvelope('myPipe', []);
     expect(mockFeedCreate).not.toHaveBeenCalled();
     expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe']);
     // --previous typed says the input itself; nothing is rooted either.
     cwdNow = '/home/u/uploads/transcribe/try-1';
-    await command_dispatch('myPipe', ['--previous', '5']);
+    await command_dispatchEnvelope('myPipe', ['--previous', '5']);
     expect(mockFeedCreate).not.toHaveBeenCalled();
     expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe', '--previous', '5']);
     cwdNow = '/home/u/feeds/feed_3/pl-dircopy_12/data';
@@ -363,7 +363,7 @@ describe('command_dispatch', () => {
     mockPipeline.mockClear();
     mockFeedCreate.mockClear();
     mockFeedCreate.mockResolvedValue({ id: 12, name: 'sub-01', owner_username: 'u', pluginInstance: { data: { id: 43 } } });
-    await command_dispatch('myPipe', ['/home/u/feeds/feed_3/pl-dircopy_12', '/home/u/uploads/sub-01', '--detach']);
+    await command_dispatchEnvelope('myPipe', ['/home/u/feeds/feed_3/pl-dircopy_12', '/home/u/uploads/sub-01', '--detach']);
     expect(mockPipeline.mock.calls.map((call) => call[0])).toEqual([
       ['run', 'myPipe', '--previous', '12', '--detach'],
       ['run', 'myPipe', '--previous', '43', '--detach'],
@@ -463,34 +463,34 @@ describe('command_dispatch', () => {
 
   it('runs a /bin pipeline name as a pipeline run', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
-    await command_dispatch('myPipe', ['--compute', 'host']);
+    await command_dispatchEnvelope('myPipe', ['--compute', 'host']);
     expect(mockPipeline).toHaveBeenCalledWith(['run', 'myPipe', '--compute', 'host']);
   });
 
   it('routes pipeline --nodes to pipeline info', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
-    await command_dispatch('myPipe', ['--nodes']);
+    await command_dispatchEnvelope('myPipe', ['--nodes']);
     expect(mockPipeline).toHaveBeenCalledWith(['info', 'myPipe']);
   });
 
   it('routes pipeline --source to pipeline source', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
-    await command_dispatch('myPipe', ['--source']);
+    await command_dispatchEnvelope('myPipe', ['--source']);
     expect(mockPipeline).toHaveBeenCalledWith(['source', 'myPipe']);
   });
 
   it('routes pipeline --manifest to the registered invocation manifest', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
-    await command_dispatch('myPipe', ['--manifest']);
+    await command_dispatchEnvelope('myPipe', ['--manifest']);
     expect(mockPipeline).toHaveBeenCalledWith(['manifest', 'myPipe']);
   });
 
   it('routes pipeline executable diagram flags through pipeline diagram', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
 
-    await command_dispatch('myPipe', ['--diagram']);
-    await command_dispatch('myPipe', ['--diagram', '--withargs']);
-    await command_dispatch('myPipe', ['--diagram', '--signalflow']);
+    await command_dispatchEnvelope('myPipe', ['--diagram']);
+    await command_dispatchEnvelope('myPipe', ['--diagram', '--withargs']);
+    await command_dispatchEnvelope('myPipe', ['--diagram', '--signalflow']);
 
     expect(mockPipeline).toHaveBeenNthCalledWith(1, ['diagram', 'myPipe']);
     expect(mockPipeline).toHaveBeenNthCalledWith(2, ['diagram', 'myPipe', '--withargs']);
@@ -500,7 +500,7 @@ describe('command_dispatch', () => {
   it('routes bare pipeline --signalflow through the diagram emitter', async () => {
     mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
 
-    await command_dispatch('myPipe', ['--signalflow']);
+    await command_dispatchEnvelope('myPipe', ['--signalflow']);
 
     expect(mockPipeline).toHaveBeenCalledWith(['diagram', 'myPipe', '--signalflow']);
   });
@@ -634,28 +634,28 @@ describe('command_dispatch', () => {
   it('delegates to chili when the /bin lookup fails', async () => {
     mockDataGet.mockResolvedValue(Err());
     const writeSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await command_dispatch('frobnicate', []);
+    await command_dispatchEnvelope('frobnicate', []);
     expect(mockChiliRun).toHaveBeenCalledWith(['frobnicate', '-s']);
     writeSpy.mockRestore();
   });
 
   it('delegates the pacsservers alias to chili, its line parsed first', async () => {
-    await command_dispatch('pacsservers', ['list', '--table']);
+    await command_dispatchEnvelope('pacsservers', ['list', '--table']);
     expect(mockChiliRun).toHaveBeenCalledWith(['pacsservers', '-s', 'list', '--table']);
   });
 
   it('delegates the pacsqueries and pacsretrieve aliases to chili, and refuses a bad line before it', async () => {
-    await command_dispatch('pacsqueries', ['decode', '7']);
+    await command_dispatchEnvelope('pacsqueries', ['decode', '7']);
     expect(mockChiliRun).toHaveBeenCalledWith(['pacsqueries', '-s', 'decode', '7']);
-    await command_dispatch('pacsretrieve', ['report', '8']);
+    await command_dispatchEnvelope('pacsretrieve', ['report', '8']);
     expect(mockChiliRun).toHaveBeenCalledWith(['pacsretrieve', '-s', 'report', '8']);
     mockChiliRun.mockClear();
-    await command_dispatch('pacsretrieve', ['b']);
+    await command_dispatchEnvelope('pacsretrieve', ['b']);
     expect(mockChiliRun).not.toHaveBeenCalled();
   });
 
   it('exits the process on "exit"', async () => {
-    await expect(command_dispatch('exit', [])).rejects.toThrow('__exit__');
+    await expect(command_dispatchEnvelope('exit', [])).rejects.toThrow('__exit__');
     expect(exitSpy).toHaveBeenCalledWith(0);
   });
 });

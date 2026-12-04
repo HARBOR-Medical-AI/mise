@@ -605,19 +605,6 @@ async function lineComplete_run(linePrefix: string): Promise<CompletionResult> {
 }
 
 /**
- * Handles a command entered by the user.
- *
- * Compatibility shape over {@link line_execute} for callers that do not
- * consume envelopes.
- *
- * @param line - The input line.
- * @returns A Promise that resolves once the command has been processed.
- */
-export async function command_handle(line: string): Promise<void> {
-  await line_execute(line);
-}
-
-/**
  * Adds the core's own mounts (`/usr` and beneath it) to the session's
  * filesystem, after the backend's.
  */

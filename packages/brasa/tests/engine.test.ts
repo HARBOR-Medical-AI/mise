@@ -188,7 +188,6 @@ jest.unstable_mockModule('../src/lib/completer/index.js', () => ({ input_complet
 const {
   line_execute,
   line_complete,
-  command_handle,
   engine_create,
   stopOnError_set,
   file_read,
@@ -662,13 +661,6 @@ describe('line_execute — control flow', () => {
     expect(envelopes).toHaveLength(2);
     expect(envelopes[0].status).toBe('error');
     expect(envelopes[1].status).toBe('ok');
-  });
-});
-
-describe('command_handle', () => {
-  it('executes a line without exposing envelopes', async () => {
-    await command_handle('whoami');
-    expect(mockWhoami).toHaveBeenCalledWith({ subcommand: null, operands: {}, options: {}, expanded: {} });
   });
 });
 

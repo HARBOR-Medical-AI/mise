@@ -218,20 +218,6 @@ async function commandClaim_try(command: string, args: string[]): Promise<Comman
 }
 
 /**
- * Dispatches a parsed command to its handler.
- *
- * Compatibility shape over {@link command_dispatchEnvelope} for callers that
- * do not consume envelopes.
- *
- * @param command - The command name.
- * @param args - Parsed arguments.
- * @returns A Promise that resolves once the command has been dispatched.
- */
-export async function command_dispatch(command: string, args: string[]): Promise<void> {
-  await command_dispatchEnvelope(command, args);
-}
-
-/**
  * Executes a redirected command (`>` / `>>`): captures the command's output
  * and writes it to the target file.
  *
