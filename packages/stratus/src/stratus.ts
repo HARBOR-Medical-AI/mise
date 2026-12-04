@@ -43,16 +43,13 @@ const USAGE: string = [
   'stratus: a mise session over the cloud substrate a Trusted Domain runs on.',
   '',
   'Usage: stratus [--profile NAME] [--config FILE] [--region REGION]',
-  '               [--cluster NAME=CHECKOUT]… [--redhat-account FILE] [--ssh-key FILE]',
+  '               [--redhat-account FILE] [--ssh-key FILE]',
   '               [--host-control[=shell,files,pipes,tasks]] [--expose-host-control]',
   '       stratus --fake',
   '',
   '  --profile NAME   the ~/.oci/config profile (DEFAULT)',
   '  --config FILE    the OCI configuration file (~/.oci/config)',
   '  --region REGION  the region the session works in (the profile\'s)',
-  '  --cluster NAME=CHECKOUT',
-  '                   a cluster built by the harbor-oci checkout at CHECKOUT,',
-  '                   shown under ~ (clusters/NAME); repeat for each',
   '  --host-control=tasks',
   '                   let the session start jobs that change the cloud and bill;',
   '                   never granted by a bare --host-control',
@@ -120,7 +117,6 @@ async function stratus_start(): Promise<void> {
   const made: StratusBackend = stratusBackend_make({
     driver,
     region: parsed.args.region,
-    clusters: parsed.args.clusters,
     ...(parsed.args.fake
       ? {
         builder: new FakeCloudBuilder(world), installer: new FakeInstaller(world), baseDomain: 'fake.example', waits: { pollMs: tickMs, hostsWaitMs: tickMs * 60, installWaitMs: tickMs * 120, verifyWaitMs: tickMs * 30, chrisWaits: { pollMs: 0, mirrorReactMs: 0, mirrorWaitMs: 0, rolloutWaitMs: 0, seedWaitMs: 0 } },

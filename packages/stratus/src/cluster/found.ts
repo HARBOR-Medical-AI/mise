@@ -10,7 +10,7 @@
  */
 import type { CloudBuilder } from '../cloud/builder.js';
 import type { CloudDriver, FoundCluster, ResourceCounts } from '../cloud/driver.js';
-import type { HarborCluster, StepState } from '../checkout/harborOci.js';
+import type { ShownCluster, StepState } from './view.js';
 import type { ClusterSpec } from './spec.js';
 import { CLUSTER_TAG, type ClusterRecord } from './state.js';
 import { BUILD_STEPS, FIRST_BILLING_STEP } from './steps.js';
@@ -41,7 +41,7 @@ export interface FoundRead {
  * @param found - What the search found.
  * @returns The cluster.
  */
-export function foundCluster_make(found: FoundCluster): HarborCluster {
+export function foundCluster_make(found: FoundCluster): ShownCluster {
   const compartmentId: string | null = found.compartmentId ?? found.stack?.compartmentId ?? null;
   return {
     name: found.name,
@@ -87,8 +87,8 @@ export function foundSteps_derive(read: FoundRead): StepState[] {
  * @param builder - Its build half, which reads stacks, or null.
  * @returns The cluster, described.
  */
-export async function foundCluster_describe(found: FoundCluster, driver: CloudDriver, builder: CloudBuilder | null): Promise<HarborCluster> {
-  const bare: HarborCluster = foundCluster_make(found);
+export async function foundCluster_describe(found: FoundCluster, driver: CloudDriver, builder: CloudBuilder | null): Promise<ShownCluster> {
+  const bare: ShownCluster = foundCluster_make(found);
   const compartmentId: string | null = bare.settings['OCI_COMPARTMENT_OCID'] ?? null;
   let baseDomain: string | null = null;
   let spec: ClusterSpec | null = null;
@@ -140,8 +140,8 @@ export async function foundCluster_describe(found: FoundCluster, driver: CloudDr
  * @param protect - Whether it is born protected (adoption) or not (a teardown of what is left).
  * @returns The record.
  */
-export function foundRecord_make(cluster: HarborCluster, now: string, protect: boolean): ClusterRecord {
-  const read: HarborCluster['found'] = cluster.found;
+export function foundRecord_make(cluster: ShownCluster, now: string, protect: boolean): ClusterRecord {
+  const read: ShownCluster['found'] = cluster.found;
   const compartmentId: string | null = read?.compartmentId ?? read?.stack?.compartmentId ?? null;
   const instances: number = read?.resources?.instances ?? 0;
   const steps: ClusterRecord['steps'] = { compartment: { state: 'done', ended: now, note: compartmentId === null ? 'no compartment tagged' : `found ${compartmentId}` } };
@@ -165,7 +165,7 @@ export function foundRecord_make(cluster: HarborCluster, now: string, protect: b
  * @param kept - The names the session keeps, which stand in for found ones.
  * @returns The found clusters, sorted by name.
  */
-export async function foundClusters_describe(driver: CloudDriver, builder: CloudBuilder | null, region: string, kept: ReadonlyArray<string>): Promise<HarborCluster[]> {
+export async function foundClusters_describe(driver: CloudDriver, builder: CloudBuilder | null, region: string, kept: ReadonlyArray<string>): Promise<ShownCluster[]> {
   const found: FoundCluster[] = await driver.clusters_find(CLUSTER_TAG, region);
-  return Promise.all(found.filter((entry: FoundCluster): boolean => !kept.includes(entry.name)).map((entry: FoundCluster): Promise<HarborCluster> => foundCluster_describe(entry, driver, builder)));
+  return Promise.all(found.filter((entry: FoundCluster): boolean => !kept.includes(entry.name)).map((entry: FoundCluster): Promise<ShownCluster> => foundCluster_describe(entry, driver, builder)));
 }

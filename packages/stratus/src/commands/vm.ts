@@ -9,9 +9,9 @@
  * machine, and points the reserved address at it; a plan that replaces or removes what
  * exists is refused unless `--allow-alter`. `vm shell <name>` opens a session
  * on the network's bastion and prints the SSH line that reaches the VM.
- * On a VM that stands, `vm build` resizes in place (`vm/resize.ts`). `vm
- * keep <name>` keeps the VM's secrets in the tenancy, of which this host's
- * records are a cache (`vm/keep.ts`).
+ * On a VM that stands, `vm build` resizes in place (`vm/resize.ts`). A VM's
+ * secrets are kept in the tenancy, of which this host's records are a cache
+ * (`vm/keep.ts`).
  * `vm protect <name> on|off`: a VM is born protected, and teardown refuses
  * while it is. `vm teardown <name>` removes the machine and keeps the data,
  * its backups and the address; `--all` takes those too, asking for the name
@@ -942,33 +942,6 @@ async function vmShell_run(context: VmCommandContext, named: string | undefined)
 }
 
 /**
- * `vm keep <name>`: keeps the VM's secrets in the tenancy from this host's
- * cache: its SSH key, and its ChRIS's record and passwords when deployed. A
- * build and a deploy keep them as they go; this is for a VM built before
- * stratus kept them, from the host that holds them.
- *
- * @param context - The session.
- * @param named - The VM.
- * @returns The envelope.
- */
-async function vmKeep_run(context: VmCommandContext, named: string): Promise<CommandEnvelope> {
-  const need = vm_need(context, named, 'keep');
-  if ('error' in need) return envelope_error('', undefined, `${need.error}\n`);
-  const refused: CommandEnvelope | null = tierRefusal_get('vm keep');
-  if (refused !== null) return refused;
-  if (context.builder?.keep_write === undefined) return envelope_error('', undefined, 'vm keep: this cloud keeps nothing in the tenancy\n');
-  if (!vmKey_held(context.store, need.name)) return envelope_error('', undefined, `vm keep: ${need.name}: this host holds no SSH key for it: ${VM_KEYLESS}\n`);
-  const lines: string[] = [];
-  try {
-    const kept: string | null = await vmKept_write(context.builder, context.store, need.name, need.record.region, { log: (line: string): void => { lines.push(line); }, signal: new AbortController().signal });
-    if (kept === null) return envelope_error('', undefined, `vm keep: ${need.name}: nothing to keep\n`);
-    return envelope_ok(`${lines.map((line: string): string => chalk.gray(`${line}\n`)).join('')}${need.name}: ${kept} kept in the tenancy: any session holding its credentials reaches it\n`);
-  } catch (error: unknown) {
-    return envelope_error('', undefined, `vm keep: ${need.name}: ${error instanceof Error ? error.message : String(error)}\n`);
-  }
-}
-
-/**
  * `vm protect <name> on|off`.
  *
  * @param context - The session.
@@ -1116,7 +1089,6 @@ const VM_GRAMMAR = {
       operands: [VM_OPERAND],
       options: { all: { long: 'all', summary: 'Its data, backups and address too, its name typed back first' } },
     },
-    keep: { summary: 'Keep the VM\'s secrets in the tenancy from this host', operands: [VM_OPERAND] },
   },
 } as const satisfies CommandGrammar;
 
@@ -1157,7 +1129,6 @@ async function vmLine_run(context: VmCommandContext, args: CommandArguments<type
     case 'shell': return await vmShell_run(context, args.operands.name);
     case 'protect': return await vmProtect_run(context, args.operands.name, args.operands.setting);
     case 'teardown': return await vmTeardown_run(context, args.operands.name, args.options.all);
-    case 'keep': return await vmKeep_run(context, args.operands.name);
   }
 }
 
@@ -1187,4 +1158,4 @@ export function vmCommand_make(context: VmCommandContext): CommandDeclaration<ty
 }
 
 /** What `help vm` says of it. */
-const VM_DESCRIPTION: string = 'vm new declares a VM and builds nothing; on a VM already declared it compares, printing unchanged or the change (a script is the truth), and an option not given keeps its value. A VM stands on a built network (--net) and is named in portable words only: vCPUs, memory in GiB, a boot disk and a data volume in GB (50 at least), the operating system (ubuntu-26.04), the ports open to the internet (--open 80,443), public SSH for an administrative Linux user that is not a ChRIS account (--ssh <port>|off, --ssh-user, default ops, --ssh-key-file <key.pub> or --ssh-key: key-only, with sudo; off keeps the user and the key; the network\'s bastion reaches the machine either way) and daily backups of its data. The driver chooses the rest: on OCI an E5.Flex (two vCPUs to an OCPU), the newest image of the OS (pinned at the first build), the first availability domain. A VM is two stacks: its data (the volume, its backups, a reserved address) and its machine (the instance, its boot disk, a security group, the volume\'s attachment); cloud-init formats the volume once, mounts it at /srv/data and puts Docker\'s data there. vm cost says what a VM bills at list price, an hour and a month, and what its data alone keeps billing after a teardown; it declares and saves nothing. Its words are vm new\'s: on a declared VM the options given change its spec for the answer and the difference is said (vm cost store --memory 16); on a name not declared they are the whole spec, without --net (the price is the session\'s region\'s); bare, every declared VM. vm limits says what the shape VMs are built from sells, in the same words: vCPUs from the least to the most in the cloud\'s steps, memory in GiB and per vCPU, the disks\' floors and ceilings; a slider takes its ends from it. vm plan says the size, the network and the cost. vm build plans as tasks (/proc/steps/vm-<name>-plan-data, -machine), says the counts and the cost and asks, applies the data and the machine and points the address at it. On a VM that stands it resizes in place: new vCPUs or memory reshape the machine, which the cloud reboots (the question says so first); a grown boot disk or data volume has its filesystem grown after, over the bastion (/proc/steps/vm-<name>-grow); ports open and close (the machine\'s own firewall admits them over the bastion after the apply, /proc/steps/vm-<name>-host, which also makes public SSH\'s user, its key and sshd\'s port), backups turn on and off; a shrink, a new OS (a new machine) or a replaced volume is refused unless --allow-alter. vm shell (shell tier) opens a three-hour session on the network\'s bastion for the VM\'s own key and prints the ssh line. A VM is born protected: vm protect <name> off lets teardown run. vm teardown removes the machine and keeps the data, backups and address, so the next build brings it back with its data and name; --all takes those too, asking for the name typed back. The tenancy is the truth and this host\'s records its cache: a VM\'s SSH key and its ChRIS\'s record and passwords are kept in the tenancy\'s vault (mise), so every session on every host holding the tenancy\'s credentials reads a VM stratus built whole, on vm status; vm keep <name> keeps them from this host for a VM built before they were kept.';
+const VM_DESCRIPTION: string = 'vm new declares a VM and builds nothing; on a VM already declared it compares, printing unchanged or the change (a script is the truth), and an option not given keeps its value. A VM stands on a built network (--net) and is named in portable words only: vCPUs, memory in GiB, a boot disk and a data volume in GB (50 at least), the operating system (ubuntu-26.04), the ports open to the internet (--open 80,443), public SSH for an administrative Linux user that is not a ChRIS account (--ssh <port>|off, --ssh-user, default ops, --ssh-key-file <key.pub> or --ssh-key: key-only, with sudo; off keeps the user and the key; the network\'s bastion reaches the machine either way) and daily backups of its data. The driver chooses the rest: on OCI an E5.Flex (two vCPUs to an OCPU), the newest image of the OS (pinned at the first build), the first availability domain. A VM is two stacks: its data (the volume, its backups, a reserved address) and its machine (the instance, its boot disk, a security group, the volume\'s attachment); cloud-init formats the volume once, mounts it at /srv/data and puts Docker\'s data there. vm cost says what a VM bills at list price, an hour and a month, and what its data alone keeps billing after a teardown; it declares and saves nothing. Its words are vm new\'s: on a declared VM the options given change its spec for the answer and the difference is said (vm cost store --memory 16); on a name not declared they are the whole spec, without --net (the price is the session\'s region\'s); bare, every declared VM. vm limits says what the shape VMs are built from sells, in the same words: vCPUs from the least to the most in the cloud\'s steps, memory in GiB and per vCPU, the disks\' floors and ceilings; a slider takes its ends from it. vm plan says the size, the network and the cost. vm build plans as tasks (/proc/steps/vm-<name>-plan-data, -machine), says the counts and the cost and asks, applies the data and the machine and points the address at it. On a VM that stands it resizes in place: new vCPUs or memory reshape the machine, which the cloud reboots (the question says so first); a grown boot disk or data volume has its filesystem grown after, over the bastion (/proc/steps/vm-<name>-grow); ports open and close (the machine\'s own firewall admits them over the bastion after the apply, /proc/steps/vm-<name>-host, which also makes public SSH\'s user, its key and sshd\'s port), backups turn on and off; a shrink, a new OS (a new machine) or a replaced volume is refused unless --allow-alter. vm shell (shell tier) opens a three-hour session on the network\'s bastion for the VM\'s own key and prints the ssh line. A VM is born protected: vm protect <name> off lets teardown run. vm teardown removes the machine and keeps the data, backups and address, so the next build brings it back with its data and name; --all takes those too, asking for the name typed back. The tenancy is the truth and this host\'s records its cache: a VM\'s SSH key and its ChRIS\'s record and passwords are kept in the tenancy\'s vault (mise), so every session on every host holding the tenancy\'s credentials reads a VM stratus built whole, on vm status.';

@@ -18,9 +18,8 @@ import { ClusterStore, clustersRoot_derive, clustersRoot_settle, type ClusterRec
 import { SPEC_DEFAULT, specOptions_apply, type ClusterSpec } from '../src/cluster/spec.js';
 import { buildJob_id, buildRun_make, stepNext_find, STEPS_SOURCE, teardownJob_id, type BuildDeps } from '../src/cluster/steps.js';
 import { cost_words, familyShape_find, specCost_compute, specFit_read } from '../src/cluster/sizing.js';
-import { builtCluster_read } from '../src/cluster/view.js';
+import { builtCluster_read, type ShownCluster } from '../src/cluster/view.js';
 import { condition_derive, clusterReadout_build, clusterRun_derive, planSummary_build, refusals_derive } from '../src/cluster/readout.js';
-import type { HarborCluster } from '../src/checkout/harborOci.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { FakeKube, fakeChrisWork, fakeVerifyReach } from '../src/kube/fakeKube.js';
 import type { KubeApi } from '../src/kube/kube.js';
@@ -82,7 +81,7 @@ describe('building a cluster over the fakes', () => {
     sink_set(sink);
     // The fake tenancy answers what the fake builder made: a cluster's machines, counted and priced as they run.
     const driver: FakeDriver = new FakeDriver(fakeCloud_sample()).built_see(world);
-    const clusters: ClusterTree = new ClusterTree({ sources: [], owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-22T12:00:00Z'), store });
+    const clusters: ClusterTree = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-22T12:00:00Z'), store });
     const build: BuildCommandContext = { clusters, store, driver, region: (): string => 'us-ashburn-1', deps, baseDomain: 'fake.example' };
     context = { clusters, driver, region: (): string => 'us-ashburn-1', clustersPath: (): string => '/net/oci/fnndsc/clusters', build };
   });
@@ -93,7 +92,7 @@ describe('building a cluster over the fakes', () => {
     const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
     const here: ClusterCommandContext = { ...context, build: { ...context.build!, builder } };
     const otherStore: ClusterStore = new ClusterStore(join(root, 'clusters-there'));
-    const otherTree: ClusterTree = new ClusterTree({ sources: [], owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-22T12:00:00Z'), store: otherStore });
+    const otherTree: ClusterTree = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-22T12:00:00Z'), store: otherStore });
     const there: ClusterCommandContext = { ...context, clusters: otherTree, build: { ...context.build!, clusters: otherTree, store: otherStore, builder } };
     record_new('trial');
     otherStore.create({ name: 'trial', created: '2026-10-22T00:00:00.000Z', region: 'us-ashburn-1', baseDomain: 'fake.example', steps: {}, ids: { stackRef: 'stack-1' }, protected: false, protectedAt: '2026-10-23T00:00:00.000Z' }, SPEC_DEFAULT);
@@ -164,7 +163,7 @@ describe('building a cluster over the fakes', () => {
     expect(record.teardown?.steps['destroy']).toMatchObject({ state: 'done', note: 'the stack' });
     expect(record.teardown?.steps['dns']).toMatchObject({ state: 'failed', note: 'zone unreachable' });
     expect(shown.length).toBeGreaterThanOrEqual(5);
-    const partly = clusterReadout_build(context.clusters.cluster_read('trial') as HarborCluster, store, first);
+    const partly = clusterReadout_build(context.clusters.cluster_read('trial') as ShownCluster, store, first);
     expect(partly.condition).toBe('PARTLY TORN');
     expect(partly.billing).toBe(false);
     expect(partly.refused['build']).toBe('torn down part way: cluster teardown trial finishes it');
@@ -179,7 +178,7 @@ describe('building a cluster over the fakes', () => {
     expect(record.teardown?.steps['destroy']).toMatchObject({ state: 'done', note: 'the stack' });
     expect(record.teardown?.steps['dns']?.state).toBe('done');
     expect(['done', 'skipped']).toContain(record.teardown?.steps['installer']?.state);
-    expect(clusterReadout_build(context.clusters.cluster_read('trial') as HarborCluster, store, second).condition).toBe('GONE');
+    expect(clusterReadout_build(context.clusters.cluster_read('trial') as ShownCluster, store, second).condition).toBe('GONE');
   });
 
   it('lands a step an earlier pass did without keeping it (an empty stack read before steps were kept)', async () => {
@@ -385,7 +384,7 @@ describe('building a cluster over the fakes', () => {
     expect(await read('cluster plan trial')).toBe('changed (declared again since it was planned)');
     expect(await read('cluster build trial')).toBe('changed (declared again since it was built; the build plans and asks)');
     expect(await read('cluster verify trial')).toBe('changed (declared again since it was verified)');
-    // An adopted cluster reads done through what its checkout did, and its build is refused by name.
+    // An adopted cluster reads done through what was done before it was adopted, and its build is refused by name.
     store.record_update('trial', (record: ClusterRecord): void => { record.adopted = { from: '/co', at: 'now' }; delete record.declared; delete record.steps['smoke']; });
     expect(await read('cluster build trial')).toBe('ready (adopted from /co: building on it is refused until it is allowed by name)');
   });
@@ -573,12 +572,6 @@ describe('building a cluster over the fakes', () => {
     const noBuild: ClusterCommandContext = { ...context, build: undefined };
     expect((await cluster_run(noBuild, ['new', 'x'])).renderedErr).toBe('cluster: new: this session builds no clusters\n');
   });
-
-  it('cluster build refuses a cluster read from a checkout', async () => {
-    const checkout: ClusterTree = new ClusterTree({ sources: [{ name: 'harbor', root: join(root, 'missing') }], owner: (): string => 'r', now: (): Date => new Date(), store });
-    const ctx: ClusterCommandContext = { ...context, clusters: checkout, build: { ...context.build!, clusters: checkout } };
-    expect((await cluster_run(ctx, ['build', 'harbor'])).renderedErr).toBe('cluster build: harbor: read from a harbor-oci checkout, not built here; adopting it comes with cluster adopt\n');
-  });
 });
 
 describe("the installer's account", () => {
@@ -601,8 +594,8 @@ describe("the installer's account", () => {
 });
 
 describe('the controller readout', () => {
-  const cluster_with = (states: Record<string, string>, origin: 'built' | 'checkout' = 'built'): HarborCluster => ({
-    name: 'd', root: '/r', spec: null, settings: {}, state: null, secrets: [], cluster: 'd.example', origin,
+  const cluster_with = (states: Record<string, string>): ShownCluster => ({
+    name: 'd', root: '/r', spec: null, settings: {}, state: null, secrets: [], cluster: 'd.example', origin: 'built',
     steps: Object.entries(states).map(([name, state], index) => ({ folder: `${index}-${name}`, name, state, evidence: '' })),
   });
   const record_of = (extra: Partial<ClusterRecord> = {}): ClusterRecord => ({ name: 'd', created: '', region: 'r', baseDomain: 'example', steps: {}, ids: {}, ...extra });
@@ -617,7 +610,7 @@ describe('the controller readout', () => {
     expect(condition_derive(cluster_with({ run: 'failed' }), record_of(), 'build', false)).toBe('BUILDING');
     expect(condition_derive(cluster_with({ run: 'done' }), record_of(), 'build', true)).toBe('ASKING');
     expect(condition_derive(cluster_with({ run: 'done' }), record_of({ gone: 'x' }), null, true)).toBe('GONE');
-    expect(condition_derive(cluster_with({ run: 'done' }, 'checkout'), null, null, false)).toBe('UP');
+    expect(condition_derive(cluster_with({ run: 'done' }), null, null, false)).toBe('UP');
     // A teardown under way is said before the steps, the question or the lock; gone only once it ends.
     expect(condition_derive(cluster_with({ run: 'done', smoke: 'done' }), record_of(), 'teardown', true)).toBe('TEARING DOWN');
   });
@@ -641,7 +634,7 @@ describe('the controller readout', () => {
   });
 
   it('names what is refused on each kind of cluster', () => {
-    expect(refusals_derive(cluster_with({}, 'checkout'), null)).toEqual({ build: 'read from a harbor-oci checkout, not built here', teardown: 'read from a harbor-oci checkout, not built here' });
+    expect(refusals_derive(cluster_with({}), null)).toEqual({ build: 'not kept here', teardown: 'not kept here' });
     // An adopted cluster is torn down as a built one is: the lock is its only guard.
     expect(refusals_derive(cluster_with({}), record_of({ adopted: { from: '~/h', at: '' } }))).toEqual({ build: 'adopted from ~/h', teardown: 'protected (cluster protect d off lifts it)' });
     expect(refusals_derive(cluster_with({}), record_of({ adopted: { from: '~/h', at: '' }, protected: false }))).toEqual({ build: 'adopted from ~/h' });

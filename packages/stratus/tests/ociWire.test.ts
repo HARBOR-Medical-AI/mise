@@ -902,13 +902,11 @@ describe('rmApi_make', () => {
     answers_set({ createJob: resolved({ job: { id: 'j1', lifecycleState: 'ACCEPTED' } }) });
     expect(await rm.job_create('s1', { kind: 'plan' }, 'p')).toStrictEqual({ id: 'j1', state: 'ACCEPTED' });
     await rm.job_create('s1', { kind: 'apply', planJobId: 'j0' }, 'a');
-    await rm.job_create('s1', { kind: 'import', stateBase64: 'U1Q=' }, 'i');
     await rm.job_create('s1', { kind: 'destroy' }, 'd');
     const job = (displayName: string, jobOperationDetails: Row): Row => on('createJob', { createJobDetails: { stackId: 's1', displayName, jobOperationDetails } });
     expect(seen_take()).toStrictEqual([
       job('p', { operation: 'PLAN' }),
       job('a', { operation: 'APPLY', executionPlanStrategy: 'FROM_PLAN_JOB_ID', executionPlanJobId: 'j0' }),
-      job('i', { operation: 'IMPORT_TF_STATE', tfStateBase64Encoded: 'U1Q=' }),
       job('d', { operation: 'DESTROY', executionPlanStrategy: 'AUTO_APPROVED' }),
     ]);
   });

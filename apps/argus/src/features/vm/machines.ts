@@ -145,7 +145,7 @@ export class VmMachines {
     ]));
     const why: string = row.state === 'found'
       ? (row.found?.tagged === true ? 'found: built by stratus, and its stacks did not read into this host. TEARDOWN removes it.' : 'Made outside stratus: seen here, changed in the cloud\'s own console. TEARDOWN removes it.')
-      : 'Read from the tenancy, which keeps no SSH key for it (built before stratus kept keys there): vm keep, on the host that holds the key, keeps it. Its size, build and ChRIS need that key; TEARDOWN removes it.';
+      : 'Read from the tenancy, which keeps no SSH key for it (built before stratus kept keys there): vm build, on the host that holds the key, keeps it. Its size, build and ChRIS need that key; TEARDOWN removes it.';
     facts.append(el('p', 'tdc-prose', why));
     return [facts];
   }

@@ -40,7 +40,7 @@ import { issue_say } from '../read.js';
 
 
 /** What a verb says of a VM whose SSH key neither the tenancy nor this host keeps. */
-export const VM_KEYLESS: string = 'the tenancy keeps no SSH key for it, and this host holds none: it was built before stratus kept keys in the tenancy, so the machine is not reached from here (vm keep <name>, on the host that holds its key, keeps it in the tenancy)';
+export const VM_KEYLESS: string = 'the tenancy keeps no SSH key for it, and this host holds none: it was built before stratus kept keys in the tenancy, so the machine is not reached from here (vm build, on the host that holds its key, keeps it in the tenancy)';
 
 /** What one VM's secret holds. */
 export interface VmKept {

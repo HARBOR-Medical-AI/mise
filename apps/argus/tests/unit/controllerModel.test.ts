@@ -77,7 +77,6 @@ describe('the TD controller model', () => {
   it('says what a cluster is and whether money runs', () => {
     expect(classBadge_render(cluster_make({ origin: 'found' }))).toBe('FOUND · NOT ADOPTED');
     expect(classBadge_render(cluster_make({ origin: 'adopted' }))).toBe('ADOPTED · PLANS ONLY');
-    expect(classBadge_render(cluster_make({ origin: 'checkout' }))).toBe('CHECKOUT · READ ONLY');
     expect(classBadge_render(cluster_make({ gone: '2026-10-23' }))).toBe('TORN DOWN');
     expect(classBadge_render(cluster_make())).toBe('BUILT HERE');
     expect(conditionWhy_derive(cluster_make())).toEqual({ text: 'NOTHING BUILT · NOTHING BILLED', billing: false });

@@ -21,7 +21,6 @@ import { READ_ONLY_REASON, TenancyProvider } from './vfs/tenancy.js';
 import { KIND_FOLDERS } from './vfs/resources.js';
 import { ClusterTree } from './vfs/clusters.js';
 import { shippedManifests_read } from './cluster/manifests.js';
-import type { ClusterSource } from './checkout/harborOci.js';
 import { stratusCommands_make } from './commands/cluster.js';
 import { CAPACITY_CACHE_LIFE_MS } from './commands/capacity.js';
 import { stratusListingLook } from './vfs/look.js';
@@ -58,8 +57,6 @@ export interface StratusBackendOptions {
   readonly configDir?: string;
   /** How long the tree keeps a cloud answer, in milliseconds. */
   readonly cacheLifeMs?: number;
-  /** The clusters this daemon knows, each a `harbor-oci` checkout. */
-  readonly clusters?: ReadonlyArray<ClusterSource>;
   /** Where the clusters this daemon builds are kept; `$XDG_STATE_HOME/stratus/clusters` when absent. */
   readonly store?: ClusterStore;
   /** Where the networks this daemon builds are kept; `$XDG_STATE_HOME/stratus/nets` when absent. */
@@ -236,7 +233,6 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
   const deps: BuildDeps | null = buildDeps_make(options, store);
   const clusters: ClusterTree = new ClusterTree({
     store,
-    sources: options.clusters ?? [],
     owner: (): string => session.identity?.user ?? 'disconnected',
     now: (): Date => new Date(),
     manifests: shippedManifests_read(),

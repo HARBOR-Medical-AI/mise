@@ -254,8 +254,7 @@ function chrisDeploy_read(deps: LineStatusDeps, words: ReadonlyArray<string>, th
 /**
  * `cluster new <name> …`, `cluster plan <name>`, `cluster build <name>` and
  * `cluster verify <name>`, from the kept record: a spec declared again after
- * a plan, a build or a verify leaves that line changed; an adopted cluster's
- * build reads done through what its checkout did.
+ * a plan, a build or a verify leaves that line changed.
  *
  * @param deps - The stores.
  * @param words - The line's words.

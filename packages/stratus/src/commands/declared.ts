@@ -39,7 +39,7 @@ export interface StratusKindSources {
  */
 export function stratusKinds_make(sources: StratusKindSources): ReadonlyArray<ArgumentKind> {
   return [
-    namedKind_make('cluster', 'a cluster: one built here, read from a checkout, or found in the tenancy', sources.clusters),
+    namedKind_make('cluster', 'a cluster: one built here or found in the tenancy', sources.clusters),
     namedKind_make('vm', 'a VM declared here, or one the tenancy runs', sources.vms),
     namedKind_make('network', 'a network declared here', sources.nets),
     namedKind_make('chrisProfile', 'a ChRIS profile a deploy puts on a VM', sources.profiles),

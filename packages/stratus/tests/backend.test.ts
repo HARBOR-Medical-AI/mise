@@ -17,7 +17,7 @@ import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fa
 import { STEPS_SOURCE } from '../src/cluster/steps.js';
 import { STRATUS_ITEM_KINDS, stratusName_colorize, CONTAINER_TYPES, stateTone_paint } from '../src/vfs/look.js';
 import { commandHolds_get, envelopeHandler_get } from '@fnndsc/brasa/core';
-import { harborCheckout_make } from './support/harborCheckout.js';
+import { builtClusters_make } from './support/builtCluster.js';
 
 /**
  * A network and a VM store in a fresh folder: a backend made here never reads or writes this host's.
@@ -115,8 +115,7 @@ describe('stratusBackend_make', () => {
 
 describe('the backend\'s clusters', () => {
   it('shows the daemon\'s clusters under the tenancy and registers cluster', async () => {
-    const root = harborCheckout_make();
-    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), clusters: [{ name: 'harbor', root }], store: new ClusterStore(mkdtempSync(path.join(tmpdir(), 'stratus-clusters-'))) });
+    const made = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir: mkdtempSync(path.join(tmpdir(), 'stratus-backend-')), store: builtClusters_make(['harbor']) });
     await made.backend.session.init();
     const listing = await made.backend.vfs!.dispatcher.list('/net/oci/fnndsc/clusters');
     expect(listing.ok && listing.value.map((item) => [item.name, item.owner])).toEqual([['harbor', 'rudolph'], ['tenant.mise', 'rudolph']]);

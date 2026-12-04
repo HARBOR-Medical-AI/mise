@@ -35,9 +35,6 @@ export const BUILD_STEPS: ReadonlyArray<string> = ['compartment', 'preflight', '
 /** The first step that bills: the run stops before it until the cost is accepted. */
 export const FIRST_BILLING_STEP: string = 'infra-apply';
 
-/** The machine's steps, through the install: what an adopted checkout already did. */
-export const MACHINE_STEPS: ReadonlyArray<string> = BUILD_STEPS.slice(0, BUILD_STEPS.indexOf('run') + 1);
-
 /** The steps this session has; the run stops before any other. */
 export const STEPS_WRITTEN: ReadonlyArray<string> = BUILD_STEPS;
 

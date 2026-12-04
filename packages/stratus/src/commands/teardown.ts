@@ -12,7 +12,7 @@ import chalk from 'chalk';
 
 import { clusterState_show, job_runFollowed, type BuildCommandContext } from './build.js';
 import { verifyReach_default } from './verify.js';
-import type { HarborCluster } from '../checkout/harborOci.js';
+import type { ShownCluster } from '../cluster/view.js';
 import { TEARDOWN_STEPS, type TeardownStep } from '../cloud/builder.js';
 import { foundClusters_describe, foundRecord_make } from '../cluster/found.js';
 import { clusterLock_refresh } from '../cluster/keep.js';
@@ -31,7 +31,7 @@ import { tierRefusal_get } from '../tier.js';
  * @returns The envelope.
  */
 export async function clusterTeardown_run(context: BuildCommandContext, name: string): Promise<CommandEnvelope> {
-  let cluster: HarborCluster | null = context.clusters.cluster_read(name);
+  let cluster: ShownCluster | null = context.clusters.cluster_read(name);
   let record: ClusterRecord | null = context.store.record_read(name);
   const builder = context.builder;
   if (builder === null || builder.teardown_run === undefined) return envelope_error('', undefined, 'cluster teardown: this cloud cannot tear a cluster down yet\n');
@@ -45,9 +45,9 @@ export async function clusterTeardown_run(context: BuildCommandContext, name: st
     const alreadyGone = (): CommandEnvelope => envelope_ok(`${name}: already torn down (${(torn ?? '').slice(0, 16)}); nothing of it is left in the tenancy\n`);
     const region: string | null = context.region();
     if (region === null) return torn !== undefined ? alreadyGone() : envelope_error('', undefined, `cluster teardown: ${name}: no such cluster\n`);
-    let found: HarborCluster | undefined;
+    let found: ShownCluster | undefined;
     try {
-      found = (await foundClusters_describe(context.driver, builder, region, context.store.names_list().filter((kept: string): boolean => kept !== name))).find((entry: HarborCluster): boolean => entry.name === name);
+      found = (await foundClusters_describe(context.driver, builder, region, context.store.names_list().filter((kept: string): boolean => kept !== name))).find((entry: ShownCluster): boolean => entry.name === name);
     } catch (error: unknown) {
       return envelope_error('', undefined, `cluster teardown: ${name}: the tenancy was not searched: ${error instanceof Error ? error.message : String(error)}\n`);
     }
@@ -63,7 +63,6 @@ export async function clusterTeardown_run(context: BuildCommandContext, name: st
     record = context.store.record_read(name);
     if (cluster === null || record === null) return envelope_error('', undefined, `cluster teardown: ${name}: could not be kept here\n`);
   }
-  if (cluster.origin !== 'built') return envelope_error('', undefined, `cluster teardown: ${name}: Operation not permitted: read from a harbor-oci checkout, not built here\n`);
   if (record.gone !== undefined) return envelope_ok(`${name}: already torn down (${record.gone.slice(0, 16)})\n`);
   // The lock as the tenancy keeps it now: one set since on another host stops the teardown here.
   if ((await clusterLock_refresh(builder, context.store, name)).protected !== false) return envelope_error('', undefined, `cluster teardown: ${name}: Operation not permitted: protected (cluster protect ${name} off lifts it, as its own line)\n`);

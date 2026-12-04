@@ -1,8 +1,8 @@
 /**
  * @file The tenancy is the truth about its clusters (docs/stratus.adoc, D15):
  * a session lists what the tenancy holds by the `mise-cluster` tag, a found
- * cluster answers reads and `adopt` only, and `cluster adopt <name>` with no
- * checkout keeps it here from what its stack says.
+ * cluster answers reads and `adopt` only, and `cluster adopt <name>` keeps
+ * it here from what its stack says.
  */
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -131,7 +131,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
 
   /** The session over a driver. */
   function context_make(driver: CloudDriver): ClusterCommandContext {
-    const clusters: ClusterTree = new ClusterTree({ sources: [], owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-26T20:00:00.000Z'), store });
+    const clusters: ClusterTree = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-26T20:00:00.000Z'), store });
     const deps: BuildDeps = { store, builder, installer: new FakeInstaller(world), zones: 3, version: '4.22', pollMs: 0, hostsWaitMs: 1000, installWaitMs: 1000 };
     return { clusters, driver, region: (): string => REGION, clustersPath: (): string => '/net/oci/fnndsc/clusters', build: { clusters, store, driver, region: (): string => REGION, deps, builder, baseDomain: 'fake.example' } };
   }
@@ -219,7 +219,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     expect(world.stacks.has(QUAY_STACK)).toBe(false);
   });
 
-  it('cluster adopt <name> with no checkout keeps the found cluster here from what its stack says, and the build verbs then answer', async () => {
+  it('cluster adopt <name> keeps the found cluster here from what its stack says, and the build verbs then answer', async () => {
     const spec: ClusterSpec = { ...SPEC_DEFAULT, workers: { count: 2, vcpu: 8, ramGib: 32, bootGib: 120, bootTier: 'balanced' } };
     world.stacks.set(QUAY_STACK, { state: 'active', compartmentId: QUAY_COMPARTMENT, baseDomain: 'oci.example.org', spec });
     const adopted = await cluster_run(context, ['adopt', 'quay']);
@@ -243,7 +243,7 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     const preflight = model.clusters[0]?.steps.find((step) => step.name === 'preflight');
     expect(preflight).toMatchObject({ state: 'unknown', evidence: 'the cloud does not say; verify to know' });
     expect((await cluster_run(context, ['adopt', 'quay'])).rendered).toBe(`quay: already adopted; its stack is ${QUAY_STACK}\n`);
-    expect((await cluster_run(context, ['adopt', 'nope'])).renderedErr).toBe('cluster adopt: nope: nothing in the tenancy is tagged mise-cluster=nope; a harbor-oci checkout adopts with --from\n');
+    expect((await cluster_run(context, ['adopt', 'nope'])).renderedErr).toBe('cluster adopt: nope: nothing in the tenancy is tagged mise-cluster=nope\n');
   });
 
   it('a cluster kept here stands in for the one found under its name', async () => {

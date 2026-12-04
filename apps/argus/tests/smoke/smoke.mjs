@@ -3006,19 +3006,16 @@ try {
       const once = drawer.classList.contains('drawer-closed');
       toggle.click(); await sleep(500);
       const twice = drawer.classList.contains('drawer-closed');
-      let kept = null;
-      try { kept = sessionStorage.getItem('argus.attach.retry'); } catch { kept = 'storage refused'; }
       return {
         samePage: window.__smokeSamePage === 'the page of the refusal',
         readies: [...document.querySelectorAll('.term-line, .console-line, #drawer-status')].filter((el) => /READY/.test(el.textContent ?? '')).length,
         ready: /READY/.test(document.getElementById('drawer-status')?.textContent ?? ''),
         formHidden: document.getElementById('attach-form')?.classList.contains('attach-hidden') ?? false,
-        kept,
         inAddress: location.href.includes(${JSON.stringify(here.token)}),
         before, once, twice,
       };`);
     check('the second attempt attaches on the same page: nothing was wired by the refusal, so nothing is reloaded', fresh.samePage === true && fresh.ready === true && fresh.formHidden === true, JSON.stringify({ samePage: fresh.samePage, ready: fresh.ready, formHidden: fresh.formHidden, readies: fresh.readies }));
-    check('nothing is left kept for a reload, and the token is not in the address', fresh.kept === null && fresh.inAddress === false, JSON.stringify({ kept: fresh.kept === null ? null : 'left behind', inAddress: fresh.inAddress }));
+    check('the token is not in the address', fresh.inAddress === false, JSON.stringify({ inAddress: fresh.inAddress }));
     check('one press of the console lid toggles it once, and a second puts it back',
       fresh.once === !fresh.before && fresh.twice === fresh.before, JSON.stringify({ before: fresh.before, once: fresh.once, twice: fresh.twice }));
     // The page is put back as the suite found it: its own address, token and all.
@@ -3692,8 +3689,8 @@ try {
     for (let i = 0; i < 40 && document.body.dataset.takeover !== 'controller' && !/needs a screen/.test(console_text()); i++) await sleep(250);
     const opened = document.body.dataset.takeover === 'controller';
     if (!opened) {
-      for (let i = 0; i < 40 && !/no clusters|cluster status prints|built here|checkout|adopted/.test(console_text()); i++) await sleep(250);
-      return { composition: 'stratus', opened, narrow: innerWidth < 1250, said: (console_text().match(/cluster: the controller needs[^\\n]*/) ?? [''])[0], text: /no clusters|built here|checkout|adopted/.test(console_text()) };
+      for (let i = 0; i < 40 && !/no clusters|cluster status prints|built here|adopted/.test(console_text()); i++) await sleep(250);
+      return { composition: 'stratus', opened, narrow: innerWidth < 1250, said: (console_text().match(/cluster: the controller needs[^\\n]*/) ?? [''])[0], text: /no clusters|built here|adopted/.test(console_text()) };
     }
     for (let i = 0; i < 60 && (window.__argusController?.heard().reads ?? 0) === 0; i++) await sleep(250);
     const views = [];

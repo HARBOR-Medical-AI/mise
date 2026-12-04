@@ -16,7 +16,6 @@
  * - {@link AttachWiredError}: a start that failed once wiring had begun.
  * - {@link surfaceStart_run}: the start in order: attach held, wire, release, READY.
  * - {@link failReason_keep} and {@link failReason_take}: carry why a start failed to the clean page.
- * - {@link retryToken_take}: takes a token a page before this one left for it.
  *
  * Typical usage:
  * - `const start = attachStart_make(ports)`; the attach form's button and its Enter key both call `start(token)`.
@@ -242,21 +241,10 @@ export function failReason_take(storage: () => Storage, place: string): string |
   }
 }
 
-/** Where the token for the attempt after a reload is kept, for that one load. */
-const RETRY_KEY: string = 'argus.attach.retry';
-
-/** What is kept over the reload: the token, and the page it is for. */
-interface RetryHandoff {
-  /** The token to attach with. */
-  token: string;
-  /** The page that kept it and the daemon it attaches to: its path and its socket's address. Another mount on the same origin in this tab, or the same page pointed at another daemon, does not take it. */
-  page: string;
-}
-
 /**
- * Names the place a handoff is for: the page's path and the address of the
- * daemon's socket it attaches to. One page can be pointed at another daemon
- * (`?ws=`), and a token for one daemon is not handed to the other.
+ * Names the place a kept failure reason is for: the page's path and the
+ * address of the daemon's socket it attaches to. One page can be pointed at
+ * another daemon (`?ws=`), and a reason kept for one is not shown for the other.
  *
  * @param path - The page's path.
  * @param socket - The socket address the page attaches to, as resolved.
@@ -269,39 +257,12 @@ export function retryPlace_name(path: string, socket: string): string {
   return `${path}\n${socket}`;
 }
 
-/**
- * Takes the token a page before this one kept for it, and removes it. What
- * was kept is removed whoever it was for: a handoff is used once or not at
- * all, and one left behind by another page does not wait for a later load.
- *
- * @param storageReach - Reaches the tab's session storage.
- * @param page - This page's place (see {@link retryPlace_name}).
- * @returns The token, or null when none was kept for this page (or the storage cannot be reached).
- *
- * @example
- * const retry: string | null = retryToken_take((): Storage => window.sessionStorage, window.location.pathname);
- */
-export function retryToken_take(storageReach: () => Storage, page: string): string | null {
-  try {
-    const storage: Storage = storageReach();
-    const kept: string | null = storage.getItem(RETRY_KEY);
-    if (kept === null) return null;
-    storage.removeItem(RETRY_KEY);
-    const handoff: unknown = JSON.parse(kept);
-    if (typeof handoff !== 'object' || handoff === null) return null;
-    const { token, page: forPage } = handoff as Partial<RetryHandoff>;
-    return typeof token === 'string' && forPage === page ? token : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The mark in a page's address that says: show the form, and attach with nothing until a token is typed. */
 export const MANUAL_PARAM: string = 'attach';
 
 /**
- * The address a retry goes to when the token for it could not be kept: this
- * page, with no token in it and marked for its form. The fresh page then
+ * The address a retry goes to: this page, with no token in it and marked
+ * for its form. The fresh page then
  * attaches with nothing of its own accord (not a token the daemon has
  * already refused, and not a door that has), and the token typed there is
  * that page's first attempt. Everything else of the address is kept, the
@@ -363,22 +324,19 @@ export type BootChoice = BootAttach | BootForm;
 /**
  * What a page that has just loaded does about attaching.
  *
- * A token handed over by the page before it comes first. A page marked for
- * its form shows the form, whatever else its address says. Otherwise a
+ * A page marked for its form shows the form, whatever else its address says. Otherwise a
  * token in the address attaches with it, a page behind a door attaches
  * with nothing (the door holds the token), and any other page shows the
  * form.
  *
- * @param retryToken - The token the page before kept for this one, or null.
  * @param search - The page's query string.
  * @param throughDoor - Whether the page is behind a door.
  * @returns The choice.
  *
  * @example
- * const choice: BootChoice = bootChoice_derive(retryToken_take(storage, place), window.location.search, throughDoor);
+ * const choice: BootChoice = bootChoice_derive(window.location.search, throughDoor);
  */
-export function bootChoice_derive(retryToken: string | null, search: string, throughDoor: boolean): BootChoice {
-  if (retryToken !== null) return { kind: 'attach', token: retryToken };
+export function bootChoice_derive(search: string, throughDoor: boolean): BootChoice {
   const params: URLSearchParams = new URLSearchParams(search);
   if (params.get(MANUAL_PARAM) === 'manual') return { kind: 'form' };
   const urlToken: string | null = params.get('token');
