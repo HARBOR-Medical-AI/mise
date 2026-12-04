@@ -5,7 +5,7 @@
  * restarts, the sessions a porter restart ends, whether it asks).
  */
 import { describe, it, expect } from '@jest/globals';
-import { chrisLive_read, type HttpGet } from '../src/chris/live.js';
+import { chrisLive_read, pageNext_resolve, type HttpGet } from '../src/chris/live.js';
 import { chrisPlan_derive, chrisPlan_words } from '../src/chris/plan.js';
 import { CHRIS_IMAGES } from '../src/chris/profiles.js';
 import type { VmRecord } from '../src/vm/state.js';
@@ -85,6 +85,26 @@ describe('what runs of a ChRIS', () => {
     expect(await chrisLive_read(CHRIS, { ...SECRETS, adminPassword: 'old' }, get)).toMatchObject({ cube: { admin: false }, accounts: null, accountsWhy: 'the admin does not sign in' });
     const silent: HttpGet = async () => null;
     expect(await chrisLive_read(CHRIS, SECRETS, silent)).toMatchObject({ cube: { status: null, admin: null }, porter: { status: null, sessions: null } });
+  });
+
+  it('never sends the admin\'s credentials off CUBE\'s origin, whatever next page CUBE names', async () => {
+    const credentialed: string[] = [];
+    const nextNaming = (next: string): HttpGet => async (url, auth) => {
+      if (auth !== null) credentialed.push(new URL(url).origin);
+      if (url === 'https://porter.example.org/healthz') return { status: 200, body: { ok: true, sessions: 0, version: '0.9.11' } };
+      if (url === 'https://cube.example.org/api/v1/groups/?limit=100') return { status: 200, body: { next, results: [{ id: 7, name: 'all_users' }] } };
+      if (url.startsWith('https://cube.example.org/')) return { status: 200, body: { next: null, results: [] } };
+      return { status: 200, body: { next: null, results: [] } };
+    };
+    // A path that reads as another authority, a link relative to the scheme, and an absolute link elsewhere.
+    for (const next of ['http://cube.example.org//evil.example/steal', '//evil.example/steal', 'https://evil.example/api/v1/groups/?offset=100', 'https://chris:pw@evil.example/x']) {
+      credentialed.length = 0;
+      await chrisLive_read(CHRIS, SECRETS, nextNaming(next));
+      expect(credentialed.filter((origin: string): boolean => origin !== 'https://cube.example.org' && origin !== 'https://porter.example.org')).toEqual([]);
+    }
+    expect(pageNext_resolve('https://cube.example.org/api/v1/', 'https://evil.example/api/v1/groups/?offset=100')).toBe('https://cube.example.org/api/v1/groups/?offset=100');
+    expect(pageNext_resolve('https://cube.example.org/api/v1/', 'http://cube.example.org//evil.example/steal')).toBe('https://cube.example.org//evil.example/steal');
+    expect(pageNext_resolve('https://chris:pw@cube.example.org/api/v1/', '/api/v1/x')).toBeNull();
   });
 });
 

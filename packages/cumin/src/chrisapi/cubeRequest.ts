@@ -1,0 +1,322 @@
+/**
+ * @file The one way cumin sends a credential to CUBE by itself: a token, or
+ * a password at login. Every such request goes to an address held to the
+ * origin of the API root the client was made with (no other host, no user
+ * in the address, nothing blank), follows no redirect (a 3xx is a refusal,
+ * its body released, the credential never sent on), waits a bounded time
+ * for CUBE's answer to begin, and once the body flows is ended only when it
+ * falls silent, never by a deadline over the whole transfer.
+ *
+ * It holds no client: the caller hands it the API root and the token, so
+ * the chrisapi seam (`adapter.ts`) keeps every reading of a client.
+ *
+ * Key components:
+ * - `cubeAddress_hold`: an address a credential may go to, or a refusal.
+ * - `cube_send` / `cube_sendOk`: one credentialed request, no redirect followed.
+ * - `cubeBody_bytes` / `cubeBody_stream`: a body read with a stall watchdog, or streamed so cancelling ends the request.
+ *
+ * Typical usage:
+ * ```ts
+ * const answer: CubeAnswer = await cube_sendOk({ root, address: 'userfiles/41/', token, what: 'the file' });
+ * const bytes: ArrayBuffer = await cubeBody_bytes(answer, 'the file');
+ * ```
+ *
+ * Dependencies: none beyond Node's fetch, AbortController and web streams.
+ *
+ * @module
+ */
+
+/** How long a body may fall silent before the request is abandoned. */
+export const BODY_STALL_MS: number = 120_000;
+
+/** How long an ordinary request waits for CUBE's answer to begin. */
+export const HEADER_WAIT_MS: number = 30_000;
+
+/**
+ * A refusal from CUBE that carries its HTTP status, where a file lookup reads it.
+ *
+ * @example
+ * ```ts
+ * throw new CubeStatusError('CUBE refused the file (HTTP 403)', 403);
+ * ```
+ */
+export class CubeStatusError extends Error {
+  /** The HTTP status CUBE refused with. */
+  readonly status: number;
+
+  /**
+   * @param message - What was refused, in an operator's words.
+   * @param status - The HTTP status CUBE refused with.
+   */
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'CubeStatusError';
+    this.status = status;
+  }
+}
+
+/**
+ * One credentialed request to CUBE.
+ *
+ * @example
+ * ```ts
+ * const ask: CubeAsk = { root: new URL('https://cube/api/v1/'), address: 'users/', token, what: 'the account list' };
+ * ```
+ */
+export interface CubeAsk {
+  /** The API root the client was made with: the one origin the credential goes to. */
+  readonly root: URL;
+  /** Where: absolute, or relative to the root. Blank, foreign or user-bearing addresses are refused. */
+  readonly address: string | URL | null | undefined;
+  /** The request, in an operator's words (`the upload`). */
+  readonly what: string;
+  /** The token, sent as `Authorization: Token …`; none for a login. */
+  readonly token?: string;
+  /** The HTTP method; GET when not given. */
+  readonly method?: 'GET' | 'POST' | 'DELETE';
+  /** The body, for a POST. */
+  readonly body?: BodyInit;
+  /** Headers beside the token and `Accept`. */
+  readonly headers?: Record<string, string>;
+  /** The media type asked for; Collection+JSON when not given. */
+  readonly accept?: string;
+  /** Milliseconds CUBE's answer may take to begin; 0 for no limit. HEADER_WAIT_MS when not given. */
+  readonly headerWaitMs?: number;
+  /** Abandons the request when aborted; its reason is what the request rejects with. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * What CUBE answered one credentialed request with, never a redirect.
+ *
+ * @example
+ * ```ts
+ * const answer: CubeAnswer = await cube_send(ask); // answer.response.status === 200
+ * ```
+ */
+export interface CubeAnswer {
+  /** The address asked. */
+  readonly address: URL;
+  /** CUBE's answer. */
+  readonly response: Response;
+  /** Abandons the request, its body with it. */
+  readonly request_abort: (reason: Error) => void;
+}
+
+/**
+ * An address a credential may go to: nonblank, resolved against the API
+ * root, on the root's origin, naming no user.
+ *
+ * @param address - The address, absolute or relative to the root.
+ * @param root - The API root the client was made with.
+ * @param what - The request, in an operator's words.
+ * @returns The address.
+ * @throws {Error} When the address is blank, unreadable, elsewhere, or names a user; the address itself is never named.
+ *
+ * @example
+ * ```ts
+ * cubeAddress_hold('userfiles/41/', new URL('https://cube/api/v1/'), 'the file').href; // 'https://cube/api/v1/userfiles/41/'
+ * ```
+ */
+export function cubeAddress_hold(address: string | URL | null | undefined, root: URL, what: string): URL {
+  let held: URL | null = null;
+  if (address instanceof URL || (typeof address === 'string' && address.trim() !== '')) {
+    try {
+      held = new URL(address, root);
+    } catch {
+      held = null;
+    }
+  }
+  if (held === null || held.origin !== root.origin || held.username !== '' || held.password !== '') {
+    // The foreign address is never named: it may carry a user, a query or a fragment.
+    throw new Error(`CUBE named an address for ${what} that is blank or outside its own origin (${root.origin}); the credential goes only there, so nothing was sent`);
+  }
+  return held;
+}
+
+/**
+ * Releases an answer's body unread, so its connection is not held open.
+ *
+ * @param response - The answer.
+ *
+ * @example
+ * ```ts
+ * await cubeBody_release(answer.response);
+ * ```
+ */
+export async function cubeBody_release(response: Response): Promise<void> {
+  await response.body?.cancel().catch((): void => undefined);
+}
+
+/**
+ * Sends one credentialed request to CUBE, held to the API root's origin and
+ * following no redirect.
+ *
+ * @param ask - Where, what, the credential and the limits.
+ * @returns CUBE's answer, whatever its status but a redirect; the caller reads or releases the body.
+ * @throws {Error} When the address is refused, CUBE answers with a redirect
+ *   (its body released), the answer does not begin in time, or fetch fails
+ *   (its error, carrying the network's cause).
+ *
+ * @example
+ * ```ts
+ * const answer: CubeAnswer = await cube_send({ root, address: 'users/', token, what: 'the account list' });
+ * ```
+ */
+export async function cube_send(ask: CubeAsk): Promise<CubeAnswer> {
+  const address: URL = cubeAddress_hold(ask.address, ask.root, ask.what);
+  const headers: Headers = new Headers(ask.headers);
+  if (ask.token !== undefined) headers.set('Authorization', `Token ${ask.token}`);
+  headers.set('Accept', ask.accept ?? 'application/vnd.collection+json');
+  const controller: AbortController = new AbortController();
+  const signal: AbortSignal = ask.signal === undefined ? controller.signal : AbortSignal.any([controller.signal, ask.signal]);
+  const waitMs: number = ask.headerWaitMs ?? HEADER_WAIT_MS;
+  const timer: ReturnType<typeof setTimeout> | null = waitMs > 0
+    ? setTimeout((): void => {
+      controller.abort(new Error(`CUBE did not begin to answer ${ask.what} within ${String(Math.round(waitMs / 1000))} s`));
+    }, waitMs)
+    : null;
+  let response: Response;
+  try {
+    response = await fetch(address.href, { method: ask.method ?? 'GET', headers, body: ask.body, redirect: 'manual', signal });
+  } finally {
+    // The wait is for the answer to begin; a body that flows is watched for silence instead.
+    if (timer !== null) clearTimeout(timer);
+  }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    await cubeBody_release(response);
+    throw new Error(`CUBE answered ${ask.what} with a redirect (HTTP ${String(response.status)}), which was not followed; ${ask.what} goes only to CUBE's own address, at ${address.origin}`);
+  }
+  return { address, response, request_abort: (reason: Error): void => { controller.abort(reason); } };
+}
+
+/**
+ * Sends one credentialed request and requires a success: a refusal's body
+ * is released and the refusal thrown with its status.
+ *
+ * @param ask - Where, what, the credential and the limits.
+ * @returns CUBE's answer, a success.
+ * @throws {CubeStatusError} When CUBE refuses; also whatever {@link cube_send} throws.
+ *
+ * @example
+ * ```ts
+ * const answer: CubeAnswer = await cube_sendOk({ root, address: 'filebrowser/files/41/', token, what: "the file's listing" });
+ * ```
+ */
+export async function cube_sendOk(ask: CubeAsk): Promise<CubeAnswer> {
+  const answer: CubeAnswer = await cube_send(ask);
+  if (!answer.response.ok) {
+    await cubeBody_release(answer.response);
+    throw new CubeStatusError(`CUBE refused ${ask.what} (HTTP ${String(answer.response.status)})`, answer.response.status);
+  }
+  return answer;
+}
+
+/**
+ * The silence a body has kept, ended when it lasts too long: armed by
+ * `clock_reset`, disarmed by `clock_stop`, abandoning the request when it runs out.
+ */
+interface StallClock {
+  /** Restarts the silence allowed. */
+  readonly clock_reset: () => void;
+  /** Stops watching. */
+  readonly clock_stop: () => void;
+}
+
+/**
+ * Watches a body for silence, abandoning its request when none of it comes
+ * within the time allowed.
+ *
+ * @param answer - The request whose body is watched.
+ * @param stallMs - Silence allowed.
+ * @param what - The request, in an operator's words.
+ * @returns The clock, already running.
+ */
+function stallClock_start(answer: CubeAnswer, stallMs: number, what: string): StallClock {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const watch_stop = (): void => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const watch_reset = (): void => {
+    watch_stop();
+    timer = setTimeout((): void => {
+      answer.request_abort(new Error(`CUBE sent nothing of ${what} for ${String(Math.round(stallMs / 1000))} s`));
+    }, stallMs);
+  };
+  watch_reset();
+  return { clock_reset: (): void => { watch_reset(); }, clock_stop: (): void => { watch_stop(); } };
+}
+
+/**
+ * Reads a body whole, abandoning the request when it falls silent; no
+ * deadline holds over the whole transfer.
+ *
+ * @param answer - CUBE's answer.
+ * @param what - The request, in an operator's words.
+ * @param stallMs - Silence allowed.
+ * @returns The bytes.
+ * @throws {Error} When the body falls silent too long, or the connection fails.
+ *
+ * @example
+ * ```ts
+ * const bytes: ArrayBuffer = await cubeBody_bytes(answer, "the file's bytes");
+ * ```
+ */
+export async function cubeBody_bytes(answer: CubeAnswer, what: string, stallMs: number = BODY_STALL_MS): Promise<ArrayBuffer> {
+  const body: ReadableStream<Uint8Array> | null = answer.response.body;
+  if (body === null) return new ArrayBuffer(0);
+  const reader: ReadableStreamDefaultReader<Uint8Array> = body.getReader();
+  const clock: StallClock = stallClock_start(answer, stallMs, what);
+  const chunks: Uint8Array[] = [];
+  let size: number = 0;
+  try {
+    for (;;) {
+      const read: ReadableStreamReadResult<Uint8Array> = await reader.read();
+      if (read.done) break;
+      clock.clock_reset();
+      chunks.push(read.value);
+      size += read.value.byteLength;
+    }
+  } finally {
+    clock.clock_stop();
+  }
+  const buffer: ArrayBuffer = new ArrayBuffer(size);
+  const whole: Uint8Array = new Uint8Array(buffer);
+  let at: number = 0;
+  for (const chunk of chunks) {
+    whole.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return buffer;
+}
+
+/**
+ * A body as a stream whose cancelling abandons the request: a reader that
+ * stops (a watchdog that fails the stream, an operator who interrupts)
+ * closes CUBE's connection rather than leaving it to drain.
+ *
+ * @param answer - CUBE's answer.
+ * @returns The body, cancelling the request when cancelled.
+ *
+ * @example
+ * ```ts
+ * const body: ReadableStream<Uint8Array> = cubeBody_stream(answer);
+ * ```
+ */
+export function cubeBody_stream(answer: CubeAnswer): ReadableStream<Uint8Array> {
+  const body: ReadableStream<Uint8Array> | null = answer.response.body;
+  if (body === null) return new Blob([]).stream();
+  const reader: ReadableStreamDefaultReader<Uint8Array> = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+      const read: ReadableStreamReadResult<Uint8Array> = await reader.read();
+      if (read.done) controller.close();
+      else controller.enqueue(read.value);
+    },
+    cancel: async (reason: unknown): Promise<void> => {
+      answer.request_abort(reason instanceof Error ? reason : new Error('the reader stopped'));
+      await reader.cancel(reason).catch((): void => undefined);
+    },
+  });
+}

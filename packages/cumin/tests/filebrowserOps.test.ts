@@ -90,55 +90,67 @@ describe('ChRISinode', () => {
   });
 });
 
+/** The stand-in CUBE's fetch, while a test has one. */
+let fetchSpy: jest.SpyInstance | undefined;
+afterEach(() => {
+  fetchSpy?.mockRestore();
+  fetchSpy = undefined;
+});
+
+/**
+ * Stands CUBE in for a file's bytes at its own address.
+ *
+ * @param body - The bytes, or null for CUBE answering 500.
+ */
+function bytes_serve(body: string | null): void {
+  fetchSpy?.mockRestore();
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> =>
+    (body === null ? new Response('no', { status: 500 }) : new Response(Buffer.from(body, 'binary'), { status: 200 })));
+}
+
+/**
+ * A file resource as chrisapi hands one back, its bytes at CUBE's own address.
+ *
+ * @param data - The file's fields.
+ * @param href - The `file_resource` link.
+ * @returns The resource.
+ */
+const fileResource_make = (data: Record<string, unknown> = {}, href: string = 'https://cube/api/v1/files/1/f'): Record<string, unknown> =>
+  ({ data, collection: { items: [{ links: [{ rel: 'file_resource', href }] }] } });
+
+/** A client on CUBE's API root, with the lookups given. */
+const fileClient_make = (lookups: Record<string, unknown>): Record<string, unknown> => ({ url: 'https://cube/api/v1/', auth: { token: 'T' }, ...lookups });
+
 describe('pacsFile_getBlob / pacsFile_getText', () => {
-  const withPacsBlob = (blob: unknown): void => {
-    mockClientGet.mockResolvedValue({
-      getPACSFile: jest.fn(async () => ({ getFileBlob: jest.fn(async () => blob) })),
-    });
+  const withPacsBytes = (body: string | null): void => {
+    bytes_serve(body);
+    mockClientGet.mockResolvedValue(fileClient_make({ getPACSFile: jest.fn(async () => fileResource_make()) }));
   };
 
-  it('preserves binary content from a string response', async () => {
-    withPacsBlob('DICM\x00\x01');
+  it('preserves binary content', async () => {
+    withPacsBytes('DICM\x00\x01\xff');
     const result = await pacsFile_getBlob(1);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.subarray(0, 4).toString('binary')).toBe('DICM');
+    if (result.ok) expect(result.value.toString('binary')).toBe('DICM\x00\x01\xff');
   });
 
-  it('gives a PACS file ten minutes to arrive, not the client\'s 30 s', async () => {
-    const getFileBlob = jest.fn(async () => Buffer.from('DICM'));
-    mockClientGet.mockResolvedValue({ getPACSFile: jest.fn(async () => ({ getFileBlob })) });
-    expect((await pacsFile_getBlob(1)).ok).toBe(true);
-    expect(getFileBlob).toHaveBeenCalledWith(PACS_FILE_FETCH_MS);
+  it('gives CUBE ten minutes to begin sending a PACS file, not the client\'s 30 s', () => {
     expect(PACS_FILE_FETCH_MS).toBe(600_000);
   });
 
-  it('converts ArrayBuffer, Blob and Buffer responses', async () => {
-    withPacsBlob(new TextEncoder().encode('ab').buffer);
-    expect((await pacsFile_getBlob(1)).ok).toBe(true);
-
-    withPacsBlob(new Blob(['bl']));
-    expect((await pacsFile_getBlob(1)).ok).toBe(true);
-
-    withPacsBlob(Buffer.from('bf'));
-    expect((await pacsFile_getBlob(1)).ok).toBe(true);
-  });
-
-  it('errors on unexpected types, missing files, empty blobs and disconnects', async () => {
-    withPacsBlob(42);
+  it('errors on a refused read, missing files and disconnects', async () => {
+    withPacsBytes(null);
     expect((await pacsFile_getBlob(1)).ok).toBe(false);
 
-    mockClientGet.mockResolvedValue({ getPACSFile: jest.fn(async () => null) });
-    expect((await pacsFile_getBlob(1)).ok).toBe(false);
-
-    withPacsBlob(null);
+    mockClientGet.mockResolvedValue(fileClient_make({ getPACSFile: jest.fn(async () => null) }));
     expect((await pacsFile_getBlob(1)).ok).toBe(false);
 
     mockClientGet.mockResolvedValue(null);
     expect((await pacsFile_getBlob(1)).ok).toBe(false);
   });
 
-  it('renders the blob as UTF-8 text', async () => {
-    withPacsBlob('report text');
+  it('renders the bytes as UTF-8 text', async () => {
+    withPacsBytes('report text');
     const result = await pacsFile_getText(1);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value).toBe('report text');
@@ -151,38 +163,32 @@ describe('pacsFile_getBlob / pacsFile_getText', () => {
 });
 
 describe('pipelineFile_getByPath / pipelineFile_getTextByPath', () => {
-  const sourceFileList = (fnames: string[], blob: unknown = 'yaml: content'): Record<string, unknown> => ({
-    getItems: (): unknown[] => fnames.map((fname: string) => ({
-      data: { fname },
-      getFileBlob: jest.fn(async () => blob),
-    })),
+  const sourceFileList = (fnames: string[], href?: string): Record<string, unknown> => ({
+    getItems: (): unknown[] => fnames.map((fname: string) => fileResource_make({ fname }, href)),
   });
+  const withSources = (fnames: string[], href?: string): void => {
+    bytes_serve('yaml: content');
+    mockClientGet.mockResolvedValue(fileClient_make({ getPipelineSourceFiles: jest.fn(async () => sourceFileList(fnames, href)) }));
+  };
 
   it('finds the file by full fname and returns its content', async () => {
-    mockClientGet.mockResolvedValue({
-      getPipelineSourceFiles: jest.fn(async () =>
-        sourceFileList(['PIPELINES/u/other.yml', 'PIPELINES/u/target.yml'])),
-    });
+    withSources(['PIPELINES/u/other.yml', 'PIPELINES/u/target.yml']);
     const result = await pipelineFile_getByPath('/PIPELINES/u/target.yml');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.toString()).toBe('yaml: content');
   });
 
   it('errors when no fname matches', async () => {
-    mockClientGet.mockResolvedValue({
-      getPipelineSourceFiles: jest.fn(async () => sourceFileList(['PIPELINES/u/other.yml'])),
-    });
+    withSources(['PIPELINES/u/other.yml']);
     expect((await pipelineFile_getByPath('/PIPELINES/u/missing.yml')).ok).toBe(false);
     expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('not found'));
   });
 
-  it('errors on a null list, empty blob or disconnect', async () => {
-    mockClientGet.mockResolvedValue({ getPipelineSourceFiles: jest.fn(async () => null) });
+  it('errors on a null list, a blank link or disconnect', async () => {
+    mockClientGet.mockResolvedValue(fileClient_make({ getPipelineSourceFiles: jest.fn(async () => null) }));
     expect((await pipelineFile_getByPath('/x.yml')).ok).toBe(false);
 
-    mockClientGet.mockResolvedValue({
-      getPipelineSourceFiles: jest.fn(async () => sourceFileList(['x.yml'], null)),
-    });
+    withSources(['x.yml'], '');
     expect((await pipelineFile_getByPath('x.yml')).ok).toBe(false);
 
     mockClientGet.mockResolvedValue(null);
@@ -190,9 +196,7 @@ describe('pipelineFile_getByPath / pipelineFile_getTextByPath', () => {
   });
 
   it('returns the content as text', async () => {
-    mockClientGet.mockResolvedValue({
-      getPipelineSourceFiles: jest.fn(async () => sourceFileList(['PIPELINES/u/t.yml'])),
-    });
+    withSources(['PIPELINES/u/t.yml']);
     const result = await pipelineFile_getTextByPath('/PIPELINES/u/t.yml');
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value).toContain('yaml');

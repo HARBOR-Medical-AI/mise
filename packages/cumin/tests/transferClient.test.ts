@@ -40,37 +40,69 @@ const mockClientCreate: jest.Mock = client_create as unknown as jest.Mock;
 
 /** A double of the SDK's client for one user: it records each file looked up and each read of bytes. */
 interface ClientDouble {
+  /** The API root the client was made with. */
+  url: string;
+  /** The client's token. */
+  auth: { token: string };
   /** The ids of the files looked up through it. */
   looked: number[];
   /** The ids of the files whose bytes were read through it. */
   read: number[];
-  /** The SDK's file lookup. */
-  getUserFile: (id: number) => Promise<{ data: { id: number }; getFileBlob: () => Promise<string> }>;
+  /** The SDK's file lookup: the item, its `file_resource` link on CUBE's own origin. */
+  getUserFile: (id: number) => Promise<object>;
 }
+
+/** Every double made, by its token: the transport serves bytes as the double the token names. */
+const doubles: Map<string, { who: string; double: ClientDouble }> = new Map();
 
 /**
  * Makes a client double for a user.
  *
  * @param who - Whose client it is; the bytes it serves say so.
+ * @param token - The token the client carries.
  * @returns The double.
  */
-function double_make(who: string): ClientDouble {
+function double_make(who: string, token: string): ClientDouble {
   const looked: number[] = [];
   const read: number[] = [];
-  return {
+  const double: ClientDouble = {
+    url: 'https://cube/api/v1/',
+    auth: { token },
     looked,
     read,
-    getUserFile: async (id: number) => {
+    getUserFile: async (id: number): Promise<object> => {
       looked.push(id);
-      return { data: { id }, getFileBlob: async (): Promise<string> => { read.push(id); return `file ${String(id)} as served to ${who}`; } };
+      return { data: { id }, collection: { items: [{ links: [{ rel: 'file_resource', href: `https://cube/api/v1/files/${String(id)}/` }] }] } };
     },
   };
+  doubles.set(token, { who, double });
+  return double;
+}
+
+/**
+ * CUBE's bytes, served to whichever double's token asks.
+ *
+ * @param input - The address asked.
+ * @param init - The request.
+ * @returns The bytes, saying whom they were served to.
+ */
+async function bytes_serve(input: unknown, init?: RequestInit): Promise<Response> {
+  const headers: Headers = new Headers(init?.headers);
+  const token: string = (headers.get('Authorization') ?? '').replace(/^Token /, '');
+  const asker: { who: string; double: ClientDouble } | undefined = doubles.get(token);
+  const id: number = Number(/files\/(\d+)\//.exec(String(input))?.[1]);
+  if (asker === undefined) return new Response('', { status: 401 });
+  asker.double.read.push(id);
+  return new Response(`file ${String(id)} as served to ${asker.who}`, { status: 200 });
 }
 
 describe('a transfer is carried by the client of whoever is connected when it is made', () => {
   let errSpy: jest.SpyInstance;
   let logSpy: jest.SpyInstance;
+  let fetchSpy: jest.SpyInstance;
   beforeEach(() => {
+    doubles.clear();
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(bytes_serve);
     jest.clearAllMocks();
     errSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -78,6 +110,7 @@ describe('a transfer is carried by the client of whoever is connected when it is
   afterEach(() => {
     errSpy.mockRestore();
     logSpy.mockRestore();
+    fetchSpy.mockRestore();
   });
 
   it('first, then second, then first again: the last download reaches the first\'s new client, and the second\'s is asked nothing more', async () => {
@@ -90,9 +123,9 @@ describe('a transfer is carried by the client of whoever is connected when it is
     // The session's own connection and its own adapter: the instances every caller shares.
     chrisConnection.init(connectionConfig, storage);
     chrisConnection.loginProbe = async (): Promise<string | null> => null;
-    const first: ClientDouble = double_make('the first');
-    const second: ClientDouble = double_make('the second');
-    const firstAgain: ClientDouble = double_make('the first, again');
+    const first: ClientDouble = double_make('the first', 'FIRST');
+    const second: ClientDouble = double_make('the second', 'SECOND');
+    const firstAgain: ClientDouble = double_make('the first, again', 'FIRST-AGAIN');
     mockClientCreate.mockReturnValueOnce(first).mockReturnValueOnce(second).mockReturnValueOnce(firstAgain);
     const connect = async (user: string, token: string): Promise<void> => {
       mockAuthToken.mockResolvedValue(token);

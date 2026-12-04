@@ -12,6 +12,7 @@ let mockRuntimeOutputData: jest.Mock;
 let mockRuntimeOutputErr: jest.Mock;
 
 jest.mock('@fnndsc/cumin', () => ({
+  authToken_get: (...args: unknown[]): Promise<unknown> => mockGetAuthToken(...args),
   ChRISPlugin: class {
     client_get(): Promise<unknown> { return mockClientGet(); }
     plugin_registerWithAdmin(...args: unknown[]): Promise<unknown> { return mockRegisterWithAdmin(...args); }

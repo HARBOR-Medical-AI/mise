@@ -14,7 +14,7 @@ const mockSearchPeers = jest.fn();
 const mockImport = jest.fn();
 
 jest.mock('@fnndsc/cumin', () => ({
-  Client: { getAuthToken: (...a: unknown[]): unknown => mockAuthToken(...a) },
+  authToken_get: (...a: unknown[]): unknown => mockAuthToken(...a),
   chrisConnection: {
     client_get: (...a: unknown[]): unknown => mockClientGet(...a),
     chrisURL_get: (...a: unknown[]): unknown => mockUrlGet(...a),

@@ -31,16 +31,29 @@ export type TokenMint =
   };
 
 /** The shape of `fetch` this module needs, so a test can stand one in. */
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'manual' }) => Promise<MintAnswer>;
+
+/** An answer to a login: the admin check's answer, with whether it was a success. */
+export type MintAnswer = AdminAnswer & {
+  /** Whether the status was a success (2xx). */
+  ok: boolean;
+};
 
 /**
- * Trades a password for a CUBE token.
+ * Trades a password for a CUBE token. A redirect is not followed, so the
+ * password goes to the one CUBE and nowhere it points (a 307 or 308 would
+ * send the body again); it counts as CUBE not answering, and its body is let
+ * go of.
  *
  * @param cubeUrl - The CUBE API base, trailing slash included.
  * @param username - The operator's CUBE username.
  * @param password - The operator's password; used here and nowhere else.
  * @param fetchLike - The HTTP client; the global `fetch` by default.
  * @returns The token, or the reason there is none.
+ *
+ * @example
+ * const minted = await cubeToken_mint('https://cube.example.org/api/v1/', 'chris', password);
+ * if (minted.token === null) console.error(minted.reason);
  */
 export async function cubeToken_mint(
   cubeUrl: string,
@@ -48,12 +61,13 @@ export async function cubeToken_mint(
   password: string,
   fetchLike: FetchLike = fetch as unknown as FetchLike,
 ): Promise<TokenMint> {
-  let response: { ok: boolean; status: number; json(): Promise<unknown> };
+  let response: MintAnswer;
   try {
     response = await fetchLike(`${cubeUrl}auth-token/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
+      redirect: 'manual',
     });
   } catch (error: unknown) {
     // fetch nests the network's word under `cause`: an untrusted certificate
@@ -62,11 +76,16 @@ export async function cubeToken_mint(
     if (failure.kind === 'tls' || failure.kind === 'network') return { token: null, why: 'unavailable', reason: loginFailure_lines(failure, cubeUrl).join(' ') };
     return { token: null, why: 'unavailable', reason: `CUBE unreachable: ${error instanceof Error ? error.message : String(error)}` };
   }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch((): void => undefined);
+    return { token: null, why: 'unavailable', reason: `CUBE answered ${String(response.status)}, a redirect the password is not sent on to` };
+  }
   if (!response.ok) {
+    await response.body?.cancel().catch((): void => undefined);
     // CUBE says 400 to a name and password it does not know, and 401 or 403 to one it will not let in: those
     // are verdicts on the credentials. Anything else is CUBE's own trouble, and says nothing of the password.
     const rejected: boolean = response.status === 400 || response.status === 401 || response.status === 403;
-    return { token: null, why: rejected ? 'rejected' : 'unavailable', reason: response.status === 400 || response.status === 401 ? 'CUBE refused the login' : `CUBE answered ${response.status}` };
+    return { token: null, why: rejected ? 'rejected' : 'unavailable', reason: response.status === 400 || response.status === 401 ? 'CUBE refused the login' : `CUBE answered ${String(response.status)}` };
   }
   const body: unknown = await response.json();
   const token: unknown = typeof body === 'object' && body !== null ? (body as { token?: unknown }).token : undefined;

@@ -10,10 +10,12 @@
 import {
   items_get,
   itemData_get,
+  sdkFile_guard,
   type Client,
   type PipelineSourceFile,
   type PipelineSourceFileList,
   shape_build,
+  shape_object,
   type Shape,
 } from "../chrisapi/adapter.js";
 import { chrisConnection } from "../connect/chrisConnection.js";
@@ -25,8 +27,8 @@ interface PipelineSourceFileData {
   fname: string;
 }
 
-/** A pipeline source file resource: its blob is fetched by calling it. */
-const SOURCE_FILE_SHAPE: Shape<PipelineSourceFile> = shape_build<PipelineSourceFile>('a pipeline source file')(['getFileBlob', 'function']);
+/** A pipeline source file resource: its bytes are read through the guarded request, never its own `getFileBlob`. */
+const SOURCE_FILE_SHAPE: Shape<PipelineSourceFile> = shape_object<PipelineSourceFile>('a pipeline source file');
 
 /** Its data: the name is only compared, so nothing in it is read without a check. */
 const SOURCE_FILE_DATA_SHAPE: Shape<PipelineSourceFileData> = shape_build<PipelineSourceFileData>('a pipeline source file')(
@@ -93,29 +95,9 @@ export async function pipelineFile_getByPath(filePath: string): Promise<Result<B
     }
 
     const pipelineSourceFile: PipelineSourceFile = matchingPipelineFiles[0]!;
-    const blob: unknown = await pipelineSourceFile.getFileBlob();
-
-    if (!blob) {
-      errorStack.stack_push("error", `Pipeline source file ${filePath} exists but returned no content/blob.`);
-      return Err();
-    }
-
-    // Convert blob to Buffer (handle different blob types)
-    let buffer: Buffer;
-    if (typeof blob === "string") {
-      buffer = Buffer.from(blob);
-    } else if (blob instanceof ArrayBuffer) {
-      buffer = Buffer.from(blob);
-    } else if (blob instanceof Blob) {
-      const arrayBuffer: ArrayBuffer = await blob.arrayBuffer();
-      buffer = Buffer.from(arrayBuffer);
-    } else if (Buffer.isBuffer(blob)) {
-      buffer = blob;
-    } else {
-      throw new Error(`Unexpected blob type for pipeline file: ${typeof blob}`);
-    }
-
-    return Ok(buffer);
+    // Read through cumin's guarded request, never chrisapi's, which sends the token wherever CUBE's link points.
+    const bytes: ArrayBuffer = await sdkFile_guard(client, pipelineSourceFile).getFileBlob();
+    return Ok(Buffer.from(bytes));
 
   } catch (error: unknown) {
     const msg: string = error instanceof Error ? error.message : String(error);

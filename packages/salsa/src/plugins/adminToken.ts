@@ -19,11 +19,11 @@
  *
  * Credentials that are not complete are not traded at all: the caller goes on to register without waiting.
  *
- * Dependencies: `@fnndsc/cumin` (the plugin group's client, `Client.getAuthToken`, the error stack).
+ * Dependencies: `@fnndsc/cumin` (the plugin group's client, `authToken_get`, which follows no redirect with the password, the error stack).
  *
  * @module
  */
-import { ChRISPlugin, Client, errorStack } from '@fnndsc/cumin';
+import { authToken_get, ChRISPlugin, errorStack, type Client } from '@fnndsc/cumin';
 
 import type { AdminCredentials } from './store_import.js';
 
@@ -76,7 +76,7 @@ export async function adminToken_fetch(chrisPlugin: ChRISPlugin, adminCreds: Adm
   if (client) {
     const authUrl: string = client.url + 'auth-token/';
     try {
-      const token: string = await Client.getAuthToken(
+      const token: string = await authToken_get(
         authUrl,
         adminCreds.username,
         adminCreds.password

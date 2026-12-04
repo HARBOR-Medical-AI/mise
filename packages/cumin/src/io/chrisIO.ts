@@ -27,6 +27,7 @@ import {
   itemData_get,
   resource_call,
   resource_invoke,
+  sdkFile_guard,
   type FileBytesSource,
   type Client,
   type FileBrowserFolder,
@@ -59,20 +60,6 @@ const USER_FILE_DATA_SHAPE: Shape<UserFileData> = shape_build<UserFileData>('a f
 
 /** A file resource that can be downloaded: its bytes are fetched by calling it, as a stream or as a blob. */
 const DOWNLOADABLE_FILE_SHAPE: Shape<UserFile> = shape_build<UserFile>('a file resource')(['getFileStream', 'function'], ['getFileBlob', 'function']);
-
-/**
- * UserFile with data property.
- */
-interface UserFileWithData extends UserFile {
-  data: UserFileData;
-}
-
-/**
- * UserFile with getFileStream method.
- */
-interface UserFileWithStream extends UserFile {
-  getFileStream(timeout?: number): Promise<FileStreamResponse>;
-}
 
 /**
  * Response from getFileStream method.
@@ -112,9 +99,11 @@ function httpStatus_extract(error: unknown): number | null {
 /** What a lookup of a file's resource found: the resource, or none and what CUBE refused it with. */
 interface FileLookup {
   /** The file's resource, or null when no collection this client can read holds it. */
-  file: UserFile | FileBytesSource | null;
+  file: FileBytesSource | null;
   /** The HTTP status CUBE refused the lookup with, when it gave one. */
   refusal: number | null;
+  /** Why the last way of asking was refused when CUBE gave no status (an address held back, a redirect not followed). */
+  reason?: string;
 }
 
 /**
@@ -129,22 +118,6 @@ function streamSize_read(response: FileStreamResponse): number | undefined {
     response.headers?.["content-length"] ||
     response.headers?.["Content-Length"];
   return typeof lengthHeader === "string" ? parseInt(lengthHeader, 10) : undefined;
-}
-
-/**
- * A file's bytes, from every shape the resources give them in: text, a
- * Buffer or other byte view, an ArrayBuffer, a Blob. A view is kept, not
- * copied.
- *
- * @param blob - What the resource gave.
- * @returns The bytes, or null for a shape none of those.
- */
-async function blobBytes_read(blob: unknown): Promise<Uint8Array | null> {
-  if (typeof blob === "string") return new TextEncoder().encode(blob);
-  if (blob instanceof Uint8Array) return blob;
-  if (blob instanceof ArrayBuffer) return new Uint8Array(blob);
-  if (blob instanceof Blob) return new Uint8Array(await blob.arrayBuffer());
-  return null;
 }
 
 /**
@@ -255,7 +228,8 @@ export class ChrisIO {
     let refusal: number | null = null;
     try {
       const userFile: UserFile | null = await client.getUserFile(fileId);
-      if (userFile) return { file: userFile, refusal: null };
+      // Its bytes are read through cumin's guarded request, never chrisapi's, which follows CUBE's link anywhere.
+      if (userFile) return { file: sdkFile_guard(client, userFile), refusal: null };
     } catch (error: unknown) {
       // A refusal is not an absence. CUBE answers 403 for a file this
       // identity may see listed but not read — the shape a shared feed
@@ -265,17 +239,22 @@ export class ChrisIO {
     }
     try {
       const pacsFile: UserFile | null = await resource_call(client, shape_nullable(DOWNLOADABLE_FILE_SHAPE), 'getPACSFile', fileId);
-      if (pacsFile) return { file: pacsFile, refusal: null };
+      if (pacsFile) return { file: sdkFile_guard(client, pacsFile), refusal: null };
     } catch (error: unknown) {
       refusal ??= httpStatus_extract(error);
     }
     // A file in a feed shared with this identity: CUBE serves it through
     // the file browser while `/userfiles/` answers 403.
+    let reason: string | undefined;
     try {
       const shared: FileBytesSource | null = await filebrowserFile_get(client, fileId);
       if (shared) return { file: shared, refusal: null };
     } catch (error: unknown) {
-      refusal ??= httpStatus_extract(error);
+      // A status CUBE gave earlier (the 403 of `/userfiles/`) stays the reason: a fallback refused for its own
+      // cause does not replace it.
+      const status: number | null = httpStatus_extract(error);
+      refusal ??= status;
+      if (status === null && error instanceof Error) reason = error.message;
     }
     // The client answers a refusal with null as readily as it does an
     // absence, so neither branch above necessarily carries a status. Ask
@@ -283,7 +262,7 @@ export class ChrisIO {
     // only: an operator told "not found" about a file they can see listed
     // will go looking for the wrong problem.
     refusal ??= await this.fileStatus_probe(client, fileId);
-    return { file: null, refusal };
+    return refusal === null && reason !== undefined ? { file: null, refusal, reason } : { file: null, refusal };
   }
 
   /**
@@ -306,9 +285,10 @@ export class ChrisIO {
    *
    * @param fileId - The file the operator asked for.
    * @param refusal - The status CUBE refused that lookup with, when it gave one.
+   * @param reason - Why the lookup was refused when CUBE gave no status.
    * @returns A sentence naming what CUBE actually answered.
    */
-  private fileRefusal_describe(fileId: number, refusal: number | null): string {
+  private fileRefusal_describe(fileId: number, refusal: number | null, reason?: string): string {
     if (refusal === 403) {
       return `File ID ${fileId}: CUBE refused access (403). It is listed but not readable by this identity — a feed shared with you grants the listing, not the contents.`
     }
@@ -318,6 +298,7 @@ export class ChrisIO {
     if (refusal !== null) {
       return `File ID ${fileId} could not be read: CUBE answered ${refusal}.`;
     }
+    if (reason !== undefined) return `File ID ${fileId} could not be read: ${reason}.`;
     return `File ID ${fileId} is not in the file collections this client can read.`;
   }
 
@@ -332,12 +313,12 @@ export class ChrisIO {
 
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
+      const userFile: FileBytesSource | null = looked.file;
 
       if (!userFile) {
         errorStack.stack_push(
           "error",
-          this.fileRefusal_describe(fileId, looked.refusal)
+          this.fileRefusal_describe(fileId, looked.refusal, looked.reason)
         );
         return Err();
       }
@@ -345,7 +326,7 @@ export class ChrisIO {
       // No deadline on the transfer (chrisapi's default is 30 s, which a
       // large file's wait for its first byte alone can exceed): a watchdog
       // fails the stream when it falls silent instead, and says so.
-      const response: FileStreamResponse = await (userFile as UserFileWithStream).getFileStream(0);
+      const response: FileStreamResponse = await userFile.getFileStream(0);
       if (!response || response.data === undefined) {
         errorStack.stack_push("error", `File ID ${fileId} returned no data.`);
         return Err();
@@ -361,7 +342,7 @@ export class ChrisIO {
       return Ok({
         stream: watched,
         size: Number.isFinite(size) ? size : undefined,
-        filename: ((name: unknown): string | undefined => (typeof name === 'string' ? name : undefined))((userFile as UserFileWithData).data?.fname),
+        filename: ((name: unknown): string | undefined => (typeof name === 'string' ? name : undefined))(userFile.data.fname),
       });
     } catch (error: unknown) {
       const msg: string = error instanceof Error ? error.message : String(error);
@@ -384,8 +365,8 @@ export class ChrisIO {
     if (!client) return null;
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
-      const fsize: unknown = (userFile as UserFileWithData | null)?.data?.fsize;
+      const userFile: FileBytesSource | null = looked.file;
+      const fsize: unknown = userFile?.data.fsize;
       return typeof fsize === "number" ? fsize : null;
     } catch {
       return null;
@@ -407,24 +388,16 @@ export class ChrisIO {
 
     try {
       const looked: FileLookup = await this.downloadableFile_get(client, fileId);
-      const userFile: UserFile | FileBytesSource | null = looked.file;
+      const userFile: FileBytesSource | null = looked.file;
 
       if (!userFile) {
         // This is a common case: the file ID was scraped from a listing, but
         // the file itself is not retrievable (e.g. 404, or permissions)
-        errorStack.stack_push("error", this.fileRefusal_describe(fileId, looked.refusal));
+        errorStack.stack_push("error", this.fileRefusal_describe(fileId, looked.refusal, looked.reason));
         return null;
       }
 
-      const blob: unknown = await userFile.getFileBlob();
-      if (!blob) {
-         errorStack.stack_push("error", `File ID ${fileId} exists but returned no content/blob.`);
-         return null;
-      }
-
-      const bytes: Uint8Array | null = await blobBytes_read(blob);
-      if (bytes === null) throw new Error(`Unexpected blob type: ${typeof blob}`);
-      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return Buffer.from(await userFile.getFileBlob());
     } catch (error: unknown) {
       // Catch network errors, timeouts, or specific API error messages
       const msg: string = error instanceof Error ? error.message : String(error);

@@ -11,19 +11,7 @@
 
 import { Readable } from 'node:stream';
 import { filebrowserFile_get, type Client, type FileBytesSource } from '../src/chrisapi/adapter';
-
-/** One request the transport was handed: where it went, and the token it carried. */
-interface Seen {
-  readonly url: string;
-  readonly authorization: string | null;
-}
-
-/** What one address answers with. */
-interface Answer {
-  readonly status: number;
-  readonly location?: string;
-  readonly body?: string;
-}
+import { cubeTransport_make, type Answer, type CubeTransport, type Seen } from './cubeTransport';
 
 const ROOT: string = 'https://cube/api/v1/';
 const LISTING: string = `${ROOT}filebrowser/files/41/`;
@@ -33,6 +21,18 @@ let seen: Seen[] = [];
 const fetchReal: typeof fetch = global.fetch;
 
 /**
+ * The shared transport, its requests written to `seen`.
+ *
+ * @param answers - What each address answers with; anything else answers 404.
+ * @returns The transport's fetch.
+ */
+function transport_make(answers: Readonly<Record<string, Answer>>): typeof fetch {
+  const transport: CubeTransport = cubeTransport_make(answers);
+  seen = transport.seen;
+  return transport.fetch;
+}
+
+/**
  * A listing naming the file's bytes at an address.
  *
  * @param href - The `file_resource` link.
@@ -40,25 +40,6 @@ const fetchReal: typeof fetch = global.fetch;
  */
 function listing_make(href: string): string {
   return JSON.stringify({ collection: { items: [{ data: [{ name: 'fname', value: 'report.txt' }, { name: 'fsize', value: 5 }], links: [{ rel: 'file_resource', href }] }] } });
-}
-
-/**
- * A transport answering each address as given, following a redirect as fetch does unless asked not to.
- *
- * @param answers - What each address answers with; anything else answers 404.
- * @returns The transport.
- */
-function transport_make(answers: Readonly<Record<string, Answer>>): typeof fetch {
-  const send = async (url: string, init: RequestInit = {}, hops: number = 0): Promise<Response> => {
-    const headers: Headers = new Headers(init.headers);
-    seen.push({ url, authorization: headers.get('Authorization') });
-    const answer: Answer = answers[url] ?? { status: 404, body: '{"detail":"Not found."}' };
-    if (answer.location !== undefined && init.redirect !== 'manual' && hops < 5) {
-      return send(new URL(answer.location, url).href, init, hops + 1);
-    }
-    return new Response(answer.body ?? null, { status: answer.status, headers: answer.location === undefined ? {} : { Location: answer.location } });
-  };
-  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => send(String(input), init)) as typeof fetch;
 }
 
 /**

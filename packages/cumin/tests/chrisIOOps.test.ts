@@ -210,32 +210,44 @@ describe('folder_deleteByPath', () => {
   });
 });
 
+/**
+ * A client whose user file chrisapi finds, its bytes at CUBE's own address,
+ * which the stand-in CUBE answers with `body`.
+ *
+ * @param body - The bytes, or null for CUBE answering 500.
+ * @param data - The file's fields.
+ * @returns The client.
+ */
+function bytesClient_make(body: string | null, data: Record<string, unknown> = { fname: 'home/chris/a.txt' }): Record<string, unknown> {
+  fetchSpy?.mockRestore();
+  fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> =>
+    (body === null ? new Response('no', { status: 500 }) : new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })));
+  const userFile: Record<string, unknown> = { data, collection: { items: [{ links: [{ rel: 'file_resource', href: 'https://cube/api/v1/files/1/a.txt' }] }] } };
+  return { ...rootClient(), getUserFile: jest.fn(async () => userFile) };
+}
+
 describe('file_downloadStream', () => {
   it('returns the stream with size and filename', async () => {
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({
-        data: { fname: 'home/chris/a.txt' },
-        getFileStream: jest.fn(async () => ({ data: 'STREAM', headers: { 'content-length': '42' } })),
-      })),
-    });
+    mockClientGet.mockResolvedValue(bytesClient_make('hello'));
     const result = await io().file_downloadStream(1);
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value).toEqual({ stream: 'STREAM', size: 42, filename: 'home/chris/a.txt' });
+    if (!result.ok) return;
+    expect(result.value.size).toBe(5);
+    expect(result.value.filename).toBe('home/chris/a.txt');
+    const chunks: Buffer[] = [];
+    for await (const chunk of result.value.stream as AsyncIterable<Uint8Array>) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).toString()).toBe('hello');
   });
 
-  it('errors on a missing file, empty response, or thrown fetch', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => null) });
+  it('errors on a missing file, or a refused read', async () => {
+    mockClientGet.mockResolvedValue({ ...rootClient(), getUserFile: jest.fn(async () => null), getPACSFile: jest.fn(async () => null) });
+    fetchSpy?.mockRestore();
+    fetchSpy = jest.spyOn(global, 'fetch').mockImplementation(async (): Promise<Response> => new Response(null, { status: 404 }));
     expect((await io().file_downloadStream(1)).ok).toBe(false);
 
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileStream: jest.fn(async () => ({})) })),
-    });
+    mockClientGet.mockResolvedValue(bytesClient_make(null));
     expect((await io().file_downloadStream(1)).ok).toBe(false);
-
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileStream: jest.fn(async () => { throw new Error('x'); }) })),
-    });
-    expect((await io().file_downloadStream(1)).ok).toBe(false);
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('HTTP 500'));
   });
 
   it('errors when not connected', async () => {
@@ -245,44 +257,20 @@ describe('file_downloadStream', () => {
 });
 
 describe('file_download', () => {
-  const withBlob = (blob: unknown): void => {
-    mockClientGet.mockResolvedValue({
-      getUserFile: jest.fn(async () => ({ getFileBlob: jest.fn(async () => blob) })),
-    });
-  };
-
-  it('converts a string blob to a Buffer', async () => {
-    withBlob('hello');
+  it('reads the bytes into a Buffer', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make('hello'));
     expect((await io().file_download(1))?.toString()).toBe('hello');
   });
 
-  it('passes a Buffer through', async () => {
-    withBlob(Buffer.from('buf'));
-    expect((await io().file_download(1))?.toString()).toBe('buf');
+  it('reads an empty file as empty', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make(''));
+    expect((await io().file_download(1))?.length).toBe(0);
   });
 
-  it('converts an ArrayBuffer', async () => {
-    withBlob(new TextEncoder().encode('ab').buffer);
-    expect((await io().file_download(1))?.toString()).toBe('ab');
-  });
-
-  it('converts a Blob', async () => {
-    withBlob(new Blob(['bl']));
-    expect((await io().file_download(1))?.toString()).toBe('bl');
-  });
-
-  it('rejects an unexpected blob type', async () => {
-    withBlob(42);
+  it('returns null for a refused read, saying why', async () => {
+    mockClientGet.mockResolvedValue(bytesClient_make(null));
     expect(await io().file_download(1)).toBeNull();
-    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Unexpected blob type'));
-  });
-
-  it('returns null for a missing file or empty blob', async () => {
-    mockClientGet.mockResolvedValue({ getUserFile: jest.fn(async () => null) });
-    expect(await io().file_download(1)).toBeNull();
-
-    withBlob(null);
-    expect(await io().file_download(1)).toBeNull();
+    expect(pushSpy).toHaveBeenCalledWith('error', expect.stringContaining('Download failed for file 1'));
   });
 });
 

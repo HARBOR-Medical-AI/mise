@@ -75,6 +75,11 @@ export const httpGet_default: HttpGet = async (url: string, auth: { user: string
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (auth !== null) headers['Authorization'] = `Basic ${Buffer.from(`${auth.user}:${auth.password}`).toString('base64')}`;
     const response: Response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+    // A redirect is never followed with the credentials: its status is answered and its body let go.
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      return { status: response.status, body: null };
+    }
     let body: unknown = null;
     try { body = await response.json(); } catch { body = null; }
     return { status: response.status, body };
@@ -92,6 +97,36 @@ export const httpGet_default: HttpGet = async (url: string, auth: { user: string
 function page_read(body: unknown): { results: unknown[]; next: string | null } {
   const record: Record<string, unknown> = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {};
   return { results: Array.isArray(record['results']) ? record['results'] : [], next: typeof record['next'] === 'string' ? record['next'] : null };
+}
+
+/**
+ * The address of the next page on the configured origin: only the path and
+ * query of the link CUBE returned are kept, set on a copy of the API root, so
+ * the admin's credentials never go to another host.
+ *
+ * @param api - CUBE's API root, ending in `/`.
+ * @param next - The next page's address as CUBE returned it.
+ * @returns The address on the API root's origin, or null when it would leave that origin or carry credentials.
+ *
+ * @example
+ * pageNext_resolve('https://cube.example.org/api/v1/', 'http://cube.example.org/api/v1/groups/?offset=100');
+ * // 'https://cube.example.org/api/v1/groups/?offset=100'
+ */
+export function pageNext_resolve(api: string, next: string): string | null {
+  let base: URL;
+  let returned: URL;
+  try {
+    base = new URL(api);
+    returned = new URL(next, api);
+  } catch {
+    return null;
+  }
+  const resolved: URL = new URL(base.toString());
+  resolved.pathname = returned.pathname;
+  resolved.search = returned.search;
+  resolved.hash = '';
+  if (resolved.origin !== base.origin || resolved.username !== '' || resolved.password !== '') return null;
+  return resolved.toString();
 }
 
 /**
@@ -113,7 +148,10 @@ async function pages_walk(api: string, first: string, auth: { user: string; pass
     results.push(...read.results);
     // CUBE names its next page by the address it was asked at, which behind the proxy may be plain http: the path is
     // kept and the origin is the one the public reaches.
-    next = read.next === null ? null : new URL(`${new URL(read.next).pathname}${new URL(read.next).search}`, api).toString();
+    if (read.next === null) { next = null; continue; }
+    const resolved: string | null = pageNext_resolve(api, read.next);
+    if (resolved === null) return { why: `CUBE named a next page off its own origin: ${read.next}` };
+    next = resolved;
   }
   return { results };
 }

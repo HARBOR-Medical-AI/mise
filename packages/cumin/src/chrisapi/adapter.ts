@@ -21,6 +21,16 @@
 
 import { Readable } from 'node:stream';
 
+import {
+  cube_send,
+  cube_sendOk,
+  cubeAddress_hold,
+  cubeBody_bytes,
+  cubeBody_stream,
+  CubeStatusError,
+  HEADER_WAIT_MS,
+  type CubeAnswer,
+} from './cubeRequest.js';
 import { pace_isPageMethod, pace_note } from './pace.js';
 import { rows_check, shape_object, ShapeError, type Shape } from './shape.js';
 import Client, { ListResource, PACSRetrieve, Request } from '@fnndsc/chrisapi';
@@ -85,14 +95,42 @@ export interface ClientAuth {
  * @param user - Username to authenticate as.
  * @param password - Password for the user.
  * @returns The bearer token string.
- * @throws {Error} Propagates chrisapi/network errors (e.g. bad credentials).
+ * @throws {CubeStatusError} When CUBE refuses the login (its status and reason on the error).
+ * @throws {Error} When CUBE answers with a redirect (the password is never
+ *   sent on: a 307 or 308 would resend it), gives no token, or the network
+ *   fails (fetch's error, carrying its cause).
+ *
+ * @example
+ * ```ts
+ * const token: string = await authToken_get('https://cube/api/v1/auth-token/', 'ada', 'pw');
+ * ```
  */
 export async function authToken_get(
   authUrl: string,
   user: string,
   password: string,
 ): Promise<string> {
-  return Client.getAuthToken(authUrl, user, password);
+  const answer: CubeAnswer = await cube_send({
+    root: new URL(authUrl),
+    address: authUrl,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: user, password }),
+    accept: 'application/json',
+    what: 'the login',
+  });
+  const text: string = await answer.response.text();
+  if (!answer.response.ok) {
+    throw new CubeStatusError(`CUBE refused the login (HTTP ${String(answer.response.status)}): ${refusalReason_extract(text)}`, answer.response.status);
+  }
+  let token: unknown = null;
+  try {
+    token = Reflect.get(JSON.parse(text) as object, 'token');
+  } catch {
+    token = null;
+  }
+  if (typeof token !== 'string' || token === '') throw new Error('CUBE answered the login without a token');
+  return token;
 }
 
 /**
@@ -180,24 +218,78 @@ export function client_authGet(client: Client): ClientAuth {
   return (client as unknown as { auth: ClientAuth }).auth;
 }
 
+/** The slice of a chrisapi client that holds its administrative address once learnt. */
+interface AdminUrlHolder {
+  /** The administrative address, once learnt. */
+  adminUrl?: string;
+}
+
+/** One link of CUBE's API root. */
+interface RootLink {
+  /** What the link is (`admin`, ...). */
+  readonly rel?: unknown;
+  /** Where it points. */
+  readonly href?: unknown;
+}
+
+/** CUBE's API root, as much of it as is read: its links. */
+interface RootDocument {
+  /** The Collection+JSON collection. */
+  readonly collection?: {
+    /** The root's links. */
+    readonly links?: readonly RootLink[];
+  };
+}
+
+/** Where a client's credentialed requests go: its API root, and its token. */
+interface ClientPlace {
+  /** The API root the client was made with. */
+  readonly root: URL;
+  /** The client's token. */
+  readonly token: string;
+}
+
 /**
- * Resolves the admin URL of a client, populating client URLs if needed.
+ * Resolves the admin URL of a client: the one it holds, or the `admin` link
+ * its API root advertises, read through the one guarded request (held to
+ * the root's origin, following no redirect) rather than chrisapi's root
+ * read, which follows redirects with the token. The link itself is held to
+ * the root's origin when a request is sent there.
  *
  * Non-admin users have no admin link; for them this resolves to null.
  *
  * @param client - A connected chrisapi Client.
  * @returns The admin URL string, or null when the user has no admin access.
+ *
+ * @example
+ * ```ts
+ * const adminUrl: string | null = await client_adminUrlEnsure(client); // 'https://cube/chris-admin/api/v1/' for an admin
+ * ```
  */
 export async function client_adminUrlEnsure(client: Client): Promise<string | null> {
-  const slice: { adminUrl?: string; setUrls?: () => Promise<void> } =
-    client as unknown as { adminUrl?: string; setUrls?: () => Promise<void> };
-  if (!slice.adminUrl && typeof slice.setUrls === 'function') {
-    // Deliberate absorption: setUrls failing and "no admin link" have the
-    // same meaning for this probe (no admin access), and callers surface the
-    // null with their own authorization message.
-    await slice.setUrls().catch(() => undefined);
+  const slice: AdminUrlHolder = client as unknown as AdminUrlHolder;
+  if (slice.adminUrl) return slice.adminUrl;
+  const root: URL | null = apiRoot_read(client);
+  if (root === null) return null;
+  try {
+    const answer: CubeAnswer = await cube_sendOk({
+      root,
+      address: '?limit=1',
+      token: client_authGet(client).token,
+      headerWaitMs: FEED_LIST_TIMEOUT_MS,
+      what: 'the API root',
+    });
+    const document = JSON.parse(await answer.response.text()) as RootDocument;
+    const href: unknown = document.collection?.links?.find((link: RootLink): boolean => link.rel === 'admin')?.href;
+    if (typeof href !== 'string' || href === '') return null;
+    slice.adminUrl = href;
+    return href;
+  } catch {
+    // Deliberate absorption: a root that cannot be read and "no admin link"
+    // have the same meaning for this probe (no admin access), and callers
+    // surface the null with their own authorization message.
+    return null;
   }
-  return slice.adminUrl ?? null;
 }
 
 /**
@@ -223,22 +315,6 @@ export function apiRoot_read(client: Client): URL | null {
     return root;
   } catch {
     return null;
-  }
-}
-
-/**
- * Refuses an answer that is a redirect: a request carrying the token goes to
- * one address of CUBE's own and is never sent on, so a redirect is not
- * followed (the request asked for `redirect: 'manual'`) and ends it.
- *
- * @param response - What CUBE answered.
- * @param what - The request, in an operator's words (`the upload`).
- * @param origin - CUBE's own origin, which the request went to.
- * @throws {Error} When the answer is a redirect; its target is never named, as it may carry a user, a query or a fragment.
- */
-function redirectAnswer_refuse(response: Response, what: string, origin: string): void {
-  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-    throw new Error(`CUBE answered ${what} with a redirect (HTTP ${String(response.status)}), which was not followed; ${what} goes only to CUBE's own address, at ${origin}`);
   }
 }
 
@@ -305,7 +381,8 @@ interface AdminTemplateField {
 
 /**
  * One administrative request, with the client's token, at an address held
- * to CUBE's own origin, following no redirect.
+ * to CUBE's own origin, following no redirect, through the one guarded
+ * request (CUBE's answer must begin within its bounded wait).
  *
  * Sent directly rather than through chrisapi's Request: that follows
  * redirects, and on a refusal whose body is not Collection+JSON (Django
@@ -320,11 +397,9 @@ interface AdminTemplateField {
  */
 async function admin_send(client: Client, path: string, init: AdminInit): Promise<AdminAnswer> {
   const address: URL = await adminAddress_build(client, path);
-  const headers: Headers = new Headers(init.headers);
-  headers.set('Authorization', `Token ${client_authGet(client).token}`);
-  headers.set('Accept', 'application/vnd.collection+json');
-  const response: Response = await fetch(address.href, { method: init.method, headers, body: init.body, redirect: 'manual' });
-  redirectAnswer_refuse(response, 'the administrative request', address.origin);
+  const what: string = 'the administrative request';
+  const answer: CubeAnswer = await cube_send({ ...clientPlace_read(client, what), address, method: init.method, body: init.body, headers: init.headers, what });
+  const { response } = answer;
   return { url: address.href, status: response.status, ok: response.ok, text: await response.text() };
 }
 
@@ -479,24 +554,26 @@ function fetchUnsent_is(error: unknown): boolean {
  */
 export async function client_userFileUpload(client: Client, upload: UserFileUpload, sent?: () => void): Promise<Record<string, unknown>> {
   if (upload.url === null) throw new Error("no address of CUBE's own can be built for the upload; nothing was asked");
+  const what: string = 'the upload';
+  const place: ClientPlace = clientPlace_read(client, what);
+  // Held before anything is asked, so a refused address is never told as sent.
+  const address: URL = cubeAddress_hold(upload.url, place.root, what);
   const form: FormData = new FormData();
   form.append('upload_path', upload.uploadPath);
   form.append('fname', upload.file);
-  const headers: Headers = new Headers();
-  headers.set('Authorization', `Token ${client_authGet(client).token}`);
-  headers.set('Accept', 'application/vnd.collection+json');
   if (upload.stillCurrent !== undefined && !await upload.stillCurrent()) {
     throw new Error('the connection to CUBE changed after the place was proved; nothing was asked');
   }
-  let response: Response;
+  let answer: CubeAnswer;
   try {
-    response = await fetch(upload.url, { method: 'POST', headers, body: form, redirect: 'manual', signal: upload.signal });
+    // No wait on the answer: CUBE answers once the whole file arrived, and its reads are watched for stalls.
+    answer = await cube_send({ ...place, address, method: 'POST', body: form, headerWaitMs: 0, signal: upload.signal, what });
   } catch (error: unknown) {
     if (!fetchUnsent_is(error)) sent?.();
     throw error;
   }
   sent?.();
-  redirectAnswer_refuse(response, 'the upload', new URL(upload.url).origin);
+  const { response } = answer;
   const text: string = await response.text();
   if (!response.ok) throw new Error(`CUBE refused the upload (HTTP ${response.status}): ${refusalReason_extract(text)}`);
   return collectionItemFields_decode(text);
@@ -791,84 +868,153 @@ export async function pacsRetrieve_deleteByUrl(
  * @property data - The file's fields (`fname`, `fsize`, ...).
  */
 export interface FileBytesSource {
+  /** The file's fields. */
   data: Record<string, unknown>;
-  getFileStream(timeout?: number): Promise<unknown>;
-  getFileBlob(timeout?: number): Promise<unknown>;
-}
-
-/** A refusal from CUBE that carries its HTTP status, where the file lookup reads it. */
-class CubeStatusError extends Error {
-  /** The HTTP status CUBE refused with. */
-  readonly status: number;
-
-  /**
-   * @param message - What was refused, in an operator's words.
-   * @param status - The HTTP status CUBE refused with.
-   */
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'CubeStatusError';
-    this.status = status;
-  }
-}
-
-/** One request for a file's listing or its bytes, with the client's token. */
-interface FileAsk {
-  /** The address, already held to CUBE's own origin. */
-  readonly address: URL;
-  /** The media type asked for. */
-  readonly accept: string;
-  /** Milliseconds before the request is abandoned; 0 for no deadline. */
-  readonly timeout: number;
-  /** The request, in an operator's words (`the file's bytes`). */
-  readonly what: string;
+  /** The bytes as a stream; the timeout, when given and not 0, is how long CUBE may take to begin. */
+  getFileStream(timeout?: number): Promise<FileBytesStream>;
+  /** The bytes whole; the timeout, when given and not 0, is how long CUBE may take to begin. */
+  getFileBlob(timeout?: number): Promise<ArrayBuffer>;
 }
 
 /**
- * One GET of a file's listing or bytes, with the client's token, following
- * no redirect: chrisapi's Request follows them, and the token would go on
- * to wherever CUBE, or anything between, pointed.
+ * A file's bytes as a Node stream, and the size CUBE declared for them when it did.
+ *
+ * @example
+ * ```ts
+ * const answer: FileBytesStream = await file.getFileStream(0); // answer.headers['content-length'] === '5'
+ * ```
+ */
+export interface FileBytesStream {
+  /** The bytes; destroying the stream abandons the request. */
+  readonly data: unknown;
+  /** `content-length`, when CUBE sent it. */
+  readonly headers: Record<string, string>;
+}
+
+/** One field of a listed item. */
+interface FileItemField {
+  /** The field's name (`fname`, `fsize`, ...). */
+  readonly name: string;
+  /** Its value. */
+  readonly value: unknown;
+}
+
+/** One link of a listed item. */
+interface FileItemLink {
+  /** What the link is (`file_resource`, ...). */
+  readonly rel: string;
+  /** Where it points, as CUBE gave it. */
+  readonly href: unknown;
+}
+
+/** A file item as CUBE lists it: its fields, and its links. */
+interface FileItemDocument {
+  /** The item's fields. */
+  readonly data?: readonly FileItemField[];
+  /** The item's links, `file_resource` among them. */
+  readonly links?: readonly FileItemLink[];
+}
+
+/** A file browser listing, as much of it as is read: its items. */
+interface FileListingDocument {
+  /** The Collection+JSON collection. */
+  readonly collection?: {
+    /** The listed items. */
+    readonly items?: FileItemDocument[];
+  };
+}
+
+/**
+ * The address an item names for its file's bytes, as given: unchecked, and
+ * checked only when the bytes are asked for, so the file's fields (its size,
+ * its name) are read even when its bytes cannot be.
+ *
+ * @param item - The item as CUBE listed it.
+ * @returns The `file_resource` link, or null when none is given as text.
+ */
+function fileResourceHref_read(item: FileItemDocument | undefined): string | null {
+  const href: unknown = item?.links?.find((link: FileItemLink): boolean => link.rel === 'file_resource')?.href;
+  return typeof href === 'string' ? href : null;
+}
+
+/** What a file's bytes are read from: the client's root and token, and the address CUBE named. */
+interface FileBytesPlace {
+  /** The API root the client was made with. */
+  readonly root: URL;
+  /** The client's token. */
+  readonly token: string;
+  /** The `file_resource` link CUBE named, unchecked; null when none was named. */
+  readonly href: string | null;
+}
+
+/**
+ * A file's fields, and its bytes read through the one guarded request: the
+ * address CUBE named is held to the API root's origin (nothing blank, no
+ * user) when the bytes are asked for, no redirect is followed, the wait for
+ * CUBE's answer to begin is `timeout` (0 for none), and once the bytes flow
+ * only silence ends them.
+ *
+ * @param data - The file's fields.
+ * @param place - The root, the token and the address named.
+ * @returns The file.
+ */
+function fileBytes_guard(data: Record<string, unknown>, place: FileBytesPlace): FileBytesSource {
+  const what: string = "the file's bytes";
+  const bytes_ask = (timeout: number): Promise<CubeAnswer> =>
+    cube_sendOk({ root: place.root, address: place.href, token: place.token, accept: 'application/octet-stream', headerWaitMs: timeout, what });
+  return {
+    data,
+    getFileStream: async (timeout: number = HEADER_WAIT_MS): Promise<FileBytesStream> => {
+      const answer: CubeAnswer = await bytes_ask(timeout);
+      const length: string | null = answer.response.headers.get('content-length');
+      // A Node stream, as chrisapi's own downloads give: the reader pipes it and watches it for stalls,
+      // and destroying it cancels the body, which abandons the request.
+      const stream: unknown = Readable.from(cubeBody_stream(answer));
+      return { data: stream, headers: length === null ? {} : { 'content-length': length } };
+    },
+    getFileBlob: async (timeout: number = HEADER_WAIT_MS): Promise<ArrayBuffer> =>
+      cubeBody_bytes(await bytes_ask(timeout), what),
+  };
+}
+
+/**
+ * The client's API root and token, which every guarded request needs.
  *
  * @param client - The connected client.
- * @param ask - The address, the media type, the deadline and the request's name.
- * @returns CUBE's answer, a success.
- * @throws {Error} When CUBE answers with a redirect, or a refusal (carrying its status).
+ * @param what - The request, in an operator's words.
+ * @returns The root and the token.
+ * @throws {Error} When the client holds no usable API root.
  */
-async function fileAsk_send(client: Client, ask: FileAsk): Promise<Response> {
-  const headers: Headers = new Headers();
-  headers.set('Authorization', `Token ${client_authGet(client).token}`);
-  headers.set('Accept', ask.accept);
-  const response: Response = await fetch(ask.address.href, {
-    headers,
-    redirect: 'manual',
-    signal: ask.timeout > 0 ? AbortSignal.timeout(ask.timeout) : undefined,
-  });
-  redirectAnswer_refuse(response, ask.what, ask.address.origin);
-  if (!response.ok) throw new CubeStatusError(`CUBE refused ${ask.what} (HTTP ${String(response.status)})`, response.status);
-  return response;
+function clientPlace_read(client: Client, what: string): ClientPlace {
+  const root: URL | null = apiRoot_read(client);
+  if (root === null) throw new Error(`the client holds no API root of CUBE's own to ask for ${what}; nothing was sent`);
+  return { root, token: client_authGet(client).token };
 }
 
 /**
- * The address a file browser listing names for a file's bytes, held to the
- * API root's origin: CUBE's listing names it, and the token goes with it.
+ * A file chrisapi looked up (a user file, a PACS file, a pipeline's source
+ * file), its bytes read through the one guarded request rather than
+ * chrisapi's `getFileBlob`/`getFileStream`, which send the token to the
+ * `file_resource` link CUBE named, wherever it points, following redirects.
  *
- * @param href - The `file_resource` link.
- * @param root - The API root the client was made with.
- * @returns The address.
- * @throws {Error} When the link is outside the API root's origin, or names a user.
+ * @param client - The client the file was looked up with.
+ * @param resource - chrisapi's item resource for the file.
+ * @returns The file, its fields as chrisapi read them.
+ * @throws {Error} When the client holds no usable API root.
+ *
+ * @example
+ * ```ts
+ * const file: FileBytesSource = sdkFile_guard(client, await client.getUserFile(41));
+ * ```
  */
-function fileResource_hold(href: string, root: URL): URL {
-  let address: URL | null = null;
-  try {
-    address = new URL(href, root);
-  } catch {
-    address = null;
-  }
-  if (address === null || address.origin !== root.origin || address.username !== '' || address.password !== '') {
-    // The foreign address is never named: it may carry a user, a query or a fragment.
-    throw new Error(`CUBE named a file's bytes outside its own origin (${root.origin}); the token goes only there, so nothing was sent`);
-  }
-  return address;
+export function sdkFile_guard(client: Client, resource: object): FileBytesSource {
+  const place: ClientPlace = clientPlace_read(client, "the file's bytes");
+  const fields: unknown = Reflect.get(resource, 'data');
+  const collection: unknown = Reflect.get(resource, 'collection');
+  const items: unknown = collection !== null && typeof collection === 'object' ? Reflect.get(collection, 'items') : undefined;
+  const item: FileItemDocument | undefined = Array.isArray(items) ? (items[0] as FileItemDocument | undefined) : undefined;
+  const data: Record<string, unknown> = fields !== null && typeof fields === 'object' ? { ...fields } : {};
+  return fileBytes_guard(data, { ...place, href: fileResourceHref_read(item) });
 }
 
 /**
@@ -878,15 +1024,14 @@ function fileResource_hold(href: string, root: URL): URL {
  * but its owner, so a colleague's shared output could be listed and not
  * downloaded (ekanite, 2026-10-14: file 30916964, 200 here, 403 there).
  *
- * Every request goes to the API root's origin and follows no redirect: the
- * listing's address is built from the root, and the bytes' address the
- * listing names is refused when it is elsewhere.
+ * Every request goes through the one guarded request: the listing's
+ * address is built from the API root, and the bytes' address the listing
+ * names is held to the root's origin when the bytes are asked for.
  *
  * @param client - The connected client.
  * @param fileId - The file's id.
  * @returns The file, or null when the file browser does not serve it.
- * @throws {Error} When CUBE refuses (the status on the error), answers with
- *   a redirect, or names the bytes outside its own origin.
+ * @throws {Error} When CUBE refuses (the status on the error), or answers with a redirect.
  *
  * @example
  * ```ts
@@ -895,34 +1040,11 @@ function fileResource_hold(href: string, root: URL): URL {
  * ```
  */
 export async function filebrowserFile_get(client: Client, fileId: number): Promise<FileBytesSource | null> {
-  const root: URL | null = apiRoot_read(client);
-  if (root === null) throw new Error("the client holds no API root of CUBE's own to ask for the file; nothing was sent");
-  const listing: Response = await fileAsk_send(client, {
-    address: new URL(`filebrowser/files/${String(fileId)}/`, root),
-    accept: 'application/vnd.collection+json',
-    timeout: 30000,
-    what: "the file's listing",
-  });
-  const document = (await listing.json()) as {
-    collection?: { items?: Array<{ data?: Array<{ name: string; value: unknown }>; links?: Array<{ rel: string; href: string }> }> };
-  };
-  const item = document.collection?.items?.[0];
-  const href: string | undefined = item?.links?.find((link: { rel: string }): boolean => link.rel === 'file_resource')?.href;
-  if (item === undefined || href === undefined) return null;
-  const address: URL = fileResource_hold(href, root);
-  const data: Record<string, unknown> = Object.fromEntries((item.data ?? []).map((field: { name: string; value: unknown }): [string, unknown] => [field.name, field.value]));
-  const bytes_ask = (timeout: number): Promise<Response> =>
-    fileAsk_send(client, { address, accept: 'application/octet-stream', timeout, what: "the file's bytes" });
-  return {
-    data,
-    getFileStream: async (timeout: number = 30000): Promise<unknown> => {
-      const response: Response = await bytes_ask(timeout);
-      const length: string | null = response.headers.get('content-length');
-      // A Node stream, as chrisapi's own downloads give: the reader pipes it and watches it for stalls.
-      const stream: unknown = Readable.from(response.body ?? []);
-      return { data: stream, headers: length === null ? {} : { 'content-length': length } };
-    },
-    getFileBlob: async (timeout: number = 30000): Promise<unknown> =>
-      (await bytes_ask(timeout)).arrayBuffer(),
-  };
+  const place: ClientPlace = clientPlace_read(client, "the file's listing");
+  const listing: CubeAnswer = await cube_sendOk({ ...place, address: `filebrowser/files/${String(fileId)}/`, what: "the file's listing" });
+  const document = JSON.parse(new TextDecoder().decode(await cubeBody_bytes(listing, "the file's listing"))) as FileListingDocument;
+  const item: FileItemDocument | undefined = document.collection?.items?.[0];
+  if (item === undefined) return null;
+  const data: Record<string, unknown> = Object.fromEntries((item.data ?? []).map((field: FileItemField): [string, unknown] => [field.name, field.value]));
+  return fileBytes_guard(data, { ...place, href: fileResourceHref_read(item) });
 }

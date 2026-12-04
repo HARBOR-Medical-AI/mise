@@ -12,6 +12,8 @@ jest.mock('../src/connect/chrisConnection', () => ({
 jest.mock('../src/chrisapi/adapter', () => ({
   ...jest.requireActual('../src/chrisapi/adapter'),
   client_userFileUpload: jest.fn(),
+  // The file's own answer is what these read; the guarded read of its bytes is fileGuard.test.ts's.
+  sdkFile_guard: (_client: unknown, resource: unknown): unknown => resource,
 }));
 
 import { PassThrough } from 'node:stream';
@@ -49,7 +51,8 @@ describe('file_downloadStream reads the answer', () => {
   it('gives no size for a header that is not a number, and no filename for one that is not text', async () => {
     mockClientGet.mockResolvedValue(streamClient_make({ data: 'S', headers: { 'content-length': 'many' } }, { fname: 9 }));
     expect(await new ChrisIO().file_downloadStream(1)).toEqual({ ok: true, value: { stream: 'S', size: undefined, filename: undefined } });
-    mockClientGet.mockResolvedValue(streamClient_make({ data: 'S' }, null));
+    // The guard always hands on an object of fields, empty when CUBE named none.
+    mockClientGet.mockResolvedValue(streamClient_make({ data: 'S' }, {}));
     expect(await new ChrisIO().file_downloadStream(1)).toEqual({ ok: true, value: { stream: 'S', size: undefined, filename: undefined } });
   });
 

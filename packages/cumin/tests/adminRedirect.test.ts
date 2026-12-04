@@ -10,20 +10,8 @@
  * can say which origins ever saw the token.
  */
 
-import { client_adminPluginUpload, client_adminRequest, type Client } from '../src/chrisapi/adapter';
-
-/** One request the transport was handed: where it went, and the token it carried. */
-interface Seen {
-  readonly url: string;
-  readonly authorization: string | null;
-}
-
-/** What one address answers with. */
-interface Answer {
-  readonly status: number;
-  readonly location?: string;
-  readonly body?: string;
-}
+import { authToken_get, client_adminPluginUpload, client_adminRequest, client_adminUrlEnsure, type Client } from '../src/chrisapi/adapter';
+import { cubeTransport_make, type Answer, type CubeTransport, type Seen } from './cubeTransport';
 
 const ROOT: string = 'https://cube/api/v1/';
 const ADMIN: string = 'https://cube/chris-admin/api/v1/';
@@ -33,22 +21,15 @@ let seen: Seen[] = [];
 const fetchReal: typeof fetch = global.fetch;
 
 /**
- * A transport answering each address as given, following a redirect as fetch does unless asked not to.
+ * The shared transport, its requests written to `seen`.
  *
  * @param answers - What each address answers with; anything else answers 404.
- * @returns The transport.
+ * @returns The transport's fetch.
  */
 function transport_make(answers: Readonly<Record<string, Answer>>): typeof fetch {
-  const send = async (url: string, init: RequestInit = {}, hops: number = 0): Promise<Response> => {
-    const headers: Headers = new Headers(init.headers);
-    seen.push({ url, authorization: headers.get('Authorization') });
-    const answer: Answer = answers[url] ?? { status: 404, body: '{"detail":"Not found."}' };
-    if (answer.location !== undefined && init.redirect !== 'manual' && hops < 5) {
-      return send(new URL(answer.location, url).href, init, hops + 1);
-    }
-    return new Response(answer.body ?? null, { status: answer.status, headers: answer.location === undefined ? {} : { Location: answer.location } });
-  };
-  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => send(String(input), init)) as typeof fetch;
+  const transport: CubeTransport = cubeTransport_make(answers);
+  seen = transport.seen;
+  return transport.fetch;
 }
 
 /**
@@ -127,5 +108,85 @@ describe('client_adminPluginUpload', () => {
     await expect(client_adminPluginUpload(client_make('https://elsewhere/chris-admin/api/v1/'), ['host'], { descriptor: '{}' }))
       .rejects.toThrow('outside its own origin (https://cube)');
     expect(seen).toEqual([]);
+  });
+});
+
+describe('an administrative endpoint not yet known', () => {
+  /**
+   * A fresh administrator's client: no administrative address held yet, and
+   * chrisapi's own root read, which follows redirects with the token, there
+   * to be asked by code that still used it.
+   *
+   * @returns The client.
+   */
+  const fresh_make = (): Client => ({
+    url: ROOT,
+    auth: { token: 'TOK' },
+    setUrls: async function setUrls(this: { adminUrl?: string }): Promise<void> {
+      const answer: Response = await fetch(ROOT, { headers: { Authorization: 'Token TOK' } });
+      const links: Array<{ rel: string; href: string }> = ((await answer.json()) as { collection: { links: Array<{ rel: string; href: string }> } }).collection.links;
+      this.adminUrl = links.find((link: { rel: string }): boolean => link.rel === 'admin')?.href;
+    },
+  }) as unknown as Client;
+  const rootListing = (admin: string): string => JSON.stringify({ collection: { links: [{ rel: 'admin', href: admin }], items: [] } });
+
+  it('is learnt from CUBE\'s root, and used when it is CUBE\'s own', async () => {
+    global.fetch = transport_make({ [`${ROOT}?limit=1`]: { status: 200, body: rootListing(ADMIN) }, [`${ADMIN}users/`]: { status: 201, body: ITEM } });
+    expect(await client_adminRequest(fresh_make(), 'users/', 'post', { username: 'ada' })).toEqual(JSON.parse(ITEM));
+    expect(tokenOrigins_read()).toEqual(['https://cube']);
+  });
+
+  it('is refused when the root names one elsewhere, and the token never goes there', async () => {
+    const foreign: string = 'https://elsewhere/chris-admin/api/v1/';
+    global.fetch = transport_make({ [`${ROOT}?limit=1`]: { status: 200, body: rootListing(foreign) }, [ROOT]: { status: 200, body: rootListing(foreign) }, [`${foreign}users/`]: { status: 201, body: ITEM } });
+    await expect(client_adminRequest(fresh_make(), 'users/', 'post', { username: 'ada' })).rejects.toThrow('outside its own origin (https://cube)');
+    expect(tokenOrigins_read()).toEqual(['https://cube']);
+  });
+
+  it('is not learnt through a redirect of the root: the token never goes to its target', async () => {
+    global.fetch = transport_make({
+      [`${ROOT}?limit=1`]: { status: 302, location: 'https://elsewhere/api/v1/' },
+      [ROOT]: { status: 302, location: 'https://elsewhere/api/v1/' },
+      'https://elsewhere/api/v1/': { status: 200, body: rootListing(ADMIN) },
+    });
+    expect(await client_adminUrlEnsure(fresh_make())).toBeNull();
+    expect(tokenOrigins_read()).toEqual(['https://cube']);
+  });
+});
+
+describe('an administrative GET', () => {
+  it('waits a bounded time for CUBE\'s answer to begin', async () => {
+    jest.useFakeTimers();
+    try {
+      global.fetch = ((_input: string | URL | Request, init?: RequestInit): Promise<Response> => new Promise<Response>((_resolve: (value: Response) => void, reject: (reason: unknown) => void): void => {
+        init?.signal?.addEventListener('abort', (): void => { reject(init.signal?.reason); });
+      })) as typeof fetch;
+      const asked: Promise<unknown> = client_adminRequest(client_make(ADMIN), 'users/', 'get');
+      const settled: Promise<unknown> = expect(asked).rejects.toThrow('did not begin to answer the administrative request within 30 s');
+      await jest.advanceTimersByTimeAsync(30_000);
+      await settled;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('a login', () => {
+  const AUTH: string = `${ROOT}auth-token/`;
+
+  it('trades the password for CUBE\'s token', async () => {
+    global.fetch = transport_make({ [AUTH]: { status: 200, body: '{"token":"NEW"}' } });
+    expect(await authToken_get(AUTH, 'ada', 'pw-secret')).toBe('NEW');
+  });
+
+  it('answered with a 307 to another origin is refused, and the password is never sent there', async () => {
+    global.fetch = transport_make({ [AUTH]: { status: 307, location: 'https://elsewhere/steal' }, 'https://elsewhere/steal': { status: 200, body: '{"token":"X"}' } });
+    await expect(authToken_get(AUTH, 'ada', 'pw-secret')).rejects.toThrow('redirect (HTTP 307)');
+    expect([...new Set(seen.filter((one: Seen): boolean => one.body?.includes('pw-secret') ?? false).map((one: Seen): string => new URL(one.url).origin))]).toEqual(['https://cube']);
+  });
+
+  it('refused carries CUBE\'s status and reason', async () => {
+    global.fetch = transport_make({ [AUTH]: { status: 400, body: '{"non_field_errors":["Unable to log in with provided credentials."]}' } });
+    await expect(authToken_get(AUTH, 'ada', 'bad')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('Unable to log in') });
   });
 });
