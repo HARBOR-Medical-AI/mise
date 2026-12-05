@@ -36,7 +36,7 @@ import {
   NodeStorageProvider,
 } from "@fnndsc/cumin";
 import { FileGroupHandler } from "./filesystem/fileGroupHandler.js";
-import { chiliErrLog, chiliLog, chili_capture, type ChiliCaptured } from "./screen/output.js";
+import { chiliErrLog, chiliExitCode_note, chiliLog, chili_capture, type ChiliCaptured } from "./screen/output.js";
 
 /**
  * Suppress the DEP0169 (`url.parse()`) warning emitted transitively by
@@ -187,7 +187,7 @@ export async function run(argv: string[]): Promise<void> {
     const contextSetSuccess: boolean = await connection.context_set(context);
     if (!contextSetSuccess) {
       chiliErrLog("Failed to set context.");
-      process.exitCode = 1;
+      chiliExitCode_note(1);
       return;
     }
     fullArgv = newArgs;
@@ -222,7 +222,7 @@ export async function run(argv: string[]): Promise<void> {
     // whose message Commander has already written. Swallow these so the host
     // (e.g. a chell REPL) is not torn down; record nonzero status for the CLI.
     if (err instanceof CommanderError) {
-      if (err.exitCode !== 0) process.exitCode = err.exitCode;
+      chiliExitCode_note(err.exitCode);
       return;
     }
     throw err;
@@ -241,10 +241,5 @@ export async function run(argv: string[]): Promise<void> {
  * @returns The captured output and error text.
  */
 export async function run_capture(argv: string[]): Promise<ChiliCaptured> {
-  const before: typeof process.exitCode = process.exitCode;
-  try {
-    return await chili_capture((): Promise<void> => run(argv));
-  } finally {
-    process.exitCode = before;
-  }
+  return chili_capture((): Promise<void> => run(argv));
 }

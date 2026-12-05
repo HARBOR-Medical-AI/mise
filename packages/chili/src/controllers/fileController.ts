@@ -15,7 +15,7 @@ import {
   fileContent_get,
   FileShareOptions
 } from "@fnndsc/salsa";
-import { chiliErrLog, chiliLog } from "../screen/output.js";
+import { chiliErrLog, chiliExitCode_note, chiliLog } from "../screen/output.js";
 
 /**
  * Controller for managing ChRIS file system resources (files, links, directories).
@@ -89,14 +89,14 @@ export class FileController extends BaseController {
     const fileId: unknown = options.fileId; // Assuming CLIoptions has a fileId property
     if (fileId === undefined) {
       chiliErrLog("Error: fileId is required for sharing.");
-      process.exitCode = 1;
+      chiliExitCode_note(1);
       return;
     }
     const shareOptions: FileShareOptions = { ...options }; // Pass all CLI options as share options for now
     const shared: boolean = await salsaFiles_share(fileId as number, shareOptions);
     if (!shared) {
       chiliErrLog(`Error: ${errorStack.stack_pop()?.message ?? 'the file was not shared.'}`);
-      process.exitCode = 1;
+      chiliExitCode_note(1);
     }
   }
 

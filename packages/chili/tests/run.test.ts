@@ -39,11 +39,18 @@ if (!built) {
     const script: string = `
       const realExit = process.exit.bind(process);
       process.exit = (c) => { console.log('UNEXPECTED_EXIT:' + c); realExit(99); };
-      const { run } = await import(${JSON.stringify(runUrl)});
+      const { run, run_capture } = await import(${JSON.stringify(runUrl)});
       await run(['--help', '-s']); console.log('MARK1');
       await run(['--help', '-s']); console.log('MARK2');
       await run(['__definitely_not_a_command__', '-s']); console.log('MARK3');
       await run(['--version']); console.log('MARK4');
+      process.exitCode = 0;
+      const pending = run_capture(['--version']);
+      process.exitCode = 7;
+      await pending;
+      if (process.exitCode === 7) console.log('CAPTURE_PRESERVED_7');
+      await run_capture(['__definitely_not_a_command__', '-s']);
+      if (process.exitCode === 7) console.log('CAPTURE_FAIL_PRESERVED_7');
       console.log('ALL_OK');
       realExit(0);
     `;
@@ -79,6 +86,8 @@ if (!built) {
     expect(out).toContain('MARK3');
     // --version answers inside run() too, without an error or an exit.
     expect(out).toContain('MARK4');
+    expect(out).toContain('CAPTURE_PRESERVED_7');
+    expect(out).toContain('CAPTURE_FAIL_PRESERVED_7');
     expect(out).not.toContain('CommanderError');
     expect(out).toContain('ALL_OK');
     expect(out).not.toContain('UNEXPECTED_EXIT');

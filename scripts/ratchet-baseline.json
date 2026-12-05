@@ -11,12 +11,12 @@
     "packages/calypso": 4239,
     "packages/chell": 6283,
     "packages/chili": 6092,
-    "packages/cumin": 10927,
+    "packages/cumin": 10949,
     "packages/fond": 2459,
     "packages/menu": 4177,
     "packages/orrery": 5806,
     "packages/salsa": 10561,
-    "packages/stratus": 15160,
+    "packages/stratus": 15175,
     "packages/trek": 4373
   },
   "coverage": {

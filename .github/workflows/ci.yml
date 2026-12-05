@@ -72,6 +72,7 @@ jobs:
           code=$?
           echo "$out"
           if [ $code -ne 0 ]; then
+            if [ $code -ge 128 ]; then exit "$code"; fi
             if ! grep -qi 'cannot publish over' <<<"$out"; then exit "$code"; fi
             bad=$(grep '^npm error' <<<"$out" | grep -viE 'cannot publish over|A complete log of this run')
             if [ -n "$bad" ]; then exit "$code"; fi

@@ -70,7 +70,8 @@ function entry_check(value: unknown): value is ListCacheEntrySnapshot {
     entry.data !== undefined && entry.data !== null &&
     typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) &&
     typeof entry.dirty === 'boolean' &&
-    typeof entry.ttl === 'number' && Number.isFinite(entry.ttl) && entry.ttl > 0;
+    typeof entry.ttl === 'number' && Number.isFinite(entry.ttl) && entry.ttl > 0 &&
+    (entry.resolvedPath === undefined || (typeof entry.resolvedPath === 'string' && entry.resolvedPath.startsWith('/')));
 }
 
 /** Reports whether parsed JSON is a compatible checkpoint for an identity. */

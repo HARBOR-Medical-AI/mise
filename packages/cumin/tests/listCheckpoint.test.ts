@@ -3,6 +3,7 @@
  * restore with original timestamps (stale stays stale), identity and
  * schema rejection, and the throttled writer.
  */
+import { beforeEach, afterEach, it, expect, jest } from '@jest/globals';
 import { mkdtemp, readFile, stat, writeFile, mkdir, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -103,6 +104,18 @@ it('restore merges: a path already cached in this process outranks the checkpoin
   cache.cache_set('/etc/group', { content: 'rendered just now' });
   expect(await listCheckpoint_restore(identity, root)).toMatchObject({ restored: true, count: 1 });
   expect(cache.cache_get<{ content: string }>('/etc/group')?.data.content).toBe('rendered just now');
+});
+
+it('preserves resolvedPath across checkpoint save and restore so physical invalidation evicts restored aliases', async () => {
+  const cache = listCache_get();
+  cache.cache_set('/home/u/links/shared', ['file.txt'], { ttl: 60_000, resolvedPath: '/home/owner/feeds/feed_9/data' });
+  await listCheckpoint_save(identity, root);
+  cache.cache_invalidate();
+
+  expect(await listCheckpoint_restore(identity, root)).toMatchObject({ restored: true, count: 1 });
+  expect(cache.cache_get('/home/u/links/shared')?.fresh).toBe(true);
+  cache.cache_invalidate('/home/owner/feeds/feed_9/data');
+  expect(cache.cache_get('/home/u/links/shared')).toBeNull();
 });
 
 it('a watcher asked for by work run as another user reads no cache and listens to none', () => {

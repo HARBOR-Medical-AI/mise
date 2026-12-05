@@ -527,14 +527,43 @@ async function seedJob_replace(call: ChrisCall, namespace: string, release: stri
   return job;
 }
 
+const KUBE_INT32_MAX: number = 2_147_483_647;
+
 /**
- * Reads a Kubernetes job counter as a nonnegative integer, or 0 when missing or malformed.
+ * Reads a Kubernetes int32 job counter as a nonnegative integer, or `null` when supplied and malformed.
  *
  * @param count - Raw counter from the job status payload.
- * @returns The nonnegative integer count, or 0.
+ * @returns The nonnegative int32 count (0 when omitted), or `null` when malformed.
  */
-function jobCount_read(count: unknown): number {
-  return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : 0;
+function jobCount_read(count: unknown): number | null {
+  if (count === undefined) return 0;
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= KUBE_INT32_MAX ? count : null;
+}
+
+/**
+ * Reports whether the job status carries a terminal `Failed=True` condition.
+ *
+ * @param conditions - Raw conditions array from the job status payload.
+ * @returns True when any condition has `type === 'Failed'` and `status === 'True'`.
+ */
+function jobCondition_isFailed(conditions: unknown): boolean {
+  if (!Array.isArray(conditions)) return false;
+  return conditions.some((c: unknown): boolean => typeof c === 'object' && c !== null && (c as { /** Condition type. */ type?: unknown }).type === 'Failed' && (c as { /** Condition status. */ status?: unknown }).status === 'True');
+}
+
+/**
+ * Classifies a seed job's status counts as `'succeeded'`, `'failed'`, or `'pending'`.
+ *
+ * @param rawSucceeded - Raw succeeded counter from the job status payload.
+ * @param rawFailed - Raw failed counter from the job status payload.
+ * @param conditions - Optional raw conditions array from the job status payload.
+ * @returns The classification of the seed job status.
+ */
+function jobOutcome_classify(rawSucceeded: unknown, rawFailed: unknown, conditions?: unknown): 'succeeded' | 'failed' | 'pending' {
+  const succeeded: number | null = jobCount_read(rawSucceeded);
+  const failed: number | null = jobCount_read(rawFailed);
+  if (succeeded === null || failed === null || jobCondition_isFailed(conditions) || failed > 0) return 'failed';
+  return succeeded > 0 ? 'succeeded' : 'pending';
 }
 
 /**
@@ -548,9 +577,11 @@ async function seedJob_wait(call: ChrisCall, job: string): Promise<{ /** Succeed
   const deadline: number = Date.now() + call.waits.seedWaitMs;
   let status: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number } = {};
   while (!call.signal.aborted && Date.now() < deadline) {
-    const raw = (await call.kube.json_get(job) as { /** Job status. */ status?: { /** Succeeded pods. */ succeeded?: unknown; /** Failed pods. */ failed?: unknown } }).status ?? {};
-    status = { succeeded: jobCount_read(raw.succeeded), failed: jobCount_read(raw.failed) };
-    if ((status.succeeded ?? 0) > 0 || (status.failed ?? 0) > 0) break;
+    const raw = (await call.kube.json_get(job) as { /** Job status. */ status?: { /** Succeeded pods. */ succeeded?: unknown; /** Failed pods. */ failed?: unknown; /** Job conditions. */ conditions?: unknown } }).status ?? {};
+    const outcome: 'succeeded' | 'failed' | 'pending' = jobOutcome_classify(raw.succeeded, raw.failed, raw.conditions);
+    if (outcome === 'failed') return { succeeded: 0, failed: 1 };
+    status = { succeeded: jobCount_read(raw.succeeded) ?? 0, failed: 0 };
+    if (outcome === 'succeeded') break;
     await wait(call.waits.pollMs, call.signal);
   }
   return status;
@@ -576,9 +607,10 @@ async function seedResult_summarize(
   const pods = await call.kube.json_get(`/api/v1/namespaces/${namespace}/pods?labelSelector=${encodeURIComponent(`job-name=${release}-seed`)}`) as { /** Pod items. */ items?: Array<{ /** Pod metadata. */ metadata: { /** Pod name. */ name: string } }> };
   const pod: string | undefined = pods.items?.[0]?.metadata.name;
   const logText: string = pod === undefined ? '' : await call.kube.text_get(`/api/v1/namespaces/${namespace}/pods/${pod}/log?tailLines=60`).catch((): string => '');
-  if (jobCount_read(status.succeeded) === 0) {
+  const outcome: 'succeeded' | 'failed' | 'pending' = jobOutcome_classify(status.succeeded, status.failed);
+  if (outcome !== 'succeeded') {
     for (const line of logText.trim().split('\n').slice(-10)) if (line.trim() !== '') call.log(`chrisomatic: ${line}`);
-    throw new Error(`the seed job ${jobCount_read(status.failed) > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
+    throw new Error(`the seed job ${outcome === 'failed' ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
   }
   const summary: string = logText.includes('Summary:') ? (logText.split('Summary:').pop() ?? '').replace(/[─\s]+/g, ' ').trim() : '';
   return `test user ${call.release.testUser}, compute resource ${PFCON_NAME}, pl-dircopy and pl-simpledsapp${summary !== '' ? ` · ${summary}` : ''}`;

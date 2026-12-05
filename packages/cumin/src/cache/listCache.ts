@@ -111,11 +111,18 @@ export interface CacheOptions {
  * @property ttl - Its time-to-live in milliseconds.
  */
 export interface ListCacheEntrySnapshot {
+  /** The listed path. */
   path: string;
+  /** The cached listing. */
   data: unknown;
+  /** When it was cached (ms since epoch). */
   timestamp: number;
+  /** Whether a local mutation invalidated it. */
   dirty: boolean;
+  /** Its time-to-live in milliseconds. */
   ttl: number;
+  /** Canonical target path when `path` is a link or alias. */
+  resolvedPath?: string;
 }
 
 /** The whole cache, oldest entry first (the LRU order). */
@@ -295,7 +302,14 @@ export class ListCache {
   snapshot_create(): ListCacheSnapshot {
     const entries: ListCacheEntrySnapshot[] = [];
     for (const [path, entry] of this.cache) {
-      entries.push({ path, data: entry.data, timestamp: entry.timestamp, dirty: entry.dirty, ttl: entry.ttl });
+      entries.push({
+        path,
+        data: entry.data,
+        timestamp: entry.timestamp,
+        dirty: entry.dirty,
+        ttl: entry.ttl,
+        ...(entry.resolvedPath !== undefined ? { resolvedPath: entry.resolvedPath } : {}),
+      });
     }
     return { entries };
   }
@@ -316,7 +330,14 @@ export class ListCache {
     this.cache.clear();
     for (const entry of snapshot.entries) {
       if (live.has(entry.path)) continue;
-      this.cache.set(entry.path, { data: entry.data, timestamp: entry.timestamp, dirty: entry.dirty, ttl: entry.ttl });
+      const resolvedPath: string | undefined = entry.resolvedPath !== undefined && entry.resolvedPath !== entry.path ? entry.resolvedPath : undefined;
+      this.cache.set(entry.path, {
+        data: entry.data,
+        timestamp: entry.timestamp,
+        dirty: entry.dirty,
+        ttl: entry.ttl,
+        ...(resolvedPath !== undefined ? { resolvedPath } : {}),
+      });
     }
     for (const [path, entry] of live) this.cache.set(path, entry);
     this.evict_lru();
@@ -486,6 +507,21 @@ export class ListCache {
    */
   paths_get(): string[] {
     return Array.from(this.cache.keys());
+  }
+
+  /**
+   * Returns the canonical target path recorded for an alias entry, if any.
+   *
+   * @param path - The cached path.
+   * @returns The resolved target path, or undefined when the entry is not an alias.
+   *
+   * @example
+   * ```ts
+   * const target = listCache.resolvedPath_get('/shared');
+   * ```
+   */
+  resolvedPath_get(path: string): string | undefined {
+    return this.cache.get(path)?.resolvedPath;
   }
 
   /**
