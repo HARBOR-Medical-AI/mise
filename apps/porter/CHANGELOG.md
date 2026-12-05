@@ -1,5 +1,166 @@
 # @fnndsc/porter
 
+## 0.14.0
+
+### Minor Changes
+
+- ba53bf1: A logout, a switch, or a cookie's hour now ends that browser's cookie for good, and closes what it had open.
+
+  How: a door cookie used to be the session key signed, with nothing the door kept, so a copied cookie worked after logout and across restarts. It now names a grant the door keeps (`door-grants.json`): made by a login or switch that succeeds, ended by the browser's logout, by a switch away, or at `PORTER_COOKIE_HOURS`. The connections opened under a grant are closed when it ends, at its hour even with no traffic: a relayed WebSocket gets close code 4401 at a frame boundary, a boot stream ends. A switch moves the grant in one step, so a logout meanwhile wins. A login whose grant cannot be kept answers 503 and sets no cookie, and a login that fails costs no standing named token. A logout refuses its cookie at once (input on its open wire stops then too); a logout that cannot be written answers 503 and may be asked again. In berth mode the one logout that ended the grant stops the berth in that request, its write or not, ordered against a restart by when it arrived. Every browser signs in once after the upgrade.
+
+- b511627: A door token works only at a door for its own CUBE, and no token change is lost between the door and the CLI.
+
+  How: a token login took the username from the token and rebuilt the identity from the door's current CUBE, so a token could open a same-named person's session on another CUBE; the identity is now the token's own, and a token minted for another CUBE is refused before any cookie or session. A logout by token revokes the token presented, by its hash, not every token of that name. The store is now a folder of versions (`<PORTER_TOKENS_FILE>.d/`): each change is read afresh and published whole as the next version by an exclusive link, so a revocation can never be undone by a concurrent login and no mint is lost to a concurrent one; a token login is one such change, so a token revoked meanwhile is refused. Records of the wrong shape are left out and counted at start. Every folder of the store is opened without following a link and checked as porter's own, every file is read the same way, and the store's I/O no longer runs on the door's event loop. A token's last use is written at most once an hour. The old one-file store is migrated at the first start and left in place, untouched; the store marks beside its file each version it publishes (never lowered) and refuses any read that finds fewer versions than its marks rather than answer from older state. A device code is claimed before its token is minted, so a code submitted twice mints once, and a code that runs out meanwhile authorises nothing; a renewal leaves the token already held standing until chell's poll takes the new one, and of two renewals for one host the newer stands; one that expired before it was collected is refused, and an uncollected one is dropped when its code lapses. Porter now needs Linux, and says so at start elsewhere.
+
+- 1662780: A page somewhere else can no longer act on your session through your browser, and passwords can be tried only so often. A browser sends the door's cookie with any request to the door, whoever wrote the page that made it; porter acted on that cookie alone. It now takes a request that changes something on the cookie, a login by password, and the upgrade that opens a session's wire only when the request's `Origin` is the door's own, and answers 403 otherwise, saying what it answers as. A program with a door token and no cookie is not asked.
+
+  **A porter behind a reverse proxy must be told its public address**: set `PORTER_PUBLIC_ORIGIN` to what browsers type (`https://porter.example.org`; several are comma-separated). Unset, the door answers only as `http://127.0.0.1:<port>` and `http://localhost:<port>`, and every login made through the proxy is refused with a line that says so. porter prints the origins it answers as when it starts. Set `PORTER_TRUSTED_PROXIES` to that proxy as well (`loopback` when it runs on the same machine; an address or a CIDR range otherwise): the door no longer believes `X-Forwarded-For` or `X-Forwarded-Proto` from whoever connects, and without it every visitor is counted as the proxy. `chris deploy` with a porter writes both settings itself.
+
+  calypso asks the same of an attach: no `Origin` (a program), the daemon's own page, or an origin named in `CALYPSO_ORIGINS` (a development server on another port). A download is stopped by `POST`; a `GET` of the stop address is answered 405. ARGUS sends the `POST`.
+
+  chell says the door's origin on its password logins and on the wire, so an older chell is refused by a newer door at a password login and at attach: upgrade chell with the door. A login with a door token is not affected at the login, and is at the attach.
+
+  Failed password logins are counted: ten a minute from one address and five a minute against one name, taken up before CUBE is asked; past that the door answers 429 with `Retry-After`. Only a password CUBE refused counts: CUBE being down or unreachable holds nobody. Device codes: ten a minute per address.
+
+- 3a9dcfa: A session the door starts is no longer given its cookie-signing key, the rest of its environment, or host control.
+
+  How: porter used to start each local session with the whole of its environment, which held `PORTER_SECRET`; a session's shell expands `${NAME}` from its environment, so anyone signed in could read the key and sign a cookie for another person. A session is now given only the names on a list (`src/host/sessionEnv.ts`): the path, account, locale, terminal, editor, certificate and proxy settings it needs, and three daemon settings. No `PORTER_` name reaches it, nor `NODE_OPTIONS`, nor a proxy or door address carrying a user, password, query or fragment (porter names those at start). `CALYPSO_HOST_CONTROL` is no longer passed on: a session beside the door has no host shell, disk or pipes, and only a stratus session armed for spending runs host tasks. Every session also has a home, state and data folder of its own, so chell's history is the person's, not shared; history kept in the shared folder before this does not carry over. Each folder a session is given is made, or found and checked, as a real folder of porter's account inside its state and left 0700; anything else refuses the start. After upgrading: restart every session started before it (each still holds the old environment); rotate `PORTER_SECRET`; and review for rotation every credential such a session could read, both what porter's environment held and, where `CALYPSO_HOST_CONTROL` granted host tiers, the files of porter's account (ssh and cloud keys, saved CUBE logins, porter's environment file).
+
+- bc7547c: An empty or relative XDG folder variable no longer puts caches and state beside the working folder.
+
+  `@fnndsc/fond` exports `xdgDir_resolve(kind, env, home)`: the XDG variable for `config`, `state`, `cache` or `data` when it is set to an absolute path, else the folder under the home; cumin's caches and config, salsa's pipeline packages, stratus's records and scripts, brasa's runner and query records, chell's settings (on Linux; macOS and Windows keep their own folders), door file and history all use it. It also exports `home_expand` (`~` and `~/…` made the home folder), which stratus uses; porter makes a credential path absolute over it, so a `~name` path is no longer read as the home folder. Porter's state root and its berth layout are calypso's (`@fnndsc/calypso/berth` exports `porterStateRoot_resolve`, `porterSessionRuntime_path` and `berthFolder_pathIn`): an empty `PORTER_STATE_DIR` is unset and a trailing `/` is dropped, the same in porter and in calypso's berth scan; porter's `porterStateDir_resolve` is removed. The names one mise program hands another are `@fnndsc/menu`'s (`ATTACH_TOKEN_ENV`, `TERMINAL_ID_ENV`, `CONSOLE_ENV`, `HOST_CONTROL_ENV`, `DOOR_HOST_ENV`, `BERTH_ANCHORS_ENV`, `BERTH_OUTGOING_ENV`, `BERTH_IMAGE_ENV`); calypso and chell no longer export `ATTACH_TOKEN_ENV`, chell no longer exports `DOOR_HOST_ENV`, brasa no longer exports `URL_DOOR_ENV`, `BERTH_ANCHORS_ENV` or `BERTH_OUTGOING_ENV`. The stratus→porter deploy contract is menu's too (`PORTER_ENV_NAMES`, `BERTH_LAUNCHER_ENV_NAMES`, `PORTER_DEFAULT_PORT`, `BERTH_LAUNCHER_SECRET_FILE`, `BERTH_POLICY_FILE`), so a renamed variable does not compile on one side only; stratus no longer exports `PORTER_PORT` and porter's `PORTER_DEFAULT_PORT` is menu's. The daemon's settings a porter passes through to a session are calypso's list (`@fnndsc/calypso/settings`: `OPERATOR_SETTINGS_ENV`, with the elevation door's names), so a new setting is not stripped. `@fnndsc/menu` exports `bytes_format`, which the DICOM readout and the image bar share; brasa no longer exports its own. In ARGUS every pane finds its template's parts with one finder (`pane_find`), and the roster, a feed's facts and the files pane share one compact size form.
+
+  Nothing is migrated. A setup that ran with an empty `PORTER_STATE_DIR`, or an empty or relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` or `XDG_DATA_HOME`, kept its caches, records and porter state beside the working folder; it now reads and writes under the home (`~/.local/state/porter`, `~/.local/state/…`, `~/.cache/…`, `~/.config/…`) and finds none of what was left behind. Move those folders, or set the variables explicitly to absolute paths. A relative `PORTER_STATE_DIR` is still taken as given.
+
+### Patch Changes
+
+- 8d93d31: A session's berth sits in a folder only its owner can use, and counts only when its daemon proves it wrote it. Without a runtime directory the folder is `<tmpdir>/calypso-<uid>`; folders and records are held to this account (no link, no other owner, nothing wider than 0700/0600) and written by rename, never through a planted link. Each launch writes a probe key into its record and answers `GET /instance?nonce=` with an HMAC proof over its identity, pid and boot time; the discovery request carries no token, and a client attaches only to a record whose daemon proved itself. A daemon of an earlier release cannot prove itself: it is listed as unverified, and neither chell, calypso nor porter starts or adopts beside it. Stop such a daemon once (Ctrl-C at its idle prompt, or its service manager) and start it again. No process removes a berth or the attach note; the next daemon replaces them. The attach note holds no token or attach command any more, only the identity and `calypso --berths`, which gives both for a daemon that proves it is running. Porter refuses to serve, adopt, list or end sessions when its state root's path passes through a folder another account can write (a lab home's `775` `~/.local/state`, say), naming the folder: take group and other write off it, or set `PORTER_STATE_DIR` to a folder on a trusted path (sessions under the old root are not moved). Check with the new porter's `--status` before switching a host over (`docs/porter.adoc`). The unused `discovery_*` exports are removed, along with `berth_remove`, `berthUrl_isAlive` and chell's `berth_probeLive`.
+- 9ceee34: A session the door ends is ended once, and nobody is handed it while it is being stopped. The idle sweep no longer forgets a session that was started again while the old one was stopping, a login that arrives during a stop waits for it and then looks afresh, and a daemon that ignores the request to stop is killed and confirmed gone.
+
+  How: the registry counts each ending of a key's session (a restart, a logout, the sweep) and a login reads that count before it looks for the berth and again before it acts, starting over if it moved. The sweep claims an entry on what is true at that moment, runs one at a time, and forgets only the entry it claimed. A stop that the launcher or Docker failed is an error, not "nothing was running": the sweep keeps the session and says so, and a restart ends its boot as failed without starting a second berth. A restart's boot record stands before the old berth is touched, and a login follows it. On a host that runs sessions as processes, `evict` waits for the daemon to go, sends `SIGKILL` after 15 s, and reports a daemon that survives that; a pid adopted from a berth is signalled only while `/proc` says it is still the process that was adopted.
+
+- de44333: Passwords and tokens go only to the CUBE they were meant for, never to an address it points elsewhere. When stratus reads a ChRIS's accounts page by page with the admin's credentials, each next page is resolved against the page it was named on (a link with only a query keeps that page's path) and asked of the configured CUBE address with only the resulting path and query; a next page that would land on another host, or that names a page already read, is refused and the accounts are reported as not read; a blank next link ends the walk; and a redirect is not followed. Porter's login posts the password to CUBE's `auth-token/` without following a redirect (a 307 or 308 would have sent the password on): a redirect is reported as CUBE not answering. A login waits at most 15 seconds for CUBE, as the admin check does, and a login whose answer stalls or is unreadable after CUBE accepted it is reported as CUBE unavailable rather than as an internal error. Salsa's unused `pipeline_getContent`, which sent the token to any address it was given, is removed; read a pipeline's source with `pipeline_sourceGet`.
+- cbe6af3: Decompose high-complexity functions into focused RPN-named helpers and clear all shape ratchet ceilings to zero.
+- 346dc21: One grammar reads terminal escapes everywhere: a code cut across two writes or an OSC link no longer leaks into words.
+
+  `@fnndsc/menu` holds the escape grammar, one ECMA-48 state machine: CSI and its one-byte C1 form, OSC to BEL or either ST, DCS, SOS, PM and APC to either ST, charset and two-byte escapes, CAN and SUB aborting, a long string control discarded with bounded memory, its kept payload counted in the UTF-8 bytes of whole characters. An SGR's `:` subparameters keep their structure, so `38:2::255:0:0` draws red and `4:0` ends an underline (`4:2`–`4:5` draw double, curly, dotted and dashed ones); a character cut between a surrogate pair's halves, or with a sequence between them, is handed over whole; chell's row counter counts what the terminal is actually handed; a byte stream keeps a leading U+FEFF as the string face does. It reads a whole text (`ansi_strip`, `ansi_width`, `ansi_present`, `ansi_tokenize`, and `ansi_renderHtml` rebuilt on it) or a stream (`AnsiTokenizer` for typed tokens, `AnsiPlainStream` for words, from strings or UTF-8 bytes), and a text reads the same however it was cut; `textChunkings_list` and `byteChunkings_list` give a stream reader's tests the cuts. It also states the terminal state mark (`TERMINAL_STATE_OSC`, `TerminalState`, `terminalState_render`, `terminalState_parse`, `terminalState_isRunning`) that chell writes and ARGUS reads. The engine's pipe and tee boundary, a joblet's log (each channel its own stream), `ls`, `lolcat`, the notes, stratus's plugin rows, the daemon face's and console cage's log (each stream read on its own onto the one screen line, the line not yet ended replayed at the final handover), chell's row counter (a cursor save and restore read where they stand, wraps as an autowrapping terminal makes them) and widths, porter's boot rows and a stopped berth's last words (read from the engine's frames in order, each stream decoded whole), chili's widths, and ARGUS's readings, script and TD screens, trek bridge and console stream all use it. brasa no longer exports `ansi_strip`, and ARGUS's `answerModel` no longer exports `ansi_strip` (take menu's). A listing look (`ListingLook`, `@fnndsc/fond`) now measures its own coloured names (`name_width`), so fond reads no escape itself. A colour set on one line of the ARGUS console now goes on into the next, as on a terminal. `npm run lint:seam` refuses an escape pattern outside menu's grammar, and an inline comment cannot excuse one.
+
+- 4cac85a: Every record a session keeps is written by one writer, durably, and a kept VM's spec now lives in its state.json.
+
+  `@fnndsc/fond` exports `recordFile_write` and `recordFile_writeAsync`: a fresh short temporary beside the record (`O_EXCL|O_NOFOLLOW`, never one already standing, removed on a failure only because this writer made it), the mode set exactly with `fchmod` unless the caller leaves it to the umask, the file synced, renamed over, and the folder synced; a folder sync that fails reports the commit as unconfirmed instead of throwing. The job runner's records, stratus's kept folders, chell's door tokens, cumin's checkpoints, salsa's pipeline packages, a berth's state and porter's identity files all use it, and `ownFile_write` is its checks over it. Each run of a job now writes its own log (`<source>/logs/<run>.log`, named by the record's new `log`): a restart opens its new log for appending before anything else (so a logs folder it cannot write refuses with the record and the old log untouched), saves its record, and a run picked up again after a daemon restart makes its logs folder again if it is gone; it and removes the previous run's log by that exact name only once the save is confirmed on disk, so a failed restart changes nothing and nothing is ever swept; a record written before keeps reading `<id>.log`; a record whose source or id is not its file's, or whose `log` names no run, is left alone with its files, and a log that cannot be read is said so and kept. A stratus cluster, network or VM keeps its spec inside `state.json` beside its state, so a declaration is one write and every writer of a record carries the spec forward; `cluster new` on a kept cluster, a VM found in the tenancy and a VM adopted from the vault each declare in one write (`ClusterStore.spec_declare`, `SpecStore.declare` with `at` and `record_change`). At daemon start (not when a backend is made) each kept folder's legacy `spec.yaml` is folded into its `state.json` once, by the folder's own name; a folder whose document names another, holds a different spec, or whose legacy file is not UTF-8 text is reported on the daemon's error stream and left as it was, a record the settle cannot read is refused and never quoted, a root that cannot be listed is reported and the other roots settle on, and a legacy file is removed only when the document read back holds its exact bytes. An explicit declaration whose write is confirmed retires the folder's legacy `spec.yaml` itself; a declaration adopted from the tenancy or the vault (`SpecStore.declare` with `adopted`) never removes it. A cumin roster or a salsa package store whose commit is unconfirmed removes no shard and stays due to be written again, and a removed cumin feed's shard goes only in a confirmed roster's sweep. A daemon older than this change reads a settled folder as having no spec.
+
+- 2a6b412: The door's routes each live with their owner, and the door answers exactly as before.
+
+  How: `app.ts` builds the door and registers its routes; each route group is a module of its own under `src/routes/`: the shared door state (`context.ts`, with the renewals waiting to be dropped), the request readers, the pages, `/berths`, the door tokens, the login, the session's restart, switch and logout, the boot stream, and the session mount with its wire. The login is a sequence of named steps (bearer, password, device code, the rounds, the commit) in the order it always ran.
+
+- bf4506b: Close Round 3 audit findings across script resolution, alias invalidation, grant writes, seed status, and CLI exits.
+
+  - **`@fnndsc/chell`**: `script_execute` canonicalizes the verified local script path with `realpathSync.native` so symlinked parent components followed by `..` prove and play the exact physical script file opened on disk.
+  - **`@fnndsc/cumin` & `@fnndsc/brasa`**: `ListCache` exposes `stamp_isStale` and `resolvedPath_get` publicly, persists and restores optional `resolvedPath` targets across listing checkpoints, and evicts or dirties matching alias entries when `cache_invalidate`, `cache_invalidateTree`, `cache_markDirty`, or feed-roster invalidation touches the underlying store folder or feed.
+  - **`@fnndsc/porter`**: `GrantStore.file_write` writes `door-grants.json` through `recordFile_writeAsync` so `0o600` permissions hold under restrictive umasks (`0o777`), and `HitLimit.hit_wait` shares the full-table admission check (`full_wait`) with `hit_take`.
+  - **`@fnndsc/stratus`**: `seedJob_wait` and `seedResult_summarize` validate Kubernetes job `succeeded`/`failed` counts as nonnegative `int32` integers and honor terminal `Failed=True` job conditions before issuing a provisioning receipt.
+  - **`@fnndsc/chili`**: `run`, `FileGroupHandler.files_share`, and `FileController.files_share` record a nonzero `process.exitCode` via `chiliExitCode_note` only on standalone CLI invocations outside `chili_capture`, so embedded `run_capture` callers never have their `process.exitCode` overwritten.
+
+- 9232cf1: Close final security boundary findings across porter, fond, salsa, brasa, and chell.
+
+  - **`@fnndsc/porter`**: `ProcessHost.boot_run` attaches an `'error'` listener to the spawned child and escalates timed-out boots from `SIGTERM` to `SIGKILL` after the stop wait; `GET /auth/device/:code` enforces the per-client `deviceHits` rate limit alongside `POST /auth/device`.
+  - **`@fnndsc/fond`**: `privateTemp_write` sets mode `0o600` explicitly after creation so restrictive process umasks cannot leave the temporary file un-writable, and `ownFile_read`/`ownFile_write` refuse owner-executable (`0o700`) regular record files.
+  - **`@fnndsc/salsa`**: `files_listRecursiveChecked` records folders whose file or directory group fails or returns an incomplete walk in `refused`, and `files_path_isDirectory` checks parent directories with `files_listWhole` instead of treating failed or truncated listings as non-directories.
+  - **`@fnndsc/brasa` & `@fnndsc/chell`**: `folderListing_keep` checks invalidations on the resolved store path as well as the logical alias path before caching a listing, `script_execute` proves its local script path (`hostFile_prove` / `hostFiles_take`) so `chell -f` reads the local script even when disconnected, and `upload` includes both `targetPath` and `actualTargetPath` in its envelope model receipt.
+
+- f8b18cc: Administrator and login tokens go only to the CUBE you connected to, never to where it redirects.
+
+  Administrative requests (local accounts, plugin registration) went to whatever administrative address CUBE's root advertised and followed any redirect, so a hostile CUBE, or anything able to redirect, could collect the administrator's token. They now go to the advertised address only when it shares the API root's origin, refuse it otherwise before anything is sent, follow no redirect, and treat a redirect as a refusal. `plugin_registerWithAdmin` now posts through the same administrative upload. Reading a file shared with you (through CUBE's file browser) now sends your token only to CUBE's own origin: a file address CUBE names elsewhere is refused before anything is sent, and neither the listing nor the download follows a redirect. Porter's read of who a token is (berth sessions) likewise follows no redirect (#1562).
+
+  These requests now go through one guarded request: logins (user and administrator), the token check, discovery of the administrative address, administrative requests, uploads, file lookups, and the bytes of your own, PACS and pipeline files. Other chrisapi calls (folder moves and deletions among them) still go through the chrisapi SDK and are not covered. Each guarded request is held to the origin of the API root the client was made with (no address with a username or password in it), follows no redirect, and releases the body of anything it refuses. It picks a proxy per address exactly as chrisapi's axios does (`HTTPS_PROXY` for https, `HTTP_PROXY` for http, `NO_PROXY` matched the same way, by `proxy-from-env`); cumin now depends on `undici` and `proxy-from-env` for this. A file whose download address is blank is refused rather than read from the API root, and a file's size is still reported when its download address is refused. A download no longer has a whole-transfer deadline: it fails only when CUBE falls silent, which now also ends the request, and destroying a download stream mid-read abandons the request.
+
+  How long CUBE has to begin answering: 30 seconds for most guarded requests; up to 120 seconds to discover the administrative address, so an administrative command against a CUBE that does not answer waits that long before saying it lacks administrator access; 30 seconds in all for the token check; 10 minutes for a PACS file; and no limit for a download stream (`file_downloadStream`) or an upload, which are watched for stalls instead. When your own copy of a file is refused (403) and the file browser's is refused too, the 403's reason is the one you see.
+
+  A file is looked up by id at CUBE's own routes under the configured API root (`userfiles/<id>/`, `pacs/files/<id>/`, and `pipelines/sourcefiles/search/?fname_exact=…`), not at whichever collection CUBE's root advertises. The login address is resolved below the API root, so a root given without a trailing slash cannot name another host; a query or fragment on the root is dropped. An administrative address, cached or advertised, is checked against the API root before any administrative command proceeds, and a blank or foreign one counts as no administrator access. A refused login says only its HTTP status, never what CUBE answered; a token check answered with a redirect is reported with the redirect's status.
+
+  API changes in cumin: `ChrisIO.file_upload` (with its rename-on-collision, which used addresses CUBE advertised) and the unused `dummy_upload` are removed; use `file_uploadReceipted`. `authToken_get` (which takes the API root as an optional fourth argument), `apiRoot_parse`, `files_list` and `fileById_read` are exported; `FileBytesSource.getFileBlob` now resolves to an `ArrayBuffer` and `getFileStream` to `{ data, headers }`. Salsa's administrator login uses `authToken_get` and follows no redirect, and salsa reads the API root with `apiRoot_parse`.
+
+- 06af0d7: Internal: what the page and the porter say of the LCARS beeps matches what ships.
+
+  The four LCARS beeps (`public/sounds/*.mp3`) are kept in the repository and ship in argus by the operator's decision, with the right to redistribute them recorded; the page's comments and `sounds:import` no longer say they are gitignored or forbidden. porter's `PORTER_SOUNDS_DIR` is described as a deployment's own sounds kept outside the install.
+
+- c72bd18: Internal: code that nothing called is gone, and nothing anyone runs behaves differently.
+
+  fond no longer exports `placed_isOwn`, which no package used. The rest was never reachable from outside its own package: cumin's job monitor and activity class, chell's old `chell.ts` barrel, salsa's second PACS result decoder, brasa's wildcard shim and the wildcard expanders only its tests called, stratus's per-command `*_run` wrappers (its tests now declare the command and run it the way the shell does), and options and hooks no caller set. A porter launcher start checks a cohort with one function, and a followed start still refuses a bad one with 400 before its stream begins.
+
+- Updated dependencies [8d93d31]
+- Updated dependencies [80811d8]
+- Updated dependencies [730da29]
+- Updated dependencies [9ad35e1]
+- Updated dependencies [ed2170f]
+- Updated dependencies [1d13ae8]
+- Updated dependencies [c7c235e]
+- Updated dependencies [2017b1f]
+- Updated dependencies [8431c66]
+- Updated dependencies [02ad86f]
+- Updated dependencies [5939023]
+- Updated dependencies [d2e88bb]
+- Updated dependencies [767a66d]
+- Updated dependencies [4f6862c]
+- Updated dependencies [4f6862c]
+- Updated dependencies [59ddcbd]
+- Updated dependencies [1662780]
+- Updated dependencies [cef6948]
+- Updated dependencies [616b812]
+- Updated dependencies [6401a32]
+- Updated dependencies [1fae4d9]
+- Updated dependencies [8eed0e8]
+- Updated dependencies [10f9359]
+- Updated dependencies [cb3de69]
+- Updated dependencies [93ad44c]
+- Updated dependencies [de44333]
+- Updated dependencies [139ec23]
+- Updated dependencies [0771098]
+- Updated dependencies [bc7547c]
+- Updated dependencies [2691e29]
+- Updated dependencies [2a6b412]
+- Updated dependencies [2fc15cb]
+- Updated dependencies [e887420]
+- Updated dependencies [2a6b412]
+- Updated dependencies [23f3fdf]
+- Updated dependencies [8c9b531]
+- Updated dependencies [23f3fdf]
+- Updated dependencies [fe49411]
+- Updated dependencies [569270b]
+- Updated dependencies [cbe6af3]
+- Updated dependencies [26419a8]
+- Updated dependencies [2f75ae6]
+- Updated dependencies [15271c3]
+- Updated dependencies [2fec463]
+- Updated dependencies [346dc21]
+- Updated dependencies [17ca76b]
+- Updated dependencies [4cac85a]
+- Updated dependencies [9b74e1e]
+- Updated dependencies [51522c9]
+- Updated dependencies [bf4506b]
+- Updated dependencies [9232cf1]
+- Updated dependencies [4f6862c]
+- Updated dependencies [d280b00]
+- Updated dependencies [d2be029]
+- Updated dependencies [3416bee]
+- Updated dependencies [f8b18cc]
+- Updated dependencies [e273b98]
+- Updated dependencies [1a09210]
+- Updated dependencies [c72bd18]
+- Updated dependencies [4ea7c28]
+- Updated dependencies [6ccc4ab]
+- Updated dependencies [12fd337]
+- Updated dependencies [aa0f895]
+- Updated dependencies [4fce5df]
+- Updated dependencies [0e565a4]
+- Updated dependencies [d6e49b7]
+  - @fnndsc/fond@0.7.0
+  - @fnndsc/calypso@0.30.0
+  - @fnndsc/chell@5.21.0
+  - @fnndsc/cumin@3.31.0
+  - @fnndsc/stratus@0.21.0
+  - @fnndsc/menu@0.42.0
+
 ## 0.13.4
 
 ### Patch Changes

@@ -1,5 +1,212 @@
 # @fnndsc/stratus
 
+## 0.21.0
+
+### Minor Changes
+
+- 6401a32: A machine's build, a password set from its row and a PACS export follow what the session says happened.
+
+  None of them reads the words a line prints any more.
+
+  How: four places in ARGUS decided from wording. A VM build now sends a step event as each of its tasks begins and ends (`stratus.vm.step`: the machine, the step, begun, done or failed, and a plan's counts), and the VM controller draws the run from those, taking only the events of the line it sent itself. A question carries the id of the line that raised it and, where its command names them, what it is for and about (`purpose`, `subject`; `repl_confirm` and `repl_questionHidden` take them): the controller answers a password question from its row only when the question is that row's own line's, for that machine and account, named for that purpose and of the kind expected, and offers YES and NO when a question wants a yes or a no. A line is read as declined from the `line.declined` model and as failed from the session's own error. `pacs query --csv-to` names the file it wrote in its answer's model (`written`), and the PACS pane shows WROTE from that. `desktop load` and `desktop save` act on whether the session did what was asked. A daemon or a surface from before this still works: the new fields are optional, and a question that names nothing is the operator's to answer.
+
+- bc7547c: An empty or relative XDG folder variable no longer puts caches and state beside the working folder.
+
+  `@fnndsc/fond` exports `xdgDir_resolve(kind, env, home)`: the XDG variable for `config`, `state`, `cache` or `data` when it is set to an absolute path, else the folder under the home; cumin's caches and config, salsa's pipeline packages, stratus's records and scripts, brasa's runner and query records, chell's settings (on Linux; macOS and Windows keep their own folders), door file and history all use it. It also exports `home_expand` (`~` and `~/…` made the home folder), which stratus uses; porter makes a credential path absolute over it, so a `~name` path is no longer read as the home folder. Porter's state root and its berth layout are calypso's (`@fnndsc/calypso/berth` exports `porterStateRoot_resolve`, `porterSessionRuntime_path` and `berthFolder_pathIn`): an empty `PORTER_STATE_DIR` is unset and a trailing `/` is dropped, the same in porter and in calypso's berth scan; porter's `porterStateDir_resolve` is removed. The names one mise program hands another are `@fnndsc/menu`'s (`ATTACH_TOKEN_ENV`, `TERMINAL_ID_ENV`, `CONSOLE_ENV`, `HOST_CONTROL_ENV`, `DOOR_HOST_ENV`, `BERTH_ANCHORS_ENV`, `BERTH_OUTGOING_ENV`, `BERTH_IMAGE_ENV`); calypso and chell no longer export `ATTACH_TOKEN_ENV`, chell no longer exports `DOOR_HOST_ENV`, brasa no longer exports `URL_DOOR_ENV`, `BERTH_ANCHORS_ENV` or `BERTH_OUTGOING_ENV`. The stratus→porter deploy contract is menu's too (`PORTER_ENV_NAMES`, `BERTH_LAUNCHER_ENV_NAMES`, `PORTER_DEFAULT_PORT`, `BERTH_LAUNCHER_SECRET_FILE`, `BERTH_POLICY_FILE`), so a renamed variable does not compile on one side only; stratus no longer exports `PORTER_PORT` and porter's `PORTER_DEFAULT_PORT` is menu's. The daemon's settings a porter passes through to a session are calypso's list (`@fnndsc/calypso/settings`: `OPERATOR_SETTINGS_ENV`, with the elevation door's names), so a new setting is not stripped. `@fnndsc/menu` exports `bytes_format`, which the DICOM readout and the image bar share; brasa no longer exports its own. In ARGUS every pane finds its template's parts with one finder (`pane_find`), and the roster, a feed's facts and the files pane share one compact size form.
+
+  Nothing is migrated. A setup that ran with an empty `PORTER_STATE_DIR`, or an empty or relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` or `XDG_DATA_HOME`, kept its caches, records and porter state beside the working folder; it now reads and writes under the home (`~/.local/state/porter`, `~/.local/state/…`, `~/.cache/…`, `~/.config/…`) and finds none of what was left behind. Move those folders, or set the variables explicitly to absolute paths. A relative `PORTER_STATE_DIR` is still taken as given.
+
+- 569270b: stratus no longer reads harbor-oci checkouts: `cluster adopt --from`, `stratus --cluster` and `vm keep` are gone.
+
+  - `cluster adopt <name>` keeps a cluster the tenancy holds by its `mise-cluster` tag, as before; `--from <checkout>` and `--stack-compartment` are removed, and a cluster folder from a checkout is no longer listed.
+  - `stratus --cluster <name>=<checkout>` is refused as an unknown option.
+  - `vm keep <name>` is removed: a VM build and a ChRIS deploy keep a VM's secrets in the tenancy as they go. A VM whose key the tenancy lacks reads `keyless` until a `vm build` or `chris deploy` from the host that holds the key keeps it there.
+  - `@fnndsc/menu`: a cluster summary's `origin` is `built`, `adopted` or `found` (`checkout` is gone; an older daemon's `checkout` reads as no origin, the cluster kept), and `vm keep` is no longer one of `STRATUS_ACTING_VERBS`.
+  - ARGUS draws no CHECKOUT badge and no "read from a checkout" note.
+  - ARGUS no longer looks for a token handed over a reload: nothing has kept one since a refused attach retries on the same page.
+
+- 17ca76b: The mise shell's line grammar, word rule and shared vocabularies have one owner, `@fnndsc/menu`.
+
+  `@fnndsc/menu` exports the line grammar (`line_scan`, `quoteOpen_find`, `backslash_escapesNext`, `commandList_parse`, `line_commands`, `options_bind`, with `LinePiece`, `OpenQuote`, `LineOperator`, `ListCommand`, `ListCondition`, `OptionShape`, `BoundOptions`); brasa's engine, chell's history, ARGUS's run line and `stratusLine_acts` all read lines by it. `stratusLine_acts` now asks whether any command of a compound line (`;`, `&&`, `||`, `|`) acts, binds option values as the engine does (`--compute --plan` gives `--compute` the value `--plan`; `--` ends the options), and `STRATUS_VALUE_OPTIONS` names the value options of `chris deploy` and `play`. The options whose value is a secret are menu's (`SECRET_LONG_OPTIONS`, `PASSWORD_VERBS`, `secretOptions_list`); brasa marks those declarations `secret: true`, chell's history redacts by the list (now `auth -p` too) and the argv guard reads it. The DAG node statuses that are live and settled (`DAG_LIVE_STATUSES`, `DAG_SETTLED_STATUSES`, `dagStatus_isLive`, `dagStatus_isSettled`), the feed-path grammar (`feedId_parse`, `feedRef_parse`, `feedPath_isData`, `feedProc_path`, `feedData_path`) and stratus's field grammar (`VM_NAME`, `CLUSTER_NAME`, `USER_NAME`, `EMAIL`, `GROUP_NAME`, `HOST_NAME`, `SSH_USER_WORD`, `SSH_KEY_LINE`, `BERTH_CPUS`, `BERTH_MEMORY`, `sshUser_isAdmissible`) are menu's too.
+
+  Breaking: brasa no longer exports `semicolonParser` or its quoting module (use menu's `commandList_parse` and quoting), `word_quote`, `aclTarget_resolve`, `xattrTarget_resolve` or `feedId_parse` (use menu's `feedRef_parse`); a word brasa writes back (echo, `command`, grep's host line, a diagram's argument) is bare by menu's `word_write`, so `%1`, `@x` and `-rf` are now quoted and `a=b` is bare. stratus no longer exports `VM_NAME` or `CLUSTER_NAME`, and its `options_read` stops at `--`. A VM name ending in `-` (`web-`) is refused everywhere; ARGUS counts `waiting` and `registeringFiles` nodes as live, and opens a shared feed's node data under its owner's home. `USER_NAME` refuses a name beginning with `-` or `@` (a name is an operand of `chris user add`, so `--on` would read as an option); stratus and ARGUS say so. An existing CUBE account whose name begins with `@` or `-` can no longer be named by `chris user mod` or `chris passwd`. cumin's `path_extractFeedID` reads `feed_N` only under `feeds/`, in `/proc/jobs/` or bare, as menu's `feedId_parse` does, so a user folder named `feed_7` no longer counts as a feed for listing invalidation or `plugin` continue.
+
+  Upgrade chell and brasa together: a host line's grant string (`command …`, grep's host line) now quotes a word beginning with `-`, `%` or `@` and such a `-e` value, so a chell and a remote brasa on different releases name the same line differently. The mismatch fails closed: the grant is asked again or refused, never widened.
+
+- 4cac85a: Every record a session keeps is written by one writer, durably, and a kept VM's spec now lives in its state.json.
+
+  `@fnndsc/fond` exports `recordFile_write` and `recordFile_writeAsync`: a fresh short temporary beside the record (`O_EXCL|O_NOFOLLOW`, never one already standing, removed on a failure only because this writer made it), the mode set exactly with `fchmod` unless the caller leaves it to the umask, the file synced, renamed over, and the folder synced; a folder sync that fails reports the commit as unconfirmed instead of throwing. The job runner's records, stratus's kept folders, chell's door tokens, cumin's checkpoints, salsa's pipeline packages, a berth's state and porter's identity files all use it, and `ownFile_write` is its checks over it. Each run of a job now writes its own log (`<source>/logs/<run>.log`, named by the record's new `log`): a restart opens its new log for appending before anything else (so a logs folder it cannot write refuses with the record and the old log untouched), saves its record, and a run picked up again after a daemon restart makes its logs folder again if it is gone; it and removes the previous run's log by that exact name only once the save is confirmed on disk, so a failed restart changes nothing and nothing is ever swept; a record written before keeps reading `<id>.log`; a record whose source or id is not its file's, or whose `log` names no run, is left alone with its files, and a log that cannot be read is said so and kept. A stratus cluster, network or VM keeps its spec inside `state.json` beside its state, so a declaration is one write and every writer of a record carries the spec forward; `cluster new` on a kept cluster, a VM found in the tenancy and a VM adopted from the vault each declare in one write (`ClusterStore.spec_declare`, `SpecStore.declare` with `at` and `record_change`). At daemon start (not when a backend is made) each kept folder's legacy `spec.yaml` is folded into its `state.json` once, by the folder's own name; a folder whose document names another, holds a different spec, or whose legacy file is not UTF-8 text is reported on the daemon's error stream and left as it was, a record the settle cannot read is refused and never quoted, a root that cannot be listed is reported and the other roots settle on, and a legacy file is removed only when the document read back holds its exact bytes. An explicit declaration whose write is confirmed retires the folder's legacy `spec.yaml` itself; a declaration adopted from the tenancy or the vault (`SpecStore.declare` with `adopted`) never removes it. A cumin roster or a salsa package store whose commit is unconfirmed removes no shard and stays due to be written again, and a removed cumin feed's shard goes only in a confirmed roster's sweep. A daemon older than this change reads a settled folder as having no spec.
+
+- 1a09210: A session reads or writes its host's disk only when started with the files tier of host control. Under a daemon without `--host-control=files`, these are refused by name where they used to act on the daemon's disk: `>` and `>>` (refused before the command runs), `play` of a manifest that is not one of the session's own files, `touch --withContentsFromFile`, `plugin sync`, `plugin validate` and `plugin add --json` on a host path, chili's `path upload`, `path download`, `chefs upload` and `files create --from-file`, and stratus's `--admin-password-file` and `--password-file`. A local shell is unchanged: its disk is its operator's. `play` now tells three things apart: a manifest that is not there, one the session's files refused or could not serve (said as that, with the disk not looked at behind it), and one beside the engine that the tier does not allow. In stratus, a script in the library (`/scripts/...`) plays with no tier; a path in a checkout on the daemon's host needs it.
+- 4ea7c28: Internal: exports no package in the stack calls are removed; nothing anyone runs changes.
+
+  - calypso: `nonce_isValid` (the daemon's own instance check, `INSTANCE_QUERY` in `instance.ts`, stays), `consoleCage_isActive`, `token_writeFile`.
+  - chili: `colorConfig_get`, `files_downloadManyWithProgress`, `rate_format`, `chiliWriter_set`, `chiliWrite` and the writer's `write` member, `json_render`, and the plugin input-format detection (`PluginInputFormat`, `DetectedFormat`, `input_detectFormat`, `pluginNameAndVersion_extractFromImage`, `pluginName_extractFromImage`).
+  - cumin: `ChRISPACSRetrieveGroup`, `identityScope_passed`, `feedShares_list`, `chrisVersion_get`, the package's own `main()`, `queryIndex_note`, `pipeline_forget`, `pipelineMemo_count`.
+  - fond: `FinalPathCheck`. menu: `ListingItemKind` and `LISTING_ITEM_KINDS`. stratus: `STRATUS_SEGMENT_KEYS`.
+  - salsa: `computeResources_list`, `computeResources_listAll`, `job_feedID_get`, `identifyingField_find`, `STOOD_IN_FIELDS`, `criteria_standIn`, `pipelines_listAll`, `dictionary_formatAsCLI`, `plugin_searchPeersByImage`, `storeImport_isSupported`, `feedStatus_refresh`, `files_copy`, `files_copyRecursively` (`path_copy` and the PACS copy's `files_copyTree` remain), and `procTopology_reconcileFeeds` with the scoped reconciliation only it started.
+  - brasa: `builtinCommand_descriptionGet`, `pacs_tagValueExtract` (cumin's `tag_extractValue` is the one unwrapper), `path_resolvePure` and `PathContext`, `stackBanner_build` and `stackBanner_compose` (`stackBanner_rows` remains), `shellArguments_pathnameExpanded`.
+  - chell: the unused `bootsequence_printIntroPanels`.
+
+- aa0f895: What stratus and ARGUS read is read whole before it is acted on, and nothing unread is said as nothing.
+
+  stratus: a VM's keep is refused unless its deploy record and declaration read by every field adoption uses (a list or a bare object no longer passes), naming the field, and its declaration must read by the rules its `spec.yaml` is read by (the refusal names the field and a fixed reason, never the value); a teardown stops when the VM's keep does not read whole, never taking this host's lock in its place; a kept record is read by the fields its store uses (a VM's lock and ChRIS too) and must name itself (`KeptFolders` and `SpecStore` take the record's schema), and a declaration over one that does not read is refused before its spec is replaced; kept documents keep the fields they were not read for through a read and a merge; a Red Hat cluster list or GoDaddy record list is refused before anything is changed unless every row it cannot use provably names another, names compared in any case, and a Red Hat list with a row that does not read at all makes nothing, its pull secret never asked; a Red Hat refusal is worded by its reason alone, never the rest of the answer; a smoke verdict's null timing reads; a kept verify that does not read is said as kept and unreadable, not as none; and the Kubernetes and Resource Manager JSON answers are parsed by name, refused without quoting.
+
+  menu and ARGUS: an ACL block reads only with its users, groups and public access (`fsAclBlockSchema`), and a feed or a file whose access does not read shows ACCESS UNREAD, never shared with nobody, both read by one reader; a listing carries whether it is fresh, what was unread and what was left out, and a listing of which nothing reads no longer hides the next; a showpiece reads only with its program (`gamesShowSchema`, `GamesShow`), and only what read is shown.
+
+### Patch Changes
+
+- 2017b1f: Keeping a VM's secrets in the tenancy no longer makes a new version of a secret whose content has not changed.
+
+  Every write of a kept secret made a new version, and the cloud holds thirty at a time: a secret reached that limit and could not be written again. A write now reads what the secret holds first and writes only a difference; a secret that cannot be read is left as it is and the keep fails, since writing it unread is how versions are spent. `vm build` still goes on when what is declared cannot be kept first, and now says so in its output with the cloud's reason, where it said nothing. The write is bound to the version it compared, so two writers of the same content, or a write whose reply was lost, make one version between them. What a failed keep says is composed from names and status numbers only, never from an error that may quote what was kept.
+
+- 8431c66: A machine whose key sits in a folder with a space, a quote or a percent sign in its name can be reached.
+
+  `vm shell` prints a line that works as printed.
+
+  How: the arguments stratus gives `ssh`, and the line `vm shell` prints, wrote the key and host-key paths bare, three readers deep: OpenSSH's own option words, its percent expansion, and the shell it hands `ProxyCommand` to. Each is now written for its reader (`packages/stratus/src/vm/quoting.ts`): an option value in OpenSSH's double quotes with its percents doubled, each word of the proxy command quoted for the shell and its percents doubled again, the tokens that are meant (`%h:%p`) left as they are. The key is named by `-o IdentityFile=` and the bastion's port by `-o Port=22`; `-i` cannot carry a path with a percent in it. A path holding `${` is refused by name: OpenSSH expands it from the environment and offers no way to write it literally. The printed line is the engine's own arguments, each written as a word of a shell. A plugin source or ref that holds shell grammar reaches `plugin sync` as one value. The two copies of the VM-shell quoting in stratus and the two of the host-shell quoting in brasa are one each.
+
+- 4f6862c: A teardown asks its name typed back, and a cluster build wears YES · BILL, by what the question is for, not its words.
+
+  Rewording a stratus question no longer changes how a screen offers its answer. `vm teardown`, `net build`, `net teardown`, `cluster teardown` and the three questions of `cluster build` (what it makes before billing, resuming a billing build, starting billing) each carry a purpose and the name of what they act on; `repl_question` takes the same `about` its siblings take. `STRATUS_PROMPTS` in `@fnndsc/menu` says what a yes to each does (destroys, bills, acts) and which name is typed back; the script screen's strip and the TD controller's read it, and their patterns over the words are gone. A network built now reads in the plain tone (nothing a network is made of bills), and the question that makes a cluster's free things before billing reads YES, not YES · BILL.
+
+- 4f6862c: A READ session holds exactly what the engine refuses: `vm keep` and `chris plugin sync` no longer stand as if they ran.
+
+  Which stratus lines act outside this host was said twice: by a pattern in ARGUS and by a check inside each verb, and the two had drifted. Both now read one list in `@fnndsc/menu`, `STRATUS_ACTING_VERBS`, with `stratusLine_acts`. Each stratus verb that refuses in READ asks `tierRefusal_get` by its name in that list, so a verb missing from it does not compile; the refusal reads as before.
+
+- 1662780: A page somewhere else can no longer act on your session through your browser, and passwords can be tried only so often. A browser sends the door's cookie with any request to the door, whoever wrote the page that made it; porter acted on that cookie alone. It now takes a request that changes something on the cookie, a login by password, and the upgrade that opens a session's wire only when the request's `Origin` is the door's own, and answers 403 otherwise, saying what it answers as. A program with a door token and no cookie is not asked.
+
+  **A porter behind a reverse proxy must be told its public address**: set `PORTER_PUBLIC_ORIGIN` to what browsers type (`https://porter.example.org`; several are comma-separated). Unset, the door answers only as `http://127.0.0.1:<port>` and `http://localhost:<port>`, and every login made through the proxy is refused with a line that says so. porter prints the origins it answers as when it starts. Set `PORTER_TRUSTED_PROXIES` to that proxy as well (`loopback` when it runs on the same machine; an address or a CIDR range otherwise): the door no longer believes `X-Forwarded-For` or `X-Forwarded-Proto` from whoever connects, and without it every visitor is counted as the proxy. `chris deploy` with a porter writes both settings itself.
+
+  calypso asks the same of an attach: no `Origin` (a program), the daemon's own page, or an origin named in `CALYPSO_ORIGINS` (a development server on another port). A download is stopped by `POST`; a `GET` of the stop address is answered 405. ARGUS sends the `POST`.
+
+  chell says the door's origin on its password logins and on the wire, so an older chell is refused by a newer door at a password login and at attach: upgrade chell with the door. A login with a door token is not affected at the login, and is at the attach.
+
+  Failed password logins are counted: ten a minute from one address and five a minute against one name, taken up before CUBE is asked; past that the door answers 429 with `Retry-After`. Only a password CUBE refused counts: CUBE being down or unreachable holds nobody. Device codes: ten a minute per address.
+
+- 616b812: A session no longer starts docker, or reads a key file or a checkout, on its host unless its operator granted that tier.
+
+  How: a new surface capability, `engineProcesses`, is true for a person's own local shell and, for a daemon, only with the `shell` tier of host control; an attached surface cannot raise it. `plugin add` of an image gives salsa a docker runner only then, and salsa starts none on its own (`plugin_add`'s runner is optional; chili's own command line trusts docker for its process with `hostDocker_trust`). `--ssh-key-file` and `cluster adopt --from` are refused without the `files` tier before the path is touched. `scripts add` and `scripts pull` (git), `vm shell` (ssh-keygen and its session) and chili's `path scan --mermaid`/`--save` and `man doc --browser` need the `shell` tier too; a session without it still lists, opens and plays scripts already there. chili's command is now `dist/bin.js`: importing chili runs nothing. The refusals (`hostDisk_refusal`, `hostProcess_refusal`, `hostTasks_refusal`) now live in `@fnndsc/brasa`'s `core/hostGate`; `lint:hostgate` lists every engine source that imports `fs` or `child_process` with its reason.
+
+- de44333: Passwords and tokens go only to the CUBE they were meant for, never to an address it points elsewhere. When stratus reads a ChRIS's accounts page by page with the admin's credentials, each next page is resolved against the page it was named on (a link with only a query keeps that page's path) and asked of the configured CUBE address with only the resulting path and query; a next page that would land on another host, or that names a page already read, is refused and the accounts are reported as not read; a blank next link ends the walk; and a redirect is not followed. Porter's login posts the password to CUBE's `auth-token/` without following a redirect (a 307 or 308 would have sent the password on): a redirect is reported as CUBE not answering. A login waits at most 15 seconds for CUBE, as the admin check does, and a login whose answer stalls or is unreadable after CUBE accepted it is reported as CUBE unavailable rather than as an internal error. Salsa's unused `pipeline_getContent`, which sent the token to any address it was given, is removed; read a pipeline's source with `pipeline_sourceGet`.
+- 2fec463: A zone, compartment, tag namespace, vault, key or secret on a later page of the cloud's answer is now found.
+
+  Ten OCI list calls in the build and the keep read only the first page of the answer, so a thing on the second was taken as not there: a compartment could be made twice, a vault or a key made beside the one already kept, and a bucket's links left behind so the bucket could not be removed. Each call now follows the next-page token to the end, through `pages_drain`, which moves to its own module.
+
+- 346dc21: One grammar reads terminal escapes everywhere: a code cut across two writes or an OSC link no longer leaks into words.
+
+  `@fnndsc/menu` holds the escape grammar, one ECMA-48 state machine: CSI and its one-byte C1 form, OSC to BEL or either ST, DCS, SOS, PM and APC to either ST, charset and two-byte escapes, CAN and SUB aborting, a long string control discarded with bounded memory, its kept payload counted in the UTF-8 bytes of whole characters. An SGR's `:` subparameters keep their structure, so `38:2::255:0:0` draws red and `4:0` ends an underline (`4:2`–`4:5` draw double, curly, dotted and dashed ones); a character cut between a surrogate pair's halves, or with a sequence between them, is handed over whole; chell's row counter counts what the terminal is actually handed; a byte stream keeps a leading U+FEFF as the string face does. It reads a whole text (`ansi_strip`, `ansi_width`, `ansi_present`, `ansi_tokenize`, and `ansi_renderHtml` rebuilt on it) or a stream (`AnsiTokenizer` for typed tokens, `AnsiPlainStream` for words, from strings or UTF-8 bytes), and a text reads the same however it was cut; `textChunkings_list` and `byteChunkings_list` give a stream reader's tests the cuts. It also states the terminal state mark (`TERMINAL_STATE_OSC`, `TerminalState`, `terminalState_render`, `terminalState_parse`, `terminalState_isRunning`) that chell writes and ARGUS reads. The engine's pipe and tee boundary, a joblet's log (each channel its own stream), `ls`, `lolcat`, the notes, stratus's plugin rows, the daemon face's and console cage's log (each stream read on its own onto the one screen line, the line not yet ended replayed at the final handover), chell's row counter (a cursor save and restore read where they stand, wraps as an autowrapping terminal makes them) and widths, porter's boot rows and a stopped berth's last words (read from the engine's frames in order, each stream decoded whole), chili's widths, and ARGUS's readings, script and TD screens, trek bridge and console stream all use it. brasa no longer exports `ansi_strip`, and ARGUS's `answerModel` no longer exports `ansi_strip` (take menu's). A listing look (`ListingLook`, `@fnndsc/fond`) now measures its own coloured names (`name_width`), so fond reads no escape itself. A colour set on one line of the ARGUS console now goes on into the next, as on a terminal. `npm run lint:seam` refuses an escape pattern outside menu's grammar, and an inline comment cannot excuse one.
+
+- 51522c9: A first cluster build in READ is refused before it asks or writes anything; the password door is the same on every screen.
+
+  `cluster build` in a READ session now refuses before its first question: nothing is accepted, no lock is kept in the tenancy and no account is asked for (a build already running is still followed). The page's own password control for raising a session, in its own words, now stands on the script screen, the TD controller and the console as it did on the VM controller; a hidden question from the session never takes its form, and a `stratus oci manage` relayed from a shell elsewhere is refused with a note instead of asking here. `chris deploy … --plan` and `play … --status` no longer count as acting, and lines are read by the engine's own word splitting, quotes and all (`STRATUS_READ_FORMS`, `stratusActingVerb_find`). The host-settings-only `vm build` question carries its own purpose (`stratus.vm.build.host`, nothing bills), and `rm -i` asks as a removal (`fs.rm`), so a screen draws it as destroying. `stratusPrompt_get` is now `promptEffect_get`.
+
+  Second review: in READ a `cluster build` on a build already running only watches it (no account asked or kept, no billing recorded, nothing started or resumed). A desktop loaded or a view replayed by a relayed line stays relayed, and a relayed `stratus oci manage` refusal reaches the shell as a failure. With the terminal console and no takeover, the door stands on a sheet over the stage, the console drawer opened. `play … --dry-run` stands in READ like `--status`.
+
+  Third review: the question sheet over the stage has one owner, so a question it displaces is settled as cancelled, never left waiting; and a relayed line's status comes from its run (a refused MANAGE stops a desktop's replay there and fails the load), never from matching its words.
+
+- bf4506b: Close Round 3 audit findings across script resolution, alias invalidation, grant writes, seed status, and CLI exits.
+
+  - **`@fnndsc/chell`**: `script_execute` canonicalizes the verified local script path with `realpathSync.native` so symlinked parent components followed by `..` prove and play the exact physical script file opened on disk.
+  - **`@fnndsc/cumin` & `@fnndsc/brasa`**: `ListCache` exposes `stamp_isStale` and `resolvedPath_get` publicly, persists and restores optional `resolvedPath` targets across listing checkpoints, and evicts or dirties matching alias entries when `cache_invalidate`, `cache_invalidateTree`, `cache_markDirty`, or feed-roster invalidation touches the underlying store folder or feed.
+  - **`@fnndsc/porter`**: `GrantStore.file_write` writes `door-grants.json` through `recordFile_writeAsync` so `0o600` permissions hold under restrictive umasks (`0o777`), and `HitLimit.hit_wait` shares the full-table admission check (`full_wait`) with `hit_take`.
+  - **`@fnndsc/stratus`**: `seedJob_wait` and `seedResult_summarize` validate Kubernetes job `succeeded`/`failed` counts as nonnegative `int32` integers and honor terminal `Failed=True` job conditions before issuing a provisioning receipt.
+  - **`@fnndsc/chili`**: `run`, `FileGroupHandler.files_share`, and `FileController.files_share` record a nonzero `process.exitCode` via `chiliExitCode_note` only on standalone CLI invocations outside `chili_capture`, so embedded `run_capture` callers never have their `process.exitCode` overwritten.
+
+- d280b00: Nothing changes in what stratus asks of the cloud or says: its longest functions are split by what each part owns.
+
+  The OCI calls are grouped by service, each factory making its clients in the order it did; the SDK's clients one per service and region live in `cloud/oci/clients.ts`. The keep's vault, key and secret steps are functions over one record of its clients. A ChRIS deploy is its sequence of phases, each awaited where it ran; the compose file is CUBE's services and the door's. `vm` keeps its verbs: bringing the cache in line with the tenancy moves to `vm/truth.ts`, pricing to `commands/vmCost.ts`, and `vm build`'s question, plans and applies are helpers of their own. The cluster store and the networks' and VMs' stores share one kept-folders base. Tests pin every OCI request, the deploy's lines in order and the compose file's text.
+
+- d2be029: Stratus command, script and backend functions are split into named steps, and `--profile` rejects inherited keys.
+
+  The command Context in `backend.ts`, the policy keys and source folder checks in `scripts/library.ts`, the line-status readers in `commands/lineStatus.ts`, and the command handlers in `commands/build.ts`, `commands/chris.ts`, `commands/cluster.ts`, `commands/net.ts`, `commands/teardown.ts`, `commands/verify.ts`, `commands/vm.ts` and `commands/vmCost.ts` each name their steps in helpers of their own, with `Object.hasOwn` guarding profile and verb lookups so inherited keys like `constructor` are refused. Every cloud call, prompt, order of operations and output line for valid commands is unchanged.
+
+- 3416bee: Nothing changes in what stratus asks or says: its cluster, VM, cloud, ChRIS, kube and VFS modules name their steps.
+
+  The cluster readout, discovery, build, spec, expect and verify helpers (`cluster/`), the VM resize judge, host, spec, truth, takeover and keep helpers (`vm/`), the fake and OCI cloud drivers and builders (`cloud/`), the ChRIS plan, live and deploy runners (`chris/`), the kube seed and kubeconfig readers (`kube/`), and the tenancy VFS node resolvers (`vfs/`) each name their steps in helpers of their own. Every cloud call, order of operations and output line is unchanged.
+
+- c72bd18: Internal: code that nothing called is gone, and nothing anyone runs behaves differently.
+
+  fond no longer exports `placed_isOwn`, which no package used. The rest was never reachable from outside its own package: cumin's job monitor and activity class, chell's old `chell.ts` barrel, salsa's second PACS result decoder, brasa's wildcard shim and the wildcard expanders only its tests called, stratus's per-command `*_run` wrappers (its tests now declare the command and run it the way the shell does), and options and hooks no caller set. A porter launcher start checks a cohort with one function, and a followed start still refuses a bad one with 400 before its stream begins.
+
+- 4fce5df: A malformed plan, keep, verify, manifest list or Red Hat answer is refused by name, never cast and failing later.
+
+  Every document stratus did not write itself (a plan kept on this host, a keep in the tenancy's vault, the last verify, the platform manifests, ChRIS's secrets, a Terraform state, Red Hat's and GoDaddy's answers, what a program on a VM printed) is now read through a schema in the module that owns it, naming only the fields read and keeping the rest. One that does not read is refused naming the document and the field, never quoting it; a list of hosts, manifests or records is read row by row, a malformed row left out; and the nulls Red Hat answers for a new cluster (no status words, no progress yet) read as absent. A `state.json` kept here that is no JSON object naming what it keeps is refused by its file, never quoted. stratus now depends on zod.
+
+- 0e565a4: Whoever is connected now is who every request is made as, and whose answers are kept. A transfer made under `sudo` no longer leaves later transfers running as the administrator, and after `connect` as another user, or to another CUBE, nothing is sent with the first user's token or answered from what the first user was shown (`/bin`, listings, the job tree, tags, PACS facts, the query index). Logging out drops the client as well as the token.
+
+  How: cumin's transfer, feed, plugin, resource and file-browser classes ask the connection for its client each time and keep none. A change of identity (a login, a context that names another user or CUBE, a logout) is numbered, in `@fnndsc/cumin/identity-epoch`: the caches empty themselves at each change, take a fill only from work begun under the identity now connected, and neither answer nor keep anything for work done as another user. A line of input is begun as one such piece of work through a new optional `Backend.work_run` in brasa, and the boot warm-up is another. Checkpoint watchers and the query index's flush at exit stop writing under an identity's name once another has connected.
+
+  Also: two downloads at once each report their own reason when CUBE refuses them; a folder's record is kept under one spelling of its path (`home/a`, `/home/a` and `/home/a/` are one), and deleting a folder by path no longer waits out its timeout on a remembered copy; two commands captured from chili at once no longer take each other's output; and a pause in a VM build no longer leaves a listener behind on the build's signal each time it ends.
+
+- Updated dependencies [8d93d31]
+- Updated dependencies [80811d8]
+- Updated dependencies [730da29]
+- Updated dependencies [9ad35e1]
+- Updated dependencies [ed2170f]
+- Updated dependencies [c7c235e]
+- Updated dependencies [8431c66]
+- Updated dependencies [02ad86f]
+- Updated dependencies [5939023]
+- Updated dependencies [d2e88bb]
+- Updated dependencies [767a66d]
+- Updated dependencies [4f6862c]
+- Updated dependencies [4f6862c]
+- Updated dependencies [59ddcbd]
+- Updated dependencies [1662780]
+- Updated dependencies [cef6948]
+- Updated dependencies [616b812]
+- Updated dependencies [6401a32]
+- Updated dependencies [1fae4d9]
+- Updated dependencies [8eed0e8]
+- Updated dependencies [10f9359]
+- Updated dependencies [cb3de69]
+- Updated dependencies [8e5aff5]
+- Updated dependencies [2f75ae6]
+- Updated dependencies [139ec23]
+- Updated dependencies [0771098]
+- Updated dependencies [bc7547c]
+- Updated dependencies [f8d3757]
+- Updated dependencies [9b74e1e]
+- Updated dependencies [26419a8]
+- Updated dependencies [203df58]
+- Updated dependencies [2691e29]
+- Updated dependencies [d2b8904]
+- Updated dependencies [eb27b1b]
+- Updated dependencies [8f55f29]
+- Updated dependencies [ad62d9c]
+- Updated dependencies [1a2d858]
+- Updated dependencies [2fc15cb]
+- Updated dependencies [e887420]
+- Updated dependencies [8c9b531]
+- Updated dependencies [23f3fdf]
+- Updated dependencies [fe49411]
+- Updated dependencies [569270b]
+- Updated dependencies [cbe6af3]
+- Updated dependencies [26419a8]
+- Updated dependencies [2f75ae6]
+- Updated dependencies [346dc21]
+- Updated dependencies [17ca76b]
+- Updated dependencies [4cac85a]
+- Updated dependencies [9b74e1e]
+- Updated dependencies [51522c9]
+- Updated dependencies [bf4506b]
+- Updated dependencies [9232cf1]
+- Updated dependencies [4f6862c]
+- Updated dependencies [e273b98]
+- Updated dependencies [1a09210]
+- Updated dependencies [dfac9b3]
+- Updated dependencies [c72bd18]
+- Updated dependencies [4ea7c28]
+- Updated dependencies [6ccc4ab]
+- Updated dependencies [12fd337]
+- Updated dependencies [aa0f895]
+- Updated dependencies [0e565a4]
+  - @fnndsc/fond@0.7.0
+  - @fnndsc/calypso@0.30.0
+  - @fnndsc/brasa@0.58.0
+  - @fnndsc/menu@0.42.0
+
 ## 0.20.0
 
 ### Minor Changes
