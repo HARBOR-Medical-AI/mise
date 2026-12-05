@@ -220,7 +220,9 @@ async function group_rows(asset: 'files' | 'dirs', folder: string, listed: Check
   }
   let results: FilteredResourceData | null;
   try {
-    results = await group.asset.resources_getAll();
+    results = typeof group.asset.resources_getWhole === 'function'
+      ? await group.asset.resources_getWhole()
+      : await group.asset.resources_getAll();
   } catch (error: unknown) {
     listed.refused.push({ path: folder, reason: error instanceof Error ? error.message : String(error) });
     return null;

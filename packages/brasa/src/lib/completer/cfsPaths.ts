@@ -90,7 +90,7 @@ async function folderItems_read(folder: string, listCache: ListingCache): Promis
     // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
     const since: number | undefined = listCache.stamp_take?.();
     const resolvedFolder: string = await storePath_resolve(folder);
-    const listed: Result<FolderListing> = await folderListing_read(resolvedFolder);
+    const listed: Result<FolderListing> = await folderListing_read(folder);
     if (!listed.ok) return [];
     const items: ListingItem[] = listed.value.items;
     // Only a whole listing is kept, and only what it listed; what a

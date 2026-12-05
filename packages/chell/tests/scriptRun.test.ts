@@ -26,10 +26,11 @@ const { script_execute } = await import('../src/core/scriptRun.js');
  * @param lines - Collects the lines asked of it.
  * @returns The engine.
  */
-function engine_make(code: number, lines: string[]): BrasaEngine {
+function engine_make(code: number, lines: string[], file?: string, proved?: boolean[]): BrasaEngine {
   return {
     line_execute: async (line: string, options?: LineOptions): Promise<CommandEnvelope[]> => {
       lines.push(line);
+      if (file !== undefined && proved !== undefined) proved.push(hostFiles_take(file));
       options?.ended?.(code);
       // A joblet that settles now leaves its own status as the process's.
       process.exitCode = 1;
@@ -50,8 +51,10 @@ describe('script_execute', () => {
       const file: string = path.join(folder, 'flow.chell');
       writeFileSync(file, 'pwd\n');
       const lines: string[] = [];
-      expect(await script_execute(engine_make(0, lines), file)).toBe(0);
-      expect(hostFiles_take(file)).toBe(true);
+      const proved: boolean[] = [];
+      expect(await script_execute(engine_make(0, lines, file, proved), file)).toBe(0);
+      expect(proved).toEqual([true]);
+      expect(hostFiles_take(file)).toBe(false);
       expect(lines).toHaveLength(1);
       expect((lines[0] as string).startsWith('play ')).toBe(true);
       // The operands, read back as a POSIX shell reads them, are exactly one: the file's own path.
