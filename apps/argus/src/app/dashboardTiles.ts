@@ -119,8 +119,9 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
       hooks.contribution?.() ?? Promise.resolve({ afterFiles: [], afterPanes: [] }),
     ]);
     // The home listing read by shape: a malformed entry is left out, never cast.
-    const { tile: files, entryCount } = filesTile_make(hooks, answerListings_extract(home)[0], contribution.about?.['files']);
+    const first: Listed | undefined = answerListings_extract(home)[0];
     const desktops: GroupSnapshot[] = hooks.desktops();
+    const { tile: files, entryCount } = filesTile_make(hooks, first, contribution.about?.['files']);
     const panes: LauncherTile = {
       key: 'panes', name: 'PANES', hue: '--butter', numeral: '6',
       figures: [{ text: desktops.length === 0 ? 'EMPTY' : `${desktops.length} DESKTOPS` }],

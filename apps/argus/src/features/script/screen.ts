@@ -798,7 +798,7 @@ export class ScriptScreen {
   }
 
   /**
-   * Settles the lane after a line finishes: flushes trailing output, records PULL or refusal receipts, and refreshes standings.
+   * Settles the lane immediately after a line finishes before refreshing standings: flushes trailing output, records PULL or refusal receipts, and cues audio.
    *
    * @param line - The line that ran.
    * @param step - The step key, or null.
@@ -806,23 +806,14 @@ export class ScriptScreen {
    * @param endWhy - The reason from `RunEnd.why`.
    * @param typedEnd - Whether `hooks.run` returned a structured `RunEnd`.
    */
-  private async lineFinish_settle(line: string, step: string | null, failed: boolean, endWhy: string, typedEnd: boolean): Promise<void> {
+  private lineFinish_settle(line: string, step: string | null, failed: boolean, endWhy: string, typedEnd: boolean): void {
     this.partial += this.plain.stream_end().replace(/\r/g, '');
     if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
     this.busy = null;
     // A refusal is said where its control stands, with why, and stays there until that seat sends again (a-change-is-a-loop, clauses 5 and 6).
     if (line === 'scripts pull') this.library.pulled_note(new Date().toISOString(), this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
-    if (failed || this.busyDeclined) {
-      this.refusal = { view: step ?? this.view, line, at: new Date().toISOString(), declined: this.busyDeclined, why: refusalWhy_derive(endWhy, typedEnd, this.busyOut) };
-    }
+    if (failed || this.busyDeclined) this.refusal = { view: step ?? this.view, line, at: new Date().toISOString(), declined: this.busyDeclined, why: refusalWhy_derive(endWhy, typedEnd, this.busyOut) };
     this.hooks.voice.cue(failed ? 'redalert' : 'ack');
-    await this.standings_refresh();
-    // A declaration sent moves what the price compares with: VM NEW's price is asked again of what now stands.
-    const shown: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.key === this.view);
-    if (shown?.kind === 'vm new') this.pricing.stepCost_ask(shown.lines[0]?.text ?? '');
-    this.draw();
-    // A line run from the library (PULL, a touch into mine) may have changed what it lists.
-    if (this.view === LIBRARY_VIEW) void this.library.library_read();
   }
 
   /**
@@ -862,7 +853,14 @@ export class ScriptScreen {
       // The session's own reason is the refusal's why, on the seat, not only in the log.
       this.busyOut.push(said);
     } finally {
-      await this.lineFinish_settle(line, step, failed, endWhy, typedEnd);
+      this.lineFinish_settle(line, step, failed, endWhy, typedEnd);
+      await this.standings_refresh();
+      // A declaration sent moves what the price compares with: VM NEW's price is asked again of what now stands.
+      const shown: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.key === this.view);
+      if (shown?.kind === 'vm new') this.pricing.stepCost_ask(shown.lines[0]?.text ?? '');
+      this.draw();
+      // A line run from the library (PULL, a touch into mine) may have changed what it lists.
+      if (this.view === LIBRARY_VIEW) void this.library.library_read();
     }
     return !failed;
   }

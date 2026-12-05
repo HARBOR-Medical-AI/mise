@@ -167,8 +167,8 @@ export class UsersSeat {
    * @returns The host name or fallback phrase.
    */
   private userHost_resolve(on: string): string {
-    const target: string = on === '' ? [...this.face.chrisSeen.keys()][0] ?? '' : on;
     try {
+      const target: string = on === '' ? [...this.face.chrisSeen.keys()][0] ?? '' : on;
       return new URL(this.face.chrisRow_get(target)?.url ?? '').host;
     } catch {
       return on === '' ? 'the ChRIS' : `${on}'s ChRIS`;
@@ -198,6 +198,21 @@ export class UsersSeat {
     }
   }
 
+  /**
+   * Sets `title` and `type` on the ADD button in the exact attribute order used by the seat.
+   *
+   * @param add - The ADD button element.
+   * @param line - The composed `chris user add` line.
+   * @param heldByDoor - Whether READ mode blocks the button.
+   * @param asksFirst - Whether READ mode asks for elevation before running.
+   */
+  private addButton_configure(add: HTMLButtonElement, line: string, heldByDoor: boolean, asksFirst: boolean): void {
+    if (heldByDoor) add.title = `refused: ${READ_HELD}`;
+    else if (asksFirst) add.title = `${READ_ASKS}: the user line`;
+    add.type = 'button';
+    if (!heldByDoor && !asksFirst) add.title = `appends, saves, then sends; the engine asks first: ${line}`;
+  }
+
   private userAdd_fill(commands: HTMLElement, step: ScriptStep, on: string): void {
     commands.replaceChildren();
     const { name, email, passwordFile } = this.userForm;
@@ -211,8 +226,7 @@ export class UsersSeat {
     const asksFirst: boolean = doorHold === 'asks' && refusal === null;
     // loop: ss-user-add
     const add: HTMLButtonElement = el('button', `tdc-pill tdc-pill-plain${asksFirst ? ' tdc-pill-asks' : ''}`, heldByDoor ? 'ADD · REFUSED' : refusal === null ? 'ADD' : `ADD · ${refusal}`);
-    add.title = heldByDoor ? `refused: ${READ_HELD}` : asksFirst ? `${READ_ASKS}: the user line` : `appends, saves, then sends; the engine asks first: ${line}`;
-    add.type = 'button';
+    this.addButton_configure(add, line, heldByDoor, asksFirst);
     add.disabled = heldByDoor || refusal !== null || this.face.busy !== null;
     add.addEventListener('click', (): void => {
       this.face.hooks.voice.pill('ADD');

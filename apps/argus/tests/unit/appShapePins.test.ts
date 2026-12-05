@@ -656,7 +656,17 @@ describe('app/dashboardTiles, desktop, keys, laneInstrument, layout and status b
           layout: {
             panes_shown: () => shown,
             activePreset_get: () => 'files',
-            tree_get: () => ({ pane: 'files' }),
+            tree_get: () => ({
+              dir: 'col',
+              ratio: 0.5,
+              first: { pane: 'files-empty' },
+              second: {
+                dir: 'row',
+                ratio: 0.5,
+                first: { dir: 'col', ratio: 0.5, first: { pane: 'files' }, second: { pane: 'img-1' } },
+                second: { pane: 'dag-empty' },
+              },
+            }),
             focus_set: () => undefined,
             preset_apply: () => undefined,
             tree_set: () => undefined,
@@ -986,6 +996,7 @@ describe('app/surfaceHost and surfaceSession branch pins (M5A6)', () => {
     const shown: Set<string> = new Set(['files']);
     const regards: Map<string, { address: string; modelKind: string }> = new Map();
     let splitOk = true;
+    let registerCatPanel = true;
     let errandHost: string | null = 'files';
     let spawnSeq = 0;
     const focused: string[] = [];
@@ -1038,7 +1049,7 @@ describe('app/surfaceHost and surfaceSession branch pins (M5A6)', () => {
         const id = `${kind}-${spawnSeq}`;
         const inst: PaneInstance = { id, kind, mount: document.createElement('div'), dispose: () => undefined };
         paneInstance_adopt(inst);
-        if (kind === 'catalogue' || kind === 'files') panels.set('files', id, makeFilesPanel());
+        if ((kind === 'catalogue' && registerCatPanel) || kind === 'files') panels.set('files', id, makeFilesPanel());
         if (kind === 'dag') panels.set('dag', id, { feed_get: () => 99, feed_enter: () => undefined } as unknown as DagPanel);
         return inst;
       },
@@ -1109,6 +1120,9 @@ describe('app/surfaceHost and surfaceSession branch pins (M5A6)', () => {
     s.process_open!('files', { input: '/data0', feed: null, node: null });
     s.process_open!('files', { input: '/data1', feed: 12, node: null });
     s.process_open!('files', { input: '/data', feed: 12, node: 34 });
+    registerCatPanel = false;
+    s.process_open!('files', { input: '/unregistered', feed: null, node: null });
+    registerCatPanel = true;
     // Re-calling with same input focuses existing
     s.process_open!('files', { input: '/data', feed: 12, node: 34 });
 

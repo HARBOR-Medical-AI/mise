@@ -201,6 +201,24 @@ export class VmSeat {
     return `${value}${unit === '' ? '' : ` ${unit}`}`;
   }
 
+  /**
+   * Reads the currently running value for a slider's option word when known.
+   *
+   * @param lineText - The `vm new` line text.
+   * @param word - The slider's option word.
+   * @returns The running numeric value, or null.
+   */
+  private sliderRuns_read(lineText: string, word: string): number | null {
+    const table: Readonly<Record<string, 'vcpu' | 'memory' | 'disk' | 'data'>> = {
+      '--vcpu': 'vcpu',
+      '--memory': 'memory',
+      '--disk': 'disk',
+      '--data': 'data',
+    };
+    const key = Object.hasOwn(table, word) ? table[word] : undefined;
+    return key === undefined ? null : this.face.runs_get(line_parse(lineText).subject ?? '')?.[key] ?? null;
+  }
+
   public slider_make(line: ScriptLine, spec: SliderSpec, limits: VmLimitsModel): HTMLElement {
     const row: HTMLElement = el('div', 'tdc-slider');
     const label: HTMLElement = el('label', 'tdc-slider-label', spec.label);
@@ -218,8 +236,7 @@ export class VmSeat {
     input.disabled = this.face.busy !== null;
     const shown: HTMLElement = el('span', 'tdc-slider-value', this.sliderValue_text(current ?? '—', spec.unit));
     // What runs of this lever, read from the tenancy, beside the offer: the slider moves from it, never from the declaration alone.
-    const key = ({ '--vcpu': 'vcpu', '--memory': 'memory', '--disk': 'disk', '--data': 'data' } as const)[spec.word as '--vcpu' | '--memory' | '--disk' | '--data'];
-    const runs: number | null = this.face.runs_get(line_parse(line.text).subject ?? '')?.[key] ?? null;
+    const runs: number | null = this.sliderRuns_read(line.text, spec.word);
     const runsMark: HTMLElement | null = runs === null ? null : el('span', 'ss-slider-runs', `RUNS ${this.sliderValue_text(runs, spec.unit)}`);
     const runsMark_redraw = (): void => { runsMark?.classList.toggle('ss-slider-differs', runs !== null && Number(input.value) !== runs); };
     runsMark_redraw();

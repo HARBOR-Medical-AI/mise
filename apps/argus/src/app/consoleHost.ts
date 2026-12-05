@@ -289,18 +289,25 @@ function mountMode_read(mount: HTMLElement | undefined, selector: string, fallba
 /**
  * Appends the `dag %<ordinal>` mode or view lines for a DAG pane.
  *
- * @param context - The host bind context.
+ * @param panels - The panel roster.
+ * @param paneInstanceGet - Bare lookup for a pane instance by id.
  * @param paneId - The DAG pane id.
  * @param ordinal - The 1-based replay ordinal.
  * @param lines - The accumulator of desktop script lines.
  */
-function dagDress_append(context: HostBindContext, paneId: string, ordinal: number, lines: string[]): void {
-  const graph = context.panels.get('dag', paneId);
+function dagDress_append(
+  panels: HostBindContext['panels'],
+  paneInstanceGet: HostBindContext['paneInstance_get'],
+  paneId: string,
+  ordinal: number,
+  lines: string[],
+): void {
+  const graph = panels.get('dag', paneId);
   if (graph !== undefined && graph.graph_isShown()) {
     for (const line of graph.view_lines()) lines.push(line.replace(/^dag /, `dag %${ordinal} `));
     return;
   }
-  const mount: HTMLElement | undefined = context.paneInstance_get(paneId)?.mount;
+  const mount: HTMLElement | undefined = paneInstanceGet(paneId)?.mount;
   const strategy: string = mountMode_read(mount, '.dag-strategy', 'ranked');
   const projection: string = mountMode_read(mount, '.dag-projection', '3d');
   const hue: string = mountMode_read(mount, '.dag-hue', 'status');
@@ -332,7 +339,7 @@ function desktop_lines(context: HostBindContext): string {
     if (kind === 'files' && paneId !== anchorId && subjects.group_resolve(paneId) === paneId) lines.push(`pane %${ordinal} claim files`);
     const folder: string | null = kind === 'files' ? panels.get('files', paneId)?.path_current() ?? null : null;
     if (folder !== null) lines.push(`file %${ordinal} open ${path_write(folder)}`);
-    if (kind === 'dag') dagDress_append(context, paneId, ordinal, lines);
+    if (kind === 'dag') dagDress_append(panels, paneInstance_get, paneId, ordinal, lines);
   };
   const build = (node: LayoutNode, ordinal: number): void => {
     if ('pane' in node) {

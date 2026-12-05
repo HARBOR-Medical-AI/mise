@@ -307,21 +307,13 @@ export function surfaceTells_wire(s: Pick<SurfaceState, 'argusHost' | 'buildWatc
 }
 
 /**
- * Forwards an unrouted console envelope to cwd-following file browsers and refreshes listings after filesystem mutations.
+ * Refreshes every open file browser's listing after a filesystem mutation (`fs.rm`, `fs.mv`, `fs.cp`).
  *
  * @param s - The surface state subset.
- * @param envelope - The observed wire envelope.
  */
-function unroutedEnvelope_observe(
-  s: Pick<SurfaceState, 'browser' | 'listing_refresh' | 'panels' | 'router'>,
-  envelope: WireEnvelope,
+function fsMutationListings_refresh(
+  s: Pick<SurfaceState, 'listing_refresh' | 'panels'>,
 ): void {
-  for (const [paneId, panel] of s.panels.entries('files')) {
-    if (s.browser.follows(paneId)) panel.envelope_observe(envelope);
-  }
-  s.router.observe('console', envelope);
-  const kind: string | undefined = envelope.model?.kind;
-  if (kind !== 'fs.rm' && kind !== 'fs.mv' && kind !== 'fs.cp') return;
   for (const [paneId, panel] of s.panels.entries('files')) {
     const place: string | null = panel.path_current();
     if (place !== null) s.listing_refresh(paneId, place);
@@ -342,8 +334,18 @@ export function surfaceObserve_wire(s: Pick<SurfaceState, 'browser' | 'cohortMod
   // Every envelope seen, and the connection lost.
   s.handlersObserve = {
     envelope_observe: (envelope: WireEnvelope): void => {
+      // The composition's routes take their models first (ChRIS: a DAG to
+      // the focused DAG pane, an image intent to an image pane).
+      const kind: string | undefined = envelope.model?.kind;
       if (!s.router.route('console', envelope)) {
-        unroutedEnvelope_observe(s, envelope);
+        // A console listing reaches every browser bound to the cwd.
+        for (const [paneId, panel] of s.panels.entries('files')) {
+          if (s.browser.follows(paneId)) panel.envelope_observe(envelope);
+        }
+        s.router.observe('console', envelope);
+        if (kind === 'fs.rm' || kind === 'fs.mv' || kind === 'fs.cp') {
+          fsMutationListings_refresh(s);
+        }
       }
       s.cohortModule.envelope_observe(envelope);
       s.cycler.envelope_observe(envelope);

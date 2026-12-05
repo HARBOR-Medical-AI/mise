@@ -194,12 +194,12 @@ function escape_run(context: KeysContext, escapeSteps: ReadonlyArray<() => Retre
  * Handles host-level drawer chords that do not press a drawer capsule (`o`, `O`, `?`, `;`, `q`, `Space`, `!`, `w`, `r`, `&`, `[`).
  *
  * @param context - The keys context.
+ * @param layout - The captured layout manager.
  * @param hooks - The key hooks.
  * @param key - The pressed key.
  * @returns An action callback to run after closing the drawer, or null when not a host chord.
  */
-function hostChord_resolve(context: KeysContext, hooks: KeyHooks, key: string): (() => void) | null {
-  const { layout } = context;
+function hostChord_resolve(context: KeysContext, layout: KeysContext['layout'], hooks: KeyHooks, key: string): (() => void) | null {
   switch (key) {
     case 'o': case 'O': {
       const shown: string[] = layout.panes_shown();
@@ -280,7 +280,7 @@ function chord_run(context: KeysContext, hooks: KeyHooks, event: KeyboardEvent, 
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   const close_and = (act: () => void): boolean => { hooks.drawers_close(); act(); claim(); return true; };
   if (arrowSide !== null) return close_and((): void => { console_letGo(hooks); if (focus_move(hooks.host(), SIDES[arrowSide].focusWord) !== null) context.sound('audio3'); });
-  const hostAct: (() => void) | null = hostChord_resolve(context, hooks, event.key);
+  const hostAct: (() => void) | null = hostChord_resolve(context, layout, hooks, event.key);
   if (hostAct !== null) return close_and(hostAct);
   if (!capsuleChord_press(drawer, event.key)) return false;
   claim();

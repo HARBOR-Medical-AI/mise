@@ -96,11 +96,11 @@ export class LaneInstrument {
   }
 
   /**
-   * Composes the `BEAT` and `CUBE` rows from heartbeat timestamp and CUBE pace telemetry.
+   * Appends the `BEAT` and `CUBE` rows from heartbeat timestamp and CUBE pace telemetry.
    *
-   * @returns The `[BEAT, CUBE]` rows.
+   * @param rows - Target row array to append to.
    */
-  private beatAndCubeRows_compose(): [LaneRow, LaneRow] {
+  private beatAndCubeRows_append(rows: LaneRow[]): void {
     const beatRow: LaneRow = this.beatAt === null
       ? { label: 'BEAT', value: 'NONE YET', title: 'No telemetry heartbeat has landed.', degraded: false }
       : ((): LaneRow => {
@@ -112,6 +112,7 @@ export class LaneInstrument {
           degraded: age >= BEAT_LATE_MS,
         };
       })();
+    rows.push(beatRow);
     const cube = this.cube;
     const cubeRow: LaneRow = cube === undefined
       ? { label: 'CUBE', value: 'NO PAGE TIMED', title: 'CUBE\'s pace is known once a page of a list has been fetched.', degraded: false }
@@ -121,7 +122,7 @@ export class LaneInstrument {
         title: `The median of the last ${cube.samples} page fetches (100 rows each).`,
         degraded: false,
       };
-    return [beatRow, cubeRow];
+    rows.push(cubeRow);
   }
 
   /**
@@ -159,7 +160,7 @@ export class LaneInstrument {
       });
     }
 
-    rows.push(...this.beatAndCubeRows_compose());
+    this.beatAndCubeRows_append(rows);
     return rows;
   }
 

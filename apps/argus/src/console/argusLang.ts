@@ -1010,16 +1010,16 @@ function stratusArgs_validate(words: readonly string[]): StratusValidation {
 }
 
 /**
- * Handles `stratus` and `chris` session-switching and mode-raising commands.
+ * Handles `stratus` and `chris` session-switching and mode-raising commands, returning synchronously when no session switch or elevation is needed.
  *
  * @param host - The surface bindings.
  * @param subject - Either `'stratus'` or `'chris'`.
  * @param words - The words after the subject.
  * @param run - The line run state.
- * @returns The status message.
+ * @returns The status message, or a promise when switching sessions or raising mode.
  */
-async function sessionSwitch_run(host: ArgusHost, subject: string, words: readonly string[], run: ArgusLineRun): Promise<string> {
-  if (subject === 'chris') return words.length === 0 ? await host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
+function sessionSwitch_run(host: ArgusHost, subject: string, words: readonly string[], run: ArgusLineRun): Promise<string> | string {
+  if (subject === 'chris') return words.length === 0 ? host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
   const { error, said } = stratusArgs_validate(words);
   if (error !== null) return error;
   // The door opens only for an act on this page: a line relayed from a shell elsewhere never asks the password here.
@@ -1027,14 +1027,14 @@ async function sessionSwitch_run(host: ArgusHost, subject: string, words: readon
   // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
   const mode: boolean | null = host.manage_is();
   if (mode !== null) {
-    if (said === 'manage') return await manageMode_raise(host, mode, run);
+    if (said === 'manage') return manageMode_raise(host, mode, run);
     return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
   }
-  return await host.session_switch('stratus', said === 'manage');
+  return host.session_switch('stratus', said === 'manage');
 }
 
 /**
- * Handles synchronous surface-level subjects (`argus`, `back`, `trek`, `attach`, `dashboard`, `launcher`, `help`, `notes`, `capacity`).
+ * Handles synchronous top-level subjects checked before frame subjects (`argus`, `back`, `trek`, `attach`, `dashboard`, `launcher`).
  *
  * @param host - The surface bindings.
  * @param subject - The sentence's subject.
@@ -1058,10 +1058,25 @@ function directSubject_run(host: ArgusHost, subject: string, words: readonly str
     host.launcher_enter();
     return 'dashboard';
   }
+  return undefined;
+}
+
+/**
+ * Handles synchronous reference and capacity subjects (`help`, `notes`, `capacity`) checked after composition extensions.
+ *
+ * @param host - The surface bindings.
+ * @param subject - The sentence's subject.
+ * @param words - The words after the subject.
+ * @param verb - The lowered first word.
+ * @returns The result text, or `undefined` when not one of these subjects.
+ */
+function postExtensionSubject_run(host: ArgusHost, subject: string, words: readonly string[], verb: string): string | undefined {
   if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
   if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
   return undefined;
 }
+
+const SESSION_SUBJECTS: ReadonlySet<string> = new Set(['stratus', 'chris']);
 
 /**
  * Runs one argus-language line.
@@ -1084,6 +1099,10 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
   const verb: string = (words[0] ?? '').toLowerCase();
   const arg: string = (words[1] ?? '').toLowerCase();
 
+  const direct: string | null | undefined = directSubject_run(host, subject, words, verb, arg);
+  if (direct !== undefined) return direct;
+  if (SESSION_SUBJECTS.has(subject)) return sessionSwitch_run(host, subject, words, run);
+
   const framed: string | undefined = frameSubject_run(host, sentence, subject, words, verb, arg, extension);
   if (framed !== undefined) return framed;
 
@@ -1093,10 +1112,8 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
     if (handled !== undefined) return handled;
   }
 
-  const direct: string | null | undefined = directSubject_run(host, subject, words, verb, arg);
-  if (direct !== undefined) return direct;
-
-  if (subject === 'stratus' || subject === 'chris') return sessionSwitch_run(host, subject, words, run);
+  const post: string | undefined = postExtensionSubject_run(host, subject, words, verb);
+  if (post !== undefined) return post;
   if (subject === 'desktop') return desktop_handle(host, verb, words[1], run);
 
   // Everything below acts on a pane.
@@ -1341,7 +1358,7 @@ async function desktopLoad_run(host: ArgusHost, name: string, run: ArgusLineRun)
  * @param run - The run the line is part of; a load replays its lines in it.
  * @returns What happened.
  */
-async function desktop_handle(host: ArgusHost, verb: string, name: string | undefined, run: ArgusLineRun): Promise<string> {
+function desktop_handle(host: ArgusHost, verb: string, name: string | undefined, run: ArgusLineRun): Promise<string> | string {
   if (verb === 'list') return desktopList_format();
   if (verb === 'show') {
     if (name === undefined) return host.desktop_serialize();

@@ -243,15 +243,20 @@ export class StatusBar {
   /**
    * Composes the JOBS readout parts from process warm-up, pending warm-up, and warm-up failure telemetry.
    *
-   * @param context - The prompt context.
+   * @param warmup - The `procWarmup` payload from the prompt context.
    * @param walks - The active feed walks.
+   * @param warming - The pending warm-up labels.
+   * @param failed - The warm-up failure entries.
    * @returns The parts to join for the JOBS field.
    */
-  private jobsParts_compose(context: PromptContext, walks: ReadonlyArray<FeedWalkTelemetry>): string[] {
-    const parts: string[] = this.procWarmupParts_compose(context.procWarmup, walks);
-    const warming: string[] = context.warmupPending ?? [];
+  private jobsParts_compose(
+    warmup: PromptContext['procWarmup'],
+    walks: ReadonlyArray<FeedWalkTelemetry>,
+    warming: ReadonlyArray<string>,
+    failed: ReadonlyArray<WarmupFailureEntry>,
+  ): string[] {
+    const parts: string[] = this.procWarmupParts_compose(warmup, walks);
     if (warming.length > 0) parts.push(`WARMING ${warming.map((label: string): string => label.toUpperCase()).join(' ')}`);
-    const failed = context.warmupFailures ?? [];
     if (failed.length > 0) parts.push(`WARM-UP FAILED: ${failed.map((f) => f.label.toUpperCase()).join(' ')}`);
     return parts;
   }
@@ -285,7 +290,7 @@ export class StatusBar {
     const warming: string[] = context.warmupPending ?? [];
     const failed = context.warmupFailures ?? [];
 
-    this.fields.jobs.textContent = this.jobsParts_compose(context, walks).join(' \u00b7 ');
+    this.fields.jobs.textContent = this.jobsParts_compose(warmup, walks, warming, failed).join(' \u00b7 ');
     this.fields.jobs.classList.toggle('status-degraded', failed.length > 0);
     this.fields.jobs.title = this.jobsTitle_derive(failed, walks.length > 0, warming.length > 0);
     this.fields.latency.textContent = context.lastCommandDurationMs > 0 ? `${context.lastCommandDurationMs}MS` : '';

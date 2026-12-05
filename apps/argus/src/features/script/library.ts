@@ -119,37 +119,28 @@ export class ScriptLibrary {
   public pulled: { at: string; said: string[] } | null = null;
 
   /**
-   * Lists the `.mise` scripts inside one `/scripts/<folder>` directory.
+   * Appends the `.mise` scripts found inside one `/scripts/<folder>` listing.
    *
    * @param folder - The source folder name.
-   * @returns The scripts found in that folder; empty when the folder cannot be listed.
+   * @param listed - The extracted listing for that folder.
+   * @param scripts - The target list to append to.
    */
-  private async folderScripts_read(folder: string): Promise<LibraryScript[]> {
-    let listed: Listed[] = [];
-    try {
-      listed = answerListings_extract(await this.face.hooks.ask(`ls ${path_write(`/scripts/${folder}`)}`));
-    } catch {
-      return [];
-    }
-    const found: LibraryScript[] = [];
+  private folderScripts_append(folder: string, listed: Listed[], scripts: LibraryScript[]): void {
     for (const item of listed[0]?.items ?? []) {
       if (item.type !== 'script' && !item.name.endsWith('.mise')) continue;
-      found.push({ path: `/scripts/${folder}/${item.name}`, source: folder, name: scriptName_derive(item.name), counts: null });
+      scripts.push({ path: `/scripts/${folder}/${item.name}`, source: folder, name: scriptName_derive(item.name), counts: null });
     }
-    return found;
   }
 
   /**
-   * Reads each script's line standings in order and redraws the library body when shown.
+   * Applies one script's line standings and redraws the library body when shown.
    *
-   * @param scripts - The scripts to populate `counts` on.
+   * @param script - The script to populate `counts` on.
+   * @param standings - The standings read for `script.path`.
    */
-  private async scriptStandings_fill(scripts: LibraryScript[]): Promise<void> {
-    for (const script of scripts) {
-      const standings = await this.face.status_read(script.path);
-      script.counts = standings === null ? null : states_count(lines_build(standings.lines.map((line): string => line.text).join('\n'), standings.lines));
-      if (this.face.view === LIBRARY_VIEW) this.face.body_draw();
-    }
+  private scriptStanding_apply(script: LibraryScript, standings: Awaited<ReturnType<ScriptFace['status_read']>>): void {
+    script.counts = standings === null ? null : states_count(lines_build(standings.lines.map((line): string => line.text).join('\n'), standings.lines));
+    if (this.face.view === LIBRARY_VIEW) this.face.body_draw();
   }
 
   public async library_read(): Promise<void> {
@@ -163,7 +154,9 @@ export class ScriptLibrary {
         folders.push(item.name);
       }
       for (const folder of folders) {
-        scripts.push(...(await this.folderScripts_read(folder)));
+        let listed: Listed[] = [];
+        try { listed = answerListings_extract(await this.face.hooks.ask(`ls ${path_write(`/scripts/${folder}`)}`)); } catch { continue; }
+        this.folderScripts_append(folder, listed, scripts);
       }
     } catch (error: unknown) {
       this.face.log_add(`ls /scripts: ${error instanceof Error ? error.message : String(error)}`, 'note');
@@ -172,7 +165,10 @@ export class ScriptLibrary {
     this.scripts = scripts;
     this.libraryRead = true;
     this.face.screen_draw();
-    await this.scriptStandings_fill(scripts);
+    for (const script of scripts) {
+      const standings = await this.face.status_read(script.path);
+      this.scriptStanding_apply(script, standings);
+    }
   }
 
   /**

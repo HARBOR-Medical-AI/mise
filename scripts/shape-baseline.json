@@ -1,7 +1,7 @@
 {
   "apps/argus": {
-    "complexity": 67,
-    "max-depth": 10,
-    "sonarjs/cognitive-complexity": 59
+    "complexity": 24,
+    "max-depth": 4,
+    "sonarjs/cognitive-complexity": 20
   }
 }

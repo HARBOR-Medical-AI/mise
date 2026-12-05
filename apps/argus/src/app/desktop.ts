@@ -423,15 +423,14 @@ function gatherAction_build(context: DesktopContext, id: string, target: number,
  * Builds a `catalogue` or `dir` action for a files-kind pane.
  *
  * @param context - The desktop context.
- * @param hooks - The desktop hooks.
+ * @param bound - The catalogue binding for `id`, or undefined.
  * @param id - The pane id.
  * @param target - The parent action index.
  * @param place - The born split placement.
  * @returns The pane action, or null when the files pane has no path.
  */
-function filesOrCatalogueAction_build(context: DesktopContext, hooks: DesktopHooks, id: string, target: number, place: BornPlace): PaneAction | null {
+function filesOrCatalogueAction_build(context: DesktopContext, bound: CatalogueBinding | undefined, id: string, target: number, place: BornPlace): PaneAction | null {
   const { panels } = context;
-  const bound: CatalogueBinding | undefined = hooks.catalogue_find(id);
   if (bound !== undefined) {
     const line: string = panels.get('files', id)?.commandLine_get() ?? '';
     return {
@@ -508,7 +507,8 @@ function paneAction_build(context: DesktopContext, hooks: DesktopHooks, trail: D
   if (pillBinding !== null) return { action: { op: pillBinding, target, ...place } };
   const kind: string | null = paneKind_read(trail, id);
   if (kind === 'image') return imageAction_build(context, id, target, place);
-  if (hooks.catalogue_find(id) !== undefined || kind === 'files') return filesOrCatalogueAction_build(context, hooks, id, target, place);
+  const bound: CatalogueBinding | undefined = hooks.catalogue_find(id);
+  if (bound !== undefined || kind === 'files') return filesOrCatalogueAction_build(context, bound, id, target, place);
   if (kind === 'gather') return gatherAction_build(context, id, target, place);
   return auxiliaryAction_build(context, kind, id, target, place);
 }
@@ -742,6 +742,7 @@ function domainAction_replay(context: DesktopContext, hooks: DesktopHooks, domai
  *
  * @param context - The desktop context.
  * @param hooks - The desktop hooks.
+ * @param layout - The layout manager.
  * @param placed - Wrapper that sets the replay placement around an open.
  * @param action - The image action.
  * @returns The opened viewer pane id, or null.
@@ -749,6 +750,7 @@ function domainAction_replay(context: DesktopContext, hooks: DesktopHooks, domai
 function imageAction_replay(
   context: DesktopContext,
   hooks: DesktopHooks,
+  layout: DesktopContext['layout'],
   placed: <T>(run: () => T) => T,
   action: DesktopAction,
 ): string | null {
@@ -759,7 +761,7 @@ function imageAction_replay(
   const view: readonly string[] | undefined = action.view;
   const vid: string | null = viewerId;
   if (view !== undefined && view.length > 0 && vid !== null) {
-    void done.then((): void => { for (const line of view) { context.layout.focus_set(vid); context.terminal.line_run(line); } }).catch((): void => { /* the pane stands; its view state simply did not land */ });
+    void done.then((): void => { for (const line of view) { layout.focus_set(vid); context.terminal.line_run(line); } }).catch((): void => { /* the pane stands; its view state simply did not land */ });
   }
   return viewerId;
 }
@@ -865,7 +867,7 @@ function action_replay(context: DesktopContext, hooks: DesktopHooks, trail: Desk
   };
   if (action.op === 'domain') return domainAction_replay(context, hooks, domainEnter, action);
   if (host !== null) layout.focus_set(host);
-  if (action.op === 'image') return imageAction_replay(context, hooks, placed, action);
+  if (action.op === 'image') return imageAction_replay(context, hooks, layout, placed, action);
   if (action.op === 'catalogue' || action.op === 'gather') return catalogueOrGatherAction_replay(context, hooks, placed, action, host);
   if ((action.op === 'fs' || action.op === 'view' || action.op === 'empty') && host !== null) {
     return hooks.pillPane_spawn(host, action.op, place.dir, place.before);

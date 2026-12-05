@@ -568,50 +568,46 @@ function shapeChange_derive(levers: VmNewLevers, runs: VmRuns): BuildWould | nul
 }
 
 /**
- * The boot disk and data volume size changes a build would apply.
+ * Appends the boot disk and data volume size changes a build would apply.
  *
  * @param levers - The line's levers.
  * @param runs - What runs, read from the tenancy.
- * @returns The grow or refused entries.
+ * @param would - Target array of change entries.
  */
-function volumeChanges_derive(levers: VmNewLevers, runs: VmRuns): BuildWould[] {
-  const changes: BuildWould[] = [];
+function volumeChanges_append(levers: VmNewLevers, runs: VmRuns, would: BuildWould[]): void {
   for (const [key, label] of [['disk', 'boot disk'], ['data', 'data volume']] as const) {
     const now: number | null = runs[key];
     const want: number | null = levers[key];
     if (now === null || want === null || now === want) continue;
     if (want > now) {
-      changes.push({ change: `${label} ${now} → ${want} GB`, consequence: 'grows online, no reboot; its filesystem is grown after', tone: 'grow' });
+      would.push({ change: `${label} ${now} → ${want} GB`, consequence: 'grows online, no reboot; its filesystem is grown after', tone: 'grow' });
     } else {
       const consequence: string = key === 'disk' ? 'refused: a disk only grows' : 'refused unless named (--allow-alter): a smaller data volume is a new, empty one';
-      changes.push({ change: `${label} ${now} → ${want} GB`, consequence, tone: 'refused' });
+      would.push({ change: `${label} ${now} → ${want} GB`, consequence, tone: 'refused' });
     }
   }
-  return changes;
 }
 
 /**
- * The open ports, backup policy, and OS changes a build would apply.
+ * Appends the open ports, backup policy, and OS changes a build would apply.
  *
  * @param levers - The line's levers.
  * @param runs - What runs, read from the tenancy.
- * @returns The option change entries.
+ * @param would - Target array of change entries.
  */
-function optionChanges_derive(levers: VmNewLevers, runs: VmRuns): BuildWould[] {
-  const changes: BuildWould[] = [];
+function optionChanges_append(levers: VmNewLevers, runs: VmRuns, would: BuildWould[]): void {
   if (levers.open !== null && runs.open != null && ports_word(levers.open) !== ports_word(runs.open)) {
-    changes.push({ change: `open ${ports_word(runs.open)} → ${ports_word(levers.open)}`, consequence: 'the security group changes in place, no reboot', tone: 'grow' });
+    would.push({ change: `open ${ports_word(runs.open)} → ${ports_word(levers.open)}`, consequence: 'the security group changes in place, no reboot', tone: 'grow' });
   }
   if (levers.dataBackup !== null && runs.backup != null && levers.dataBackup !== runs.backup) {
     const consequence: string = levers.dataBackup === 'none'
       ? 'the daily backups stop; those already made stay until they age out'
       : 'the data volume is backed up each day from now, no reboot';
-    changes.push({ change: `backups ${runs.backup} → ${levers.dataBackup}`, consequence, tone: 'grow' });
+    would.push({ change: `backups ${runs.backup} → ${levers.dataBackup}`, consequence, tone: 'grow' });
   }
   if (levers.os !== null && runs.os != null && levers.os !== runs.os) {
-    changes.push({ change: `os ${runs.os} → ${levers.os}`, consequence: 'refused unless named (--allow-alter): a new OS is a new machine with a new host key; the data volume stays', tone: 'refused' });
+    would.push({ change: `os ${runs.os} → ${levers.os}`, consequence: 'refused unless named (--allow-alter): a new OS is a new machine with a new host key; the data volume stays', tone: 'refused' });
   }
-  return changes;
 }
 
 /**
@@ -635,7 +631,8 @@ export function buildWould_derive(levers: VmNewLevers, runs: VmRuns): BuildWould
   const would: BuildWould[] = [];
   const shape: BuildWould | null = shapeChange_derive(levers, runs);
   if (shape !== null) would.push(shape);
-  would.push(...volumeChanges_derive(levers, runs), ...optionChanges_derive(levers, runs));
+  volumeChanges_append(levers, runs, would);
+  optionChanges_append(levers, runs, would);
   return would;
 }
 

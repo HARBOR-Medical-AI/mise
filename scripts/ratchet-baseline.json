@@ -5,7 +5,7 @@
     "packages/cumin": 2
   },
   "code": {
-    "apps/argus": 36292,
+    "apps/argus": 36895,
     "apps/porter": 5606,
     "packages/brasa": 31048,
     "packages/calypso": 4239,
@@ -21,10 +21,10 @@
   },
   "coverage": {
     "apps/argus": {
-      "lines": 70.8,
-      "statements": 68.6,
-      "branches": 61,
-      "functions": 66,
+      "lines": 73.9,
+      "statements": 72.1,
+      "branches": 66.9,
+      "functions": 68.1,
       "allowance": {
         "below": 0.3,
         "above": 0.7

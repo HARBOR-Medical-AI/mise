@@ -265,15 +265,12 @@ function splitPane_spawn(
   inheritFrom?: string,
 ): string | null {
   const spawned: PaneInstance = s.instance_spawn(kind, inheritFrom);
-  const place = s.desktop.replayPlace_get();
-  const dir: 'row' | 'col' = place?.dir ?? 'col';
-  const before: boolean = place?.before ?? false;
-  if (!s.layout.leaf_split(host, dir, spawned.id, before)) {
+  if (!s.layout.leaf_split(host, s.desktop.replayPlace_get()?.dir ?? 'col', spawned.id, s.desktop.replayPlace_get()?.before ?? false)) {
     paneInstance_dispose(spawned.id);
     s.layout.mount_remove(spawned.id);
     return null;
   }
-  s.birth_record(spawned.id, host, dir, before);
+  s.birth_record(spawned.id, host, s.desktop.replayPlace_get()?.dir ?? 'col', s.desktop.replayPlace_get()?.before ?? false);
   return spawned.id;
 }
 
@@ -304,40 +301,46 @@ function recentEnvelope_collect(data: unknown, promptUser: string | null, names:
 function recentNames_extract(outcome: ExecuteOutcome, promptUser: string | null): string[] | null {
   const names: string[] = [];
   for (const envelope of outcome.envelopes) {
-    if (envelope.model?.kind === ANSWER_MODEL_KINDS.pluginInstanceList && names.length < RECENT_SHOWN) {
-      recentEnvelope_collect(envelope.model.data, promptUser, names);
-    }
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.pluginInstanceList) continue;
+    recentEnvelope_collect(envelope.model.data, promptUser, names);
   }
   return names.length === 0 ? null : names;
 }
 
 /**
- * Resolves the command line to execute for a catalogue RUN, asking for a feed title when starting a new feed.
+ * Resolves the initial command line for a catalogue RUN before any feed-title prompt.
  *
- * @param s - The surface state subset.
- * @param id - The catalogue pane id.
  * @param panel - The catalogue files panel.
  * @param binding - The catalogue binding.
  * @param executable - The executable name.
- * @returns The command line to run, or null when the title prompt was cancelled.
+ * @returns The existing or newly composed command line.
  */
-async function catalogueRunLine_prepare(
+function catalogueInitialLine_resolve(panel: FilesPanel, binding: CatalogueBinding, executable: string): string {
+  const line: string = panel.commandLine_get();
+  if (line === '' || runLine_executable(line) !== executable) return runLine_compose(binding.input, executable);
+  return line;
+}
+
+/**
+ * Prompts on `id` for a new feed title and appends it to `line`.
+ *
+ * @param s - The surface state subset.
+ * @param id - The catalogue pane id.
+ * @param binding - The catalogue binding.
+ * @param line - The base command line.
+ * @returns The command line with title appended, or null when the prompt was cancelled.
+ */
+async function catalogueTitleLine_ask(
   s: Pick<SurfaceState, 'askOnPane_await'>,
   id: string,
-  panel: FilesPanel,
   binding: CatalogueBinding,
-  executable: string,
+  line: string,
 ): Promise<string | null> {
-  let line: string = panel.commandLine_get();
-  if (line === '' || runLine_executable(line) !== executable) line = runLine_compose(binding.input, executable);
-  if (binding.feed === null && !runLine_hasTitle(line)) {
-    const suggested: string = binding.input.split('/').filter(Boolean).pop() ?? 'feed';
-    const title: string | null = await s.askOnPane_await(id, { message: 'Feed title: ', kind: 'text', suggest: suggested, commit: 'RUN' });
-    const wanted: string = (title ?? '').trim();
-    if (wanted === '') return null;
-    line = runLine_titleAppend(line, wanted);
-  }
-  return line;
+  const suggested: string = binding.input.split('/').filter(Boolean).pop() ?? 'feed';
+  const title: string | null = await s.askOnPane_await(id, { message: 'Feed title: ', kind: 'text', suggest: suggested, commit: 'RUN' });
+  const wanted: string = (title ?? '').trim();
+  if (wanted === '') return null;
+  return runLine_titleAppend(line, wanted);
 }
 
 /**
@@ -510,16 +513,22 @@ export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catal
       refuse(`${executable}: a pipeline runs on a node — PROCESS a node of a feed`);
       return;
     }
-    const line: string | null = await catalogueRunLine_prepare(s, id, panel, binding, executable);
-    if (line === null) return;
+    let line: string = catalogueInitialLine_resolve(panel, binding, executable);
+    if (binding.feed === null && !runLine_hasTitle(line)) {
+      const titled: string | null = await catalogueTitleLine_ask(s, id, binding, line);
+      if (titled === null) return;
+      line = titled;
+    }
     panel.commandLine_set(line);
     s.terminal.line_echo(line);
+    let outcome: ExecuteOutcome;
     try {
-      const outcome: ExecuteOutcome = await s.client.line_execute(line, { silent: true });
-      catalogueOutcome_apply(s, panel, outcome);
+      outcome = await s.client.line_execute(line, { silent: true });
     } catch (error: unknown) {
       refuse(error instanceof Error ? error.message : String(error));
+      return;
     }
+    catalogueOutcome_apply(s, panel, outcome);
   };
 }
 
