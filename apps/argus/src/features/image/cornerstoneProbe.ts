@@ -27,8 +27,10 @@ interface ProbeVolumeData {
 interface ProbeImage {
   rows: number;
   columns: number;
-  slope: number;
-  intercept: number;
+  /** Rescale slope, when present on the cached image. */
+  slope?: number;
+  /** Rescale intercept, when present on the cached image. */
+  intercept?: number;
   preScale?: { scaled?: boolean };
   getPixelData: () => ArrayLike<number>;
 }
@@ -133,7 +135,7 @@ export class CornerstoneProbe {
   private pixelValue_scale(image: ProbeImage, raw: number | undefined): number | undefined {
     if (raw === undefined) return undefined;
     if (image.preScale?.scaled === true) return raw;
-    return raw * image.slope + image.intercept;
+    return raw * (image.slope ?? 1) + (image.intercept ?? 0);
   }
 
   /**

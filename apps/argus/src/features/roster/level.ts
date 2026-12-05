@@ -514,14 +514,14 @@ export class Level<T> {
    * @returns True when the row's group should open and render its children.
    */
   private row_isOpen(row: T, key: string): boolean {
-    if (expansion_isOpen(this.expansion, key)) return true;
     // A filter that hides its own matches behind a fold is a filter that
     // did not answer: a row kept only because a CHILD matched opens, so
     // what the filter found is what the operator sees — and what a verb
     // reading the field then acts on.
-    return this.order.filterText_get() !== ''
+    const survivesByChild: boolean = this.order.filterText_get() !== ''
       && !this.order.matches(row)
       && (this.child?.survives(row) ?? false);
+    return expansion_isOpen(this.expansion, key) || survivesByChild;
   }
 
   /**
@@ -823,27 +823,31 @@ export class Level<T> {
 }
 
 /**
- * Validates and formats one trait's track width, applying any manual column
- * resize while keeping an expanse track's `1fr` ceiling.
+ * Validates that a listing trait declares a fixed CSS track width.
  *
  * @param trait - The column trait declaration.
- * @param sized - Hand-sized column widths in pixels, if any.
- * @returns The CSS track width for `grid-template-columns`.
  * @throws {Error} When the trait declares no width or a content-sized track.
  */
-function traitTrack_format<T>(trait: ListingTrait<T>, sized?: ReadonlyMap<string, number>): string {
+function traitWidth_validate<T>(trait: ListingTrait<T>): void {
   if (trait.width === undefined || trait.width.trim() === '') {
     throw new Error(`listing trait '${trait.key}' declares no width`);
   }
   if (!track_isFixed(trait.width)) {
     throw new Error(`listing trait '${trait.key}' declares a content-sized track '${trait.width.trim()}': a row is its own grid, so a track sized to its content sizes per row and jogs every column after it`);
   }
-  // A column sized by hand takes its px. The expanse keeps its `1fr`, so it
-  // still takes whatever room is spare; a hand can only move its minimum,
-  // which is what it shows when the row is wider than the pane (columns.ts).
-  const px: number | undefined = sized?.get(trait.key);
-  if (px === undefined) return trait.width.trim();
-  return track_isExpanse(trait.width) ? `minmax(${String(px)}px, 1fr)` : `${String(px)}px`;
+}
+
+/**
+ * Applies an optional hand-sized pixel width to a validated trait's track width.
+ *
+ * @param trait - The validated column trait declaration.
+ * @param px - Hand-sized column width in pixels, if any.
+ * @returns The CSS track width for `grid-template-columns`.
+ */
+function traitTrack_size<T>(trait: ListingTrait<T>, px: number | undefined): string {
+  const width: string = trait.width ?? '';
+  if (px === undefined) return width.trim();
+  return track_isExpanse(width) ? `minmax(${String(px)}px, 1fr)` : `${String(px)}px`;
 }
 
 /**
@@ -887,12 +891,13 @@ export function listingTemplate_build<T>(
   const tracks: string[] = [];
   let cappedSeen: boolean = false;
   for (const trait of traits) {
+    traitWidth_validate(trait);
     if (trait.capped === false) {
       if (cappedSeen) throw new Error(`uncapped listing trait '${trait.key}' must lead the traits`);
     } else {
       cappedSeen = true;
     }
-    tracks.push(traitTrack_format(trait, sized));
+    tracks.push(traitTrack_size(trait, sized?.get(trait.key)));
   }
   if (actions !== undefined) {
     tracks.push(actionsTrack_format(actions));

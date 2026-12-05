@@ -439,46 +439,6 @@ export class DagPanel {
   }
 
   /**
-   * Takes a `feed.list` envelope when the pane asked for one, stands on the
-   * roster, or has no graph on stage yet.
-   *
-   * @param data - The `feed.list` model payload.
-   */
-  private feedList_take(data: unknown): void {
-    // Taken when asked for, or onto a roster: another command's listing never pulls a graph off stage.
-    const asked: boolean = this.rosterPending || this.rosterShown;
-    this.rosterPending = false;
-    const roster = feedListModelSchema.safeParse(data);
-    if (roster.success && (asked || this.canvas.style.display === 'none')) {
-      this.chooser_show(roster.data.feeds);
-    }
-  }
-
-  /**
-   * Takes an error envelope that answered a pending feed request or a pending
-   * roster request.
-   *
-   * @param envelope - An error envelope crossing the session.
-   * @returns Whether the pane consumed the error.
-   */
-  private errorEnvelope_take(envelope: WireEnvelope): boolean {
-    if (this.pendingFeedId !== null && envelope.model === undefined) {
-      this.feedRequest_refuse(envelope.renderedErr ?? (envelope.rendered || ''));
-      return true;
-    }
-    if (this.rosterPending) {
-      // The roster request was refused (the warmup guard declines global
-      // queries over a half-built index). A loading row that outlives its
-      // request is a lie: show the refusal, and let the prompt context
-      // keep the warming figure honest below it.
-      this.rosterPending = false;
-      this.rosterRefusal_show(envelope);
-      return true;
-    }
-    return false;
-  }
-
-  /**
    * Observes every session envelope; a `feed.dag` model repaints the pane.
    * An explicit invocation (any feed.dag arrival not requested by the pane
    * itself) pins the feed.
@@ -491,15 +451,55 @@ export class DagPanel {
     if (this.jump.jump_take(envelope)) return;
     if (this.rosterLine.feedAsk_take(envelope)) return;
     if (envelope.model?.kind === FEED_LIST_MODEL_KIND) {
-      this.feedList_take(envelope.model.data);
+      this.feedList_take(envelope.model);
       return;
     }
-    if (envelope.status === 'error' && this.errorEnvelope_take(envelope)) return;
+    if (this.errorEnvelope_take(envelope)) return;
     if (envelope.model?.kind === DAG_MODEL_KINDS.feedIndexing) {
       this.feedIndexing_take(envelope.model.data);
       return;
     }
     if (envelope.model?.kind === DAG_MODEL_KINDS.feedDag) this.feedDag_take(envelope.model.data);
+  }
+
+  /**
+   * Takes a `feed.list` envelope when the pane asked for one, stands on the
+   * roster, or has no graph on stage yet.
+   *
+   * @param model - The `feed.list` envelope model.
+   */
+  private feedList_take(model: NonNullable<WireEnvelope['model']>): void {
+    // Taken when asked for, or onto a roster: another command's listing never pulls a graph off stage.
+    const asked: boolean = this.rosterPending || this.rosterShown;
+    this.rosterPending = false;
+    const roster = feedListModelSchema.safeParse(model.data);
+    if (roster.success && (asked || this.canvas.style.display === 'none')) {
+      this.chooser_show(roster.data.feeds);
+    }
+  }
+
+  /**
+   * Takes an error envelope that answered a pending feed request or a pending
+   * roster request.
+   *
+   * @param envelope - An envelope crossing the session.
+   * @returns Whether the pane consumed the error.
+   */
+  private errorEnvelope_take(envelope: WireEnvelope): boolean {
+    if (this.pendingFeedId !== null && envelope.status === 'error' && envelope.model === undefined) {
+      this.feedRequest_refuse(envelope.renderedErr ?? (envelope.rendered || ''));
+      return true;
+    }
+    if (this.rosterPending && envelope.status === 'error') {
+      // The roster request was refused (the warmup guard declines global
+      // queries over a half-built index). A loading row that outlives its
+      // request is a lie: show the refusal, and let the prompt context
+      // keep the warming figure honest below it.
+      this.rosterPending = false;
+      this.rosterRefusal_show(envelope);
+      return true;
+    }
+    return false;
   }
 
   /**

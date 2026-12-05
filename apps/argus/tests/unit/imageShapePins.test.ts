@@ -610,6 +610,19 @@ describe('CornerstoneAnnotations, CornerstoneEngine, and CornerstoneProbe branch
     stackEl.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, clientY: 5 }));
     expect(probes.at(-1)).toBe('X 2  Y 1  ·  SLICE 1  ·  45.7 HU');
 
+    // Unscaled image without explicit slope/intercept -> defaults to slope 1, intercept 0
+    state.cachedImages.set('img-1', {
+      rows: 4,
+      columns: 4,
+      getPixelData: (): Float32Array => {
+        const arr = new Float32Array(16);
+        arr[1 * 4 + 2] = 77;
+        return arr;
+      },
+    });
+    stackEl.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, clientY: 5 }));
+    expect(probes.at(-1)).toBe('X 2  Y 1  ·  SLICE 1  ·  77 HU');
+
     // NaN pixel value -> '—'
     state.cachedImages.set('img-1', {
       rows: 4,

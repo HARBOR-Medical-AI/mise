@@ -103,17 +103,18 @@ export class CornerstoneAnnotations {
   }
 
   /**
-   * Places the decoded tool measurements onto the viewport element and returns
-   * how many landed.
+   * Places the decoded tool measurements onto the viewport element and invokes
+   * `onPlaced` as each measurement lands.
    *
    * @param toolState - The adapter's tool state by tool type.
    * @param tools - Cornerstone's tools library.
-   * @returns The number of measurements placed on the field.
+   * @param onPlaced - Called after each measurement is added to the annotation state.
    */
   private toolState_place(
     toolState: Readonly<Record<string, ReadonlyArray<DecodedMeasurement>>>,
     tools: NonNullable<EngineFace['libraries']>['tools'],
-  ): number {
+    onPlaced: () => void,
+  ): void {
     const element: HTMLDivElement | undefined = this.face.field?.querySelector<HTMLDivElement>('.image-viewport') ?? undefined;
     const held: string[] = [];
     let placed: number = 0;
@@ -126,6 +127,7 @@ export class CornerstoneAnnotations {
         }
         if (element !== undefined) {
           tools.annotation.state.addAnnotation(measurement.annotation as never, element);
+          onPlaced();
           placed++;
         }
       }
@@ -133,7 +135,6 @@ export class CornerstoneAnnotations {
     if (placed === 0) {
       this.face.host.note(`image: the report holds ${held.length === 0 ? 'no measurement group this build reads' : held.join(', ')}`);
     }
-    return placed;
   }
 
   /**
@@ -175,7 +176,7 @@ export class CornerstoneAnnotations {
     let placed: number = 0;
     try {
       const toolState = adaptersSR.Cornerstone3D.MeasurementReport.generateToolState(dataset, imageIdBySop, core.metaData, {}) as Record<string, Array<{ annotation: { metadata: { referencedImageId?: string } } }>>;
-      placed = this.toolState_place(toolState, tools);
+      this.toolState_place(toolState, tools, (): void => { placed++; });
     } catch (error: unknown) {
       this.face.host.note(`image: annotation file could not be placed: ${error instanceof Error ? error.message : String(error)}`);
     }

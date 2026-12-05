@@ -685,11 +685,14 @@ describe('Files cards, content, csv, json, panel and runLine branch pins', () =>
     const binThumb = build('/a/archive.zip', { name: 'archive.zip', type: 'file', size: 500 });
     expect(binThumb.classList.contains('thumb-wait')).toBe(false);
 
-    // 6. Image file -> load and error events on img
-    const imgThumb = build('/a/pic.png', { name: 'pic.png', type: 'file', size: 500 });
+    // 6. Image file -> load and error events on img, reading entry.name lazily when seen
+    const imgEntry: FsListingEntry = { name: 'pic.png', type: 'file', size: 500, owner: 'ada', date: '2026-11-01' };
+    const imgThumb = (cards as unknown as { thumb_build: (p: string, i: FsListingEntry) => HTMLElement }).thumb_build('/a/pic.png', imgEntry);
+    imgEntry.name = 'renamed-pic.png';
     imgThumb.dispatchEvent(new CustomEvent('files:thumb-seen'));
     const img = imgThumb.querySelector('img') as HTMLImageElement;
     expect(img).not.toBeNull();
+    expect(img.alt).toBe('renamed-pic.png');
     img.dispatchEvent(new Event('load'));
     expect(imgThumb.classList.contains('thumb-wait')).toBe(false);
     img.dispatchEvent(new Event('error'));
@@ -704,14 +707,16 @@ describe('Files cards, content, csv, json, panel and runLine branch pins', () =>
     const cachedThumb = build('/a/readme.txt', { name: 'readme.txt', type: 'file', size: 100 });
     expect(cachedThumb.querySelector('pre')?.textContent).toBe('hello world\n');
 
-    // 8. Empty / binary text head and cache eviction (>256 entries) + rejection
+    // 8. Empty / binary text head and cache eviction (>= 400 entries) + rejection
     const cacheMap = (cards as unknown as { headCache: Map<string, string> }).headCache;
-    for (let i = 0; i < 256; i++) cacheMap.set(`/fill/${i}`, 'x');
+    for (let i = 0; i < 405; i++) cacheMap.set(`/fill/${i}`, 'x');
+    expect(cacheMap.size).toBeGreaterThanOrEqual(405);
     headReply = '   ';
     const emptyTxt = build('/a/blank', { name: 'blank', type: 'file', size: 10 });
     emptyTxt.dispatchEvent(new CustomEvent('files:thumb-seen'));
     await new Promise<void>((r) => setTimeout(r, 0));
     expect(emptyTxt.querySelector('pre')).toBeNull();
+    expect(cacheMap.size).toBe(1);
 
     headReject = true;
     const errTxt = build('/a/fail.md', { name: 'fail.md', type: 'file', size: 10 });
@@ -846,7 +851,10 @@ describe('Files cards, content, csv, json, panel and runLine branch pins', () =>
     panel.envelope_observe(listingEnvelope);
     panel.contentRefused_show('/home/ada/sub/secret.txt', 'denied');
     panel.listing_restore();
-    expect(mount.querySelector('.files-denied')).not.toBeNull();
+    const deniedRow = mount.querySelector('.files-denied');
+    expect(deniedRow).not.toBeNull();
+    expect(deniedRow?.outerHTML).toContain('files-row files-type-file files-denied');
+    expect(deniedRow?.outerHTML).toContain('data-path="/home/ada/sub/secret.txt"');
     // Catalogue has no lead rows; a non-catalogue FilesPanel has both ~ and ..
     const browserMount = document.createElement('div');
     root.querySelector('.files-body')?.append(browserMount);

@@ -192,7 +192,7 @@ export class FileCards {
    *
    * @param thumb - The card's thumbnail element.
    * @param path - The entry's path.
-   * @param name - The entry's name, for the image alt text.
+   * @param item - The entry, whose name is read for the image alt text when loaded.
    * @param isImage - True to fetch an image URL, false to fetch the text head.
    * @param glyph - Restores the entry kind's glyph when the preview is empty or fails.
    * @param provider - The preview provider.
@@ -200,7 +200,7 @@ export class FileCards {
   private fileThumb_wire(
     thumb: HTMLElement,
     path: string,
-    name: string,
+    item: FsListingEntry,
     isImage: boolean,
     glyph: () => void,
     provider: PreviewProvider,
@@ -210,7 +210,7 @@ export class FileCards {
     const thumb_load = (): void => {
       if (isImage) {
         const image: HTMLImageElement = document.createElement('img');
-        image.alt = name;
+        image.alt = item.name;
         image.addEventListener('load', (): void => { thumb.classList.remove('thumb-wait'); });
         image.addEventListener('error', (): void => { thumb.classList.remove('thumb-wait'); glyph(); });
         image.src = provider.imageUrl(path);
@@ -285,7 +285,7 @@ export class FileCards {
       glyph();
       return thumb;
     }
-    this.fileThumb_wire(thumb, path, item.name, isImage, glyph, this.face.preview);
+    this.fileThumb_wire(thumb, path, item, isImage, glyph, this.face.preview);
     return thumb;
   }
 

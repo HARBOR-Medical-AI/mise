@@ -478,14 +478,23 @@ export class CornerstoneEngine implements ImageEngine {
    *
    * @param group - The stack tool group.
    * @param tool - The selected tool.
-   * @param primaryButton - Primary mouse button binding code.
+   * @param bindings - Mouse button bindings table.
    */
-  private stackTool_set(group: NonNullable<ReturnType<CornerstoneTools['ToolGroupManager']['getToolGroup']>>, tool: ImageTool, primaryButton: number): void {
+  private stackTool_set(
+    group: NonNullable<ReturnType<CornerstoneTools['ToolGroupManager']['getToolGroup']>>,
+    tool: ImageTool,
+    bindings: CornerstoneTools['Enums']['MouseBindings'],
+  ): void {
     for (const other of IMAGE_TOOLS) if (other !== tool && other !== 'probe') group.setToolPassive(TOOL_NAMES[other]);
+    if (tool === 'probe') {
+      this.tool = tool;
+      this.primary = 'probe';
+      this.probe.probe_arm();
+      return;
+    }
+    group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: bindings.Primary }] });
     this.tool = tool;
     this.primary = tool;
-    if (tool === 'probe') this.probe.probe_arm();
-    else group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: primaryButton }] });
   }
 
   public tool_set(tool: ImageTool): boolean {
@@ -541,7 +550,7 @@ export class CornerstoneEngine implements ImageEngine {
 
     // A stack. The probe is a readout, not a mark: it reads what is under
     // the pointer while the pointer is there, and leaves nothing behind.
-    this.stackTool_set(group, tool, bindings.Primary);
+    this.stackTool_set(group, tool, bindings);
     return true;
   }
 
@@ -859,26 +868,16 @@ export class CornerstoneEngine implements ImageEngine {
   }
 
   /**
-   * Creates, starts streaming, and attaches a volume to `viewportIds` on the active rendering engine.
+   * Purges any previously cached volume under `volumeId` and tracks `volumeId` in {@link volumeIds}.
    *
    * @param core - Cornerstone's core library.
    * @param volumeId - The streaming volume id.
-   * @param viewportIds - The viewport ids to attach the volume to.
-   * @param began - The field serial when the build began.
-   * @returns True when the volume is attached and the build has not been replaced.
    */
-  private async volume_stream(core: Cornerstone, volumeId: string, viewportIds: string[], began: number): Promise<boolean> {
-    if (this.renderingEngine === null) return false;
+  private volumeSlot_prepare(core: Cornerstone, volumeId: string): void {
     if (core.cache.getVolume(volumeId) !== undefined) {
       try { core.cache.removeVolumeLoadObject(volumeId); } catch { /* not loaded yet */ }
     }
     this.volumeIds.add(volumeId);
-    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
-    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
-    (volume as Record<string, () => unknown>)['load']?.();
-    await core.setVolumesForViewports(this.renderingEngine, [{ volumeId }], viewportIds);
-    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
-    return true;
   }
 
   /**
@@ -888,19 +887,33 @@ export class CornerstoneEngine implements ImageEngine {
    * @param inputs - The mounted viewport inputs.
    * @param viewportIds - The viewport ids to attach.
    * @param engineId - The rendering engine id.
+   * @returns True when the tool group was created/found and bound.
    */
-  private volumeTools_bind(layout: 'mpr' | '3d', inputs: Parameters<CornerstoneEngine['mprTools_apply']>[1], viewportIds: string[], engineId: string): void {
-    if (this.libraries === null) return;
+  private volumeTools_bind(layout: 'mpr' | '3d', inputs: Parameters<CornerstoneEngine['mprTools_apply']>[1], viewportIds: string[], engineId: string): boolean {
+    if (this.libraries === null) return false;
     const { core, tools } = this.libraries;
     const group = tools.ToolGroupManager.getToolGroup(this.toolGroupId_get()) ?? tools.ToolGroupManager.createToolGroup(this.toolGroupId_get());
-    if (group === undefined) return;
+    if (group === undefined) return false;
     for (const viewportId of viewportIds) group.addViewport(viewportId, engineId);
-    if (layout === 'mpr') { this.mprTools_apply(group, inputs, core, tools); return; }
+    if (layout === 'mpr') { this.mprTools_apply(group, inputs, core, tools); return true; }
     group.addTool(tools.TrackballRotateTool.toolName as string);
     group.addTool(TOOL_NAMES.zoom, toolConfig_derive(TOOL_NAMES.zoom));
     group.addTool(TOOL_NAMES.pan);
     this.primary = null;
     this.volumeBindings_apply(group);
+    return true;
+  }
+
+  /**
+   * Configures the 3D volume preset and frames the camera on `viewportId`.
+   *
+   * @param viewportId - The 3D viewport id.
+   */
+  private render3d_frame(viewportId: string): void {
+    const viewport: unknown = this.renderingEngine?.getViewport(viewportId);
+    const render = viewport as Record<string, ((arg?: unknown) => void) | undefined> | undefined;
+    render?.['setProperties']?.({ preset: this.series.modality.toUpperCase() === 'CT' ? 'CT-Bone' : 'MR-Default' });
+    render?.['resetCamera']?.();
   }
 
   /** Three linked planes, or one 3D render, over a volume streamed slice by slice. */
@@ -929,19 +942,15 @@ export class CornerstoneEngine implements ImageEngine {
     const inputs = this.volumeInputs_mount(layout, core, this.field, engineId);
     this.renderingEngine = new core.RenderingEngine(engineId);
     this.renderingEngine.setViewports(inputs);
+    this.volumeSlot_prepare(core, volumeId);
+    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    (volume as Record<string, () => unknown>)['load']?.();
     const viewportIds: string[] = inputs.map((input): string => input.viewportId);
-    if (!(await this.volume_stream(core, volumeId, viewportIds, began))) return false;
-    if (layout === '3d') {
-      const render = this.renderingEngine.getViewport(viewportIds[0] ?? '') as {
-        setProperties?: (properties: { preset: string }) => void;
-        resetCamera?: () => void;
-      } | undefined;
-      render?.setProperties?.({ preset: this.series.modality.toUpperCase() === 'CT' ? 'CT-Bone' : 'MR-Default' });
-      // The camera is framed here rather than left to the streaming events,
-      // so the render does not depend on a fresh load to first appear.
-      render?.resetCamera?.();
-    }
-    this.volumeTools_bind(layout, inputs, viewportIds, engineId);
+    await core.setVolumesForViewports(this.renderingEngine, [{ volumeId }], viewportIds);
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    if (layout === '3d') this.render3d_frame(viewportIds[0] ?? '');
+    if (!this.volumeTools_bind(layout, inputs, viewportIds, engineId)) return true;
     this.renderingEngine.renderViewports(viewportIds);
     // The layout is the bar's mode annunciation; the state reads the count.
     this.host.readout_set(`${this.imageIds.length} SLICES${this.refused.size > 0 ? ` · REFUSED ${this.refused.size}` : ''}`);
@@ -1052,24 +1061,26 @@ export class CornerstoneEngine implements ImageEngine {
   }
 
   /**
-   * Creates and loads the Cornerstone streaming volume for a slab build.
+   * Reads a Cornerstone volume's scalar array from its voxel manager.
    *
-   * @param core - Cornerstone's core library.
-   * @param volumeId - The streaming volume id.
-   * @param began - The field serial when the build began.
-   * @returns The loaded volume, or null if the build was replaced.
+   * @param volume - The loaded Cornerstone volume.
+   * @returns The scalar data array, or undefined when unavailable.
    */
-  private async slabVolume_build(core: Cornerstone, volumeId: string, began: number): Promise<unknown> {
-    if (this.build_replaced(began)) return null;
-    if (core.cache.getVolume(volumeId) !== undefined) {
-      try { core.cache.removeVolumeLoadObject(volumeId); } catch { /* not loaded */ }
-    }
-    this.volumeIds.add(volumeId);
-    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
-    if (this.build_replaced(began)) { this.volume_release(volumeId); return null; }
-    await ((volume as Record<string, () => unknown>)['load']?.());
-    if (this.build_replaced(began)) { this.volume_release(volumeId); return null; }
-    return volume;
+  private slabScalars_read(volume: unknown): ArrayLike<number> | undefined {
+    const manager = (volume as Record<string, unknown>)['voxelManager'] as Record<string, unknown> | undefined;
+    const scalars_build = manager?.['getCompleteScalarDataArray'] as (() => ArrayLike<number>) | undefined;
+    return (typeof scalars_build === 'function' ? scalars_build.call(manager) : undefined) ?? (manager?.['scalarData'] as ArrayLike<number> | undefined);
+  }
+
+  /**
+   * Reads the Z slice count from volume `dimensions`, falling back to `total`.
+   *
+   * @param dimensions - Volume dimensions tuple.
+   * @param total - Total series slice count fallback.
+   * @returns Slice count along Z.
+   */
+  private slabDimK_read(dimensions: number[] | undefined, total: number): number {
+    return dimensions?.[2] ?? total;
   }
 
   /**
@@ -1083,22 +1094,18 @@ export class CornerstoneEngine implements ImageEngine {
   }
 
   /**
-   * Mounts the slab render element onto `field` and waits for layout sizing.
+   * Mounts the slab render element onto `field`.
    *
    * @param field - The host field element.
-   * @param began - The field serial when the build began.
    * @returns The mounted viewport element.
    */
-  private async slabElement_mount(field: HTMLElement, began: number): Promise<HTMLDivElement> {
+  private slabGrid_mount(field: HTMLElement): HTMLDivElement {
     const element: HTMLDivElement = document.createElement('div');
     element.className = 'image-viewport image-viewport-render';
     const grid: HTMLElement = document.createElement('div');
     grid.className = 'image-render';
     grid.appendChild(element);
     field.appendChild(grid);
-    for (let i = 0; i < 60 && element.offsetWidth === 0 && !this.build_replaced(began); i++) {
-      await new Promise<void>((resolve): void => { requestAnimationFrame((): void => { resolve(); }); });
-    }
     return element;
   }
 
@@ -1139,21 +1146,25 @@ export class CornerstoneEngine implements ImageEngine {
     this.layout = 'slab';
     this.host.progress_set({ label: 'BUILDING SLAB', done: 0, total });
     if (!(await this.layoutSlices_load('BUILDING SLAB', began))) return false;
+    if (this.build_replaced(began)) return false;
     // A Cornerstone volume is the easiest way to stack the slices with the
     // right geometry; its pixels and geometry are copied into a fresh
     // vtkImageData for the scene, so nothing Cornerstone renders is touched.
     const engineId: string = `${this.engineId_get()}-slab-${engineSerial++}`;
     const volumeId: string = `cornerstoneStreamingImageVolume:${engineId}`;
-    const volume = await this.slabVolume_build(core, volumeId, began);
-    if (volume === null) return false;
+    this.volumeSlot_prepare(core, volumeId);
+    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    await ((volume as Record<string, () => unknown>)['load']?.());
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
     const volAny = volume as unknown as {
       voxelManager?: { getCompleteScalarDataArray?: () => ArrayLike<number>; scalarData?: ArrayLike<number> };
       dimensions?: number[]; spacing?: number[]; origin?: number[]; direction?: number[];
     };
     // Without a viewport the voxel manager has not materialized its array;
     // getCompleteScalarDataArray() builds it from the cached frames.
-    const sd: ArrayLike<number> | undefined = volAny.voxelManager?.getCompleteScalarDataArray?.() ?? volAny.voxelManager?.scalarData;
-    const dimK: number = volAny.dimensions?.[2] ?? total;
+    const sd: ArrayLike<number> | undefined = this.slabScalars_read(volAny);
+    const dimK: number = this.slabDimK_read(volAny.dimensions, total);
     if (sd === undefined || volAny.dimensions === undefined) {
       this.host.progress_set(null);
       this.host.readout_set('SLAB: could not read the volume');
@@ -1161,7 +1172,11 @@ export class CornerstoneEngine implements ImageEngine {
     }
     const imageData = this.slabImage_make(sd, volAny, volAny.dimensions);
     const startK: number = this.slabStart_pick(dimK);
-    const element: HTMLDivElement = await this.slabElement_mount(this.field, began);
+    const element: HTMLDivElement = this.slabGrid_mount(this.field);
+    // The wait ends as soon as the build has been replaced: an element taken off the field never has a size.
+    for (let i = 0; i < 60 && element.offsetWidth === 0 && !this.build_replaced(began); i++) {
+      await new Promise<void>((resolve): void => { requestAnimationFrame((): void => { resolve(); }); });
+    }
     if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
     const { slabScene_open } = await import('./slabScene.js');
     // Let go, or replaced, while the scene's code was fetched: no scene is opened on an element that is

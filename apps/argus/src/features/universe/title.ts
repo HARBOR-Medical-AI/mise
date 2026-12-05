@@ -60,8 +60,9 @@ export class UniverseTitle {
    */
   private topSpaceTitle_paint(): void {
     const figure: string = `${String(this.face.landed.size())} FEEDS · ${String(this.face.landed.shapes())} SHAPES`;
-    const warmingSuffix: string = this.face.warming.length > 0 ? ` · ${this.face.warming}` : ' · INDEX WARMING';
-    this.face.title.textContent = this.face.whole ? `UNIVERSE — ${figure}` : `UNIVERSE — ${figure}${warmingSuffix}`;
+    this.face.title.textContent = this.face.whole
+      ? `UNIVERSE — ${figure}`
+      : `UNIVERSE — ${figure}${this.face.warming.length > 0 ? ` · ${this.face.warming}` : ' · INDEX WARMING'}`;
     this.state_stand(this.face.whole ? 'settled' : 'wait', this.face.whole ? 'WHOLE' : 'LANDING');
     if (this.face.scene.replay_state() !== null) this.face.replay.replay_paint();
   }

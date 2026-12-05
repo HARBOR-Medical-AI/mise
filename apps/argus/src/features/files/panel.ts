@@ -207,9 +207,7 @@ export class FilesPanel {
    * @returns The space-separated class string.
    */
   private rowClass_compose(row: FileRow): string {
-    const lead: string = row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : '';
-    const denied: string = !row.updir && this.denied.has(row.path) ? ' files-denied' : '';
-    return `files-row files-type-${row.entry.type}${lead}${denied}`;
+    return `files-row files-type-${row.entry.type}${row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : ''}${!row.updir && this.denied.has(row.path) ? ' files-denied' : ''}`;
   }
 
   /**

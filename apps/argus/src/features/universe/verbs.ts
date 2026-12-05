@@ -119,14 +119,14 @@ export class UniverseVerbs {
   }
 
   /**
-   * Seeks an active replay to `dateWord` (`YYYY-MM-DD`) and pauses it there.
+   * Seeks an active replay to the date argument in `args[1]` (`YYYY-MM-DD`) and pauses it there.
    *
-   * @param dateWord - The date argument after `universe replay at`.
+   * @param args - The command arguments after `universe replay`.
    * @returns What happened, for the console.
    */
-  private replay_seekAt(dateWord: string | undefined): string {
+  private replay_seekAt(args: ReadonlyArray<string>): string {
     if (this.face.scene.replay_state() === null) return 'universe replay: none is running (universe replay first)';
-    const at: number = Date.parse(dateWord ?? '');
+    const at: number = Date.parse(args[1] ?? '');
     if (!Number.isFinite(at)) return 'universe replay at <YYYY-MM-DD>';
     this.face.scene.replay_pause();
     this.face.scene.replay_seek(at);
@@ -149,7 +149,7 @@ export class UniverseVerbs {
       return 'replay paused';
     }
     if (word === 'at') {
-      return this.replay_seekAt(args[1]);
+      return this.replay_seekAt(args);
     }
     const speed: number = word === '' ? 1 : Number(word);
     if (!Number.isFinite(speed) || speed <= 0) return 'universe replay [speed] | pause | stop | at <YYYY-MM-DD>';

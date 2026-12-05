@@ -480,8 +480,9 @@ export class UniversePanel {
     this.identity_note(context.user, context.uri);
     const landings: LandedFeed[] = context.procWarmup?.landed ?? [];
     if (landings.length > 0 && this.shown) this.landings_take(landings);
-    this.warmup_observe(context.procWarmup);
-    this.wholeDelta_observe(context);
+    const warm = context.procWarmup;
+    this.warmup_observe(warm);
+    this.wholeDelta_observe(context, warm);
   }
 
   /**
@@ -512,10 +513,11 @@ export class UniversePanel {
    * moves after the index is whole, throttled by {@link REASK_MS}.
    *
    * @param context - The pushed prompt context.
+   * @param warm - The prompt's `procWarmup` payload.
    */
-  private wholeDelta_observe(context: PromptContext): void {
+  private wholeDelta_observe(context: PromptContext, warm: PromptContext['procWarmup']): void {
     if (!this.shown || !this.whole) return;
-    const arrivalsKey: string = (context.procWarmup?.arrived ?? []).join(',');
+    const arrivalsKey: string = (warm?.arrived ?? []).join(',');
     const feeds: number | null = context.procIndex?.feeds ?? null;
     const moved: boolean = (arrivalsKey.length > 0 && arrivalsKey !== this.arrivalsKey) || (feeds !== null && this.feedsCount !== null && feeds !== this.feedsCount);
     this.arrivalsKey = arrivalsKey;
