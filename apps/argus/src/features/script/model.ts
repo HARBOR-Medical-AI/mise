@@ -539,6 +539,82 @@ export interface BuildWould {
 }
 
 /**
+ * What a build makes when no machine currently runs in the tenancy.
+ *
+ * @param levers - The line's levers.
+ * @param runs - What runs, read from the tenancy.
+ * @returns The creation entry.
+ */
+function machineMade_derive(levers: VmNewLevers, runs: VmRuns): BuildWould {
+  const size: string = `${levers.vcpu ?? '?'} vCPU · ${levers.memory ?? '?'} GiB · disk ${levers.disk ?? '?'} GB`;
+  return runs.data !== null
+    ? { change: `the machine made: ${size}`, consequence: `over its data volume (${runs.data} GB), which stands: its data and address are the machine's`, tone: 'grow' }
+    : { change: `the machine and its data made: ${size} · data ${levers.data ?? '?'} GB`, consequence: 'nothing of it stands: a new, empty data volume', tone: 'grow' };
+}
+
+/**
+ * The vCPU and memory shape change a build would apply, or null when unchanged.
+ *
+ * @param levers - The line's levers.
+ * @param runs - What runs, read from the tenancy.
+ * @returns The reboot entry, or null.
+ */
+function shapeChange_derive(levers: VmNewLevers, runs: VmRuns): BuildWould | null {
+  const shape: string[] = [];
+  if (levers.vcpu !== null && runs.vcpu !== null && levers.vcpu !== runs.vcpu) shape.push(`vCPU ${runs.vcpu} → ${levers.vcpu}`);
+  if (levers.memory !== null && runs.memory !== null && levers.memory !== runs.memory) shape.push(`memory ${runs.memory} → ${levers.memory} GiB`);
+  if (shape.length === 0) return null;
+  return { change: shape.join(', '), consequence: 'the machine reboots to take its new shape: it, and the ChRIS on it, are down a few minutes', tone: 'reboot' };
+}
+
+/**
+ * The boot disk and data volume size changes a build would apply.
+ *
+ * @param levers - The line's levers.
+ * @param runs - What runs, read from the tenancy.
+ * @returns The grow or refused entries.
+ */
+function volumeChanges_derive(levers: VmNewLevers, runs: VmRuns): BuildWould[] {
+  const changes: BuildWould[] = [];
+  for (const [key, label] of [['disk', 'boot disk'], ['data', 'data volume']] as const) {
+    const now: number | null = runs[key];
+    const want: number | null = levers[key];
+    if (now === null || want === null || now === want) continue;
+    if (want > now) {
+      changes.push({ change: `${label} ${now} → ${want} GB`, consequence: 'grows online, no reboot; its filesystem is grown after', tone: 'grow' });
+    } else {
+      const consequence: string = key === 'disk' ? 'refused: a disk only grows' : 'refused unless named (--allow-alter): a smaller data volume is a new, empty one';
+      changes.push({ change: `${label} ${now} → ${want} GB`, consequence, tone: 'refused' });
+    }
+  }
+  return changes;
+}
+
+/**
+ * The open ports, backup policy, and OS changes a build would apply.
+ *
+ * @param levers - The line's levers.
+ * @param runs - What runs, read from the tenancy.
+ * @returns The option change entries.
+ */
+function optionChanges_derive(levers: VmNewLevers, runs: VmRuns): BuildWould[] {
+  const changes: BuildWould[] = [];
+  if (levers.open !== null && runs.open != null && ports_word(levers.open) !== ports_word(runs.open)) {
+    changes.push({ change: `open ${ports_word(runs.open)} → ${ports_word(levers.open)}`, consequence: 'the security group changes in place, no reboot', tone: 'grow' });
+  }
+  if (levers.dataBackup !== null && runs.backup != null && levers.dataBackup !== runs.backup) {
+    const consequence: string = levers.dataBackup === 'none'
+      ? 'the daily backups stop; those already made stay until they age out'
+      : 'the data volume is backed up each day from now, no reboot';
+    changes.push({ change: `backups ${runs.backup} → ${levers.dataBackup}`, consequence, tone: 'grow' });
+  }
+  if (levers.os !== null && runs.os != null && levers.os !== runs.os) {
+    changes.push({ change: `os ${runs.os} → ${levers.os}`, consequence: 'refused unless named (--allow-alter): a new OS is a new machine with a new host key; the data volume stays', tone: 'refused' });
+  }
+  return changes;
+}
+
+/**
  * What a build of the levers as they stand would do to what runs (the law
  * a-change-is-a-loop, clause 2: the offer shows its options as a difference
  * against what stands): a new shape reboots, a disk grows online, a smaller
@@ -547,37 +623,19 @@ export interface BuildWould {
  * @param levers - The line's levers, as the form left them.
  * @param runs - What runs, read from the tenancy.
  * @returns The changes, in order; empty when what runs is what is offered.
+ *
+ * @example
+ * ```ts
+ * const would: BuildWould[] = buildWould_derive(vmLevers_read(line.text), runs);
+ * ```
  */
 export function buildWould_derive(levers: VmNewLevers, runs: VmRuns): BuildWould[] {
-  const would: BuildWould[] = [];
   // No machine runs (torn down, its data kept, or nothing of it at all): the build makes it, not a change to one.
-  if (runs.vcpu === null && runs.memory === null) {
-    const size: string = `${levers.vcpu ?? '?'} vCPU · ${levers.memory ?? '?'} GiB · disk ${levers.disk ?? '?'} GB`;
-    would.push(runs.data !== null
-      ? { change: `the machine made: ${size}`, consequence: `over its data volume (${runs.data} GB), which stands: its data and address are the machine's`, tone: 'grow' }
-      : { change: `the machine and its data made: ${size} · data ${levers.data ?? '?'} GB`, consequence: 'nothing of it stands: a new, empty data volume', tone: 'grow' });
-    return would;
-  }
-  const shape: string[] = [];
-  if (levers.vcpu !== null && runs.vcpu !== null && levers.vcpu !== runs.vcpu) shape.push(`vCPU ${runs.vcpu} → ${levers.vcpu}`);
-  if (levers.memory !== null && runs.memory !== null && levers.memory !== runs.memory) shape.push(`memory ${runs.memory} → ${levers.memory} GiB`);
-  if (shape.length > 0) would.push({ change: shape.join(', '), consequence: 'the machine reboots to take its new shape: it, and the ChRIS on it, are down a few minutes', tone: 'reboot' });
-  for (const [key, label] of [['disk', 'boot disk'], ['data', 'data volume']] as const) {
-    const now: number | null = runs[key];
-    const want: number | null = levers[key];
-    if (now === null || want === null || now === want) continue;
-    if (want > now) would.push({ change: `${label} ${now} → ${want} GB`, consequence: 'grows online, no reboot; its filesystem is grown after', tone: 'grow' });
-    else would.push({ change: `${label} ${now} → ${want} GB`, consequence: key === 'disk' ? 'refused: a disk only grows' : 'refused unless named (--allow-alter): a smaller data volume is a new, empty one', tone: 'refused' });
-  }
-  if (levers.open !== null && runs.open !== undefined && runs.open !== null && ports_word(levers.open) !== ports_word(runs.open)) {
-    would.push({ change: `open ${ports_word(runs.open)} → ${ports_word(levers.open)}`, consequence: 'the security group changes in place, no reboot', tone: 'grow' });
-  }
-  if (levers.dataBackup !== null && runs.backup !== undefined && runs.backup !== null && levers.dataBackup !== runs.backup) {
-    would.push({ change: `backups ${runs.backup} → ${levers.dataBackup}`, consequence: levers.dataBackup === 'none' ? 'the daily backups stop; those already made stay until they age out' : 'the data volume is backed up each day from now, no reboot', tone: 'grow' });
-  }
-  if (levers.os !== null && runs.os !== undefined && runs.os !== null && levers.os !== runs.os) {
-    would.push({ change: `os ${runs.os} → ${levers.os}`, consequence: 'refused unless named (--allow-alter): a new OS is a new machine with a new host key; the data volume stays', tone: 'refused' });
-  }
+  if (runs.vcpu === null && runs.memory === null) return [machineMade_derive(levers, runs)];
+  const would: BuildWould[] = [];
+  const shape: BuildWould | null = shapeChange_derive(levers, runs);
+  if (shape !== null) would.push(shape);
+  would.push(...volumeChanges_derive(levers, runs), ...optionChanges_derive(levers, runs));
   return would;
 }
 
@@ -833,6 +891,261 @@ export function askEffect_derive(about: AskAbout): AskEffect {
 export function askForm_derive(about: AskAbout, kind: PromptKind): 'yes-no' | 'name' | 'text' {
   if (kind === 'confirm') return 'yes-no';
   return askEffect_derive(about).name !== null ? 'name' : 'text';
+}
+
+/** What a line answered yes here reads while its task is not yet named. */
+export const ANSWERED_GOING: string = 'its answer is given: the act goes on';
+
+/** The word a seat wears for each state. */
+export const STATE_MARKS: Readonly<Record<LineState, string>> = { 'not yet': '·', ready: '▸', done: '✓', changed: '~' };
+
+/**
+ * The glyph and aria-label a seat wears on the rail.
+ *
+ * @example
+ * ```ts
+ * const mark: SeatMark = { glyph: '✓', label: 'done' };
+ * ```
+ */
+export interface SeatMark {
+  /** The mark glyph. */
+  glyph: string;
+  /** The accessible label. */
+  label: string;
+}
+
+/**
+ * The mark glyph and aria-label a step's seat wears on the rail.
+ *
+ * @param step - The step.
+ * @param running - Whether the step runs now.
+ * @param asking - Whether a question for one of the step's lines stands.
+ * @returns The glyph text and aria-label.
+ *
+ * @example
+ * ```ts
+ * const { glyph, label } = seatMark_derive(step, running, asking);
+ * ```
+ */
+export function seatMark_derive(step: ScriptStep, running: boolean, asking: boolean): SeatMark {
+  if (asking) return { glyph: '?', label: 'asking' };
+  if (running) return { glyph: '▶', label: 'running' };
+  if (step.state === null) return { glyph: '', label: '' };
+  return { glyph: STATE_MARKS[step.state], label: step.state };
+}
+
+/**
+ * The script screen header's overall standing word.
+ *
+ * @param path - The open script path, or `''` for the library.
+ * @param hasAsk - Whether a question stands.
+ * @param isBusy - Whether a line holds the lane.
+ * @param runningStep - The step whose task runs now, if any.
+ * @param counts - The line state counts.
+ * @returns The standing word.
+ *
+ * @example
+ * ```ts
+ * const word: string = standingWord_derive(this.path, false, false, undefined, counts);
+ * ```
+ */
+export function standingWord_derive(
+  path: string,
+  hasAsk: boolean,
+  isBusy: boolean,
+  runningStep: ScriptStep | undefined,
+  counts: StateCounts,
+): string {
+  if (path === '') return 'LIBRARY';
+  if (hasAsk) return 'ASKING';
+  if (isBusy || runningStep !== undefined) return 'RUNNING';
+  if (counts.changed > 0) return 'CHANGED';
+  if (counts.notYet > 0) return 'NOT YET';
+  if (counts.ready > 0) return 'READY';
+  return counts.total > 0 ? 'DONE' : 'READING';
+}
+
+/**
+ * The subtitle under the header's condition pill.
+ *
+ * @param path - The open script path, or `''` for the library.
+ * @param scriptCount - Number of scripts in the library.
+ * @param sourceCount - Number of sources in the library.
+ * @param counts - The line state counts.
+ * @returns The condition subtitle text.
+ *
+ * @example
+ * ```ts
+ * const why: string = conditionWhy_text(this.path, 2, 1, counts);
+ * ```
+ */
+export function conditionWhy_text(path: string, scriptCount: number, sourceCount: number, counts: StateCounts): string {
+  if (path !== '') return counts_words(counts);
+  return `${scriptCount} SCRIPT${scriptCount === 1 ? '' : 'S'} · ${sourceCount} SOURCE${sourceCount === 1 ? '' : 'S'}`;
+}
+
+/**
+ * The chip text describing whether an open script is edited, a working copy, or from git.
+ *
+ * @param path - The open script path.
+ * @param edited - Whether the script has unsaved edits.
+ * @returns The chip text.
+ *
+ * @example
+ * ```ts
+ * const chip: string = scriptChip_text(this.path, this.edited);
+ * ```
+ */
+export function scriptChip_text(path: string, edited: boolean): string {
+  if (edited) return 'EDITED · NOT SAVED';
+  return scriptSource_derive(path) === 'mine' ? 'WORKING COPY' : 'FROM GIT · READ-ONLY';
+}
+
+/**
+ * Normalized outcome of a `hooks.run` call.
+ *
+ * @example
+ * ```ts
+ * const outcome: NormalizedRunOutcome = { failed: false, declined: false, endWhy: '', typedEnd: true };
+ * ```
+ */
+export interface NormalizedRunOutcome {
+  /** Whether the line failed. */
+  failed: boolean;
+  /** Whether the operator declined a prompt. */
+  declined: boolean;
+  /** The joined failure reason string. */
+  endWhy: string;
+  /** Whether the host returned a structured `RunEnd`. */
+  typedEnd: boolean;
+}
+
+/**
+ * Normalizes a `hooks.run` outcome into its failure, decline, and reason fields.
+ *
+ * @param ended - The boolean or `RunEnd` returned by `hooks.run`.
+ * @returns Normalized outcome fields.
+ *
+ * @example
+ * ```ts
+ * const outcome = runOutcome_normalize(await this.hooks.run(line));
+ * ```
+ */
+export function runOutcome_normalize(ended: boolean | RunEnd): NormalizedRunOutcome {
+  const end: RunEnd = typeof ended === 'boolean' ? { ok: ended, declined: false, why: [] } : ended;
+  return {
+    failed: !end.ok,
+    declined: end.declined,
+    endWhy: end.why.join(' ').trim(),
+    typedEnd: typeof ended !== 'boolean',
+  };
+}
+
+/**
+ * Derives the refusal reason to show on a seat after a line fails or is declined.
+ *
+ * @param endWhy - The reason from `RunEnd.why`.
+ * @param typedEnd - Whether `hooks.run` returned a structured `RunEnd`.
+ * @param busyOut - Output lines captured while the line ran.
+ * @returns The refusal reason string.
+ *
+ * @example
+ * ```ts
+ * const why: string = refusalWhy_derive(endWhy, typedEnd, this.busyOut);
+ * ```
+ */
+export function refusalWhy_derive(endWhy: string, typedEnd: boolean, busyOut: ReadonlyArray<string>): string {
+  if (endWhy !== '') return endWhy;
+  const printed: string = typedEnd ? '' : busyOut.filter((one: string): boolean => one.trim() !== '').slice(-2).join(' ');
+  return printed || 'the session refused it';
+}
+
+/**
+ * A line currently holding the lane, and when it started.
+ *
+ * @example
+ * ```ts
+ * const busy: BusyLineSpan = { line: 'vm build store', since: Date.now() };
+ * ```
+ */
+export interface BusyLineSpan {
+  /** The command line holding the lane. */
+  line: string;
+  /** The timestamp (`Date.now()`) when it started. */
+  since: number;
+}
+
+/**
+ * The key-value rows for the header's RUNNING section.
+ *
+ * @param busy - The line currently holding the lane, or null.
+ * @param hasAsk - Whether a question stands.
+ * @param runningStep - The step whose task runs now, if any.
+ * @param answeredLine - The line that was answered yes here, if any.
+ * @returns The `[label, value]` pairs.
+ *
+ * @example
+ * ```ts
+ * const rows = runningRows_derive(this.busy, this.ask !== null, runningStep, this.answeredGoing?.line);
+ * ```
+ */
+export function runningRows_derive(
+  busy: BusyLineSpan | null,
+  hasAsk: boolean,
+  runningStep: ScriptStep | undefined,
+  answeredLine: string | undefined,
+): Array<[string, string]> {
+  if (busy !== null) return [['LINE', busy.line], ['FOR', duration_words(Date.now() - busy.since)]];
+  if (hasAsk) return [['LINE', 'waiting on the question above'], ['FOR', 'until it is answered']];
+  if (runningStep !== undefined && runningStep.running === ANSWERED_GOING) {
+    const line: string = answeredLine ?? runningStep.lines[0]?.text ?? '';
+    return [['LINE', `${line}: answered yes, the act goes on`], ['FOR', 'its task is read as it starts']];
+  }
+  if (runningStep !== undefined) return [['TASK', runningStep.running ?? ''], ['FOR', 'not followed']];
+  return [['LINE', 'nothing'], ['FOR', '—']];
+}
+
+/**
+ * The class suffix and state label for a script line box.
+ *
+ * @example
+ * ```ts
+ * const appearance: LineAppearance = { suffix: 'ready', stateText: '▸ READY' };
+ * ```
+ */
+export interface LineAppearance {
+  /** The CSS class suffix. */
+  suffix: string;
+  /** The state label text. */
+  stateText: string;
+}
+
+/**
+ * The class suffix and state label for a numbered script line box.
+ *
+ * @param line - The script line.
+ * @param running - Whether the line runs now.
+ * @param asking - Whether the line's question stands.
+ * @param edited - Whether the line was edited since its standing was read.
+ * @returns The class suffix and state text.
+ *
+ * @example
+ * ```ts
+ * const { suffix, stateText } = lineAppearance_derive(line, running, asking, edited);
+ * ```
+ */
+export function lineAppearance_derive(
+  line: ScriptLine,
+  running: boolean,
+  asking: boolean,
+  edited: boolean,
+): LineAppearance {
+  const suffix: string = asking ? 'asking' : running ? 'running' : (line.state ?? 'none').replace(' ', '-');
+  if (asking) return { suffix, stateText: '? ASKING · ITS QUESTION STANDS ABOVE' };
+  if (running) return { suffix, stateText: '▶ RUNNING' };
+  if (edited) return { suffix, stateText: '~ EDITED · NOT DECLARED (BUILD declares and builds it)' };
+  if (line.state === null) return { suffix, stateText: '—' };
+  return { suffix, stateText: `${STATE_MARKS[line.state]} ${line.state.toUpperCase()}` };
 }
 
 /**

@@ -21,6 +21,22 @@ import { section_make } from '../takeover/sections.js';
 /** How many log lines are kept. */
 const LOG_LIMIT: number = 400;
 
+/** How many lines of a step's output are shown in its box. */
+const STEP_LOG_SHOWN: number = 80;
+
+/**
+ * Appends a line element to a log container, trimming oldest children past the limit and scrolling to the bottom.
+ *
+ * @param container - The container element.
+ * @param line - The line element to append.
+ * @param limit - Maximum number of child elements to keep.
+ */
+function logElement_append(container: HTMLElement, line: HTMLElement, limit: number): void {
+  container.append(line);
+  while (container.childElementCount > limit) container.firstElementChild?.remove();
+  container.scrollTop = container.scrollHeight;
+}
+
 /**
  * The script screen's log, and what each line printed under its seat.
  *
@@ -38,6 +54,23 @@ export class ScriptLog {
   constructor(private readonly face: ScriptFace) {}
 
   /**
+   * Records a line printed while a step's command holds the lane, updating the live step log box if shown.
+   *
+   * @param step - The busy step key.
+   * @param text - The printed line.
+   */
+  private busyStep_append(step: string, text: string): void {
+    const lines: string[] = this.face.stepLogs.get(step) ?? [];
+    lines.push(text);
+    this.face.stepLogs.set(step, lines);
+    if (this.face.view !== step) return;
+    const box: HTMLElement | null = this.face.parts.body.querySelector('.tdc-steplog');
+    if (box === null) return;
+    box.querySelector('.tdc-quiet')?.remove();
+    logElement_append(box, el('span', 'tdc-steplog-line', text), STEP_LOG_SHOWN);
+  }
+
+  /**
    * The log's own write: the line in the log, and what it printed under its seat.
    *
    * @param text - The line.
@@ -49,26 +82,16 @@ export class ScriptLog {
    * ```
    */
   public log_write(text: string, kind: 'sent' | 'out' | 'ask' | 'answer' | 'note'): void {
-    const row: HTMLElement = el('span', `tdc-log-line tdc-log-${kind}`, text);
-    this.face.parts.log.append(row);
-    while (this.face.parts.log.childElementCount > LOG_LIMIT) this.face.parts.log.firstElementChild?.remove();
-    this.face.parts.log.scrollTop = this.face.parts.log.scrollHeight;
-    if (kind === 'out' && this.face.busy !== null) this.face.busyOut.push(text);
+    logElement_append(this.face.parts.log, el('span', `tdc-log-line tdc-log-${kind}`, text), LOG_LIMIT);
+    if (kind !== 'out') return;
+    if (this.face.busy !== null) {
+      this.face.busyOut.push(text);
+      if (this.face.busy.step !== null) this.busyStep_append(this.face.busy.step, text);
+      return;
+    }
     // A task followed with no line in this lane (its question answered here): what it prints lands under its seat.
-    if (kind === 'out' && this.face.busy === null && this.face.followStep !== null) this.face.stepLogs.set(this.face.followStep, [...(this.face.stepLogs.get(this.face.followStep) ?? []), text].slice(-200));
-    if (kind === 'out' && this.face.busy !== null && this.face.busy.step !== null) {
-      const lines: string[] = this.face.stepLogs.get(this.face.busy.step) ?? [];
-      lines.push(text);
-      this.face.stepLogs.set(this.face.busy.step, lines);
-      if (this.face.view === this.face.busy.step) {
-        const box: HTMLElement | null = this.face.parts.body.querySelector('.tdc-steplog');
-        if (box !== null) {
-          box.querySelector('.tdc-quiet')?.remove();
-          box.append(el('span', 'tdc-steplog-line', text));
-          while (box.childElementCount > 80) box.firstElementChild?.remove();
-          box.scrollTop = box.scrollHeight;
-        }
-      }
+    if (this.face.followStep !== null) {
+      this.face.stepLogs.set(this.face.followStep, [...(this.face.stepLogs.get(this.face.followStep) ?? []), text].slice(-200));
     }
   }
 

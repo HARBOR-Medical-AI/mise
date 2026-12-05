@@ -73,6 +73,26 @@ function tree_replaceBlock(node: LayoutNode, block: LayoutNode, replacement: Lay
 }
 
 /**
+ * Finds the target block onto which a moving leaf should be re-split along `axis`, or null when blocked at the edge.
+ *
+ * @param path - The non-empty ancestor path to the moving leaf.
+ * @param axis - The split axis (`'row'` or `'col'`).
+ * @param near - The side (`'first'` or `'second'`) the mover must stand on to cross a split on `axis`.
+ * @returns The target block, or null when at the outer edge.
+ */
+function moveTargetBlock_find(path: readonly PathStep[], axis: 'row' | 'col', near: 'first' | 'second'): LayoutNode | null {
+  for (let index: number = path.length - 1; index >= 0; index -= 1) {
+    const step: PathStep = path[index] as PathStep;
+    if (step.node.dir === axis && step.side === near) {
+      return step.side === 'first' ? step.node.second : step.node.first;
+    }
+  }
+  const parent: PathStep = path[path.length - 1] as PathStep;
+  if (parent.node.dir === axis) return null;
+  return parent.side === 'first' ? parent.node.second : parent.node.first;
+}
+
+/**
  * Moves a leaf to a side: the pane is detached (its sibling takes the
  * hole) and re-split onto the nearest block on that side — the whole
  * subtree beyond the nearest ancestor split on that axis that had the
@@ -89,22 +109,9 @@ export function tree_moveLeaf(root: LayoutNode, target: string, dir: Side): Layo
   const path: PathStep[] | null = tree_path(root, target);
   if (path === null || path.length === 0) return 'lone';
   const axis: 'row' | 'col' = SIDES[dir].axis;
-  // To move further right (or below) the mover must stand first in a split
-  // on that axis; to move left (or above), second.
   const near: 'first' | 'second' = SIDES[dir].place === 'after' ? 'first' : 'second';
-  const parent: PathStep = path[path.length - 1] as PathStep;
-  let block: LayoutNode | null = null;
-  for (let index: number = path.length - 1; index >= 0; index -= 1) {
-    const step: PathStep = path[index] as PathStep;
-    if (step.node.dir === axis && step.side === near) {
-      block = step.side === 'first' ? step.node.second : step.node.first;
-      break;
-    }
-  }
-  if (block === null) {
-    if (parent.node.dir === axis) return 'edge';
-    block = parent.side === 'first' ? parent.node.second : parent.node.first;
-  }
+  const block: LayoutNode | null = moveTargetBlock_find(path, axis, near);
+  if (block === null) return 'edge';
   const pruned: LayoutNode | null = tree_pruneLeaf(root, target);
   if (pruned === null) return 'lone';
   const mover: LayoutNode = { pane: target };

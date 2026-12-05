@@ -122,50 +122,104 @@ export class UsersSeat {
     this.userAdd_fill(commands, step, on);
   }
 
+  /**
+   * Derives the first refusal reason for the current user form and target ChRIS, or null when valid.
+   *
+   * @param step - The USERS seat.
+   * @param chrisWhy - Any ChRIS deployment refusal reason.
+   * @returns The refusal label, or null when the form can run.
+   */
+  private userAddRefusal_derive(step: ScriptStep, chrisWhy: string | null): string | null {
+    const { name, email } = this.userForm;
+    if (name === '') return 'NAME';
+    if (!USER_NAME.test(name)) return 'NAME IS 4–32 OF A-Z 0-9 . @ + - _, NOT LEADING - OR @';
+    if (email === '') return 'EMAIL';
+    if (!EMAIL.test(email)) return 'EMAIL IS AN ADDRESS';
+    if (step.lines.some((line: ScriptLine): boolean => line_parse(line.text).subject === name)) return 'ALREADY A LINE';
+    return chrisWhy;
+  }
+
+  /**
+   * Appends the new user line, saves the working copy, and sends the line once permitted.
+   *
+   * @param line - The built `chris user add` line.
+   */
+  private async userAdd_submit(line: string): Promise<void> {
+    // A READ session that can be raised asks the password first; the line is appended only once it may run.
+    if (this.face.hold_derive(line) === 'asks' && this.face.hooks.elevate_ask !== null && !(await this.face.hooks.elevate_ask(line))) return;
+    const number: number = (this.face.lines.at(-1)?.number ?? 0) + 1;
+    const added: ScriptLine = { number, text: line, state: 'ready', detail: '', running: null };
+    this.face.lines.push(added);
+    this.face.steps = this.face.steps_derive(this.face.lines);
+    this.face.edited = true;
+    this.userForm = { name: '', email: '', passwordFile: '' };
+    // The line is written before it runs, so the account it makes is always declared (a-change-is-a-loop, clause 3):
+    // a save refused runs nothing. The engine's question, naming the account and the ChRIS, is the confirm (clause 4).
+    await this.face.save_send();
+    if (this.face.edited) return;
+    await this.face.line_send(line, 'users');
+  }
+
+  /**
+   * Resolves the display host name for the target ChRIS deployment.
+   *
+   * @param on - The target VM name or empty string.
+   * @returns The host name or fallback phrase.
+   */
+  private userHost_resolve(on: string): string {
+    const target: string = on === '' ? [...this.face.chrisSeen.keys()][0] ?? '' : on;
+    try {
+      return new URL(this.face.chrisRow_get(target)?.url ?? '').host;
+    } catch {
+      return on === '' ? 'the ChRIS' : `${on}'s ChRIS`;
+    }
+  }
+
+  /**
+   * Appends the explanatory offer or ChRIS refusal note beneath the ADD command row.
+   *
+   * @param commands - The command container element.
+   * @param on - The target VM name or empty string.
+   * @param chrisWhy - Any ChRIS deployment refusal reason.
+   * @param refusal - The overall refusal reason, or null.
+   * @param heldByDoor - Whether the session tier blocks the command.
+   */
+  private userOffer_append(commands: HTMLElement, on: string, chrisWhy: string | null, refusal: string | null, heldByDoor: boolean): void {
+    const { name, email } = this.userForm;
+    const host: string = this.userHost_resolve(on);
+    if (chrisWhy !== null && refusal === chrisWhy) {
+      const targetText: string = on === '' ? 'No ChRIS is deployed' : `No ChRIS is deployed on ${on}`;
+      commands.append(el('p', 'tdc-prose ss-user-offer', chrisWhy === 'WHICH CHRIS'
+        ? `stratus runs ${this.face.chrisSeen.size} ChRIS (${[...this.face.chrisSeen.keys()].join(', ')}): the line needs --on to say which; nothing is made until it does.`
+        : `${targetText}, as chris status read it: the line would be refused. Deploy one first, on the CHRIS DEPLOY seat.`));
+    } else if (refusal === null && !heldByDoor) {
+      const editSuffix: string = this.face.edited ? ', with the script\'s other edits' : '';
+      commands.append(el('p', 'tdc-prose ss-user-offer', `ADD makes ${name} (${email}) on ${host}: a login that can sign in. Its line is saved to ${workingCopy_derive(this.face.path)} first${editSuffix}, then run, and the engine asks before the account is made. stratus has no verb to remove an account; CUBE's admin does.`));
+    }
+  }
+
   private userAdd_fill(commands: HTMLElement, step: ScriptStep, on: string): void {
     commands.replaceChildren();
     const { name, email, passwordFile } = this.userForm;
     // A refusal the line would meet, when the screen can know it, is said on ADD before the press (a-change-is-a-loop, clause 2).
     const chrisWhy: string | null = this.face.userAddChris_why(on);
-    const refusal: string | null = name === '' ? 'NAME' : !USER_NAME.test(name) ? 'NAME IS 4–32 OF A-Z 0-9 . @ + - _, NOT LEADING - OR @' : email === '' ? 'EMAIL' : !EMAIL.test(email) ? 'EMAIL IS AN ADDRESS' : step.lines.some((line: ScriptLine): boolean => line_parse(line.text).subject === name) ? 'ALREADY A LINE' : chrisWhy;
+    const refusal: string | null = this.userAddRefusal_derive(step, chrisWhy);
     const line: string = userLine_build(name || '<name>', email || '<email>', passwordFile, on);
     // The door's hold comes before the form's: in a READ session that cannot be raised ADD is refused whatever the form holds; one that can asks first.
     const doorHold: ReadHold = this.face.hold_derive('chris user add');
     const heldByDoor: boolean = doorHold === 'held';
+    const asksFirst: boolean = doorHold === 'asks' && refusal === null;
     // loop: ss-user-add
-    const add: HTMLButtonElement = el('button', `tdc-pill tdc-pill-plain${doorHold === 'asks' && refusal === null ? ' tdc-pill-asks' : ''}`, heldByDoor ? 'ADD · REFUSED' : refusal === null ? 'ADD' : `ADD · ${refusal}`);
-    if (heldByDoor) add.title = `refused: ${READ_HELD}`;
-    else if (doorHold === 'asks' && refusal === null) add.title = `${READ_ASKS}: the user line`;
+    const add: HTMLButtonElement = el('button', `tdc-pill tdc-pill-plain${asksFirst ? ' tdc-pill-asks' : ''}`, heldByDoor ? 'ADD · REFUSED' : refusal === null ? 'ADD' : `ADD · ${refusal}`);
+    add.title = heldByDoor ? `refused: ${READ_HELD}` : asksFirst ? `${READ_ASKS}: the user line` : `appends, saves, then sends; the engine asks first: ${line}`;
     add.type = 'button';
-    if (!heldByDoor && !(doorHold === 'asks' && refusal === null)) add.title = `appends, saves, then sends; the engine asks first: ${line}`;
     add.disabled = heldByDoor || refusal !== null || this.face.busy !== null;
     add.addEventListener('click', (): void => {
       this.face.hooks.voice.pill('ADD');
-      void (async (): Promise<void> => {
-        // A READ session that can be raised asks the password first; the line is appended only once it may run.
-        if (this.face.hold_derive(line) === 'asks' && this.face.hooks.elevate_ask !== null && !(await this.face.hooks.elevate_ask(line))) return;
-        const number: number = (this.face.lines.at(-1)?.number ?? 0) + 1;
-        const added: ScriptLine = { number, text: line, state: 'ready', detail: '', running: null };
-        this.face.lines.push(added);
-        this.face.steps = this.face.steps_derive(this.face.lines);
-        this.face.edited = true;
-        this.userForm = { name: '', email: '', passwordFile: '' };
-        // The line is written before it runs, so the account it makes is always declared (a-change-is-a-loop, clause 3):
-        // a save refused runs nothing. The engine's question, naming the account and the ChRIS, is the confirm (clause 4).
-        await this.face.save_send();
-        if (this.face.edited) return;
-        await this.face.line_send(line, 'users');
-      })();
+      void this.userAdd_submit(line);
     });
     commands.append(add, el('span', 'tdc-mono ss-user-line', line));
     // What ADD would do, or why it is refused, stands under it before the press (clause 2).
-    const host: string = ((): string => { try { return new URL(this.face.chrisRow_get(on === '' ? [...this.face.chrisSeen.keys()][0] ?? '' : on)?.url ?? '').host; } catch { return on === '' ? 'the ChRIS' : `${on}'s ChRIS`; } })();
-    if (chrisWhy !== null && refusal === chrisWhy) {
-      commands.append(el('p', 'tdc-prose ss-user-offer', chrisWhy === 'WHICH CHRIS'
-        ? `stratus runs ${this.face.chrisSeen.size} ChRIS (${[...this.face.chrisSeen.keys()].join(', ')}): the line needs --on to say which; nothing is made until it does.`
-        : `${on === '' ? 'No ChRIS is deployed' : `No ChRIS is deployed on ${on}`}, as chris status read it: the line would be refused. Deploy one first, on the CHRIS DEPLOY seat.`));
-    } else if (refusal === null && !heldByDoor) {
-      commands.append(el('p', 'tdc-prose ss-user-offer', `ADD makes ${name} (${email}) on ${host}: a login that can sign in. Its line is saved to ${workingCopy_derive(this.face.path)} first${this.face.edited ? ', with the script\'s other edits' : ''}, then run, and the engine asks before the account is made. stratus has no verb to remove an account; CUBE's admin does.`));
-    }
+    this.userOffer_append(commands, on, chrisWhy, refusal, heldByDoor);
   }
 }

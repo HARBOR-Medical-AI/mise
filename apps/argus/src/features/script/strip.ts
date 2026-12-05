@@ -60,16 +60,41 @@ export class ScreenStrip {
     words.append(el('span', 'tdc-strip-title', 'THE ENGINE ASKS'), el('span', 'tdc-strip-text', ask.message));
     strip.append(words);
     if (form === 'yes-no') {
-      // loop: confirm
-      const go: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : billing ? 'tdc-pill-bill' : 'tdc-pill-plain'}`, 'CONTINUE');
-      go.type = 'button';
-      go.addEventListener('click', (): void => { this.face.hooks.voice.pill('CONTINUE'); this.face.log_add('y', 'answer'); ask.answer('y'); });
-      const stop: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet', 'STOP');
-      stop.type = 'button';
-      stop.addEventListener('click', (): void => { this.face.hooks.voice.pill('STOP'); this.face.log_add('n', 'answer'); ask.answer('n'); });
-      strip.append(go, stop);
+      this.yesNoPills_append(strip, ask, destroying, billing);
       return;
     }
+    this.inputPrompt_append(strip, ask, form, effect, destroying);
+  }
+
+  /**
+   * Appends the CONTINUE and STOP pills for a yes-or-no prompt on the strip.
+   *
+   * @param strip - The strip element receiving the buttons.
+   * @param ask - The active question.
+   * @param destroying - Whether a positive answer destroys resources.
+   * @param billing - Whether a positive answer incurs billing.
+   */
+  private yesNoPills_append(strip: HTMLElement, ask: OpenAsk, destroying: boolean, billing: boolean): void {
+    // loop: confirm
+    const go: HTMLButtonElement = el('button', `tdc-pill ${destroying ? 'tdc-pill-destroy' : billing ? 'tdc-pill-bill' : 'tdc-pill-plain'}`, 'CONTINUE');
+    go.type = 'button';
+    go.addEventListener('click', (): void => { this.face.hooks.voice.pill('CONTINUE'); this.face.log_add('y', 'answer'); ask.answer('y'); });
+    const stop: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-quiet', 'STOP');
+    stop.type = 'button';
+    stop.addEventListener('click', (): void => { this.face.hooks.voice.pill('STOP'); this.face.log_add('n', 'answer'); ask.answer('n'); });
+    strip.append(go, stop);
+  }
+
+  /**
+   * Appends the text input, submit pill, and stop pill for an open or name-confirmation prompt.
+   *
+   * @param strip - The strip element receiving the input controls.
+   * @param ask - The active question.
+   * @param form - Whether the prompt asks for a resource name or free text.
+   * @param effect - The derived effect and target name of the prompt.
+   * @param destroying - Whether the prompt confirms a destructive action.
+   */
+  private inputPrompt_append(strip: HTMLElement, ask: OpenAsk, form: 'name' | 'text', effect: AskEffect, destroying: boolean): void {
     const input: HTMLInputElement = el('input', 'tdc-strip-input');
     input.id = 'ss-strip-input';
     input.type = ask.kind === 'secret' ? 'password' : 'text';

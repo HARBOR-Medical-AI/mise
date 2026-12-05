@@ -16,12 +16,57 @@
 import { STRATUS_VM_COST_MODEL_KIND, STRATUS_VM_LIMITS_MODEL_KIND, vmCostModelSchema, vmLimitsModelSchema, type VmCostRate, type VmCostRow, type VmLimitsModel } from '@fnndsc/menu';
 
 import type { ScriptFace } from './face.js';
-import type { QuietAnswer } from './hooks.js';
+import type { QuietAnswer, VmRunsRead } from './hooks.js';
 import { costLine_derive, line_parse, lineOption_set, rate_words, rates_sum, spec_words, type ScriptStep, type VmRuns } from './model.js';
 import { answerModel_extract, plain_extract } from '../../calypso/answerModel.js';
 import { HOURS_PER_MONTH, money_text } from '../controller/model.js';
 import { el } from '../takeover/el.js';
 import { pairs_make } from '../takeover/sections.js';
+
+/**
+ * Appends a labeled cost rate row to the cost grid.
+ *
+ * @param rows - The grid container.
+ * @param label - The row label.
+ * @param value - The rate, or null when not priced.
+ * @param cls - Optional extra class name.
+ */
+function ratePair_append(rows: HTMLElement, label: string, value: VmCostRate | null, cls: string = ''): void {
+  const rateText: string = value === null ? 'NOT PRICED' : rate_words(value, HOURS_PER_MONTH);
+  rows.append(el('span', `tdc-pair-label ${cls}`.trim(), label), el('span', `tdc-cost-rate ${cls}`.trim(), rateText));
+}
+
+/**
+ * Appends `THE CHANGE` row comparing the sized rate against what currently runs.
+ *
+ * @param rows - The grid container.
+ * @param sized - The offer's rate as sized.
+ * @param running - The rate of what currently runs.
+ */
+function changeRate_append(rows: HTMLElement, sized: VmCostRate | null, running: VmCostRate | null): void {
+  if (running === null || sized === null) return;
+  const delta: number = (sized.machineHour + sized.dataHour - running.machineHour - running.dataHour) * HOURS_PER_MONTH;
+  const cls: string = `tdc-cost-rate${delta > 0 ? ' tdc-bill' : ''}`;
+  const text: string = Math.abs(delta) < 0.005 ? 'NONE' : `${delta > 0 ? '+' : '−'}${money_text(Math.abs(delta), sized.currency)} A MONTH`;
+  rows.append(el('span', 'tdc-pair-label', 'THE CHANGE'), el('span', cls, text));
+}
+
+/**
+ * Builds the SPEC / DECLARED / PRICE LIST summary pairs for a priced VM row.
+ *
+ * @param row - The priced VM row.
+ * @param pricesRead - When the session read the price list, or null.
+ * @returns The pairs element.
+ */
+function costSummary_pairs(row: VmCostRow, pricesRead: string | null): HTMLElement {
+  const declaredText: string = row.declared
+    ? (row.changes.length === 0 ? 'YES · UNCHANGED' : `YES · ${row.changes.join(', ')}`)
+    : 'NOT YET';
+  const listText: string = pricesRead === null
+    ? 'ORACLE\'S'
+    : `ORACLE'S · READ ${pricesRead.slice(11, 16)} UTC · KEPT FOR THE SESSION`;
+  return pairs_make([['SPEC', spec_words(row.spec)], ['DECLARED', declaredText], ['PRICE LIST', listText]]);
+}
 
 /**
  * What the script screen prices: what stands, the line on the levers, what runs, and the shape's limits.
@@ -182,39 +227,58 @@ export class ScreenPricing {
     });
   }
 
+  /**
+   * Fills the cost box when no step price is available yet (refused or still reading).
+   *
+   * @param box - The cost container.
+   * @param step - The VM NEW step.
+   */
+  private unpricedCost_fill(box: HTMLElement, step: ScriptStep): void {
+    if (this.stepCostRefused !== null) {
+      box.append(el('p', 'tdc-prose tdc-quiet', `not priced: ${this.stepCostRefused}`));
+      return;
+    }
+    const waitingText: string = this.pricesRead === null
+      ? 'reading Oracle\'s price list, once for this session; every price after it is worked out from it…'
+      : 'pricing the line as it stands…';
+    box.append(el('p', 'tdc-prose tdc-quiet', waitingText));
+    if (!this.face.timers.timer_runs('cost')) this.stepCost_ask(step.lines[0]?.text ?? '');
+  }
+
+  /**
+   * Appends the running cost and rate difference rows when the VM is currently standing.
+   *
+   * @param rows - The cost rows container.
+   * @param row - The step cost row.
+   * @param step - The VM NEW step.
+   * @param runs - What currently runs for the VM.
+   */
+  private runsCost_append(rows: HTMLElement, row: VmCostRow, step: ScriptStep, runs: VmRunsRead): void {
+    const key: string = `${row.name}@${runs.at}`;
+    if (this.runsCost?.key !== key) this.runsCost_ask(key, step, runs);
+    const running: VmCostRate | null = this.runsCost?.key === key ? this.runsCost.row?.cost ?? null : null;
+    ratePair_append(rows, 'AS IT RUNS', running);
+    changeRate_append(rows, row.cost, running);
+  }
+
   public cost_fill(box: HTMLElement, step: ScriptStep): void {
     box.replaceChildren();
     const row: VmCostRow | null = this.stepCost;
     if (row === null) {
-      if (this.stepCostRefused !== null) {
-        box.append(el('p', 'tdc-prose tdc-quiet', `not priced: ${this.stepCostRefused}`));
-        return;
-      }
-      box.append(el('p', 'tdc-prose tdc-quiet', this.pricesRead === null ? 'reading Oracle\'s price list, once for this session; every price after it is worked out from it…' : 'pricing the line as it stands…'));
-      if (!this.face.timers.timer_runs('cost')) this.stepCost_ask(step.lines[0]?.text ?? '');
+      this.unpricedCost_fill(box, step);
       return;
     }
     const rows: HTMLElement = el('div', 'tdc-cost-rows');
-    const rate = (label: string, value: VmCostRate | null, cls: string = ''): void => {
-      rows.append(el('span', `tdc-pair-label ${cls}`.trim(), label), el('span', `tdc-cost-rate ${cls}`.trim(), value === null ? 'NOT PRICED' : rate_words(value, HOURS_PER_MONTH)));
-    };
-    rate('AS SIZED', row.cost, 'tdc-bill');
+    ratePair_append(rows, 'AS SIZED', row.cost, 'tdc-bill');
     // What runs, priced, and the offer's difference from it: the change is priced against what stands, not against the declaration.
     const runs = this.face.runs_get(row.name);
-    if (runs !== null) {
-      const key: string = `${row.name}@${runs.at}`;
-      if (this.runsCost?.key !== key) this.runsCost_ask(key, step, runs);
-      const running: VmCostRate | null = this.runsCost?.key === key ? this.runsCost.row?.cost ?? null : null;
-      rate('AS IT RUNS', running);
-      if (running !== null && row.cost !== null) {
-        const delta: number = (row.cost.machineHour + row.cost.dataHour - running.machineHour - running.dataHour) * HOURS_PER_MONTH;
-        rows.append(el('span', 'tdc-pair-label', 'THE CHANGE'), el('span', `tdc-cost-rate${delta > 0 ? ' tdc-bill' : ''}`, Math.abs(delta) < 0.005 ? 'NONE' : `${delta > 0 ? '+' : '−'}${money_text(Math.abs(delta), row.cost.currency)} A MONTH`));
-      }
-    }
-    if (row.cost !== null) rate('THE DATA ALONE', { machineHour: 0, dataHour: row.cost.dataHour, currency: row.cost.currency });
-    if (row.before !== null && runs === null) rate('AS DECLARED', row.before);
-    box.append(pairs_make([['SPEC', spec_words(row.spec)], ['DECLARED', row.declared ? (row.changes.length === 0 ? 'YES · UNCHANGED' : `YES · ${row.changes.join(', ')}`) : 'NOT YET'], ['PRICE LIST', this.pricesRead === null ? 'ORACLE\'S' : `ORACLE'S · READ ${this.pricesRead.slice(11, 16)} UTC · KEPT FOR THE SESSION`]]), rows);
-    box.append(el('p', 'tdc-prose tdc-quiet', `The data volume is kept by a default teardown, so its share is said apart. List price${this.face.runs_get(line_parse(step.lines[0]?.text ?? '').subject ?? '') === null ? '; nothing here bills until BUILD applies' : '; AS IT RUNS is what bills now'}.`));
+    if (runs !== null) this.runsCost_append(rows, row, step, runs);
+    if (row.cost !== null) ratePair_append(rows, 'THE DATA ALONE', { machineHour: 0, dataHour: row.cost.dataHour, currency: row.cost.currency });
+    if (row.before !== null && runs === null) ratePair_append(rows, 'AS DECLARED', row.before);
+    box.append(costSummary_pairs(row, this.pricesRead), rows);
+    const subjectRuns: boolean = this.face.runs_get(line_parse(step.lines[0]?.text ?? '').subject ?? '') !== null;
+    const billClause: string = subjectRuns ? '; AS IT RUNS is what bills now' : '; nothing here bills until BUILD applies';
+    box.append(el('p', 'tdc-prose tdc-quiet', `The data volume is kept by a default teardown, so its share is said apart. List price${billClause}.`));
   }
 
   /**

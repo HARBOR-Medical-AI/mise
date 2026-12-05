@@ -23,6 +23,93 @@ import { el } from '../takeover/el.js';
 import { section_make, pairs_make } from '../takeover/sections.js';
 
 /**
+ * How CUBE's live standing reads in the side column.
+ *
+ * @param live - What `chris status` read from the running ChRIS, or null.
+ * @returns The CUBE value text.
+ */
+function cubeStanding_text(live: ChrisStatusRow['live']): string {
+  if (live === null) return '—';
+  if (live.cube.status === null) return 'DOES NOT ANSWER';
+  const admin: string = live.cube.admin === true ? ' · CHRIS SIGNS IN' : live.cube.admin === false ? ' · CHRIS DOES NOT SIGN IN' : '';
+  return `ANSWERS ${live.cube.status}${admin}`;
+}
+
+/**
+ * How porter's live standing reads in the side column.
+ *
+ * @param chris - What `chris status` read of the ChRIS.
+ * @returns The PORTER value text.
+ */
+function porterStanding_text(chris: ChrisStatusRow): string {
+  const porter = chris.live?.porter ?? null;
+  if (porter === null) return chris.porter === null ? 'none deployed' : '—';
+  if (porter.status === null) return 'DOES NOT ANSWER';
+  const sessions: string = porter.sessions !== null ? ` · ${porter.sessions} OPEN` : '';
+  const version: string = porter.version !== null ? ` · ${porter.version}` : '';
+  return `ANSWERS ${porter.status}${sessions}${version}`;
+}
+
+/**
+ * The key-value rows describing what runs of a deployed ChRIS.
+ *
+ * @param chris - What `chris status` read of the ChRIS.
+ * @returns The pairs for `pairs_make`.
+ */
+function chrisPairs_build(chris: ChrisStatusRow): Array<[string, string]> {
+  const live = chris.live;
+  const image: string = chris.image === null
+    ? 'not kept by the deploy that put it up'
+    : `${chris.image}${chris.porterVersion !== null ? ` · porter ${chris.porterVersion}` : ''} (as deployed)`;
+  const accounts: string = live?.accounts == null
+    ? `not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}`
+    : String(live.accounts.length);
+  return [
+    ['CUBE', cubeStanding_text(live)],
+    ['PORTER', porterStanding_text(chris)],
+    ['IMAGE', image],
+    ['ACCOUNTS', accounts],
+    ['DEPLOYED', chris.deployed.slice(0, 16).replace('T', ' ')],
+  ];
+}
+
+/**
+ * The note line for open porter sessions affected by a deploy restart, or null when porter does not restart.
+ *
+ * @param plan - The deploy plan.
+ * @returns The span element, or null.
+ */
+function porterSessions_note(plan: ChrisPlanModel): HTMLElement | null {
+  const restartsPorter: boolean = plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'));
+  if (plan.sessions === null || !restartsPorter) return null;
+  const cls: string = `tdc-prose${plan.sessions > 0 ? ' ss-would-reboot' : ' tdc-quiet'}`;
+  const text: string = plan.sessions === 0
+    ? 'no porter session is open now'
+    : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`;
+  return el('span', cls, text);
+}
+
+/**
+ * Appends the changes, restarts, session impact and confirmation prose of an active deploy plan.
+ *
+ * @param note - The note element to populate.
+ * @param plan - The deploy plan.
+ * @param lineText - The deploy command line text.
+ */
+function planChanges_append(note: HTMLElement, plan: ChrisPlanModel, lineText: string): void {
+  note.append(el('span', 'tdc-note-title', 'DEPLOY WOULD'));
+  for (const change of plan.changes) note.append(el('span', 'tdc-prose', change));
+  for (const restart of plan.restarts) note.append(el('span', 'tdc-prose ss-would-reboot', `restarts ${restart}`));
+  const sessionsNote: HTMLElement | null = porterSessions_note(plan);
+  if (sessionsNote !== null) note.append(sessionsNote);
+  const pwClause: string = lineOption_get(lineText, '--admin-password-file') !== null ? ', unless the line names its file' : '';
+  const footer: string = plan.first === true
+    ? `RUN asks here with all of it before anything is put up; the admin password is asked after the yes${pwClause}.`
+    : 'RUN asks here with all of it before anything restarts.';
+  note.append(el('span', 'tdc-prose tdc-quiet', footer));
+}
+
+/**
  * The script screen's CHRIS DEPLOY seat: its form, what runs of the ChRIS beside it, and what a deploy would do.
  *
  * @example
@@ -100,16 +187,11 @@ export class ChrisSeat {
    * ```
    */
   public chrisSide_make(step: ScriptStep, chris: ChrisStatusRow): HTMLElement {
-    const side: HTMLElement = section_make('THE CHRIS · AS IT RUNS', 'ss-col-side', chris.live === null ? 'NOT READ' : `READ FROM IT ${chris.live.at.slice(11, 16)} UTC`);
+    const aside: string = chris.live === null ? 'NOT READ' : `READ FROM IT ${chris.live.at.slice(11, 16)} UTC`;
+    const side: HTMLElement = section_make('THE CHRIS · AS IT RUNS', 'ss-col-side', aside);
     const running: HTMLElement | null = this.face.runningNote_make(step);
     if (running !== null) side.append(running);
-    const live = chris.live;
-    const cube: string = live === null ? '—' : live.cube.status === null ? 'DOES NOT ANSWER' : `ANSWERS ${live.cube.status}${live.cube.admin === true ? ' · CHRIS SIGNS IN' : live.cube.admin === false ? ' · CHRIS DOES NOT SIGN IN' : ''}`;
-    const porter: string = live?.porter == null ? (chris.porter === null ? 'none deployed' : '—') : live.porter.status === null ? 'DOES NOT ANSWER' : `ANSWERS ${live.porter.status}${live.porter.sessions !== null ? ` · ${live.porter.sessions} OPEN` : ''}${live.porter.version !== null ? ` · ${live.porter.version}` : ''}`;
-    side.append(pairs_make([
-      ['CUBE', cube], ['PORTER', porter], ['IMAGE', chris.image === null ? 'not kept by the deploy that put it up' : `${chris.image}${chris.porterVersion !== null ? ` · porter ${chris.porterVersion}` : ''} (as deployed)`],
-      ['ACCOUNTS', live?.accounts == null ? `not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}` : String(live.accounts.length)], ['DEPLOYED', chris.deployed.slice(0, 16).replace('T', ' ')],
-    ]));
+    side.append(pairs_make(chrisPairs_build(chris)));
     const line: ScriptLine | undefined = step.lines[0];
     if (line === undefined) return side;
     side.append(this.chrisPlanNote_make(line));
@@ -160,17 +242,13 @@ export class ChrisSeat {
     const note: HTMLElement = el('div', `tdc-note ss-note-deploy${plan?.asks === true ? ' tdc-note-bill' : ''}`);
     if (plan === null || plan === undefined) {
       note.append(el('span', 'tdc-note-title', 'DEPLOY WOULD'), el('span', 'tdc-prose tdc-quiet', 'reading what a deploy would do: chris deploy … --plan'));
-    } else if (!plan.asks) {
-      note.append(el('span', 'tdc-note-title', 'WHAT RUNS IS WHAT THIS DEPLOYS'), el('span', 'tdc-prose tdc-quiet', 'a replay changes nothing and restarts nothing: it checks again what is there'));
-    } else {
-      note.append(el('span', 'tdc-note-title', 'DEPLOY WOULD'));
-      for (const change of plan.changes) note.append(el('span', 'tdc-prose', change));
-      for (const restart of plan.restarts) note.append(el('span', 'tdc-prose ss-would-reboot', `restarts ${restart}`));
-      if (plan.sessions !== null && plan.restarts.some((one: string): boolean => one.startsWith('porter (') || one.startsWith('CUBE and porter'))) note.append(el('span', `tdc-prose${plan.sessions > 0 ? ' ss-would-reboot' : ' tdc-quiet'}`, plan.sessions === 0 ? 'no porter session is open now' : `${plan.sessions} porter session${plan.sessions === 1 ? '' : 's'} open now ${plan.sessions === 1 ? 'ends' : 'end'}`));
-      note.append(el('span', 'tdc-prose tdc-quiet', plan.first === true
-        ? `RUN asks here with all of it before anything is put up; the admin password is asked after the yes${lineOption_get(line.text, '--admin-password-file') !== null ? ', unless the line names its file' : ''}.`
-        : 'RUN asks here with all of it before anything restarts.'));
+      return note;
     }
+    if (!plan.asks) {
+      note.append(el('span', 'tdc-note-title', 'WHAT RUNS IS WHAT THIS DEPLOYS'), el('span', 'tdc-prose tdc-quiet', 'a replay changes nothing and restarts nothing: it checks again what is there'));
+      return note;
+    }
+    planChanges_append(note, plan, line.text);
     return note;
   }
 

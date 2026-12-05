@@ -143,6 +143,52 @@ export function surfaceStreams_wire(s: Pick<SurfaceState, 'consoleScreen' | 'han
 }
 
 /**
+ * Routes a question to an owning takeover screen (by `executeId`, active state, or running state) when applicable.
+ *
+ * @param s - The surface state subset.
+ * @param request - The surface ask request.
+ * @returns The takeover screen's answer promise, or null when no takeover screen claims the ask.
+ */
+function takeoverAsk_route(
+  s: Pick<SurfaceState, 'scriptScreen' | 'tdController' | 'trekBridge' | 'vmController'>,
+  request: SurfaceAsk,
+): Promise<string | null> | null {
+  const owner = askOwner_find(request.executeId, [s.scriptScreen, s.vmController]);
+  if (owner !== null) return owner.ask(request);
+  if (s.trekBridge.active_is()) return s.trekBridge.ask(request);
+  if (s.tdController.running_is()) return s.tdController.ask(request);
+  if (request.executeId === undefined && s.scriptScreen.running_is()) return s.scriptScreen.ask(request);
+  if (request.executeId === undefined && s.vmController.running_is()) return s.vmController.ask(request);
+  if (s.scriptScreen.active_is()) return s.scriptScreen.ask(request);
+  if (s.vmController.active_is()) return s.vmController.ask(request);
+  return null;
+}
+
+/**
+ * Answers a non-path question on the provoking pane, the terminal question sheet, or the console prompt.
+ *
+ * @param s - The surface state subset.
+ * @param request - The surface ask request.
+ * @returns The operator's answer or null.
+ */
+function nonPathAsk_answer(
+  s: Pick<SurfaceState, 'askOnPane_await' | 'asks' | 'consoleClosedSet' | 'consoleMode' | 'terminal'>,
+  request: SurfaceAsk,
+): Promise<string | null> {
+  const kind: 'secret' | 'confirm' | 'text' = request.kind === 'secret' ? 'secret' : request.kind === 'confirm' ? 'confirm' : 'text';
+  const suggest = request.suggest === undefined ? {} : { suggest: request.suggest };
+  const provoker: string | null = s.asks.askingPane_take();
+  if (provoker !== null && paneInstance_get(provoker) !== undefined) {
+    return s.askOnPane_await(provoker, { message: request.message, kind, ...suggest });
+  }
+  if (s.consoleMode !== null && s.consoleMode.terminal_is()) {
+    return s.consoleMode.question_sheet({ message: request.message, kind, ...suggest });
+  }
+  s.consoleClosedSet?.(false);
+  return s.terminal.ask_open({ message: request.message, kind: request.kind, ...suggest });
+}
+
+/**
  * The handler for a question the session puts to the surface.
  *
  * @param s - What the surface holds, of which this part reads and writes only the named members.
@@ -156,56 +202,9 @@ export function surfaceAsks_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'asks
   // A question the session puts to the surface, answered where it belongs.
   s.handlersAsk = {
     ask_receive: async (request: SurfaceAsk): Promise<string | null> => {
-      // Whose line raised it comes first: a question is its line's, whichever screen is showing or busy, and
-      // while its screen is left (held there until it opens again).
-      const owner = askOwner_find(request.executeId, [s.scriptScreen, s.vmController]);
-      if (owner !== null) return owner.ask(request);
-      // The bridge owns the screen and the running command: its game's questions are answered there.
-      if (s.trekBridge.active_is()) return s.trekBridge.ask(request);
-      // The controller's own lines ask on its strip: a build's question before billing, teardown's name typed back.
-      if (s.tdController.running_is()) return s.tdController.ask(request);
-      // The script screen's own lines ask on its strip too: a build's question with the cost, a user's hidden password.
-      // (Only where the daemon did not say which line asked: with an id, a screen that is merely busy with
-      // another line is not the question's.)
-      if (request.executeId === undefined && s.scriptScreen.running_is()) return s.scriptScreen.ask(request);
-      if (request.executeId === undefined && s.vmController.running_is()) return s.vmController.ask(request);
-      // A stratus screen that is open is where its session's questions stand, even when the line that asks was sent
-      // before it opened (left mid-build and opened again): never the console behind it.
-      if (s.scriptScreen.active_is()) return s.scriptScreen.ask(request);
-      if (s.vmController.active_is()) return s.vmController.ask(request);
-      if (request.kind !== 'path') {
-        // A question a PRESSED VERB provoked stands on the pane that was
-        // pressed: `rm -i` asks before it removes, and the operator is
-        // looking at the row they just acted on, not at the console. The
-        // transcript still keeps the exchange either way.
-        const provoker: string | null = s.asks.askingPane_take();
-        if (provoker !== null && paneInstance_get(provoker) !== undefined) {
-          return s.askOnPane_await(provoker, {
-            message: request.message,
-            kind: request.kind === 'secret' ? 'secret' : request.kind === 'confirm' ? 'confirm' : 'text',
-            ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
-          });
-        }
-        // A terminal console's chell did not ask it: it stands on a sheet.
-        if (s.consoleMode !== null && s.consoleMode.terminal_is()) {
-          return s.consoleMode.question_sheet({
-            message: request.message,
-            kind: request.kind === 'secret' ? 'secret' : request.kind === 'confirm' ? 'confirm' : 'text',
-            ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
-          });
-        }
-        // Otherwise the session speaks where it always does. A closed
-        // console is a question nobody can see, so asking one exposes it.
-        s.consoleClosedSet?.(false);
-        return s.terminal.ask_open({
-          message: request.message,
-          kind: request.kind,
-          ...(request.suggest === undefined ? {} : { suggest: request.suggest }),
-        });
-      }
-      // A location borrows an instrument. The console still says what was
-      // asked, so the scrollback holds the whole exchange rather than the
-      // half that happened at the keyboard.
+      const takeoverAnswer: Promise<string | null> | null = takeoverAsk_route(s, request);
+      if (takeoverAnswer !== null) return takeoverAnswer;
+      if (request.kind !== 'path') return nonPathAsk_answer(s, request);
       const noted: (answer: string | null) => void = s.terminal.ask_note(request.message);
       const answer: string | null = await s.errand_open(request);
       noted(answer);
@@ -308,6 +307,28 @@ export function surfaceTells_wire(s: Pick<SurfaceState, 'argusHost' | 'buildWatc
 }
 
 /**
+ * Forwards an unrouted console envelope to cwd-following file browsers and refreshes listings after filesystem mutations.
+ *
+ * @param s - The surface state subset.
+ * @param envelope - The observed wire envelope.
+ */
+function unroutedEnvelope_observe(
+  s: Pick<SurfaceState, 'browser' | 'listing_refresh' | 'panels' | 'router'>,
+  envelope: WireEnvelope,
+): void {
+  for (const [paneId, panel] of s.panels.entries('files')) {
+    if (s.browser.follows(paneId)) panel.envelope_observe(envelope);
+  }
+  s.router.observe('console', envelope);
+  const kind: string | undefined = envelope.model?.kind;
+  if (kind !== 'fs.rm' && kind !== 'fs.mv' && kind !== 'fs.cp') return;
+  for (const [paneId, panel] of s.panels.entries('files')) {
+    const place: string | null = panel.path_current();
+    if (place !== null) s.listing_refresh(paneId, place);
+  }
+}
+
+/**
  * The handlers for every envelope seen and the connection lost, and every handler installed.
  *
  * @param s - What the surface holds, of which this part reads and writes only the named members.
@@ -321,28 +342,9 @@ export function surfaceObserve_wire(s: Pick<SurfaceState, 'browser' | 'cohortMod
   // Every envelope seen, and the connection lost.
   s.handlersObserve = {
     envelope_observe: (envelope: WireEnvelope): void => {
-      // The composition's routes take their models first (ChRIS: a DAG to
-      // the focused DAG pane, an image intent to an image pane).
-      const kind: string | undefined = envelope.model?.kind;
       if (!s.router.route('console', envelope)) {
-        // A console listing reaches every browser bound to the cwd.
-        for (const [paneId, panel] of s.panels.entries('files')) {
-          if (s.browser.follows(paneId)) panel.envelope_observe(envelope);
-        }
-        s.router.observe('console', envelope);
-        // A verb that changed a folder does not re-list it: `rm` reports
-        // what it removed, `mv` what it moved. A browser showing that
-        // folder asks for it again, or it shows rows that are gone —
-        // which is the listing lying about the store.
-        if (kind === 'fs.rm' || kind === 'fs.mv' || kind === 'fs.cp') {
-          for (const [paneId, panel] of s.panels.entries('files')) {
-            const place: string | null = panel.path_current();
-            if (place !== null) s.listing_refresh(paneId, place);
-          }
-        }
+        unroutedEnvelope_observe(s, envelope);
       }
-      // Any line's cohort — a press here, a line at a chell — is the
-      // kernel's word on it, and the band and the GATHER pane redraw.
       s.cohortModule.envelope_observe(envelope);
       s.cycler.envelope_observe(envelope);
     },

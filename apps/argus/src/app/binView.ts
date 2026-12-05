@@ -233,6 +233,36 @@ export function facts_paint(facts: HTMLElement, rows: ReadonlyArray<FactRow>, im
   }
 }
 
+/** The mode-frame pill elements for a diagram on stage. */
+interface DiagramPills {
+  /** The layout strategy pill (`.diagram-strategy`). */
+  strategyPill: HTMLElement | null;
+  /** The 2D/3D projection pill (`.diagram-projection`). */
+  projectionPill: HTMLElement | null;
+  /** The wave pulse pill (`.diagram-pulse`). */
+  pulsePill: HTMLElement | null;
+  /** The RUN pill when the diagram is a runnable form (`.diagram-run`). */
+  runPill: HTMLElement | null;
+}
+
+/**
+ * Queries the diagram mode pills inside the pane's `.files-body` container.
+ *
+ * @param mount - The diagram's mount element.
+ * @param hasRun - Whether the diagram is a runnable form.
+ * @returns The mode pill elements.
+ */
+function diagramPills_find(mount: HTMLElement, hasRun: boolean): DiagramPills {
+  const body: HTMLElement | null = mount.closest<HTMLElement>('.files-body');
+  if (body === null) return { strategyPill: null, projectionPill: null, pulsePill: null, runPill: null };
+  return {
+    strategyPill: body.querySelector<HTMLElement>('.diagram-strategy'),
+    projectionPill: body.querySelector<HTMLElement>('.diagram-projection'),
+    pulsePill: body.querySelector<HTMLElement>('.diagram-pulse'),
+    runPill: hasRun ? body.querySelector<HTMLElement>('.diagram-run') : null,
+  };
+}
+
 /**
  * Wires the pane's mode frame to a diagram on stage. A pane has ONE frame,
  * and its blocks answer to what the field holds: the listing's projection
@@ -247,16 +277,9 @@ export function facts_paint(facts: HTMLElement, rows: ReadonlyArray<FactRow>, im
  * @returns A function releasing the listeners when the view closes.
  */
 export function diagramModes_wire(mount: HTMLElement, scene: ChrisSpace, panel: FilesPanel, run?: () => void): () => void {
-  const body: HTMLElement | null = mount.closest<HTMLElement>('.files-body');
-  const strategyPill: HTMLElement | null = body?.querySelector<HTMLElement>('.diagram-strategy') ?? null;
-  const projectionPill: HTMLElement | null = body?.querySelector<HTMLElement>('.diagram-projection') ?? null;
-  const pulsePill: HTMLElement | null = body?.querySelector<HTMLElement>('.diagram-pulse') ?? null;
-  // RUN rides the graph's frame only when the graph is a form.
-  const runPill: HTMLElement | null = run === undefined ? null : body?.querySelector<HTMLElement>('.diagram-run') ?? null;
+  const { strategyPill, projectionPill, pulsePill, runPill } = diagramPills_find(mount, run !== undefined);
   const run_press = (): void => run?.();
   const modes_annunciate = (): void => {
-    // Only what is NOT the default is worth saying; a bar that repeats the
-    // resting state says nothing and costs a glance.
     const parts: string[] = [];
     if (scene.strategy_get() !== 'ranked') parts.push('MOLECULE');
     if (scene.projection_get() !== '3d') parts.push('2D');

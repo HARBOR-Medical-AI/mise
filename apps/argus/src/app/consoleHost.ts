@@ -83,6 +83,150 @@ function panelForTarget_find<K extends PanelKind>(context: HostBindContext, kind
 }
 
 /**
+ * Formats the current state of an image panel for `image state`.
+ *
+ * @param panel - The image panel.
+ * @returns The formatted state string.
+ */
+function imageState_format(panel: ImagePanel): string {
+  const state = panel.state_get();
+  if (state === null) return 'image state: no image on the field';
+  const views: string = (state.viewports ?? [])
+    .map((v) => `${v.id.replace(/^.*-/, '')} scale=${v.scale.toFixed(3)} focus=${v.focus.map((n: number): string => n.toFixed(2)).join(',')} voi=${v.voi === null ? '-' : `${v.voi.lower.toFixed(1)}..${v.voi.upper.toFixed(1)}`}`)
+    .join(' | ');
+  return `image: layout=${state.layout} tool=${state.tool} primary=${state.primaryTool ?? '-'} slice=${state.slice}/${state.slices} refused=${state.refused} annotations=${state.annotations} filled=${state.filled}\nviewports: ${views || '(none)'}`;
+}
+
+/**
+ * Switches an image panel to the requested layout (`single`, `mpr`, `3d`, `slab`).
+ *
+ * @param panel - The image panel.
+ * @param args - The verb arguments.
+ * @returns The console status message.
+ */
+async function imageLayout_answer(panel: ImagePanel, args: string[]): Promise<string> {
+  const layoutName: string = args[0] ?? '';
+  if (!(IMAGE_LAYOUTS as readonly string[]).includes(layoutName)) return 'image layout single|mpr|3d|slab';
+  if (await panel.layout_set(layoutName as ImageLayout)) return `image layout ${layoutName}`;
+  return panel.state_get()?.waiting === layoutName ? `image layout ${layoutName}: waiting for LOAD` : `image layout ${layoutName}: not offered`;
+}
+
+/**
+ * Switches an image panel to another series in its study (`image series <n>`).
+ *
+ * @param hooks - The console host hooks.
+ * @param panel - The image panel.
+ * @param args - The verb arguments.
+ * @returns The console status message.
+ */
+async function imageSeries_answer(hooks: ConsoleHostHooks, panel: ImagePanel, args: string[]): Promise<string> {
+  const n: number = Number(args[0]);
+  const siblings: readonly SeriesChoice[] = panel.siblings_get();
+  if (siblings.length === 0) return 'image series: this pane holds one series, not a study';
+  const choice: SeriesChoice | undefined = siblings[n - 1];
+  if (choice === undefined) return `image series <1..${siblings.length}>: ${siblings.map((sibling: SeriesChoice, index: number): string => `${index + 1} ${sibling.label}`).join(' · ')}`;
+  const series: DicomSeriesModel | null = await hooks.series_ask(choice.path);
+  if (series === null) return `image series ${n}: ${choice.path}: not a readable DICOM series`;
+  void panel.series_show(series, { siblings: [...siblings] });
+  return `image series ${n} ${choice.label}`;
+}
+
+/**
+ * Sets window/level bounds or a named preset on an image panel (`image wl`).
+ *
+ * @param panel - The image panel.
+ * @param args - The verb arguments.
+ * @returns The console status message.
+ */
+function imageWl_answer(panel: ImagePanel, args: string[]): string {
+  if ((args[0] ?? '').toLowerCase() === 'preset') {
+    const name: string = args[1] ?? '';
+    if (name === '') return 'image wl preset <brain|bone|lung|soft|liver>';
+    return panel.wlPreset_set(name) ? `image wl preset ${name}` : `image wl preset ${name}: none for this modality`;
+  }
+  const lower: number = Number(args[0]);
+  const upper: number = Number(args[1]);
+  if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper) return 'image wl <lower> <upper> | image wl preset <name>';
+  return panel.wl_set(lower, upper) ? `image wl ${lower} ${upper}` : 'image wl: not offered';
+}
+
+/**
+ * Updates the memory guard or slab ghost level on an image panel (`image guard`, `image ghost`).
+ *
+ * @param panel - The image panel.
+ * @param verb - Either `'guard'` or `'ghost'`.
+ * @param args - The verb arguments.
+ * @returns The console status message.
+ */
+function imageGuardOrGhost_answer(panel: ImagePanel, verb: 'guard' | 'ghost', args: string[]): string {
+  const word: string = (args[0] ?? '').toLowerCase();
+  if (verb === 'guard') {
+    if (word === 'off') {
+      panel.guard_set(null);
+      return 'image guard off';
+    }
+    const bytes: number = Number(args[0]);
+    if (!Number.isFinite(bytes) || bytes < 0) return `image guard <bytes>|off (now ${panel.guard_get() ?? 'off'})`;
+    panel.guard_set(bytes);
+    return `image guard ${bytes}`;
+  }
+  const level: number | null = word === 'off' ? null : Number(args[0]);
+  if (level !== null && (!Number.isFinite(level) || level < 0 || level > 1)) return 'image ghost <0..1>|off (SLAB layout)';
+  return panel.ghost_set(level) ? `image ghost ${level ?? 'off'}` : 'image ghost: SLAB layout only';
+}
+
+/**
+ * Handles synchronous slice or colormap image verbs.
+ *
+ * @param panel - The image panel.
+ * @param verb - Either `'slice'` or `'colormap'`.
+ * @param args - The verb arguments.
+ * @returns The console status message.
+ */
+function imageSliceOrColormap_answer(panel: ImagePanel, verb: 'slice' | 'colormap', args: string[]): string {
+  if (verb === 'slice') {
+    const slice: number = Number(args[0]);
+    if (!Number.isInteger(slice) || slice < 1) return 'image slice <n>';
+    return panel.slice_set(slice) ? `image slice ${slice}` : `image slice ${slice}: not offered`;
+  }
+  const name: string = (args[0] ?? '').toLowerCase();
+  if (!(IMAGE_COLORMAPS as readonly string[]).includes(name)) return 'image colormap gray|hot|jet|cool';
+  return panel.colormap_set(name as ImageColormap) ? `image colormap ${name}` : `image colormap ${name}: not offered`;
+}
+
+/**
+ * Handles synchronous slice, colormap, stop, and tags image verbs.
+ *
+ * @param context - The host bind context.
+ * @param hooks - The console host hooks.
+ * @param panel - The image panel.
+ * @param verb - The verb name.
+ * @param args - The verb arguments.
+ * @returns The console status message, or null when not handled here.
+ */
+function imageSyncVerb_answer(context: HostBindContext, hooks: ConsoleHostHooks, panel: ImagePanel, verb: string, args: string[]): string | null {
+  if (verb === 'slice' || verb === 'colormap') return imageSliceOrColormap_answer(panel, verb, args);
+  if (verb === 'stop') return panel.wait_stop() ? 'image stop' : 'image stop: nothing is opening or loading';
+  if (verb === 'tags') {
+    const imageId: string | null = context.panels.idOf('image', panel);
+    return imageId === null ? 'image tags: no image pane' : hooks.tagsPane_open(imageId);
+  }
+  return null;
+}
+
+/**
+ * Handles async save and load image verbs.
+ *
+ * @param panel - The image panel.
+ * @param verb - Either `'save'` or `'load'`.
+ * @returns The console status message.
+ */
+async function imageSaveOrLoad_answer(panel: ImagePanel, verb: 'save' | 'load'): Promise<string> {
+  if (verb === 'save') return (await panel.annotations_save()) ? 'image save' : 'image save: nothing saved (the console says why)';
+  return (await panel.load_press()) ? 'image load' : 'image load: nothing was waiting';
+}
+
+/**
  * The image verbs, on the pane a target stands for.
  *
  * @param context - The panels.
@@ -93,82 +237,14 @@ function panelForTarget_find<K extends PanelKind>(context: HostBindContext, kind
  * @returns What happened, for the console.
  */
 async function imageVerb_answer(context: HostBindContext, hooks: ConsoleHostHooks, panel: ImagePanel, verb: string, args: string[]): Promise<string> {
-  const { panels } = context;
-  if (verb === 'state') {
-    // A surface can be asked what it holds: the layout, the tool, the
-    // slices, and each viewport's zoom, focus and live window — what a
-    // drag on the field changed, read from the field itself.
-    const state = panel.state_get();
-    if (state === null) return 'image state: no image on the field';
-    const views: string = (state.viewports ?? [])
-      .map((v) => `${v.id.replace(/^.*-/, '')} scale=${v.scale.toFixed(3)} focus=${v.focus.map((n: number): string => n.toFixed(2)).join(',')} voi=${v.voi === null ? '-' : `${v.voi.lower.toFixed(1)}..${v.voi.upper.toFixed(1)}`}`)
-      .join(' | ');
-    return `image: layout=${state.layout} tool=${state.tool} primary=${state.primaryTool ?? '-'} slice=${state.slice}/${state.slices} refused=${state.refused} annotations=${state.annotations} filled=${state.filled}\nviewports: ${views || '(none)'}`;
-  }
-  if (verb === 'layout') {
-    const layoutName: string = args[0] ?? '';
-    if (!(IMAGE_LAYOUTS as readonly string[]).includes(layoutName)) return 'image layout single|mpr|3d|slab';
-    if (await panel.layout_set(layoutName as ImageLayout)) return `image layout ${layoutName}`;
-    return panel.state_get()?.waiting === layoutName ? `image layout ${layoutName}: waiting for LOAD` : `image layout ${layoutName}: not offered`;
-  }
-  if (verb === 'slice') {
-    const slice: number = Number(args[0]);
-    if (!Number.isInteger(slice) || slice < 1) return 'image slice <n>';
-    return panel.slice_set(slice) ? `image slice ${slice}` : `image slice ${slice}: not offered`;
-  }
-  if (verb === 'series') {
-    const n: number = Number(args[0]);
-    const siblings: readonly SeriesChoice[] = panel.siblings_get();
-    if (siblings.length === 0) return 'image series: this pane holds one series, not a study';
-    const choice: SeriesChoice | undefined = siblings[n - 1];
-    if (choice === undefined) return `image series <1..${siblings.length}>: ${siblings.map((sibling: SeriesChoice, index: number): string => `${index + 1} ${sibling.label}`).join(' · ')}`;
-    const series: DicomSeriesModel | null = await hooks.series_ask(choice.path);
-    if (series === null) return `image series ${n}: ${choice.path}: not a readable DICOM series`;
-    void panel.series_show(series, { siblings: [...siblings] });
-    return `image series ${n} ${choice.label}`;
-  }
-  if (verb === 'wl') {
-    if ((args[0] ?? '').toLowerCase() === 'preset') {
-      const name: string = args[1] ?? '';
-      if (name === '') return 'image wl preset <brain|bone|lung|soft|liver>';
-      return panel.wlPreset_set(name) ? `image wl preset ${name}` : `image wl preset ${name}: none for this modality`;
-    }
-    const lower: number = Number(args[0]);
-    const upper: number = Number(args[1]);
-    if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper) return 'image wl <lower> <upper> | image wl preset <name>';
-    return panel.wl_set(lower, upper) ? `image wl ${lower} ${upper}` : 'image wl: not offered';
-  }
-  if (verb === 'colormap') {
-    const name: string = (args[0] ?? '').toLowerCase();
-    if (!(IMAGE_COLORMAPS as readonly string[]).includes(name)) return 'image colormap gray|hot|jet|cool';
-    return panel.colormap_set(name as ImageColormap) ? `image colormap ${name}` : `image colormap ${name}: not offered`;
-  }
-  if (verb === 'save') return (await panel.annotations_save()) ? 'image save' : 'image save: nothing saved (the console says why)';
-  if (verb === 'load') return (await panel.load_press()) ? 'image load' : 'image load: nothing was waiting';
-  // The frame's STOP block, as a line: the wait in flight on this pane.
-  if (verb === 'stop') return panel.wait_stop() ? 'image stop' : 'image stop: nothing is opening or loading';
-  if (verb === 'guard') {
-    const word: string = (args[0] ?? '').toLowerCase();
-    if (word === 'off') {
-      panel.guard_set(null);
-      return 'image guard off';
-    }
-    const bytes: number = Number(args[0]);
-    if (!Number.isFinite(bytes) || bytes < 0) return `image guard <bytes>|off (now ${panel.guard_get() === null ? 'off' : panel.guard_get()})`;
-    panel.guard_set(bytes);
-    return `image guard ${bytes}`;
-  }
-  if (verb === 'ghost') {
-    const word: string = (args[0] ?? '').toLowerCase();
-    const level: number | null = word === 'off' ? null : Number(args[0]);
-    if (level !== null && (!Number.isFinite(level) || level < 0 || level > 1)) return 'image ghost <0..1>|off (SLAB layout)';
-    return panel.ghost_set(level) ? `image ghost ${level === null ? 'off' : level}` : 'image ghost: SLAB layout only';
-  }
-  if (verb === 'tags') {
-    const imageId: string | null = panels.idOf('image', panel);
-    return imageId === null ? 'image tags: no image pane' : hooks.tagsPane_open(imageId);
-  }
-  return 'image <path> · layout single|mpr|3d · slice <n> · series <n> · wl <lo> <hi> | wl preset <name> · colormap <name> · save';
+  if (verb === 'state') return imageState_format(panel);
+  if (verb === 'layout') return imageLayout_answer(panel, args);
+  if (verb === 'series') return imageSeries_answer(hooks, panel, args);
+  if (verb === 'wl') return imageWl_answer(panel, args);
+  if (verb === 'guard' || verb === 'ghost') return imageGuardOrGhost_answer(panel, verb, args);
+  if (verb === 'save' || verb === 'load') return imageSaveOrLoad_answer(panel, verb);
+  return imageSyncVerb_answer(context, hooks, panel, verb, args)
+    ?? 'image <path> · layout single|mpr|3d · slice <n> · series <n> · wl <lo> <hi> | wl preset <name> · colormap <name> · save';
 }
 
 /**
@@ -199,6 +275,41 @@ function tagsVerb_answer(panel: TagsPanel, verb: string, args: string[]): string
 }
 
 /**
+ * Reads a lowered text value from a selector inside a mount, falling back to `fallback`.
+ *
+ * @param mount - The pane mount element.
+ * @param selector - The CSS selector.
+ * @param fallback - The default value when absent.
+ * @returns The lowered text content.
+ */
+function mountMode_read(mount: HTMLElement | undefined, selector: string, fallback: string): string {
+  return mount?.querySelector(selector)?.textContent?.toLowerCase() ?? fallback;
+}
+
+/**
+ * Appends the `dag %<ordinal>` mode or view lines for a DAG pane.
+ *
+ * @param context - The host bind context.
+ * @param paneId - The DAG pane id.
+ * @param ordinal - The 1-based replay ordinal.
+ * @param lines - The accumulator of desktop script lines.
+ */
+function dagDress_append(context: HostBindContext, paneId: string, ordinal: number, lines: string[]): void {
+  const graph = context.panels.get('dag', paneId);
+  if (graph !== undefined && graph.graph_isShown()) {
+    for (const line of graph.view_lines()) lines.push(line.replace(/^dag /, `dag %${ordinal} `));
+    return;
+  }
+  const mount: HTMLElement | undefined = context.paneInstance_get(paneId)?.mount;
+  const strategy: string = mountMode_read(mount, '.dag-strategy', 'ranked');
+  const projection: string = mountMode_read(mount, '.dag-projection', '3d');
+  const hue: string = mountMode_read(mount, '.dag-hue', 'status');
+  if (strategy !== 'ranked') lines.push(`dag %${ordinal} layout ${strategy}`);
+  if (projection !== '3d') lines.push(`dag %${ordinal} projection ${projection}`);
+  if (hue !== 'status') lines.push(`dag %${ordinal} hue ${hue}`);
+}
+
+/**
  * The stage as the lines that put it back: the view, the splits with their bindings, each pane's dress.
  *
  * @param context - The layout, the panels, the pane registry and the subjects.
@@ -218,25 +329,10 @@ function desktop_lines(context: HostBindContext): string {
   const dress = (paneId: string, ordinal: number): void => {
     const kind: string | null = paneKind_get(paneId);
     if (kind === 'dag' && paneId !== anchorId) lines.push(`pane %${ordinal} claim runs`);
-    if (kind === 'files' && paneId !== anchorId && !(subjects.group_resolve(paneId) !== paneId)) lines.push(`pane %${ordinal} claim files`);
-    // A files pane says the folder it shows (a view never moves the
-    // receiver's working directory, so it is listed there, rooted).
+    if (kind === 'files' && paneId !== anchorId && subjects.group_resolve(paneId) === paneId) lines.push(`pane %${ordinal} claim files`);
     const folder: string | null = kind === 'files' ? panels.get('files', paneId)?.path_current() ?? null : null;
     if (folder !== null) lines.push(`file %${ordinal} open ${path_write(folder)}`);
-    // A graph on stage says its whole view and where it stands, as the
-    // PANES cards do (DagPanel.view_lines).
-    const graph = kind === 'dag' ? panels.get('dag', paneId) : undefined;
-    if (graph !== undefined && graph.graph_isShown()) {
-      for (const line of graph.view_lines()) lines.push(line.replace(/^dag /, `dag %${ordinal} `));
-    } else if (kind === 'dag') {
-      const mount: HTMLElement | undefined = paneInstance_get(paneId)?.mount;
-      const strategy: string = mount?.querySelector('.dag-strategy')?.textContent?.toLowerCase() ?? 'ranked';
-      const projection: string = mount?.querySelector('.dag-projection')?.textContent?.toLowerCase() ?? '3d';
-      const hue: string = mount?.querySelector('.dag-hue')?.textContent?.toLowerCase() ?? 'status';
-      if (strategy !== 'ranked') lines.push(`dag %${ordinal} layout ${strategy}`);
-      if (projection !== '3d') lines.push(`dag %${ordinal} projection ${projection}`);
-      if (hue !== 'status') lines.push(`dag %${ordinal} hue ${hue}`);
-    }
+    if (kind === 'dag') dagDress_append(context, paneId, ordinal, lines);
   };
   const build = (node: LayoutNode, ordinal: number): void => {
     if ('pane' in node) {

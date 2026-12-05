@@ -924,6 +924,71 @@ export class ArgusClient {
   }
 
   /**
+   * Routes command-correlated daemon messages (`result`, `complete`, `output`, `progress`, `event`, `error`, `numbered`).
+   *
+   * @param message - The parsed server message.
+   * @returns True when the message was handled here.
+   */
+  private commandMessage_route(message: ServerMessage): boolean {
+    switch (message.type) {
+      case 'result': this.result_take(message); return true;
+      case 'complete': this.completion_take(message); return true;
+      case 'output': this.output_take(message); return true;
+      case 'progress': this.handlers.progress_receive?.(message); return true;
+      case 'event': this.handlers.event_receive?.(message.id, message.kind, message.data); return true;
+      case 'error': this.error_take(message); return true;
+      case 'numbered': this.numbered_take(message); return true;
+      default: return false;
+    }
+  }
+
+  /**
+   * Routes session-traffic and terminal-stream daemon messages.
+   *
+   * @param message - The parsed server message.
+   * @returns True when the message was handled here.
+   */
+  private sessionMessage_route(message: ServerMessage): boolean {
+    switch (message.type) {
+      case 'session': this.session_take(message); return true;
+      case 'watched': this.handlers.watched_receive?.(message.subject, message.state); return true;
+      case 'stale': this.handlers.stale_receive?.(message.stale); return true;
+      case 'elevated': this.elevated_handle(message); return true;
+      case 'surfaceLine': this.surfaceLine_handle(message.lineId, message.line, message.terminal); return true;
+      case 'terminalOpened': case 'terminalData': case 'terminalExit': this.terminalMessage_handle(message); return true;
+      case 'closing': this.handlers.closing_receive?.(message.cause); return true;
+      default: return false;
+    }
+  }
+
+  /**
+   * Routes state-observation and surface-capability daemon messages.
+   *
+   * @param message - The parsed server message.
+   */
+  private capabilityMessage_route(message: ServerMessage): void {
+    switch (message.type) {
+      case 'promptline': this.handlers.promptline_receive?.(message.context); break;
+      case 'telemetry': this.handlers.telemetry_receive?.(message.index, { lane: message.lane, cube: message.cube, state: message.state, surfaces: message.surfaces }); break;
+      case 'regard': this.handlers.regard_receive?.(message.regard); break;
+      // A question the session put to this surface. Everything else the
+      // engine may delegate is still refused in its own vocabulary, so it
+      // fails cleanly rather than hanging.
+      case 'prompt': this.prompt_take(message); break;
+      case 'pipe': this.reply_send({ type: 'pipeError', pipeId: message.pipeId, reason: 'the argus surface cannot run pipeline segments' }); break;
+      case 'shell': this.reply_send({ type: 'shellError', shellId: message.shellId, reason: 'the argus surface cannot run shell commands' }); break;
+      // An edit opens a pane that stays open, so the command is answered at
+      // once that it opened; the operator's saves are lines of their own.
+      case 'edit': this.edit_run(message); break;
+      // File delivery is the one capability a browser has and a terminal
+      // fakes: it hands the file to the download manager, where the person
+      // sitting in front of it can find it.
+      case 'deliver': void this.deliver_run(message); break;
+      default: break;
+    }
+  }
+
+  /**
    * Routes one daemon message: correlated results and output to their pending
    * command, session traffic to the handlers, and capability requests to
    * their refusal replies.
@@ -937,82 +1002,8 @@ export class ArgusClient {
     if (!message) {
       return;
     }
-    switch (message.type) {
-      case 'result': {
-        this.result_take(message);
-        break;
-      }
-      case 'complete': {
-        this.completion_take(message);
-        break;
-      }
-      case 'output': {
-        this.output_take(message);
-        break;
-      }
-      case 'progress': {
-        this.handlers.progress_receive?.(message);
-        break;
-      }
-      case 'event': {
-        this.handlers.event_receive?.(message.id, message.kind, message.data);
-        break;
-      }
-      case 'session': {
-        this.session_take(message);
-        break;
-      }
-      case 'watched': {
-        this.handlers.watched_receive?.(message.subject, message.state);
-        break;
-      }
-      case 'stale': this.handlers.stale_receive?.(message.stale); break;
-      case 'elevated': this.elevated_handle(message); break;
-      case 'surfaceLine': this.surfaceLine_handle(message.lineId, message.line, message.terminal); break;
-      case 'terminalOpened': case 'terminalData': case 'terminalExit': this.terminalMessage_handle(message); break;
-      case 'closing': this.handlers.closing_receive?.(message.cause); break;
-      case 'numbered': {
-        this.numbered_take(message);
-        break;
-      }
-      case 'promptline': this.handlers.promptline_receive?.(message.context); break;
-      case 'telemetry': this.handlers.telemetry_receive?.(message.index, { lane: message.lane, cube: message.cube, state: message.state, surfaces: message.surfaces }); break;
-      case 'regard': this.handlers.regard_receive?.(message.regard); break;
-      case 'error': {
-        this.error_take(message);
-        break;
-      }
-      // A question the session put to this surface. Everything else the
-      // engine may delegate is still refused in its own vocabulary, so it
-      // fails cleanly rather than hanging.
-      case 'prompt': {
-        this.prompt_take(message);
-        break;
-      }
-      case 'pipe': {
-        this.reply_send({ type: 'pipeError', pipeId: message.pipeId, reason: 'the argus surface cannot run pipeline segments' });
-        break;
-      }
-      case 'shell': {
-        this.reply_send({ type: 'shellError', shellId: message.shellId, reason: 'the argus surface cannot run shell commands' });
-        break;
-      }
-      // An edit opens a pane that stays open, so the command is answered at
-      // once that it opened; the operator's saves are lines of their own.
-      case 'edit': {
-        this.edit_run(message);
-        break;
-      }
-      // File delivery is the one capability a browser has and a terminal
-      // fakes: it hands the file to the download manager, where the person
-      // sitting in front of it can find it.
-      case 'deliver': {
-        void this.deliver_run(message);
-        break;
-      }
-      default:
-        break;
-    }
+    if (this.commandMessage_route(message) || this.sessionMessage_route(message)) return;
+    this.capabilityMessage_route(message);
   }
 
   /**
