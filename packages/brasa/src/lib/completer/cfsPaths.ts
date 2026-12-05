@@ -24,6 +24,7 @@ import type { ListingItem } from '@fnndsc/menu';
 import { partialPath_split, completions_build } from './pathComplete.helpers.js';
 import { backendInstalled_get, type ListingCache } from '../../core/backend.js';
 import { listingCache_get } from '../../core/filesystem.js';
+import { storePath_resolve } from '../../core/paths.js';
 import { session } from '../../session/index.js';
 import { folderListing_keep, folderListing_read, type FolderListing } from '../vfs/folderListing.js';
 
@@ -88,12 +89,13 @@ async function folderItems_read(folder: string, listCache: ListingCache): Promis
   try {
     // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
     const since: number | undefined = listCache.stamp_take?.();
-    const listed: Result<FolderListing> = await folderListing_read(folder);
+    const resolvedFolder: string = await storePath_resolve(folder);
+    const listed: Result<FolderListing> = await folderListing_read(resolvedFolder);
     if (!listed.ok) return [];
     const items: ListingItem[] = listed.value.items;
     // Only a whole listing is kept, and only what it listed; what a
     // partial or failed one offered completes this once.
-    if (items.length > 0 && listed.value.unread === null) folderListing_keep(listCache, folder, items, since);
+    if (items.length > 0 && listed.value.unread === null) folderListing_keep(listCache, folder, items, since, resolvedFolder);
     return items;
   } catch {
     // A folder that cannot be listed (permissions, not a folder) completes nothing of its own.

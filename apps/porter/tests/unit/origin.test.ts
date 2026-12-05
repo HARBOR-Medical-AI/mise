@@ -538,6 +538,9 @@ describe('how often a password may be tried', () => {
     const held = await door.app.inject({ method: 'POST', url: '/auth/device', payload: { host: 'pangea' } });
     expect(held.statusCode).toBe(429);
     expect(held.headers['retry-after']).toBe('60');
+    const polled = await door.app.inject({ method: 'GET', url: '/auth/device/ABCD-EFGH' });
+    expect(polled.statusCode).toBe(429);
+    expect(polled.headers['retry-after']).toBe('60');
     await door.app.close();
   });
 });

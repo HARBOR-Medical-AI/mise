@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import type { BrasaEngine, CompletionResult, LineOptions } from '@fnndsc/brasa';
+import { hostFiles_take, type BrasaEngine, type CompletionResult, type LineOptions } from '@fnndsc/brasa';
 import type { CommandEnvelope } from '@fnndsc/menu';
 
 jest.unstable_mockModule('../src/builtins/sys/prompt.js', () => ({
@@ -51,6 +51,7 @@ describe('script_execute', () => {
       writeFileSync(file, 'pwd\n');
       const lines: string[] = [];
       expect(await script_execute(engine_make(0, lines), file)).toBe(0);
+      expect(hostFiles_take(file)).toBe(true);
       expect(lines).toHaveLength(1);
       expect((lines[0] as string).startsWith('play ')).toBe(true);
       // The operands, read back as a POSIX shell reads them, are exactly one: the file's own path.

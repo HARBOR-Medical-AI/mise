@@ -152,6 +152,17 @@ describe('privateTemp_write', () => {
     const bytes = privateTemp_write('fond-test-', 'x.bin', new Uint8Array([1, 2, 3]));
     expect([...readFileSync(bytes.path)]).toEqual([1, 2, 3]);
     bytes.folder_remove();
+    const beforeUmask: number = process.umask(0o277);
+    try {
+      const masked = privateTemp_write('fond-test-', 'umask.txt', 'exact');
+      try {
+        expect([statSync(masked.path).mode & 0o777, statSync(masked.folder).mode & 0o777, readFileSync(masked.path, 'utf8')]).toEqual([0o600, 0o700, 'exact']);
+      } finally {
+        masked.folder_remove();
+      }
+    } finally {
+      process.umask(beforeUmask);
+    }
     expect([suffix_safe('.mise', '.txt'), suffix_safe('/../x', '.txt'), suffix_safe('.a/b', '.txt'), suffix_safe(undefined, '.txt')]).toEqual(['.mise', '.txt', '.txt', '.txt']);
   });
 });
@@ -272,9 +283,12 @@ describe('owner-only places', () => {
     expect(readFileSync(target, 'utf8')).toBe('theirs');
     expect(lstatSync(path.join(folder, 'berth-2.json')).isSymbolicLink()).toBe(true);
     expect(ownFile_read(path.join(folder, 'berth-2.json'), 64)).toMatchObject({ ok: false, reason: expect.stringContaining('a link') });
-    // A wider standing record: refused, left; a reader refuses it.
+    // A wider standing record (or owner-executable 0700): refused, left; a reader refuses it.
     writeFileSync(path.join(folder, 'berth-3.json'), '{}', { mode: 0o644 });
     chmodSync(path.join(folder, 'berth-3.json'), 0o644);
+    expect(ownFile_write(folder, 'berth-3.json', '{}')).toMatchObject({ ok: false, reason: expect.stringContaining('wider than 0600') });
+    expect(ownFile_read(path.join(folder, 'berth-3.json'), 64)).toMatchObject({ ok: false, reason: expect.stringContaining('wider than 0600') });
+    chmodSync(path.join(folder, 'berth-3.json'), 0o700);
     expect(ownFile_write(folder, 'berth-3.json', '{}')).toMatchObject({ ok: false, reason: expect.stringContaining('wider than 0600') });
     expect(ownFile_read(path.join(folder, 'berth-3.json'), 64)).toMatchObject({ ok: false, reason: expect.stringContaining('wider than 0600') });
     // A note taken is had once.

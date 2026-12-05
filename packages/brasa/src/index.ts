@@ -39,6 +39,7 @@ export * from './core/question.js';
 export * from './core/elevation.js';
 export * from './core/version.js';
 export * from './session/index.js';
+export { hostFile_prove, hostFiles_take, manifestText_read, type DiskRead, type ManifestRead } from './builtins/res/manifestRead.js';
 export * from './builtins/index.js';
 export * from './config/storeConfig.js';
 export * from './config/indexConfig.js';

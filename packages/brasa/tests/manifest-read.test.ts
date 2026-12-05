@@ -8,7 +8,7 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 
 jest.unstable_mockModule('../src/builtins/utils.js', () => ({ path_resolve: async (typed: string): Promise<string> => typed }));
 
-const { manifestText_read } = await import('../src/builtins/res/manifestRead.js');
+const { hostFile_prove, hostFiles_take, manifestText_read } = await import('../src/builtins/res/manifestRead.js');
 const { backend_install } = await import('../src/core/backend.js');
 const { surface_set, HeadlessSurface } = await import('../src/core/surface.js');
 const { FileReadRefusal } = await import('../src/core/fileRefusal.js');
@@ -152,6 +152,16 @@ describe('with the files tier on', () => {
     disk.set(AT, new Error('plain error without code'));
     expect(await manifestText_read(AT, disk_read)).toEqual({ ok: false, reason: `cannot read ${AT} — ${AT} is not in the session's filesystem, and beside the engine it could not be read (plain error without code)` });
     expect(await manifestText_read(AT, async () => { throw 'raw string error'; })).toEqual({ ok: false, reason: `cannot read ${AT} — ${AT} is not in the session's filesystem, and beside the engine it could not be read (raw string error)` });
+  });
+  it('an explicit host file proved by script_execute (chell -f) is read directly from the disk even when disconnected', async () => {
+    backend_set({ read: new Error('Not connected to ChRIS'), standing: 'unknown' });
+    hostFile_prove(AT);
+    expect(await manifestText_read(AT, disk_read)).toEqual({ ok: true, value: { text: 'on the disk', from: AT } });
+    expect(diskReads).toEqual([AT]);
+    expect(standingAsked).toBe(0);
+    // The proved mark is consumed once: a second unproved read while disconnected fails as usual.
+    expect(hostFiles_take(AT)).toBe(false);
+    expect((await manifestText_read(AT, disk_read)).ok).toBe(false);
   });
 });
 

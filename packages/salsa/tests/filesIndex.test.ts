@@ -44,6 +44,7 @@ import {
   files_list,
   files_listAll,
   files_listOutcome,
+  files_path_isDirectory,
   fileFields_get,
   files_touch,
   files_share,
@@ -319,5 +320,28 @@ describe('files_listRecursive', () => {
       { path: '/root/a.txt', type: 'file', size: 10 },
       { path: '/root/sub', type: 'dir' },
     ]);
+  });
+});
+
+describe('files_path_isDirectory', () => {
+  it('uses files_listWhole on the parent dirs and throws on refused or incomplete listings', async () => {
+    mockObjCreate.mockResolvedValue(group({
+      resources_getWhole: jest.fn().mockResolvedValue({ tableData: [{ path: '/home/chris/study' }] }),
+    }));
+    expect(await files_path_isDirectory('/home/chris/study')).toBe(true);
+    expect(await files_path_isDirectory('/home/chris/other')).toBe(false);
+
+    mockObjCreate.mockResolvedValue(group({
+      resources_getWhole: jest.fn().mockResolvedValue({
+        tableData: [],
+        incomplete: { gathered: 0, reason: 'server count mismatch' },
+      }),
+    }));
+    await expect(files_path_isDirectory('/home/chris/study')).rejects.toThrow('were not all read');
+
+    mockObjCreate.mockResolvedValue(group({
+      resources_getWhole: jest.fn().mockRejectedValue(new Error('502 Bad Gateway')),
+    }));
+    await expect(files_path_isDirectory('/home/chris/study')).rejects.toThrow('502 Bad Gateway');
   });
 });

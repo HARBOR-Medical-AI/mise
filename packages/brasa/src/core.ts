@@ -14,7 +14,7 @@ export * from './core/backend.js';
 export * from './core/sink.js';
 export * from './core/surface.js';
 export * from './core/hostGate.js';
-export { manifestText_read, type DiskRead, type ManifestRead } from './builtins/res/manifestRead.js';
+export { hostFile_prove, hostFiles_take, manifestText_read, type DiskRead, type ManifestRead } from './builtins/res/manifestRead.js';
 export * from './core/question.js';
 export * from './core/progress.js';
 export * from './core/commandRegistry.js';

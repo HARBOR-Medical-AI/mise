@@ -79,10 +79,11 @@ export class VFS {
       // A change while this read is out (an rm, an upload) makes what it
       // brings back the folder as it was: the cache does not keep it.
       const since: number | undefined = listingCache_get().stamp_take?.();
-      const fetched: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), {});
+      const resolvedPath: string = await storePath_resolve(effectivePath);
+      const fetched: Result<FolderListing> = await folderListing_read(resolvedPath, {});
       if (!fetched.ok || fetched.value.unread !== null) return;
       const items: ListingItem[] = fetched.value.items;
-      if (!folderListing_keep(listingCache_get(), effectivePath, items, since)) return;
+      if (!folderListing_keep(listingCache_get(), effectivePath, items, since, resolvedPath)) return;
       ambient_publish({
         kind: 'envelope',
         envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items, fresh: true }] } },
@@ -170,10 +171,11 @@ export class VFS {
       // Delegate path queries to the unified vfsDispatcher (which handles both virtual and native paths)
       const beforeList: number = errorStack.checkpoint_mark();
       const since: number | undefined = listCache.stamp_take?.();
+      const resolvedPath: string = await storePath_resolve(effectivePath);
       // Listed where the store keeps it (a /proc data path, a link); kept and said under the name asked.
-      const vfsResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), options);
+      const vfsResult: Result<FolderListing> = await folderListing_read(resolvedPath, options);
       if (vfsResult.ok) {
-        return Ok(freshFolderListing_build(listCache, effectivePath, cacheable, vfsResult.value, since));
+        return Ok(freshFolderListing_build(listCache, effectivePath, cacheable, vfsResult.value, since, resolvedPath));
       }
 
       // `ls FILE` names the file, as POSIX ls does: a path that will not
@@ -209,12 +211,13 @@ export class VFS {
     // The parent is read only to find one name; what it could not read is not this answer's.
     const parentMark: number = errorStack.checkpoint_mark();
     const since: number | undefined = listCache.stamp_take?.();
-    const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
+    const resolvedParent: string = await storePath_resolve(parentPath);
+    const parentResult: Result<FolderListing> = await folderListing_read(resolvedParent, options);
     errorStack.checkpoint_drain(parentMark);
     if (!parentResult.ok) return [null, false];
     const items: ListingItem[] = parentResult.value.items;
     const whole: boolean = parentResult.value.unread === null;
-    if (whole) folderListing_keep(listCache, parentPath, items, since);
+    if (whole) folderListing_keep(listCache, parentPath, items, since, resolvedParent);
     return [items, whole];
   }
 
@@ -281,12 +284,15 @@ export class VFS {
     if (parentItems === null) {
       const parentMark: number = errorStack.checkpoint_mark();
       const since: number | undefined = listingCache_get().stamp_take?.();
-      const parent: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), {});
+      const resolvedParent: string = await storePath_resolve(parentPath);
+      const parent: Result<FolderListing> = await folderListing_read(resolvedParent, {});
       // The parent was only asked to find one name; what it could not read is not this listing's.
       errorStack.checkpoint_drain(parentMark);
       if (!parent.ok) return null;
       parentItems = parent.value.items;
-      if (parent.value.unread === null && listingCache_holds(parentPath)) folderListing_keep(listingCache_get(), parentPath, parentItems, since);
+      if (parent.value.unread === null && listingCache_holds(parentPath)) {
+        folderListing_keep(listingCache_get(), parentPath, parentItems, since, resolvedParent);
+      }
     }
     const item: ListingItem | undefined = parentItems.find((candidate: ListingItem): boolean => candidate.name === baseName);
     if (!item || itemType_isContainer(item.type)) return null;
@@ -432,6 +438,7 @@ function unlistedEntryFailure_report(
  * @param cacheable - Whether the path is eligible for caching.
  * @param folder - The read folder listing and any unread error reason.
  * @param since - Cache stamp taken before the read began.
+ * @param resolvedPath - Physical store path resolved from `effectivePath`.
  * @returns The packaged `VfsListing`.
  */
 function freshFolderListing_build(
@@ -440,12 +447,13 @@ function freshFolderListing_build(
   cacheable: boolean,
   folder: FolderListing,
   since: number | undefined,
+  resolvedPath?: string,
 ): VfsListing {
   const { items, unread } = folder;
   // Cache the results, where the backend lets them be kept, unless a
   // change to the folder landed while they were being read.
   if (cacheable && unread === null) {
-    folderListing_keep(listCache, effectivePath, items, since);
+    folderListing_keep(listCache, effectivePath, items, since, resolvedPath);
   }
   return unread === null ? { path: effectivePath, items, fresh: true } : { path: effectivePath, items, fresh: true, unread };
 }

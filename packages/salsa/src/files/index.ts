@@ -40,17 +40,20 @@ export { UploadPlan, files_uploadPath, uploadPlan_make, uploadPlanCreateOnly_mak
  * @returns Promise resolving to true if the path is a directory, false otherwise.
  */
 export async function files_path_isDirectory(targetPath: string): Promise<boolean> {
-  const parent: string = path.posix.dirname(targetPath);
-  const name: string = path.posix.basename(targetPath);
-  const results: FilteredResourceData | null = await files_listAll({ limit: 1000, offset: 0 }, "dirs", parent);
-
-  if (!results || !results.tableData) {
-    return false;
+  const clean: string = targetPath.length > 1 && targetPath.endsWith("/") ? targetPath.slice(0, -1) : targetPath;
+  if (clean === "/") return true;
+  const parent: string = path.posix.dirname(clean);
+  const name: string = path.posix.basename(clean);
+  const outcome: ListingOutcome = await files_listWhole("dirs", parent);
+  if (outcome.kind === "refused") throw outcome.error;
+  if (outcome.kind === "missing") throw new Error(`could not list dirs of ${parent}`);
+  if (outcome.kind !== "listing") return false;
+  if (outcome.data.incomplete !== undefined) {
+    throw new Error(`the dirs of ${parent} were not all read (${outcome.data.incomplete.reason})`);
   }
-
-  return results.tableData.some((entry: { path?: string, fname?: string }) => {
+  return outcome.data.tableData.some((entry: { path?: string, fname?: string }) => {
     const candidate: string = entry.path || entry.fname || "";
-    return candidate === targetPath || path.posix.basename(candidate) === name;
+    return candidate === clean || path.posix.basename(candidate) === name;
   });
 }
 

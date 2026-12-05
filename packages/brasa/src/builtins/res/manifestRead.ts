@@ -61,6 +61,59 @@ function diskReadError_format(target: string, where: string, error: unknown): Ma
   return { ok: false, reason: `cannot read ${target} — ${where}, and beside the engine it could not be read (${detail})` };
 }
 
+/** Explicit host files proved by the caller (`chell -f <local-script>`) to be read once before the backend's files. */
+const provenHostFiles: Set<string> = new Set<string>();
+
+/**
+ * Marks an explicit host file path as proved for the next {@link manifestText_read} of it.
+ *
+ * @param filePath - The absolute host file path.
+ *
+ * @example
+ * ```ts
+ * hostFile_prove('/work/flow.chell');
+ * ```
+ */
+export function hostFile_prove(filePath: string): void {
+  provenHostFiles.add(filePath);
+}
+
+/**
+ * Takes and clears a proved host file mark when `target` matches one.
+ *
+ * @param target - The manifest path.
+ * @returns True when `target` was proved as an explicit host file.
+ *
+ * @example
+ * ```ts
+ * if (hostFiles_take(target)) { ... }
+ * ```
+ */
+export function hostFiles_take(target: string): boolean {
+  return provenHostFiles.delete(target);
+}
+
+/**
+ * Reads a manifest directly from the engine's disk, after checking `hostDisk_refusal('play')`.
+ *
+ * @param target - The manifest path.
+ * @param where - Why the session's filesystem was not used.
+ * @param readDisk - The disk reader.
+ * @returns The manifest read result.
+ */
+async function hostDisk_read(target: string, where: string, readDisk: DiskRead): Promise<ManifestRead> {
+  const refused: string | null = hostDisk_refusal('play');
+  if (refused !== null) {
+    return { ok: false, reason: `cannot read ${target} — ${where}, and beside the engine it was not looked for: ${refused.replace(/^play: /, '')}` };
+  }
+  try {
+    const text: string = await readDisk(target);
+    return { ok: true, value: { text, from: target } };
+  } catch (error: unknown) {
+    return diskReadError_format(target, where, error);
+  }
+}
+
 /**
  * Reads a manifest, from the backend's filesystem (ChRIS: CFS) or from the
  * engine's own disk.
@@ -90,6 +143,9 @@ function diskReadError_format(target: string, where: string, error: unknown): Ma
  * ```
  */
 export async function manifestText_read(target: string, disk_read: DiskRead = disk_readText): Promise<ManifestRead> {
+  if (hostFiles_take(target)) {
+    return hostDisk_read(target, `${target} is not in the session's filesystem`, disk_read);
+  }
   const resolved: string = await path_resolve(target);
   const files = backendInstalled_get()?.files;
   let absentFromBackend: boolean = false;
@@ -114,14 +170,5 @@ export async function manifestText_read(target: string, disk_read: DiskRead = di
   }
 
   const where: string = absentFromBackend ? `no such manifest in the session's filesystem` : `${target} is not in the session's filesystem`;
-  const refused: string | null = hostDisk_refusal('play');
-  if (refused !== null) {
-    return { ok: false, reason: `cannot read ${target} — ${where}, and beside the engine it was not looked for: ${refused.replace(/^play: /, '')}` };
-  }
-  try {
-    const text: string = await disk_read(target);
-    return { ok: true, value: { text, from: target } };
-  } catch (error: unknown) {
-    return diskReadError_format(target, where, error);
-  }
+  return hostDisk_read(target, where, disk_read);
 }

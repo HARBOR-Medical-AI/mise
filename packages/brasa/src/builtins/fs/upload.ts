@@ -121,6 +121,7 @@ async function upload_run(localPath: string, remotePath: string, jobsGiven: numb
   const localGlob: boolean = HOST_WILDCARD.test(localPath);
 
   // Where the store keeps the destination: a link's target, not the link.
+  const resolvedDestination: string = await path_resolve(remotePath);
   const targetRemote: string = await storePath_resolve(remotePath);
 
   try {
@@ -137,11 +138,12 @@ async function upload_run(localPath: string, remotePath: string, jobsGiven: numb
       onProgress: event => sink_get().progress_write(event),
     });
 
+    const destinationSuffix: string = ` to ${summary.actualTargetPath}`;
     let rendered: string = '\n';
     if (summary.failedCount === 0) {
-      rendered += `${chalk.green(`✓ Successfully uploaded ${summary.transferredCount} file(s)`)}\n`;
+      rendered += `${chalk.green(`✓ Successfully uploaded ${summary.transferredCount} file(s)${destinationSuffix}`)}\n`;
     } else {
-      rendered += `${chalk.yellow(`⚠ Uploaded ${summary.transferredCount} file(s), ${summary.failedCount} failed`)}\n`;
+      rendered += `${chalk.yellow(`⚠ Uploaded ${summary.transferredCount} file(s)${destinationSuffix}, ${summary.failedCount} failed`)}\n`;
     }
     rendered += `${chalk.gray(`  Total: ${bytes_format(summary.transferSize)} in ${summary.duration.toFixed(1)}s (${bytes_format(summary.speed)}/s)`)}\n`;
     rendered += transferLeftovers_render(summary.failedPaths, summary.cancelledCount, 'uploaded');
@@ -164,13 +166,25 @@ async function upload_run(localPath: string, remotePath: string, jobsGiven: numb
       // The destination's own listing, by both its names: where the store
       // keeps it, and the path it was reached by.
       listCache.cache_invalidate(targetRemote);
-      listCache.cache_invalidate(await path_resolve(remotePath));
+      listCache.cache_invalidate(resolvedDestination);
     }
+    const model = {
+      kind: 'fs.upload',
+      data: {
+        targetPath: resolvedDestination,
+        actualTargetPath: summary.actualTargetPath,
+        transferredCount: summary.transferredCount,
+        failedCount: summary.failedCount,
+        cancelledCount: summary.cancelledCount,
+      },
+    };
     if (summary.failedCount > 0 || summary.cancelledCount > 0) {
       exitCode_set(1);
-      return envelope_error(rendered, undefined, '');
+      const envelope: CommandEnvelope = envelope_error(rendered, undefined, '');
+      envelope.model = model;
+      return envelope;
     }
-    return envelope_ok(rendered);
+    return envelope_ok(rendered, model);
   } catch (e: unknown) {
     const msg: string = e instanceof Error ? e.message : String(e);
     exitCode_set(1);
