@@ -67,6 +67,17 @@ async function bearer_check(door: DoorContext, request: FastifyRequest, reply: F
 }
 
 /**
+ * Sends a 429 rate-limit refusal for `/auth/device` routes.
+ *
+ * @param wait - Seconds until the client may ask again.
+ * @param reply - Fastify reply.
+ * @returns The sent 429 reply.
+ */
+function deviceHit_refuse(wait: number, reply: FastifyReply): FastifyReply {
+  return reply.code(429).header('retry-after', String(wait)).send({ error: `too many codes asked for from here; ask again in ${String(wait)} s` });
+}
+
+/**
  * Answers chell's poll for a device code: pending, then the token once, then unknown.
  *
  * @param door - The door's context.
@@ -77,12 +88,13 @@ async function bearer_check(door: DoorContext, request: FastifyRequest, reply: F
  */
 async function devicePoll_answer(door: DoorContext, deviceHits: HitLimit, request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
   const { codes, tokens, options } = door;
+  const locked: number = deviceHits.hit_wait(request.ip);
+  if (locked > 0) return deviceHit_refuse(locked, reply);
   const code: string = (request.params as { code: string }).code;
   const step = codes.handoff_begin(code);
   if (step.state === 'unknown') {
     const wait: number = deviceHits.hit_take(request.ip);
-    if (wait > 0) return reply.code(429).header('retry-after', String(wait)).send({ error: `too many codes asked for from here; ask again in ${String(wait)} s` });
-    return reply.code(404).send({ state: 'unknown' });
+    return wait > 0 ? deviceHit_refuse(wait, reply) : reply.code(404).send({ state: 'unknown' });
   }
   if (step.state === 'pending') return { state: 'pending' };
   // The hand-over is where the renewal takes effect: settled in the store first, the grant handed only after,

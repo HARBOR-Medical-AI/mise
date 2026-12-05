@@ -171,6 +171,43 @@ function deliverySummary_answer(delivered: readonly string[], failed: readonly s
 }
 
 /**
+ * Collects the delivery targets for one resolved source path, or records any classification/listing refusal.
+ *
+ * @param surface - The surface running this command.
+ * @param source - The resolved store path.
+ * @param targets - The delivery target accumulator.
+ * @param refusedRows - The refused row message accumulator.
+ * @returns An early error envelope if browser directory archiving fails, otherwise `null`.
+ */
+async function sourceTarget_collect(
+  surface: Surface,
+  source: string,
+  targets: DeliveryTarget[],
+  refusedRows: string[],
+): Promise<CommandEnvelope | null> {
+  let isDirectory: boolean = false;
+  try {
+    isDirectory = await files_path_isDirectory(source);
+  } catch (error: unknown) {
+    refusedRows.push(deliveryError_format(source, error));
+    return null;
+  }
+  if (!isDirectory) {
+    targets.push({ path: source, filename: source.split('/').filter(Boolean).pop() ?? 'download', source });
+    return null;
+  }
+  if (surface.capabilities.localFilesystem) {
+    const listed: DeliveryRows = await deliveryRows_list(source);
+    directoryTargets_append(source, listed, targets, refusedRows);
+    return null;
+  }
+  const archived: ArchiveResult | null = await directory_archive(source);
+  if (!archived) return archiveFailure_answer(source);
+  targets.push(archived);
+  return null;
+}
+
+/**
  * Hands each requested file to the surface, for a session whose engine runs
  * somewhere its operator is not.
  *
@@ -210,20 +247,8 @@ async function surfaceDownload_run(
   // Rows a folder's listing refused (not a name directly inside the folder it was listed in): said once each.
   const refusedRows: string[] = [];
   for (const source of sources) {
-    if (!(await files_path_isDirectory(source))) {
-      targets.push({ path: source, filename: source.split('/').filter(Boolean).pop() ?? 'download', source });
-      continue;
-    }
-
-    if (surface.capabilities.localFilesystem) {
-      const listed: DeliveryRows = await deliveryRows_list(source);
-      directoryTargets_append(source, listed, targets, refusedRows);
-      continue;
-    }
-
-    const archived: ArchiveResult | null = await directory_archive(source);
-    if (!archived) return archiveFailure_answer(source);
-    targets.push(archived);
+    const earlyFailure: CommandEnvelope | null = await sourceTarget_collect(surface, source, targets, refusedRows);
+    if (earlyFailure !== null) return earlyFailure;
   }
 
   const delivered: string[] = [];

@@ -266,8 +266,10 @@ export function privateTemp_write(prefix: string, name: string, data: unknown): 
   const folder: string = mkdtempSync(path.join(tmpdir(), prefix));
   const file: string = path.join(folder, name);
   try {
-    writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
-    for (const [at, mode] of [[folder, 0o700], [file, 0o600]] as const) chmodSync(at, mode);
+    for (const [at, mode, write] of [[folder, 0o700, true], [file, 0o600, false]] as const) {
+      chmodSync(at, mode);
+      if (write) writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
+    }
   } catch (error: unknown) {
     // A folder half made (a full disk mid-write, say) is not left behind.
     rmSync(folder, { recursive: true, force: true });

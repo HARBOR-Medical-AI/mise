@@ -42,6 +42,25 @@ export class HitLimit {
   }
 
   /**
+   * How long a client that has already spent its allowance must wait before asking again, without counting a hit.
+   *
+   * @param client - Who is asking (an address).
+   * @returns Zero when the client still has room in the span; otherwise the whole seconds until it may ask again.
+   *
+   * @example
+   * ```ts
+   * const wait: number = limit.hit_wait(request.ip);
+   * ```
+   */
+  public hit_wait(client: string): number {
+    const at: number = this.now();
+    const recent: number[] = (this.hits.get(client) ?? []).filter((one: number): boolean => at - one < this.spanMs);
+    if (recent.length < this.allowed) return 0;
+    this.hits.set(client, recent);
+    return Math.max(1, Math.ceil(((recent[0] as number) + this.spanMs - at) / 1000));
+  }
+
+  /**
    * Counts a hit from a client.
    *
    * @param client - Who is asking (an address).
