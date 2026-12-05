@@ -52,6 +52,20 @@ export class UniverseReplay {
   private replayDay: string = '';
 
   /**
+   * Checks whether the universe stands in the top-level FEEDS / SHAPE / STARS
+   * view where a history replay can run.
+   *
+   * @returns A refusal line when replay is unavailable here, or null when ready.
+   */
+  private replay_refusal(): string | null {
+    if (this.face.inside !== null || this.face.cluster !== null) return 'universe replay: climb out first (universe back)';
+    if (this.face.view !== 'feeds') return 'universe replay: the FEEDS view only (universe view feeds)';
+    if (this.face.density !== 'shape') return 'universe replay: SHAPE density only (universe density shape)';
+    if (this.face.drawMode !== 'stars') return 'universe replay: it draws stars (universe draw stars)';
+    return null;
+  }
+
+  /**
    * Starts a replay: every feed hidden until the day it was made, then
    * shown with a flash where it stands now, the camera untouched. Only the
    * whole space, feed by feed, as stars: a replay of a folded shape or a
@@ -66,10 +80,8 @@ export class UniverseReplay {
    * ```
    */
   public replay_start(speed: number): string {
-    if (this.face.inside !== null || this.face.cluster !== null) return 'universe replay: climb out first (universe back)';
-    if (this.face.view !== 'feeds') return 'universe replay: the FEEDS view only (universe view feeds)';
-    if (this.face.density !== 'shape') return 'universe replay: SHAPE density only (universe density shape)';
-    if (this.face.drawMode !== 'stars') return 'universe replay: it draws stars (universe draw stars)';
+    const refused: string | null = this.replay_refusal();
+    if (refused !== null) return refused;
     const made: Map<number, number> = new Map();
     for (const feed of this.face.landed.all()) {
       const at: number = Date.parse(feed.createdAt ?? '');

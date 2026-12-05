@@ -857,6 +857,45 @@ export class PacsPanel {
   }
 
   /**
+   * Resets the expanded rows and badge states for a fresh query, auto-opening
+   * a lone patient or lone study so an accession query costs no extra gesture.
+   *
+   * @param model - The decoded answer.
+   */
+  private freshQuery_open(model: PacsQueryModel): void {
+    this.listing.open_clear();
+    this.badges.badgeStates.clear();
+    // A level holding one row opens itself, at every level: an accession
+    // query costs no extra gesture while a cohort still arrives folded.
+    const patients: PatientRow[] = this.columns.patientRows_build(model);
+    const lone: PatientRow | undefined = patients.length === 1 ? patients[0] : undefined;
+    if (lone !== undefined && lone.studies.length > 0) {
+      this.listing.open_set(0, [lone.key]);
+    }
+    if (model.studies.length === 1) {
+      this.listing.open_set(1, [study_key(model.studies[0] as PacsStudy, 0)]);
+    }
+  }
+
+  /**
+   * Reconciles one series' badge and progress with the query answer: what the
+   * wire reported since the query outranks the answer, except when the answer
+   * finds the series home in CUBE after a failed pull.
+   *
+   * @param series - The series from the query answer.
+   * @param sameQuery - Whether this answer repeats the query already on stage.
+   */
+  private seriesBadge_seed(series: PacsSeries, sameQuery: boolean): void {
+    const held: BadgeState | undefined = this.badges.badgeStates.get(series.seriesUID);
+    if (held !== undefined && answer_outranksBadge(series, held)) {
+      this.badges.badgeState_set(series.seriesUID, { status: 'done', ...(series.pulledFiles !== undefined ? { total: series.pulledFiles } : {}) });
+      return;
+    }
+    if (sameQuery && held !== undefined) return;
+    this.badges.seriesProgress.set(series.seriesUID, progress_deriveFromSeries(series));
+  }
+
+  /**
    * Takes a query's answer: seeds what is known, then paints.
    *
    * The same query's model can arrive more than once, and a repeat must not
@@ -875,33 +914,10 @@ export class PacsPanel {
     this.answerOwner_set(owned);
     this.model = model;
     this.receipt.provenance_show(model.provenance);
-    if (!sameQuery) {
-      this.listing.open_clear();
-      this.badges.badgeStates.clear();
-      // A level holding one row opens itself, at every level: an accession
-      // query costs no extra gesture while a cohort still arrives folded.
-      const patients: PatientRow[] = this.columns.patientRows_build(model);
-      const lone: PatientRow | undefined = patients.length === 1 ? patients[0] : undefined;
-      if (lone !== undefined && lone.studies.length > 0) {
-        this.listing.open_set(0, [lone.key]);
-      }
-      if (model.studies.length === 1) {
-        this.listing.open_set(1, [study_key(model.studies[0] as PacsStudy, 0)]);
-      }
-    }
+    if (!sameQuery) this.freshQuery_open(model);
     for (const study of model.studies) {
       for (const series of study.series) {
-        // What the wire has said outranks what the answer said: a retrieve
-        // reported since the query would otherwise be erased by a repeat.
-        // Except that an answer finding the series home in CUBE outranks a
-        // pull that ended badly: the files arrived, whatever the watch saw.
-        const held: BadgeState | undefined = this.badges.badgeStates.get(series.seriesUID);
-        if (held !== undefined && answer_outranksBadge(series, held)) {
-          this.badges.badgeState_set(series.seriesUID, { status: 'done', ...(series.pulledFiles !== undefined ? { total: series.pulledFiles } : {}) });
-          continue;
-        }
-        if (sameQuery && held !== undefined) continue;
-        this.badges.seriesProgress.set(series.seriesUID, progress_deriveFromSeries(series));
+        this.seriesBadge_seed(series, sameQuery);
       }
     }
     this.results_repaint();

@@ -27,6 +27,49 @@ export interface CsvTable {
 }
 
 /**
+ * Returns the cursor step for a character inside a quoted field (`1` for a
+ * non-quote character, `2` for an escaped doubled quote `""`, or `0` when the
+ * quote closes the field).
+ *
+ * @param text - The delimited text being parsed.
+ * @param index - The current cursor position.
+ * @param char - The character at `index`.
+ * @returns The cursor width consumed by a literal character (`1` or `2`), or `0` for a closing quote.
+ */
+function quotedLiteral_width(text: string, index: number, char: string): number {
+  if (char !== '"') return 1;
+  return text[index + 1] === '"' ? 2 : 0;
+}
+
+/**
+ * Returns the character width of a record-ending newline at `index` (`2` for
+ * CRLF, `1` for bare LF or CR, `0` otherwise).
+ *
+ * @param text - The delimited text being parsed.
+ * @param index - The current cursor position.
+ * @param char - The character at `index`.
+ * @returns The newline width in characters (`0`, `1`, or `2`).
+ */
+function newlineWidth_measure(text: string, index: number, char: string): number {
+  if (char === '\r' && text[index + 1] === '\n') return 2;
+  if (char === '\n' || char === '\r') return 1;
+  return 0;
+}
+
+/**
+ * Whether an open field or record remains at the end of the text and must be
+ * flushed as the final record.
+ *
+ * @param field - The current accumulated field text.
+ * @param sawField - Whether a delimiter was seen in the current record.
+ * @param recordLength - Number of fields already pushed to the current record.
+ * @returns True when a trailing record should be emitted.
+ */
+function trailingRecord_remains(field: string, sawField: boolean, recordLength: number): boolean {
+  return field !== '' || sawField || recordLength > 0;
+}
+
+/**
  * Splits delimited text into records of fields.
  *
  * @param text - The file's text.
@@ -45,21 +88,18 @@ export function delimited_parse(text: string, delimiter: string): string[][] {
   while (index < text.length) {
     const char: string = text[index] as string;
     if (quoted) {
-      if (char === '"') {
-        // A doubled quote inside quotes is one quote; a single one closes.
-        if (text[index + 1] === '"') { field += '"'; index += 2; continue; }
-        quoted = false; index += 1; continue;
-      }
-      field += char; index += 1; continue;
+      const step: number = quotedLiteral_width(text, index, char);
+      if (step > 0) { field += char; index += step; continue; }
+      quoted = false; index += 1; continue;
     }
     if (char === '"' && field === '') { quoted = true; index += 1; continue; }
     if (char === delimiter) { field_end(); index += 1; continue; }
-    if (char === '\r' && text[index + 1] === '\n') { field_end(); record_end(); index += 2; continue; }
-    if (char === '\n' || char === '\r') { field_end(); record_end(); index += 1; continue; }
+    const nl: number = newlineWidth_measure(text, index, char);
+    if (nl > 0) { field_end(); record_end(); index += nl; continue; }
     field += char; index += 1;
   }
   // A trailing newline ends the last record; anything else leaves one open.
-  if (field !== '' || sawField || record.length > 0) { field_end(); record_end(); }
+  if (trailingRecord_remains(field, sawField, record.length)) { field_end(); record_end(); }
   return records;
 }
 

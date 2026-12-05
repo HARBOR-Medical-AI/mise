@@ -83,6 +83,31 @@ export function study_gatherable(study: PacsStudy): PacsSeries[] {
 }
 
 /**
+ * Marks a single matched `PacsSeries` record as pulled and updates its file
+ * count and folder path when they arrived.
+ *
+ * @param series - The matched series record.
+ * @param files - How many files landed, when the wire said.
+ * @param folderPath - Where CUBE filed the series, when the wire said.
+ * @returns Whether the series record changed.
+ */
+function seriesRecord_markPulled(
+  series: PacsSeries,
+  files: number | undefined,
+  folderPath?: string,
+): boolean {
+  let changed: boolean = false;
+  if (folderPath !== undefined && series.folderPath !== folderPath) {
+    series.folderPath = folderPath;
+    changed = true;
+  }
+  if (series.pulled === true) return changed;
+  series.pulled = true;
+  if (files !== undefined && files > 0) series.pulledFiles = files;
+  return true;
+}
+
+/**
  * Records that a series has landed, in every row that shows it.
  *
  * The rows are built from `model.studies` at every level, so marking the
@@ -113,15 +138,9 @@ export function seriesPulled_mark(
   let changed: boolean = false;
   for (const study of model.studies) {
     for (const series of study.series) {
-      if (series.seriesUID !== seriesUID) continue;
-      if (folderPath !== undefined && series.folderPath !== folderPath) {
-        series.folderPath = folderPath;
+      if (series.seriesUID === seriesUID && seriesRecord_markPulled(series, files, folderPath)) {
         changed = true;
       }
-      if (series.pulled === true) continue;
-      series.pulled = true;
-      if (files !== undefined && files > 0) series.pulledFiles = files;
-      changed = true;
     }
   }
   return changed;

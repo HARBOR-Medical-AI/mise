@@ -146,6 +146,50 @@ export class LauncherPanel {
   }
 
   /**
+   * Builds a figure chip or button on a tile's head bar.
+   *
+   * @param figure - The figure declaration.
+   * @returns The figure element.
+   */
+  private figure_build(figure: LauncherFigure): HTMLElement {
+    const chip: HTMLElement = document.createElement(figure.open === undefined ? 'span' : 'button');
+    chip.className = `launcher-figure${figure.errored === true ? ' launcher-figure-errored' : ''}`;
+    chip.textContent = figure.text;
+    if (figure.open !== undefined) {
+      const figure_open: () => void = figure.open;
+      chip.addEventListener('click', (event: Event): void => { event.stopPropagation(); this.host.leave?.(); figure_open(); });
+    }
+    return chip;
+  }
+
+  /**
+   * Builds one row inside a tile's rows list: a dot, the label, and an
+   * action chevron when the row opens a place.
+   *
+   * @param row - The row declaration.
+   * @returns The row element.
+   */
+  private tileRow_build(row: LauncherRow): HTMLElement {
+    const element: HTMLElement = document.createElement(row.open === undefined ? 'span' : 'button');
+    element.className = `launcher-row${row.arrived === true ? ' launcher-row-arrived' : ''}`;
+    const dot: HTMLElement = document.createElement('span');
+    dot.className = `launcher-dot${row.errored === true ? ' launcher-dot-errored' : ''}`;
+    const text: HTMLElement = document.createElement('span');
+    text.className = 'launcher-row-text';
+    text.textContent = row.text;
+    element.append(dot, text);
+    if (row.open !== undefined) {
+      const row_open: () => void = row.open;
+      const go: HTMLElement = document.createElement('span');
+      go.className = 'launcher-go';
+      go.textContent = '›';
+      element.appendChild(go);
+      element.addEventListener('click', (event: Event): void => { event.stopPropagation(); this.host.leave?.(); row_open(); });
+    }
+    return element;
+  }
+
+  /**
    * One block: its name and figures on a bar, its rows beneath, the verb at
    * its foot. The first block is wide, because the domain with the most to
    * say should say it.
@@ -176,16 +220,7 @@ export class LauncherPanel {
     numeral.className = 'launcher-numeral';
     numeral.textContent = tile.numeral;
     head.append(name);
-    for (const figure of tile.figures) {
-      const chip: HTMLElement = document.createElement(figure.open === undefined ? 'span' : 'button');
-      chip.className = `launcher-figure${figure.errored === true ? ' launcher-figure-errored' : ''}`;
-      chip.textContent = figure.text;
-      if (figure.open !== undefined) {
-        const open: () => void = figure.open;
-        chip.addEventListener('click', (event: Event): void => { event.stopPropagation(); this.host.leave?.(); open(); });
-      }
-      head.appendChild(chip);
-    }
+    for (const figure of tile.figures) head.appendChild(this.figure_build(figure));
     head.appendChild(numeral);
 
     const rule: HTMLElement = document.createElement('span');
@@ -193,25 +228,7 @@ export class LauncherPanel {
 
     const rows: HTMLElement = document.createElement('span');
     rows.className = 'launcher-rows';
-    for (const row of tile.rows) {
-      const element: HTMLElement = document.createElement(row.open === undefined ? 'span' : 'button');
-      element.className = `launcher-row${row.arrived === true ? ' launcher-row-arrived' : ''}`;
-      const dot: HTMLElement = document.createElement('span');
-      dot.className = `launcher-dot${row.errored === true ? ' launcher-dot-errored' : ''}`;
-      const text: HTMLElement = document.createElement('span');
-      text.className = 'launcher-row-text';
-      text.textContent = row.text;
-      element.append(dot, text);
-      if (row.open !== undefined) {
-        const open: () => void = row.open;
-        const go: HTMLElement = document.createElement('span');
-        go.className = 'launcher-go';
-        go.textContent = '›';
-        element.appendChild(go);
-        element.addEventListener('click', (event: Event): void => { event.stopPropagation(); this.host.leave?.(); open(); });
-      }
-      rows.appendChild(element);
-    }
+    for (const row of tile.rows) rows.appendChild(this.tileRow_build(row));
 
     const verb: HTMLElement = document.createElement('span');
     verb.className = 'launcher-verb';

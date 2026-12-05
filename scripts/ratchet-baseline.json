@@ -1,11 +1,11 @@
 {
   "casts": {
-    "apps/argus": 26,
+    "apps/argus": 25,
     "apps/porter": 3,
     "packages/cumin": 2
   },
   "code": {
-    "apps/argus": 36895,
+    "apps/argus": 37119,
     "apps/porter": 5606,
     "packages/brasa": 31048,
     "packages/calypso": 4239,
@@ -21,10 +21,10 @@
   },
   "coverage": {
     "apps/argus": {
-      "lines": 73.9,
-      "statements": 72.1,
-      "branches": 66.9,
-      "functions": 68.1,
+      "lines": 80.4,
+      "statements": 78.3,
+      "branches": 73.1,
+      "functions": 72.9,
       "allowance": {
         "below": 0.3,
         "above": 0.7

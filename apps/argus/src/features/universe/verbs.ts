@@ -118,37 +118,47 @@ export class UniverseVerbs {
       return pluginTip_render(`plugin:${name}`, this.face.landed) ?? name;
   }
 
+  /**
+   * Seeks an active replay to the date argument in `args[1]` (`YYYY-MM-DD`) and pauses it there.
+   *
+   * @param args - The command arguments after `universe replay`.
+   * @returns What happened, for the console.
+   */
+  private replay_seekAt(args: ReadonlyArray<string>): string {
+    if (this.face.scene.replay_state() === null) return 'universe replay: none is running (universe replay first)';
+    const at: number = Date.parse(args[1] ?? '');
+    if (!Number.isFinite(at)) return 'universe replay at <YYYY-MM-DD>';
+    this.face.scene.replay_pause();
+    this.face.scene.replay_seek(at);
+    this.face.replay.replay_paint();
+    return `replay at ${new Date(this.face.scene.replay_state()?.at ?? at).toISOString().slice(0, 10)}`;
+  }
+
   /** `universe replay`. */
   private verb_replay(args: string[]): string {
-      const word: string = (args[0] ?? '').toLowerCase();
-      if (word === 'stop') {
-        if (this.face.scene.replay_state() === null) return 'universe replay: none is running';
-        this.face.replay.replay_end();
-        return 'replay stopped; the space is whole';
-      }
-      if (word === 'pause') {
-        if (this.face.scene.replay_state() === null) return 'universe replay: none is running';
-        this.face.scene.replay_pause();
-        this.face.replay.replay_paint();
-        return 'replay paused';
-      }
-      if (word === 'at') {
-        if (this.face.scene.replay_state() === null) return 'universe replay: none is running (universe replay first)';
-        const at: number = Date.parse(args[1] ?? '');
-        if (!Number.isFinite(at)) return 'universe replay at <YYYY-MM-DD>';
-        this.face.scene.replay_pause();
-        this.face.scene.replay_seek(at);
-        this.face.replay.replay_paint();
-        return `replay at ${new Date(this.face.scene.replay_state()?.at ?? at).toISOString().slice(0, 10)}`;
-      }
-      const speed: number = word === '' ? 1 : Number(word);
-      if (!Number.isFinite(speed) || speed <= 0) return 'universe replay [speed] | pause | stop | at <YYYY-MM-DD>';
-      if (this.face.scene.replay_state() !== null) {
-        this.face.scene.replay_play(speed);
-        this.face.replay.replay_paint();
-        return `replaying at ×${speed}`;
-      }
-      return this.face.replay.replay_start(speed);
+    const word: string = (args[0] ?? '').toLowerCase();
+    if (word === 'stop') {
+      if (this.face.scene.replay_state() === null) return 'universe replay: none is running';
+      this.face.replay.replay_end();
+      return 'replay stopped; the space is whole';
+    }
+    if (word === 'pause') {
+      if (this.face.scene.replay_state() === null) return 'universe replay: none is running';
+      this.face.scene.replay_pause();
+      this.face.replay.replay_paint();
+      return 'replay paused';
+    }
+    if (word === 'at') {
+      return this.replay_seekAt(args);
+    }
+    const speed: number = word === '' ? 1 : Number(word);
+    if (!Number.isFinite(speed) || speed <= 0) return 'universe replay [speed] | pause | stop | at <YYYY-MM-DD>';
+    if (this.face.scene.replay_state() !== null) {
+      this.face.scene.replay_play(speed);
+      this.face.replay.replay_paint();
+      return `replaying at ×${String(speed)}`;
+    }
+    return this.face.replay.replay_start(speed);
   }
 
   /** `universe layout`. */

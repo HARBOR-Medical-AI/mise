@@ -212,6 +212,39 @@ export class DagRoster {
   }
 
   /**
+   * Takes a one-feed `feed.list` answer for an asked feed: marks the ask
+   * listed, records the arrival, and joins the feed into the roster.
+   *
+   * @param data - The `feed.list` model payload.
+   * @returns Whether the listing answered an open ask.
+   */
+  private feedAsk_takeListing(data: unknown): boolean {
+    const roster = feedListModelSchema.safeParse(data);
+    const only: FeedListEntry | undefined = roster.success && roster.data.feeds.length === 1 ? roster.data.feeds[0] : undefined;
+    if (only === undefined || this.feedAsks.get(only.id) !== null) return false;
+    this.feedAsks.set(only.id, 'listed');
+    this.face.arrivals.add(only.id);
+    this.face.chooser_show([...this.face.lastRoster.filter((feed: FeedListEntry): boolean => feed.id !== only.id), only]);
+    return true;
+  }
+
+  /**
+   * Takes a refused `proc feeds N` answer naming an asked feed and writes
+   * the stripped reason into the connected miss note.
+   *
+   * @param envelope - An error envelope without a model.
+   * @returns Whether the refusal answered an open ask.
+   */
+  private feedAsk_takeRefusal(envelope: WireEnvelope): boolean {
+    const reason: string = refusalReason_strip(envelope.renderedErr || envelope.rendered || '');
+    const named: number | null = filterFeedID_parse(/feed_(\d+)/.exec(reason)?.[0] ?? '');
+    if (named === null || this.feedAsks.get(named) !== null) return false;
+    this.feedAsks.set(named, reason);
+    if (this.filterMissNote !== null && this.filterMissNote.isConnected) this.filterMissNote.textContent = reason;
+    return true;
+  }
+
+  /**
    * Takes the answer to a filter's ask, if the envelope is one: a listing
    * of exactly the asked feed joins the roster (the filter then shows it,
    * marked as an arrival); a refusal naming the feed is written into the
@@ -228,20 +261,9 @@ export class DagRoster {
   public feedAsk_take(envelope: WireEnvelope): boolean {
     if (this.feedAsks.size === 0) return false;
     if (envelope.model?.kind === FEED_LIST_MODEL_KIND) {
-      const roster = feedListModelSchema.safeParse(envelope.model.data);
-      const only: FeedListEntry | undefined = roster.success && roster.data.feeds.length === 1 ? roster.data.feeds[0] : undefined;
-      if (only === undefined || this.feedAsks.get(only.id) !== null) return false;
-      this.feedAsks.set(only.id, 'listed');
-      this.face.arrivals.add(only.id);
-      this.face.chooser_show([...this.face.lastRoster.filter((feed: FeedListEntry): boolean => feed.id !== only.id), only]);
-      return true;
+      return this.feedAsk_takeListing(envelope.model.data);
     }
     if (envelope.status !== 'error' || envelope.model !== undefined) return false;
-    const reason: string = refusalReason_strip(envelope.renderedErr || envelope.rendered || '');
-    const named: number | null = filterFeedID_parse(/feed_(\d+)/.exec(reason)?.[0] ?? '');
-    if (named === null || this.feedAsks.get(named) !== null) return false;
-    this.feedAsks.set(named, reason);
-    if (this.filterMissNote !== null && this.filterMissNote.isConnected) this.filterMissNote.textContent = reason;
-    return true;
+    return this.feedAsk_takeRefusal(envelope);
   }
 }

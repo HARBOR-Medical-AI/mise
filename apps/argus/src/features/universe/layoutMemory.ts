@@ -195,6 +195,39 @@ export class UniverseLayoutMemory {
   }
 
   /**
+   * Stores the session's positions for `arrangement` on this device and seeds
+   * the scene when `arrangement` is the top-level space currently on stage.
+   *
+   * @param name - The session layout name.
+   * @param arrangement - The matched arrangement.
+   * @param positions - The places from the session.
+   * @param waited - Whether this browser was waiting on the session's layout.
+   */
+  private sessionPositions_storeAndSeed(
+    name: string,
+    arrangement: Arrangement,
+    positions: Record<string, [number, number, number]>,
+    waited: boolean,
+  ): void {
+    const key: string | null = this.positionsKey_derive(arrangement);
+    if (key === null || this.face.store === undefined) return;
+    try {
+      this.face.store.setItem(key, JSON.stringify(positions));
+    } catch {
+      return;
+    }
+    this.putSignatures.set(name, placesSignature_compute(positions));
+    // Taken for the layout on stage, under a space already drawn (a settle
+    // of this browser's own under way): seeded and painted again, holding
+    // what the session placed so only what is new since settles. A space
+    // not yet on stage seeds from the store when it arrives.
+    if (arrangement === this.face.arrangement && this.face.shown && this.face.inside === null && this.face.cluster === null && this.face.entering === null) {
+      this.face.scene.positions_seed(positions);
+      this.face.space_paint(waited, 'new');
+    }
+  }
+
+  /**
    * Takes the session's copy of a layout: kept here when this browser
    * keeps none of its own, so the next settle holds it and only what is new
    * since settles. A browser that has its own keeps it.
@@ -224,22 +257,7 @@ export class UniverseLayoutMemory {
     const arrangement: Arrangement | undefined = (['galaxy', 'spokes', 'clumps', 'constellations', 'data', 'accretion'] as const)
       .find((a: Arrangement): boolean => this.sessionLayoutName_derive(a) === name);
     if (arrangement === undefined || this.positions_recalled(arrangement) !== undefined) return;
-    const key: string | null = this.positionsKey_derive(arrangement);
-    if (key === null) return;
-    try {
-      this.face.store.setItem(key, JSON.stringify(positions));
-    } catch {
-      return;
-    }
-    this.putSignatures.set(name, placesSignature_compute(positions));
-    // Taken for the layout on stage, under a space already drawn (a settle
-    // of this browser's own under way): seeded and painted again, holding
-    // what the session placed so only what is new since settles. A space
-    // not yet on stage seeds from the store when it arrives.
-    if (arrangement === this.face.arrangement && this.face.shown && this.face.inside === null && this.face.cluster === null && this.face.entering === null) {
-      this.face.scene.positions_seed(positions);
-      this.face.space_paint(waited, 'new');
-    }
+    this.sessionPositions_storeAndSeed(name, arrangement, positions, waited);
   }
 
   /**

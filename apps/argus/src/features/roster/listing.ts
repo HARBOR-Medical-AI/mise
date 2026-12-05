@@ -57,11 +57,14 @@ export class Listing<T> {
   private readonly level: Level<T>;
   private readonly host: ListingHost<T>;
   private readonly gridHost: HTMLElement;
-  private readonly stateSpan: HTMLElement | null;
+  /** The pane's state readout span, when chrome is declared. */
+  private stateSpan: HTMLElement | null = null;
   /** The press in flight: its row's key and element, or null. */
   private activating: { key: string; element: HTMLElement | null } | null = null;
-  private readonly filterBlock: HTMLElement | null;
-  private readonly selectBlock: HTMLElement | null;
+  /** The frame's FILTER pill, when chrome is declared. */
+  private filterBlock: HTMLElement | null = null;
+  /** The frame's SELECT pill, when chrome is declared. */
+  private selectBlock: HTMLElement | null = null;
   /** The frame's row zone, when the verbs ride the frame. */
   private readonly zone: HTMLElement | null;
   /** The pane the zone's frame belongs to, whose `data-modes` opens it. */
@@ -115,6 +118,34 @@ export class Listing<T> {
   private repaintQueued: boolean = false;
 
   /**
+   * Wires the pane's chrome controls (FILTER, REFRESH, COLUMNS, SELECT, and
+   * the `argus:roster` custom event).
+   *
+   * @param chrome - The pane's chrome root and class prefix, if declared.
+   */
+  private chrome_wire(chrome: ListingChrome | undefined): void {
+    this.stateSpan = chrome?.root.querySelector<HTMLElement>('.pane-state') ?? null;
+    this.filterBlock = chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-filter`) ?? null;
+    this.selectBlock = chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-select`) ?? null;
+    this.filterBlock?.classList.add('rail-off');
+    const heard: AddEventListenerOptions = { signal: this.released.signal };
+    this.filterBlock?.addEventListener('click', (): void => { this.filter_toggle(); }, heard);
+    chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-refresh`)
+      ?.addEventListener('click', (): void => { this.declaration.refresh?.(); }, heard);
+    this.columns_wire(chrome);
+    this.level.order.stripChange_observe((): void => { this.filterBlock_sync(); });
+    this.selectBlock?.addEventListener('click', (): void => { this.select_toggle(); }, heard);
+    // The language reaches ordering through a DOM event on the pane.
+    chrome?.root.addEventListener('argus:roster', (event: Event): void => {
+      const detail: RosterEventDetail = (event as CustomEvent<RosterEventDetail>).detail;
+      if (detail.op === 'sort') this.level.sort_set(detail.key, detail.dir ?? 'asc');
+      else if (detail.text === '') this.level.order.strip_toggle(false);
+      else this.level.order.filter_set(detail.text);
+    }, heard);
+    this.filterBlock_sync();
+  }
+
+  /**
    * @param declaration - The listing's shape and chrome.
    */
   constructor(declaration: ListingDeclaration<T>) {
@@ -155,27 +186,7 @@ export class Listing<T> {
       declaration.mount.classList.add('listing-framed');
       this.zone_wire();
     }
-
-    const chrome: ListingChrome | undefined = declaration.chrome;
-    this.stateSpan = chrome?.root.querySelector<HTMLElement>('.pane-state') ?? null;
-    this.filterBlock = chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-filter`) ?? null;
-    this.selectBlock = chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-select`) ?? null;
-    this.filterBlock?.classList.add('rail-off');
-    const heard: AddEventListenerOptions = { signal: this.released.signal };
-    this.filterBlock?.addEventListener('click', (): void => this.filter_toggle(), heard);
-    chrome?.root.querySelector<HTMLElement>(`.${chrome.prefix}-refresh`)
-      ?.addEventListener('click', (): void => this.declaration.refresh?.(), heard);
-    this.columns_wire(chrome);
-    this.level.order.stripChange_observe((): void => this.filterBlock_sync());
-    this.selectBlock?.addEventListener('click', (): void => this.select_toggle(), heard);
-    // The language reaches ordering through a DOM event on the pane.
-    chrome?.root.addEventListener('argus:roster', (event: Event): void => {
-      const detail: RosterEventDetail = (event as CustomEvent<RosterEventDetail>).detail;
-      if (detail.op === 'sort') this.level.sort_set(detail.key, detail.dir ?? 'asc');
-      else if (detail.text === '') this.level.order.strip_toggle(false);
-      else this.level.order.filter_set(detail.text);
-    }, heard);
-    this.filterBlock_sync();
+    this.chrome_wire(declaration.chrome);
   }
 
   /**
@@ -338,6 +349,34 @@ export class Listing<T> {
   private shedWidth: number = -1;
 
   /**
+   * Hides every `.roster-cap` element in `caps` whose key is currently in the
+   * root level's shed set.
+   *
+   * @param caps - The caps row element.
+   */
+  private shedCaps_hide(caps: HTMLElement): void {
+    for (const cap of caps.querySelectorAll<HTMLElement>('.roster-cap')) {
+      cap.hidden = this.level.shed.has(cap.dataset['key'] ?? '');
+    }
+  }
+
+  /**
+   * Applies a candidate set of shed column keys to the level, updates the
+   * grid template and cap visibility, and reports whether the caps row now
+   * fits within its client width.
+   *
+   * @param caps - The caps element being measured.
+   * @param keys - The column keys to shed.
+   * @returns True when the caps row fits without horizontal overflow.
+   */
+  private shedKeys_apply(caps: HTMLElement, keys: string[]): boolean {
+    this.level.shed_set(keys);
+    this.gridHost.style.setProperty('--roster-cols', this.level.template);
+    this.shedCaps_hide(caps);
+    return caps.scrollWidth <= caps.clientWidth + 1;
+  }
+
+  /**
    * Fits the columns to the pane: from every column, the ones with a rank
    * give way lowest first until the caps row no longer runs past the
    * field. A row never runs under the frame's rail, where it was clipped
@@ -359,23 +398,17 @@ export class Listing<T> {
     const width: number = caps.clientWidth;
     if (!force && width === this.shedWidth) {
       // Same width: only the caps a repaint may have minted afresh are hidden again.
-      for (const cap of caps.querySelectorAll<HTMLElement>('.roster-cap')) cap.hidden = this.level.shed.has(cap.dataset['key'] ?? '');
+      this.shedCaps_hide(caps);
       return;
     }
     this.shedWidth = width;
     const before: string = [...this.level.shed].join(',');
-    const apply = (keys: string[]): boolean => {
-      this.level.shed_set(keys);
-      this.gridHost.style.setProperty('--roster-cols', this.level.template);
-      for (const cap of caps.querySelectorAll<HTMLElement>('.roster-cap')) cap.hidden = this.level.shed.has(cap.dataset['key'] ?? '');
-      return caps.scrollWidth <= caps.clientWidth + 1;
-    };
     let shed: string[] = [];
-    let fits: boolean = apply(shed);
+    let fits: boolean = this.shedKeys_apply(caps, shed);
     for (const key of order) {
       if (fits) break;
       shed = [...shed, key];
-      fits = apply(shed);
+      fits = this.shedKeys_apply(caps, shed);
     }
     if (shed.join(',') !== before) {
       this.columnsBlock_paint();

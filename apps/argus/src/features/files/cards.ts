@@ -163,6 +163,75 @@ export class FileCards {
   }
 
   /**
+   * Builds the modality mark (`DCM` and any series description) for a DICOM
+   * series folder or DICOM file.
+   *
+   * @param thumb - The card's thumbnail element.
+   * @param name - The entry's name.
+   * @returns The populated thumbnail element.
+   */
+  private seriesThumb_build(thumb: HTMLElement, name: string): HTMLElement {
+    thumb.classList.add('thumb-series');
+    const mark: HTMLSpanElement = document.createElement('span');
+    mark.className = 'thumb-series-mark';
+    mark.textContent = 'DCM';
+    const description: string | undefined = /^\d+-(.*)-[0-9a-f]{7}$/.exec(name)?.[1];
+    thumb.replaceChildren(mark);
+    if (description !== undefined) {
+      const text: HTMLSpanElement = document.createElement('span');
+      text.className = 'thumb-series-text';
+      text.textContent = description.replace(/_/g, ' ');
+      thumb.appendChild(text);
+    }
+    return thumb;
+  }
+
+  /**
+   * Arms an image or text-head thumbnail to fetch its preview once the card
+   * scrolls into view.
+   *
+   * @param thumb - The card's thumbnail element.
+   * @param path - The entry's path.
+   * @param item - The entry, whose name is read for the image alt text when loaded.
+   * @param isImage - True to fetch an image URL, false to fetch the text head.
+   * @param glyph - Restores the entry kind's glyph when the preview is empty or fails.
+   * @param provider - The preview provider.
+   */
+  private fileThumb_wire(
+    thumb: HTMLElement,
+    path: string,
+    item: FsListingEntry,
+    isImage: boolean,
+    glyph: () => void,
+    provider: PreviewProvider,
+  ): void {
+    thumb.classList.add('thumb-wait');
+    thumb.textContent = TYPE_GLYPHS.file;
+    const thumb_load = (): void => {
+      if (isImage) {
+        const image: HTMLImageElement = document.createElement('img');
+        image.alt = item.name;
+        image.addEventListener('load', (): void => { thumb.classList.remove('thumb-wait'); });
+        image.addEventListener('error', (): void => { thumb.classList.remove('thumb-wait'); glyph(); });
+        image.src = provider.imageUrl(path);
+        thumb.replaceChildren(image);
+        return;
+      }
+      void provider.textHead(path, PREVIEW_HEAD_BYTES).then((head: string): void => {
+        if (this.headCache.size >= PREVIEW_CACHE_MAX) this.headCache.clear();
+        this.headCache.set(path, head);
+        thumb.classList.remove('thumb-wait');
+        if (head.trim() === '' || text_isBinary(head)) { glyph(); return; }
+        const pre: HTMLPreElement = document.createElement('pre');
+        pre.textContent = head;
+        thumb.replaceChildren(pre);
+      }).catch((): void => { thumb.classList.remove('thumb-wait'); glyph(); });
+    };
+    this.thumbObserver_get().observe(thumb);
+    thumb.addEventListener('files:thumb-seen', thumb_load, { once: true });
+  }
+
+  /**
    * The glimpse a preview card leads with: an image served natively, the
    * head of a text file, or the kind's glyph when nothing renders (a
    * directory, a plugin, a DICOM file, a text file too large to read for
@@ -182,19 +251,7 @@ export class FileCards {
     // cost a fetch and a decode per card, and the glyph says what a card
     // needs to say — this opens as an image.
     if (SERIES_FOLDER_PATTERN.test(item.name) || DICOM_FILE_PATTERN.test(item.name)) {
-      thumb.classList.add('thumb-series');
-      const mark: HTMLSpanElement = document.createElement('span');
-      mark.className = 'thumb-series-mark';
-      mark.textContent = 'DCM';
-      const description: string | undefined = /^\d+-(.*)-[0-9a-f]{7}$/.exec(item.name)?.[1];
-      thumb.replaceChildren(mark);
-      if (description !== undefined) {
-        const text: HTMLSpanElement = document.createElement('span');
-        text.className = 'thumb-series-text';
-        text.textContent = description.replace(/_/g, ' ');
-        thumb.appendChild(text);
-      }
-      return thumb;
+      return this.seriesThumb_build(thumb, item.name);
     }
     if (this.face.preview === null || !(item.type === 'file' || item.type === 'plugin' || item.type === 'pipeline')) {
       glyph();
@@ -228,31 +285,7 @@ export class FileCards {
       glyph();
       return thumb;
     }
-    thumb.classList.add('thumb-wait');
-    thumb.textContent = TYPE_GLYPHS.file;
-    const provider: PreviewProvider = this.face.preview;
-    const load = (): void => {
-      if (isImage) {
-        const image: HTMLImageElement = document.createElement('img');
-        image.alt = item.name;
-        image.addEventListener('load', (): void => { thumb.classList.remove('thumb-wait'); });
-        image.addEventListener('error', (): void => { thumb.classList.remove('thumb-wait'); glyph(); });
-        image.src = provider.imageUrl(path);
-        thumb.replaceChildren(image);
-        return;
-      }
-      void provider.textHead(path, PREVIEW_HEAD_BYTES).then((head: string): void => {
-        if (this.headCache.size >= PREVIEW_CACHE_MAX) this.headCache.clear();
-        this.headCache.set(path, head);
-        thumb.classList.remove('thumb-wait');
-        if (head.trim() === '' || text_isBinary(head)) { glyph(); return; }
-        const pre: HTMLPreElement = document.createElement('pre');
-        pre.textContent = head;
-        thumb.replaceChildren(pre);
-      }).catch((): void => { thumb.classList.remove('thumb-wait'); glyph(); });
-    };
-    this.thumbObserver_get().observe(thumb);
-    thumb.addEventListener('files:thumb-seen', load, { once: true });
+    this.fileThumb_wire(thumb, path, item, isImage, glyph, this.face.preview);
     return thumb;
   }
 

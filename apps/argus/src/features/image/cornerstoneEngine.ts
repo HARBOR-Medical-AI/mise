@@ -473,6 +473,30 @@ export class CornerstoneEngine implements ImageEngine {
     return true;
   }
 
+  /**
+   * Applies a tool selection to a single-stack tool group.
+   *
+   * @param group - The stack tool group.
+   * @param tool - The selected tool.
+   * @param bindings - Mouse button bindings table.
+   */
+  private stackTool_set(
+    group: NonNullable<ReturnType<CornerstoneTools['ToolGroupManager']['getToolGroup']>>,
+    tool: ImageTool,
+    bindings: CornerstoneTools['Enums']['MouseBindings'],
+  ): void {
+    for (const other of IMAGE_TOOLS) if (other !== tool && other !== 'probe') group.setToolPassive(TOOL_NAMES[other]);
+    if (tool === 'probe') {
+      this.tool = tool;
+      this.primary = 'probe';
+      this.probe.probe_arm();
+      return;
+    }
+    group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: bindings.Primary }] });
+    this.tool = tool;
+    this.primary = tool;
+  }
+
   public tool_set(tool: ImageTool): boolean {
     if (this.libraries === null) return false;
     const { tools } = this.libraries;
@@ -516,9 +540,6 @@ export class CornerstoneEngine implements ImageEngine {
       } else if (tool === 'probe') {
         this.probe.probe_arm();
         this.primary = 'probe';
-      } else if (tool === 'zoom' || tool === 'pan') {
-        group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: bindings.Primary }] });
-        this.primary = tool;
       } else {
         group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: bindings.Primary }] });
         this.primary = tool;
@@ -529,21 +550,7 @@ export class CornerstoneEngine implements ImageEngine {
 
     // A stack. The probe is a readout, not a mark: it reads what is under
     // the pointer while the pointer is there, and leaves nothing behind.
-    if (tool === 'probe') {
-      for (const other of IMAGE_TOOLS) {
-        if (other !== 'probe') group.setToolPassive(TOOL_NAMES[other]);
-      }
-      this.tool = tool;
-      this.primary = 'probe';
-      this.probe.probe_arm();
-      return true;
-    }
-    for (const other of IMAGE_TOOLS) {
-      if (other !== tool && other !== 'probe') group.setToolPassive(TOOL_NAMES[other]);
-    }
-    group.setToolActive(TOOL_NAMES[tool], { bindings: [{ mouseButton: bindings.Primary }] });
-    this.tool = tool;
-    this.primary = tool;
+    this.stackTool_set(group, tool, bindings);
     return true;
   }
 
@@ -597,14 +604,14 @@ export class CornerstoneEngine implements ImageEngine {
     if (this.renderingEngine === null) return [];
     return this.renderingEngine.getViewports().map((viewport) => {
       const camera = viewport.getCamera() as { parallelProjection?: boolean; parallelScale?: number; position?: number[]; focalPoint?: number[] };
-      const focal: number[] = camera.focalPoint ?? [0, 0, 0];
-      const position: number[] = camera.position ?? focal;
-      const distance: number = Math.hypot((position[0] ?? 0) - (focal[0] ?? 0), (position[1] ?? 0) - (focal[1] ?? 0), (position[2] ?? 0) - (focal[2] ?? 0));
+      const [fx = 0, fy = 0, fz = 0] = camera.focalPoint ?? [];
+      const [px = fx, py = fy, pz = fz] = camera.position ?? [];
+      const distance: number = Math.hypot(px - fx, py - fy, pz - fz);
       const properties = (viewport as unknown as { getProperties?: () => { voiRange?: { lower: number; upper: number } } }).getProperties?.();
       return {
         id: viewport.id,
         scale: camera.parallelProjection === true ? (camera.parallelScale ?? 0) : distance,
-        focus: [focal[0] ?? 0, focal[1] ?? 0, focal[2] ?? 0],
+        focus: [fx, fy, fz],
         voi: properties?.voiRange ?? null,
       };
     });
@@ -836,10 +843,83 @@ export class CornerstoneEngine implements ImageEngine {
     }
   }
 
+  /**
+   * Mounts the grid and viewport elements for an MPR or 3D volume layout.
+   *
+   * @param layout - The volume layout (`'mpr'` or `'3d'`).
+   * @param core - Cornerstone's core library.
+   * @param field - The host field element.
+   * @param engineId - The rendering engine id.
+   * @returns The viewport input descriptors.
+   */
+  private volumeInputs_mount(layout: 'mpr' | '3d', core: Cornerstone, field: HTMLElement, engineId: string): Parameters<import('@cornerstonejs/core').RenderingEngine['setViewports']>[0] {
+    const grid: HTMLElement = document.createElement('div');
+    grid.className = layout === 'mpr' ? 'image-mpr' : 'image-render';
+    field.appendChild(grid);
+    const planes: Array<[string, import('@cornerstonejs/core').Enums.OrientationAxis | undefined]> = layout === 'mpr'
+      ? [['axial', core.Enums.OrientationAxis.AXIAL], ['coronal', core.Enums.OrientationAxis.CORONAL], ['sagittal', core.Enums.OrientationAxis.SAGITTAL]]
+      : [['render', undefined]];
+    return planes.map(([name, orientation]) => {
+      const element: HTMLDivElement = document.createElement('div');
+      element.className = `image-viewport image-viewport-${name}`;
+      grid.appendChild(element);
+      return { viewportId: `${engineId}-${name}`, type: layout === 'mpr' ? core.Enums.ViewportType.ORTHOGRAPHIC : core.Enums.ViewportType.VOLUME_3D, element, ...(orientation !== undefined ? { defaultOptions: { orientation } } : {}) };
+    });
+  }
+
+  /**
+   * Purges any previously cached volume under `volumeId` and tracks `volumeId` in {@link volumeIds}.
+   *
+   * @param core - Cornerstone's core library.
+   * @param volumeId - The streaming volume id.
+   */
+  private volumeSlot_prepare(core: Cornerstone, volumeId: string): void {
+    if (core.cache.getVolume(volumeId) !== undefined) {
+      try { core.cache.removeVolumeLoadObject(volumeId); } catch { /* not loaded yet */ }
+    }
+    this.volumeIds.add(volumeId);
+  }
+
+  /**
+   * Creates or reuses the layout's tool group, attaches `viewportIds`, and binds MPR or 3D tools.
+   *
+   * @param layout - The volume layout (`'mpr'` or `'3d'`).
+   * @param inputs - The mounted viewport inputs.
+   * @param viewportIds - The viewport ids to attach.
+   * @param engineId - The rendering engine id.
+   * @returns True when the tool group was created/found and bound.
+   */
+  private volumeTools_bind(layout: 'mpr' | '3d', inputs: Parameters<CornerstoneEngine['mprTools_apply']>[1], viewportIds: string[], engineId: string): boolean {
+    if (this.libraries === null) return false;
+    const { core, tools } = this.libraries;
+    const group = tools.ToolGroupManager.getToolGroup(this.toolGroupId_get()) ?? tools.ToolGroupManager.createToolGroup(this.toolGroupId_get());
+    if (group === undefined) return false;
+    for (const viewportId of viewportIds) group.addViewport(viewportId, engineId);
+    if (layout === 'mpr') { this.mprTools_apply(group, inputs, core, tools); return true; }
+    group.addTool(tools.TrackballRotateTool.toolName as string);
+    group.addTool(TOOL_NAMES.zoom, toolConfig_derive(TOOL_NAMES.zoom));
+    group.addTool(TOOL_NAMES.pan);
+    this.primary = null;
+    this.volumeBindings_apply(group);
+    return true;
+  }
+
+  /**
+   * Configures the 3D volume preset and frames the camera on `viewportId`.
+   *
+   * @param viewportId - The 3D viewport id.
+   */
+  private render3d_frame(viewportId: string): void {
+    const viewport: unknown = this.renderingEngine?.getViewport(viewportId);
+    const render = viewport as Record<string, ((arg?: unknown) => void) | undefined> | undefined;
+    render?.['setProperties']?.({ preset: this.series.modality.toUpperCase() === 'CT' ? 'CT-Bone' : 'MR-Default' });
+    render?.['resetCamera']?.();
+  }
+
   /** Three linked planes, or one 3D render, over a volume streamed slice by slice. */
   private async volume_show(layout: 'mpr' | '3d'): Promise<boolean> {
     if (this.libraries === null || this.field === null) return false;
-    const { core, tools } = this.libraries;
+    const { core } = this.libraries;
     const started: number = performance.now();
     const total: number = this.imageIds.length;
     this.host.readout_set(`LOADING ${total} SLICES FOR ${layout.toUpperCase()}`);
@@ -859,78 +939,18 @@ export class CornerstoneEngine implements ImageEngine {
     // The volume is this build's own: a build that is replaced while it waits releases its volume, and
     // must not release the one the build that replaced it has made.
     const volumeId: string = `cornerstoneStreamingImageVolume:${engineId}-${String(began)}`;
-    const grid: HTMLElement = document.createElement('div');
-    grid.className = layout === 'mpr' ? 'image-mpr' : 'image-render';
-    this.field.appendChild(grid);
-    const planes: Array<[string, import('@cornerstonejs/core').Enums.OrientationAxis | undefined]> = layout === 'mpr'
-      ? [['axial', core.Enums.OrientationAxis.AXIAL], ['coronal', core.Enums.OrientationAxis.CORONAL], ['sagittal', core.Enums.OrientationAxis.SAGITTAL]]
-      : [['render', undefined]];
+    const inputs = this.volumeInputs_mount(layout, core, this.field, engineId);
     this.renderingEngine = new core.RenderingEngine(engineId);
-    const inputs = planes.map(([name, orientation]) => {
-      const element: HTMLDivElement = document.createElement('div');
-      element.className = `image-viewport image-viewport-${name}`;
-      grid.appendChild(element);
-      return {
-        viewportId: `${engineId}-${name}`,
-        type: layout === 'mpr' ? core.Enums.ViewportType.ORTHOGRAPHIC : core.Enums.ViewportType.VOLUME_3D,
-        element,
-        ...(orientation !== undefined ? { defaultOptions: { orientation } } : {}),
-      };
-    });
     this.renderingEngine.setViewports(inputs);
-    // Built fresh every time. The id is the engine's, so a volume built for
-    // one layout is cached under it; switching layouts (MPR to 3D) would
-    // hand `createAndCacheVolume` the loaded volume back, `load()` would be
-    // a no-op, no streaming event would fire, and a 3D viewport that waits
-    // on those events to first render would stay black — the operator's
-    // "select 3D, nada", seen only from MPR because a first 3D built the
-    // volume itself. Purged, so each build streams and renders as the first.
-    if (core.cache.getVolume(volumeId) !== undefined) {
-      try { core.cache.removeVolumeLoadObject(volumeId); } catch { /* not loaded yet */ }
-    }
-    this.volumeIds.add(volumeId);
-    const volume = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
-    // The engine was let go, or the field cleared, while the volume was made: it is released at once, and
-    // nothing is installed (no viewport, no tool group, no listener comes back after the close).
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
-    void (volume as { load: () => void }).load();
+    this.volumeSlot_prepare(core, volumeId);
+    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    (volume as Record<string, () => unknown>)['load']?.();
     const viewportIds: string[] = inputs.map((input): string => input.viewportId);
     await core.setVolumesForViewports(this.renderingEngine, [{ volumeId }], viewportIds);
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
-    if (layout === '3d') {
-      const render = this.renderingEngine.getViewport(viewportIds[0] ?? '') as {
-        setProperties?: (properties: { preset: string }) => void;
-        resetCamera?: () => void;
-      } | undefined;
-      render?.setProperties?.({ preset: this.series.modality.toUpperCase() === 'CT' ? 'CT-Bone' : 'MR-Default' });
-      // The camera is framed here rather than left to the streaming events,
-      // so the render does not depend on a fresh load to first appear.
-      render?.resetCamera?.();
-    }
-    const group = tools.ToolGroupManager.getToolGroup(this.toolGroupId_get()) ?? tools.ToolGroupManager.createToolGroup(this.toolGroupId_get());
-    if (group === undefined) return true;
-    const bindings = tools.Enums.MouseBindings;
-    for (const viewportId of viewportIds) group.addViewport(viewportId, engineId);
-    if (layout === 'mpr') {
-      this.mprTools_apply(group, inputs, core, tools);
-    } else {
-      // A rendered volume navigates with three drags at once: rotate, zoom
-      // and pan, one per mouse button, so none is lost when the frame moves
-      // one onto the primary drag. Pan was never added before, so the PAN
-      // button threw and only rotate answered — the operator saw exactly
-      // that.
-      group.addTool(tools.TrackballRotateTool.toolName);
-      group.addTool(TOOL_NAMES.zoom, toolConfig_derive(TOOL_NAMES.zoom));
-      group.addTool(TOOL_NAMES.pan);
-      this.primary = null;
-      this.volumeBindings_apply(group);
-    }
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    if (layout === '3d') this.render3d_frame(viewportIds[0] ?? '');
+    if (!this.volumeTools_bind(layout, inputs, viewportIds, engineId)) return true;
     this.renderingEngine.renderViewports(viewportIds);
     // The layout is the bar's mode annunciation; the state reads the count.
     this.host.readout_set(`${this.imageIds.length} SLICES${this.refused.size > 0 ? ` · REFUSED ${this.refused.size}` : ''}`);
@@ -1041,6 +1061,72 @@ export class CornerstoneEngine implements ImageEngine {
   }
 
   /**
+   * Reads a Cornerstone volume's scalar array from its voxel manager.
+   *
+   * @param volume - The loaded Cornerstone volume.
+   * @returns The scalar data array, or undefined when unavailable.
+   */
+  private slabScalars_read(volume: unknown): ArrayLike<number> | undefined {
+    const manager = (volume as Record<string, unknown>)['voxelManager'] as Record<string, unknown> | undefined;
+    const scalars_build = manager?.['getCompleteScalarDataArray'] as (() => ArrayLike<number>) | undefined;
+    return (typeof scalars_build === 'function' ? scalars_build.call(manager) : undefined) ?? (manager?.['scalarData'] as ArrayLike<number> | undefined);
+  }
+
+  /**
+   * Reads the Z slice count from volume `dimensions`, falling back to `total`.
+   *
+   * @param dimensions - Volume dimensions tuple.
+   * @param total - Total series slice count fallback.
+   * @returns Slice count along Z.
+   */
+  private slabDimK_read(dimensions: number[] | undefined, total: number): number {
+    return dimensions?.[2] ?? total;
+  }
+
+  /**
+   * Picks the zero-based starting slice index for a slab of depth `dimK`.
+   *
+   * @param dimK - Number of slices along Z.
+   * @returns Clamped zero-based slice index.
+   */
+  private slabStart_pick(dimK: number): number {
+    return Math.max(0, Math.min((this.slice > 0 ? this.slice : (this.startAt || 1)) - 1, dimK - 1));
+  }
+
+  /**
+   * Mounts the slab render element onto `field`.
+   *
+   * @param field - The host field element.
+   * @returns The mounted viewport element.
+   */
+  private slabGrid_mount(field: HTMLElement): HTMLDivElement {
+    const element: HTMLDivElement = document.createElement('div');
+    element.className = 'image-viewport image-viewport-render';
+    const grid: HTMLElement = document.createElement('div');
+    grid.className = 'image-render';
+    grid.appendChild(element);
+    field.appendChild(grid);
+    return element;
+  }
+
+  /**
+   * Updates slice state, progress, readout, console note, and regard once the slab scene is open.
+   *
+   * @param startK - Zero-based starting slice index.
+   * @param dimK - Total slices along Z.
+   * @param started - Performance timestamp when the slab build began.
+   */
+  private slabLoaded_announce(startK: number, dimK: number, started: number): void {
+    this.slice = startK + 1;
+    this.primary = null;
+    this.host.progress_set(null);
+    this.host.readout_set(`SLAB \u00b7 z ${String(startK + 1)} / ${String(dimK)}`);
+    this.host.note(`image: slab up in ${String(Math.round(performance.now() - started))} ms`);
+    const path: string = this.pathByImageId.get(this.imageIds[startK] ?? '') ?? '';
+    if (path !== '') this.host.regard(path);
+  }
+
+  /**
    * SLAB: a crisp acquisition slice sweeping through a ghost of the volume.
    *
    * The scene is vtk's own, not a Cornerstone viewport: a `vtkImageSlice`
@@ -1066,56 +1152,36 @@ export class CornerstoneEngine implements ImageEngine {
     // vtkImageData for the scene, so nothing Cornerstone renders is touched.
     const engineId: string = `${this.engineId_get()}-slab-${engineSerial++}`;
     const volumeId: string = `cornerstoneStreamingImageVolume:${engineId}`;
-    if (core.cache.getVolume(volumeId) !== undefined) {
-      try { core.cache.removeVolumeLoadObject(volumeId); } catch { /* not loaded */ }
-    }
-    this.volumeIds.add(volumeId);
-    const volume = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
-    await (volume as { load: () => Promise<void> | void }).load();
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
+    this.volumeSlot_prepare(core, volumeId);
+    const volume: unknown = await core.volumeLoader.createAndCacheVolume(volumeId, { imageIds: this.imageIds });
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
+    await ((volume as Record<string, () => unknown>)['load']?.());
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
     const volAny = volume as unknown as {
       voxelManager?: { getCompleteScalarDataArray?: () => ArrayLike<number>; scalarData?: ArrayLike<number> };
       dimensions?: number[]; spacing?: number[]; origin?: number[]; direction?: number[];
     };
     // Without a viewport the voxel manager has not materialized its array;
     // getCompleteScalarDataArray() builds it from the cached frames.
-    const sd: ArrayLike<number> | undefined = volAny.voxelManager?.getCompleteScalarDataArray?.() ?? volAny.voxelManager?.scalarData;
-    const dimK: number = volAny.dimensions?.[2] ?? total;
+    const sd: ArrayLike<number> | undefined = this.slabScalars_read(volAny);
+    const dimK: number = this.slabDimK_read(volAny.dimensions, total);
     if (sd === undefined || volAny.dimensions === undefined) {
       this.host.progress_set(null);
       this.host.readout_set('SLAB: could not read the volume');
       return true;
     }
     const imageData = this.slabImage_make(sd, volAny, volAny.dimensions);
-    const startK: number = Math.max(0, Math.min((this.slice > 0 ? this.slice : (this.startAt || 1)) - 1, dimK - 1));
-    const element: HTMLDivElement = document.createElement('div');
-    element.className = 'image-viewport image-viewport-render';
-    const grid: HTMLElement = document.createElement('div');
-    grid.className = 'image-render';
-    grid.appendChild(element);
-    this.field.appendChild(grid);
+    const startK: number = this.slabStart_pick(dimK);
+    const element: HTMLDivElement = this.slabGrid_mount(this.field);
     // The wait ends as soon as the build has been replaced: an element taken off the field never has a size.
     for (let i = 0; i < 60 && element.offsetWidth === 0 && !this.build_replaced(began); i++) {
-      await new Promise<void>((resolve): void => { requestAnimationFrame((): void => resolve()); });
+      await new Promise<void>((resolve): void => { requestAnimationFrame((): void => { resolve(); }); });
     }
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
     const { slabScene_open } = await import('./slabScene.js');
     // Let go, or replaced, while the scene's code was fetched: no scene is opened on an element that is
     // no longer on the field.
-    if (this.build_replaced(began)) {
-      this.volume_release(volumeId);
-      return false;
-    }
+    if (this.build_replaced(began)) { this.volume_release(volumeId); return false; }
     this.slabScene = slabScene_open(element, {
       imageData,
       range: this.slabRange,
@@ -1125,13 +1191,7 @@ export class CornerstoneEngine implements ImageEngine {
       ghost: this.ghostLevel,
       onSweep: (k: number): void => this.slabSwept(k, dimK),
     });
-    this.slice = startK + 1;
-    this.primary = null;
-    this.host.progress_set(null);
-    this.host.readout_set(`SLAB \u00b7 z ${startK + 1} / ${dimK}`);
-    this.host.note(`image: slab up in ${Math.round(performance.now() - started)} ms`);
-    const path: string = this.imageIds[startK] !== undefined ? (this.pathByImageId.get(this.imageIds[startK] ?? '') ?? '') : '';
-    if (path !== '') this.host.regard(path);
+    this.slabLoaded_announce(startK, dimK, started);
     return true;
   }
 

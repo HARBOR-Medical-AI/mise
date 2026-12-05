@@ -27,8 +27,10 @@ interface ProbeVolumeData {
 interface ProbeImage {
   rows: number;
   columns: number;
-  slope: number;
-  intercept: number;
+  /** Rescale slope, when present on the cached image. */
+  slope?: number;
+  /** Rescale intercept, when present on the cached image. */
+  intercept?: number;
   preScale?: { scaled?: boolean };
   getPixelData: () => ArrayLike<number>;
 }
@@ -91,6 +93,92 @@ export class CornerstoneProbe {
   }
 
   /**
+   * Reads the current slice pixel value under `world` on a stack viewport and
+   * formats the probe readout line.
+   *
+   * @param core - Cornerstone's core library.
+   * @param imageId - The current stack image id.
+   * @param slice - The one-based slice number.
+   * @param world - The world point under the pointer.
+   * @param unit - The modality unit suffix (`' HU'` or `''`).
+   * @returns The formatted readout line, or null off the image.
+   */
+  private stackReading_read(
+    core: Cornerstone,
+    imageId: string,
+    slice: number,
+    world: [number, number, number],
+    unit: string,
+  ): string | null {
+    const image: ProbeImage | undefined = core.cache.getImage(imageId);
+    const coords = core.utilities.worldToImageCoords(imageId, world);
+    if (image === undefined || coords === undefined) return null;
+    const i: number = Math.floor(coords[0]);
+    const j: number = Math.floor(coords[1]);
+    if (i < 0 || j < 0 || i >= image.columns || j >= image.rows) return null;
+    const pixels: ArrayLike<number> = image.getPixelData();
+    const samples: number = Math.max(1, Math.round(pixels.length / (image.rows * image.columns)));
+    const raw: number | undefined = pixels[(j * image.columns + i) * samples];
+    const value: number | undefined = this.pixelValue_scale(image, raw);
+    const formatted: string = value === undefined || Number.isNaN(value) ? '—' : `${String(Math.round(value * 10) / 10)}${unit}`;
+    return `X ${String(i)}  Y ${String(j)}  ·  SLICE ${String(slice)}  ·  ${formatted}`;
+  }
+
+  /**
+   * Scales a raw pixel sample by the image's slope and intercept unless it is
+   * already pre-scaled.
+   *
+   * @param image - The cached image metadata.
+   * @param raw - The raw pixel value, or undefined.
+   * @returns The scaled pixel value, or undefined.
+   */
+  private pixelValue_scale(image: ProbeImage, raw: number | undefined): number | undefined {
+    if (raw === undefined) return undefined;
+    if (image.preScale?.scaled === true) return raw;
+    return raw * (image.slope ?? 1) + (image.intercept ?? 0);
+  }
+
+  /**
+   * Reads the volume voxel under `world` on an MPR orthographic viewport and
+   * formats the probe readout line.
+   *
+   * @param core - Cornerstone's core library.
+   * @param data - The MPR viewport's volume data.
+   * @param world - The world point under the pointer.
+   * @param unit - The modality unit suffix (`' HU'` or `''`).
+   * @returns The formatted readout line, or null off the volume.
+   */
+  private volumeReading_read(
+    core: Cornerstone,
+    data: ProbeVolumeData | undefined,
+    world: [number, number, number],
+    unit: string,
+  ): string | null {
+    if (data?.imageData === undefined || data.voxelManager === undefined) return null;
+    const ijk: number[] = (core.utilities.transformWorldToIndex(data.imageData, world) as number[]).map((v: number): number => Math.round(v));
+    const [i = 0, j = 0, k = 0] = ijk;
+    const [w = 0, h = 0, d = 0] = data.dimensions;
+    if (this.ijk_outOfBounds(i, j, k, w, h, d)) return null;
+    const value: unknown = data.voxelManager.getAtIJKPoint([i, j, k]);
+    return `X ${String(i)}  Y ${String(j)}  Z ${String(k)}  ·  ${typeof value === 'number' ? `${String(Math.round(value * 10) / 10)}${unit}` : '—'}`;
+  }
+
+  /**
+   * Whether voxel indices `(i, j, k)` lie outside volume dimensions `(w, h, d)`.
+   *
+   * @param i - Voxel X index.
+   * @param j - Voxel Y index.
+   * @param k - Voxel Z index.
+   * @param w - Volume X dimension.
+   * @param h - Volume Y dimension.
+   * @param d - Volume Z dimension.
+   * @returns True when `(i, j, k)` is out of bounds.
+   */
+  private ijk_outOfBounds(i: number, j: number, k: number, w: number, h: number, d: number): boolean {
+    return i < 0 || j < 0 || k < 0 || i >= w || j >= h || k >= d;
+  }
+
+  /**
    * The probe's line for a pointer over one viewport, or null off the image.
    *
    * A stack reads its current image's pixels; an MPR plane reads the volume
@@ -114,28 +202,12 @@ export class CornerstoneProbe {
     // answers getCurrentImageId, so the method alone cannot tell them apart.
     if (element.classList.contains('image-viewport-stack')) {
       const imageId: string = viewport.getCurrentImageId?.() ?? '';
-      const image: ProbeImage | undefined = core.cache.getImage(imageId) as unknown as ProbeImage | undefined;
-      const coords: [number, number] | undefined = core.utilities.worldToImageCoords(imageId, world) as [number, number] | undefined;
-      if (image === undefined || coords === undefined) return null;
-      const i: number = Math.floor(coords[0]);
-      const j: number = Math.floor(coords[1]);
-      if (i < 0 || j < 0 || i >= image.columns || j >= image.rows) return null;
-      const pixels: ArrayLike<number> = image.getPixelData();
-      const samples: number = Math.max(1, Math.round(pixels.length / (image.rows * image.columns)));
-      const raw: number | undefined = pixels[(j * image.columns + i) * samples];
-      const value: number | undefined = raw === undefined ? undefined : (image.preScale?.scaled === true ? raw : raw * (image.slope ?? 1) + (image.intercept ?? 0));
       const slice: number = typeof viewport.getCurrentImageIdIndex === 'function' ? (viewport.getCurrentImageIdIndex() ?? 0) + 1 : 1;
-      return `X ${i}  Y ${j}  ·  SLICE ${slice}  ·  ${value === undefined || Number.isNaN(value) ? '—' : `${Math.round(value * 10) / 10}${unit}`}`;
+      return this.stackReading_read(core, imageId, slice, world, unit);
     }
     // An MPR plane: the volume the plane samples, at the world point.
     const data: ProbeVolumeData | undefined = typeof viewport.getImageData === 'function' ? viewport.getImageData() : undefined;
-    if (data?.imageData === undefined || data.voxelManager === undefined) return null;
-    const ijk: number[] = (core.utilities.transformWorldToIndex(data.imageData, world) as number[]).map((v: number): number => Math.round(v));
-    const [i = 0, j = 0, k = 0] = ijk;
-    const [w = 0, h = 0, d = 0] = data.dimensions;
-    if (i < 0 || j < 0 || k < 0 || i >= w || j >= h || k >= d) return null;
-    const value: unknown = data.voxelManager.getAtIJKPoint([i, j, k]);
-    return `X ${i}  Y ${j}  Z ${k}  ·  ${typeof value === 'number' ? `${Math.round(value * 10) / 10}${unit}` : '—'}`;
+    return this.volumeReading_read(core, data, world, unit);
   }
 
   public probe_disarm(): void {
