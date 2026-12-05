@@ -51,6 +51,8 @@ if (!built) {
       if (process.exitCode === 7) console.log('CAPTURE_PRESERVED_7');
       await run_capture(['__definitely_not_a_command__', '-s']);
       if (process.exitCode === 7) console.log('CAPTURE_FAIL_PRESERVED_7');
+      await run_capture(['connect', 'not-a-valid-url', '-s']);
+      if (process.exitCode === 7) console.log('CAPTURE_CONNECT_PRESERVED_7');
       console.log('ALL_OK');
       realExit(0);
     `;
@@ -88,6 +90,7 @@ if (!built) {
     expect(out).toContain('MARK4');
     expect(out).toContain('CAPTURE_PRESERVED_7');
     expect(out).toContain('CAPTURE_FAIL_PRESERVED_7');
+    expect(out).toContain('CAPTURE_CONNECT_PRESERVED_7');
     expect(out).not.toContain('CommanderError');
     expect(out).toContain('ALL_OK');
     expect(out).not.toContain('UNEXPECTED_EXIT');

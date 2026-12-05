@@ -59,11 +59,11 @@ it('ignores corrupt, wrong-identity, and malformed checkpoints without changing 
   expect((await listCheckpoint_restore(identity, root)).restored).toBe(false);
   expect(cache.cache_get('/keep')).not.toBeNull();
 
-  await writeFile(path, JSON.stringify({ schemaVersion: 1, identity: 'other', writtenAt: new Date().toISOString(), entries: [] }));
+  await writeFile(path, JSON.stringify({ schemaVersion: 2, identity: 'other', writtenAt: new Date().toISOString(), entries: [] }));
   expect((await listCheckpoint_restore(identity, root)).reason).toBe('incompatible listing checkpoint');
 
   await writeFile(path, JSON.stringify({
-    schemaVersion: 1, identity, writtenAt: new Date().toISOString(),
+    schemaVersion: 2, identity, writtenAt: new Date().toISOString(),
     entries: [{ path: 'relative', data: [], timestamp: 1, dirty: false, ttl: 10 }],
   }));
   expect((await listCheckpoint_restore(identity, root)).reason).toBe('incompatible listing checkpoint');
@@ -92,7 +92,7 @@ it('the watcher coalesces a burst and spaces writes by the floor without droppin
 
 it('the default checkpoint path lives under the user cache home, keyed but never naming the identity', () => {
   const path: string = listCheckpointPath_get(identity);
-  expect(path).toMatch(/\/chell\/vfs\/listings-[0-9a-f]{16}-v1\.json$/);
+  expect(path).toMatch(/\/chell\/vfs\/listings-[0-9a-f]{16}-v2\.json$/);
   expect(path).not.toContain('cube.example.org');
 });
 

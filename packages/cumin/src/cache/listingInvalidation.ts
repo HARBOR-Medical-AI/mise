@@ -63,8 +63,9 @@ function pending_flush(): string[] {
   const marked: string[] = [];
   for (const path of cache.paths_get()) {
     const resolved: string | undefined = cache.resolvedPath_get(path);
-    const feedID: number | null = path_extractFeedID(path) ?? (resolved !== undefined ? path_extractFeedID(resolved) : null);
-    const isFeedPath: boolean = feedID !== null && feeds.has(feedID);
+    const displayFeedID: number | null = path_extractFeedID(path);
+    const resolvedFeedID: number | null = resolved !== undefined ? path_extractFeedID(resolved) : null;
+    const isFeedPath: boolean = (displayFeedID !== null && feeds.has(displayFeedID)) || (resolvedFeedID !== null && feeds.has(resolvedFeedID));
     const isParentPath: boolean = parents.has(path) || (resolved !== undefined && parents.has(resolved));
     if (!isFeedPath && !isParentPath) continue;
     cache.cache_markDirty(path);
@@ -130,8 +131,9 @@ export function listingsForFeeds_drop(feedIDs: readonly number[]): string[] {
   const removed: string[] = [];
   for (const path of cache.paths_get()) {
     const resolved: string | undefined = cache.resolvedPath_get(path);
-    const feedID: number | null = path_extractFeedID(path) ?? (resolved !== undefined ? path_extractFeedID(resolved) : null);
-    if (feedID === null || !gone.has(feedID)) continue;
+    const displayFeedID: number | null = path_extractFeedID(path);
+    const resolvedFeedID: number | null = resolved !== undefined ? path_extractFeedID(resolved) : null;
+    if ((displayFeedID === null || !gone.has(displayFeedID)) && (resolvedFeedID === null || !gone.has(resolvedFeedID))) continue;
     cache.cache_invalidate(path);
     removed.push(path);
   }

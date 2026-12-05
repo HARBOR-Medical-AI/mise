@@ -13,7 +13,7 @@ import { login_render, logout_render } from "../views/connect.js";
 import { ConnectOptions } from "@fnndsc/salsa";
 import { CLIoptions } from "../utils/cli.js";
 import chalk from "chalk";
-import { chiliErrLog, chiliLog } from "../screen/output.js";
+import { chiliErrLog, chiliExitCode_note, chiliLog } from "../screen/output.js";
 
 /**
  * Sets up the 'connect' and 'logout' commands for the CLI program.
@@ -42,7 +42,7 @@ export function connectCommand_setup(program: Command): void {
         chiliLog(login_render(false, url, user));
         const msg: string = error instanceof Error ? error.message : String(error);
         chiliErrLog(chalk.red(`Error: ${msg}`));
-        process.exitCode = 1;
+        chiliExitCode_note(1);
       }
     });
 
