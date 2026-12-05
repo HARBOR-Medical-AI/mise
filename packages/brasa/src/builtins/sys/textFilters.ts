@@ -430,6 +430,49 @@ const TAIL_GRAMMAR = {
 const FOLLOW_NOTE: string = 'tail: -f: a ChRIS file or a pipe is not followed; its last lines are shown once';
 
 /**
+ * Formats the refusal message when `head` or `tail` is given an invalid `-n` or `-c` count.
+ *
+ * @param command - `'head'` or `'tail'`.
+ * @param bytes - Whether `-c` was used instead of `-n`.
+ * @param raw - The invalid count string as typed.
+ * @returns The refusal string.
+ */
+function endsCount_refusal(command: 'head' | 'tail', bytes: boolean, raw: string): string {
+  const flag: string = bytes ? '-c' : '-n';
+  const unit: string = bytes ? 'byte' : 'line';
+  const hint: string = command === 'head' ? ' (-N: all but the last N)' : ` (+N: from ${unit} N)`;
+  return `${command}: ${flag} takes a number${hint}, not '${raw}'`;
+}
+
+/** Parsed sign and numeric count for `head` or `tail`. */
+interface EndsSignCount {
+  /** Leading sign character (`'+'`, `'-'`, or `''`). */
+  sign: string;
+  /** Parsed non-negative integer count, or null when invalid. */
+  n: number | null;
+  /** Whether the sign is accepted by the active command. */
+  signTaken: boolean;
+}
+
+/**
+ * Splits a `head`/`tail` count token into its optional leading sign (`'+'` or `'-'`)
+ * and unsigned numeric body, and checks whether the command accepts that sign.
+ *
+ * @param command - `'head'` or `'tail'`.
+ * @param raw - The raw count string.
+ * @returns The sign, parsed non-negative integer (or null), and whether the sign is valid for `command`.
+ */
+function endsSignCount_parse(
+  command: 'head' | 'tail',
+  raw: string,
+): EndsSignCount {
+  const sign: string = raw.startsWith('-') || raw.startsWith('+') ? raw[0] : '';
+  const n: number | null = count_parse(sign === '' ? raw : raw.slice(1));
+  const signTaken: boolean = sign === '' || (command === 'head' && sign === '-') || (command === 'tail' && sign === '+');
+  return { sign, n, signTaken };
+}
+
+/**
  * Reads `head`'s or `tail`'s count: N, and for head -N, for tail +N, of
  * lines (-n) or bytes (-c).
  *
@@ -441,15 +484,9 @@ const FOLLOW_NOTE: string = 'tail: -f: a ChRIS file or a pipe is not followed; i
 function endsAsk_read(command: 'head' | 'tail', lines: string | undefined, bytes: string | undefined): AskRead<EndsAsk> {
   if (lines !== undefined && bytes !== undefined) return { refused: `${command}: -n and -c do not mix; take one` };
   const raw: string | undefined = bytes ?? lines;
-  const flag: string = bytes !== undefined ? '-c' : '-n';
   if (raw === undefined) return { ask: { count: 10, butLast: false, fromLine: false, bytes: false } };
-  const sign: string = raw.startsWith('-') || raw.startsWith('+') ? raw[0] as string : '';
-  const n: number | null = count_parse(sign === '' ? raw : raw.slice(1));
-  const signTaken: boolean = sign === '' || (command === 'head' && sign === '-') || (command === 'tail' && sign === '+');
-  if (n === null || !signTaken) {
-    const unit: string = bytes !== undefined ? 'byte' : 'line';
-    return { refused: `${command}: ${flag} takes a number${command === 'head' ? ' (-N: all but the last N)' : ` (+N: from ${unit} N)`}, not '${raw}'` };
-  }
+  const { sign, n, signTaken } = endsSignCount_parse(command, raw);
+  if (n === null || !signTaken) return { refused: endsCount_refusal(command, bytes !== undefined, raw) };
   return { ask: { count: n, butLast: command === 'head' && sign === '-', fromLine: command === 'tail' && sign === '+', bytes: bytes !== undefined } };
 }
 

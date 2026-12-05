@@ -119,6 +119,7 @@ cuminMock_install(() => ({
   },
 }));
 
+const mockCatchupStatus = jest.fn(() => ({ queued: 0, running: false }));
 const mockBackfillStatus = jest.fn(() => ({ pages: 0, read: 0, running: false }));
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   context_getSingle: contextGetSingle_mock,
@@ -138,7 +139,7 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   procTopology_warmup: procTopologyWarmup_mock,
   procTopology_retry: procTopologyRetry_mock,
   procTopology_status: jest.fn(() => ({ ...mockTopologyStatus })),
-  procTopologyCatchup_status: jest.fn(() => ({ queued: 0, running: false })),
+  procTopologyCatchup_status: mockCatchupStatus,
   procPipelineBackfill_status: mockBackfillStatus,
 }));
 
@@ -365,6 +366,39 @@ describe('proc warm-up policy', () => {
     mockTopologyStatus = { state: 'failed', failure: 'connection lost' };
     envelope = await proc_words(['stat']);
     expect(envelope.rendered).toContain('failed: connection lost');
+
+    mockTopologyStatus = { state: 'failed' };
+    expect((await proc_words([' jobs', 'list'].map((s) => s.trim()))).renderedErr).toContain('failed to warm.');
+    expect((await proc_words(['stat'])).rendered).toContain('failed');
+
+    mockTopologyStatus = { state: 'running' };
+    mockWarmup = { loaded: 25, total: 100, active: true };
+    procTopologyAwait_mock.mockRejectedValueOnce('raw string failure');
+    expect((await proc_words(['jobs', 'list', '--force'])).renderedErr).toContain('raw string failure');
+  });
+
+  it('reports catchup, checkpoint, missing user, invalid feed ID, missing feed, errored jobs and unloaded topology in proc stat', async () => {
+    contextGetSingle_mock.mockResolvedValueOnce({ user: undefined as unknown as string });
+    mockCatchupStatus.mockReturnValueOnce({ queued: 2, running: true });
+    mockLifecycle = { state: 'current', checkpointAt: '2026-07-16T00:00:00Z' };
+    const withRunningCatchup = await proc_words(['stat']);
+    expect(withRunningCatchup.rendered).toContain('3 feed(s) landing');
+    expect(withRunningCatchup.rendered).toContain('2026-07-16T00:00:00Z');
+
+    mockCatchupStatus.mockReturnValueOnce({ queued: 1, running: false });
+    expect((await proc_words(['stat'])).rendered).toContain('1 feed(s) landing');
+
+    expect((await proc_words(['stat', 'not-a-feed'])).renderedErr).toContain("invalid feed ID 'not-a-feed'");
+    expect((await proc_words(['stat', 'feed_999'])).renderedErr).toContain('feed_999 not in cache');
+
+    mockFeeds = [{
+      id: 7, title: 'errored', ownerUsername: 'me', public: false,
+      creationDate: '', finishedJobs: 0, erroredJobs: 2, startedJobs: 0,
+      scheduledJobs: 0, cancelledJobs: 0, createdJobs: 0,
+    }];
+    mockCache.topologyLoaded_has.mockReturnValueOnce(false);
+    const notLoaded = await proc_words(['stat', 'feed_7']);
+    expect(notLoaded.rendered).toContain('not loaded');
   });
 
   it('refuses partial results when a previous sweep failed before force waits', async () => {
@@ -768,6 +802,13 @@ describe('proc layout', () => {
     expect(badPlaces.renderedErr).toContain('node ids to [x, y, z]');
     const notJson = await proc_words(['layout', 'put', 'galaxy', '{nope']);
     expect(notJson.status).toBe('error');
+    const extraOp = await proc_words(['layout', 'galaxy', 'extra']);
+    expect(extraOp.status).toBe('error');
+    expect(extraOp.renderedErr).toContain("unexpected operand 'extra'");
+    const missingPutArgs = await proc_words(['layout', 'put']);
+    expect(missingPutArgs.status).toBe('error');
+    const missingPlaces = await proc_words(['layout', 'put', 'galaxy']);
+    expect(missingPlaces.status).toBe('error');
     process.exitCode = 0;
   });
 });

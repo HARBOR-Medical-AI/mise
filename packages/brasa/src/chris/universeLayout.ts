@@ -178,14 +178,14 @@ export async function universeLayouts_warm(feeds: () => ReadonlyArray<LandedFeed
     for (const layout of UNIVERSE_LAYOUTS.filter((l: UniverseLayout): boolean => l !== 'data')) {
       if (await procLayout_get(layout) !== null) continue;
       try {
-        if (await universeLayout_lay(layout, feeds(), run)) laid += 1;
+        laid += (await universeLayout_lay(layout, feeds(), run)) ? 1 : 0;
       } catch (error: unknown) {
         layoutFailure_note(layout, error);
       }
     }
     await procDataFacts_settled();
     try {
-      if (await universeLayout_lay('data', feeds(), run)) laid += 1;
+      laid += (await universeLayout_lay('data', feeds(), run)) ? 1 : 0;
     } catch (error: unknown) {
       layoutFailure_note('data', error);
     }

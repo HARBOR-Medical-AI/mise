@@ -297,6 +297,64 @@ export function grepMatcher_build(ask: GrepAsk): ((text: string) => boolean) | {
 }
 
 /**
+ * Collects the ancestor rows of `row` by walking `parent` references in `byKey`.
+ *
+ * @param row - The starting row.
+ * @param byKey - Lookup map of rows by their answer key.
+ * @returns The ordered chain of ancestor rows.
+ */
+function rowAncestors_collect(row: AnswerRow, byKey: ReadonlyMap<string, AnswerRow>): AnswerRow[] {
+  const chain: AnswerRow[] = [];
+  let parent: AnswerRow | undefined = row.parent === undefined ? undefined : byKey.get(row.parent);
+  while (parent !== undefined && !chain.includes(parent)) {
+    chain.push(parent);
+    parent = parent.parent === undefined ? undefined : byKey.get(parent.parent);
+  }
+  return chain;
+}
+
+/**
+ * Adds a row and all of its ancestors to the kept key set.
+ *
+ * @param kept - The mutable set of kept row keys.
+ * @param row - The row to keep.
+ * @param byKey - Lookup map of rows by their answer key.
+ */
+function rowWithAncestors_keep(kept: Set<string>, row: AnswerRow, byKey: ReadonlyMap<string, AnswerRow>): void {
+  kept.add(answerRow_key(row));
+  for (const parent of rowAncestors_collect(row, byKey)) kept.add(answerRow_key(parent));
+}
+
+/**
+ * Populates the kept-row key set under inverted (`-v`) matching: uncaught
+ * leaf rows keep their ancestor groups, and childless top-level groups stay
+ * when not caught.
+ *
+ * @param kept - The mutable set of kept row keys.
+ * @param rows - The listing's rows, in order.
+ * @param caught - Predicate testing whether a row or an ancestor matched.
+ * @param hasChildren - Set of row keys that appear as another row's `parent`.
+ * @param byKey - Lookup map of rows by their answer key.
+ */
+function invertedRows_keep(
+  kept: Set<string>,
+  rows: ReadonlyArray<AnswerRow>,
+  caught: (row: AnswerRow) => boolean,
+  hasChildren: ReadonlySet<string>,
+  byKey: ReadonlyMap<string, AnswerRow>,
+): void {
+  for (const row of rows) {
+    if (caught(row) || hasChildren.has(answerRow_key(row))) continue;
+    rowWithAncestors_keep(kept, row, byKey);
+  }
+  // A group with no rows of its own stays when it is not caught.
+  for (const row of rows) {
+    const key: string = answerRow_key(row);
+    if (!caught(row) && !hasChildren.has(key) && row.parent === undefined) kept.add(key);
+  }
+}
+
+/**
  * Which rows a grep keeps of a listing: a matching row with its parents, a
  * matched group with all its rows; under -v the matching rows (and a
  * matched group's rows) go, and a group stays while any of its rows does.
@@ -308,37 +366,17 @@ export function grepMatcher_build(ask: GrepAsk): ((text: string) => boolean) | {
  */
 export function listingRows_grep(rows: ReadonlyArray<AnswerRow>, matches: (text: string) => boolean, invert: boolean): AnswerRow[] {
   const byKey: Map<string, AnswerRow> = new Map(rows.map((row: AnswerRow): [string, AnswerRow] => [answerRow_key(row), row]));
-  const ancestors = (row: AnswerRow): AnswerRow[] => {
-    const chain: AnswerRow[] = [];
-    let parent: AnswerRow | undefined = row.parent === undefined ? undefined : byKey.get(row.parent);
-    while (parent !== undefined && !chain.includes(parent)) {
-      chain.push(parent);
-      parent = parent.parent === undefined ? undefined : byKey.get(parent.parent);
-    }
-    return chain;
-  };
   const hit = (row: AnswerRow): boolean => matches(row.text ?? row.label);
   // A row is caught by its own match or a matched group above it.
-  const caught = (row: AnswerRow): boolean => hit(row) || ancestors(row).some(hit);
+  const caught = (row: AnswerRow): boolean => hit(row) || rowAncestors_collect(row, byKey).some(hit);
   const hasChildren: Set<string> = new Set(rows.flatMap((row: AnswerRow): string[] => (row.parent === undefined ? [] : [row.parent])));
   const kept: Set<string> = new Set();
   if (!invert) {
     for (const row of rows) {
-      if (!caught(row)) continue;
-      kept.add(answerRow_key(row));
-      for (const parent of ancestors(row)) kept.add(answerRow_key(parent));
+      if (caught(row)) rowWithAncestors_keep(kept, row, byKey);
     }
   } else {
-    for (const row of rows) {
-      if (caught(row) || hasChildren.has(answerRow_key(row))) continue;
-      kept.add(answerRow_key(row));
-      for (const parent of ancestors(row)) kept.add(answerRow_key(parent));
-    }
-    // A group with no rows of its own stays when it is not caught.
-    for (const row of rows) {
-      const key: string = answerRow_key(row);
-      if (!caught(row) && !hasChildren.has(key) && row.parent === undefined) kept.add(key);
-    }
+    invertedRows_keep(kept, rows, caught, hasChildren, byKey);
   }
   return rows.filter((row: AnswerRow): boolean => kept.has(answerRow_key(row)));
 }
@@ -415,6 +453,135 @@ interface GrepAnswer {
 }
 
 /**
+ * Appends only the non-empty matching parts of each line (`grep -o`) to `out`.
+ *
+ * @param lines - The source lines.
+ * @param every - Global RegExp matching the pattern.
+ * @param prefix - Line prefix formatter.
+ * @param out - Output lines accumulator.
+ */
+function onlyMatching_append(
+  lines: readonly string[],
+  every: RegExp,
+  prefix: (at: number, mark: string) => string,
+  out: string[],
+): void {
+  lines.forEach((line: string, at: number): void => {
+    for (const match of line.matchAll(every)) {
+      if (match[0] !== '') out.push(`${prefix(at, ':')}${match[0]}`);
+    }
+  });
+}
+
+/**
+ * Computes which line indices in a source should be shown when including `-B` and `-A` context lines.
+ *
+ * @param hits - Per-line match flags.
+ * @param before - Number of lines of leading context.
+ * @param after - Number of lines of trailing context.
+ * @returns Boolean mask of lines to print.
+ */
+function contextLines_mark(hits: readonly boolean[], before: number, after: number): boolean[] {
+  const shown: boolean[] = hits.map((): boolean => false);
+  hits.forEach((hit: boolean, at: number): void => {
+    if (!hit) return;
+    for (let near: number = Math.max(0, at - before); near <= Math.min(hits.length - 1, at + after); near++) {
+      shown[near] = true;
+    }
+  });
+  return shown;
+}
+
+/**
+ * Appends matched and context lines for one source to `out`, inserting `--` between non-adjacent groups.
+ *
+ * @param lines - The source lines.
+ * @param hits - Per-line match flags.
+ * @param shown - Per-line visibility mask including context.
+ * @param grouped - Whether `--` group separators are active.
+ * @param printedAny - Whether any line has been printed across prior sources.
+ * @param prefix - Line prefix formatter.
+ * @param out - Output lines accumulator.
+ * @returns True if any line has been printed after processing this source.
+ */
+function contextLines_append(
+  lines: readonly string[],
+  hits: readonly boolean[],
+  shown: readonly boolean[],
+  grouped: boolean,
+  printedAny: boolean,
+  prefix: (at: number, mark: string) => string,
+  out: string[],
+): boolean {
+  let printed: boolean = printedAny;
+  let last: number = -2;
+  lines.forEach((line: string, at: number): void => {
+    if (!shown[at]) return;
+    if (grouped && printed && at !== last + 1) out.push('--');
+    out.push(`${prefix(at, hits[at] === true ? ':' : '-')}${line}`);
+    printed = true;
+    last = at;
+  });
+  return printed;
+}
+
+/**
+ * Returns the display name for a text filter source (`'(standard input)'` for stdin).
+ *
+ * @param name - The source name, or `'-'` / `null` for standard input.
+ * @returns The display name.
+ */
+function sourceName_display(name: string | null): string {
+  return name === '-' || name === null ? '(standard input)' : name;
+}
+
+/**
+ * Formats the filename and line-number prefix for a matched or context line in `grep`.
+ *
+ * @param name - Display name of the source.
+ * @param named - Whether to include the source name prefix.
+ * @param lineNumber - Whether `-n` line numbering is active.
+ * @param at - Zero-based line index.
+ * @param mark - Separator character (`':'` for matches, `'-'` for context).
+ * @returns The formatted line prefix.
+ */
+function linePrefix_format(
+  name: string,
+  named: boolean,
+  lineNumber: boolean | undefined,
+  at: number,
+  mark: string,
+): string {
+  return `${named ? `${name}${mark}` : ''}${lineNumber ? `${at + 1}${mark}` : ''}`;
+}
+
+/**
+ * Resolves the before/after context line counts and whether `--` group separators
+ * are needed between non-contiguous match windows.
+ *
+ * @param layout - The grep output layout options.
+ * @returns The resolved `before` and `after` counts and `grouped` flag.
+ */
+function contextWindow_resolve(layout: GrepLayout): [number, number, boolean] {
+  const after: number = layout.after ?? layout.context ?? 0;
+  const before: number = layout.before ?? layout.context ?? 0;
+  const grouped: boolean = (after > 0 || before > 0) && !layout.onlyMatching;
+  return [before, after, grouped];
+}
+
+/**
+ * Formats the match-count output line for `grep -c`.
+ *
+ * @param name - Display name of the source.
+ * @param named - Whether to prefix the count with the source name.
+ * @param kept - Number of selected lines in the source.
+ * @returns The formatted count line.
+ */
+function countLine_format(name: string, named: boolean, kept: number): string {
+  return named ? `${name}:${kept}` : String(kept);
+}
+
+/**
  * The lines a grep over text writes for its sources, as GNU grep writes
  * them: `name:` before each line when named, `N:` under -n (`-` for a
  * context line), `--` between groups apart under -A, -B or -C; -l the
@@ -435,43 +602,27 @@ interface GrepAnswer {
 export function textSources_grep(
   expression: RegExp, ask: GrepAsk, layout: GrepLayout, sources: ReadonlyArray<FilterSource>, named: boolean,
 ): GrepAnswer {
-  const after: number = layout.after ?? layout.context ?? 0;
-  const before: number = layout.before ?? layout.context ?? 0;
-  const grouped: boolean = (after > 0 || before > 0) && !layout.onlyMatching;
+  const [before, after, grouped] = contextWindow_resolve(layout);
   const every: RegExp = new RegExp(expression.source, `${expression.flags.replace('g', '')}g`);
   const out: string[] = [];
   let selected: number = 0;
   let printedAny: boolean = false;
   for (const source of sources) {
-    const name: string = source.name === '-' || source.name === null ? '(standard input)' : source.name;
+    const name: string = sourceName_display(source.name);
     const lines: string[] = lines_split(source.text);
     const hits: boolean[] = lines.map((line: string): boolean => expression.test(line) !== ask.invert);
     const kept: number = hits.filter((hit: boolean): boolean => hit).length;
     selected += kept;
     if (layout.filesWithMatches) { if (kept > 0) out.push(name); continue; }
-    if (ask.count) { out.push(named ? `${name}:${kept}` : String(kept)); continue; }
-    const prefix = (at: number, mark: string): string => `${named ? `${name}${mark}` : ''}${layout.lineNumber ? `${at + 1}${mark}` : ''}`;
+    if (ask.count) { out.push(countLine_format(name, named, kept)); continue; }
+    const prefix = (at: number, mark: string): string => linePrefix_format(name, named, layout.lineNumber, at, mark);
     if (layout.onlyMatching) {
       // Under -v the kept lines are those with no match: no part to show.
-      if (ask.invert) continue;
-      lines.forEach((line: string, at: number): void => {
-        for (const match of line.matchAll(every)) if (match[0] !== '') out.push(`${prefix(at, ':')}${match[0]}`);
-      });
+      if (!ask.invert) onlyMatching_append(lines, every, prefix, out);
       continue;
     }
-    const shown: boolean[] = lines.map((): boolean => false);
-    hits.forEach((hit: boolean, at: number): void => {
-      if (!hit) return;
-      for (let near: number = Math.max(0, at - before); near <= Math.min(lines.length - 1, at + after); near++) shown[near] = true;
-    });
-    let last: number = -2;
-    lines.forEach((line: string, at: number): void => {
-      if (!shown[at]) return;
-      if (grouped && printedAny && at !== last + 1) out.push('--');
-      out.push(`${prefix(at, hits[at] === true ? ':' : '-')}${line}`);
-      printedAny = true;
-      last = at;
-    });
+    const shown: boolean[] = contextLines_mark(hits, before, after);
+    printedAny = contextLines_append(lines, hits, shown, grouped, printedAny, prefix, out);
   }
   return { text: lines_join(out), selected };
 }

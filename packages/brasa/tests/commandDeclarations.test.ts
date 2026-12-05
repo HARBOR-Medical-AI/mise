@@ -300,6 +300,40 @@ describe('a bare command with options of its own', () => {
     expect(await refusal_get(bareCommand, '--nosuch')).toBe("pile: unrecognized option '--nosuch'; usage: pile [-v] [[--all] [--limit <n>] | list [--all] | inspect]");
     expect(await refusal_get(bareCommand, '--limit 5 list')).toBe("pile: list: option '--limit' is not one list takes; usage: pile list [--all]");
     expect(await refusal_get(bareCommand, '--limit 0')).toContain("invalid argument '0' for '--limit' (at least 1)");
+
+    const shortBare = command_declare({
+      name: 'spile',
+      grammar: {
+        operands: [{ name: 'topOp', kind: 'word', optional: true, summary: 't' }],
+        bare: { summary: 'Bare', options: { shortOnly: { short: 's', summary: 's' }, keyOnly: { summary: 'k' } } },
+        subcommands: { list: { summary: 'List', operands: [{ name: 'subOp', kind: 'word', optional: true, summary: 's' }] } },
+      },
+      help: { summary: 'S', description: 'S' },
+      handler: async (): Promise<CommandEnvelope> => ({ status: 'ok', rendered: '' }),
+    });
+    expect(await refusal_get(shortBare, '-s list')).toContain("option '-s' is not one list takes");
+    expect(await line_parse(shortBare, '-- list')).toMatchObject({ ok: true, args: { subcommand: null, operands: { topOp: 'list' } } });
+    expect(await declaredWord_complete(shortBare, [], 'l')).toEqual(['list']);
+    const askShortAndRepeat = command_declare({
+      name: 'askcmd',
+      grammar: {
+        options: {
+          repAsk: { short: 'r', asks: true, repeat: true, summary: 'r', value: { name: 'v', kind: 'int' } },
+          optVal: { long: 'opt', summary: 'o', value: { name: 'v', kind: 'int', optional: true } },
+          shortVal: { short: 'q', summary: 'q', value: { name: 'v', kind: 'int' } },
+          bareVal: { summary: 'b', value: { name: 'v', kind: 'int' } },
+          fam: { summary: 'f', family: { pattern: /^node\./, placeholder: '<node.field>' }, value: { name: 'v', kind: 'int' } },
+        },
+      },
+      help: { summary: 'A', description: 'A' },
+      handler: async (): Promise<CommandEnvelope> => ({ status: 'ok', rendered: '' }),
+    });
+    const parsedRepAsk = await line_parse(askShortAndRepeat, '-r');
+    expect(parsedRepAsk.ok && parsedRepAsk.args.options['repAsk']).toEqual([]);
+    expect(await refusal_get(askShortAndRepeat, '-q x')).toContain("for '-q'");
+    expect(await declaredWord_complete(askShortAndRepeat, ['--opt'], '')).toEqual([]);
+    expect(await declaredWord_complete(askShortAndRepeat, ['--node.x', '1'], '')).toEqual([]);
+    expect(await declaredWord_complete(askShortAndRepeat, ['--node.x'], '')).toEqual([]);
   });
 
   it('completes its own options while no subcommand is typed, and the subcommand\'s after it', async () => {
@@ -368,6 +402,16 @@ describe('the registry holds one record per declared command', () => {
     const declared = commandDeclaration_get('expr');
     expect(declared !== undefined && declaration_isParsed(declared)).toBe(false);
     expect(await declaredWord_complete(declared as NonNullable<typeof declared>, [], 'x')).toEqual(['x-done']);
+    commands_register({
+      declarations: [{
+        name: 'expr-nocomp', grammar: 'expression',
+        help: { usage: 'expr-nocomp', summary: 'No complete', description: 'No complete.' },
+        holds: [],
+        handler: async (): Promise<CommandEnvelope> => ({ status: 'ok', rendered: '' }),
+      }],
+    });
+    const noComp = commandDeclaration_get('expr-nocomp');
+    expect(await declaredWord_complete(noComp as NonNullable<typeof noComp>, [], 'x')).toEqual([]);
   });
 });
 

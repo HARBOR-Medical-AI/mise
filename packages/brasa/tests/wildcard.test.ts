@@ -205,4 +205,34 @@ describe('shellWords_expand() over typed words', () => {
     mockVfsList.mockResolvedValue({ ok: false });
     expect((await values_expand('*.txt literal')).ok).toBe(false);
   });
+
+  it('handles root wildcard patterns, duplicate item names, non-container intermediate entries, and thrown errors', async () => {
+    mockVfsList.mockImplementation(async (dir: string) => {
+      if (dir === '/') return { ok: true, value: [{ name: 'dup', type: 'link' }, { name: 'dup', type: 'dir' }] };
+      return { ok: false };
+    });
+    const rootWild = await values_expand('/*');
+    expect(rootWild.ok && rootWild.value).toEqual(['/dup', '/dup']);
+
+    // Intermediate link that fails to list is skipped (not a container), while container failure returns Err
+    const linkSkip = await values_expand('/dup/child*');
+    expect(linkSkip.ok).toBe(false);
+    mockVfsList.mockImplementation(async (dir: string) => {
+      if (dir === '/') return { ok: true, value: [{ name: 'lnk', type: 'link' }] };
+      return { ok: false };
+    });
+    const onlyLink = await values_expand('/*/child*');
+    expect(onlyLink.ok && onlyLink.value).toEqual(['/*/child*']);
+
+    // Unclosed bracket word has pathnameExpansion=true in tokenizer but hasMagic()=false in Minimatch
+    mockVfsList.mockResolvedValueOnce({ ok: true, value: [{ name: 'review[', type: 'file' }, { name: 'other', type: 'file' }] });
+    const unclosedBracket = await values_expand('review[');
+    expect(unclosedBracket.ok && unclosedBracket.value).toEqual(['review[']);
+
+    // Thrown Error and non-Error in wildcardMatches_expand
+    mockGetCWD.mockRejectedValueOnce(new Error('cwd error'));
+    expect((await values_expand('*.txt')).ok).toBe(false);
+    mockGetCWD.mockRejectedValueOnce('string cwd error');
+    expect((await values_expand('*.txt')).ok).toBe(false);
+  });
 });

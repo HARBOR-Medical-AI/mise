@@ -241,6 +241,81 @@ class ShellWordBuilder {
 }
 
 /**
+ * Appends a leading `@` index reference or `$` variable reference when the
+ * slice of `line` at `index` matches either grammar.
+ *
+ * @param word - The shell word builder being populated.
+ * @param line - The raw command line input.
+ * @param index - The current character offset in `line`.
+ * @param inSingle - Whether the scanner is inside single quotes.
+ * @param inDouble - Whether the scanner is inside double quotes.
+ * @returns The number of characters consumed when a reference matched, or 0.
+ */
+function referenceToken_tryAppend(
+  word: ShellWordBuilder,
+  line: string,
+  index: number,
+  inSingle: boolean,
+  inDouble: boolean,
+): number {
+  const char: string = line[index];
+  // An index into the session's last answer, unless it stands in quotes.
+  // Only at the START of a word: `user@host` is not an index, and neither
+  // is an email address in a tag value.
+  if (char === '@' && !inSingle && !inDouble && !word.begun) {
+    const rest: string = line.slice(index);
+    const match: RegExpMatchArray | null = rest.match(INDEX_PATTERN);
+    if (match !== null) {
+      word.reference_append(`@${match[1]}`, match[0], false);
+      return match[0].length;
+    }
+  }
+
+  // A reference, unless it stands in single quotes, where a `$` is text —
+  // which is what makes a quoted DICOM value or a literal price safe.
+  if (char === '$' && !inSingle) {
+    const rest: string = line.slice(index);
+    const match: RegExpMatchArray | null = rest.match(REFERENCE_PATTERN);
+    if (match !== null) {
+      word.reference_append(match[1] ?? match[2], match[0], inDouble);
+      return match[0].length;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Processes a non-escape, non-quote-delimiter character during shell word tokenization.
+ *
+ * @param word - The shell word builder being populated.
+ * @param line - The raw command line input.
+ * @param index - The current character offset in `line`.
+ * @param inSingle - Whether the scanner is inside single quotes.
+ * @param inDouble - Whether the scanner is inside double quotes.
+ * @returns The number of additional characters consumed after `index`.
+ */
+function wordChar_consume(
+  word: ShellWordBuilder,
+  line: string,
+  index: number,
+  inSingle: boolean,
+  inDouble: boolean,
+): number {
+  const char: string = line[index];
+  if (!inSingle && !inDouble && /\s/.test(char)) {
+    word.word_finish();
+    return 0;
+  }
+  const consumed: number = referenceToken_tryAppend(word, line, index, inSingle, inDouble);
+  if (consumed > 0) {
+    return consumed - 1;
+  }
+  word.character_append(char, inSingle || inDouble);
+  return 0;
+}
+
+/**
  * Tokenizes a line while preserving quote and escape provenance for globbing.
  *
  * @param line - Raw command line input.
@@ -281,37 +356,7 @@ export function shellWords_tokenize(line: string): ShellWord[] {
       continue;
     }
 
-    if (!inSingle && !inDouble && /\s/.test(char)) {
-      word.word_finish();
-      continue;
-    }
-
-    // An index into the session's last answer, unless it stands in quotes.
-    // Only at the START of a word: `user@host` is not an index, and neither
-    // is an email address in a tag value.
-    if (char === '@' && !inSingle && !inDouble && !word.begun) {
-      const rest: string = line.slice(i);
-      const match: RegExpMatchArray | null = rest.match(INDEX_PATTERN);
-      if (match !== null) {
-        word.reference_append(`@${match[1]}`, match[0], false);
-        i += match[0].length - 1;
-        continue;
-      }
-    }
-
-    // A reference, unless it stands in single quotes, where a `$` is text —
-    // which is what makes a quoted DICOM value or a literal price safe.
-    if (char === '$' && !inSingle) {
-      const rest: string = line.slice(i);
-      const match: RegExpMatchArray | null = rest.match(REFERENCE_PATTERN);
-      if (match !== null) {
-        word.reference_append(match[1] ?? match[2], match[0], inDouble);
-        i += match[0].length - 1;
-        continue;
-      }
-    }
-
-    word.character_append(char, inSingle || inDouble);
+    i += wordChar_consume(word, line, i, inSingle, inDouble);
   }
 
   word.word_finish();
@@ -338,6 +383,74 @@ export type ReferenceResolver = (name: string) => Promise<ReferenceValue>;
 export type ReferenceExpansion =
   | { ok: true; words: ShellWord[] }
   | { ok: false; missing: string };
+
+/**
+ * Formats an unresolved reference back into its source notation (`@handle` or `${name}`).
+ *
+ * @param ref - The reference identifier.
+ * @returns The source representation of the reference.
+ */
+function unresolvedReference_render(ref: string): string {
+  // As written: an index is its own sigil, a name its `${…}`.
+  return ref.startsWith('@') ? ref : `\${${ref}}`;
+}
+
+/**
+ * Checks whether a word's segments consist of a single unquoted reference.
+ *
+ * @param segments - The segments composing the shell word.
+ * @returns True when the word is a single bare reference.
+ */
+function wordIsLoneReference_check(segments: readonly ShellSegment[]): boolean {
+  return segments.length === 1 && segments[0].ref !== null && !segments[0].quoted;
+}
+
+/**
+ * Applies a resolved reference value to the running word accumulator, returning
+ * `null` when the reference is missing and `unresolvedStands` is false.
+ *
+ * @param ref - The reference name.
+ * @param held - The resolved reference value, or null if missing.
+ * @param lone - Whether the word is a single bare reference.
+ * @param unresolvedStands - Whether to leave unresolved references as written.
+ * @param rendered - Running rendered string for the word.
+ * @param split - Multi-word split array when a lone reference expands to multiple values.
+ * @returns Updated `[rendered, split]` tuple, or `null` when expansion must refuse.
+ */
+function resolvedSegment_apply(
+  ref: string,
+  held: ReferenceValue,
+  lone: boolean,
+  unresolvedStands: boolean,
+  rendered: string,
+  split: string[] | null,
+): [string, string[] | null] | null {
+  if (held === null) {
+    if (!unresolvedStands) return null;
+    return [rendered + unresolvedReference_render(ref), split];
+  }
+  if (lone && held.values.length !== 1) return [rendered, held.values];
+  return [rendered + held.values.join(' '), split];
+}
+
+/**
+ * Appends the expanded word(s) of a segmented shell word to `expanded`.
+ *
+ * @param expanded - Destination array of expanded shell words.
+ * @param rendered - Joined text when the word remains a single operand.
+ * @param split - Separate values when a lone bare reference expanded into a list, or null.
+ */
+function expandedWord_append(
+  expanded: ShellWord[],
+  rendered: string,
+  split: readonly string[] | null,
+): void {
+  if (split !== null) {
+    for (const value of split) expanded.push(shellWord_literal(value));
+    return;
+  }
+  expanded.push(shellWord_literal(rendered));
+}
 
 /**
  * Resolves the references in a line's words, respecting how they were quoted.
@@ -370,28 +483,19 @@ export async function shellWords_referencesExpand(
 
     // A word that is nothing but one bare reference is the list case: it may
     // leave as several operands. Anything else joins into one word.
-    const lone: boolean = segments.length === 1 && segments[0].ref !== null && !segments[0].quoted;
+    const lone: boolean = wordIsLoneReference_check(segments);
     let rendered: string = '';
     let split: string[] | null = null;
 
     for (const segment of segments) {
       if (segment.ref === null) { rendered += segment.text; continue; }
       const held: ReferenceValue = await resolve(segment.ref);
-      if (held === null) {
-        if (!unresolvedStands) return { ok: false, missing: segment.ref };
-        // As written: an index is its own sigil, a name its `${…}`.
-        rendered += segment.ref.startsWith('@') ? segment.ref : `\${${segment.ref}}`;
-        continue;
-      }
-      if (lone && held.values.length !== 1) { split = held.values; continue; }
-      rendered += held.values.join(' ');
+      const next = resolvedSegment_apply(segment.ref, held, lone, unresolvedStands, rendered, split);
+      if (next === null) return { ok: false, missing: segment.ref };
+      [rendered, split] = next;
     }
 
-    if (split !== null) {
-      for (const value of split) expanded.push(shellWord_literal(value));
-      continue;
-    }
-    expanded.push(shellWord_literal(rendered));
+    expandedWord_append(expanded, rendered, split);
   }
 
   return { ok: true, words: expanded };

@@ -81,6 +81,20 @@ function token_isAssignedFlag(token: string): boolean {
 }
 
 /**
+ * Validates the subject name following an `as` keyword in an operand clause.
+ *
+ * @param name - The token immediately following `as`.
+ * @param previousValue - The path operand preceding `as`.
+ * @returns The validated subject name.
+ * @throws {OperandRefusal} When `name` is missing, starts with `-`, or contains path components.
+ */
+function asClauseName_validate(name: string | undefined, previousValue: string): string {
+  if (name === undefined || name.startsWith('-')) throw new OperandRefusal(`as needs a name after ${previousValue}`);
+  if (name.includes('/') || name === '.' || name === '..') throw new OperandRefusal(`as ${name}: a subject's name is one word with no /, since it becomes a folder`);
+  return name;
+}
+
+/**
  * Splits a line's words into its operand clauses and the plugin's rest.
  *
  * Operands are the leading words that are not flags; the first bare flag
@@ -108,9 +122,7 @@ export function operandTokens_split(args: readonly string[]): OperandTokens {
     if (token_isAssignedFlag(token)) { rest.push(token); assigned.push(token); index++; continue; }
     const previous = clauses[clauses.length - 1];
     if (token === 'as' && previous !== undefined && previous.kind === 'path') {
-      const name: string | undefined = args[index + 1];
-      if (name === undefined || name.startsWith('-')) throw new OperandRefusal(`as needs a name after ${previous.value}`);
-      if (name.includes('/') || name === '.' || name === '..') throw new OperandRefusal(`as ${name}: a subject's name is one word with no /, since it becomes a folder`);
+      const name: string = asClauseName_validate(args[index + 1], previous.value);
       clauses.push({ kind: 'as', name });
       index += 2;
       continue;
@@ -152,6 +164,113 @@ export async function pathKind_read(resolved: string): Promise<PathKind> {
   return entry_isFolder(entry) ? 'directory' : 'file';
 }
 
+/** A file operand paired with its resolved CFS path prior to subject closure. */
+interface PendingFileOperand {
+  /** The operand word as typed on the command line. */
+  typed: string;
+  /** The resolved absolute CFS path. */
+  resolved: string;
+}
+
+/**
+ * Appends a named or stem-derived subject to the subjects list, refusing duplicate subject names.
+ *
+ * @param subjects - The accumulated subjects list.
+ * @param name - The subject's folder name.
+ * @param named - Whether `as` explicitly named the subject.
+ * @param files - The files belonging to this subject.
+ * @throws {OperandRefusal} When another subject already has `name`.
+ */
+function operandSubject_append(
+  subjects: OperandSubject[],
+  name: string,
+  named: boolean,
+  files: ReadonlyArray<PendingFileOperand>,
+): void {
+  const taken: OperandSubject | undefined = subjects.find((one: OperandSubject): boolean => one.name === name);
+  if (taken !== undefined) {
+    throw new OperandRefusal(`two subjects would be called ${name}: ${taken.typed.join(' ')} and ${files.map((one): string => one.typed).join(' ')}; name one with as`);
+  }
+  subjects.push({ name, named, typed: files.map((one): string => one.typed), files: files.map((one): string => one.resolved) });
+}
+
+/**
+ * Closes the pending file operands into one explicitly named subject or one subject per file stem.
+ *
+ * @param subjects - The accumulated subjects list.
+ * @param pending - The pending file operands since the last `as`.
+ * @param name - The explicit `as` name, or null for stem-derived subjects.
+ */
+function pendingSubjects_close(
+  subjects: OperandSubject[],
+  pending: ReadonlyArray<PendingFileOperand>,
+  name: string | null,
+): void {
+  if (name !== null) {
+    operandSubject_append(subjects, name, true, pending);
+    return;
+  }
+  for (const file of pending) {
+    operandSubject_append(subjects, subjectStem_derive(file.resolved), false, [file]);
+  }
+}
+
+/**
+ * Applies an `as <name>` clause by refusing when only directories precede it or closing pending files under `name`.
+ *
+ * @param name - The explicit subject name from the `as` clause.
+ * @param subjects - Closed file subjects accumulated so far.
+ * @param pending - Pending file operands awaiting subject closure.
+ * @param directories - Directory operands accumulated so far.
+ * @param typed - All path operands as typed so far.
+ * @throws {OperandRefusal} When a directory is already named with no pending files.
+ */
+function asClause_apply(
+  name: string,
+  subjects: OperandSubject[],
+  pending: ReadonlyArray<PendingFileOperand>,
+  directories: readonly string[],
+  typed: readonly string[],
+): void {
+  if (directories.length > 0 && pending.length === 0) {
+    throw new OperandRefusal(`${typed[typed.length - 1]} is a directory, and a tree is already named: as names a file's subject`);
+  }
+  pendingSubjects_close(subjects, pending, name);
+}
+
+/**
+ * Records a resolved path operand into `directories` or `pending` after checking missing-path and directory/file mixing rules.
+ *
+ * @param value - The path operand as typed.
+ * @param resolved - The resolved absolute CFS path.
+ * @param kind - What stands at `resolved` on CFS.
+ * @param subjects - Closed file subjects accumulated so far.
+ * @param pending - Pending file operands awaiting subject closure.
+ * @param directories - Directory operands accumulated so far.
+ * @param typed - All path operands as typed so far.
+ * @throws {OperandRefusal} When the path is missing or mixes directories and files.
+ */
+function pathKind_record(
+  value: string,
+  resolved: string,
+  kind: PathKind,
+  subjects: readonly OperandSubject[],
+  pending: PendingFileOperand[],
+  directories: string[],
+  typed: string[],
+): void {
+  // A pattern the shell could not expand arrives as typed: it matched nothing.
+  if (kind === 'missing') throw new OperandRefusal(`${value}: ${/[*?[\]]/.test(value) ? 'no match' : 'no such file or directory'}`);
+  typed.push(value);
+  if (kind === 'directory') {
+    if (subjects.length > 0 || pending.length > 0) throw new OperandRefusal(`${value}: a directory and files do not mix; a directory is the whole input`);
+    directories.push(resolved);
+    return;
+  }
+  if (directories.length > 0) throw new OperandRefusal(`${value}: a directory and files do not mix; ${typed[0]} is the whole input`);
+  pending.push({ typed: value, resolved });
+}
+
 /**
  * Reads a line's operands against CFS: which are directories, which files,
  * and the subjects the files make.
@@ -168,44 +287,25 @@ export async function operands_read(args: readonly string[], kind_read: PathKind
   // A word with `=` and no `/` is an assignment, the plugin's; when a file of
   // that name stands there, the line most likely meant the file.
   for (const word of assigned) {
-    if (await kind_read(await path_resolve(word)) !== 'missing') throw new OperandRefusal(`${word} reads as an assignment; write ./${word} for the file`);
+    if (await kind_read(await path_resolve(word)) !== 'missing') {
+      throw new OperandRefusal(`${word} reads as an assignment; write ./${word} for the file`);
+    }
   }
   const subjects: OperandSubject[] = [];
-  let pending: Array<{ typed: string; resolved: string }> = [];
+  let pending: PendingFileOperand[] = [];
   const directories: string[] = [];
   const typed: string[] = [];
-  const subject_add = (name: string, named: boolean, files: Array<{ typed: string; resolved: string }>): void => {
-    const taken: OperandSubject | undefined = subjects.find((one: OperandSubject): boolean => one.name === name);
-    if (taken !== undefined) throw new OperandRefusal(`two subjects would be called ${name}: ${taken.typed.join(' ')} and ${files.map((one): string => one.typed).join(' ')}; name one with as`);
-    subjects.push({ name, named, typed: files.map((one): string => one.typed), files: files.map((one): string => one.resolved) });
-  };
-  // `as` makes one subject of the files since the last `as`; without it,
-  // each file is its own subject, named by its stem.
-  const subject_close = (name: string | null): void => {
-    if (name !== null) subject_add(name, true, pending);
-    else for (const file of pending) subject_add(subjectStem_derive(file.resolved), false, [file]);
-    pending = [];
-  };
   for (const clause of clauses) {
     if (clause.kind === 'as') {
-      if (directories.length > 0 && pending.length === 0) throw new OperandRefusal(`${typed[typed.length - 1]} is a directory, and a tree is already named: as names a file's subject`);
-      subject_close(clause.name);
+      asClause_apply(clause.name, subjects, pending, directories, typed);
+      pending = [];
       continue;
     }
     const resolved: string = await path_resolve(clause.value);
     const kind: PathKind = await kind_read(resolved);
-    // A pattern the shell could not expand arrives as typed: it matched nothing.
-    if (kind === 'missing') throw new OperandRefusal(`${clause.value}: ${/[*?[\]]/.test(clause.value) ? 'no match' : 'no such file or directory'}`);
-    typed.push(clause.value);
-    if (kind === 'directory') {
-      if (subjects.length > 0 || pending.length > 0) throw new OperandRefusal(`${clause.value}: a directory and files do not mix; a directory is the whole input`);
-      directories.push(resolved);
-      continue;
-    }
-    if (directories.length > 0) throw new OperandRefusal(`${clause.value}: a directory and files do not mix; ${typed[0]} is the whole input`);
-    pending.push({ typed: clause.value, resolved });
+    pathKind_record(clause.value, resolved, kind, subjects, pending, directories, typed);
   }
-  subject_close(null);
+  pendingSubjects_close(subjects, pending, null);
   return { directory: directories[0] ?? null, directories, subjects, typed, rest };
 }
 

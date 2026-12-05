@@ -235,6 +235,53 @@ export async function place_find(fetchFn: WeatherFetch, name: string): Promise<W
 }
 
 /**
+ * Builds the `WeatherNow` current-conditions snapshot from an Open-Meteo `current` block.
+ *
+ * @param current - The `current` block from the Open-Meteo forecast response.
+ * @returns The validated current weather conditions.
+ * @throws {Error} When `current`, `temperature_2m`, or `weather_code` is missing.
+ */
+function currentConditions_read(current: ForecastAnswer['current']): WeatherNow {
+  const temperature: number | null = number_read(current?.temperature_2m);
+  const code: number | null = number_read(current?.weather_code);
+  if (current === undefined || temperature === null || code === null) {
+    throw new Error('open-meteo answered without current conditions');
+  }
+  return {
+    time: string_read(current.time),
+    temperature,
+    apparent: number_read(current.apparent_temperature) ?? temperature,
+    humidity: number_read(current.relative_humidity_2m) ?? 0,
+    code,
+    condition: condition_resolve(code),
+    windSpeed: number_read(current.wind_speed_10m) ?? 0,
+    windDirection: compass_convertFromDegrees(number_read(current.wind_direction_10m) ?? 0),
+  };
+}
+
+/**
+ * Extracts the daily forecast rows from an Open-Meteo `daily` block.
+ *
+ * @param daily - The `daily` block from the Open-Meteo forecast response.
+ * @returns The valid daily forecast entries.
+ */
+function dailyForecast_read(daily: ForecastAnswer['daily']): WeatherDay[] {
+  const dates: unknown[] = Array.isArray(daily?.time) ? daily.time : [];
+  const highs: unknown[] = Array.isArray(daily?.temperature_2m_max) ? daily.temperature_2m_max : [];
+  const lows: unknown[] = Array.isArray(daily?.temperature_2m_min) ? daily.temperature_2m_min : [];
+  const codes: unknown[] = Array.isArray(daily?.weather_code) ? daily.weather_code : [];
+  const forecast: WeatherDay[] = [];
+  for (let i: number = 0; i < dates.length; i++) {
+    const high: number | null = number_read(highs[i]);
+    const low: number | null = number_read(lows[i]);
+    const dayCode: number | null = number_read(codes[i]);
+    if (high === null || low === null || dayCode === null) continue;
+    forecast.push({ date: string_read(dates[i]), low, high, code: dayCode, condition: condition_resolve(dayCode) });
+  }
+  return forecast;
+}
+
+/**
  * Fetches the conditions at a place.
  *
  * @param fetchFn - The fetch to go through.
@@ -263,34 +310,8 @@ export async function report_fetch(
     `forecast_days=${days}`,
   ].join('&');
   const answer: ForecastAnswer = (await json_fetch(fetchFn, `${FORECAST_URL}?${query}`)) as ForecastAnswer;
-  const current = answer.current;
-  const temperature: number | null = number_read(current?.temperature_2m);
-  const code: number | null = number_read(current?.weather_code);
-  if (current === undefined || temperature === null || code === null) {
-    throw new Error('open-meteo answered without current conditions');
-  }
-  const now: WeatherNow = {
-    time: string_read(current.time),
-    temperature,
-    apparent: number_read(current.apparent_temperature) ?? temperature,
-    humidity: number_read(current.relative_humidity_2m) ?? 0,
-    code,
-    condition: condition_resolve(code),
-    windSpeed: number_read(current.wind_speed_10m) ?? 0,
-    windDirection: compass_convertFromDegrees(number_read(current.wind_direction_10m) ?? 0),
-  };
-  const dates: unknown[] = Array.isArray(answer.daily?.time) ? answer.daily.time : [];
-  const highs: unknown[] = Array.isArray(answer.daily?.temperature_2m_max) ? answer.daily.temperature_2m_max : [];
-  const lows: unknown[] = Array.isArray(answer.daily?.temperature_2m_min) ? answer.daily.temperature_2m_min : [];
-  const codes: unknown[] = Array.isArray(answer.daily?.weather_code) ? answer.daily.weather_code : [];
-  const forecast: WeatherDay[] = [];
-  for (let i: number = 0; i < dates.length; i++) {
-    const high: number | null = number_read(highs[i]);
-    const low: number | null = number_read(lows[i]);
-    const dayCode: number | null = number_read(codes[i]);
-    if (high === null || low === null || dayCode === null) continue;
-    forecast.push({ date: string_read(dates[i]), low, high, code: dayCode, condition: condition_resolve(dayCode) });
-  }
+  const now: WeatherNow = currentConditions_read(answer.current);
+  const forecast: WeatherDay[] = dailyForecast_read(answer.daily);
   return { place, units: celsius ? 'C' : 'F', now, days: forecast };
 }
 

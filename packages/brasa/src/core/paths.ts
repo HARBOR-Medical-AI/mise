@@ -81,12 +81,128 @@ export interface StorePathOptions {
 }
 
 /**
- * Where a path lives in the backend's store: the one answer every reader
- * and lister asks before it goes to the dispatcher.
+ * Checks whether `candidate` stands under a virtual mount on `dispatcher`.
  *
- * The session's namespace first (`~`, a relative path), then, hop by hop,
- * whatever stands in the way: a mount that stands for a store folder hands
- * back the store path (`/proc/jobs/…/data/…` is the job's output folder and
+ * @param dispatcher - The VFS dispatcher.
+ * @param candidate - The path to check.
+ * @returns True when `dispatcher` reports `candidate` as virtual.
+ */
+function dispatcher_isMounted(dispatcher: VFSDispatcher, candidate: string): boolean {
+  // A dispatcher that cannot say where its mounts are holds none.
+  return typeof dispatcher.path_isVirtual === 'function' && dispatcher.path_isVirtual(candidate);
+}
+
+/** Next hop to take while resolving a store path, or `'done'` when no async hop can run. */
+type StoreHopAction =
+  | 'done'
+  | {
+    /** Virtual mount resolution hop. */
+    kind: 'mount';
+    /** Virtual mount provider whose `storePath_resolve` hook is defined. */
+    mount: VFSProvider;
+  }
+  | {
+    /** Physical store link-following hop. */
+    kind: 'links';
+    /** Backend physical link follower. */
+    link_follow: (path: string) => Promise<string>;
+  };
+
+/**
+ * Classifies the next hop for `at` against `dispatcher` and `link_follow`, returning
+ * `'done'` synchronously when no mount hook or link follower applies.
+ *
+ * @param dispatcher - The VFS dispatcher.
+ * @param link_follow - The backend's physical link follower, if enabled.
+ * @param at - The current path.
+ * @returns The hop action to execute, or `'done'`.
+ */
+function hopAction_classify(
+  dispatcher: VFSDispatcher,
+  link_follow: ((path: string) => Promise<string>) | undefined,
+  at: string,
+): StoreHopAction {
+  if (dispatcher_isMounted(dispatcher, at)) {
+    const mount: VFSProvider = dispatcher.provider_get(at);
+    if (mount.storePath_resolve === undefined) return 'done';
+    return { kind: 'mount', mount };
+  }
+  if (link_follow === undefined) return 'done';
+  return { kind: 'links', link_follow };
+}
+
+/**
+ * Executes one virtual-mount hop via `mount.storePath_resolve` and returns the new path,
+ * or `null` when the mount failed, returned `null`, or left `at` unchanged.
+ *
+ * @param mount - Virtual mount provider.
+ * @param at - The path before the hop.
+ * @returns The new store path, or `null` when no hop occurred.
+ */
+async function mountedHop_resolve(
+  mount: VFSProvider,
+  at: string,
+): Promise<string | null> {
+  let mapped: Result<string | null> | undefined;
+  try {
+    mapped = await mount.storePath_resolve?.(at);
+  } catch {
+    return null;
+  }
+  if (mapped === undefined || !mapped.ok || mapped.value === null || mapped.value === at) return null;
+  return mapped.value;
+}
+
+/**
+ * Follows backend store links on `at`, draining any intermediate error-stack entries.
+ *
+ * @param links - The backend's physical link follower.
+ * @param at - The current path.
+ * @returns The followed path, or `at` when link resolution fails or throws.
+ */
+async function linkHop_follow(links: (path: string) => Promise<string>, at: string): Promise<string> {
+  // A walk that cannot follow a link (one that fails, or throws) leaves
+  // the path as it was; what it noted on the way is not the read's
+  // reason, which the read gives.
+  const mark: number = errorStack.checkpoint_mark();
+  let followed: string = at;
+  try {
+    followed = await links(at);
+  } catch {
+    // The path stands as asked.
+  }
+  errorStack.checkpoint_drain(mark);
+  return followed;
+}
+
+/**
+ * Checks whether a link-followed path has reached a terminal store location
+ * (either unchanged or not landing under another virtual mount).
+ *
+ * @param dispatcher - The VFS dispatcher.
+ * @param followed - The path after following store links.
+ * @param at - The path before following store links.
+ * @returns True when no further mount hop is needed.
+ */
+function followed_isTerminal(dispatcher: VFSDispatcher, followed: string, at: string): boolean {
+  return followed === at || !dispatcher_isMounted(dispatcher, followed);
+}
+
+/**
+ * Returns the backend's physical link follower unless disabled by `options.links === false`.
+ *
+ * @param options - Store path resolution options.
+ * @returns The link follower function, or undefined.
+ */
+function physicalLinks_get(options: StorePathOptions): ((path: string) => Promise<string>) | undefined {
+  return options.links === false ? undefined : backendInstalled_get()?.vfs?.path_physical;
+}
+
+/**
+ * Resolves a path to where the store keeps its data.
+ *
+ * A virtual mount maps its paths into the store (`/proc` maps a `data` path
+ * to the job's output folder in `/home`, a `/proc/tags` entry to the feed and
  * the rest of the path in it), and the backend follows the store's own links
  * on a store path (ChRIS: `.chrislink`s at any depth). A link may land
  * under another mount, and a mount's answer may pass through links, so the
@@ -118,36 +234,18 @@ export async function storePath_resolve(inputPath: string, options: StorePathOpt
     return path.posix.join(parent, path.posix.basename(at));
   }
   const dispatcher: VFSDispatcher = vfsDispatcher_get();
-  const links: ((path: string) => Promise<string>) | undefined = options.links === false ? undefined : backendInstalled_get()?.vfs?.path_physical;
-  // A dispatcher that cannot say where its mounts are holds none.
-  const mounted = (candidate: string): boolean => typeof dispatcher.path_isVirtual === 'function' && dispatcher.path_isVirtual(candidate);
+  const link_follow: ((path: string) => Promise<string>) | undefined = physicalLinks_get(options);
   for (let hop: number = 0; hop < STORE_HOPS_MAX; hop++) {
-    if (mounted(at)) {
-      const mount: VFSProvider = dispatcher.provider_get(at);
-      if (mount.storePath_resolve === undefined) return at;
-      let mapped: Result<string | null>;
-      try {
-        mapped = await mount.storePath_resolve(at);
-      } catch {
-        return at;
-      }
-      if (!mapped.ok || mapped.value === null || mapped.value === at) return at;
-      at = mapped.value;
+    const step: StoreHopAction = hopAction_classify(dispatcher, link_follow, at);
+    if (step === 'done') return at;
+    if (step.kind === 'mount') {
+      const next: string | null = await mountedHop_resolve(step.mount, at);
+      if (next === null) return at;
+      at = next;
       continue;
     }
-    if (links === undefined) return at;
-    // A walk that cannot follow a link (one that fails, or throws) leaves
-    // the path as it was; what it noted on the way is not the read's
-    // reason, which the read gives.
-    const mark: number = errorStack.checkpoint_mark();
-    let followed: string = at;
-    try {
-      followed = await links(at);
-    } catch {
-      // The path stands as asked.
-    }
-    errorStack.checkpoint_drain(mark);
-    if (followed === at || !mounted(followed)) return followed;
+    const followed: string = await linkHop_follow(step.link_follow, at);
+    if (followed_isTerminal(dispatcher, followed, at)) return followed;
     at = followed;
   }
   return at;

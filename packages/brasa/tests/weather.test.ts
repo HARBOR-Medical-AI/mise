@@ -147,7 +147,7 @@ describe('builtin_weather', () => {
     expect(asked).toHaveLength(0);
   });
 
-  it('renders a report without a region or country', () => {
+  it('renders a report without a region or country, and handles sparse or missing forecast fields', async () => {
     const report: WeatherReport = {
       place: { name: 'Atlantis', region: '', country: '', latitude: 0, longitude: 0, timezone: 'UTC' },
       units: 'C',
@@ -155,5 +155,23 @@ describe('builtin_weather', () => {
       days: [],
     };
     expect(report_render(report).split('\n')[0]).toBe('Atlantis · 2026-01-01 00:00');
+
+    // Missing current conditions
+    const noCurrent = await builtin_weather([], fetch_stub({ 'https://geocoding-api.open-meteo.com/': GEOCODE_BOSTON, 'https://api.open-meteo.com/': {} }));
+    expect(noCurrent.status).toBe('error');
+    expect(noCurrent.rendered).toContain('open-meteo answered without current conditions');
+
+    // Sparse current and daily fields (missing optional apparent/humidity/wind, missing daily arrays, null entries in daily)
+    const sparseForecast = {
+      current: { time: '2026-09-21T14:00', temperature_2m: 15, weather_code: 0 },
+      daily: { time: ['2026-09-21', '2026-09-22'], temperature_2m_max: [20, null], temperature_2m_min: [10, 5], weather_code: [0, 1] },
+    };
+    const sparse = await builtin_weather([], fetch_stub({ 'https://geocoding-api.open-meteo.com/': GEOCODE_BOSTON, 'https://api.open-meteo.com/': sparseForecast }));
+    expect(sparse.status).toBe('ok');
+    expect((sparse.model?.data as WeatherReport).days).toHaveLength(1);
+
+    const noDaily = await builtin_weather([], fetch_stub({ 'https://geocoding-api.open-meteo.com/': GEOCODE_BOSTON, 'https://api.open-meteo.com/': { current: { time: '2026-09-21T14:00', temperature_2m: 15, weather_code: 0 } } }));
+    expect(noDaily.status).toBe('ok');
+    expect((noDaily.model?.data as WeatherReport).days).toEqual([]);
   });
 });

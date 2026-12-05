@@ -28,4 +28,10 @@ describe('executableArguments_parse', () => {
     expect(executableArguments_parse(['feed_title=Brain MRI', 'cpu_limit=2']))
       .toEqual({ feed_title: 'Brain MRI', cpu_limit: 2 });
   });
+
+  it('refuses a bare value without an option, an empty --=value option name, and a bare -- token', () => {
+    expect(() => executableArguments_parse(['plain'])).toThrow('Unexpected value without an option: plain');
+    expect(() => executableArguments_parse(['--=val'])).toThrow('Invalid option: --=val');
+    expect(() => executableArguments_parse(['--'])).toThrow('Invalid option: --');
+  });
 });

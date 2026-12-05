@@ -13,6 +13,41 @@ export interface FeedTotals {
   wallSeconds?: number;
 }
 
+/** Running accumulator of byte and timestamp observations across a feed's instances. */
+interface FeedTotalsSpan {
+  /** Sum of observed output bytes. */
+  bytes: number;
+  /** Whether at least one instance reported `outputBytes`. */
+  hasBytes: boolean;
+  /** Earliest `startedAt` timestamp observed. */
+  start: string | undefined;
+  /** Latest `finishedAt` timestamp observed. */
+  end: string | undefined;
+  /** True while every started instance has also finished. */
+  allEnded: boolean;
+}
+
+/**
+ * Folds one plugin instance's output bytes and timestamps into the feed span.
+ *
+ * @param span - The accumulator for the feed.
+ * @param inst - The plugin instance to fold.
+ */
+function instanceTotals_accumulate(span: FeedTotalsSpan, inst: ProcInstance): void {
+  if (inst.outputBytes !== undefined) {
+    span.bytes += inst.outputBytes;
+    span.hasBytes = true;
+  }
+  if (inst.startedAt && (span.start === undefined || inst.startedAt < span.start)) {
+    span.start = inst.startedAt;
+  }
+  if (inst.finishedAt) {
+    if (span.end === undefined || inst.finishedAt > span.end) span.end = inst.finishedAt;
+  } else if (inst.startedAt) {
+    span.allEnded = false;
+  }
+}
+
 /**
  * Derives a feed's totals from its resident nodes — no wire: the sum of
  * output bytes, and the wall span from the first start to the last end
@@ -28,27 +63,16 @@ export function feedTotals_derive(
   feedID: number,
 ): FeedTotals {
   if (!cache.topologyLoaded_has(feedID)) return {};
-  let bytes: number = 0;
-  let hasBytes: boolean = false;
-  let start: string | undefined;
-  let end: string | undefined;
-  let allEnded: boolean = true;
+  const span: FeedTotalsSpan = { bytes: 0, hasBytes: false, start: undefined, end: undefined, allEnded: true };
   for (const id of cache.feedInstanceIDs_get(feedID)) {
     const inst: ProcInstance | undefined = cache.instance_get(id);
-    if (!inst) continue;
-    if (inst.outputBytes !== undefined) { bytes += inst.outputBytes; hasBytes = true; }
-    if (inst.startedAt && (start === undefined || inst.startedAt < start)) start = inst.startedAt;
-    if (inst.finishedAt) {
-      if (end === undefined || inst.finishedAt > end) end = inst.finishedAt;
-    } else if (inst.startedAt) {
-      allEnded = false;
-    }
+    if (inst) instanceTotals_accumulate(span, inst);
   }
   const totals: FeedTotals = {};
-  if (hasBytes) totals.sizeBytes = bytes;
-  if (start !== undefined) {
-    const until: number = allEnded && end !== undefined ? Date.parse(end) : Date.now();
-    totals.wallSeconds = Math.max(0, Math.round((until - Date.parse(start)) / 1000));
+  if (span.hasBytes) totals.sizeBytes = span.bytes;
+  if (span.start !== undefined) {
+    const until: number = span.allEnded && span.end !== undefined ? Date.parse(span.end) : Date.now();
+    totals.wallSeconds = Math.max(0, Math.round((until - Date.parse(span.start)) / 1000));
   }
   return totals;
 }

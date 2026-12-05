@@ -33,6 +33,30 @@ export function argumentValue_coerce(value: string): string | boolean | number {
 }
 
 /**
+ * Extracts the stripped option string from a prefixed flag or bare assignment token.
+ *
+ * @param token - A single argument token.
+ * @returns The option body with leading dashes removed.
+ * @throws {Error} When the token is neither a prefixed option nor a `key=value` assignment.
+ */
+function optionBody_extract(token: string): string {
+  const prefixed: boolean = token.startsWith('-') && token !== '-';
+  const bareAssignment: boolean = !prefixed && token.indexOf('=') > 0;
+  if (!prefixed && !bareAssignment) throw new Error(`Unexpected value without an option: ${token}`);
+  return prefixed ? token.replace(/^-+/, '') : token;
+}
+
+/**
+ * Checks whether the token following a flag is its value rather than another flag.
+ *
+ * @param next - The next token, if any.
+ * @returns True when `next` should be consumed as the option's value.
+ */
+function optionValue_follows(next: string | undefined): next is string {
+  return next !== undefined && (!next.startsWith('-') || /^-\d/.test(next));
+}
+
+/**
  * Parse already-tokenized options and context assignments.
  *
  * @param tokens - `--name value`, `--name=value`, or bare `name=value` tokens.
@@ -43,10 +67,7 @@ export function executableArguments_parse(tokens: readonly string[]): Executable
   const result: ExecutableArguments = {};
   for (let index: number = 0; index < tokens.length; index++) {
     const token: string = tokens[index];
-    const prefixed: boolean = token.startsWith('-') && token !== '-';
-    const bareAssignment: boolean = !prefixed && token.indexOf('=') > 0;
-    if (!prefixed && !bareAssignment) throw new Error(`Unexpected value without an option: ${token}`);
-    const option: string = prefixed ? token.replace(/^-+/, '') : token;
+    const option: string = optionBody_extract(token);
     const equalsIndex: number = option.indexOf('=');
     if (equalsIndex >= 0) {
       const name: string = option.slice(0, equalsIndex);
@@ -56,7 +77,7 @@ export function executableArguments_parse(tokens: readonly string[]): Executable
     }
     if (!option) throw new Error(`Invalid option: ${token}`);
     const next: string | undefined = tokens[index + 1];
-    if (next !== undefined && (!next.startsWith('-') || /^-\d/.test(next))) {
+    if (optionValue_follows(next)) {
       result[option] = argumentValue_coerce(next);
       index++;
     } else {

@@ -157,6 +157,10 @@ describe('the PACS resources, answered by chili', () => {
 
   it('write the parsed line back as chili\'s words, and run it', async () => {
     expect(chiliWords_write(pacsqueriesCommand.grammar, { subcommand: 'decode', operands: { queryId: 7 }, options: { raw: true } })).toEqual(['decode', '--raw', '7']);
+    expect(chiliWords_write(
+      { options: { shortOnly: { short: 'q', summary: 'q' }, bare: { summary: 'b' } }, operands: [{ name: 'items', kind: 'word', summary: 'i' }, { name: 'opt', kind: 'word', optional: true, summary: 'o' }] },
+      { subcommand: null, operands: { items: ['a', 'b'], opt: undefined }, options: { shortOnly: true, bare: 'val' } },
+    )).toEqual(['-q', '-', 'val', 'a', 'b']);
     const envelope: CommandEnvelope = await declaredCommand_run(pacsqueriesCommand, ['create', 'AccessionNumber:A0001', '--title', 'synthetic']);
     expect(mockChili).toHaveBeenCalledWith('pacsqueries', ['-s', 'create', '--title', 'synthetic', 'AccessionNumber:A0001']);
     expect(envelope.rendered).toBe('chili\n');

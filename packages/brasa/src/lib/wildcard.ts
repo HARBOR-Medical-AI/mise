@@ -51,6 +51,108 @@ async function directoryItems_list(logicalDir: string, pattern: string): Promise
 }
 
 /**
+ * Splits a resolved shell-word value and its quote-aware glob pattern into
+ * path components, identifying the literal base directory and the index of the
+ * first component to expand.
+ *
+ * @param cwd - Current working directory.
+ * @param resolvedValue - Resolved shell-word value.
+ * @param resolvedPattern - Resolved quote-aware minimatch pattern.
+ * @returns Component arrays, starting component index, and literal base path.
+ */
+function wildcardBase_split(
+  cwd: string,
+  resolvedValue: string,
+  resolvedPattern: string,
+): [string[], string[], number, string] {
+  const hasSlash: boolean = resolvedValue.includes('/');
+  const valueParts: string[] = hasSlash ? resolvedValue.split('/') : [resolvedValue];
+  const patternParts: string[] = hasSlash ? resolvedPattern.split('/') : [resolvedPattern];
+  const magicIndex: number = patternParts.findIndex((part: string): boolean => new Minimatch(part).hasMagic());
+  const first: number = magicIndex === -1 ? patternParts.length - 1 : magicIndex;
+  const base: string = hasSlash ? (valueParts.slice(0, first).join('/') || '/') : cwd;
+  return [valueParts, patternParts, first, base];
+}
+
+/**
+ * Filters directory items against a literal segment or glob pattern and sorts
+ * matches lexicographically by name.
+ *
+ * @param items - Directory items to filter.
+ * @param pattern - Minimatch pattern for this path component.
+ * @param literal - Exact name when the component has no glob magic, or null.
+ * @returns Matching items sorted by name.
+ */
+function directoryItems_filterSort(
+  items: readonly ListingItem[],
+  pattern: string,
+  literal: string | null,
+): ListingItem[] {
+  return items
+    .filter((item: ListingItem): boolean => (literal !== null ? item.name === literal : minimatch(item.name, pattern)))
+    .sort((a: ListingItem, b: ListingItem): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * Resolves the minimatch pattern and optional literal match target for one path component.
+ *
+ * @param rawPattern - Component pattern string from `patternParts`.
+ * @param rawValue - Corresponding rendered component string from `valueParts`.
+ * @returns Tuple of `[pattern, literal]`.
+ */
+function componentPattern_resolve(rawPattern: string | undefined, rawValue: string | undefined): [string, string | null] {
+  const pattern: string = rawPattern || '*';
+  const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (rawValue ?? pattern);
+  return [pattern, literal];
+}
+
+/**
+ * Processes the directory listing outcome for one parent candidate, appending
+ * matched child paths to `next` and returning `false` when the expansion must fail.
+ *
+ * @param next - Destination array of next-level matches.
+ * @param parent - Parent candidate match.
+ * @param items - Listed items for `parent.path`, `'partial'`, `null`, or `'skip'`.
+ * @param pattern - Minimatch pattern for the current component.
+ * @param literal - Exact component name when `pattern` has no magic, or null.
+ * @param isFirstLevel - Whether this is the first expanded wildcard component.
+ * @returns True to continue expanding, false to abort with `Err()`.
+ */
+function parentItems_collect(
+  next: WildcardMatch[],
+  parent: WildcardMatch,
+  items: ListingItem[] | null | 'partial' | 'skip',
+  pattern: string,
+  literal: string | null,
+  isFirstLevel: boolean,
+): boolean {
+  if (items === 'skip') return true;
+  if (items === 'partial') return false;
+  if (items === null) {
+    return !(isFirstLevel || itemType_isContainer(parent.type));
+  }
+  const kept: ListingItem[] = directoryItems_filterSort(items, pattern, literal);
+  for (const item of kept) {
+    next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
+  }
+  return true;
+}
+
+/**
+ * Strips the leading `cwd` prefix from matches when the expansion started in `cwd`.
+ *
+ * @param matches - Expanded wildcard matches.
+ * @param base - Literal base path where expansion started.
+ * @param cwd - Current working directory.
+ * @returns Matches formatted relative to `cwd` when `base === cwd`, else unchanged.
+ */
+function cwdMatches_strip(matches: WildcardMatch[], base: string, cwd: string): WildcardMatch[] {
+  if (base !== cwd) return matches;
+  const prefixLength: number = cwd.replace(/\/+$/, '').length + 1;
+  return matches.map((match: WildcardMatch): WildcardMatch => ({ ...match, path: match.path.slice(prefixLength) }));
+}
+
+/**
  * Expands a rendered pattern and its quote-aware minimatch pattern, one path
  * component at a time, as POSIX `sh` does: a wildcard may stand in any component. The
  * literal lead is listed once, then each match of each later component.
@@ -73,41 +175,29 @@ async function wildcardMatches_expand(
     // A word with no directory part is one component, matched in cwd. A path
     // keeps its literal lead (`~/...` resolved, a quoted `*` as itself) and
     // expands from the first component that holds a wildcard.
-    const valueParts: string[] = resolvedValue.includes('/') ? resolvedValue.split('/') : [resolvedValue];
-    const patternParts: string[] = resolvedValue.includes('/') ? resolvedPattern.split('/') : [resolvedPattern];
-    const magicIndex: number = patternParts.findIndex((part: string): boolean => new Minimatch(part).hasMagic());
-    const first: number = magicIndex === -1 ? patternParts.length - 1 : magicIndex;
-    const base: string = resolvedValue.includes('/') ? (valueParts.slice(0, first).join('/') || '/') : cwd;
+    const [valueParts, patternParts, first, base] = wildcardBase_split(cwd, resolvedValue, resolvedPattern);
 
     let matches: WildcardMatch[] = [{ path: base, type: 'dir' }];
     for (let index: number = first; index < patternParts.length; index++) {
-      const pattern: string = patternParts[index] || '*';
-      const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (valueParts[index] ?? pattern);
+      const [pattern, literal] = componentPattern_resolve(patternParts[index], valueParts[index]);
       const next: WildcardMatch[] = [];
-      for (const parent of matches) {
+      let failed: boolean = false;
+      for (let at: number = 0; at < matches.length && !failed; at++) {
+        const parent: WildcardMatch = matches[at];
         // Past the first level a file has nothing under it, nor a link or
         // other entry that cannot be listed; a container that cannot be (a
         // folder, a mount, a kind the backend's look holds others in) is no ground.
-        if (index > first && parent.type === 'file') continue;
-        const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, value);
-        if (items === 'partial') return Err();
-        if (items === null) {
-          if (index === first || itemType_isContainer(parent.type)) return Err();
-          continue;
-        }
-        const kept: ListingItem[] = items
-          .filter((item: ListingItem): boolean => literal !== null ? item.name === literal : minimatch(item.name, pattern))
-          .sort((a: ListingItem, b: ListingItem): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-        for (const item of kept) next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
+        const items: ListingItem[] | null | 'partial' | 'skip' = index > first && parent.type === 'file'
+          ? 'skip'
+          : await directoryItems_list(parent.path, value);
+        failed = !parentItems_collect(next, parent, items, pattern, literal, index === first);
       }
+      if (failed) return Err();
       matches = next;
     }
 
     // A match under cwd reads as the caller typed it: the bare name.
-    if (base === cwd) {
-      matches = matches.map((match: WildcardMatch): WildcardMatch => ({ ...match, path: match.path.slice(cwd.replace(/\/+$/, '').length + 1) }));
-    }
-    return Ok(matches);
+    return Ok(cwdMatches_strip(matches, base, cwd));
 
   } catch (error: unknown) {
     const errorMsg: string = error instanceof Error ? error.message : String(error);

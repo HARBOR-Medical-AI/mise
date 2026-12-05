@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { args_tokenize, shellWords_tokenize } from '../src/lib/parser.js';
+import { args_tokenize, shellWords_referencesExpand, shellWords_tokenize } from '../src/lib/parser.js';
 
 describe('args_tokenize', () => {
   it('should split simple whitespace-delimited tokens', () => {
@@ -74,6 +74,8 @@ describe('shellWords_tokenize references', () => {
     expect(shellWords_tokenize('@SER2-4')[0]?.segments).toEqual([{ text: '', ref: '@SER2-4', quoted: false }]);
     expect(shellWords_tokenize('user@SER2')[0]?.segments).toBeUndefined();
     expect(shellWords_tokenize('"@SER2"')[0]?.segments).toBeUndefined();
+    expect(shellWords_tokenize('@notanindex')[0]?.segments).toBeUndefined();
+    expect(shellWords_tokenize('$')[0]?.segments).toBeUndefined();
   });
 
   it('keeps an escaped wildcard literal in the pattern, and an empty quoted word', () => {
@@ -82,5 +84,18 @@ describe('shellWords_tokenize references', () => {
       expect.objectContaining({ value: 'c*', globPattern: 'c*', pathnameExpansion: true }),
     ]);
     expect(shellWords_tokenize("x '' y").map((word) => word.value)).toEqual(['x', '', 'y']);
+  });
+
+  it('expands a bare reference carrying 140,000 values without overflowing the call stack', async () => {
+    const values: string[] = Array.from({ length: 140_000 }, (_unused, index: number): string => `item_${index}`);
+    const expanded = await shellWords_referencesExpand(
+      shellWords_tokenize('$BIG'),
+      async (name: string) => (name === 'BIG' ? { values } : null),
+    );
+    expect(expanded.ok).toBe(true);
+    if (expanded.ok) {
+      expect(expanded.words).toHaveLength(140_000);
+      expect(expanded.words[139_999]?.value).toBe('item_139999');
+    }
   });
 });

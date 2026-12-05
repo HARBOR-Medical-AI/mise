@@ -183,22 +183,33 @@ export function release_title(release: NotesRelease): string {
   return `${release.date ?? 'undated'} · ${moved}`;
 }
 
+/**
+ * Appends the rendered lines for one package entry within a release.
+ *
+ * @param lines - The output lines accumulator.
+ * @param entry - The package entry to render.
+ * @param ask - The notes query options.
+ */
+function releaseEntry_append(lines: string[], entry: NotesEntry, ask: NotesAsk): void {
+  const tag: string = chalk.cyan(entry.package.padEnd(8));
+  for (const change of entry.changes) {
+    lines.push(`  ${tag} ${change.internal ? chalk.gray(change.headline) : change.headline}`);
+    if (ask.long && change.body !== '') {
+      for (const row of change.body.split('\n')) lines.push(`           ${chalk.gray(row)}`);
+    }
+  }
+  if (entry.changes.length === 0) {
+    lines.push(`  ${tag} ${chalk.gray('(internal changes only; notes --all shows them)')}`);
+  }
+}
+
 /** The text: a heading per release, a row per headline, the body beneath when asked. */
 export function notes_render(releases: NotesRelease[], ask: NotesAsk): string {
   if (releases.length === 0) return `${chalk.gray('no release notes installed here')}\n`;
   const lines: string[] = [];
   for (const release of releases) {
     lines.push(chalk.bold.yellow(release_title(release)));
-    for (const entry of release.entries) {
-      for (const change of entry.changes) {
-        const tag: string = chalk.cyan(entry.package.padEnd(8));
-        lines.push(`  ${tag} ${change.internal ? chalk.gray(change.headline) : change.headline}`);
-        if (ask.long && change.body !== '') {
-          for (const row of change.body.split('\n')) lines.push(`           ${chalk.gray(row)}`);
-        }
-      }
-      if (entry.changes.length === 0) lines.push(`  ${chalk.cyan(entry.package.padEnd(8))} ${chalk.gray('(internal changes only; notes --all shows them)')}`);
-    }
+    for (const entry of release.entries) releaseEntry_append(lines, entry, ask);
     lines.push('');
   }
   return `${lines.join('\n')}\n`;

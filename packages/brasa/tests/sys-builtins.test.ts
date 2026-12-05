@@ -281,6 +281,23 @@ describe('pwd', () => {
     mockInstancesList.mockResolvedValue({ tableData: [{ plugin_name: 'pl-dircopy', plugin_version: '2.1.1' }] });
     const envelope: CommandEnvelope = await pwd_words(['--title']);
     expect(envelope.rendered).toBe('/home/chris/feeds/Brain Study/pl-dircopy v2.1.1\n');
+
+    // Empty tableData, non-string name/version, and thrown lookup errors fall back gracefully
+    mockFeedsList.mockResolvedValueOnce({ tableData: [] });
+    mockInstancesList.mockResolvedValueOnce({ tableData: [] });
+    expect((await pwd_words(['--title'])).rendered).toBe('/home/chris/feeds/feed_123/pl-dircopy_456\n');
+
+    mockFeedsList.mockResolvedValueOnce({ tableData: [{ name: 42 }] });
+    mockInstancesList.mockResolvedValueOnce({ tableData: [{}] });
+    expect((await pwd_words(['--title'])).rendered).toBe('/home/chris/feeds/feed_123/\n');
+
+    mockFeedsList.mockResolvedValueOnce({ tableData: [null] });
+    mockInstancesList.mockResolvedValueOnce({ tableData: [null] });
+    expect((await pwd_words(['--title'])).rendered).toBe('/home/chris/feeds/feed_123/pl-dircopy_456\n');
+
+    mockFeedsList.mockRejectedValueOnce(new Error('offline'));
+    mockInstancesList.mockRejectedValueOnce(new Error('offline'));
+    expect((await pwd_words(['--title'])).rendered).toBe('/home/chris/feeds/feed_123/pl-dircopy_456\n');
   });
 });
 

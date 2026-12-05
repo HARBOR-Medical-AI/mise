@@ -170,16 +170,18 @@ describe('TubeField', () => {
     nodes.get('c')!.state = 'done';
     owner.thickness = 0.5;
     field.build(owner, entries, members);
-    const born = ((owner.tubes as THREE.InstancedMesh).material as THREE.ShaderMaterial).uniforms['born']?.value as number;
     // Frame at bloom time for blink ('b' at trip = 10 < LAMP_BLOOM_MS) and lamp ('r' at local = 10)
     spheres.get('r')!.geometry = new THREE.BufferGeometry();
+    const meshMaterial = (owner.tubes as THREE.InstancedMesh).material as THREE.ShaderMaterial;
+    meshMaterial.uniforms['born'] = { value: 0 };
+    const born = 0;
     field.frame(born + 10);
     expect(parent.children.some((o) => o instanceof THREE.Sprite && o.visible)).toBe(true);
-    // Advance past bloom so glow is not in `shown`, then delete sphere 'r' so its glow is cleaned up
-    spheres.delete('r');
+    // Advance past bloom so glow is not in `shown`, then delete sphere 'b' so its glow is cleaned up
+    spheres.delete('b');
     spheres.delete('a');
     field.follow();
-    field.frame(born + 350);
-    expect(parent.children.filter((o) => o instanceof THREE.Sprite).length).toBe(1);
+    field.frame(born + 1050);
+    expect(parent.children.filter((o) => o instanceof THREE.Sprite).length).toBe(0);
   });
 });

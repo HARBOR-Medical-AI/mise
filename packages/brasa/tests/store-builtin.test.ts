@@ -134,6 +134,9 @@ describe('store', () => {
   it('inspects the current store URL', async () => {
     const env = await store_words(['inspect']);
     expect(env.rendered).toContain('Peer store URL');
+    expect(env.rendered).toContain('(default)');
+    storeUrl = 'http://custom/api/';
+    expect((await store_words(['inspect'])).rendered).toContain('(custom)');
   });
 
   it('sets a custom store URL and saves', async () => {
@@ -165,5 +168,7 @@ describe('store', () => {
     mockListPlugins.mockRejectedValue(new Error('boom'));
     const env = await store_words(['list']);
     expect(env.renderedErr).toContain('boom');
+    mockListPlugins.mockRejectedValue('string-boom');
+    expect((await store_words(['list'])).renderedErr).toContain('string-boom');
   });
 });

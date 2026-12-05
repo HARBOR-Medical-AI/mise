@@ -388,6 +388,19 @@ export function shellTopic_render(word: string): string | undefined {
 }
 
 /**
+ * Formats a command's one-line apropos entry with its section and summary.
+ *
+ * @param name - The command name.
+ * @param lookup - The help lookup.
+ * @returns The formatted apropos line.
+ */
+function commandApropos_line(name: string, lookup: HelpLookup): string {
+  const section: string = lookup.section(name) ?? 'General';
+  const summary: string = lookup.summary(name) ?? '';
+  return `${chalk.cyan(name)} ${chalk.gray(`(${section})`)} — ${summary}`;
+}
+
+/**
  * `apropos <word>` (`man -k`): what holds the word, strongest first. A
  * section, a command or a Shell topic whose name or one line holds it leads;
  * one that only mentions it further in (its description, its options)
@@ -407,7 +420,7 @@ export function apropos_search(word: string, lookup: HelpLookup): string[] {
     if (holds(`${section.name} ${section.blurb}`)) strong.push(`${chalk.cyan(section.name)} ${chalk.gray('(section)')} — ${section.blurb}`);
   }
   for (const name of lookup.commands()) {
-    const line: string = `${chalk.cyan(name)} ${chalk.gray(`(${lookup.section(name) ?? 'General'})`)} — ${lookup.summary(name) ?? ''}`;
+    const line: string = commandApropos_line(name, lookup);
     if (holds(`${name} ${lookup.summary(name) ?? ''}`)) strong.push(line);
     else if (holds(lookup.text(name))) mentioned.push(line);
   }

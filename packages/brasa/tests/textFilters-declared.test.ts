@@ -68,6 +68,8 @@ describe('a flag a filter does not take', () => {
     expect(ansi_strip((await cut_words(['-f', '1', '-c', '2'])).renderedErr ?? '')).toContain('cut: only one of -f, -c or -b');
     stdin_set('a\n');
     expect(ansi_strip((await head_words(['-n', '+3'])).renderedErr ?? '')).toContain("head: -n takes a number (-N: all but the last N), not '+3'");
+    stdin_set('a\n');
+    expect(ansi_strip((await tail_words(['-c', 'bad'])).renderedErr ?? '')).toContain("tail: -c takes a number (+N: from byte N), not 'bad'");
   });
 
   it('refuses uniq\'s second operand (an output file) as the grammar does', async () => {

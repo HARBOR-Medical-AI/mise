@@ -57,12 +57,13 @@ describe('printf', () => {
   });
 
   it('writes the format once when it takes no argument', () => {
-    expect(printf_format('100%%\\tdone', ['ignored'])).toEqual({ text: '100%\tdone' });
+    expect(printf_format('100%%\\tdone\\\\ok', ['ignored'])).toEqual({ text: '100%\tdone\\ok' });
   });
 
   it('refuses a conversion, an escape or a number it does not read, by name', () => {
     expect(printf_format('%f', ['1'])).toEqual({ refused: 'printf: %f: not a conversion printf here does; it does %s, %d and %i' });
     expect(printf_format('a\\b', [])).toEqual({ refused: 'printf: \\b: not an escape printf here reads; it reads \\n, \\t and \\\\' });
+    expect(printf_format('a\\', [])).toEqual({ refused: 'printf: \\: not an escape printf here reads; it reads \\n, \\t and \\\\' });
     expect(printf_format('%d', ['x'])).toEqual({ refused: 'printf: x: not a whole number, for %d' });
     expect(printf_format('50%', [])).toEqual({ refused: 'printf: %: a % with no conversion; %% writes one' });
     expect(printf_format('%#x', ['1'])).toEqual({ refused: 'printf: the # flag is not read here; it reads - 0 + and space' });

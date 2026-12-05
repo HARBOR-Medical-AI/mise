@@ -142,6 +142,46 @@ export async function kill_run(args: readonly string[]): Promise<CommandEnvelope
   return envelope_ok('', { kind: 'tasks.kill', data });
 }
 
+/** Target entry resolved for `wait`: either a valid job name or an error paired with the input word. */
+type WaitTarget =
+  | JobName
+  | {
+    /** Resolution refusal message. */
+    error: string;
+    /** Original task word from the command line. */
+    word: string;
+  };
+
+/**
+ * Resolves the target job names to wait on: all non-finished jobs when `args` is empty, or each named task.
+ *
+ * @param runner - The session's job runner.
+ * @param args - The task words from the command line.
+ * @returns The list of resolved job names or resolution errors.
+ */
+function waitTargets_resolve(runner: JobRunner, args: readonly string[]): WaitTarget[] {
+  if (args.length === 0) {
+    return runner.jobs_list()
+      .filter((record: JobRecord): boolean => !taskState_isOver(record.state))
+      .map((record: JobRecord): JobName => ({ source: record.source, id: record.id }));
+  }
+  return args.map((word: string): WaitTarget => {
+    const name = jobName_resolve(runner, word);
+    return 'error' in name ? { ...name, word } : name;
+  });
+}
+
+/**
+ * Formats the failure or cancellation complaint for a finished job that did not end `'done'`.
+ *
+ * @param record - The finished job record.
+ * @returns The complaint string.
+ */
+function endedJob_complaint(record: JobRecord): string {
+  const detail: string = record.outcome !== undefined ? ` (${record.outcome})` : '';
+  return `wait: /proc/${record.source}/${record.id}: ${record.state}${detail}`;
+}
+
 /**
  * Follows each job's log until it ends; bare, every running job.
  *
@@ -156,12 +196,7 @@ export async function kill_run(args: readonly string[]): Promise<CommandEnvelope
 export async function wait_run(args: readonly string[]): Promise<CommandEnvelope> {
   const runner: JobRunner | null = runner_get();
   if (runner === null) return args.length === 0 ? envelope_ok('') : envelope_error('', undefined, 'wait: this session runs no tasks\n');
-  const names: Array<JobName | { error: string; word: string }> = args.length === 0
-    ? runner.jobs_list().filter((record: JobRecord): boolean => !taskState_isOver(record.state)).map((record: JobRecord): JobName => ({ source: record.source, id: record.id }))
-    : args.map((word: string): JobName | { error: string; word: string } => {
-      const name: JobName | { error: string } = jobName_resolve(runner, word);
-      return 'error' in name ? { ...name, word } : name;
-    });
+  const names: WaitTarget[] = waitTargets_resolve(runner, args);
   commandCancellation_enable();
   const signal: AbortSignal | undefined = commandCancellation_signalGet();
   const complaints: string[] = [];
@@ -173,7 +208,7 @@ export async function wait_run(args: readonly string[]): Promise<CommandEnvelope
     if (record === undefined) { complaints.push(`wait: ${name.id}: no such task`); continue; }
     if (!taskState_isOver(record.state)) { complaints.push(`wait: stopped following; /proc/${record.source}/${record.id} goes on`); break; }
     ended.push(record);
-    if (record.state !== 'done') complaints.push(`wait: /proc/${record.source}/${record.id}: ${record.state}${record.outcome !== undefined ? ` (${record.outcome})` : ''}`);
+    if (record.state !== 'done') complaints.push(endedJob_complaint(record));
   }
   const data: Record<string, unknown> = { ended };
   if (complaints.length > 0) return envelope_error('', undefined, `${complaints.join('\n')}\n`);

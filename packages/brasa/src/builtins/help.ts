@@ -385,6 +385,60 @@ export const helpCommand = command_declare({
 });
 
 /**
+ * Renders the help page for a named section, Shell topic, or available local verb,
+ * returning `null` when the topic must be asked of the backend.
+ *
+ * @param commandName - The non-empty topic name.
+ * @returns The rendered help page string, or `null` when not handled locally.
+ */
+function localTopic_render(commandName: string): string | null {
+  const lookup: HelpLookup = helpLookup_make();
+  const section = section_find(commandName, (name: string): boolean => verb_available(name));
+  if (section?.name === 'POSIX') return helpPosix_render(lookup);
+  // The Games section is the shelf's own page, by its categories.
+  if (section?.name === 'Games') return gamesShelf_render(commandSummary_get);
+  if (section !== undefined) return helpSection_render(section, lookup);
+  const topicPage: string | undefined = shellTopic_render(commandName);
+  if (topicPage !== undefined) return topicPage;
+  // A verb this session has; else whatever its backend answers for (ChRIS:
+  // a plugin or pipeline executable); else no help, never a page for a verb
+  // the session cannot run.
+  if (verb_available(commandName)) return help_render(commandName);
+  return null;
+}
+
+/**
+ * Joins the words of a help topic into a single topic name, or returns `undefined` when empty.
+ *
+ * @param topic - The words naming the topic.
+ * @returns The joined topic name, or `undefined`.
+ */
+function topicName_join(topic: readonly string[]): string | undefined {
+  return topic.length > 0 ? topic.join(' ') : undefined;
+}
+
+/**
+ * Packages the `help variables` page from a backend override or the core variables page.
+ *
+ * @param backendPage - The backend's `variables` help text, or `null`.
+ * @returns The command envelope.
+ */
+function variablesHelp_envelope(backendPage: string | null): CommandEnvelope {
+  return { status: 'ok', rendered: backendPage ?? variablesPage_render([]) };
+}
+
+/**
+ * Packages a backend help answer or the missing-topic refusal into a command envelope.
+ *
+ * @param commandName - The requested topic name.
+ * @param backendHelp - Help text returned by the backend fallback, or `null`.
+ * @returns The command envelope.
+ */
+function backendTopic_envelope(commandName: string, backendHelp: string | null): CommandEnvelope {
+  return { status: 'ok', rendered: backendHelp ?? helpMissing_render(commandName) };
+}
+
+/**
  * The help page a topic names: bare, the table of contents; else a section,
  * a Shell topic, a command, or what the backend answers for the name.
  *
@@ -397,12 +451,12 @@ export const helpCommand = command_declare({
  * ```
  */
 export async function help_answer(topic: readonly string[]): Promise<CommandEnvelope> {
-  const commandName: string | undefined = topic.length > 0 ? topic.join(' ') : undefined;
+  const commandName: string | undefined = topicName_join(topic);
 
   // The variables: the core's page, with whatever the backend keeps too.
   if (commandName === 'variables') {
     const backendPage: string | null = (await backendInstalled_get()?.fallback?.help?.('variables')) ?? null;
-    return { status: 'ok', rendered: backendPage ?? variablesPage_render([]) };
+    return variablesHelp_envelope(backendPage);
   }
   // The shelf: its own page, in the style of this one.
   if (commandName === 'games') {
@@ -417,20 +471,10 @@ export async function help_answer(topic: readonly string[]): Promise<CommandEnve
   }
   // A section (`help PACS`), a Shell topic (`help pipes`), then a command.
   if (commandName) {
-    const lookup: HelpLookup = helpLookup_make();
-    const section = section_find(commandName, (name: string): boolean => verb_available(name));
-    if (section?.name === 'POSIX') return { status: 'ok', rendered: helpPosix_render(lookup) };
-    // The Games section is the shelf's own page, by its categories.
-    if (section?.name === 'Games') return { status: 'ok', rendered: gamesShelf_render(commandSummary_get) };
-    if (section !== undefined) return { status: 'ok', rendered: helpSection_render(section, lookup) };
-    const topic: string | undefined = shellTopic_render(commandName);
-    if (topic !== undefined) return { status: 'ok', rendered: topic };
-    // A verb this session has; else whatever its backend answers for (ChRIS:
-    // a plugin or pipeline executable); else no help, never a page for a verb
-    // the session cannot run.
-    if (verb_available(commandName)) return { status: 'ok', rendered: help_render(commandName) };
+    const localPage: string | null = localTopic_render(commandName);
+    if (localPage !== null) return { status: 'ok', rendered: localPage };
     const backendHelp: string | null = (await backendInstalled_get()?.fallback?.help?.(commandName)) ?? null;
-    return { status: 'ok', rendered: backendHelp ?? helpMissing_render(commandName) };
+    return backendTopic_envelope(commandName, backendHelp);
   }
 
   // Otherwise the table of contents: the sections, what each is for, and

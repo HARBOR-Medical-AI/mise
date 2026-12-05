@@ -44,6 +44,30 @@ import { session } from '../session/index.js';
 type ProcCache = ReturnType<typeof procCache_get>;
 
 /**
+ * Awaits the active `/proc` topology sweep when `--force` is given.
+ *
+ * @returns Null when the sweep settles completely, or an error envelope if it fails.
+ */
+async function procWarmup_forceWait(): Promise<CommandEnvelope | null> {
+  spinner.start('Waiting for the complete /proc job index...');
+  try {
+    await procTopology_await();
+    const cache: ProcCache = procCache_get();
+    const settled: ProcTopologyStatus = procTopology_status();
+    if (settled.state !== 'complete' || cache.warmupProgress_get().active || !cache.warmupComplete) {
+      throw new Error('the topology sweep did not complete');
+    }
+    spinner.stop();
+    return null;
+  } catch (error: unknown) {
+    spinner.stop();
+    const message: string = error instanceof Error ? error.message : String(error);
+    exitCode_set(1);
+    return envelope_error('', undefined, `${chalk.red(`proc warm-up failed: ${message}`)}\n`);
+  }
+}
+
+/**
  * Refuses a global cache query while topology warm-up is incomplete.
  *
  * @param command - Command the user can repeat with `--force`.
@@ -66,24 +90,7 @@ async function procWarmup_guard(command: string, force: boolean): Promise<Comman
     );
   }
 
-  if (force) {
-    spinner.start('Waiting for the complete /proc job index...');
-    try {
-      await procTopology_await();
-      const cache: ProcCache = procCache_get();
-      const settled: ProcTopologyStatus = procTopology_status();
-      if (settled.state !== 'complete' || cache.warmupProgress_get().active || !cache.warmupComplete) {
-        throw new Error('the topology sweep did not complete');
-      }
-      spinner.stop();
-      return null;
-    } catch (error: unknown) {
-      spinner.stop();
-      const message: string = error instanceof Error ? error.message : String(error);
-      exitCode_set(1);
-      return envelope_error('', undefined, `${chalk.red(`proc warm-up failed: ${message}`)}\n`);
-    }
-  }
+  if (force) return procWarmup_forceWait();
 
   const percent: number = progress.total > 0
     ? Math.min(99, Math.floor((progress.loaded / progress.total) * 100))
@@ -629,6 +636,53 @@ export function procUniverseModel_build(): ProcUniverseModel {
 }
 
 /**
+ * Stores a universe layout's node positions for `proc layout put <name> <places>`.
+ *
+ * @param name - The validated layout name.
+ * @param operands - The parsed `proc layout` operands (whose `places` property is read inside `try`).
+ * @returns The command envelope confirming the kept layout or reporting invalid positions.
+ */
+async function procLayout_put(
+  name: string,
+  operands: SubcommandArguments<typeof PROC_GRAMMAR, 'layout'>['operands'],
+): Promise<CommandEnvelope> {
+  let places: unknown = null;
+  try {
+    places = JSON.parse(operands.places ?? '');
+  } catch {
+    places = null;
+  }
+  if (!procLayoutPositions_check(places)) {
+    exitCode_set(1);
+    return envelope_error('', undefined, `${chalk.red('proc layout put: the places must be node ids to [x, y, z]')}\n`);
+  }
+  const kept: ProcLayoutRecord = await procLayout_set(name, places);
+  return envelope_ok(`${chalk.green(`layout ${name}:`)} ${Object.keys(kept.positions).length.toLocaleString('en-US')} places kept\n`);
+}
+
+/**
+ * Formats the status line for a queried universe layout (`proc layout <name>`).
+ *
+ * @param name - The layout name.
+ * @param kept - The stored layout record, if any.
+ * @param laying - The in-progress layout status, if any.
+ * @returns The formatted status line.
+ */
+function procLayoutStatus_render(
+  name: string,
+  kept: ProcLayoutRecord | null,
+  laying: ReturnType<typeof universeLayout_underWay>,
+): string {
+  if (kept !== null) {
+    return `${chalk.cyan(`layout ${name}:`)} ${Object.keys(kept.positions).length.toLocaleString('en-US')} places, kept ${kept.writtenAt}\n`;
+  }
+  if (laying !== null) {
+    return `${chalk.cyan(`layout ${name}:`)} laying out ${laying.nodes.toLocaleString('en-US')} spheres · ${Math.floor(laying.fraction * 100)}%\n`;
+  }
+  return `${chalk.cyan(`layout ${name}:`)} none kept\n`;
+}
+
+/**
  * Handles `proc layout <name>` and `proc layout put <name> <places>`: where
  * a surface last laid the universe out under a layout, kept by the session
  * so the universe is placed once per identity rather than once per browser.
@@ -649,32 +703,14 @@ async function procLayout_handle(args: SubcommandArguments<typeof PROC_GRAMMAR, 
     exitCode_set(1);
     return envelope_error('', undefined, `${chalk.red(`proc layout: not a layout: '${name}'`)}\n`);
   }
-  if (putting) {
-    let places: unknown = null;
-    try {
-      places = JSON.parse(args.operands.places ?? '');
-    } catch {
-      places = null;
-    }
-    if (!procLayoutPositions_check(places)) {
-      exitCode_set(1);
-      return envelope_error('', undefined, `${chalk.red('proc layout put: the places must be node ids to [x, y, z]')}\n`);
-    }
-    const kept: ProcLayoutRecord = await procLayout_set(name, places);
-    return envelope_ok(`${chalk.green(`layout ${name}:`)} ${Object.keys(kept.positions).length.toLocaleString('en-US')} places kept\n`);
-  }
+  if (putting) return procLayout_put(name, args.operands);
   const kept: ProcLayoutRecord | null = await procLayout_get(name);
   // None kept and the index whole: the session lays the universe out, and
   // says how far it has come to whoever asks meanwhile.
   if (kept === null && procUniverseModel_build().whole) void universeLayouts_warm((): ProcUniverseModel['feeds'] => procUniverseModel_build().feeds);
   const laying = universeLayout_underWay(name);
   const model: ProcLayoutModel = { name, positions: kept?.positions ?? null, writtenAt: kept?.writtenAt ?? null, laying };
-  const rendered: string = kept !== null
-    ? `${chalk.cyan(`layout ${name}:`)} ${Object.keys(kept.positions).length.toLocaleString('en-US')} places, kept ${kept.writtenAt}\n`
-    : laying !== null
-      ? `${chalk.cyan(`layout ${name}:`)} laying out ${laying.nodes.toLocaleString('en-US')} spheres · ${Math.floor(laying.fraction * 100)}%\n`
-      : `${chalk.cyan(`layout ${name}:`)} none kept\n`;
-  return envelope_ok(rendered, { kind: PROC_LAYOUT_MODEL_KIND, data: model });
+  return envelope_ok(procLayoutStatus_render(name, kept, laying), { kind: PROC_LAYOUT_MODEL_KIND, data: model });
 }
 
 /**
@@ -700,6 +736,76 @@ function feedJobs_count(feed: ProcFeed): { jobsDone: number; jobsTotal: number; 
 }
 
 /**
+ * Formats the topology sweep state line for `proc stat`.
+ *
+ * @param cache - The process cache.
+ * @param warmup - The current warm-up progress.
+ * @param topology - The current topology sweep status.
+ * @returns The colored topology sweep status text.
+ */
+function procWarmupLine_format(cache: ProcCache, warmup: ProcWarmupProgress, topology: ProcTopologyStatus): string {
+  if (topology.state === 'failed') {
+    return chalk.red(`failed${topology.failure ? `: ${topology.failure}` : ''}`);
+  }
+  if (topology.state === 'running' || warmup.active) {
+    return chalk.yellow(warmup.active ? 'in progress' : 'initializing');
+  }
+  return cache.warmupComplete ? chalk.green('complete') : chalk.dim('not started');
+}
+
+/**
+ * Formats the loaded-to-total jobs ratio for `proc stat`.
+ *
+ * @param cache - The process cache.
+ * @param warmup - The current warm-up progress.
+ * @returns The formatted job count ratio string.
+ */
+function procJobCount_format(cache: ProcCache, warmup: ProcWarmupProgress): string {
+  if (warmup.total > 0) return `${warmup.loaded}/${warmup.total}`;
+  return cache.warmupComplete ? `${warmup.loaded}/0` : `${warmup.loaded}/?`;
+}
+
+/**
+ * Renders the global `/proc` cache summary for bare `proc stat`.
+ *
+ * @param cache - The process cache.
+ * @returns The command envelope with the cache summary.
+ */
+async function procCacheSummary_render(cache: ProcCache): Promise<CommandEnvelope> {
+  const warmup: ProcWarmupProgress = cache.warmupProgress_get();
+  const topology: ProcTopologyStatus = procTopology_status();
+  const lifecycle: ProcCacheLifecycle = cache.lifecycle_get();
+  const context: SingleContext = await context_getSingle();
+  const counts: ProcFeedScopeCounts = cache.feedScopeCounts_get(context.user ?? '');
+  const warmupLine: string = procWarmupLine_format(cache, warmup, topology);
+  const jobCount: string = procJobCount_format(cache, warmup);
+
+  let rendered: string = `${chalk.bold('proc cache summary')}\n`;
+  rendered += `  visible feeds  : ${chalk.cyan(String(counts.total))}\n`;
+  rendered += `    user         : ${chalk.cyan(String(counts.user))}\n`;
+  rendered += `    public       : ${chalk.cyan(String(counts.public))}\n`;
+  rendered += `    shared       : ${chalk.cyan(String(counts.shared))}\n`;
+  rendered += `  jobs loaded    : ${chalk.cyan(jobCount)}\n`;
+  rendered += `  topology sweep : ${warmupLine}\n`;
+  // Feeds the roster gained after the sweep land behind the prompt, one
+  // walk at a time; while any wait, the readout says so.
+  const catchup = procTopologyCatchup_status();
+  if (catchup.queued > 0 || catchup.running) {
+    rendered += `  topology catch-up : ${chalk.yellow(`${catchup.queued + (catchup.running ? 1 : 0)} feed(s) landing`)}\n`;
+  }
+  // Which pipeline run made each job, read again behind the prompt for
+  // rows an older checkpoint lacked: until it is done, find cannot judge
+  // -pipeline for those jobs, and this says how far it has come.
+  const backfill = procPipelineBackfill_status();
+  if (backfill.running) {
+    rendered += `  pipeline runs  : ${chalk.yellow(`reading behind the prompt, ${backfill.read}/${backfill.pages} pages`)}\n`;
+  }
+  rendered += `  cache state    : ${chalk.cyan(lifecycle.state)}\n`;
+  if (lifecycle.checkpointAt) rendered += `  checkpoint     : ${chalk.cyan(lifecycle.checkpointAt)}\n`;
+  return envelope_ok(rendered);
+}
+
+/**
  * Handles `proc stat [feed]`: reports a cache summary or a single feed's detail.
  *
  * @param feedArg - The feed, as typed; none summarises the cache.
@@ -707,50 +813,7 @@ function feedJobs_count(feed: ProcFeed): { jobsDone: number; jobsTotal: number; 
  */
 async function procStat_handle(feedArg: string | undefined): Promise<CommandEnvelope> {
   const cache: ProcCache = procCache_get();
-
-  if (!feedArg) {
-    const warmup: ProcWarmupProgress = cache.warmupProgress_get();
-    const topology: ProcTopologyStatus = procTopology_status();
-    const lifecycle: ProcCacheLifecycle = cache.lifecycle_get();
-    const context: SingleContext = await context_getSingle();
-    const counts: ProcFeedScopeCounts = cache.feedScopeCounts_get(context.user ?? '');
-    const warmupLine: string = topology.state === 'failed'
-      ? chalk.red(`failed${topology.failure ? `: ${topology.failure}` : ''}`)
-      : topology.state === 'running' || warmup.active
-        ? chalk.yellow(warmup.active ? 'in progress' : 'initializing')
-        : cache.warmupComplete
-          ? chalk.green('complete')
-          : chalk.dim('not started');
-    const jobCount: string = warmup.total > 0
-      ? `${warmup.loaded}/${warmup.total}`
-      : cache.warmupComplete
-        ? `${warmup.loaded}/0`
-        : `${warmup.loaded}/?`;
-
-    let rendered: string = `${chalk.bold('proc cache summary')}\n`;
-    rendered += `  visible feeds  : ${chalk.cyan(String(counts.total))}\n`;
-    rendered += `    user         : ${chalk.cyan(String(counts.user))}\n`;
-    rendered += `    public       : ${chalk.cyan(String(counts.public))}\n`;
-    rendered += `    shared       : ${chalk.cyan(String(counts.shared))}\n`;
-    rendered += `  jobs loaded    : ${chalk.cyan(jobCount)}\n`;
-    rendered += `  topology sweep : ${warmupLine}\n`;
-    // Feeds the roster gained after the sweep land behind the prompt, one
-    // walk at a time; while any wait, the readout says so.
-    const catchup: { queued: number; running: boolean } = procTopologyCatchup_status();
-    if (catchup.queued > 0 || catchup.running) {
-      rendered += `  topology catch-up : ${chalk.yellow(`${catchup.queued + (catchup.running ? 1 : 0)} feed(s) landing`)}\n`;
-    }
-    // Which pipeline run made each job, read again behind the prompt for
-    // rows an older checkpoint lacked: until it is done, find cannot judge
-    // -pipeline for those jobs, and this says how far it has come.
-    const backfill: { pages: number; read: number; running: boolean } = procPipelineBackfill_status();
-    if (backfill.running) {
-      rendered += `  pipeline runs  : ${chalk.yellow(`reading behind the prompt, ${backfill.read}/${backfill.pages} pages`)}\n`;
-    }
-    rendered += `  cache state    : ${chalk.cyan(lifecycle.state)}\n`;
-    if (lifecycle.checkpointAt) rendered += `  checkpoint     : ${chalk.cyan(lifecycle.checkpointAt)}\n`;
-    return envelope_ok(rendered);
-  }
+  if (!feedArg) return procCacheSummary_render(cache);
 
   const feedID: number | null = feedRef_parse(feedArg);
   if (feedID === null) {

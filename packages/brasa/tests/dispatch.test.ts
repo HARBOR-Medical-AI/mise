@@ -53,10 +53,21 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: mock
 // The operand of a /bin run looks at CFS through the dispatcher (#1303); a
 // small world stands in, and the paths resolve as given.
 const world: Record<string, 'dir' | 'file'> = {};
+let mkdirFail: boolean = false;
+let mkdirThrow: Error | null = null;
+let listCallHook: (() => void) | null = null;
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => ({
-    list: async (parent: string) => ({ ok: true, value: Object.entries(world).filter(([path]) => path.slice(0, path.lastIndexOf('/')) === parent).map(([path, type]) => ({ name: path.slice(path.lastIndexOf('/') + 1), type })) }),
-    mkdir: async (path: string) => { world[path] = 'dir'; return { ok: true, value: true }; },
+    list: async (parent: string) => {
+      listCallHook?.();
+      return { ok: true, value: Object.entries(world).filter(([path]) => path.slice(0, path.lastIndexOf('/')) === parent).map(([path, type]) => ({ name: path.slice(path.lastIndexOf('/') + 1), type })) };
+    },
+    mkdir: async (path: string) => {
+      if (mkdirThrow !== null) throw mkdirThrow;
+      if (mkdirFail) return { ok: false };
+      world[path] = 'dir';
+      return { ok: true, value: true };
+    },
     cp: async (_source: string, destination: string) => { world[destination] = 'file'; return { ok: true, value: true }; },
     path_isVirtual: () => false,
   }),
@@ -429,8 +440,47 @@ describe('command_dispatchEnvelope: dispatch by word', () => {
     expect(mockExecutePlugin).toHaveBeenLastCalledWith('pl-x-v1.0.0', ['--threads', '2'], undefined, true);
     const { sink_get } = await import('../src/core/sink.js');
     const errWrite = jest.spyOn(sink_get(), 'err_write').mockImplementation(() => undefined);
-    expect((await builtin_whatif([])).status).toBe('error');
-    expect((await builtin_whatif(['nothing-here'])).status).toBe('error');
+    expect((await builtin_whatif([]))).toMatchObject({ status: 'error' });
+    expect((await builtin_whatif(['nothing-here']))).toMatchObject({ status: 'error' });
+
+    // File operands staged for a pipeline (dry and live), stage failure, and feed_create failure
+    mockDataGet.mockResolvedValue(Ok([{ name: 'myPipe', type: 'pipeline' }]));
+    mockPipeline.mockClear();
+    world['/home/u/uploads/t1.nii'] = 'file';
+    await builtin_whatif(['myPipe', '/home/u/uploads/t1.nii', 'as', 'sub-01']);
+    expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe', '--whatif-new-feed']);
+
+    mockFeedCreate.mockResolvedValueOnce({ id: 15, name: 'sub-01', owner_username: 'u', pluginInstance: { data: { id: 55 } } });
+    await command_dispatchEnvelope('myPipe', ['/home/u/uploads/t1.nii', 'as', 'sub-01']);
+    expect(mockPipeline).toHaveBeenLastCalledWith(['run', 'myPipe', '--previous', '55']);
+
+    mockFeedCreate.mockResolvedValueOnce(null);
+    expect((await command_dispatchEnvelope('myPipe', ['/home/u/uploads/subjects'])).status).toBe('error');
+
+    mkdirFail = true;
+    expect((await command_dispatchEnvelope('myPipe', ['/home/u/uploads/t1.nii', 'as', 'sub-01'])).status).toBe('error');
+    mkdirFail = false;
+
+    // Non-OperandRefusal thrown during stage_make inside pipelineOperand_place
+    mkdirThrow = new Error('stage mkdir boom');
+    await expect(command_dispatchEnvelope('myPipe', ['/home/u/uploads/t1.nii', 'as', 'sub-01'])).rejects.toThrow('stage mkdir boom');
+    mkdirThrow = null;
+
+    // OperandRefusal and non-OperandRefusal on the second operands_read call (inside pipelineOperand_place)
+    let listCalls: number = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 2) delete world['/home/u/uploads/subjects'];
+    };
+    expect((await command_dispatchEnvelope('myPipe', ['/home/u/uploads/subjects'])).status).toBe('error');
+    world['/home/u/uploads/subjects'] = 'dir';
+    listCalls = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 2) throw new Error('second list boom');
+    };
+    await expect(command_dispatchEnvelope('myPipe', ['/home/u/uploads/subjects'])).rejects.toThrow('second list boom');
+    listCallHook = null;
     errWrite.mockRestore();
   });
 

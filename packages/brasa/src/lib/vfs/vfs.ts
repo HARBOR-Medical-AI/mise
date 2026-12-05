@@ -99,6 +99,39 @@ export class VFS {
   }
 
   /**
+   * Returns a cached listing or cached parent-leaf entry when available.
+   *
+   * @param listCache - Active listing cache.
+   * @param effectivePath - Resolved path being listed.
+   * @param sort - Optional sort field (`'name'`, `'size'`, `'date'`, `'owner'`).
+   * @param reverse - Whether to reverse the sort order.
+   * @returns `Ok(VfsListing)` on a usable cache hit, or null on a cache miss.
+   */
+  private cachedListing_get(
+    listCache: ListingCache,
+    effectivePath: string,
+    sort?: 'name' | 'size' | 'date' | 'owner',
+    reverse?: boolean,
+  ): Result<VfsListing> | null {
+    const cached = listCache.cache_get<ListingItem[]>(effectivePath);
+    if (cached && (cached.fresh || ambient_hasListeners())) {
+      if (!cached.fresh) void this.listing_revalidate(effectivePath);
+      const sortField: 'name' | 'size' | 'date' | 'owner' = sort || 'name';
+      const sortedItems: ListingItem[] = listingItems_sort(cached.data, sortField, reverse);
+      return Ok({ path: effectivePath, items: sortedItems, fresh: cached.fresh });
+    }
+
+    // Shell wildcard expansion reads and caches the parent directory before
+    // passing each matched path to ls. Leaf entries are not directories to
+    // descend into, so return the matching cached entry itself.
+    const parentLeaf: ListingItem | null = this.leafFromParentCache_get(effectivePath);
+    if (parentLeaf) {
+      return Ok({ path: effectivePath, items: [parentLeaf], fresh: true, entry: true });
+    }
+    return null;
+  }
+
+  /**
    * Resolves a directory listing with its freshness. A fresh cached
    * listing is served as is. A stale one is served at once only when a
    * host can carry the refresh (an ambient listener exists — the daemon),
@@ -130,21 +163,8 @@ export class VFS {
       // Check cache first
       const listCache: ListingCache = listingCache_get();
       if (cacheable) {
-        const cached = listCache.cache_get<ListingItem[]>(effectivePath);
-        if (cached && (cached.fresh || ambient_hasListeners())) {
-          if (!cached.fresh) void this.listing_revalidate(effectivePath);
-          const sortField: 'name' | 'size' | 'date' | 'owner' = options.sort || 'name';
-          const sortedItems: ListingItem[] = listingItems_sort(cached.data, sortField, options.reverse);
-          return Ok({ path: effectivePath, items: sortedItems, fresh: cached.fresh });
-        }
-
-        // Shell wildcard expansion reads and caches the parent directory before
-        // passing each matched path to ls. Leaf entries are not directories to
-        // descend into, so return the matching cached entry itself.
-        const parentLeaf: ListingItem | null = this.leafFromParentCache_get(effectivePath);
-        if (parentLeaf) {
-          return Ok({ path: effectivePath, items: [parentLeaf], fresh: true, entry: true });
-        }
+        const cached: Result<VfsListing> | null = this.cachedListing_get(listCache, effectivePath, options.sort, options.reverse);
+        if (cached !== null) return cached;
       }
 
       // Delegate path queries to the unified vfsDispatcher (which handles both virtual and native paths)
@@ -153,18 +173,7 @@ export class VFS {
       // Listed where the store keeps it (a /proc data path, a link); kept and said under the name asked.
       const vfsResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(effectivePath), options);
       if (vfsResult.ok) {
-        // A listing that said it could not read part of what it lists (an
-        // error left beside its rows) is shown with that reason, and never
-        // kept as whole.
-        const { items, unread } = vfsResult.value;
-
-        // Cache the results, where the backend lets them be kept, unless a
-        // change to the folder landed while they were being read.
-        if (cacheable && unread === null) {
-          folderListing_keep(listCache, effectivePath, items, since);
-        }
-
-        return Ok(unread === null ? { path: effectivePath, items, fresh: true } : { path: effectivePath, items, fresh: true, unread });
+        return Ok(freshFolderListing_build(listCache, effectivePath, cacheable, vfsResult.value, since));
       }
 
       // `ls FILE` names the file, as POSIX ls does: a path that will not
@@ -182,6 +191,31 @@ export class VFS {
       errorStack.stack_push("error", `Failed to get directory data: ${errorMsg}`);
       return Err();
     }
+  }
+
+  /**
+   * Lists the parent folder from the store when its cache entry is absent or stale.
+   *
+   * @param listCache - Active listing cache.
+   * @param parentPath - The parent directory path.
+   * @param options - Sort options forwarded to the parent listing.
+   * @returns The parent items (if read) and whether the parent was read whole.
+   */
+  private async parentItemsForEntry_fetch(
+    listCache: ListingCache,
+    parentPath: string,
+    options: Parameters<typeof folderListing_read>[1],
+  ): Promise<[ListingItem[] | null, boolean]> {
+    // The parent is read only to find one name; what it could not read is not this answer's.
+    const parentMark: number = errorStack.checkpoint_mark();
+    const since: number | undefined = listCache.stamp_take?.();
+    const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
+    errorStack.checkpoint_drain(parentMark);
+    if (!parentResult.ok) return [null, false];
+    const items: ListingItem[] = parentResult.value.items;
+    const whole: boolean = parentResult.value.unread === null;
+    if (whole) folderListing_keep(listCache, parentPath, items, since);
+    return [items, whole];
   }
 
   /**
@@ -205,27 +239,10 @@ export class VFS {
 
     // Fetch parent listing (use cache when it is current)
     const listCache: ListingCache = listingCache_get();
-    let parentItems: ListingItem[] | null = null;
-
-    // Whether the parent was read whole: only then is a name it lacks absent.
-    // A kept listing gone stale is not that proof; the parent is read again.
-    let parentWhole: boolean = false;
     const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(parentPath);
-    if (cached?.fresh === true) {
-      parentItems = cached.data;
-      parentWhole = true;
-    } else {
-      // The parent is read only to find one name; what it could not read is not this answer's.
-      const parentMark: number = errorStack.checkpoint_mark();
-      const since: number | undefined = listCache.stamp_take?.();
-      const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
-      errorStack.checkpoint_drain(parentMark);
-      if (parentResult.ok) {
-        parentItems = parentResult.value.items;
-        parentWhole = parentResult.value.unread === null;
-        if (parentWhole) folderListing_keep(listCache, parentPath, parentItems, since);
-      }
-    }
+    const [parentItems, parentWhole] = cached?.fresh === true
+      ? [cached.data, true]
+      : await this.parentItemsForEntry_fetch(listCache, parentPath, options);
 
     if (parentItems) {
       const match: ListingItem | undefined = parentItems.find((item: ListingItem) => item.name === baseName);
@@ -244,10 +261,7 @@ export class VFS {
     if (itself.ok) {
       return Ok([{ name: baseName, type: 'dir', size: 0, owner: 'system', date: '' }]);
     }
-    const reason: StackMessage | undefined = said.filter((message: StackMessage): boolean => message.type === 'error').at(-1);
-    if (parentWhole) errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
-    else errorStack.stack_push('error', reason === undefined ? `Cannot list ${absolutePath}: ${parentPath} could not be read whole, and it did not list` : error_stripDebugPrefix(reason.message));
-    return Err();
+    return unlistedEntryFailure_report(absolutePath, parentPath, parentWhole, said);
   }
 
   /**
@@ -349,49 +363,34 @@ export class VFS {
     // read: a path the cache never holds (/proc) would be asked of CUBE again.
     if (kept !== undefined && listing.ok) kept.listing = listing.value;
     const blindParents: string[] = await unreadLinks_take();
-    const result: Result<ListingItem[]> = listing.ok ? Ok(listing.value.items) : Err();
 
     // Clear loading timeout and indicator
     if (spinnerDelayTimeout) clearTimeout(spinnerDelayTimeout);
     if (spinnerStarted) spinner.stop();
 
-    if (!result.ok) {
-      const lastError = errorStack.stack_pop();
-      let renderedErr: string = lastError ? `${chalk.red(error_stripDebugPrefix(lastError.message))}\n` : '';
-      // The walk to this path passed a folder whose links this identity may
-      // not read (a shared feed's owner's home): a link there was not seen,
-      // and may be why the path is not where the walk looked.
-      for (const parent of blindParents) {
-        renderedErr += `${chalk.yellow(`ls: links in '${parent}' could not be read; the path was walked as written`)}\n`;
-      }
-      return envelope_error('', undefined, renderedErr);
+    if (!listing.ok) {
+      return listFailure_envelope(blindParents);
     }
 
     // A listing that could not read part of what it holds says so, and
     // still shows what it read: the mount names what failed, and that
     // reason travels with the answer rather than being dropped for looking
     // like success (#462).
-    const unread: string | undefined = listing.ok ? listing.value.unread : undefined;
+    const unread: string | undefined = listing.value.unread;
     const partial: string = unread === undefined ? '' : `${chalk.yellow(error_stripDebugPrefix(unread))}\n`;
 
-    if (result.value.length === 0) {
+    if (listing.value.items.length === 0) {
       return partial === '' ? envelope_ok('') : envelope_error('', undefined, partial);
     }
 
     // Render based on options. A long listing over feeds shows their tags:
     // one map for the whole listing, never a read per feed.
     const look: ListingLook = listingLook_get();
-    let rendered: string = options.long
-      ? `${long_render(await longRows_annotate(result.value), { human: !!options.human }, look)}\n`
-      : `${grid_render(result.value, { oneColumn: !!options.oneColumn }, look)}\n`;
+    const rows: string = options.long
+      ? `${long_render(await longRows_annotate(listing.value.items), { human: !!options.human }, look)}\n`
+      : `${grid_render(listing.value.items, { oneColumn: !!options.oneColumn }, look)}\n`;
 
-    // Served stale: say so. The refresh is already running behind this
-    // answer and reaches every surface as an ambient listing.
-    if (listing.ok && !listing.value.fresh) {
-      rendered += `${chalk.gray('(cached, refreshing...)')}\n`;
-    }
-
-    return partial === '' ? envelope_ok(rendered) : envelope_error(rendered, undefined, partial);
+    return listSuccess_envelope(rows, listing.value.fresh, partial);
   }
 
   // Removed legacy virtual directory list helpers (fully unified under StaticVfsProvider and VFSDispatcher)
@@ -401,6 +400,90 @@ export class VFS {
  * Shared VFS singleton.
  */
 export const vfs: VFS = new VFS();
+
+/**
+ * Pushes the appropriate error onto `errorStack` when `directoryEntry_get`
+ * neither finds `absolutePath` in its parent nor lists `absolutePath` itself.
+ *
+ * @param absolutePath - Target path that could not be resolved as an entry.
+ * @param parentPath - Parent directory path.
+ * @param parentWhole - Whether the parent directory was read in full.
+ * @param said - Error stack messages drained from listing `absolutePath`.
+ * @returns `Err()`.
+ */
+function unlistedEntryFailure_report(
+  absolutePath: string,
+  parentPath: string,
+  parentWhole: boolean,
+  said: readonly StackMessage[],
+): Result<ListingItem[]> {
+  const reason: StackMessage | undefined = said.filter((message: StackMessage): boolean => message.type === 'error').at(-1);
+  if (parentWhole) errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
+  else errorStack.stack_push('error', reason === undefined ? `Cannot list ${absolutePath}: ${parentPath} could not be read whole, and it did not list` : error_stripDebugPrefix(reason.message));
+  return Err();
+}
+
+/**
+ * Stores a freshly read folder listing in the cache when eligible and packages
+ * the resulting `VfsListing`.
+ *
+ * @param listCache - Active listing cache.
+ * @param effectivePath - Resolved path that was listed.
+ * @param cacheable - Whether the path is eligible for caching.
+ * @param folder - The read folder listing and any unread error reason.
+ * @param since - Cache stamp taken before the read began.
+ * @returns The packaged `VfsListing`.
+ */
+function freshFolderListing_build(
+  listCache: ListingCache,
+  effectivePath: string,
+  cacheable: boolean,
+  folder: FolderListing,
+  since: number | undefined,
+): VfsListing {
+  const { items, unread } = folder;
+  // Cache the results, where the backend lets them be kept, unless a
+  // change to the folder landed while they were being read.
+  if (cacheable && unread === null) {
+    folderListing_keep(listCache, effectivePath, items, since);
+  }
+  return unread === null ? { path: effectivePath, items, fresh: true } : { path: effectivePath, items, fresh: true, unread };
+}
+
+/**
+ * Builds the error envelope when `VFS.list` fails to obtain a listing,
+ * appending any warnings about parent folders whose links could not be read.
+ *
+ * @param blindParents - Parent paths whose links could not be read during path resolution.
+ * @returns The error command envelope.
+ */
+function listFailure_envelope(blindParents: readonly string[]): CommandEnvelope {
+  const lastError = errorStack.stack_pop();
+  let renderedErr: string = lastError ? `${chalk.red(error_stripDebugPrefix(lastError.message))}\n` : '';
+  // The walk to this path passed a folder whose links this identity may
+  // not read (a shared feed's owner's home): a link there was not seen,
+  // and may be why the path is not where the walk looked.
+  for (const parent of blindParents) {
+    renderedErr += `${chalk.yellow(`ls: links in '${parent}' could not be read; the path was walked as written`)}\n`;
+  }
+  return envelope_error('', undefined, renderedErr);
+}
+
+/**
+ * Packages rendered directory rows into a command envelope, appending the
+ * stale-cache refresh indicator when `fresh` is false.
+ *
+ * @param rows - Rendered long or grid output string.
+ * @param fresh - Whether the listing is current.
+ * @param partial - Warning text when part of the folder could not be read, or `''`.
+ * @returns The command envelope.
+ */
+function listSuccess_envelope(rows: string, fresh: boolean, partial: string): CommandEnvelope {
+  // Served stale: say so. The refresh is already running behind this
+  // answer and reaches every surface as an ambient listing.
+  const rendered: string = fresh ? rows : `${rows}${chalk.gray('(cached, refreshing...)')}\n`;
+  return partial === '' ? envelope_ok(rendered) : envelope_error(rendered, undefined, partial);
+}
 
 /**
  * What a long listing's rows carry beyond the listing, from the backend

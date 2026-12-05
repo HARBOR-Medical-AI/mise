@@ -277,6 +277,31 @@ function shortOptions_read(words: readonly ShellWord[], at: number, walk: ShapeW
 }
 
 /**
+ * Verifies that every option already given before a subcommand is supported by that subcommand.
+ *
+ * @param subcommandName - The chosen subcommand word.
+ * @param entries - The option entries valid under the subcommand.
+ * @param walkEntries - The option entries that were in reach before the subcommand.
+ * @param options - The options already recorded on the line.
+ * @throws {LineRefusal} When a previously given option is not taken by the subcommand.
+ */
+function priorOptionsForSubcommand_check(
+  subcommandName: string,
+  entries: readonly OptionEntry[],
+  walkEntries: readonly OptionEntry[],
+  options: Map<string, OptionHeld>,
+): void {
+  const allowedKeys: Set<string> = new Set(entries.map((entry: OptionEntry): string => entry.key));
+  const priorByKey: Map<string, OptionGrammar> = new Map(walkEntries.map((entry: OptionEntry): [string, OptionGrammar] => [entry.key, entry.option]));
+  for (const key of options.keys()) {
+    if (allowedKeys.has(key)) continue;
+    const given: OptionGrammar | undefined = priorByKey.get(key);
+    const name: string = given?.long !== undefined ? `--${given.long}` : `-${given?.short ?? key}`;
+    throw new LineRefusal(`option '${name}' is not one ${subcommandName} takes`, subcommandName);
+  }
+}
+
+/**
  * Takes a word that is not an option: the subcommand, when the line has
  * none yet and the grammar has them; otherwise an operand.
  *
@@ -294,12 +319,7 @@ function plainWord_take(grammar: CommandGrammar, word: ShellWord, walk: ShapeWal
     if (chosen !== undefined) {
       const entries: OptionEntry[] = optionEntries_list(grammar, chosen);
       // An option the bare command takes, given before a subcommand that does not take it, is refused, not dropped.
-      for (const key of options.keys()) {
-        if (entries.some((entry: OptionEntry): boolean => entry.key === key)) continue;
-        const given: OptionGrammar | undefined = walk.entries.find((entry: OptionEntry): boolean => entry.key === key)?.option;
-        const name: string = given?.long !== undefined ? `--${given.long}` : `-${given?.short ?? key}`;
-        throw new LineRefusal(`option '${name}' is not one ${word.value} takes`, word.value);
-      }
+      priorOptionsForSubcommand_check(word.value, entries, walk.entries, options);
       walk.subcommand = word.value;
       walk.scope = chosen;
       walk.entries = entries;
@@ -310,6 +330,40 @@ function plainWord_take(grammar: CommandGrammar, word: ShellWord, walk: ShapeWal
     }
   }
   operands.push(word);
+}
+
+/**
+ * Finds the numeral option (`-5` as `-n 5`) in `entries` when `text` is a dash-digits token.
+ *
+ * @param text - The word text.
+ * @param entries - The option entries in reach.
+ * @returns The numeral `OptionEntry`, or undefined when `text` is not a numeral option.
+ */
+function numeralOption_find(text: string, entries: readonly OptionEntry[]): OptionEntry | undefined {
+  if (!DASH_DIGITS.test(text)) return undefined;
+  return entries.find((entry: OptionEntry): boolean => entry.option.numeral === true);
+}
+
+/**
+ * Checks whether `text` should be read as a short-option cluster rather than a negative number or plain operand.
+ *
+ * @param text - The word text.
+ * @param reach - The operands currently in reach.
+ * @returns True when `text` starts with `-` and is not a numeric operand.
+ */
+function word_isShortOption(text: string, reach: readonly OperandGrammar[]): boolean {
+  return text.startsWith('-') && text.length > 1 && !(NEGATIVE_NUMBER.test(text) && operands_takeNumbers(reach));
+}
+
+/**
+ * Checks whether a command grammar requires a subcommand when none was chosen on the line.
+ *
+ * @param grammar - The command's grammar.
+ * @param subcommand - The chosen subcommand, or null.
+ * @returns True when the line is missing a required subcommand.
+ */
+function subcommand_isMissing(grammar: CommandGrammar, subcommand: string | null): boolean {
+  return grammar.subcommands !== undefined && subcommand === null && grammar.bare === undefined && (grammar.operands ?? []).length === 0;
 }
 
 /**
@@ -330,6 +384,7 @@ function lineShape_parse(grammar: CommandGrammar, words: readonly ShellWord[]): 
     const word: ShellWord = words[at] as ShellWord;
     const text: string = word.value;
     const reach: readonly OperandGrammar[] = walk.scope?.operands ?? grammar.operands ?? [];
+    const numeral: OptionEntry | undefined = walk.optionsEnded ? undefined : numeralOption_find(text, walk.entries);
     if (walk.optionsEnded) {
       plainWord_take(grammar, word, walk, operands, options);
       at += 1;
@@ -338,18 +393,18 @@ function lineShape_parse(grammar: CommandGrammar, words: readonly ShellWord[]): 
       at += 1;
     } else if (text.startsWith('--')) {
       at = longOption_read(words, at, walk, options);
-    } else if (DASH_DIGITS.test(text) && walk.entries.some((entry: OptionEntry): boolean => entry.option.numeral === true)) {
-      option_record(options, walk.entries.find((entry: OptionEntry): boolean => entry.option.numeral === true) as OptionEntry, text.slice(1));
+    } else if (numeral !== undefined) {
+      option_record(options, numeral, text.slice(1));
       at += 1;
-    } else if (text.startsWith('-') && text.length > 1 && !(NEGATIVE_NUMBER.test(text) && operands_takeNumbers(reach))) {
+    } else if (word_isShortOption(text, reach)) {
       at = shortOptions_read(words, at, walk, options);
     } else {
       plainWord_take(grammar, word, walk, operands, options);
       at += 1;
     }
   }
-  if (grammar.subcommands !== undefined && walk.subcommand === null && grammar.bare === undefined && (grammar.operands ?? []).length === 0) {
-    throw new LineRefusal(`missing subcommand (${Object.keys(grammar.subcommands).join(', ')})`, null);
+  if (subcommand_isMissing(grammar, walk.subcommand)) {
+    throw new LineRefusal(`missing subcommand (${Object.keys(grammar.subcommands as Record<string, SubcommandGrammar>).join(', ')})`, null);
   }
   return { subcommand: walk.subcommand, options, operands };
 }
@@ -431,6 +486,27 @@ function word_check(argument: ArgumentGrammar, word: string, where: string, subc
 }
 
 /**
+ * Validates and resolves the held value(s) for a single option entry.
+ *
+ * @param option - The option grammar.
+ * @param held - The raw value(s) recorded during line shape parsing.
+ * @param subcommand - The active subcommand, for refusal messages.
+ * @returns The checked option value.
+ * @throws {LineRefusal} When a value fails its argument kind check.
+ */
+function optionEntryValue_resolve(option: OptionGrammar, held: OptionHeld | undefined, subcommand: string | null): unknown {
+  if (option.family !== undefined) {
+    return held !== undefined && held !== null && held !== true && !Array.isArray(held) ? held.given : [];
+  }
+  if (option.value === undefined) return held === true;
+  if (held === null) return option.repeat === true ? [] : null;
+  const where: string = option.long !== undefined ? `'--${option.long}'` : `'-${option.short ?? ''}'`;
+  const words: string[] = Array.isArray(held) ? held : [];
+  const checked: unknown[] = words.map((word: string): unknown => word_check(option.value as ArgumentGrammar, word, where, subcommand));
+  return option.repeat === true ? checked : checked.at(-1);
+}
+
+/**
  * The options' values, checked: a switch true or false, a value option its
  * last value (or every value when it repeats), absent as undefined (or none).
  *
@@ -443,22 +519,7 @@ function word_check(argument: ArgumentGrammar, word: string, where: string, subc
 function optionValues_check(entries: readonly OptionEntry[], given: Map<string, OptionHeld>, subcommand: string | null): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const { key, option } of entries) {
-    const held: OptionHeld | undefined = given.get(key);
-    if (option.family !== undefined) {
-      values[key] = held !== undefined && held !== null && held !== true && !Array.isArray(held) ? held.given : [];
-      continue;
-    }
-    if (option.value === undefined) {
-      values[key] = held === true;
-      continue;
-    }
-    if (held === null) {
-      values[key] = option.repeat === true ? [] : null;
-      continue;
-    }
-    const where: string = option.long !== undefined ? `'--${option.long}'` : `'-${option.short ?? ''}'`;
-    const checked: unknown[] = (Array.isArray(held) ? held : []).map((word: string): unknown => word_check(option.value as ArgumentGrammar, word, where, subcommand));
-    values[key] = option.repeat === true ? checked : checked.at(-1);
+    values[key] = optionEntryValue_resolve(option, given.get(key), subcommand);
   }
   return values;
 }

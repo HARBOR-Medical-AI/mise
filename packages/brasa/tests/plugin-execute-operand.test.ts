@@ -35,32 +35,51 @@ cuminMock_install(() => ({
   ],
 }));
 jest.unstable_mockModule('../src/session/index.js', () => ({ session: { getCWD: async () => '/home/u/uploads', connection: { client_get: async () => ({}) } } }));
-jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({ vfs: { data_get: async () => ({ ok: true, value: [{ name: 'pl-dircopy-v2.1.2', type: 'plugin' }] }) } }));
 const mockNewFeed = jest.fn();
 const mockFollow = jest.fn();
 jest.unstable_mockModule('../src/builtins/feedCreation.js', () => ({ newFeed_cacheAdd: mockNewFeed, run_follow: mockFollow }));
+const mockRunsAwait = jest.fn(async () => ({ outcome: 'settled', failed: 0 }));
 jest.unstable_mockModule('../src/builtins/res/runWait.js', () => ({
-  runs_awaitSettled: async () => ({ outcome: 'settled', failed: 0 }), settlement_render: () => 'settled', settlementStatus_derive: () => 'finishedSuccessfully',
+  runs_awaitSettled: mockRunsAwait, settlement_render: () => 'settled', settlementStatus_derive: () => 'finishedSuccessfully',
 }));
+const mockExecutableHandle = jest.fn(async (_name: string, flags: string[]) => (flags.includes('--raw') ? null : { status: 'ok' as const, rendered: `inspected:${flags.join(',')}` }));
+jest.unstable_mockModule('../src/builtins/executable.js', () => ({ pluginExecutable_handle: mockExecutableHandle }));
 const lines: string[] = [];
 const errors: string[] = [];
 jest.unstable_mockModule('../src/core/sink.js', () => ({ sink_dataLine: (line: string) => { lines.push(line); }, sink_errLine: (line: string) => { errors.push(line); } }));
-jest.unstable_mockModule('../src/core/handlerRun.js', () => ({ exitCode_set: jest.fn() }));
+const mockExitCodeSet = jest.fn();
+jest.unstable_mockModule('../src/core/handlerRun.js', () => ({ exitCode_set: mockExitCodeSet }));
 jest.unstable_mockModule('../src/core/paths.js', () => ({ path_resolve: async (input: string) => input === '~' ? '/home/u' : input }));
 /** A CFS by path: what stands where, and what the run made on it. */
 const world: Record<string, 'dir' | 'file'> = {};
 const made: string[] = [];
 const copied: Array<[string, string]> = [];
+let mkdirFail: boolean = false;
+let mkdirThrow: Error | null = null;
+let listThrow: Error | null = null;
+let listCallHook: (() => void) | null = null;
+let vfsDataOk: boolean = true;
+jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
+  vfs: { data_get: async () => (vfsDataOk ? { ok: true, value: [{ name: 'pl-dircopy-v2.1.2', type: 'plugin' }] } : { ok: false }) },
+}));
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => ({
-    list: async (parent: string) => ({ ok: true, value: Object.entries(world).filter(([path]) => path.slice(0, path.lastIndexOf('/')) === parent).map(([path, type]) => ({ name: path.slice(path.lastIndexOf('/') + 1), type })) }),
-    mkdir: async (path: string) => { made.push(path); world[path] = 'dir'; return { ok: true, value: true }; },
+    list: async (parent: string) => {
+      listCallHook?.();
+      if (listThrow !== null) throw listThrow;
+      return { ok: true, value: Object.entries(world).filter(([path]) => path.slice(0, path.lastIndexOf('/')) === parent).map(([path, type]) => ({ name: path.slice(path.lastIndexOf('/') + 1), type })) };
+    },
+    mkdir: async (path: string) => {
+      if (mkdirThrow !== null) throw mkdirThrow;
+      if (mkdirFail) return { ok: false };
+      made.push(path); world[path] = 'dir'; return { ok: true, value: true };
+    },
     cp: async (source: string, destination: string) => { copied.push([source, destination]); world[destination] = 'file'; return { ok: true, value: true }; },
     path_isVirtual: () => false,
   }),
 }));
 
-const { builtin_executePlugin } = await import('../src/builtins/pluginExecute.js');
+const { builtin_executePlugin, pluginParsed_run } = await import('../src/builtins/pluginExecute.js');
 // The ChRIS kinds a line's run fields name (compute, cpu, memory), as the session installs them.
 (await import('../src/core/backend.js')).backend_install({ id: 'chris', session: {} as never, argumentKinds: (await import('../src/chris/kinds.js')).chrisArgumentKinds });
 
@@ -74,6 +93,9 @@ beforeEach(() => {
   for (const key of Object.keys(instances)) delete instances[Number(key)];
   added.length = 0;
   stack.length = 0;
+  mkdirFail = false;
+  listThrow = null;
+  vfsDataOk = true;
   Object.assign(world, { '/home/u/uploads/subjects': 'dir', '/home/u/uploads/t1.nii': 'file', '/home/u/uploads/t2.nii': 'file' });
   mockPluginsList.mockResolvedValue({ tableData: [{ id: 1, name: 'pl-freesurfer', version: '1.0.4', type: 'ds' }] });
   mockDescriptorRead.mockResolvedValue({ name: 'pl-freesurfer', parameters: [{ name: 'threads', default: 1 }, { name: 'dirFilter', default: '' }] });
@@ -259,5 +281,78 @@ describe('builtin_executePlugin with an operand', () => {
     expect(refused.status).toBe('error');
     expect(errors.map(ansi_strip).join('\n')).toContain('Error parsing context parameters: Unexpected value without an option: oops');
     expect(mockExecuteInPlace).not.toHaveBeenCalled();
+  });
+
+  it('handles inspect flags, settled multi-run failures, stage failures, place+operand refusals, /bin failures, and thrown errors', async () => {
+    const lineBase = { operands: [] as string[], parameters: {}, run: {}, context: [] as string[], detach: false, inspect: null as 'parameters' | 'readme' | 'readmeRaw' | null };
+    expect((await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, inspect: 'parameters' })).rendered).toBe('inspected:--parameters');
+    expect((await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, inspect: 'readme' })).rendered).toBe('inspected:--readme');
+    expect((await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, inspect: 'readmeRaw' })).rendered).toBe('');
+
+    // Multi-run where one run fails and settlement reports failed > 0
+    world['/home/u/uploads/sub-02'] = 'dir';
+    mockExecuteInPlace.mockResolvedValueOnce(null);
+    mockRunsAwait.mockResolvedValueOnce({ outcome: 'settled', failed: 1 });
+    const multiFailed = await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects', '/home/u/uploads/sub-02'] });
+    expect(multiFailed.status).toBe('error');
+    expect(mockExitCodeSet).toHaveBeenCalledWith(1);
+
+    // Non-OperandRefusal thrown in operands_read (in pluginParsed_run, and on the 3rd list call inside runOperand_place)
+    listThrow = new Error('unexpected fs failure');
+    await expect(pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] })).rejects.toThrow('unexpected fs failure');
+    listThrow = null;
+
+    let listCalls: number = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 3) delete world['/home/u/uploads/subjects'];
+    };
+    const refusedInRunOperand = await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] });
+    expect(refusedInRunOperand.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('pl-freesurfer-v1.0.4: /home/u/uploads/subjects: no such file or directory');
+    world['/home/u/uploads/subjects'] = 'dir';
+
+    listCalls = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 3) throw new Error('third list boom');
+    };
+    const rethrownInRunOperand = await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] });
+    expect(rethrownInRunOperand.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error executing plugin: third list boom');
+    listCallHook = null;
+
+    // Stage failure (OperandRefusal from stage_make when mkdir fails) and non-OperandRefusal rethrow from stage_make
+    mkdirFail = true;
+    const stageFailed = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/t1.nii', 'as', 'sub-01']);
+    expect(stageFailed.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('could not make');
+    mkdirFail = false;
+    mkdirThrow = new Error('mkdir exploded');
+    const stageThrown = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/t1.nii', 'as', 'sub-01']);
+    expect(stageThrown.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error executing plugin: mkdir exploded');
+    mkdirThrow = null;
+
+    // Place + operand refusal, and "/" default title
+    const placeAndOp = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects'], '/home/u/uploads');
+    expect(placeAndOp.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('an operand is not taken here');
+    await builtin_executePlugin('pl-freesurfer-v1.0.4', [], '/');
+    expect(mockExecuteInPlace).toHaveBeenLastCalledWith('name_exact:pl-freesurfer,version:1.0.4', {}, { feed_title: 'Untitled' }, '/', ['pl-dircopy-v2.1.2']);
+
+    // /bin listing failure
+    vfsDataOk = false;
+    const noBin = await builtin_executePlugin('pl-freesurfer-v1.0.4', []);
+    expect(noBin.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Failed to access /bin directory');
+    vfsDataOk = true;
+
+    // Thrown Error and non-Error inside pluginRun_execute
+    mockExecuteInPlace.mockRejectedValueOnce(new Error('cube exploded'));
+    expect((await builtin_executePlugin('pl-freesurfer-v1.0.4', [])).status).toBe('error');
+    mockExecuteInPlace.mockRejectedValueOnce('string boom');
+    expect((await builtin_executePlugin('pl-freesurfer-v1.0.4', [])).status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error executing plugin: string boom');
   });
 });

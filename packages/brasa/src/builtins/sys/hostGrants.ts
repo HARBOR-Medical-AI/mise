@@ -183,6 +183,43 @@ async function plainLine_read(line: string): Promise<LineHostOperations> {
 }
 
 /**
+ * Checks whether a pipeline segment contains no variable or index references.
+ *
+ * @param segment - The pipeline segment text.
+ * @returns True when every token in `segment` is a plain literal word.
+ */
+function segment_isLiteral(segment: string): boolean {
+  return shellWords_tokenize(segment).every((one: ShellWord): boolean => one.segments === undefined);
+}
+
+/**
+ * Classifies how a pipeline segment routes without performing async delegation lookups.
+ *
+ * @param segment - The pipeline segment text.
+ * @param at - The index of the segment in the pipeline (`0` for the head).
+ * @param engineRuns - Resolver for whether the session engine runs a leading command word.
+ * @returns `'abort'` when ungrantable, `'skip'` when no grant is needed, `'delegate'` when `delegation_read` must run, or a direct host `PipeGrant`.
+ */
+function segmentRoute_classify(
+  segment: string,
+  at: number,
+  engineRuns: (word: string) => WordRoute,
+): 'abort' | 'skip' | 'delegate' | PipeGrant {
+  const word: string = pipeSegment_word(segment);
+  if (word === '') return 'abort';
+  const route: WordRoute = engineRuns(word);
+  // A word whose routing is not known (the sides disagree, or its backend's catalogue is not here) makes the
+  // whole pipeline uncertain: neither its segment nor any delegation is granted.
+  if (route === 'unknown') return 'abort';
+  if (at > 0 && route === 'host') {
+    return segment_isLiteral(segment) ? { command: segment, required: true } : 'abort';
+  }
+  // The head's input is the line's own: only `command` hands it to the host there.
+  if (at === 0 && word !== 'command') return 'skip';
+  return 'delegate';
+}
+
+/**
  * The host lines a pipeline asks for, in order: the head's delegation when it is `command` (its input is the
  * line's), then each later segment's text when the session's engine does not run it (required), or its delegation
  * when it is a builtin that delegates (optional). Null when a segment's routing cannot be established: an empty
@@ -195,20 +232,14 @@ async function plainLine_read(line: string): Promise<LineHostOperations> {
 async function pipeline_read(segments: readonly string[], engineRuns: (word: string) => WordRoute): Promise<PipeGrant[] | null> {
   const pipes: PipeGrant[] = [];
   for (let at = 0; at < segments.length; at++) {
-    const segment: string = segments[at] ?? '';
-    const word: string = pipeSegment_word(segment);
-    if (word === '') return null;
-    const route: WordRoute = engineRuns(word);
-    // A word whose routing is not known (the sides disagree, or its backend's catalogue is not here) makes the
-    // whole pipeline uncertain: neither its segment nor any delegation is granted.
-    if (route === 'unknown') return null;
-    if (at > 0 && route === 'host') {
-      if (!shellWords_tokenize(segment).every((one: ShellWord): boolean => one.segments === undefined)) return null;
-      pipes.push({ command: segment, required: true });
+    const segment: string = segments[at];
+    const step = segmentRoute_classify(segment, at, engineRuns);
+    if (step === 'abort') return null;
+    if (step === 'skip') continue;
+    if (step !== 'delegate') {
+      pipes.push(step);
       continue;
     }
-    // The head's input is the line's own: only `command` hands it to the host there.
-    if (at === 0 && word !== 'command') continue;
     const delegated: string | null = await delegation_read(segment);
     if (delegated !== null) pipes.push({ command: delegated, required: false });
   }

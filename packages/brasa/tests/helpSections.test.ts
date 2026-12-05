@@ -65,6 +65,19 @@ describe('apropos', () => {
     for (const word of ['operand', 'subject', 'stage', 'whatif']) {
       expect(apropos_search(word, lookup(['ls'])).map(ansi_strip).some((line: string): boolean => line.startsWith('operands (Shell)'))).toBe(true);
     }
+    const bareLookup: HelpLookup = {
+      commands: () => ['barecmd'],
+      summary: () => undefined,
+      text: () => 'mentions unique-body-word here',
+      section: () => undefined,
+      games: () => [],
+      posix: () => undefined,
+    };
+    const mentionedOnly = apropos_search('unique-body-word', bareLookup).map(ansi_strip);
+    expect(mentionedOnly[0]).toBe('also mentioned in:');
+    expect(mentionedOnly[1]).toContain('barecmd (General) — ');
+    const topicName = apropos_search('variables', bareLookup).map(ansi_strip);
+    expect(topicName.some((line: string): boolean => line.startsWith('variables (Shell)'))).toBe(true);
   });
 });
 

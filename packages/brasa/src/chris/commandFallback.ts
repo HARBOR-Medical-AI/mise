@@ -38,7 +38,7 @@ import { pluginExecutable_handle } from '../builtins/executable.js';
 import { pipelineExecutableHelp_render, pluginExecutableHelp_render } from '../builtins/help.js';
 import { path_resolve } from '../core/paths.js';
 import { newFeed_cacheAdd } from '../builtins/feedCreation.js';
-import { OperandRefusal, operands_read, stage_lines, stage_make, stageMade_lines, stageWriter_default, stageWriter_none, type BinOperands, type Stage } from '../builtins/operands.js';
+import { OperandRefusal, operands_read, stage_lines, stage_make, stageMade_lines, stageWriter_default, stageWriter_none, type BinOperands, type Stage, type StageWriter } from '../builtins/operands.js';
 import { echoNode_render } from '../builtins/runEcho.js';
 import { operandRuns_split } from '../builtins/operandRuns.js';
 import { shellWords_values, type ShellArguments, type ShellWord } from '../lib/parser.js';
@@ -60,6 +60,105 @@ interface RunPlace {
   readonly rooted: boolean;
 }
 
+/** Prepared root folder, feed title, and optional stage for a new pipeline feed. */
+interface PreparedPipelineRoot {
+  /** Stage created for file operands, or null when the operand is a directory. */
+  readonly stage: Stage | null;
+  /** CFS root path for `pl-dircopy`. */
+  readonly root: string;
+  /** Feed title derived from the directory basename or staged subjects. */
+  readonly title: string;
+}
+
+/**
+ * Reports an `OperandRefusal` to the error sink and rethrows any unexpected error.
+ *
+ * @param name - The pipeline's `/bin` name.
+ * @param error - The caught error.
+ * @returns Always `null` when `error` is an `OperandRefusal`.
+ * @throws {unknown} When `error` is not an `OperandRefusal`.
+ */
+function pipelineOperandRefusal_report(name: string, error: unknown): null {
+  if (!(error instanceof OperandRefusal)) throw error;
+  sink_get().err_write(chalk.red(`${name}: ${error.message}\n`));
+  return null;
+}
+
+/**
+ * Resolves the `RunPlace` when `operands.directory` is a feed data path, or writes a refusal when it is not at a node.
+ *
+ * @param name - The pipeline's `/bin` name.
+ * @param directory - The resolved directory path inside a feed.
+ * @param typed - The operand words as typed.
+ * @returns The `RunPlace` for the node, or `null` when not at a node.
+ */
+function feedDataDirectory_place(name: string, directory: string, typed: readonly string[]): RunPlace | null {
+  const here: number | null = path_extractPluginInstanceID(directory);
+  if (here === null) {
+    sink_get().err_write(chalk.red(`${name}: ${typed[0]} is in a feed but not at a node (…/feeds/feed_N/pl-x_ID)\n`));
+    return null;
+  }
+  return { previous: here, dryNewFeed: false, rooted: false };
+}
+
+/**
+ * Selects the stage writer for dry-run vs live execution.
+ *
+ * @param dry - True to plan the stage without writing it.
+ * @returns The appropriate `StageWriter`.
+ */
+function stageWriter_select(dry: boolean): StageWriter {
+  return dry ? stageWriter_none() : stageWriter_default();
+}
+
+/**
+ * Announces the staged subjects and returns the prepared pipeline root metadata.
+ *
+ * @param stage - The created stage.
+ * @param dry - Whether this is a dry run (`whatif`).
+ * @returns The prepared root path, title, and stage.
+ */
+function stageCreated_announce(stage: Stage, dry: boolean): PreparedPipelineRoot {
+  if (dry) sink_get().data_write(chalk.cyan(`would stage under ${stage.path}\n`));
+  for (const stageLine of stage_lines(stage)) sink_get().data_write(chalk.cyan(`${stageLine}\n`));
+  return {
+    stage,
+    root: stage.path,
+    title: stage.subjects.map((subject): string => subject.name).join(', '),
+  };
+}
+
+/**
+ * Records a newly created `pl-dircopy` feed in the process cache, announces its creation, and returns its `RunPlace`.
+ *
+ * @param name - The pipeline's `/bin` name.
+ * @param operands - The resolved operands.
+ * @param feed - The created feed result, or null when creation failed.
+ * @param prepared - The prepared root path, title, and optional stage.
+ * @returns The `RunPlace` where the pipeline starts, or null when feed creation failed.
+ */
+function newFeedCreated_record(
+  name: string,
+  operands: BinOperands,
+  feed: FeedCreationResult | null,
+  prepared: PreparedPipelineRoot,
+): RunPlace | null {
+  if (feed === null) {
+    sink_get().err_write(chalk.red(`${name}: could not root a feed with pl-dircopy of ${operands.typed.join(' ')}\n`));
+    return null;
+  }
+  const { stage, title } = prepared;
+  const rootInstanceID: number = feed.pluginInstance.data.id;
+  newFeed_cacheAdd({ feedID: feed.id, title, ownerUsername: feed.owner_username, rootInstanceID });
+  sink_get().data_write(chalk.green(`Feed created: ${feed.id}\n`));
+  if (stage !== null) {
+    for (const made of stageMade_lines(stage, `/home/${feed.owner_username}/feeds/feed_${feed.id}/pl-dircopy_${rootInstanceID}/data`)) {
+      sink_get().data_write(chalk.cyan(`${made}\n`));
+    }
+  }
+  return { previous: rootInstanceID, dryNewFeed: false, rooted: true };
+}
+
 /**
  * The node a pipeline run starts from, read from its operand (#1303): a
  * directory inside a feed is that node; outside one, or a set of files
@@ -76,9 +175,7 @@ async function pipelineOperand_place(name: string, line: PipelineLine, dry: bool
   try {
     operands = await operands_read(line.operands);
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_get().err_write(chalk.red(`${name}: ${error.message}\n`));
-    return null;
+    return pipelineOperandRefusal_report(name, error);
   }
   if (operands.directory === null && operands.subjects.length === 0) {
     // No operand: the working directory is the input, as it is for a plugin run from /bin. Inside a feed node the
@@ -94,45 +191,25 @@ async function pipelineOperand_place(name: string, line: PipelineLine, dry: bool
     return null;
   }
   if (operands.directory !== null && feedPath_isData(operands.directory)) {
-    const here: number | null = path_extractPluginInstanceID(operands.directory);
-    if (here === null) {
-      sink_get().err_write(chalk.red(`${name}: ${operands.typed[0]} is in a feed but not at a node (…/feeds/feed_N/pl-x_ID)\n`));
-      return null;
-    }
-    return { previous: here, dryNewFeed: false, rooted: false };
+    return feedDataDirectory_place(name, operands.directory, operands.typed);
   }
-  let stage: Stage | null = null;
-  let root: string = operands.directory ?? '';
-  let title: string = path.posix.basename(root);
-  if (operands.directory === null) {
+  let prepared: PreparedPipelineRoot;
+  if (operands.directory !== null) {
+    prepared = { stage: null, root: operands.directory, title: path.posix.basename(operands.directory) };
+  } else {
     try {
-      stage = await stage_make(operands.subjects, await path_resolve('~'), dry ? stageWriter_none() : stageWriter_default());
+      const stage: Stage = await stage_make(operands.subjects, await path_resolve('~'), stageWriter_select(dry));
+      prepared = stageCreated_announce(stage, dry);
     } catch (error: unknown) {
-      if (!(error instanceof OperandRefusal)) throw error;
-      sink_get().err_write(chalk.red(`${name}: ${error.message}\n`));
-      return null;
+      return pipelineOperandRefusal_report(name, error);
     }
-    if (dry) sink_get().data_write(chalk.cyan(`would stage under ${stage.path}\n`));
-    for (const stageLine of stage_lines(stage)) sink_get().data_write(chalk.cyan(`${stageLine}\n`));
-    root = stage.path;
-    title = stage.subjects.map((subject): string => subject.name).join(', ');
   }
   if (dry) {
-    sink_get().data_write(chalk.gray(`${echoNode_render(root, title)}\n`));
+    sink_get().data_write(chalk.gray(`${echoNode_render(prepared.root, prepared.title)}\n`));
     return { dryNewFeed: true, rooted: false };
   }
-  const feed: FeedCreationResult | null = await feed_create([root], { title });
-  if (feed === null) {
-    sink_get().err_write(chalk.red(`${name}: could not root a feed with pl-dircopy of ${operands.typed.join(' ')}\n`));
-    return null;
-  }
-  const rootInstanceID: number = feed.pluginInstance.data.id;
-  newFeed_cacheAdd({ feedID: feed.id, title, ownerUsername: feed.owner_username, rootInstanceID });
-  sink_get().data_write(chalk.green(`Feed created: ${feed.id}\n`));
-  if (stage !== null) {
-    for (const made of stageMade_lines(stage, `/home/${feed.owner_username}/feeds/feed_${feed.id}/pl-dircopy_${rootInstanceID}/data`)) sink_get().data_write(chalk.cyan(`${made}\n`));
-  }
-  return { previous: rootInstanceID, dryNewFeed: false, rooted: true };
+  const feed: FeedCreationResult | null = await feed_create([prepared.root], { title: prepared.title });
+  return newFeedCreated_record(name, operands, feed, prepared);
 }
 
 /**

@@ -57,6 +57,26 @@ export interface BinPluginHighest {
 }
 
 /**
+ * Compares two individual version segments: numeric segments as numbers, pre-release words below numeric segments, and non-numeric words lexicographically.
+ *
+ * @param one - Left version segment.
+ * @param other - Right version segment.
+ * @returns Negative when `one < other`, positive when `one > other`, or 0 when equal.
+ */
+function versionSegment_compare(one: string, other: string): number {
+  const oneNumber: number = /^\d+$/.test(one) ? Number(one) : NaN;
+  const otherNumber: number = /^\d+$/.test(other) ? Number(other) : NaN;
+  if (!Number.isNaN(oneNumber) && !Number.isNaN(otherNumber)) {
+    return oneNumber === otherNumber ? 0 : oneNumber - otherNumber;
+  }
+  // A pre-release word where the other side has a number, or has ended
+  // (`1.0.4` against `1.0.4-rc1`: the bare one is higher).
+  if (Number.isNaN(oneNumber) !== Number.isNaN(otherNumber)) return Number.isNaN(oneNumber) ? -1 : 1;
+  if (one !== other) return one < other ? -1 : 1;
+  return 0;
+}
+
+/**
  * Orders two plugin versions: dotted numeric segments as numbers, a missing
  * segment as 0, so `1.10.0` is above `1.9.9`; a segment that is not a number
  * sorts below any number at its place and against its kind as text, so
@@ -67,23 +87,12 @@ export interface BinPluginHighest {
  * @returns Negative when `a` is lower, positive when higher, 0 when equal.
  */
 export function pluginVersions_compare(a: string, b: string): number {
-  const segments = (version: string): string[] => version.split(/[.\-]/);
-  const left: string[] = segments(a);
-  const right: string[] = segments(b);
+  const left: string[] = a.split(/[.\-]/);
+  const right: string[] = b.split(/[.\-]/);
   const length: number = Math.max(left.length, right.length);
   for (let index: number = 0; index < length; index++) {
-    const one: string = left[index] ?? '0';
-    const other: string = right[index] ?? '0';
-    const oneNumber: number = /^\d+$/.test(one) ? Number(one) : NaN;
-    const otherNumber: number = /^\d+$/.test(other) ? Number(other) : NaN;
-    if (!Number.isNaN(oneNumber) && !Number.isNaN(otherNumber)) {
-      if (oneNumber !== otherNumber) return oneNumber - otherNumber;
-      continue;
-    }
-    // A pre-release word where the other side has a number, or has ended
-    // (`1.0.4` against `1.0.4-rc1`: the bare one is higher).
-    if (Number.isNaN(oneNumber) !== Number.isNaN(otherNumber)) return Number.isNaN(oneNumber) ? -1 : 1;
-    if (one !== other) return one < other ? -1 : 1;
+    const diff: number = versionSegment_compare(left[index] ?? '0', right[index] ?? '0');
+    if (diff !== 0) return diff;
   }
   return 0;
 }

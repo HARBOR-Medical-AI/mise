@@ -11,13 +11,17 @@ import { cuminMock_install } from './support/cuminMock.js';
 
 const folderByPath = jest.fn<(path: string) => Promise<unknown>>();
 const directoryChange = jest.fn<(path: string) => Promise<void>>();
+let mockPhysicalMode: boolean = true;
+let mockCurrentCwd: string = '/home/u';
+let mockDebug: boolean = false;
+let mockClient: unknown = { getFileBrowserFolderByPath: folderByPath };
 jest.unstable_mockModule('../src/session/index.js', () => ({
   session: {
-    physicalMode_get: (): boolean => true,
-    getCWD: async (): Promise<string> => '/home/u',
+    physicalMode_get: (): boolean => mockPhysicalMode,
+    getCWD: async (): Promise<string> => mockCurrentCwd,
     directory_change: directoryChange,
     previousCWD_get: (): string | undefined => undefined,
-    connection: { config: { debug: false }, client_get: async (): Promise<unknown> => ({ getFileBrowserFolderByPath: folderByPath }) },
+    connection: { get config() { return { debug: mockDebug }; }, client_get: async (): Promise<unknown> => mockClient },
   },
 }));
 cuminMock_install(() => ({
@@ -187,5 +191,48 @@ describe('folder_verifyPathMatch', () => {
   });
   it('rejects mismatched paths', () => {
     expect(folder_verifyPathMatch({ path: '/home/other' }, '/home/user')).toBe(false);
+  });
+});
+
+describe('chrisFolder_enter debug and edge branches', () => {
+  it('traces debug output, skips validation when already in target, and reports mismatched or thrown folder lookups', async () => {
+    const { chrisFolder_enter } = await import('../src/chris/navigation.js');
+    mockClient = null;
+    expect((await chrisFolder_enter('/home/u', '/home/u')).renderedErr).toContain('Not connected');
+    mockClient = { getFileBrowserFolderByPath: folderByPath };
+
+    mockDebug = true;
+    mockPhysicalMode = false;
+    mockCurrentCwd = '/home/u';
+    const same = await chrisFolder_enter('/home/u', '~');
+    expect(same.cwd).toBe('/home/u');
+    expect(same.rendered).toContain('Already in target directory');
+
+    mockDebug = false;
+    const sameQuiet = await chrisFolder_enter('/home/u', '~');
+    expect(sameQuiet.cwd).toBe('/home/u');
+    expect(sameQuiet.rendered).toBe('');
+
+    mockDebug = true;
+    folderByPath.mockResolvedValueOnce(null);
+    const nullFolder = await chrisFolder_enter('/home/u/other', 'other');
+    expect(nullFolder.renderedErr).toContain('API returned null');
+
+    folderByPath.mockResolvedValueOnce({ data: { path: '/wrong/a' } });
+    expect((await chrisFolder_enter('/home/u/other', 'other')).renderedErr).toContain('mismatched folder path: /wrong/a');
+
+    folderByPath.mockResolvedValueOnce({ path: '/wrong/b' });
+    expect((await chrisFolder_enter('/home/u/other', 'other')).renderedErr).toContain('mismatched folder path: /wrong/b');
+
+    folderByPath.mockRejectedValueOnce(new Error('boom'));
+    expect((await chrisFolder_enter('/home/u/other', 'other')).renderedErr).toContain('API error: boom');
+
+    folderByPath.mockRejectedValueOnce('raw-err');
+    expect((await chrisFolder_enter('/home/u/other', 'other')).renderedErr).toContain('API error: raw-err');
+
+    mockDebug = false;
+    folderByPath.mockRejectedValueOnce(new Error('quiet-boom'));
+    expect((await chrisFolder_enter('/home/u/other', 'other')).renderedErr).not.toContain('API error');
+    mockPhysicalMode = true;
   });
 });

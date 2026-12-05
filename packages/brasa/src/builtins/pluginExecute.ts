@@ -110,6 +110,64 @@ export async function builtin_executePlugin(
 }
 
 /**
+ * Selects the CLI flags forwarded to `pluginExecutable_handle` for an inspection request.
+ *
+ * @param inspect - Which inspection view the line requested.
+ * @returns The flags array.
+ */
+function inspectFlags_select(inspect: NonNullable<PluginLine['inspect']>): string[] {
+  return inspect === 'parameters' ? ['--parameters'] : inspect === 'readme' ? ['--readme'] : ['--readme', '--raw'];
+}
+
+/**
+ * Reports an `OperandRefusal` to the error sink and returns an error envelope,
+ * or rethrows any non-`OperandRefusal` exception.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param error - The caught exception.
+ * @returns The error command envelope when `error` is an `OperandRefusal`.
+ * @throws {unknown} When `error` is not an `OperandRefusal`.
+ */
+function pluginOperandRefusal_report(pluginName: string, error: unknown): CommandEnvelope {
+  if (!(error instanceof OperandRefusal)) throw error;
+  sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
+  return envelope_error('');
+}
+
+/**
+ * Dispatches multiple directory-operand runs of a plugin and awaits their combined settlement unless detached.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param line - The parsed plugin line.
+ * @param runs - The per-run operand lists.
+ * @param dry - True to resolve and print without executing.
+ * @returns The last run's envelope, with status `'error'` if any run failed.
+ */
+async function pluginMultiRuns_execute(
+  pluginName: string,
+  line: PluginLine,
+  runs: ReadonlyArray<string[]>,
+  dry: boolean,
+): Promise<CommandEnvelope> {
+  const instanceIDs: number[] = [];
+  let last: CommandEnvelope = envelope_ok('');
+  let failed: boolean = false;
+  for (const words of runs) {
+    sink_dataLine(chalk.gray(`${pluginName} ${words[0]}:`));
+    last = await pluginRun_execute(pluginName, { ...line, operands: words, detach: true }, undefined, dry);
+    failed ||= last.status === 'error';
+    const instanceID: unknown = last.model?.kind === 'run.scheduled' ? (last.model.data as { /** Scheduled instance ID. */ instanceId?: unknown }).instanceId : undefined;
+    if (typeof instanceID === 'number') instanceIDs.push(instanceID);
+  }
+  if (!line.detach && instanceIDs.length > 0) {
+    const settlement: RunSettlement = await runs_awaitSettled(instanceIDs, pluginName);
+    sink_dataLine(settlement_render(settlement, pluginName));
+    if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
+  }
+  return failed ? { ...last, status: 'error' } : last;
+}
+
+/**
  * Runs a plugin line already read: a look at the plugin when it asks for
  * one, else one run per directory operand, or one run.
  *
@@ -131,7 +189,7 @@ export async function pluginParsed_run(
   dry: boolean = false,
 ): Promise<CommandEnvelope> {
   if (line.inspect !== null) {
-    const flags: string[] = line.inspect === 'parameters' ? ['--parameters'] : line.inspect === 'readme' ? ['--readme'] : ['--readme', '--raw'];
+    const flags: string[] = inspectFlags_select(line.inspect);
     const { pluginExecutable_handle } = await import('./executable.js');
     return (await pluginExecutable_handle(pluginName, flags)) ?? envelope_ok('');
   }
@@ -145,28 +203,11 @@ export async function pluginParsed_run(
     const placed: boolean = operands.directories.length > 1 || operands.subjects.length > 0;
     runs = placed && await pluginKind_read(pluginName) === 'fs' ? [[...line.operands]] : await operandRuns_split(line.operands);
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
+    return pluginOperandRefusal_report(pluginName, error);
   }
   if (runs.length === 1) return pluginRun_execute(pluginName, line, undefined, dry);
   // Every run is dispatched before any is waited for; then one wait holds the line for them all.
-  const instanceIDs: number[] = [];
-  let last: CommandEnvelope = envelope_ok('');
-  let failed: boolean = false;
-  for (const words of runs) {
-    sink_dataLine(chalk.gray(`${pluginName} ${words[0]}:`));
-    last = await pluginRun_execute(pluginName, { ...line, operands: words, detach: true }, undefined, dry);
-    failed ||= last.status === 'error';
-    const instanceID: unknown = last.model?.kind === 'run.scheduled' ? (last.model.data as { instanceId?: unknown }).instanceId : undefined;
-    if (typeof instanceID === 'number') instanceIDs.push(instanceID);
-  }
-  if (!line.detach && instanceIDs.length > 0) {
-    const settlement: RunSettlement = await runs_awaitSettled(instanceIDs, pluginName);
-    sink_dataLine(settlement_render(settlement, pluginName));
-    if (settlement.outcome === 'settled' && settlement.failed > 0) exitCode_set(1);
-  }
-  return failed ? { ...last, status: 'error' } : last;
+  return pluginMultiRuns_execute(pluginName, line, runs, dry);
 }
 
 /** Where an operand puts a run: a place to stand, a stage, or an fs plugin's `dir`. */
@@ -185,6 +226,23 @@ interface OperandPlacement {
 const PLACEMENT_NONE: OperandPlacement = { operandPlace: null, stage: null, operandDir: null, assigned: [] };
 
 /**
+ * Places operands for an `fs` plugin into its comma-separated `dir` parameter, refusing `as` subjects.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param operands - The parsed operands.
+ * @param placed - The base placement record.
+ * @returns The placement with `operandDir` set, or an error envelope on `as`.
+ */
+function fsOperand_place(pluginName: string, operands: BinOperands, placed: OperandPlacement): OperandPlacement | CommandEnvelope {
+  const named = operands.subjects.find((subject): boolean => subject.named);
+  if (named !== undefined) {
+    sink_errLine(chalk.red(`${pluginName}: as ${named.name}: an fs plugin takes paths as its dir, not subjects`));
+    return envelope_error('');
+  }
+  return { ...placed, operandDir: [...operands.directories, ...operands.subjects.flatMap((subject): string[] => subject.files)].join(',') };
+}
+
+/**
  * Places a run by its input operand (operands.ts): a directory replaces cwd;
  * files are shaped into a stage the run roots the feed with; to an fs plugin
  * an operand is its `dir`, untranslated. A bare `key=value` among the
@@ -200,9 +258,7 @@ async function runOperand_place(pluginName: string, line: PluginLine, dry: boole
   try {
     operands = await operands_read(line.operands);
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
+    return pluginOperandRefusal_report(pluginName, error);
   }
   const placed: OperandPlacement = { ...PLACEMENT_NONE, assigned: operands.rest };
   if (operands.directory === null && operands.subjects.length === 0) return placed;
@@ -211,22 +267,13 @@ async function runOperand_place(pluginName: string, line: PluginLine, dry: boole
     sink_errLine(chalk.red(`${pluginName}: could not read the plugin's kind from CUBE, so the operand cannot be placed`));
     return envelope_error('');
   }
-  if (kind === 'fs') {
-    const named = operands.subjects.find((subject): boolean => subject.named);
-    if (named !== undefined) {
-      sink_errLine(chalk.red(`${pluginName}: as ${named.name}: an fs plugin takes paths as its dir, not subjects`));
-      return envelope_error('');
-    }
-    return { ...placed, operandDir: [...operands.directories, ...operands.subjects.flatMap((subject): string[] => subject.files)].join(',') };
-  }
+  if (kind === 'fs') return fsOperand_place(pluginName, operands, placed);
   if (operands.directory !== null) return { ...placed, operandPlace: operands.directory };
   let stage: Stage;
   try {
     stage = await stage_make(operands.subjects, await path_resolve('~'), dry ? stageWriter_none() : stageWriter_default());
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
+    return pluginOperandRefusal_report(pluginName, error);
   }
   if (dry) sink_dataLine(chalk.cyan(`would stage under ${stage.path}`));
   for (const stageLine of stage_lines(stage)) sink_dataLine(chalk.cyan(stageLine));
@@ -387,6 +434,40 @@ async function runScheduled_answer(pluginName: string, result: PluginExecutionRe
 }
 
 /**
+ * Assigns and announces the default feed title when a run outside a feed did not supply context parameters.
+ *
+ * @param line - The parsed plugin line.
+ * @param contextParams - The mutable context parameters dictionary.
+ * @param stage - The stage if file operands were staged, or null.
+ * @param cwd - The effective directory where the run stands.
+ */
+function defaultFeedTitle_apply(line: PluginLine, contextParams: Dictionary, stage: Stage | null, cwd: string): void {
+  if (line.context.length > 0 || feedPath_isData(cwd)) return;
+  const defaultTitle: string = stage !== null ? stage.subjects.map((subject): string => subject.name).join(', ') : cwd.split('/').pop() || 'Untitled';
+  contextParams.feed_title = defaultTitle;
+  sink_dataLine(chalk.cyan(`Using feed title: "${defaultTitle}" (customize with -- feed_title="Custom Title")`));
+}
+
+/**
+ * Echoes the target node and resolved parameter list before a plugin run is dispatched.
+ *
+ * @param pluginName - Full plugin name with version.
+ * @param cwd - The effective directory where the run stands.
+ * @param contextParams - The context parameters dictionary.
+ * @param pluginParams - The plugin parameters dictionary.
+ */
+async function pluginCall_echo(
+  pluginName: string,
+  cwd: string,
+  contextParams: Dictionary,
+  pluginParams: Dictionary,
+): Promise<void> {
+  const title: string = typeof contextParams.feed_title === 'string' ? contextParams.feed_title : '';
+  sink_dataLine(chalk.gray(echoNode_render(cwd, title)));
+  sink_dataLine(chalk.gray(echoParameters_render(pluginParams, await pluginParameters_read(pluginName))));
+}
+
+/**
  * Executes one plugin run: at most one directory operand, or file operands.
  *
  * @param pluginName - Full plugin name with version.
@@ -420,15 +501,7 @@ async function pluginRun_execute(
 
     // 3. Set default context params if not provided
     const cwd: string = place ?? operandPlace ?? await session.getCWD();
-    const isInFeed: boolean = feedPath_isData(cwd);
-
-    // If no context params provided and not in a feed, use directory name as
-    // feed title; a stage is named by its subjects, not its id.
-    if (line.context.length === 0 && !isInFeed) {
-      const defaultTitle: string = stage !== null ? stage.subjects.map((subject): string => subject.name).join(', ') : cwd.split('/').pop() || 'Untitled';
-      contextParams.feed_title = defaultTitle;
-      sink_dataLine(chalk.cyan(`Using feed title: "${defaultTitle}" (customize with -- feed_title="Custom Title")`));
-    }
+    defaultFeedTitle_apply(line, contextParams, stage, cwd);
 
     // 4. Get /bin listing for finding pl-dircopy
     const binResult: Result<ListingItem[]> = await vfs.data_get('/bin');
@@ -445,8 +518,7 @@ async function pluginRun_execute(
 
     // 5b. The resolved call, said before it is dispatched: where the run
     //     attaches and what it runs with. `whatif` stops here.
-    sink_dataLine(chalk.gray(echoNode_render(cwd, typeof contextParams.feed_title === 'string' ? contextParams.feed_title : '')));
-    sink_dataLine(chalk.gray(echoParameters_render(pluginParams, await pluginParameters_read(pluginName))));
+    await pluginCall_echo(pluginName, cwd, contextParams, pluginParams);
     if (dry) {
       sink_dataLine(chalk.gray(`whatif: ${pluginName} was not run; nothing was created`));
       return envelope_ok('');

@@ -486,6 +486,23 @@ describe('VFS', () => {
       const envelope = await vfs.list('/home');
 
       expect(envelope.renderedErr).toContain('Mocked Error Message');
+
+      // When errorStack has no message, renderedErr is empty; and non-Error thrown inside listing_get
+      const { errorStack } = await import('@fnndsc/fond');
+      (errorStack.stack_pop as jest.Mock).mockReturnValueOnce(undefined);
+      expect((await vfs.list('/home')).renderedErr).toBe('');
+
+      mockGetCWD.mockRejectedValueOnce('raw-cwd-error');
+      const rawRes = await vfs.listing_get('/home');
+      expect(rawRes.ok).toBe(false);
+    });
+
+    it('handles directoryEntry_get when parent listing fails and target listing fails without errorStack entry', async () => {
+      mockGetCWD.mockResolvedValue('/home/user');
+      mockListCache.cache_get.mockReturnValue(null);
+      mockFiles_list.mockRejectedValue(new Error('failed'));
+      const res = await vfs.listing_get('/home/user/sub', { directory: true });
+      expect(res.ok).toBe(false);
     });
 
     it('should use long format when requested', async () => {

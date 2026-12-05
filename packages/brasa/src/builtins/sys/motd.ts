@@ -89,6 +89,18 @@ export function motd_gather(user: string, surface: string): SessionMotd {
 }
 
 /**
+ * Formats the indexed-jobs summary phrase for `motd`.
+ *
+ * @param motd - The gathered MOTD facts.
+ * @returns The jobs phrase (`N jobs run` or `M of N jobs indexed so far`).
+ */
+function motdJobs_word(motd: SessionMotd): string {
+  if (motd.index.state === 'current') return `${count_say(motd.jobs.total)} jobs run`;
+  if (motd.index.total > 0) return `${count_say(motd.index.loaded)} of ${count_say(motd.index.total)} jobs indexed so far`;
+  return `${count_say(motd.jobs.total)} jobs indexed so far`;
+}
+
+/**
  * Renders the greeting.
  *
  * @param motd - The facts.
@@ -102,12 +114,7 @@ export function motd_render(motd: SessionMotd): string {
     facts.push('your index is still cold: the feeds and jobs arrive as it warms');
   } else {
     facts.push(`${count_say(motd.feeds.total)} feed${motd.feeds.total === 1 ? '' : 's'}`);
-    const jobsWord: string = motd.index.state === 'current'
-      ? `${count_say(motd.jobs.total)} jobs run`
-      : motd.index.total > 0
-        ? `${count_say(motd.index.loaded)} of ${count_say(motd.index.total)} jobs indexed so far`
-        : `${count_say(motd.jobs.total)} jobs indexed so far`;
-    facts.push(jobsWord);
+    facts.push(motdJobs_word(motd));
     if (motd.failureRate !== null) facts.push(`${rate_say(motd.failureRate)} failed`);
     if (motd.jobs.running > 0 || motd.jobs.scheduled > 0) {
       facts.push(`${count_say(motd.jobs.running)} running, ${count_say(motd.jobs.scheduled)} scheduled`);

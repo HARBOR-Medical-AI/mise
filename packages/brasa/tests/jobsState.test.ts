@@ -1,5 +1,46 @@
-import { describe, it, expect } from '@jest/globals';
-import { jobsState_derive } from '../src/chris/jobsState.js';
+import { describe, it, expect, jest } from '@jest/globals';
+import { cuminMock_install } from './support/cuminMock.js';
+
+let mockContextSingle: Record<string, unknown> = { user: 'chris', URL: 'https://cube/api/v1/', pacsserver: 'PACSDCM' };
+let mockCwd: string = '/home/chris/uploads';
+let mockOffline: boolean = false;
+let mockPhysicalMode: boolean = false;
+let mockWarmupRaw = { loaded: 0, total: 0, active: false };
+let mockLifecycle: { state: string; checkpointAt?: string } = { state: 'cold' };
+let mockFeedLoads: Array<{ feedID: number; loaded: number; total: number; failed?: string }> = [];
+let mockArrived: number[] = [];
+let mockLanded: unknown[] = [];
+let mockRoster: string | null = null;
+let mockScopeCounts = { user: 0, public: 0, shared: 0, total: 0 };
+
+cuminMock_install(() => ({
+  SingleContext: class {},
+  pace_get: () => null,
+  procCache_get: () => ({
+    warmupProgress_get: () => mockWarmupRaw,
+    lifecycle_get: () => mockLifecycle,
+    feedLoads_all: () => mockFeedLoads,
+    arrivals_recent: () => mockArrived,
+    topologyLanded_recent: () => mockLanded,
+    rosterSync_get: () => mockRoster,
+    feedScopeCounts_get: () => mockScopeCounts,
+    feeds_find: () => [],
+  }),
+}));
+jest.unstable_mockModule('@fnndsc/salsa', () => ({
+  context_getSingle: async () => mockContextSingle,
+}));
+jest.unstable_mockModule('../src/session/index.js', () => ({
+  session: {
+    getCWD: async () => mockCwd,
+    get offline() { return mockOffline; },
+    physicalMode_get: () => mockPhysicalMode,
+  },
+}));
+
+const { jobsState_derive } = await import('../src/chris/jobsState.js');
+const { sessionPromptContext_build } = await import('../src/chris/promptContext.js');
+const { warmupFailure_note, warmupFailures_reset, warmupPending_note, warmupPending_clear } = await import('../src/core/warmupFailures.js');
 
 const feed = (over: Record<string, number>) => ({
   id: 1, title: 'f', ownerUsername: 'u', public: false, creationDate: '',
@@ -18,5 +59,67 @@ describe('jobsState_derive', () => {
   });
   it('a quiet lab is zeros', () => {
     expect(jobsState_derive([])).toEqual({ running: 0, runningFeeds: 0, scheduled: 0, errored: 0, erroredFeeds: 0 });
+  });
+});
+
+describe('sessionPromptContext_build', () => {
+  it('builds prompt context across cold, cached, failed, offline, sweeping, feedLoads, arrived, landed, roster, failures and pending states', async () => {
+    warmupFailures_reset();
+    const idle = await sessionPromptContext_build();
+    expect(idle).toEqual({
+      user: 'chris',
+      uri: 'https://cube/api/v1/',
+      cwd: '/home/chris/uploads',
+      pacsserver: 'PACSDCM',
+      physicalMode: false,
+      lastExitCode: 0,
+      lastCommandDurationMs: 0,
+      procWarmup: undefined,
+      procIndex: undefined,
+    });
+
+    mockOffline = true;
+    mockContextSingle = {};
+    mockLifecycle = { state: 'failed', checkpointAt: '2026-01-01T00:00:00Z' };
+    mockFeedLoads = [{ feedID: 1, loaded: 2, total: 5, failed: 'err' }, { feedID: 2, loaded: 1, total: 3 }];
+    mockArrived = [9];
+    mockLanded = [{ id: 9, title: 'f', jobs: 1, status: 'finishedSuccessfully', chain: [], groups: [], createdAt: '' }];
+    mockRoster = 'delta';
+    mockScopeCounts = { user: 1, public: 0, shared: 0, total: 1 };
+    warmupFailure_note('bin', 'timeout');
+    warmupPending_note('pacs');
+
+    const active = await sessionPromptContext_build({ lastExitCode: 2, lastCommandDurationMs: 120 });
+    expect(active.user).toBe('disconnected');
+    expect(active.uri).toBe('no-cube');
+    expect(active.cwd).toBe('/');
+    expect(active.pacsserver).toBeNull();
+    expect(active.lastExitCode).toBe(2);
+    expect(active.lastCommandDurationMs).toBe(120);
+    expect(active.procWarmup).toMatchObject({
+      state: 'failed',
+      restored: true,
+      sweeping: true,
+      arrived: [9],
+      roster: 'delta',
+    });
+    expect(active.procIndex).toEqual({ jobs: 0, feeds: 1 });
+    expect(active.warmupFailures).toHaveLength(1);
+    expect(active.warmupPending).toEqual(['pacs']);
+
+    mockOffline = false;
+    mockLifecycle = { state: 'reconciling', checkpointAt: '2026-01-01T00:00:00Z' };
+    mockWarmupRaw = { loaded: 10, total: 20, active: false };
+    mockFeedLoads = [];
+    mockArrived = [];
+    mockLanded = [];
+    mockRoster = null;
+    warmupFailures_reset();
+    warmupPending_clear('pacs');
+    const cachedContext = await sessionPromptContext_build();
+    expect(cachedContext.user).toBe('disconnected');
+    expect(cachedContext.uri).toBe('no-cube');
+    expect(cachedContext.procWarmup?.state).toBe('cached');
+    expect(cachedContext.procIndex).toEqual({ jobs: 10, feeds: 1 });
   });
 });
