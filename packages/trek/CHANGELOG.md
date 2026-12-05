@@ -1,5 +1,21 @@
 # bsd-trek
 
+## 0.4.2
+
+### Patch Changes
+
+- fe49411: The games play and draw exactly as before; their longest routines are split into one step per thing they do.
+
+  trek's printf, supernova, nova, attack, abandon, phasers, shields, events, help and the scans; the brasa games' file magic, QR encoder, moon phase, hangman and stopwatch; menu's aquarium, tetris keys, brain logo and DATA graph; and the ARGUS bridge's moves, scans, bursts and controls. Each game's transcripts, the C fixtures, QR matrices and the bridge's markup are pinned and unchanged, and the shape lint (`npm run lint:shape`) holds the games lane at no function over its limits, menu's ANSI parser aside.
+
+- d280b00: The game plays as before, byte for byte: its longest functions are split along the C's own cases.
+
+  Each event, computer request, phaser and torpedo step, and the game's setup is a function of its own, named for the part of the C it comes from, with the random draws in the C's order. New scripted games pin the branches the transcripts do not reach.
+
+- c72bd18: Internal: code that nothing called is gone, and nothing anyone runs behaves differently.
+
+  fond no longer exports `placed_isOwn`, which no package used. The rest was never reachable from outside its own package: cumin's job monitor and activity class, chell's old `chell.ts` barrel, salsa's second PACS result decoder, brasa's wildcard shim and the wildcard expanders only its tests called, stratus's per-command `*_run` wrappers (its tests now declare the command and run it the way the shell does), and options and hooks no caller set. A porter launcher start checks a cohort with one function, and a followed start still refuses a bad one with 400 before its stream begins.
+
 ## 0.4.1
 
 ### Patch Changes
