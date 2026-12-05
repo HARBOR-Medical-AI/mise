@@ -6,7 +6,7 @@
  * @module
  */
 import { describe, it, expect, jest } from '@jest/globals';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -78,5 +78,28 @@ describe('script_execute', () => {
       quiet.mockRestore();
     }
     expect(lines).toEqual([]);
+  });
+
+  it('resolves a symlink followed by .. to the physical script file opened on disk', async () => {
+    const folder: string = mkdtempSync(path.join(tmpdir(), 'chell-script-link-'));
+    const before: typeof process.exitCode = process.exitCode;
+    try {
+      mkdirSync(path.join(folder, 'a'), { recursive: true });
+      mkdirSync(path.join(folder, 'b', 'sub'), { recursive: true });
+      symlinkSync(path.join(folder, 'b', 'sub'), path.join(folder, 'a', 'jump'));
+      const decoy: string = path.join(folder, 'a', 'flow.chell');
+      writeFileSync(decoy, 'echo FROM_A\n');
+      writeFileSync(path.join(folder, 'b', 'flow.chell'), 'echo FROM_B\n');
+      const target: string = realpathSync(path.join(folder, 'b', 'flow.chell'));
+      const lines: string[] = [];
+      const proved: boolean[] = [];
+      const operand: string = `${folder}/a/jump/../flow.chell`;
+      expect(await script_execute(engine_make(0, lines, target, proved), operand)).toBe(0);
+      expect(proved).toEqual([true]);
+      expect(lines).toEqual([`play '${target}'`]);
+    } finally {
+      process.exitCode = before;
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

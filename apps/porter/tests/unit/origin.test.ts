@@ -377,6 +377,8 @@ describe('how often a password may be tried', () => {
     expect(hits.hit_take('b')).toBe(0);
     // Full of clients whose hits count: a third is turned away until the first is wholly aged out, and
     // neither is forgotten. b's one hit ages out at 70 s; a's at 60 s, until a asks again below.
+    expect(hits.hit_wait('c')).toBe(50);
+    expect(hits.hit_wait('a')).toBe(0);
     expect(hits.hit_take('c')).toBe(50);
     for (let n = 0; n < 20; n++) expect(hits.hit_take(`other${n}`)).toBe(50);
     expect(hits.hit_take('a')).toBe(0);

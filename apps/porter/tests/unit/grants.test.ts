@@ -61,6 +61,20 @@ describe('GrantStore', () => {
     await expect(grants.grant_make(KEY)).rejects.toThrow();
   });
 
+  it('persists and reloads a grant with owner-read permissions even under a 0777 umask', async () => {
+    const path: string = join(dir, 'door-grants.json');
+    const previousUmask: number = process.umask(0o777);
+    try {
+      const grants: GrantStore = new GrantStore(path, 8);
+      const made = await grants.grant_make(KEY);
+      const restarted: GrantStore = new GrantStore(path, 8);
+      expect(await restarted.grants_load()).toBe(1);
+      expect(restarted.grant_admits(made.id, KEY)).toBe(true);
+    } finally {
+      process.umask(previousUmask);
+    }
+  });
+
   it('reads its file only as a file of its own: a link at its name is refused', async () => {
     writeFileSync(join(dir, 'elsewhere.json'), JSON.stringify({ schemaVersion: 1, grants: [{ id: 'b'.repeat(64), key: KEY, expires: '2099-01-01T00:00:00.000Z' }] }));
     symlinkSync(join(dir, 'elsewhere.json'), join(dir, 'door-grants.json'));

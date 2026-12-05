@@ -56,6 +56,9 @@ interface CacheEntry<T = unknown> {
 
   /** Time-to-live in milliseconds */
   ttl: number;
+
+  /** Resolved physical folder path when cached under a link/alias path. */
+  resolvedPath?: string;
 }
 
 /**
@@ -88,6 +91,13 @@ export interface CacheOptions {
    * invalidated is not kept: it holds what the change took away.
    */
   since?: number;
+
+  /**
+   * The canonical store path the folder resolved to when `path` is a link or alias.
+   * When present, invalidations of `resolvedPath` (both in-flight and after caching)
+   * also invalidate this alias entry.
+   */
+  resolvedPath?: string;
 }
 
 /**
@@ -382,25 +392,35 @@ export class ListCache {
     // A listing fetched as another user, or by work begun under an identity since replaced, is its caller's
     // to use and is not kept: it is not what the identity now connected would be shown.
     if (!identityCache_usable()) return false;
-    if (options?.since !== undefined && this.stamp_isStale(path, options.since)) return false;
+    const resolvedPath: string | undefined = options?.resolvedPath !== path ? options?.resolvedPath : undefined;
+    if (options?.since !== undefined && this.entry_isStale(path, resolvedPath, options.since)) return false;
     // LRU: If exists, delete and re-add (moves to end)
-    if (this.cache.has(path)) {
-      this.cache.delete(path);
-    }
-
-    const ttl: number = options?.ttl ?? this.ttl_get(path);
+    this.cache.delete(path);
 
     this.cache.set(path, {
       data,
       timestamp: Date.now(),
       dirty: options?.dirty ?? false,
-      ttl,
+      ttl: options?.ttl ?? this.ttl_get(path),
+      ...(resolvedPath !== undefined ? { resolvedPath } : {}),
     });
 
     // LRU eviction if over limit
     this.evict_lru();
     this.change_emit();
     return true;
+  }
+
+  /**
+   * Checks whether either the cached path or its resolved target was invalidated after `since`.
+   *
+   * @param path - The key being cached.
+   * @param resolvedPath - Optional canonical target path.
+   * @param since - Stamp taken before the read began.
+   * @returns True when either path was invalidated after `since`.
+   */
+  private entry_isStale(path: string, resolvedPath: string | undefined, since: number): boolean {
+    return this.stamp_isStale(path, since) || (resolvedPath !== undefined && this.stamp_isStale(resolvedPath, since));
   }
 
   /**
@@ -439,8 +459,13 @@ export class ListCache {
    * @param path - The folder the listing is of.
    * @param since - The stamp taken before the fetch.
    * @returns True when the listing must not be kept.
+   *
+   * @example
+   * ```ts
+   * if (listCache.stamp_isStale('/home/ada', since)) return false;
+   * ```
    */
-  private stamp_isStale(path: string, since: number): boolean {
+  public stamp_isStale(path: string, since: number): boolean {
     if (this.clearedAt > since) return true;
     if ((this.invalidatedAt.get(path) ?? 0) > since) return true;
     for (let at: string = path; ; ) {
@@ -538,11 +563,14 @@ export class ListCache {
   }
 
   cache_markDirty(path: string): void {
-    const entry: CacheEntry<unknown> | undefined = this.cache.get(path);
-    if (entry) {
-      entry.dirty = true;
-      this.change_emit();
+    let changed: boolean = false;
+    for (const [key, entry] of this.cache) {
+      if (key === path || entry.resolvedPath === path) {
+        entry.dirty = true;
+        changed = true;
+      }
     }
+    if (changed) this.change_emit();
   }
 
   /**
@@ -573,6 +601,9 @@ export class ListCache {
     this.invalidation_note(path, false);
     if (path !== undefined) {
       this.cache.delete(path);
+      for (const [key, entry] of this.cache) {
+        if (entry.resolvedPath === path) this.cache.delete(key);
+      }
     } else {
       this.cache.clear();
     }
@@ -595,8 +626,9 @@ export class ListCache {
     this.folders_drop(path);
     this.cache.delete(path);
     const prefix: string = path.endsWith("/") ? path : `${path}/`;
-    for (const key of this.cache.keys()) {
-      if (key.startsWith(prefix)) {
+    for (const [key, entry] of this.cache) {
+      const resolved: string | undefined = entry.resolvedPath;
+      if (key.startsWith(prefix) || resolved === path || (resolved !== undefined && resolved.startsWith(prefix))) {
         this.cache.delete(key);
       }
     }

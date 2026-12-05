@@ -195,6 +195,7 @@ export class FileGroupHandler {
       chiliErrLog(
         `Cannot share ${this.assetName}: no ChRIS context is available in the current directory.`
       );
+      process.exitCode = 1;
       return;
     }
     try {
@@ -204,6 +205,7 @@ export class FileGroupHandler {
       }
       await controller.files_share(options);
     } catch (error: unknown) {
+      process.exitCode = 1;
       if (error instanceof Error) {
         chiliErrLog(`Error sharing ${this.assetName}: ${error.message}`);
       } else {

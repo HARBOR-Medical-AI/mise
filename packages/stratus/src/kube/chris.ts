@@ -528,6 +528,16 @@ async function seedJob_replace(call: ChrisCall, namespace: string, release: stri
 }
 
 /**
+ * Reads a Kubernetes job counter as a nonnegative integer, or 0 when missing or malformed.
+ *
+ * @param count - Raw counter from the job status payload.
+ * @returns The nonnegative integer count, or 0.
+ */
+function jobCount_read(count: unknown): number {
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : 0;
+}
+
+/**
  * Polls the seed job until it succeeds, fails, or reaches its deadline.
  *
  * @param call - The step call.
@@ -538,7 +548,8 @@ async function seedJob_wait(call: ChrisCall, job: string): Promise<{ /** Succeed
   const deadline: number = Date.now() + call.waits.seedWaitMs;
   let status: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number } = {};
   while (!call.signal.aborted && Date.now() < deadline) {
-    status = (await call.kube.json_get(job) as { /** Job status. */ status?: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number } }).status ?? {};
+    const raw = (await call.kube.json_get(job) as { /** Job status. */ status?: { /** Succeeded pods. */ succeeded?: unknown; /** Failed pods. */ failed?: unknown } }).status ?? {};
+    status = { succeeded: jobCount_read(raw.succeeded), failed: jobCount_read(raw.failed) };
     if ((status.succeeded ?? 0) > 0 || (status.failed ?? 0) > 0) break;
     await wait(call.waits.pollMs, call.signal);
   }
@@ -565,9 +576,9 @@ async function seedResult_summarize(
   const pods = await call.kube.json_get(`/api/v1/namespaces/${namespace}/pods?labelSelector=${encodeURIComponent(`job-name=${release}-seed`)}`) as { /** Pod items. */ items?: Array<{ /** Pod metadata. */ metadata: { /** Pod name. */ name: string } }> };
   const pod: string | undefined = pods.items?.[0]?.metadata.name;
   const logText: string = pod === undefined ? '' : await call.kube.text_get(`/api/v1/namespaces/${namespace}/pods/${pod}/log?tailLines=60`).catch((): string => '');
-  if ((status.succeeded ?? 0) === 0) {
+  if (jobCount_read(status.succeeded) === 0) {
     for (const line of logText.trim().split('\n').slice(-10)) if (line.trim() !== '') call.log(`chrisomatic: ${line}`);
-    throw new Error(`the seed job ${(status.failed ?? 0) > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
+    throw new Error(`the seed job ${jobCount_read(status.failed) > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
   }
   const summary: string = logText.includes('Summary:') ? (logText.split('Summary:').pop() ?? '').replace(/[─\s]+/g, ' ').trim() : '';
   return `test user ${call.release.testUser}, compute resource ${PFCON_NAME}, pl-dircopy and pl-simpledsapp${summary !== '' ? ` · ${summary}` : ''}`;

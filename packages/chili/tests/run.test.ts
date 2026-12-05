@@ -17,6 +17,7 @@
  * is absent (e.g. `npm test` without a prior build) the test is skipped.
  */
 
+import { describe, it, expect } from '@jest/globals';
 import { execFileSync } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'fs';
 import * as os from 'os';
@@ -102,6 +103,20 @@ const CHILI_BIN: string = path.resolve(__dirname, '..', (JSON.parse(readFileSync
         env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config') },
       });
       expect(out.trim()).toBe(manifest.version);
+    }
+    for (const badArgs of [['--nosplash', '__definitely_not_a_command__'], ['--nosplash', 'files', 'share']]) {
+      let status: number = 0;
+      try {
+        execFileSync(CHILI_BIN, badArgs, {
+          encoding: 'utf-8',
+          timeout: 60000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config') },
+        });
+      } catch (e: unknown) {
+        status = (e as { status?: number }).status ?? 1;
+      }
+      expect(status).not.toBe(0);
     }
   });
 });

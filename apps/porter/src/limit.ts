@@ -42,7 +42,32 @@ export class HitLimit {
   }
 
   /**
-   * How long a client that has already spent its allowance must wait before asking again, without counting a hit.
+   * When a new client arrives at a full table, sweeps aged-out clients and answers how long to wait if still full.
+   *
+   * @param client - Who is asking (an address).
+   * @param at - Current time in ms.
+   * @returns Zero when the client is already in the table or room is available; otherwise whole seconds to wait.
+   */
+  private full_wait(client: string, at: number): number {
+    if (this.hits.has(client) || this.hits.size < this.cap) return 0;
+    // Known full until a moment already worked out: turned away again without the table being walked.
+    if (at < this.fullUntil) return Math.max(1, Math.ceil((this.fullUntil - at) / 1000));
+    // Full: clients whose hits have all aged out are forgotten; one whose hits still count never is.
+    // A client is gone when its newest hit has aged out, so that is when its place comes free.
+    let soonest: number = Infinity;
+    for (const [one, times] of this.hits) {
+      const newest: number = times[times.length - 1] ?? -Infinity;
+      if (at - newest >= this.spanMs) this.hits.delete(one);
+      else soonest = Math.min(soonest, newest + this.spanMs);
+    }
+    // Still full of clients that count: this one is turned away until the first of them is wholly aged out.
+    if (this.hits.size < this.cap) return 0;
+    this.fullUntil = soonest;
+    return Math.max(1, Math.ceil((soonest - at) / 1000));
+  }
+
+  /**
+   * How long a client that has already spent its allowance (or arrives at a full table) must wait before asking again, without counting a hit.
    *
    * @param client - Who is asking (an address).
    * @returns Zero when the client still has room in the span; otherwise the whole seconds until it may ask again.
@@ -55,9 +80,11 @@ export class HitLimit {
   public hit_wait(client: string): number {
     const at: number = this.now();
     const recent: number[] = (this.hits.get(client) ?? []).filter((one: number): boolean => at - one < this.spanMs);
-    if (recent.length < this.allowed) return 0;
-    this.hits.set(client, recent);
-    return Math.max(1, Math.ceil(((recent[0] as number) + this.spanMs - at) / 1000));
+    if (recent.length >= this.allowed) {
+      this.hits.set(client, recent);
+      return Math.max(1, Math.ceil(((recent[0] as number) + this.spanMs - at) / 1000));
+    }
+    return this.full_wait(client, at);
   }
 
   /**
@@ -73,23 +100,8 @@ export class HitLimit {
       this.hits.set(client, recent);
       return Math.max(1, Math.ceil(((recent[0] as number) + this.spanMs - at) / 1000));
     }
-    if (!this.hits.has(client) && this.hits.size >= this.cap) {
-      // Known full until a moment already worked out: turned away again without the table being walked.
-      if (at < this.fullUntil) return Math.max(1, Math.ceil((this.fullUntil - at) / 1000));
-      // Full: clients whose hits have all aged out are forgotten; one whose hits still count never is.
-      // A client is gone when its newest hit has aged out, so that is when its place comes free.
-      let soonest: number = Infinity;
-      for (const [one, times] of this.hits) {
-        const newest: number = times[times.length - 1] ?? -Infinity;
-        if (at - newest >= this.spanMs) this.hits.delete(one);
-        else soonest = Math.min(soonest, newest + this.spanMs);
-      }
-      // Still full of clients that count: this one is turned away until the first of them is wholly aged out.
-      if (this.hits.size >= this.cap) {
-        this.fullUntil = soonest;
-        return Math.max(1, Math.ceil((soonest - at) / 1000));
-      }
-    }
+    const fullWait: number = this.full_wait(client, at);
+    if (fullWait > 0) return fullWait;
     recent.push(at);
     this.hits.set(client, recent);
     // A hit taken moves when its client will be wholly aged out: what was worked out for a full table no longer holds.

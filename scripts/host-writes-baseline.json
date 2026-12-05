@@ -19,23 +19,7 @@
     "count": 1,
     "reason": "porter imports the operator's OCI configuration and key into porter's own owner-only state folder (copied, 0600)"
   },
-  "apps/porter/src/grants.ts::file_write::FileHandle.writeFile": {
-    "count": 1,
-    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
-  },
   "apps/porter/src/grants.ts::file_write::fs.mkdir": {
-    "count": 1,
-    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
-  },
-  "apps/porter/src/grants.ts::file_write::fs.open": {
-    "count": 1,
-    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
-  },
-  "apps/porter/src/grants.ts::file_write::fs.rename": {
-    "count": 1,
-    "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
-  },
-  "apps/porter/src/grants.ts::file_write::fs.rm": {
     "count": 1,
     "reason": "porter's grants file in its own state folder: written to a temporary file and renamed over"
   },

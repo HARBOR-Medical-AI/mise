@@ -187,6 +187,7 @@ export async function run(argv: string[]): Promise<void> {
     const contextSetSuccess: boolean = await connection.context_set(context);
     if (!contextSetSuccess) {
       chiliErrLog("Failed to set context.");
+      process.exitCode = 1;
       return;
     }
     fullArgv = newArgs;
@@ -219,8 +220,9 @@ export async function run(argv: string[]): Promise<void> {
   } catch (err: unknown) {
     // Under exitOverride, --help/--version/usage errors throw a CommanderError
     // whose message Commander has already written. Swallow these so the host
-    // (e.g. a chell REPL) is not torn down; rethrow anything else.
+    // (e.g. a chell REPL) is not torn down; record nonzero status for the CLI.
     if (err instanceof CommanderError) {
+      if (err.exitCode !== 0) process.exitCode = err.exitCode;
       return;
     }
     throw err;
@@ -239,5 +241,10 @@ export async function run(argv: string[]): Promise<void> {
  * @returns The captured output and error text.
  */
 export async function run_capture(argv: string[]): Promise<ChiliCaptured> {
-  return chili_capture((): Promise<void> => run(argv));
+  const before: typeof process.exitCode = process.exitCode;
+  try {
+    return await chili_capture((): Promise<void> => run(argv));
+  } finally {
+    process.exitCode = before;
+  }
 }
