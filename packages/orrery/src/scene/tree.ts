@@ -24,6 +24,38 @@ export function rootsTop_check(nodes: ReadonlyArray<{ id: string; parentIds: Rea
   return lowestRoot >= highestChild - 1e-6;
 }
 
+/** A graph node as edge-span measurement reads it. */
+interface SpanNode {
+  /** The node's id. */
+  id: string;
+  /** The node's parent ids. */
+  parentIds: ReadonlyArray<string>;
+  /** Whether the node is a ghost anchor. */
+  ghost?: boolean;
+  /** Whether the node is a cluster halo. */
+  halo?: boolean;
+}
+
+/** A 3D point for edge-span measurement. */
+interface SpanPoint {
+  /** X coordinate. */
+  x: number;
+  /** Y coordinate. */
+  y: number;
+  /** Z coordinate. */
+  z: number;
+}
+
+/** The longest edge found so far. */
+interface LongestEdge {
+  /** Euclidean length of the edge. */
+  length: number;
+  /** Parent node id. */
+  from: string;
+  /** Child node id. */
+  to: string;
+}
+
 /**
  * How long the graph's edges run where the nodes stand: the median, and
  * the longest with the two nodes it joins. A surface asked for its state
@@ -36,23 +68,17 @@ export function rootsTop_check(nodes: ReadonlyArray<{ id: string; parentIds: Rea
  * @returns The median and the longest edge, or nothing for a graph without edges.
  */
 export function edgeSpan_measure(
-  nodes: ReadonlyArray<{ id: string; parentIds: ReadonlyArray<string>; ghost?: boolean; halo?: boolean }>,
-  at: ReadonlyMap<string, { x: number; y: number; z: number }>,
+  nodes: ReadonlyArray<SpanNode>,
+  at: ReadonlyMap<string, SpanPoint>,
 ): { edgeMedian?: string; edgeLongest?: string } {
   const skip: Set<string> = new Set(nodes.filter((node) => node.ghost === true || node.halo === true).map((node) => node.id));
   const lengths: number[] = [];
-  let longest: { length: number; from: string; to: string } | null = null;
+  let longest: LongestEdge | null = null;
   for (const node of nodes) {
     if (skip.has(node.id)) continue;
     const a = at.get(node.id);
-    if (a === undefined) continue;
-    for (const parent of node.parentIds) {
-      if (skip.has(parent)) continue;
-      const b = at.get(parent);
-      if (b === undefined) continue;
-      const length: number = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-      lengths.push(length);
-      if (longest === null || length > longest.length) longest = { length, from: parent, to: node.id };
+    if (a !== undefined) {
+      longest = nodeEdges_measure(node, a, skip, at, lengths, longest);
     }
   }
   if (lengths.length === 0 || longest === null) return {};
@@ -61,4 +87,35 @@ export function edgeSpan_measure(
     edgeMedian: (lengths[Math.floor(lengths.length / 2)] ?? 0).toFixed(1),
     edgeLongest: `${longest.length.toFixed(1)}(${longest.from}->${longest.to})`,
   };
+}
+
+/**
+ * Measures the edges from one placed node to its non-skipped parents, updating the length list and longest edge.
+ *
+ * @param node - The child node.
+ * @param a - The child node's position.
+ * @param skip - Node ids to ignore (ghosts and halos).
+ * @param at - Positions by node id.
+ * @param lengths - Accumulated edge lengths.
+ * @param longest - Longest edge seen so far.
+ * @returns The updated longest edge.
+ */
+function nodeEdges_measure(
+  node: SpanNode,
+  a: SpanPoint,
+  skip: ReadonlySet<string>,
+  at: ReadonlyMap<string, SpanPoint>,
+  lengths: number[],
+  longest: LongestEdge | null,
+): LongestEdge | null {
+  let best = longest;
+  for (const parent of node.parentIds) {
+    if (skip.has(parent)) continue;
+    const b = at.get(parent);
+    if (b === undefined) continue;
+    const length: number = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    lengths.push(length);
+    if (best === null || length > best.length) best = { length, from: parent, to: node.id };
+  }
+  return best;
 }

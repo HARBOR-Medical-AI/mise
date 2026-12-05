@@ -8,7 +8,7 @@ import { describe, it, expect } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { hierarchy_layout, type HierarchyNode } from '../src/layout/hierarchy.js';
 import { galaxy_layout } from '../src/layout/galaxy.js';
-import { molecule_prepare, moleculeRadii_compute, type MoleculeNode } from '../src/layout/molecule.js';
+import { molecule_layout, molecule_prepare, moleculeRadii_compute, type MoleculeNode } from '../src/layout/molecule.js';
 import { ranked_layout } from '../src/layout/ranked.js';
 import type { PhysicsTerms, Vec3 } from '../src/layout/types.js';
 
@@ -129,6 +129,69 @@ describe('hierarchy and galaxy, pinned', () => {
   }
   it('a fully seeded galaxy needs no random source and matches the scene exactly', () => {
     const seeded: HierarchyNode[] = universeNodes().map((n: HierarchyNode, i: number): HierarchyNode => ({ ...n, seed: [i * 0.1, -i * 0.2, i * 0.05], frozen: i % 7 === 0 }));
-    expect(positions_deviation(galaxy_layout(seeded, physics, () => {}), hierarchy['galaxySeeded'])).toBeLessThan(1e-4);
+    expect(positions_deviation(galaxy_layout(seeded, physics), hierarchy['galaxySeeded'])).toBeLessThan(1e-4);
+  });
+
+  it('handles off-physics terms, frozen galaxies, and molecule_layout defaults', () => {
+    const flatPhys: PhysicsTerms = { link: false, charge: false, collide: false, gravity: false };
+    const small: HierarchyNode[] = [
+      { id: 'hub', parents: [], radius: 0.3, group: null },
+      { id: 'f0', parents: ['hub', 'missing'], radius: 0.4, group: 'g0' },
+      { id: 'f1', parents: ['f0'], radius: 0.4, group: 'g0' },
+      { id: 'f2', parents: ['f0', 'f1'], radius: 0.4, group: 'g1' },
+      { id: 'tail', parents: ['f0'], radius: 0.3, group: null },
+    ];
+    const gPos = galaxy_layout(small, flatPhys);
+    expect(positions_deviation(gPos, {
+      hub: [-3.9507951540380017, -4.22229038797277, -0.7244496307791429],
+      f0: [-0.7164184259101269, 0.2784829506001168, 0.7771421583984013],
+      f1: [5.678178911793372, 1.4403960407271144, -1.7324125105764638],
+      f2: [1.0079637202215743, 4.510376998511869, -4.255324500937157],
+      tail: [-1.9128024825147079, -1.7397384554099748, 5.8616644314559],
+    })).toBeLessThan(1e-4);
+    const hPos = hierarchy_layout(small, flatPhys, () => {}, 'spokes');
+    expect(positions_deviation(hPos, {
+      hub: [28.673570698658057, 7.1903914275309, -5.156409113835912],
+      f0: [31.923246481999684, 7.1903914275309, -5.156409113835912],
+      f1: [36.65780285107694, 7.1903914275309, -5.156409113835912],
+      f2: [-17.057227302572077, 12.589157285529497, -5.448985082179451],
+      tail: [-11.875825915109138, -19.838546013024658, 10.648991172424612],
+    })).toBeLessThan(1e-4);
+    const cPos = hierarchy_layout(small, flatPhys, () => {}, 'clumps');
+    expect(positions_deviation(cPos, {
+      hub: [2.7070472583715337, 2.2607201986617262, 3.397228368525703],
+      f0: [0.5391017262338387, 0.66611156018701, 0.4088206901681999],
+      f1: [-1.2261079922021887, -3.6152574561175004, 1.3936749982446284],
+      f2: [2.395591370160333, -2.362817691047726, -3.624927725329137],
+      tail: [-4.866145103473767, 0.9844898240115159, -0.29322060601417327],
+    })).toBeLessThan(1e-4);
+    const allFrozen: HierarchyNode[] = small.map((n, i) => ({ ...n, seed: [i, 0, 0] as Vec3, frozen: true }));
+    expect(galaxy_layout(allFrozen, flatPhys)).toEqual({
+      hub: [0, 0, 0],
+      f0: [1, 0, 0],
+      f1: [2, 0, 0],
+      f2: [3, 0, 0],
+      tail: [4, 0, 0],
+    });
+    expect(hierarchy_layout(allFrozen, flatPhys, () => {}, 'spokes')).toEqual({
+      hub: [0, 0, 0],
+      f0: [1, 0, 0],
+      f1: [2, 0, 0],
+      f2: [3, 0, 0],
+      tail: [4, 0, 0],
+    });
+    // molecule_prepare and molecule_layout with default args, off-physics + frozen node, and 3D gravity
+    const mNodes: MoleculeNode[] = [{ id: 'a', parents: [] }, { id: 'b', parents: ['a'] }];
+    expect(asJson(molecule_layout(mNodes))).toEqual([
+      { id: 'a', position: [1.4441268971240238, 3.502609400109574, -0.8057142339448226], radius: 0.935 },
+      { id: 'b', position: [-1.4441268971240238, -3.502609400109574, 0.8057142339448226], radius: 0.935 },
+    ]);
+    const settleGrav3d = molecule_prepare(mNodes, 3, new Map([['a', [2, 0, 0]]]), { ...flatPhys, gravity: true }, new Set(['a']));
+    settleGrav3d.step(settleGrav3d.total);
+    expect(asJson(settleGrav3d.place())).toEqual([
+      { id: 'a', position: [2, 0, 0], radius: 0.935 },
+      { id: 'b', position: [-0.13676148796077087, 0.000003447143085250703, -0.0000015385852485683907], radius: 0.935 },
+    ]);
+    expect(molecule_prepare(mNodes, 3, new Map([['a', [0, 0, 0]], ['b', [1, 0, 0]]]), flatPhys, new Set(['a', 'b'])).total).toBe(0);
   });
 });

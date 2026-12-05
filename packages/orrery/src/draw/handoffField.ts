@@ -123,33 +123,32 @@ export class HandoffField {
     this.lastAt = now;
     const v: number[] = view.elements;
     for (const group of this.groups.values()) {
-      // Its nearest sphere decides: a sprawling molecule with one sphere at
-      // the camera turns solid, rather than leaving that sphere a swelling star.
-      let depth: number = Infinity;
-      for (const entry of group.entries) {
-        const p: THREE.Vector3 = entry.position;
-        const d: number = -(v[2]! * p.x + v[6]! * p.y + v[10]! * p.z + v[14]!);
-        if (d > 0 && d < depth) depth = d;
-      }
-      const px: number = depth === Infinity ? 0 : (2 * group.maxRadius * perUnit) / depth;
-      if (group.target === 0 && px > HANDOFF_SOLID_PX) group.target = 1;
-      else if (group.target === 1 && px < HANDOFF_STAR_PX) group.target = 0;
-      if (group.mix === group.target) continue;
-      const step: number = dt === 0 ? 1 : dt / HANDOFF_FADE_MS;
-      group.mix = group.target > group.mix ? Math.min(1, group.mix + step) : Math.max(0, group.mix - step);
-      if (group.mix > 0 && group.meshes.length === 0) this.solid_build(group);
-      for (const mesh of group.meshes) {
-        if (mesh.material instanceof THREE.MeshStandardMaterial) mesh.material.opacity = group.mix;
-      }
-      if (group.tubes !== null && group.tubes.material instanceof THREE.ShaderMaterial) {
-        const opacity = group.tubes.material.uniforms['opacity'];
-        if (opacity !== undefined) opacity.value = group.mix;
-      }
-      this.host.stars.stars_fade(group.entries, 1 - group.mix);
-      this.host.stars.threads_fade(group.threadSegments, 1 - group.mix);
-      if (group.mix === 0) this.solid_release(group);
+      this.group_step(group, v, perUnit, dt);
     }
     this.host.stars.flush();
+  }
+
+  /**
+   * Steps one molecule's hand-off between stars and solid spheres.
+   *
+   * @param group - The molecule's hand-off group.
+   * @param v - The view matrix elements.
+   * @param perUnit - Pixels per unit at unit depth.
+   * @param dt - Elapsed time in ms since the last step.
+   */
+  private group_step(group: HandoffGroup, v: ReadonlyArray<number>, perUnit: number, dt: number): void {
+    const depth: number = groupNearestDepth_read(group.entries, v);
+    const px: number = depth === Infinity ? 0 : (2 * group.maxRadius * perUnit) / depth;
+    if (group.target === 0 && px > HANDOFF_SOLID_PX) group.target = 1;
+    else if (group.target === 1 && px < HANDOFF_STAR_PX) group.target = 0;
+    if (group.mix === group.target) return;
+    const step: number = dt === 0 ? 1 : dt / HANDOFF_FADE_MS;
+    group.mix = group.target > group.mix ? Math.min(1, group.mix + step) : Math.max(0, group.mix - step);
+    if (group.mix > 0 && group.meshes.length === 0) this.solid_build(group);
+    groupOpacity_apply(group);
+    this.host.stars.stars_fade(group.entries, 1 - group.mix);
+    this.host.stars.threads_fade(group.threadSegments, 1 - group.mix);
+    if (group.mix === 0) this.solid_release(group);
   }
 
   /** Forgets everything: the scene is being redrawn. */
@@ -176,5 +175,39 @@ export class HandoffField {
       group.tubes = null;
     }
     group.meshes = [];
+  }
+}
+
+/**
+ * Finds the positive view depth of the nearest star in a molecule.
+ *
+ * @param entries - The molecule's stars.
+ * @param v - The view matrix elements.
+ * @returns The least positive depth, or Infinity when none is in front of the eye.
+ */
+function groupNearestDepth_read(entries: ReadonlyArray<StarEntry>, v: ReadonlyArray<number>): number {
+  // Its nearest sphere decides: a sprawling molecule with one sphere at
+  // the camera turns solid, rather than leaving that sphere a swelling star.
+  let depth: number = Infinity;
+  for (const entry of entries) {
+    const p: THREE.Vector3 = entry.position;
+    const d: number = -(v[2]! * p.x + v[6]! * p.y + v[10]! * p.z + v[14]!);
+    if (d > 0 && d < depth) depth = d;
+  }
+  return depth;
+}
+
+/**
+ * Writes a molecule's crossfade mix into its solid sphere and tube materials.
+ *
+ * @param group - The molecule's hand-off group.
+ */
+function groupOpacity_apply(group: HandoffGroup): void {
+  for (const mesh of group.meshes) {
+    if (mesh.material instanceof THREE.MeshStandardMaterial) mesh.material.opacity = group.mix;
+  }
+  if (group.tubes !== null && group.tubes.material instanceof THREE.ShaderMaterial) {
+    const opacity = group.tubes.material.uniforms['opacity'];
+    if (opacity !== undefined) opacity.value = group.mix;
   }
 }

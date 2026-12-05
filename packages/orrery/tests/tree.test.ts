@@ -21,8 +21,9 @@ describe('edgeSpan_measure', () => {
     expect(span.edgeLongest).toBe('100.0(feed:1:2->feed:1:3)');
   });
 
-  it('says nothing for a graph without placed edges', () => {
+  it('says nothing for a graph without placed edges, or skips unplaced nodes', () => {
     expect(edgeSpan_measure([{ id: 'a', parentIds: [] }], at([['a', 0]]))).toEqual({});
     expect(edgeSpan_measure([{ id: 'b', parentIds: ['a'] }], at([['b', 0]]))).toEqual({});
+    expect(edgeSpan_measure([{ id: 'b', parentIds: ['a'] }], at([['a', 0]]))).toEqual({});
   });
 });

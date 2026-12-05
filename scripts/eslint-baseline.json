@@ -284,8 +284,8 @@
     "jsdoc/check-param-names": 1,
     "jsdoc/check-tag-names": 128,
     "jsdoc/require-example": 313,
-    "jsdoc/require-jsdoc": 504,
-    "jsdoc/require-param": 124,
+    "jsdoc/require-jsdoc": 461,
+    "jsdoc/require-param": 120,
     "jsdoc/require-returns": 48,
     "local/file-overview-sections": 164
   },

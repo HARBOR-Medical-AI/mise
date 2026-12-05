@@ -122,4 +122,17 @@ describe('accretion_layout', () => {
     expect(layoutNeeds_missing(engine!, [{ id: 'x', parents: [], radius: 1, group: 'g' }])).toEqual(['plugin']);
     expect(engine!.run({ nodes: lab(), physics: PHYSICS_DEFAULT }, () => undefined).arrival?.['feed:16:0']).toBe(16);
   });
+
+  it('handles multi-root feeds, cycles, and undated feeds sorted by key', () => {
+    const special: LayoutNode[] = [
+      { id: 'r1', parents: [], radius: 0.5, group: 'b', attrs: { plugin: 'p1' } },
+      { id: 'r2', parents: [], radius: 0.5, group: 'b', attrs: { plugin: 'p1' } },
+      { id: 'cyc1', parents: ['cyc2'], radius: 0.5, group: 'a', attrs: { plugin: 'p1' } },
+      { id: 'cyc2', parents: ['cyc1'], radius: 0.5, group: 'a', attrs: { plugin: 'p1' } },
+    ];
+    const out = accretion_layout(special, PHYSICS_DEFAULT);
+    expect(out.arrival['cyc1']).toBe(0);
+    expect(out.arrival['r1']).toBe(1);
+    expect(gap(out.positions['r1']!, out.positions['r2']!)).toBeGreaterThan(1);
+  });
 });

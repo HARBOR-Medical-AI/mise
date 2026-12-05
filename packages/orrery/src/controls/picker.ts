@@ -165,36 +165,111 @@ export class Picker {
     const clip: THREE.Matrix4 = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, view);
     const e: number[] = clip.elements;
     const v: number[] = view.elements;
-    const screen = (p: THREE.Vector3): { x: number; y: number; depth: number } | null => {
-      const depth: number = -(v[2]! * p.x + v[6]! * p.y + v[10]! * p.z + v[14]!);
-      if (depth <= 0) return null;
-      const w: number = e[3]! * p.x + e[7]! * p.y + e[11]! * p.z + e[15]!;
-      const x: number = (e[0]! * p.x + e[4]! * p.y + e[8]! * p.z + e[12]!) / w;
-      const y: number = (e[1]! * p.x + e[5]! * p.y + e[9]! * p.z + e[13]!) / w;
-      return { x: (x + 1) / 2 * bounds.width, y: (1 - y) / 2 * bounds.height, depth };
-    };
+    const screen: ScreenProjector = (p: THREE.Vector3): ScreenPoint | null =>
+      screenPoint_project(p, v, e, bounds);
     const floor: number = touch ? TOUCH_REACH_PX : CURSOR_REACH_PX;
-    let best: string | null = null;
-    let bestScore: number = Infinity;
-    for (const star of stars) {
-      if (star.dim) continue;
-      const hit = screen(star.position);
-      if (hit === null) continue;
-      const reach: number = Math.max(floor, (this.starGlow * star.radius * perUnit) / hit.depth);
-      const distance: number = Math.hypot(hit.x - px, hit.y - py);
-      if (distance > reach) continue;
-      const score: number = distance / reach;
-      if (score < bestScore) {
-        bestScore = score;
-        best = star.id;
-      }
-    }
-    if (best !== null) return best;
-    for (const nebula of nebulae) {
-      const hit = screen(nebula.position);
-      if (hit === null) continue;
-      if (Math.hypot(hit.x - px, hit.y - py) <= (nebula.radius * perUnit) / hit.depth) return nebula.id;
-    }
-    return null;
+    const hit: string | null = starBest_pick(stars, screen, floor, this.starGlow, perUnit, px, py);
+    if (hit !== null) return hit;
+    return nebula_pick(nebulae, screen, perUnit, px, py);
   }
+}
+
+/** A point projected onto the canvas, with its view depth. */
+interface ScreenPoint {
+  /** Horizontal canvas coordinate in pixels. */
+  x: number;
+  /** Vertical canvas coordinate in pixels. */
+  y: number;
+  /** Positive depth in front of the camera. */
+  depth: number;
+}
+
+/** Projects a world-group point onto the canvas, or returns null behind the eye. */
+type ScreenProjector = (p: THREE.Vector3) => ScreenPoint | null;
+
+/**
+ * Projects a world-group point onto the canvas, or returns null behind the eye.
+ *
+ * @param p - The point in the world group's space.
+ * @param v - The view matrix elements.
+ * @param e - The clip matrix elements.
+ * @param bounds - The canvas bounds.
+ * @returns Screen coordinates and depth, or null.
+ */
+function screenPoint_project(
+  p: THREE.Vector3,
+  v: ReadonlyArray<number>,
+  e: ReadonlyArray<number>,
+  bounds: DOMRect,
+): ScreenPoint | null {
+  const depth: number = -(v[2]! * p.x + v[6]! * p.y + v[10]! * p.z + v[14]!);
+  if (depth <= 0) return null;
+  const w: number = e[3]! * p.x + e[7]! * p.y + e[11]! * p.z + e[15]!;
+  const x: number = (e[0]! * p.x + e[4]! * p.y + e[8]! * p.z + e[12]!) / w;
+  const y: number = (e[1]! * p.x + e[5]! * p.y + e[9]! * p.z + e[13]!) / w;
+  return { x: ((x + 1) / 2) * bounds.width, y: ((1 - y) / 2) * bounds.height, depth };
+}
+
+/**
+ * Picks the star whose centre is nearest for its drawn size under the pointer.
+ *
+ * @param stars - The stars.
+ * @param screen - Projects a point to the canvas.
+ * @param floor - Minimum pixel reach.
+ * @param starGlow - How far a star's glow reaches, in radii.
+ * @param perUnit - Pixels per unit at unit depth.
+ * @param px - Pointer x in canvas pixels.
+ * @param py - Pointer y in canvas pixels.
+ * @returns The nearest star's id, or null.
+ */
+function starBest_pick(
+  stars: Iterable<PickStar>,
+  screen: ScreenProjector,
+  floor: number,
+  starGlow: number,
+  perUnit: number,
+  px: number,
+  py: number,
+): string | null {
+  let best: string | null = null;
+  let bestScore: number = Infinity;
+  for (const star of stars) {
+    if (star.dim) continue;
+    const hit = screen(star.position);
+    if (hit === null) continue;
+    const reach: number = Math.max(floor, (starGlow * star.radius * perUnit) / hit.depth);
+    const distance: number = Math.hypot(hit.x - px, hit.y - py);
+    if (distance > reach) continue;
+    const score: number = distance / reach;
+    if (score < bestScore) {
+      bestScore = score;
+      best = star.id;
+    }
+  }
+  return best;
+}
+
+/**
+ * Picks the first nebula whose projected disc holds the pointer.
+ *
+ * @param nebulae - The nebulae.
+ * @param screen - Projects a point to the canvas.
+ * @param perUnit - Pixels per unit at unit depth.
+ * @param px - Pointer x in canvas pixels.
+ * @param py - Pointer y in canvas pixels.
+ * @returns The nebula's id, or null.
+ */
+function nebula_pick(
+  nebulae: Iterable<PickNebula>,
+  screen: ScreenProjector,
+  perUnit: number,
+  px: number,
+  py: number,
+): string | null {
+  for (const nebula of nebulae) {
+    const hit = screen(nebula.position);
+    if (hit === null) continue;
+    if (Math.hypot(hit.x - px, hit.y - py) <= (nebula.radius * perUnit) / hit.depth) return nebula.id;
+  }
+  return null;
 }
