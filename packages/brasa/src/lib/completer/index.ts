@@ -33,6 +33,30 @@ interface CompletionWord {
   quote: "'" | '"' | null;
 }
 
+/**
+ * Updates the active quote state when `char` is a single or double quote.
+ *
+ * @param char - The character being scanned.
+ * @param quote - The currently open quote, or null.
+ * @returns The updated quote state and whether `char` toggled a quote.
+ */
+function quoteState_step(char: string, quote: "'" | '"' | null): ["'" | '"' | null, boolean] {
+  if ((char === "'" || char === '"') && (!quote || quote === char)) {
+    return [quote ? null : char, true];
+  }
+  return [quote, false];
+}
+
+/**
+ * Reads the leading quote character of a raw completion token, if any.
+ *
+ * @param raw - Raw substring from the start of the active completion word.
+ * @returns The opening quote character, or null when unquoted.
+ */
+function openingQuote_read(raw: string): "'" | '"' | null {
+  return raw.startsWith("'") ? "'" : raw.startsWith('"') ? '"' : null;
+}
+
 function completionWord_get(line: string): CompletionWord {
   let start: number = 0;
   let quote: "'" | '"' | null = null;
@@ -48,8 +72,9 @@ function completionWord_get(line: string): CompletionWord {
       escapeNext = true;
       continue;
     }
-    if ((char === "'" || char === '"') && (!quote || quote === char)) {
-      quote = quote ? null : char;
+    let toggled: boolean = false;
+    [quote, toggled] = quoteState_step(char, quote);
+    if (toggled) {
       continue;
     }
     if (!quote && /\s/.test(char)) {
@@ -60,9 +85,7 @@ function completionWord_get(line: string): CompletionWord {
   const raw: string = line.substring(start);
   const tokens: string[] = args_tokenize(raw);
   const value: string = tokens.length > 0 ? tokens[0] : '';
-  const openingQuote: "'" | '"' | null =
-    raw.startsWith("'") ? "'" : raw.startsWith('"') ? '"' : null;
-  return { raw, value, quote: openingQuote };
+  return { raw, value, quote: openingQuote_read(raw) };
 }
 
 function completion_format(completion: string, word: CompletionWord): string {

@@ -54,6 +54,69 @@ export interface ArgvRoles {
 }
 
 /**
+ * Reads a `--name` or `--name=value` option in Commander argv scanning.
+ *
+ * @param args - Full argument list.
+ * @param at - Index of the `--` argument.
+ * @param valued - Options that take a value.
+ * @param options - Mutable options map.
+ * @returns The updated index after consuming any following value word.
+ */
+function argvLongOption_read(
+  args: ReadonlyArray<string>,
+  at: number,
+  valued: ReadonlyArray<string>,
+  options: Map<string, string | true>,
+): number {
+  const arg: string = args[at];
+  const equals: number = arg.indexOf('=');
+  const name: string = equals === -1 ? arg : arg.slice(0, equals);
+  if (equals !== -1) {
+    options.set(name, arg.slice(equals + 1));
+    return at;
+  }
+  if (valued.includes(name)) {
+    options.set(name, args[at + 1] ?? '');
+    return at + 1;
+  }
+  options.set(name, true);
+  return at;
+}
+
+/**
+ * Reads a `-ab` short option cluster in Commander argv scanning.
+ *
+ * @param args - Full argument list.
+ * @param at - Index of the `-` argument.
+ * @param valued - Options that take a value.
+ * @param options - Mutable options map.
+ * @returns The updated index after consuming any following value word.
+ */
+function argvShortCluster_read(
+  args: ReadonlyArray<string>,
+  at: number,
+  valued: ReadonlyArray<string>,
+  options: Map<string, string | true>,
+): number {
+  const arg: string = args[at];
+  for (let letterAt: number = 1; letterAt < arg.length; letterAt++) {
+    const letter: string = arg[letterAt];
+    if (!valued.includes(letter)) {
+      options.set(`-${letter}`, true);
+      continue;
+    }
+    const rest: string = arg.slice(letterAt + 1);
+    if (rest !== '') {
+      options.set(`-${letter}`, rest);
+      return at;
+    }
+    options.set(`-${letter}`, args[at + 1] ?? '');
+    return at + 1;
+  }
+  return at;
+}
+
+/**
  * Tells a line's arguments apart by role, as Commander reads them.
  *
  * `--` ends the options: every word after it is an operand, a
@@ -81,22 +144,11 @@ export function argvRoles_read(args: ReadonlyArray<string>, valued: ReadonlyArra
       break;
     }
     if (arg.startsWith('--')) {
-      const equals: number = arg.indexOf('=');
-      const name: string = equals === -1 ? arg : arg.slice(0, equals);
-      if (equals !== -1) options.set(name, arg.slice(equals + 1));
-      else if (valued.includes(name)) { options.set(name, args[at + 1] ?? ''); at++; }
-      else options.set(name, true);
+      at = argvLongOption_read(args, at, valued, options);
       continue;
     }
     if (arg.startsWith('-') && arg.length > 1) {
-      for (let letterAt: number = 1; letterAt < arg.length; letterAt++) {
-        const letter: string = arg[letterAt] as string;
-        if (!valued.includes(letter)) { options.set(`-${letter}`, true); continue; }
-        const rest: string = arg.slice(letterAt + 1);
-        if (rest !== '') options.set(`-${letter}`, rest);
-        else { options.set(`-${letter}`, args[at + 1] ?? ''); at++; }
-        break;
-      }
+      at = argvShortCluster_read(args, at, valued, options);
       continue;
     }
     operands.push(arg);
@@ -208,6 +260,38 @@ export function chiliLine_read(command: string, args: ReadonlyArray<string>): Ch
 }
 
 /**
+ * Checks whether an `inode` chili line invokes `file create` with `--from-file` or `-f`.
+ *
+ * @param roles - The parsed options and operands of the `inode` line.
+ * @returns The host disk refusal if `--from-file` is used, or null.
+ */
+function inodeHost_refusal(roles: ArgvRoles): string | null {
+  // `inode <path> file create [name] --from-file <local>`: the one place chili registers `create`.
+  const [, , kind, verb] = roles.operands;
+  const creates: boolean = kind === 'file' && verb === 'create' && (roles.options.has('--from-file') || roles.options.has('-f'));
+  return creates ? hostDisk_refusal('inode file create --from-file') : null;
+}
+
+/**
+ * Checks whether a classified `HostSubcommand` touches the host disk or spawns a host process.
+ *
+ * @param what - The command/subcommand label for refusal messages.
+ * @param sub - The subcommand specification, or undefined if unknown.
+ * @param roles - The parsed options and operands of the line.
+ * @returns The host disk or process refusal string, or null when allowed.
+ */
+function subcommandHost_refusal(what: string, sub: HostSubcommand | undefined, roles: ArgvRoles): string | null {
+  if (sub === undefined || sub.touches === 'always') return hostDisk_refusal(what);
+  const given: string | undefined = sub.touches === 'never' ? undefined : sub.touches.find((option: string): boolean => roles.options.has(option));
+  if (given !== undefined) {
+    const spawned: string | undefined = sub.spawns?.find((option: string): boolean => roles.options.has(option));
+    return hostDisk_refusal(`${what} ${given}`) ?? (spawned === undefined ? null : hostProcess_refusal(`${what} ${spawned}`));
+  }
+  if (sub.operand_touches !== undefined && roles.operands.slice(2).some(sub.operand_touches)) return hostDisk_refusal(what);
+  return null;
+}
+
+/**
  * Why a chili line may not run here, when it would touch the host's disk
  * and that disk is nobody's.
  *
@@ -230,26 +314,14 @@ export function chiliLine_read(command: string, args: ReadonlyArray<string>): Ch
 export function chiliHostWord_refusal(command: string, args: ReadonlyArray<string>): string | null {
   const line: ChiliLine = chiliLine_read(command, args);
   if (line.word === undefined) return null;
-  if (line.word === 'inode') {
-    // `inode <path> file create [name] --from-file <local>`: the one place chili registers `create`.
-    const [, , kind, verb] = line.roles.operands;
-    const creates: boolean = kind === 'file' && verb === 'create' && (line.roles.options.has('--from-file') || line.roles.options.has('-f'));
-    return creates ? hostDisk_refusal('inode file create --from-file') : null;
-  }
-  const word: Readonly<Record<string, HostSubcommand>> | undefined = CHILI_HOST_WORDS[line.word];
+  if (line.word === 'inode') return inodeHost_refusal(line.roles);
+  const word: Readonly<Record<string, HostSubcommand>> | undefined = Object.hasOwn(CHILI_HOST_WORDS, line.word) ? CHILI_HOST_WORDS[line.word] : undefined;
   if (word === undefined) return null;
   const what: string = line.sub === undefined ? line.word : `${line.word} ${line.sub}`;
   // Asked only for the word's own help, with no subcommand: Commander prints it and runs nothing.
   if (line.sub === undefined && (line.roles.options.has('--help') || line.roles.options.has('-h'))) return null;
-  const sub: HostSubcommand | undefined = line.sub === undefined ? undefined : word[line.sub];
-  if (sub === undefined || sub.touches === 'always') return hostDisk_refusal(what);
-  const given: string | undefined = sub.touches === 'never' ? undefined : sub.touches.find((option: string): boolean => line.roles.options.has(option));
-  if (given !== undefined) {
-    const spawned: string | undefined = sub.spawns?.find((option: string): boolean => line.roles.options.has(option));
-    return hostDisk_refusal(`${what} ${given}`) ?? (spawned === undefined ? null : hostProcess_refusal(`${what} ${spawned}`));
-  }
-  if (sub.operand_touches !== undefined && line.roles.operands.slice(2).some(sub.operand_touches)) return hostDisk_refusal(what);
-  return null;
+  const sub: HostSubcommand | undefined = line.sub !== undefined && Object.hasOwn(word, line.sub) ? word[line.sub] : undefined;
+  return subcommandHost_refusal(what, sub, line.roles);
 }
 
 /**

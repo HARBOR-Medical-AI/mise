@@ -8,11 +8,6 @@
     "complexity": 6,
     "sonarjs/cognitive-complexity": 6
   },
-  "packages/brasa": {
-    "complexity": 28,
-    "max-depth": 14,
-    "sonarjs/cognitive-complexity": 40
-  },
   "packages/calypso": {
     "complexity": 5,
     "max-depth": 5,

@@ -154,6 +154,61 @@ function argument_convert(letter: string, flags: string, width: string, precisio
 }
 
 /**
+ * Resolves a backslash escape sequence in `printf` (`\n`, `\t`, `\\`).
+ *
+ * @param next - The character immediately following `\`.
+ * @returns The decoded character, or a refusal when unsupported.
+ */
+function escape_decode(next: string | undefined): Formatted {
+  if (next === 'n') return { text: '\n' };
+  if (next === 't') return { text: '\t' };
+  if (next === '\\') return { text: '\\' };
+  return { refused: `printf: \\${next ?? ''}: not an escape printf here reads; it reads \\n, \\t and \\\\` };
+}
+
+/** Outcome of converting a single `%` format specifier. */
+type ConversionStep =
+  | {
+    /** Converted output text. */
+    text: string;
+    /** Number of characters in the format string consumed by the specifier. */
+    length: number;
+    /** Number of arguments consumed from the queue (0 or 1). */
+    took: number;
+  }
+  | {
+    /** Refusal message when the specifier is invalid. */
+    refused: string;
+  };
+
+/**
+ * Parses and converts one `%` conversion specifier at `slice` using the next argument from `queue`.
+ *
+ * @param slice - The format substring starting at `%`.
+ * @param queue - The remaining arguments queue; shifted when an argument is consumed.
+ * @returns The converted text, matched specifier length, and consumed argument count (0 or 1), or a refusal.
+ */
+function conversion_step(
+  slice: string,
+  queue: string[],
+): ConversionStep {
+  const match: RegExpMatchArray | null = slice.match(CONVERSION);
+  if (match === null) return { refused: `printf: ${slice}: a % with no conversion; %% writes one` };
+  const flags: string = match[1];
+  if (flags.includes('#')) return { refused: 'printf: the # flag is not read here; it reads - 0 + and space' };
+  if (match[2] === '*' || match[3] === '*') return { refused: 'printf: a * width or precision is not read here; write the number in the format' };
+  const width: string = match[2];
+  const precision: string | undefined = match[3];
+  const letter: string = match[4];
+  if (letter === '%') return { text: '%', length: match[0].length, took: 0 };
+  if (!['s', 'd', 'i'].includes(letter)) return { refused: `printf: %${letter}: not a conversion printf here does; it does %s, %d and %i` };
+  const argument: string | undefined = queue.shift();
+  const converted: Formatted = argument_convert(letter, flags, width, precision, argument);
+  if ('refused' in converted) return converted;
+  return { text: converted.text, length: match[0].length, took: argument !== undefined ? 1 : 0 };
+}
+
+/**
  * Writes a format once, taking arguments from the front of the queue.
  *
  * @param format - The format.
@@ -166,31 +221,18 @@ function format_apply(format: string, queue: string[]): { text: string; took: nu
   for (let at: number = 0; at < format.length; at++) {
     const char: string = format[at] as string;
     if (char === '\\') {
-      const next: string | undefined = format[at + 1];
-      if (next === 'n') text += '\n';
-      else if (next === 't') text += '\t';
-      else if (next === '\\') text += '\\';
-      else return { refused: `printf: \\${next ?? ''}: not an escape printf here reads; it reads \\n, \\t and \\\\` };
+      const escaped: Formatted = escape_decode(format[at + 1]);
+      if ('refused' in escaped) return escaped;
+      text += escaped.text;
       at++;
       continue;
     }
     if (char !== '%') { text += char; continue; }
-    const match: RegExpMatchArray | null = format.slice(at).match(CONVERSION);
-    if (match === null) return { refused: `printf: ${format.slice(at)}: a % with no conversion; %% writes one` };
-    const flags: string = match[1] ?? '';
-    if (flags.includes('#')) return { refused: 'printf: the # flag is not read here; it reads - 0 + and space' };
-    if (match[2] === '*' || match[3] === '*') return { refused: 'printf: a * width or precision is not read here; write the number in the format' };
-    const width: string = match[2] ?? '';
-    const precision: string | undefined = match[3];
-    const letter: string = match[4] ?? '';
-    at += match[0].length - 1;
-    if (letter === '%') { text += '%'; continue; }
-    if (!['s', 'd', 'i'].includes(letter)) return { refused: `printf: %${letter}: not a conversion printf here does; it does %s, %d and %i` };
-    const argument: string | undefined = queue.shift();
-    if (argument !== undefined) took++;
-    const converted: Formatted = argument_convert(letter, flags, width, precision, argument);
-    if ('refused' in converted) return converted;
-    text += converted.text;
+    const step = conversion_step(format.slice(at), queue);
+    if ('refused' in step) return step;
+    text += step.text;
+    took += step.took;
+    at += step.length - 1;
   }
   return { text, took };
 }

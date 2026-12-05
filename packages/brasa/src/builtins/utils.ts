@@ -23,6 +23,38 @@ export interface CommandArgsOptions {
 
 
 /**
+ * Parses a `--key` or `--key=value` long option argument into `result`.
+ *
+ * @param args - Full argument token list.
+ * @param index - Index of the `--` option token.
+ * @param booleanLongOptions - Set of long option names that take no value.
+ * @param result - Mutable parsed arguments object.
+ * @returns The updated loop index.
+ */
+function longOption_process(
+  args: readonly string[],
+  index: number,
+  booleanLongOptions: ReadonlySet<string>,
+  result: ParsedArgs,
+): number {
+  const rawKey: string = args[index].substring(2);
+  const separator: number = rawKey.indexOf('=');
+  const key: string = separator === -1 ? rawKey : rawKey.slice(0, separator);
+  if (separator !== -1) {
+    result[key] = rawKey.slice(separator + 1);
+    return index;
+  }
+  const next: string | undefined = args[index + 1];
+  if (!booleanLongOptions.has(key) && next !== undefined && !next.startsWith('-')) {
+    // An empty word is a value (`--flag ''`), never a missing one.
+    result[key] = next;
+    return index + 1;
+  }
+  result[key] = true;
+  return index;
+}
+
+/**
  * Parses raw argument strings into a structured object.
  * Supports `--` as an end-of-options marker (everything after is treated as positional args).
  *
@@ -51,18 +83,7 @@ export function commandArgs_process(args: string[], options: CommandArgsOptions 
     }
 
     if (arg.startsWith('--')) {
-      const rawKey: string = arg.substring(2);
-      const separator: number = rawKey.indexOf('=');
-      const key: string = separator === -1 ? rawKey : rawKey.slice(0, separator);
-      if (separator !== -1) {
-        result[key] = rawKey.slice(separator + 1);
-      } else if (!booleanLongOptions.has(key) && args[i + 1] !== undefined && !args[i + 1].startsWith('-')) {
-        // An empty word is a value (`--flag ''`), never a missing one.
-        result[key] = args[i + 1];
-        i++;
-      } else {
-        result[key] = true;
-      }
+      i = longOption_process(args, i, booleanLongOptions, result);
     } else if (arg.startsWith('-') && arg.length > 1) {
       const flags: string[] = arg.substring(1).split('');
       flags.forEach(flag => result[flag] = true);

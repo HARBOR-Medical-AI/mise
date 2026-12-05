@@ -91,6 +91,85 @@ export interface ProcIndexSnapshot {
 
 
 /**
+ * Builds the `ProcPromptProgress` segment when `/proc` indexing, feed loads, arrivals, landed feeds, or roster sync are active.
+ *
+ * @param warmupRaw - The raw warm-up progress counters.
+ * @param restored - Whether the cache was restored from a checkpoint.
+ * @param procState - The prompt state (`'failed'`, `'cached'`, or `'cold'`).
+ * @param sweeping - Whether a sweep or reconciliation is active or failed.
+ * @returns The `ProcPromptProgress` segment, or undefined when the index is quiet.
+ */
+function procWarmupSegment_build(
+  warmupRaw: ProcWarmupProgress,
+  restored: boolean,
+  procState: ProcPromptState,
+  sweeping: boolean,
+): ProcPromptProgress | undefined {
+  const feedLoads: ProcFeedLoadProgress[] = procCache_get().feedLoads_all();
+  const feedLoad: ProcFeedLoadProgress | null = feedLoads[0] ?? null;
+  const feeds: ProcFeedPromptProgress[] = feedLoads.map((load: ProcFeedLoadProgress): ProcFeedPromptProgress => ({
+    id: load.feedID, loaded: load.loaded, total: load.total, ...(load.failed !== undefined ? { failed: load.failed } : {}),
+  }));
+  const arrived: number[] = procCache_get().arrivals_recent();
+  // Feeds whose topology just landed, each with its shape: the space of
+  // everything run here, materialising on a surface as the index reads it.
+  const landed: ProcLandedFeed[] = procCache_get().topologyLanded_recent();
+  const roster: ProcRosterSyncKind | null = procCache_get().rosterSync_get();
+  if (!sweeping && feedLoad === null && arrived.length === 0 && landed.length === 0 && roster === null) {
+    return undefined;
+  }
+  return {
+    loaded: warmupRaw.loaded,
+    total: warmupRaw.total,
+    restored,
+    state: procState,
+    sweeping,
+    ...(feedLoad !== null ? { feed: feeds[0], feeds } : {}),
+    ...(arrived.length > 0 ? { arrived } : {}),
+    ...(landed.length > 0 ? { landed } : {}),
+    ...(roster !== null ? { roster } : {}),
+  };
+}
+
+/**
+ * Builds the steady-state `procIndex` counts when the cache holds jobs or feeds.
+ *
+ * @param loadedJobs - The number of indexed jobs.
+ * @param user - The current ChRIS username, if any.
+ * @returns The `{ jobs, feeds }` counters, or undefined when both are zero.
+ */
+function procIndexSegment_build(loadedJobs: number, user: string | undefined): SessionPromptContext['procIndex'] {
+  if (loadedJobs > 0 || procCache_get().feedScopeCounts_get(user ?? '').total > 0) {
+    return {
+      jobs: loadedJobs,
+      feeds: procCache_get().feedScopeCounts_get(user ?? '').total,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * Derives the `/proc` prompt state and active sweep flag from warmup progress and cache lifecycle.
+ *
+ * @param warmupRaw - Current `/proc` warmup progress.
+ * @param lifecycle - Current `/proc` cache lifecycle snapshot.
+ * @param restored - Whether the cache was restored from a checkpoint.
+ * @returns The prompt state (`'failed'`, `'cached'`, or `'cold'`) and whether a sweep is active.
+ */
+function procLifecycleFlags_derive(
+  warmupRaw: ProcWarmupProgress,
+  lifecycle: ProcCacheLifecycle,
+  restored: boolean,
+): [ProcPromptState, boolean] {
+  const procState: ProcPromptState = lifecycle.state === 'failed'
+    ? 'failed'
+    : restored ? 'cached' : 'cold';
+  const sweeping: boolean =
+    warmupRaw.active || lifecycle.state === 'reconciling' || lifecycle.state === 'failed';
+  return [procState, sweeping];
+}
+
+/**
  * Builds the current session's prompt context.
  *
  * @param options - The last-command inputs the session cannot know.
@@ -106,49 +185,13 @@ export async function sessionPromptContext_build(
   const warmupRaw: ProcWarmupProgress = procCache_get().warmupProgress_get();
   const lifecycle: ProcCacheLifecycle = procCache_get().lifecycle_get();
   const restored: boolean = lifecycle.checkpointAt !== undefined;
-  const procState: ProcPromptState = lifecycle.state === 'failed'
-    ? 'failed'
-    : restored ? 'cached' : 'cold';
-  // A feed's first-visit load and roster arrivals ride the same segment:
-  // both are index movement no command announces, and the daemon keeps
-  // pushing the promptline while the segment is present.
-  const feedLoads: ProcFeedLoadProgress[] = procCache_get().feedLoads_all();
-  const feedLoad: ProcFeedLoadProgress | null = feedLoads[0] ?? null;
-  const feeds: ProcFeedPromptProgress[] = feedLoads.map((load: ProcFeedLoadProgress): ProcFeedPromptProgress => ({
-    id: load.feedID, loaded: load.loaded, total: load.total, ...(load.failed !== undefined ? { failed: load.failed } : {}),
-  }));
-  const arrived: number[] = procCache_get().arrivals_recent();
-  // Feeds whose topology just landed, each with its shape: the space of
-  // everything run here, materialising on a surface as the index reads it.
-  const landed: ProcLandedFeed[] = procCache_get().topologyLanded_recent();
-  const roster: ProcRosterSyncKind | null = procCache_get().rosterSync_get();
-  const sweeping: boolean =
-    warmupRaw.active || lifecycle.state === 'reconciling' || lifecycle.state === 'failed';
+  const [procState, sweeping] = procLifecycleFlags_derive(warmupRaw, lifecycle, restored);
   const warmupFailures: WarmupFailure[] = warmupFailures_list();
   const warmupPending: string[] = warmupPending_list();
-  const procWarmup: ProcPromptProgress | undefined =
-    sweeping || feedLoad !== null || arrived.length > 0 || landed.length > 0 || roster !== null
-      ? {
-          loaded: warmupRaw.loaded,
-          total: warmupRaw.total,
-          restored,
-          state: procState,
-          sweeping,
-          ...(feedLoad !== null ? { feed: feeds[0], feeds } : {}),
-          ...(arrived.length > 0 ? { arrived } : {}),
-          ...(landed.length > 0 ? { landed } : {}),
-          ...(roster !== null ? { roster } : {}),
-        }
-      : undefined;
+  const procWarmup: ProcPromptProgress | undefined = procWarmupSegment_build(warmupRaw, restored, procState, sweeping);
   // Steady-state counts stay visible after warm-up settles: warmup progress
   // retains its final figures, and the feed map is the live index.
-  const procIndex: { jobs: number; feeds: number } | undefined =
-    warmupRaw.loaded > 0 || procCache_get().feedScopeCounts_get(context.user ?? '').total > 0
-      ? {
-          jobs: warmupRaw.loaded,
-          feeds: procCache_get().feedScopeCounts_get(context.user ?? '').total,
-        }
-      : undefined;
+  const procIndex = procIndexSegment_build(warmupRaw.loaded, context.user ?? undefined);
 
   return {
     user:                  isOffline ? 'disconnected' : (context.user ?? 'disconnected'),

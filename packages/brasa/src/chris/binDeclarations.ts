@@ -298,6 +298,41 @@ function parameterShort_read(parameter: PluginParameterSpec): string | undefined
 }
 
 /**
+ * Builds the `OptionGrammar` for a single plugin parameter if its long or short flag is unclaimed.
+ *
+ * @param parameter - The plugin parameter specification.
+ * @param options - Already-registered option grammars.
+ * @param longs - Claimed long flag names.
+ * @param shorts - Claimed short flag names.
+ * @returns The key and option grammar to register, or null when the parameter's flags are all claimed or absent.
+ */
+function parameterOption_build(
+  parameter: PluginParameterSpec,
+  options: Readonly<Record<string, OptionGrammar>>,
+  longs: Set<string>,
+  shorts: Set<string>,
+): [string, OptionGrammar] | null {
+  const long: string | undefined = parameterLong_read(parameter);
+  const short: string | undefined = parameterShort_read(parameter);
+  const key: string = long ?? parameter.name;
+  if ((long !== undefined && longs.has(long)) || Object.hasOwn(options, key)) return null;
+  const usableShort: string | undefined = short !== undefined && !shorts.has(short) ? short : undefined;
+  if (long === undefined && usableShort === undefined) return null;
+  const value: OptionValueGrammar | undefined = parameterValue_make(parameter.type, parameter.name);
+  if (long !== undefined) longs.add(long);
+  if (usableShort !== undefined) shorts.add(usableShort);
+  return [
+    key,
+    {
+      ...(usableShort !== undefined ? { short: usableShort } : {}),
+      ...(long !== undefined ? { long } : {}),
+      summary: parameterSummary_make(parameter),
+      ...(value !== undefined ? { value } : {}),
+    },
+  ];
+}
+
+/**
  * The options of a plugin's line: the session's, then one per parameter
  * whose names the session's options leave free, by its flag's long name,
  * then the run's own fields whose names both leave free.
@@ -310,21 +345,8 @@ function pluginOptions_make(parameters: readonly PluginParameterSpec[]): Record<
   const longs: Set<string> = new Set(Object.values(options).flatMap((option: OptionGrammar): string[] => (option.long === undefined ? [] : [option.long])));
   const shorts: Set<string> = new Set(Object.values(options).flatMap((option: OptionGrammar): string[] => (option.short === undefined ? [] : [option.short])));
   for (const parameter of parameters) {
-    const long: string | undefined = parameterLong_read(parameter);
-    const short: string | undefined = parameterShort_read(parameter);
-    const key: string = long ?? parameter.name;
-    if ((long !== undefined && longs.has(long)) || Object.hasOwn(options, key)) continue;
-    const usableShort: string | undefined = short !== undefined && !shorts.has(short) ? short : undefined;
-    if (long === undefined && usableShort === undefined) continue;
-    const value: OptionValueGrammar | undefined = parameterValue_make(parameter.type, parameter.name);
-    options[key] = {
-      ...(usableShort !== undefined ? { short: usableShort } : {}),
-      ...(long !== undefined ? { long } : {}),
-      summary: parameterSummary_make(parameter),
-      ...(value !== undefined ? { value } : {}),
-    };
-    if (long !== undefined) longs.add(long);
-    if (usableShort !== undefined) shorts.add(usableShort);
+    const built = parameterOption_build(parameter, options, longs, shorts);
+    if (built !== null) options[built[0]] = built[1];
   }
   // The run's own fields, where the session's options and the parameters leave the name free.
   for (const [key, run] of Object.entries(PLUGIN_RUN_OPTIONS)) {
@@ -406,6 +428,28 @@ function nodeFields_list(node: PipelineManifestNode): Array<{ name: string; valu
 }
 
 /**
+ * Registers `--<selector>.<field>` options for one pipeline node into `options`.
+ *
+ * @param options - Mutable map of pipeline option grammars.
+ * @param manifest - The pipeline manifest.
+ * @param node - The pipeline node whose fields are registered.
+ */
+function pipelineNodeOptions_add(
+  options: Record<string, OptionGrammar>,
+  manifest: PipelineManifest,
+  node: PipelineManifestNode,
+): void {
+  const selectors: string[] = nodeSelectors_list(manifest, node);
+  for (const field of nodeFields_list(node)) {
+    for (const selector of selectors) {
+      const key: string = `${selector}.${field.name}`;
+      if (Object.hasOwn(options, key)) continue;
+      options[key] = { long: key, summary: field.summary, ...(field.value !== undefined ? { value: field.value } : {}) };
+    }
+  }
+}
+
+/**
  * A pipeline's declaration, made from its manifest: its `/bin` entry's
  * name, its input operand, the session's options and one `--<node>.<field>`
  * option for every field of every node.
@@ -424,13 +468,7 @@ function nodeFields_list(node: PipelineManifestNode): Array<{ name: string; valu
 export function pipelineDeclaration_make(binName: string, manifest: PipelineManifest, handler: (args: CommandArguments<CommandGrammar>) => Promise<CommandEnvelope>): CommandDeclaration {
   const options: Record<string, OptionGrammar> = { ...PIPELINE_SESSION_OPTIONS };
   for (const node of manifest.nodes) {
-    for (const field of nodeFields_list(node)) {
-      for (const selector of nodeSelectors_list(manifest, node)) {
-        const key: string = `${selector}.${field.name}`;
-        if (Object.hasOwn(options, key)) continue;
-        options[key] = { long: key, summary: field.summary, ...(field.value !== undefined ? { value: field.value } : {}) };
-      }
-    }
+    pipelineNodeOptions_add(options, manifest, node);
   }
   return {
     name: binName,

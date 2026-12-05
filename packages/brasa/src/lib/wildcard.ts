@@ -51,6 +51,86 @@ async function directoryItems_list(logicalDir: string, pattern: string): Promise
 }
 
 /**
+ * Splits a resolved shell-word value and its quote-aware glob pattern into
+ * path components, identifying the literal base directory and the index of the
+ * first component to expand.
+ *
+ * @param cwd - Current working directory.
+ * @param resolvedValue - Resolved shell-word value.
+ * @param resolvedPattern - Resolved quote-aware minimatch pattern.
+ * @returns Component arrays, starting component index, and literal base path.
+ */
+function wildcardBase_split(
+  cwd: string,
+  resolvedValue: string,
+  resolvedPattern: string,
+): [string[], string[], number, string] {
+  const hasSlash: boolean = resolvedValue.includes('/');
+  const valueParts: string[] = hasSlash ? resolvedValue.split('/') : [resolvedValue];
+  const patternParts: string[] = hasSlash ? resolvedPattern.split('/') : [resolvedPattern];
+  const magicIndex: number = patternParts.findIndex((part: string): boolean => new Minimatch(part).hasMagic());
+  const first: number = magicIndex === -1 ? patternParts.length - 1 : magicIndex;
+  const base: string = hasSlash ? (valueParts.slice(0, first).join('/') || '/') : cwd;
+  return [valueParts, patternParts, first, base];
+}
+
+/**
+ * Filters directory items against a literal segment or glob pattern and sorts
+ * matches lexicographically by name.
+ *
+ * @param items - Directory items to filter.
+ * @param pattern - Minimatch pattern for this path component.
+ * @param literal - Exact name when the component has no glob magic, or null.
+ * @returns Matching items sorted by name.
+ */
+function directoryItems_filterSort(
+  items: readonly ListingItem[],
+  pattern: string,
+  literal: string | null,
+): ListingItem[] {
+  return items
+    .filter((item: ListingItem): boolean => (literal !== null ? item.name === literal : minimatch(item.name, pattern)))
+    .sort((a: ListingItem, b: ListingItem): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * Expands one path component across all current candidate parent matches.
+ *
+ * @param matches - Candidate matches from the previous component level.
+ * @param pattern - Minimatch pattern for the current component.
+ * @param literal - Exact component name when `pattern` has no magic, or null.
+ * @param isFirstLevel - Whether this is the first expanded wildcard component.
+ * @param rawValue - Original rendered shell-word value (for error reporting).
+ * @returns Next-level candidate matches, or `Err()` when a required directory listing fails.
+ */
+async function wildcardLevel_expand(
+  matches: readonly WildcardMatch[],
+  pattern: string,
+  literal: string | null,
+  isFirstLevel: boolean,
+  rawValue: string,
+): Promise<Result<WildcardMatch[]>> {
+  const next: WildcardMatch[] = [];
+  for (const parent of matches) {
+    // Past the first level a file has nothing under it, nor a link or
+    // other entry that cannot be listed; a container that cannot be (a
+    // folder, a mount, a kind the backend's look holds others in) is no ground.
+    if (!isFirstLevel && parent.type === 'file') continue;
+    const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, rawValue);
+    if (items === 'partial') return Err();
+    if (items === null) {
+      if (isFirstLevel || itemType_isContainer(parent.type)) return Err();
+      continue;
+    }
+    const kept: ListingItem[] = directoryItems_filterSort(items, pattern, literal);
+    for (const item of kept) {
+      next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
+    }
+  }
+  return Ok(next);
+}
+
+/**
  * Expands a rendered pattern and its quote-aware minimatch pattern, one path
  * component at a time, as POSIX `sh` does: a wildcard may stand in any component. The
  * literal lead is listed once, then each match of each later component.
@@ -73,34 +153,15 @@ async function wildcardMatches_expand(
     // A word with no directory part is one component, matched in cwd. A path
     // keeps its literal lead (`~/...` resolved, a quoted `*` as itself) and
     // expands from the first component that holds a wildcard.
-    const valueParts: string[] = resolvedValue.includes('/') ? resolvedValue.split('/') : [resolvedValue];
-    const patternParts: string[] = resolvedValue.includes('/') ? resolvedPattern.split('/') : [resolvedPattern];
-    const magicIndex: number = patternParts.findIndex((part: string): boolean => new Minimatch(part).hasMagic());
-    const first: number = magicIndex === -1 ? patternParts.length - 1 : magicIndex;
-    const base: string = resolvedValue.includes('/') ? (valueParts.slice(0, first).join('/') || '/') : cwd;
+    const [valueParts, patternParts, first, base] = wildcardBase_split(cwd, resolvedValue, resolvedPattern);
 
     let matches: WildcardMatch[] = [{ path: base, type: 'dir' }];
     for (let index: number = first; index < patternParts.length; index++) {
       const pattern: string = patternParts[index] || '*';
       const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (valueParts[index] ?? pattern);
-      const next: WildcardMatch[] = [];
-      for (const parent of matches) {
-        // Past the first level a file has nothing under it, nor a link or
-        // other entry that cannot be listed; a container that cannot be (a
-        // folder, a mount, a kind the backend's look holds others in) is no ground.
-        if (index > first && parent.type === 'file') continue;
-        const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, value);
-        if (items === 'partial') return Err();
-        if (items === null) {
-          if (index === first || itemType_isContainer(parent.type)) return Err();
-          continue;
-        }
-        const kept: ListingItem[] = items
-          .filter((item: ListingItem): boolean => literal !== null ? item.name === literal : minimatch(item.name, pattern))
-          .sort((a: ListingItem, b: ListingItem): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-        for (const item of kept) next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
-      }
-      matches = next;
+      const step: Result<WildcardMatch[]> = await wildcardLevel_expand(matches, pattern, literal, index === first, value);
+      if (!step.ok) return step;
+      matches = step.value;
     }
 
     // A match under cwd reads as the caller typed it: the bare name.

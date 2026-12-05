@@ -48,6 +48,30 @@ interface ChiliLine {
 }
 
 /**
+ * Appends the serialized flag and value words for one option entry into `words`.
+ *
+ * @param words - Mutable chili argv accumulator.
+ * @param option - The option grammar.
+ * @param value - The parsed option value.
+ */
+function chiliOption_append(words: string[], option: OptionGrammar, value: unknown): void {
+  const name: string = option.long !== undefined ? `--${option.long}` : `-${option.short ?? ''}`;
+  if (value === true) words.push(name);
+  else if (typeof value === 'string' || typeof value === 'number') words.push(name, String(value));
+}
+
+/**
+ * Appends the serialized operand words for one operand grammar into `words`.
+ *
+ * @param words - Mutable chili argv accumulator.
+ * @param value - The parsed operand value.
+ */
+function chiliOperand_append(words: string[], value: unknown): void {
+  if (Array.isArray(value)) words.push(...value.map(String));
+  else if (value !== undefined) words.push(String(value));
+}
+
+/**
  * A parsed line written back as chili's words: the subcommand, each option
  * given (`--long`, with its value), then the operands in order.
  *
@@ -65,15 +89,10 @@ export function chiliWords_write(grammar: CommandGrammar, line: ChiliLine): stri
   const words: string[] = line.subcommand === null ? [] : [line.subcommand];
   const options: Array<[string, OptionGrammar]> = Object.entries({ ...(scope?.options ?? {}), ...(grammar.options ?? {}) });
   for (const [key, option] of options) {
-    const value: unknown = line.options[key];
-    const name: string = option.long !== undefined ? `--${option.long}` : `-${option.short ?? ''}`;
-    if (value === true) words.push(name);
-    else if (typeof value === 'string' || typeof value === 'number') words.push(name, String(value));
+    chiliOption_append(words, option, line.options[key]);
   }
   for (const operand of scope?.operands ?? grammar.operands ?? []) {
-    const value: unknown = line.operands[operand.name];
-    if (Array.isArray(value)) words.push(...value.map(String));
-    else if (value !== undefined) words.push(String(value));
+    chiliOperand_append(words, line.operands[operand.name]);
   }
   return words;
 }

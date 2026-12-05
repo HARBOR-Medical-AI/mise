@@ -287,6 +287,26 @@ export function answer_read(answer: SessionAnswer, name: string, fields: Readonl
 }
 
 /**
+ * Advances one character inside a quoted span of a `$(…)` command substitution.
+ *
+ * @param text - The text being scanned.
+ * @param at - The current index inside `text`.
+ * @param quote - The active quote character (`"` or `'`).
+ * @returns The updated index and active quote state.
+ */
+function quotedSubstitution_step(
+  text: string,
+  at: number,
+  quote: '"' | "'",
+): [number, '"' | "'" | null] {
+  const char: string = text[at];
+  if (char === '\\' && backslash_escapesNext(quote === "'", quote === '"', text[at + 1])) {
+    return [at + 1, quote];
+  }
+  return [at, char === quote ? null : quote];
+}
+
+/**
  * Finds the end of a `$(…)` that opens at a position: the parenthesis that
  * closes it, skipping any inside quotes or nested parentheses.
  *
@@ -298,10 +318,9 @@ export function substitution_end(text: string, open: number): number {
   let depth: number = 0;
   let quote: '"' | "'" | null = null;
   for (let at: number = open + 1; at < text.length; at++) {
-    const char: string = text[at] as string;
+    const char: string = text[at];
     if (quote !== null) {
-      if (char === '\\' && backslash_escapesNext(quote === "'", quote === '"', text[at + 1])) { at++; continue; }
-      if (char === quote) quote = null;
+      [at, quote] = quotedSubstitution_step(text, at, quote);
       continue;
     }
     if (char === '\\') { at++; continue; }

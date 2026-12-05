@@ -137,6 +137,58 @@ function pacsPatientRows_build(model: PacsQueryModel, patients: readonly PacsPat
 }
 
 /**
+ * Builds the `STD` answer row for a single PACS study.
+ *
+ * @param study - The PACS study.
+ * @param studyPath - The VFS path of the study.
+ * @param seriesPaths - The VFS paths of its series.
+ * @param patients - Derived patient references for parent linkage.
+ * @returns The `STD` answer row.
+ */
+function pacsStudyRow_build(
+  study: PacsStudy,
+  studyPath: string,
+  seriesPaths: readonly string[],
+  patients: readonly PacsPatientRef[],
+): AnswerRow {
+  // A study's patient, by the same match the patients were found with: the
+  // parent a filter keeps a study with.
+  const owner: PacsPatientRef | undefined = patients.find((patient: PacsPatientRef): boolean => study_isPatients(patient, study));
+  const parent: string | undefined = owner === undefined ? undefined : `PAT:${patientAddress_format(owner)}`;
+  return {
+    kind: 'STD',
+    // The study's own path leads, as the address a surface matches on;
+    // its series follow, as what a verb is handed.
+    values: [studyPath, ...seriesPaths],
+    label: study.description || 'study',
+    text: [study.description, study.date, study.modalities].filter((one: string): boolean => one !== '').join('   '),
+    ...(parent !== undefined ? { parent } : {}),
+  };
+}
+
+/**
+ * Builds the `SER` answer row for a single PACS series.
+ *
+ * @param one - The PACS series.
+ * @param seriesPath - The VFS path of the series.
+ * @param studyPath - The parent study's VFS path, if present.
+ * @returns The `SER` answer row.
+ */
+function pacsSeriesRow_build(
+  one: PacsSeries,
+  seriesPath: string,
+  studyPath: string | undefined,
+): AnswerRow {
+  return {
+    kind: 'SER',
+    values: [seriesPath],
+    label: one.description || one.modality || 'series',
+    text: `${one.description || '(no description)'}${one.modality ? ` [${one.modality}]` : ''}${one.fileCount === undefined ? '' : ` ${one.fileCount} files`}`,
+    ...(typeof studyPath === 'string' ? { parent: `STD:${studyPath}` } : {}),
+  };
+}
+
+/**
  * The study and series rows: a study hands over its series, a series
  * itself; each names its parent, which a filter keeps it with.
  *
@@ -146,38 +198,17 @@ function pacsPatientRows_build(model: PacsQueryModel, patients: readonly PacsPat
  */
 function pacsStudyRows_build(model: PacsQueryModel, patients: readonly PacsPatientRef[]): AnswerRow[] {
   const rows: AnswerRow[] = [];
-  // A study's patient, by the same match the patients were found with: the
-  // parent a filter keeps a study with.
-  const studyPatient_address = (study: PacsStudy): string | undefined => {
-    const owner = patients.find((patient): boolean => study_isPatients(patient, study));
-    return owner === undefined ? undefined : `PAT:${patientAddress_format(owner)}`;
-  };
   for (const study of model.studies as PacsStudy[]) {
     const series: PacsSeries[] = Array.isArray(study.series) ? study.series : [];
     const seriesPaths: string[] = series
       .map((one: PacsSeries): string | undefined => one.vfsPath)
       .filter((one: string | undefined): one is string => typeof one === 'string');
     if (typeof study.vfsPath === 'string') {
-      const parent: string | undefined = studyPatient_address(study);
-      rows.push({
-        kind: 'STD',
-        // The study's own path leads, as the address a surface matches on;
-        // its series follow, as what a verb is handed.
-        values: [study.vfsPath, ...seriesPaths],
-        label: study.description || 'study',
-        text: [study.description, study.date, study.modalities].filter((one: string): boolean => one !== '').join('   '),
-        ...(parent !== undefined ? { parent } : {}),
-      });
+      rows.push(pacsStudyRow_build(study, study.vfsPath, seriesPaths, patients));
     }
     for (const one of series) {
       if (typeof one.vfsPath !== 'string') continue;
-      rows.push({
-        kind: 'SER',
-        values: [one.vfsPath],
-        label: one.description || one.modality || 'series',
-        text: `${one.description || '(no description)'}${one.modality ? ` [${one.modality}]` : ''}${one.fileCount === undefined ? '' : ` ${one.fileCount} files`}`,
-        ...(typeof study.vfsPath === 'string' ? { parent: `STD:${study.vfsPath}` } : {}),
-      });
+      rows.push(pacsSeriesRow_build(one, one.vfsPath, study.vfsPath));
     }
   }
   return rows;

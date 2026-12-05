@@ -79,6 +79,46 @@ const STORE_GRAMMAR = {
 } as const satisfies CommandGrammar;
 
 /**
+ * Renders the result of a `store list` or `store search` call once the spinner has stopped.
+ *
+ * @param result - The plugin listing result from the store.
+ * @param long - Whether `-l` was requested.
+ * @param emptyText - Message returned when the store returned zero items.
+ * @param failureFallback - Fallback message when the fetch failed.
+ * @returns The command envelope.
+ */
+function storeListing_answer(
+  result: Result<ListingItem[]>,
+  long: boolean,
+  emptyText: string,
+  failureFallback: string,
+): CommandEnvelope {
+  if (!result.ok) return storeFailure_envelope(failureFallback);
+  if (result.value.length === 0) return envelope_ok(emptyText);
+  return envelope_ok(storeItems_render(result.value, long));
+}
+
+/**
+ * Builds the `ParsedArgs` record passed to `plugin_addInteractive` for `store install`.
+ *
+ * @param plugin - The plugin operand.
+ * @param compute - Optional target compute resource name.
+ * @param store - Optional store URL override.
+ * @returns The `ParsedArgs` record.
+ */
+function storeInstallArgs_build(
+  plugin: string,
+  compute: string | undefined,
+  store: string | undefined,
+): ParsedArgs {
+  return {
+    _: ['install', plugin],
+    ...(compute !== undefined ? { compute } : {}),
+    ...(store !== undefined ? { store } : {}),
+  };
+}
+
+/**
  * Runs one `store` line.
  *
  * @param args - The line, parsed.
@@ -92,27 +132,18 @@ async function store_run(args: CommandArguments<typeof STORE_GRAMMAR>): Promise<
       case 'list': {
         const listResult: Result<ListingItem[]> = await store_listPlugins(storeOptions);
         spinner.stop();
-        if (!listResult.ok) return storeFailure_envelope('store list failed');
-        if (listResult.value.length === 0) return envelope_ok('No plugins found in store.\n');
-        return envelope_ok(storeItems_render(listResult.value, args.options.long));
+        return storeListing_answer(listResult, args.options.long, 'No plugins found in store.\n', 'store list failed');
       }
       case 'search': {
         const query: string = args.operands.query;
         const searchResult: Result<ListingItem[]> = await store_searchPlugins(query, storeOptions);
         spinner.stop();
-        if (!searchResult.ok) return storeFailure_envelope(`store search failed for '${query}'`);
-        if (searchResult.value.length === 0) return envelope_ok(`No plugins found matching '${query}'.\n`);
-        return envelope_ok(storeItems_render(searchResult.value, args.options.long));
+        return storeListing_answer(searchResult, args.options.long, `No plugins found matching '${query}'.\n`, `store search failed for '${query}'`);
       }
       case 'install': {
         spinner.stop();
         // The add is the plugin verb's, which reads its words as parsed.
-        const install: ParsedArgs = {
-          _: ['install', args.operands.plugin],
-          ...(args.options.compute !== undefined ? { compute: args.options.compute } : {}),
-          ...(args.options.store !== undefined ? { store: args.options.store } : {}),
-        };
-        return await plugin_addInteractive(install);
+        return await plugin_addInteractive(storeInstallArgs_build(args.operands.plugin, args.options.compute, args.options.store));
       }
       case 'inspect': {
         spinner.stop();

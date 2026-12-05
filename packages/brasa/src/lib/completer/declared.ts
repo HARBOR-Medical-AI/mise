@@ -73,6 +73,38 @@ function shortValue_pending(options: readonly OptionGrammar[], word: string): Op
 }
 
 /**
+ * Finds the option waiting for its value in the next word when `word` is a
+ * `--long` option token, or null when the option takes no separate value.
+ *
+ * @param options - The options in reach.
+ * @param word - The `--long` word.
+ * @returns The option waiting for its value, or null.
+ */
+function longValue_pending(options: readonly OptionGrammar[], word: string): OptionGrammar | null {
+  const name: string = word.slice(2);
+  const option: OptionGrammar | undefined = options.find((one: OptionGrammar): boolean => one.family === undefined && one.long === name)
+    ?? options.find((one: OptionGrammar): boolean => one.family?.pattern.test(name) === true);
+  // An optional value is in the option's own word, so the next word is not it.
+  return option?.value !== undefined && option.value.optional !== true && !word.includes('=') ? option : null;
+}
+
+/**
+ * Checks whether `word` names a subcommand at the current line reach.
+ *
+ * @param grammar - The command's grammar.
+ * @param reach - The current line reach state.
+ * @param word - The word being inspected.
+ * @returns True when `word` is a subcommand in position.
+ */
+function word_isSubcommand(grammar: CommandGrammar, reach: LineReach, word: string): boolean {
+  return grammar.subcommands !== undefined
+    && reach.subcommand === null
+    && reach.operands === 0
+    && !reach.optionsEnded
+    && Object.hasOwn(grammar.subcommands, word);
+}
+
+/**
  * Walks the words before the one being typed, as the parser would.
  *
  * @param grammar - The command's grammar.
@@ -88,15 +120,11 @@ function lineReach_walk(grammar: CommandGrammar, prior: readonly string[]): Line
     } else if (!reach.optionsEnded && word === '--') {
       reach.optionsEnded = true;
     } else if (!reach.optionsEnded && word.startsWith('--')) {
-      const name: string = word.slice(2);
-      const option: OptionGrammar | undefined = options.find((one: OptionGrammar): boolean => one.family === undefined && one.long === name)
-        ?? options.find((one: OptionGrammar): boolean => one.family?.pattern.test(name) === true);
-      // An optional value is in the option's own word, so the next word is not it.
-      reach.pending = option?.value !== undefined && option.value.optional !== true && !word.includes('=') ? option : null;
+      reach.pending = longValue_pending(options, word);
     } else if (!reach.optionsEnded && word.startsWith('-') && word.length > 1 && !NEGATIVE_NUMBER.test(word)) {
       reach.pending = shortValue_pending(options, word);
-    } else if (grammar.subcommands !== undefined && reach.subcommand === null && reach.operands === 0 && !reach.optionsEnded && Object.hasOwn(grammar.subcommands, word)) {
-      reach.subcommand = grammar.subcommands[word] ?? null;
+    } else if (word_isSubcommand(grammar, reach, word)) {
+      reach.subcommand = grammar.subcommands?.[word] ?? null;
     } else {
       reach.operands += 1;
       reach.operandWords.push(word);
@@ -170,6 +198,43 @@ async function optionNames_complete(options: readonly OptionGrammar[], word: str
 }
 
 /**
+ * Completes the value portion of an inline `--option=value` word.
+ *
+ * @param options - The options in reach.
+ * @param word - The `--option=value` word being typed.
+ * @returns Matching `--option=candidate` strings.
+ */
+async function equalsOption_complete(options: readonly OptionGrammar[], word: string): Promise<string[]> {
+  const name: string = word.slice(2, word.indexOf('='));
+  const option: OptionGrammar | undefined = options.find((one: OptionGrammar): boolean => one.long === name);
+  if (option?.value === undefined) return [];
+  const head: string = word.slice(0, word.indexOf('=') + 1);
+  return (await value_complete(option.value, word.slice(head.length))).map((value: string): string => `${head}${value}`);
+}
+
+/**
+ * Completes a positional word (subcommand or operand) at the current line reach.
+ *
+ * @param grammar - The command's grammar.
+ * @param reach - Where the line stands before the word being typed.
+ * @param word - The word typed so far.
+ * @returns Matching subcommand and operand candidates.
+ */
+async function positionalWord_complete(grammar: CommandGrammar, reach: LineReach, word: string): Promise<string[]> {
+  const subcommands: Readonly<Record<string, SubcommandGrammar>> | undefined = grammar.subcommands;
+  const operands: readonly OperandGrammar[] = reach.subcommand?.operands ?? grammar.operands ?? [];
+  const candidates: string[] = [];
+  if (subcommands !== undefined && reach.subcommand === null && reach.operands === 0 && !reach.optionsEnded) {
+    candidates.push(...candidates_filter(Object.keys(subcommands), word));
+    if ((grammar.operands ?? []).length === 0) return candidates;
+  }
+  for (const operand of operandsAtPlace_list(operands, reach.operands)) {
+    candidates.push(...await value_complete(operand, word));
+  }
+  return [...new Set(candidates)];
+}
+
+/**
  * The candidates for the word being typed in a declared command's line.
  *
  * @param declaration - The command.
@@ -189,22 +254,8 @@ export async function declaredWord_complete(declaration: AnyCommandDeclaration, 
   if (reach.pending?.value !== undefined) return value_complete(reach.pending.value, word);
   const options: OptionGrammar[] = optionsInReach_list(grammar, reach.subcommand);
   if (!reach.optionsEnded && word.startsWith('--') && word.includes('=')) {
-    const name: string = word.slice(2, word.indexOf('='));
-    const option: OptionGrammar | undefined = options.find((one: OptionGrammar): boolean => one.long === name);
-    if (option?.value === undefined) return [];
-    const head: string = word.slice(0, word.indexOf('=') + 1);
-    return (await value_complete(option.value, word.slice(head.length))).map((value: string): string => `${head}${value}`);
+    return equalsOption_complete(options, word);
   }
   if (!reach.optionsEnded && word.startsWith('-') && !NEGATIVE_NUMBER.test(word)) return optionNames_complete(options, word, reach.operandWords);
-  const subcommands: Readonly<Record<string, SubcommandGrammar>> | undefined = grammar.subcommands;
-  const operands: readonly OperandGrammar[] = reach.subcommand?.operands ?? grammar.operands ?? [];
-  const candidates: string[] = [];
-  if (subcommands !== undefined && reach.subcommand === null && reach.operands === 0 && !reach.optionsEnded) {
-    candidates.push(...candidates_filter(Object.keys(subcommands), word));
-    if ((grammar.operands ?? []).length === 0) return candidates;
-  }
-  for (const operand of operandsAtPlace_list(operands, reach.operands)) {
-    candidates.push(...await value_complete(operand, word));
-  }
-  return [...new Set(candidates)];
+  return positionalWord_complete(grammar, reach, word);
 }

@@ -90,6 +90,29 @@ export interface RedirectInfo {
 }
 
 /**
+ * Reads an output redirection operator (`>>` or `>`) starting at `index`.
+ *
+ * @param line - The full command line.
+ * @param index - The character offset to inspect.
+ * @returns The parsed redirect info when `line[index]` starts `>>` or `>`, or null.
+ */
+function redirectAt_read(line: string, index: number): RedirectInfo | null {
+  // Check for >>
+  if (index < line.length - 1 && line[index] === '>' && line[index + 1] === '>') {
+    const command: string = line.substring(0, index).trim();
+    const filePath: string = line.substring(index + 2).trim();
+    return { command, operator: '>>', filePath };
+  }
+  // Check for >
+  if (line[index] === '>') {
+    const command: string = line.substring(0, index).trim();
+    const filePath: string = line.substring(index + 1).trim();
+    return { command, operator: '>', filePath };
+  }
+  return null;
+}
+
+/**
  * Parses a command line for output redirection operators (> or >>).
  * Respects single and double quotes.
  *
@@ -113,18 +136,8 @@ export function redirect_parse(line: string): RedirectInfo | null {
     } else if (char === '"' && !inSingleQuote) {
       inDoubleQuote = !inDoubleQuote;
     } else if (!inSingleQuote && !inDoubleQuote) {
-      // Check for >>
-      if (i < line.length - 1 && line[i] === '>' && line[i + 1] === '>') {
-        const command: string = line.substring(0, i).trim();
-        const filePath: string = line.substring(i + 2).trim();
-        return { command, operator: '>>', filePath };
-      }
-      // Check for >
-      else if (line[i] === '>') {
-        const command: string = line.substring(0, i).trim();
-        const filePath: string = line.substring(i + 1).trim();
-        return { command, operator: '>', filePath };
-      }
+      const redirect: RedirectInfo | null = redirectAt_read(line, i);
+      if (redirect !== null) return redirect;
     }
   }
 
