@@ -30,19 +30,14 @@ export interface ClusterExpectDeps {
 const VERIFY_PASSED: RegExp = /^(\d+) of \d+ pass/;
 
 /**
- * Reads one property of one cluster.
+ * Reads a synchronous record-backed property (`step`, `verify`, or `class`) of a cluster, or null when the property is `cost`.
  *
- * @param deps - The store and the cloud.
- * @param ask - The claim.
- * @returns The value, or why it has none.
+ * @param name - The cluster's name.
+ * @param record - The cluster's record.
+ * @param ask - The expect claim.
+ * @returns The reading, or null when `ask.property` is priced from the cloud.
  */
-async function cluster_read(deps: ClusterExpectDeps, ask: ExpectAsk): Promise<ExpectReading> {
-  const name: string = ask.target ?? '';
-  const record: ClusterRecord | null = deps.store.record_read(name);
-  if (record === null) {
-    const kept: string = deps.store.names_list().join(', ') || 'none';
-    return { got: null, refusal: `no cluster "${name}" is kept in this session (kept: ${kept})` };
-  }
+function clusterRecordProperty_read(name: string, record: ClusterRecord, ask: ExpectAsk): ExpectReading | null {
   if (ask.property === 'step') {
     const step: string | undefined = ask.words[0];
     if (step === undefined) return { got: null, refusal: 'expect cluster <name> step <step> <predicate> <value>' };
@@ -57,6 +52,25 @@ async function cluster_read(deps: ClusterExpectDeps, ask: ExpectAsk): Promise<Ex
   if (ask.property === 'class') {
     return { got: record.gone !== undefined ? 'torn down' : record.adopted !== undefined ? 'adopted' : 'built' };
   }
+  return null;
+}
+
+/**
+ * Reads one property of one cluster.
+ *
+ * @param deps - The store and the cloud.
+ * @param ask - The claim.
+ * @returns The value, or why it has none.
+ */
+async function cluster_read(deps: ClusterExpectDeps, ask: ExpectAsk): Promise<ExpectReading> {
+  const name: string = ask.target ?? '';
+  const record: ClusterRecord | null = deps.store.record_read(name);
+  if (record === null) {
+    const kept: string = deps.store.names_list().join(', ') || 'none';
+    return { got: null, refusal: `no cluster "${name}" is kept in this session (kept: ${kept})` };
+  }
+  const local: ExpectReading | null = clusterRecordProperty_read(name, record, ask);
+  if (local !== null) return local;
   if (record.compartmentId === undefined) return { got: null, refusal: `${name} has no compartment recorded yet, so nothing to price` };
   const spend: Spend = await spend_read(deps.driver, record.compartmentId, record.region, deps.now());
   return { got: spend.hourly.toFixed(4) };

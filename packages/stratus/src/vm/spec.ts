@@ -187,22 +187,27 @@ export function ports_read(text: string): { ports: number[] } | { error: string 
 }
 
 /**
- * The spec from `vm new`'s options, over the spec kept (an option not given keeps its value).
+ * Reads the four numeric sizing options (`--vcpu`, `--memory`, `--disk`, `--data`) over a kept spec.
  *
  * @param options - The options given.
- * @param kept - The spec kept, or null for a new VM.
- * @returns The spec, or why not.
+ * @param kept - The spec kept, or null.
+ * @returns The four numbers, or `{ error }`.
  */
-export function vmSpec_read(options: ReadonlyMap<string, string>, kept: VmSpec | null): { spec: VmSpec } | { error: string } {
-  const given = (word: string): string | undefined => options.get(word);
-  const net: string | undefined = given('--net') ?? kept?.net;
-  if (net === undefined) return { error: '--net <network> is needed (net new declares one)' };
-  const numbers: Array<[keyof VmSpec, string, number, number]> = [['vcpu', '--vcpu', 1, 128], ['memory', '--memory', 1, 1024], ['disk', '--disk', VM_DISK_FLOOR, VM_DISK_CEILING], ['data', '--data', VM_DISK_FLOOR, VM_DISK_CEILING]];
-  const values: Partial<Record<keyof VmSpec, number>> = {};
+function vmNumbers_read(
+  options: ReadonlyMap<string, string>,
+  kept: VmSpec | null,
+): Pick<VmSpec, 'vcpu' | 'memory' | 'disk' | 'data'> | { /** Validation error. */ error: string } {
+  const numbers: Array<['vcpu' | 'memory' | 'disk' | 'data', string, number, number]> = [
+    ['vcpu', '--vcpu', 1, 128],
+    ['memory', '--memory', 1, 1024],
+    ['disk', '--disk', VM_DISK_FLOOR, VM_DISK_CEILING],
+    ['data', '--data', VM_DISK_FLOOR, VM_DISK_CEILING],
+  ];
+  const values: Partial<Record<'vcpu' | 'memory' | 'disk' | 'data', number>> = {};
   for (const [key, word, least, most] of numbers) {
-    const text: string | undefined = given(word);
+    const text: string | undefined = options.get(word);
     if (text === undefined) {
-      const was: unknown = kept?.[key];
+      const was: number | undefined = kept?.[key];
       if (typeof was !== 'number') return { error: `${word} is needed` };
       values[key] = was;
       continue;
@@ -211,23 +216,122 @@ export function vmSpec_read(options: ReadonlyMap<string, string>, kept: VmSpec |
     if ('error' in read) return read;
     values[key] = read.value;
   }
-  let open: number[] = kept?.open ?? [];
-  const openText: string | undefined = given('--open');
-  if (openText !== undefined) {
-    const read = ports_read(openText);
-    if ('error' in read) return read;
-    open = read.ports;
-  }
-  const backup: string = given('--data-backup') ?? kept?.dataBackup ?? 'none';
+  return { vcpu: values.vcpu as number, memory: values.memory as number, disk: values.disk as number, data: values.data as number };
+}
+
+/**
+ * Resolves `--open` ports from the options map or falls back to the kept spec's ports.
+ *
+ * @param options - The options given.
+ * @param kept - The spec kept, or null.
+ * @returns The sorted ports, or `{ error }`.
+ */
+function openPorts_resolve(options: ReadonlyMap<string, string>, kept: VmSpec | null): ReturnType<typeof ports_read> {
+  const openText: string | undefined = options.get('--open');
+  if (openText === undefined) return { ports: kept?.open ?? [] };
+  return ports_read(openText);
+}
+
+/**
+ * Resolves and validates `--data-backup` and `--os` over the kept spec.
+ *
+ * @param options - The options given.
+ * @param kept - The spec kept, or null.
+ * @returns The resolved `dataBackup` and `os`, or `{ error }`.
+ */
+function vmOsAndBackup_read(
+  options: ReadonlyMap<string, string>,
+  kept: VmSpec | null,
+): Pick<VmSpec, 'dataBackup' | 'os'> | { /** Validation error. */ error: string } {
+  const backup: string = options.get('--data-backup') ?? kept?.dataBackup ?? 'none';
   if (backup !== 'daily' && backup !== 'none') return { error: `--data-backup ${backup}: daily or none` };
-  const os: string | undefined = given('--os') ?? kept?.os;
+  const os: string | undefined = options.get('--os') ?? kept?.os;
   if (os === undefined) return { error: '--os is needed (ubuntu-26.04)' };
   if (!OS_WORD.test(os)) return { error: `--os ${os}: a name and a version (ubuntu-26.04)` };
-  const ssh = vmSsh_read(options, kept?.ssh, open);
+  return { dataBackup: backup, os };
+}
+
+/**
+ * The spec from `vm new`'s options, over the spec kept (an option not given keeps its value).
+ *
+ * @param options - The options given.
+ * @param kept - The spec kept, or null for a new VM.
+ * @returns The spec, or why not.
+ */
+export function vmSpec_read(options: ReadonlyMap<string, string>, kept: VmSpec | null): { /** Resolved spec. */ spec: VmSpec } | { /** Validation error. */ error: string } {
+  const net: string | undefined = options.get('--net') ?? kept?.net;
+  if (net === undefined) return { error: '--net <network> is needed (net new declares one)' };
+  const numbers = vmNumbers_read(options, kept);
+  if ('error' in numbers) return numbers;
+  const openRead = openPorts_resolve(options, kept);
+  if ('error' in openRead) return openRead;
+  const osAndBackup = vmOsAndBackup_read(options, kept);
+  if ('error' in osAndBackup) return osAndBackup;
+  const ssh = vmSsh_read(options, kept?.ssh, openRead.ports);
   if (ssh !== undefined && 'error' in ssh) return ssh;
-  const spec: VmSpec = { net, open, vcpu: values.vcpu as number, memory: values.memory as number, disk: values.disk as number, data: values.data as number, dataBackup: backup, os };
+  const spec: VmSpec = { net, open: openRead.ports, ...numbers, ...osAndBackup };
   if (ssh !== undefined) spec.ssh = ssh;
   return { spec };
+}
+
+/**
+ * Closes a kept SSH door (`--ssh off`), keeping its user and key, or refuses when no door exists.
+ *
+ * @param kept - The door kept, or absent.
+ * @param user - The resolved SSH user.
+ * @param key - The resolved SSH public key, or undefined.
+ * @returns The closed door, undefined when nothing was kept or given, or `{ error }`.
+ */
+function sshDoor_close(kept: VmSsh | undefined, user: string, key: string | undefined): VmSsh | undefined | { /** Validation error. */ error: string } {
+  if (kept === undefined) return key === undefined ? undefined : { error: '--ssh off: no SSH door was declared to close' };
+  return { ...kept, user, key: key ?? kept.key, on: false };
+}
+
+/**
+ * Resolves and checks the SSH port against the other open ports.
+ *
+ * @param portWord - The `--ssh` option value, or undefined.
+ * @param keptPort - The port on the kept door, or undefined.
+ * @param open - The other ports declared via `--open`.
+ * @returns The validated port, or `{ error }`.
+ */
+function sshPort_resolve(
+  portWord: string | undefined,
+  keptPort: number | undefined,
+  open: ReadonlyArray<number>,
+): { /** Validated SSH port. */ port: number } | { /** Validation error. */ error: string } {
+  let port: number | undefined = keptPort;
+  if (portWord !== undefined) {
+    const read = count_read('--ssh', portWord, 1, 65535);
+    if ('error' in read) return { error: `${read.error}, or off` };
+    port = read.value;
+  }
+  if (port === undefined) return { error: '--ssh <port> opens SSH to the internet (22, or another port)' };
+  if (open.includes(port)) return { error: `--ssh ${port}: --open already opens ${port} for another service` };
+  return { port };
+}
+
+/**
+ * Resolves and validates the SSH user and public key over the kept door.
+ *
+ * @param userWord - The `--ssh-user` option value, or undefined.
+ * @param keyWord - The `--ssh-key` option value, or undefined.
+ * @param kept - The door kept, or absent.
+ * @returns The resolved user and key, or `{ error }`.
+ */
+function sshUserAndKey_resolve(
+  userWord: string | undefined,
+  keyWord: string | undefined,
+  kept: VmSsh | undefined,
+): { /** SSH user name. */ user: string; /** SSH public key, when given or kept. */ key: string | undefined } | { /** Validation error. */ error: string } {
+  const user: string = userWord ?? kept?.user ?? VM_SSH_USER;
+  if (!sshUser_isAdmissible(user)) return { error: `--ssh-user ${user}: a Linux user's name (lower case, at most 32), not root or ubuntu (the machine's own)` };
+  const key: string | undefined = keyWord?.trim() ?? kept?.key;
+  if (key !== undefined) {
+    const bad: string | null = sshKey_check(key);
+    if (bad !== null) return { error: `--ssh-key: ${bad}` };
+  }
+  return { user, key };
 }
 
 /**
@@ -245,24 +349,13 @@ function vmSsh_read(options: ReadonlyMap<string, string>, kept: VmSsh | undefine
   const userWord: string | undefined = options.get('--ssh-user');
   const keyWord: string | undefined = options.get('--ssh-key');
   if (portWord === undefined && userWord === undefined && keyWord === undefined) return kept;
-  const user: string = userWord ?? kept?.user ?? VM_SSH_USER;
-  if (!sshUser_isAdmissible(user)) return { error: `--ssh-user ${user}: a Linux user's name (lower case, at most 32), not root or ubuntu (the machine's own)` };
-  const key: string | undefined = keyWord?.trim() ?? kept?.key;
-  if (key !== undefined) {
-    const bad: string | null = sshKey_check(key);
-    if (bad !== null) return { error: `--ssh-key: ${bad}` };
-  }
-  if (portWord === 'off') return kept === undefined && key === undefined ? undefined : kept === undefined ? { error: '--ssh off: no SSH door was declared to close' } : { ...kept, user, key: key ?? kept.key, on: false };
-  let port: number | undefined = kept?.port;
-  if (portWord !== undefined) {
-    const read = count_read('--ssh', portWord, 1, 65535);
-    if ('error' in read) return { error: `${read.error}, or off` };
-    port = read.value;
-  }
-  if (port === undefined) return { error: '--ssh <port> opens SSH to the internet (22, or another port)' };
-  if (open.includes(port)) return { error: `--ssh ${port}: --open already opens ${port} for another service` };
-  if (key === undefined) return { error: '--ssh needs the user\'s public key: --ssh-key-file <key.pub> or --ssh-key "<ssh-ed25519 …>"' };
-  return { port, user, key, on: portWord !== undefined ? true : kept?.on ?? true };
+  const userAndKey = sshUserAndKey_resolve(userWord, keyWord, kept);
+  if ('error' in userAndKey) return userAndKey;
+  if (portWord === 'off') return sshDoor_close(kept, userAndKey.user, userAndKey.key);
+  const portRead = sshPort_resolve(portWord, kept?.port, open);
+  if ('error' in portRead) return portRead;
+  if (userAndKey.key === undefined) return { error: '--ssh needs the user\'s public key: --ssh-key-file <key.pub> or --ssh-key "<ssh-ed25519 …>"' };
+  return { port: portRead.port, user: userAndKey.user, key: userAndKey.key, on: portWord !== undefined ? true : kept?.on ?? true };
 }
 
 /**

@@ -84,6 +84,23 @@ export interface RmApiOptions {
 }
 
 /**
+ * Reads a web `ReadableStream` to UTF-8 text via its reader.
+ *
+ * @param stream - The readable stream.
+ * @returns Its UTF-8 text.
+ */
+async function readerStream_text(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const chunks: Buffer[] = [];
+  const reader = stream.getReader();
+  for (;;) {
+    const read = await reader.read();
+    if (read.done) break;
+    chunks.push(Buffer.from(read.value));
+  }
+  return Buffer.concat(chunks).toString('utf-8');
+}
+
+/**
  * A readable stream's whole text.
  *
  * @param value - The stream the SDK answered with.
@@ -93,20 +110,12 @@ async function stream_text(value: unknown): Promise<string> {
   // A job that has written nothing yet answers no stream: its log is empty, never the word `undefined`.
   if (value === undefined || value === null) return '';
   if (typeof value === 'string') return value;
-  const chunks: Buffer[] = [];
-  if (value !== null && typeof value === 'object' && Symbol.asyncIterator in value) {
+  if (typeof value === 'object' && Symbol.asyncIterator in value) {
+    const chunks: Buffer[] = [];
     for await (const chunk of value as AsyncIterable<Buffer | string>) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     return Buffer.concat(chunks).toString('utf-8');
   }
-  if (value !== null && typeof value === 'object' && 'getReader' in value) {
-    const reader = (value as ReadableStream<Uint8Array>).getReader();
-    for (;;) {
-      const read = await reader.read();
-      if (read.done) break;
-      chunks.push(Buffer.from(read.value));
-    }
-    return Buffer.concat(chunks).toString('utf-8');
-  }
+  if (typeof value === 'object' && 'getReader' in value) return readerStream_text(value as ReadableStream<Uint8Array>);
   return String(value);
 }
 

@@ -79,6 +79,36 @@ export function clusterRun_derive(job: JobRecord | undefined): ClusterRun | null
 }
 
 /**
+ * Whether a cluster with completed steps halted before the first billing step started.
+ *
+ * @param record - Its state on the host, or null.
+ * @returns True when the build is still in the pre-billing phase (`PLANNED`).
+ */
+function beforeBilling_is(record: ClusterRecord | null): boolean {
+  if (record === null || record.steps[FIRST_BILLING_STEP]?.started !== undefined) return false;
+  const next: string | null = stepNext_find(record);
+  return next !== null && BUILD_STEPS.indexOf(next) <= BUILD_STEPS.indexOf(FIRST_BILLING_STEP);
+}
+
+/**
+ * Derives a cluster's condition from its completed steps when no task or question is active.
+ *
+ * @param cluster - The cluster.
+ * @param record - Its state on the host, or null.
+ * @returns The condition (`SERVING`, `UP`, `PLANNED`, `PARTLY BUILT`, or `SIZING`).
+ */
+function haltedCondition_derive(cluster: ShownCluster, record: ClusterRecord | null): ClusterCondition {
+  if (stepState_read(cluster, 'smoke') === 'done') return 'SERVING';
+  if (stepState_read(cluster, 'run') === 'done') return 'UP';
+  // Adopted from the tenancy with its machines live: up, as the cloud said when it was found.
+  if (record?.adopted?.from === 'the tenancy' && stepState_read(cluster, FIRST_BILLING_STEP) === 'done') return 'UP';
+  // The build halted between steps: before anything bills (PLANNED) or after (PARTLY BUILT); the word is the build's, never the machines'.
+  // Once the billing step has started (stopped, killed or failed part way), something it made may stand and bill: never PLANNED.
+  if (cluster.steps.some((step: StepState): boolean => step.state === 'done')) return beforeBilling_is(record) ? 'PLANNED' : 'PARTLY BUILT';
+  return 'SIZING';
+}
+
+/**
  * Where a cluster stands in one word.
  *
  * @param cluster - The cluster.
@@ -98,15 +128,7 @@ export function condition_derive(cluster: ShownCluster, record: ClusterRecord | 
   if (asking) return 'ASKING';
   if (running === 'build' || cluster.steps.some((step: StepState): boolean => step.state === 'running')) return 'BUILDING';
   if (cluster.steps.some((step: StepState): boolean => step.state === 'failed')) return 'FAILED';
-  if (stepState_read(cluster, 'smoke') === 'done') return 'SERVING';
-  if (stepState_read(cluster, 'run') === 'done') return 'UP';
-  // Adopted from the tenancy with its machines live: up, as the cloud said when it was found.
-  if (record?.adopted?.from === 'the tenancy' && stepState_read(cluster, FIRST_BILLING_STEP) === 'done') return 'UP';
-  // The build halted between steps: before anything bills (PLANNED) or after (PARTLY BUILT); the word is the build's, never the machines'.
-  // Once the billing step has started (stopped, killed or failed part way), something it made may stand and bill: never PLANNED.
-  const billingStarted: boolean = record?.steps[FIRST_BILLING_STEP]?.started !== undefined;
-  if (cluster.steps.some((step: StepState): boolean => step.state === 'done')) return !billingStarted && record !== null && stepNext_find(record) !== null && BUILD_STEPS.indexOf(stepNext_find(record) as string) <= BUILD_STEPS.indexOf(FIRST_BILLING_STEP) ? 'PLANNED' : 'PARTLY BUILT';
-  return 'SIZING';
+  return haltedCondition_derive(cluster, record);
 }
 
 /**
@@ -181,6 +203,140 @@ function fileTime_read(store: ClusterStore, name: string, file: string): string 
 }
 
 /**
+ * Reads the kept `verify.json` for a cluster's readout, turning an unreadable file into a single unread check.
+ *
+ * @param name - The cluster's name.
+ * @param store - The clusters this daemon keeps, or null.
+ * @returns The verify readout, or null when no `verify.json` is kept.
+ */
+function verifyReadout_read(name: string, store: ClusterStore | null): ClusterReadout['verify'] {
+  const verifyText: string | null = store?.file_read(name, VERIFY_FILE) ?? null;
+  if (verifyText === null) return null;
+  try {
+    const verify: VerifyKept = verifyKept_read(verifyText, `${name}: ${VERIFY_FILE}`);
+    return { at: verify.at, checks: verify.checks };
+  } catch (error: unknown) {
+    return { at: '', checks: [verifyUnread_check(VERIFY_FILE, error instanceof ReadRefusal ? error.why : 'malformed')] };
+  }
+}
+
+/**
+ * Reads the kept `plan.json` for a cluster's readout.
+ *
+ * @param name - The cluster's name.
+ * @param store - The clusters this daemon keeps, or null.
+ * @returns The plan summary, or null when no `plan.json` is kept.
+ */
+function planReadout_read(name: string, store: ClusterStore | null): PlanSummary | null {
+  const planText: string | null = store?.file_read(name, 'plan.json') ?? null;
+  if (planText === null || store === null) return null;
+  return planSummary_build(infraPlan_read(planText, `${name}: plan.json`), fileTime_read(store, name, 'plan.json'));
+}
+
+/** Step states on the first billing step that mean billing has begun. */
+const BILLING_STEP_STATES: ReadonlySet<string> = new Set(['done', 'running', 'failed']);
+
+/**
+ * Whether a cluster's machines have already been destroyed by teardown or marked gone.
+ *
+ * @param record - Its state on the host, or null.
+ * @returns True when destroyed or gone.
+ */
+function teardownDestroyed_is(record: ClusterRecord | null): boolean {
+  if (record === null) return false;
+  return record.gone !== undefined || record.teardown?.steps['destroy']?.state === 'done';
+}
+
+/**
+ * Whether a cluster's resources are currently billing.
+ *
+ * @param cluster - The cluster.
+ * @param record - Its state on the host, or null.
+ * @returns True when billing.
+ */
+function clusterBilling_is(cluster: ShownCluster, record: ClusterRecord | null): boolean {
+  // A found cluster bills when its machines live; the host attests nothing else of it.
+  if (cluster.origin === 'found') return cluster.found?.condition === 'UP';
+  // Once the destroy step is done the machines are gone, whatever else of the teardown is left.
+  if (teardownDestroyed_is(record)) return false;
+  // Billing starts with the first resource the billing step makes: once it runs (or failed part way), not only once it is done.
+  if (BILLING_STEP_STATES.has(stepState_read(cluster, FIRST_BILLING_STEP))) return true;
+  if (record?.steps[FIRST_BILLING_STEP]?.started !== undefined) return true;
+  return lastDone_find(cluster) !== null && (record === null || record.adopted !== undefined);
+}
+
+/**
+ * Builds the active task descriptor for a cluster's readout when a build or teardown is running.
+ *
+ * @param cluster - The cluster.
+ * @param record - Its state on the host, or null.
+ * @param job - The build or teardown job record.
+ * @param running - Which task is running, or null.
+ * @returns The running descriptor, or null.
+ */
+function runningReadout_build(cluster: ShownCluster, record: ClusterRecord | null, job: JobRecord | undefined, running: ClusterRun | null): ClusterReadout['running'] {
+  if (running === null || job === undefined) return null;
+  // A teardown is one step of its own; a build names the step it is in.
+  const runningStep: string | null = running === 'teardown' ? 'teardown' : cluster.steps.find((step: StepState): boolean => step.state === 'running')?.name ?? null;
+  return { job: job.id, step: runningStep, since: record?.steps[runningStep ?? '']?.started ?? job.started };
+}
+
+/**
+ * Reads the protection and lock fields for a cluster's readout.
+ *
+ * @param record - Its state on the host, or null.
+ * @returns The protection, lock, and teardown refusal fields.
+ */
+function clusterLock_read(record: ClusterRecord | null): Pick<ClusterReadout, 'protected' | 'lock' | 'teardownRefused'> {
+  return {
+    protected: record?.protected !== false,
+    lock: record === null ? null : { at: lock_read(record, true).at, kept: lockKept_is(record, true) },
+    teardownRefused: record?.teardownRefused ?? null,
+  };
+}
+
+/**
+ * Reads a cluster's origin and placement from its host record and cloud view.
+ *
+ * @param cluster - The cluster.
+ * @param record - Its state on the host, or null.
+ * @param store - The clusters this daemon keeps, or null.
+ * @returns The origin and placement fields of the readout.
+ */
+function clusterPlace_read(
+  cluster: ShownCluster,
+  record: ClusterRecord | null,
+  store: ClusterStore | null,
+): Pick<ClusterReadout, 'origin' | 'folder' | 'region' | 'compartment'> {
+  return {
+    origin: cluster.origin === 'found' ? 'found' : record?.adopted !== undefined ? 'adopted' : 'built',
+    folder: record === null || store === null ? null : store.folder_derive(cluster.name),
+    region: record?.region ?? cluster.settings['OCI_REGION'] ?? null,
+    compartment: record?.compartmentId ?? cluster.settings['OCI_COMPARTMENT_OCID'] ?? null,
+  };
+}
+
+/**
+ * Reads a cluster's gone timestamp, spec, and next unbuilt step.
+ *
+ * @param cluster - The cluster.
+ * @param record - Its state on the host, or null.
+ * @param store - The clusters this daemon keeps, or null.
+ * @returns The gone, spec, and next step fields of the readout.
+ */
+function clusterSpecNext_read(
+  cluster: ShownCluster,
+  record: ClusterRecord | null,
+  store: ClusterStore | null,
+): Pick<ClusterReadout, 'gone' | 'spec' | 'next'> {
+  return {
+    gone: record?.gone ?? null,
+    spec: store?.spec_read(cluster.name)?.spec ?? cluster.found?.spec ?? null,
+    next: record === null || record.adopted !== undefined || record.gone !== undefined ? null : stepNext_find(record),
+  };
+}
+
+/**
  * What the controller draws of a cluster, from the host.
  *
  * @param cluster - The cluster.
@@ -192,41 +348,18 @@ function fileTime_read(store: ClusterStore, name: string, file: string): string 
 export function clusterReadout_build(cluster: ShownCluster, store: ClusterStore | null, job: JobRecord | undefined, asking: string | null = null): ClusterReadout {
   const record: ClusterRecord | null = store?.record_read(cluster.name) ?? null;
   const running: ClusterRun | null = clusterRun_derive(job);
-  // A teardown is one step of its own; a build names the step it is in.
-  const runningStep: string | null = running === 'teardown' ? 'teardown' : cluster.steps.find((step: StepState): boolean => step.state === 'running')?.name ?? null;
-  const planText: string | null = store?.file_read(cluster.name, 'plan.json') ?? null;
-  const verifyText: string | null = store?.file_read(cluster.name, VERIFY_FILE) ?? null;
-  // A kept verify that does not read is said as kept and not readable, never as none and never cast: the status of the cluster still reads.
-  let verify: VerifyKept | null = null;
-  try {
-    verify = verifyText === null ? null : verifyKept_read(verifyText, `${cluster.name}: ${VERIFY_FILE}`);
-  } catch (error: unknown) {
-    verify = { at: '', checks: [verifyUnread_check(VERIFY_FILE, error instanceof ReadRefusal ? error.why : 'malformed')] };
-  }
-  // Billing starts with the first resource the billing step makes: once it runs (or failed part way), not only once it is done.
-  const billingState: string = stepState_read(cluster, FIRST_BILLING_STEP);
-  const applied: boolean = billingState === 'done' || billingState === 'running' || billingState === 'failed' || record?.steps[FIRST_BILLING_STEP]?.started !== undefined || lastDone_find(cluster) !== null && (record === null || record.adopted !== undefined);
   return {
     condition: condition_derive(cluster, record, running, asking !== null),
-    // A found cluster bills when its machines live; the host attests nothing else of it.
-    // Once the destroy step is done the machines are gone, whatever else of the teardown is left.
-    billing: cluster.origin === 'found' ? cluster.found?.condition === 'UP' : record?.gone === undefined && record?.teardown?.steps['destroy']?.state !== 'done' && applied,
-    origin: cluster.origin === 'found' ? 'found' : record?.adopted !== undefined ? 'adopted' : 'built',
-    protected: record?.protected !== false,
-    lock: record === null ? null : { at: lock_read(record, true).at, kept: lockKept_is(record, true) },
-    teardownRefused: record?.teardownRefused ?? null,
-    folder: record === null || store === null ? null : store.folder_derive(cluster.name),
+    billing: clusterBilling_is(cluster, record),
+    ...clusterLock_read(record),
+    ...clusterPlace_read(cluster, record, store),
+    ...clusterSpecNext_read(cluster, record, store),
     refused: refusals_derive(cluster, record),
-    region: record?.region ?? cluster.settings['OCI_REGION'] ?? null,
-    compartment: record?.compartmentId ?? cluster.settings['OCI_COMPARTMENT_OCID'] ?? null,
-    gone: record?.gone ?? null,
     teardown: teardownSummary_build(record),
-    spec: store?.spec_read(cluster.name)?.spec ?? cluster.found?.spec ?? null,
-    next: record === null || record.adopted !== undefined || record.gone !== undefined ? null : stepNext_find(record),
     billingStep: FIRST_BILLING_STEP,
-    running: running !== null ? { job: (job as JobRecord).id, step: runningStep, since: record?.steps[runningStep ?? '']?.started ?? (job as JobRecord).started } : null,
-    plan: planText === null || store === null ? null : planSummary_build(infraPlan_read(planText, `${cluster.name}: plan.json`), fileTime_read(store, cluster.name, 'plan.json')),
-    verify: verify === null ? null : { at: verify.at, checks: verify.checks },
+    running: runningReadout_build(cluster, record, job, running),
+    plan: planReadout_read(cluster.name, store),
+    verify: verifyReadout_read(cluster.name, store),
     asking,
   };
 }

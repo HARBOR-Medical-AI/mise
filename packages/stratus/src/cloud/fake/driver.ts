@@ -260,19 +260,44 @@ export class FakeDriver implements CloudDriver {
   async volumes_list(containerId: string, region: string): Promise<CloudVolume[]> {
     const listed: CloudVolume[] = this.resources_list<CloudVolume>('volumes', containerId, region);
     // What the fake builder applied: a machine's boot volume and a VM's data volume, at the sizes they were built at.
-    // A cluster's machines' boot volumes, at the spec it was planned at.
+    listed.push(...this.clusterBootVolumes_build(containerId, region), ...this.moduleVolumes_build(containerId, region));
+    return listed;
+  }
+
+  /**
+   * A cluster's machines' boot volumes, at the spec it was planned at.
+   *
+   * @param containerId - The compartment.
+   * @param region - The region.
+   * @returns The boot volumes.
+   */
+  private clusterBootVolumes_build(containerId: string, region: string): CloudVolume[] {
     const spec = this.built?.heldSpec.get(containerId);
-    for (let i: number = 0; i < (this.built?.held.get(containerId)?.instances ?? 0) && spec !== undefined; i++) {
+    const count: number = this.built?.held.get(containerId)?.instances ?? 0;
+    const volumes: CloudVolume[] = [];
+    for (let i: number = 0; i < count && spec !== undefined; i++) {
       const pool = i < spec.controlPlane.count ? spec.controlPlane : spec.workers;
-      listed.push({ id: `ocid1.bootvolume.oc1..fake-${containerId.slice(-8)}-${i}`, name: `node-${i} (Boot Volume)`, state: 'available', region, created: '2026-11-05T00:00:00Z', tags: {}, raw: {}, sizeGib: pool.bootGib, attachedTo: `ocid1.instance.oc1..fake-${containerId.slice(-8)}-${i}`, boot: true, vpusPerGib: pool.bootTier === 'ultra' ? 30 : 10 });
+      volumes.push({ id: `ocid1.bootvolume.oc1..fake-${containerId.slice(-8)}-${i}`, name: `node-${i} (Boot Volume)`, state: 'available', region, created: '2026-11-05T00:00:00Z', tags: {}, raw: {}, sizeGib: pool.bootGib, attachedTo: `ocid1.instance.oc1..fake-${containerId.slice(-8)}-${i}`, boot: true, vpusPerGib: pool.bootTier === 'ultra' ? 30 : 10 });
     }
+    return volumes;
+  }
+
+  /**
+   * The boot and data volumes the fake builder's module stacks applied in a compartment.
+   *
+   * @param containerId - The compartment.
+   * @param region - The region.
+   * @returns The volumes.
+   */
+  private moduleVolumes_build(containerId: string, region: string): CloudVolume[] {
+    const volumes: CloudVolume[] = [];
     for (const stack of this.built?.moduleStacks.values() ?? []) {
       if (stack.applied === null || stack.placeId !== containerId) continue;
       const base = { region, state: 'available', created: '2026-11-01T21:22:15Z', tags: {}, raw: {} };
-      if (stack.module === 'vmMachine') listed.push({ ...base, id: `ocid1.bootvolume.oc1..fake-${stack.owner}`, name: `${stack.owner} (Boot Volume)`, sizeGib: Number(stack.applied['disk']), attachedTo: `ocid1.instance.oc1..fake-${stack.owner}`, boot: true });
-      if (stack.module === 'vmData') listed.push({ ...base, id: `ocid1.volume.oc1..fake-${stack.owner}`, name: `${stack.owner}-data`, sizeGib: Number(stack.applied['data']), attachedTo: null, boot: false });
+      if (stack.module === 'vmMachine') volumes.push({ ...base, id: `ocid1.bootvolume.oc1..fake-${stack.owner}`, name: `${stack.owner} (Boot Volume)`, sizeGib: Number(stack.applied['disk']), attachedTo: `ocid1.instance.oc1..fake-${stack.owner}`, boot: true });
+      if (stack.module === 'vmData') volumes.push({ ...base, id: `ocid1.volume.oc1..fake-${stack.owner}`, name: `${stack.owner}-data`, sizeGib: Number(stack.applied['data']), attachedTo: null, boot: false });
     }
-    return listed;
+    return volumes;
   }
 
   async buckets_list(containerId: string, region: string): Promise<CloudBucket[]> {
@@ -307,7 +332,26 @@ export class FakeDriver implements CloudDriver {
 
   async clusters_find(tagKey: string, region: string): Promise<FoundCluster[]> {
     this.call_count('clusters_find');
-    const byName: Map<string, { stack: FoundCluster['stack']; compartmentId: string | null }> = new Map();
+    const byName: Map<string, Pick<FoundCluster, 'stack' | 'compartmentId'>> = new Map();
+    this.fixtureClusters_fold(tagKey, region, byName);
+    for (const [id, stack] of this.built?.moduleStacks ?? []) {
+      // A stack stands in the tenancy from the plan that made it, applied or not, as OCI lists it.
+      if (stack.tag !== tagKey || (stack.module !== 'net' && stack.module !== 'vmData')) continue;
+      byName.set(stack.owner, { stack: { id, state: 'active', compartmentId: stack.placeId }, compartmentId: stack.placeId });
+    }
+    return [...byName.entries()]
+      .sort(([a]: [string, unknown], [b]: [string, unknown]): number => a.localeCompare(b))
+      .map(([name, entry]): FoundCluster => ({ name, stack: entry.stack, compartmentId: entry.compartmentId, region }));
+  }
+
+  /**
+   * Folds the fixture's tagged compartments and stacks into the found map.
+   *
+   * @param tagKey - The tag key searched.
+   * @param region - The region searched.
+   * @param byName - The accumulator by name.
+   */
+  private fixtureClusters_fold(tagKey: string, region: string, byName: Map<string, Pick<FoundCluster, 'stack' | 'compartmentId'>>): void {
     for (const container of this.cloudData.containers) {
       const name: string | undefined = container.tags[tagKey];
       if (name === undefined || container.state !== 'active') continue;
@@ -318,14 +362,6 @@ export class FakeDriver implements CloudDriver {
       if (name === undefined || stack.region !== region || GONE_STATES.includes(stack.state)) continue;
       byName.set(name, { ...(byName.get(name) ?? { stack: null, compartmentId: null }), stack: { id: stack.id, state: stack.state, compartmentId: stack.compartmentId } });
     }
-    for (const [id, stack] of this.built?.moduleStacks ?? []) {
-      // A stack stands in the tenancy from the plan that made it, applied or not, as OCI lists it.
-      if (stack.tag !== tagKey || (stack.module !== 'net' && stack.module !== 'vmData')) continue;
-      byName.set(stack.owner, { stack: { id, state: 'active', compartmentId: stack.placeId }, compartmentId: stack.placeId });
-    }
-    return [...byName.entries()]
-      .sort(([a]: [string, unknown], [b]: [string, unknown]): number => a.localeCompare(b))
-      .map(([name, entry]): FoundCluster => ({ name, stack: entry.stack, compartmentId: entry.compartmentId, region }));
   }
 
   async instances_find(region: string): Promise<FoundInstance[]> {
@@ -350,22 +386,32 @@ export class FakeDriver implements CloudDriver {
   async resources_search(containerId: string, region: string): Promise<ResourceCounts> {
     this.call_count('resources_search');
     const counts: Partial<Record<ResourceKind, number>> = {};
+    const add = (kind: ResourceKind, delta: number): void => { counts[kind] = (counts[kind] ?? 0) + delta; };
     for (const entry of this.cloudData.resources) {
       if (entry.containerId !== containerId || GONE_STATES.includes(entry.record.state)) continue;
       if (entry.kind !== 'dns' && entry.record.region !== region) continue;
-      counts[entry.kind] = (counts[entry.kind] ?? 0) + 1;
+      add(entry.kind, 1);
     }
     // What the fake builder made in a cluster's compartment.
     for (const [kind, count] of Object.entries(this.built?.held.get(containerId) ?? {})) {
-      if (count !== undefined && count > 0) counts[kind as ResourceKind] = (counts[kind as ResourceKind] ?? 0) + count;
+      if (count !== undefined && count > 0) add(kind as ResourceKind, count);
     }
-    // And what a VM's stacks made in a network's compartment: its machine, its boot and data volumes.
+    this.moduleResources_count(containerId, add);
+    return counts;
+  }
+
+  /**
+   * Counts the resources a VM's stacks made in a network's compartment: its machine, its boot and data volumes.
+   *
+   * @param containerId - The compartment.
+   * @param add - Adds to a resource kind's count.
+   */
+  private moduleResources_count(containerId: string, add: (kind: ResourceKind, delta: number) => void): void {
     for (const stack of this.built?.moduleStacks.values() ?? []) {
       if (stack.applied === null || stack.placeId !== containerId) continue;
-      if (stack.module === 'vmMachine') { counts.instances = (counts.instances ?? 0) + 1; counts.volumes = (counts.volumes ?? 0) + 1; }
-      if (stack.module === 'vmData') counts.volumes = (counts.volumes ?? 0) + 1;
+      if (stack.module === 'vmMachine') { add('instances', 1); add('volumes', 1); }
+      if (stack.module === 'vmData') add('volumes', 1);
     }
-    return counts;
   }
 }
 

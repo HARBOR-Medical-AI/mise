@@ -192,6 +192,29 @@ function chrisCall_build(call: StepCall): ChrisCall {
   };
 }
 
+/**
+ * Assigns roles (`master` or `worker`) to newly registered installer hosts and logs each registration.
+ *
+ * @param call - The step call.
+ * @param ids - The installer cluster and infra-env ids.
+ * @param nodes - The spec's expected nodes.
+ * @param hosts - The hosts currently listed by the installer.
+ * @param assigned - The set of host ids already assigned a role.
+ */
+async function unassignedHosts_register(
+  call: StepCall,
+  ids: InstallerIds,
+  nodes: ReadonlyArray<SpecNode>,
+  hosts: ReadonlyArray<InstallerHost>,
+  assigned: Set<string>,
+): Promise<void> {
+  for (const host of hosts.filter((entry: InstallerHost): boolean => !assigned.has(entry.id))) {
+    const role: 'master' | 'worker' = nodes.find((node: SpecNode): boolean => node.name === host.name)?.role === 'worker' ? 'worker' : 'master';
+    if (host.role !== role) await call.deps.installer.role_set(ids, host, role);
+    assigned.add(host.id);
+    call.log(`${host.name} registered${host.zone !== '' ? ` in ${host.zone}` : ''} · role ${role}`);
+  }
+}
 /** Each step's work. */
 const STEP_WORK: Readonly<Record<string, (call: StepCall) => Promise<string>>> = {
   compartment: async (call: StepCall): Promise<string> => {
@@ -274,12 +297,7 @@ const STEP_WORK: Readonly<Record<string, (call: StepCall) => Promise<string>>> =
     let seen: number = -1;
     while (!call.signal.aborted) {
       const hosts: InstallerHost[] = await call.deps.installer.hosts_list(ids);
-      for (const host of hosts.filter((entry: InstallerHost): boolean => !assigned.has(entry.id))) {
-        const role: 'master' | 'worker' = nodes.find((node: SpecNode): boolean => node.name === host.name)?.role === 'worker' ? 'worker' : 'master';
-        if (host.role !== role) await call.deps.installer.role_set(ids, host, role);
-        assigned.add(host.id);
-        call.log(`${host.name} registered${host.zone !== '' ? ` in ${host.zone}` : ''} · role ${role}`);
-      }
+      await unassignedHosts_register(call, ids, nodes, hosts, assigned);
       const ready: number = hosts.filter((host: InstallerHost): boolean => host.ready).length;
       if (ready !== seen) { call.progress({ current: ready, total: nodes.length, unit: 'nodes' }); seen = ready; }
       // Every host registered and passing the installer's checks (Assisted: `known`).
@@ -364,6 +382,84 @@ function step_record(store: ClusterStore, name: string, step: string, change: St
 }
 
 /**
+ * Validates that a cluster can start a build run and returns its parsed spec.
+ *
+ * @param name - The cluster's name.
+ * @param store - The cluster store.
+ * @returns The cluster's spec.
+ * @throws {Error} When the spec does not read or the cluster was adopted or torn down.
+ */
+function buildStart_validate(name: string, store: ClusterStore): ClusterSpec {
+  const spec: ClusterSpec | null = store.spec_read(name)?.spec ?? null;
+  if (spec === null) throw new Error(`${name}: its spec.yaml does not read`);
+  if (store.record_read(name)?.adopted !== undefined) throw new Error(`${name} was adopted: building on it is refused until it is allowed by name`);
+  if (store.record_read(name)?.gone !== undefined) throw new Error(`${name} was torn down: cluster new makes another`);
+  return spec;
+}
+
+/**
+ * Executes one build step and records its running, failed, cancelled, or done state.
+ *
+ * @param name - The cluster's name.
+ * @param step - The step's name.
+ * @param spec - The cluster's spec.
+ * @param deps - The build dependencies.
+ * @param context - The job context.
+ * @returns True when the step finished, false when the job was aborted while it ran.
+ */
+async function buildStep_execute(name: string, step: string, spec: ClusterSpec, deps: BuildDeps, context: JobContext): Promise<boolean> {
+  context.data_set('step', step);
+  step_record(deps.store, name, step, { state: 'running', started: new Date().toISOString() });
+  context.log_write(`${step}: started`);
+  const call: StepCall = {
+    name, spec, deps,
+    log: (line: string): void => context.log_write(`${step}: ${line}`),
+    signal: context.signal,
+    record: (): ClusterRecord => deps.store.record_read(name) as ClusterRecord,
+    remember: (ids: Record<string, string>): void => { deps.store.record_update(name, (current: ClusterRecord): void => { Object.assign(current.ids, ids); }); },
+    progress: (progress): void => context.progress_set(progress),
+  };
+  let note: string;
+  try {
+    note = await (STEP_WORK[step] as (call: StepCall) => Promise<string>)(call);
+  } catch (error: unknown) {
+    const reason: string = error instanceof Error ? error.message : String(error);
+    step_record(deps.store, name, step, { state: 'failed', ended: new Date().toISOString(), note: reason });
+    throw new Error(`${step}: ${reason}`);
+  }
+  if (context.signal.aborted) {
+    step_record(deps.store, name, step, { state: 'not done', note: 'stopped when asked' });
+    return false;
+  }
+  step_record(deps.store, name, step, { state: 'done', ended: new Date().toISOString(), note });
+  context.log_write(`${step}: done · ${note}`);
+  return true;
+}
+
+/**
+ * Checks whether the next step can run now, or logs why the build stops before it.
+ *
+ * @param step - The next step name, or null when all steps are done.
+ * @param record - The cluster's record.
+ * @param context - The job context.
+ * @returns True when `step` is non-null and ready to run.
+ */
+function stepGate_check(step: string | null, record: ClusterRecord, context: JobContext): step is string {
+  if (step === null) { context.log_write('every step is done'); return false; }
+  if (!STEPS_WRITTEN.includes(step)) {
+    context.log_write(`stopping before ${step}: not a step this session has yet`);
+    context.data_set('stoppedBefore', step);
+    return false;
+  }
+  if (step === FIRST_BILLING_STEP && record.billingAccepted === undefined) {
+    context.log_write(`stopping before ${step}: it starts billing, and waits on the operator's answer (cluster build ${record.name})`);
+    context.data_set('stoppedBefore', step);
+    return false;
+  }
+  return true;
+}
+
+/**
  * The run that builds a cluster from its first step not done.
  *
  * @param name - The cluster.
@@ -373,47 +469,15 @@ function step_record(store: ClusterStore, name: string, step: string, change: St
  */
 export function buildRun_make(name: string, through: string | undefined, deps: BuildDeps): JobRun {
   return async (context: JobContext): Promise<void> => {
-    const spec: ClusterSpec | null = deps.store.spec_read(name)?.spec ?? null;
-    if (spec === null) throw new Error(`${name}: its spec.yaml does not read`);
-    if (deps.store.record_read(name)?.adopted !== undefined) throw new Error(`${name} was adopted: building on it is refused until it is allowed by name`);
-    if (deps.store.record_read(name)?.gone !== undefined) throw new Error(`${name} was torn down: cluster new makes another`);
+    const spec: ClusterSpec = buildStart_validate(name, deps.store);
     for (;;) {
       if (context.signal.aborted) return;
       const record: ClusterRecord | null = deps.store.record_read(name);
       if (record === null) throw new Error(`${name}: no such cluster`);
       const step: string | null = stepNext_find(record);
-      if (step === null) { context.log_write('every step is done'); return; }
-      if (!STEPS_WRITTEN.includes(step)) { context.log_write(`stopping before ${step}: not a step this session has yet`); context.data_set('stoppedBefore', step); return; }
-      if (step === FIRST_BILLING_STEP && record.billingAccepted === undefined) {
-        context.log_write(`stopping before ${step}: it starts billing, and waits on the operator's answer (cluster build ${name})`);
-        context.data_set('stoppedBefore', step);
-        return;
-      }
-      context.data_set('step', step);
-      step_record(deps.store, name, step, { state: 'running', started: new Date().toISOString() });
-      context.log_write(`${step}: started`);
-      const call: StepCall = {
-        name, spec, deps,
-        log: (line: string): void => context.log_write(`${step}: ${line}`),
-        signal: context.signal,
-        record: (): ClusterRecord => deps.store.record_read(name) as ClusterRecord,
-        remember: (ids: Record<string, string>): void => { deps.store.record_update(name, (current: ClusterRecord): void => { Object.assign(current.ids, ids); }); },
-        progress: (progress): void => context.progress_set(progress),
-      };
-      let note: string;
-      try {
-        note = await (STEP_WORK[step] as (call: StepCall) => Promise<string>)(call);
-      } catch (error: unknown) {
-        const reason: string = error instanceof Error ? error.message : String(error);
-        step_record(deps.store, name, step, { state: 'failed', ended: new Date().toISOString(), note: reason });
-        throw new Error(`${step}: ${reason}`);
-      }
-      if (context.signal.aborted) {
-        step_record(deps.store, name, step, { state: 'not done', note: 'stopped when asked' });
-        return;
-      }
-      step_record(deps.store, name, step, { state: 'done', ended: new Date().toISOString(), note });
-      context.log_write(`${step}: done · ${note}`);
+      if (!stepGate_check(step, record, context)) return;
+      const completed: boolean = await buildStep_execute(name, step, spec, deps, context);
+      if (!completed) return;
       if (step === through) { context.data_set('stoppedBefore', stepNext_find(deps.store.record_read(name) as ClusterRecord) ?? ''); return; }
     }
   };

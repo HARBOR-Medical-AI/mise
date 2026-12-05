@@ -485,6 +485,89 @@ export function smokeVerdict_words(line: string): string {
   return `${verdict.verdict} · ${steps} step${steps === 1 ? '' : 's'}${failed}${seconds}`;
 }
 
+/**
+ * Reads the test user's password from the host store, or generates and saves one.
+ *
+ * @param call - The step call.
+ * @returns The test user's password.
+ */
+function testPassword_ensure(call: ChrisCall): string {
+  const held: string | null = call.secret_read(TEST_PASSWORD_FILE)?.trim() ?? null;
+  if (held !== null && held !== '') return held;
+  const made: string = randomBytes(18).toString('base64url');
+  call.secret_write(TEST_PASSWORD_FILE, `${made}\n`);
+  call.log(`the test user's password is made, on the host (auth/${TEST_PASSWORD_FILE})`);
+  return made;
+}
+
+/**
+ * Replaces the seed config secret and seed job, waiting for any prior seed job to clear first.
+ *
+ * @param call - The step call.
+ * @param config - The rendered chrisomatic YAML.
+ * @returns The seed job's API path.
+ */
+async function seedJob_replace(call: ChrisCall, config: string): Promise<string> {
+  const { namespace, release } = call.release;
+  // The config carries credentials: it goes into a secret, never to disk.
+  const secrets: string = `/api/v1/namespaces/${namespace}/secrets`;
+  await object_remove(call.kube, `${secrets}/${release}-seed-config`);
+  await call.kube.json_post(secrets, { apiVersion: 'v1', kind: 'Secret', metadata: { name: `${release}-seed-config` }, stringData: { 'chrisomatic.yml': config } });
+  const jobs: string = `/apis/batch/v1/namespaces/${namespace}/jobs`;
+  const job: string = `${jobs}/${release}-seed`;
+  await object_remove(call.kube, `${job}?propagationPolicy=Background`);
+  const goneBy: number = Date.now() + 120_000;
+  while (await object_find(call.kube, job) !== null) {
+    if (Date.now() >= goneBy) throw new Error(`the last seed job ${release}-seed is still there after two minutes`);
+    await wait(call.waits.pollMs, call.signal);
+  }
+  await call.kube.json_post(jobs, seedJob_build(call.release, Math.round(call.waits.seedWaitMs / 1000)));
+  call.log('seed job started: chrisomatic makes the test user, the compute resource and the smoke plugins');
+  return job;
+}
+
+/**
+ * Polls the seed job until it succeeds, fails, or reaches its deadline.
+ *
+ * @param call - The step call.
+ * @param job - The seed job's API path.
+ * @returns The job's final `[succeeded, failed]` counts.
+ */
+async function seedJob_wait(call: ChrisCall, job: string): Promise<readonly [number, number]> {
+  const deadline: number = Date.now() + call.waits.seedWaitMs;
+  let succeeded: number = 0;
+  let failed: number = 0;
+  while (!call.signal.aborted && Date.now() < deadline) {
+    const body = await call.kube.json_get(job) as Record<string, unknown>;
+    const status: Record<string, unknown> = typeof body['status'] === 'object' && body['status'] !== null ? body['status'] as Record<string, unknown> : {};
+    succeeded = typeof status['succeeded'] === 'number' ? status['succeeded'] : 0;
+    failed = typeof status['failed'] === 'number' ? status['failed'] : 0;
+    if (succeeded > 0 || failed > 0) break;
+    await wait(call.waits.pollMs, call.signal);
+  }
+  return [succeeded, failed];
+}
+
+/**
+ * Reads the seed pod's log and returns the step's summary, or throws with the last log lines when the job did not succeed.
+ *
+ * @param call - The step call.
+ * @param counts - The seed job's `[succeeded, failed]` counts.
+ * @returns The step's completion note.
+ */
+async function seedResult_summarize(call: ChrisCall, counts: readonly [number, number]): Promise<string> {
+  const { namespace, release } = call.release;
+  const pods = await call.kube.json_get(`/api/v1/namespaces/${namespace}/pods?labelSelector=${encodeURIComponent(`job-name=${release}-seed`)}`) as { /** Pod items. */ items?: Array<{ /** Pod metadata. */ metadata: { /** Pod name. */ name: string } }> };
+  const pod: string | undefined = pods.items?.[0]?.metadata.name;
+  const logText: string = pod === undefined ? '' : await call.kube.text_get(`/api/v1/namespaces/${namespace}/pods/${pod}/log?tailLines=60`).catch((): string => '');
+  if (counts[0] === 0) {
+    for (const line of logText.trim().split('\n').slice(-10)) if (line.trim() !== '') call.log(`chrisomatic: ${line}`);
+    throw new Error(`the seed job ${counts[1] > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
+  }
+  const summary: string = logText.includes('Summary:') ? (logText.split('Summary:').pop() ?? '').replace(/[─\s]+/g, ' ').trim() : '';
+  return `test user ${call.release.testUser}, compute resource ${PFCON_NAME}, pl-dircopy and pl-simpledsapp${summary !== '' ? ` · ${summary}` : ''}`;
+}
+
 /** ChRIS on a real cluster. */
 export const chrisWork_cluster: ChrisWork = {
   async deploy(call: ChrisCall): Promise<string> {
@@ -500,12 +583,7 @@ export const chrisWork_cluster: ChrisWork = {
 
   async seed(call: ChrisCall): Promise<string> {
     const { namespace, release } = call.release;
-    let testPassword: string | null = call.secret_read(TEST_PASSWORD_FILE)?.trim() ?? null;
-    if (testPassword === null || testPassword === '') {
-      testPassword = randomBytes(18).toString('base64url');
-      call.secret_write(TEST_PASSWORD_FILE, `${testPassword}\n`);
-      call.log(`the test user's password is made, on the host (auth/${TEST_PASSWORD_FILE})`);
-    }
+    const testPassword: string = testPassword_ensure(call);
     const config: string = chrisomaticConfig_render({
       cubeUrl: `http://${release}-server.${namespace}.svc:8000/api/v1/`,
       superuserPassword: await secretValue_read(call.kube, namespace, `${release}-chris-backend`, 'CHRIS_SUPERUSER_PASSWORD'),
@@ -515,36 +593,9 @@ export const chrisWork_cluster: ChrisWork = {
       pfconUser: await secretValue_read(call.kube, namespace, `${release}-pfcon`, 'PFCON_USER'),
       pfconPassword: await secretValue_read(call.kube, namespace, `${release}-pfcon`, 'PFCON_PASSWORD'),
     });
-    // The config carries credentials: it goes into a secret, never to disk.
-    const secrets: string = `/api/v1/namespaces/${namespace}/secrets`;
-    await object_remove(call.kube, `${secrets}/${release}-seed-config`);
-    await call.kube.json_post(secrets, { apiVersion: 'v1', kind: 'Secret', metadata: { name: `${release}-seed-config` }, stringData: { 'chrisomatic.yml': config } });
-    const jobs: string = `/apis/batch/v1/namespaces/${namespace}/jobs`;
-    const job: string = `${jobs}/${release}-seed`;
-    await object_remove(call.kube, `${job}?propagationPolicy=Background`);
-    const goneBy: number = Date.now() + 120_000;
-    while (await object_find(call.kube, job) !== null) {
-      if (Date.now() >= goneBy) throw new Error(`the last seed job ${release}-seed is still there after two minutes`);
-      await wait(call.waits.pollMs, call.signal);
-    }
-    await call.kube.json_post(jobs, seedJob_build(call.release, Math.round(call.waits.seedWaitMs / 1000)));
-    call.log('seed job started: chrisomatic makes the test user, the compute resource and the smoke plugins');
-    const deadline: number = Date.now() + call.waits.seedWaitMs;
-    let status: { succeeded?: number; failed?: number } = {};
-    while (!call.signal.aborted && Date.now() < deadline) {
-      status = (await call.kube.json_get(job) as { status?: { succeeded?: number; failed?: number } }).status ?? {};
-      if ((status.succeeded ?? 0) > 0 || (status.failed ?? 0) > 0) break;
-      await wait(call.waits.pollMs, call.signal);
-    }
-    const pods = await call.kube.json_get(`/api/v1/namespaces/${namespace}/pods?labelSelector=${encodeURIComponent(`job-name=${release}-seed`)}`) as { items?: Array<{ metadata: { name: string } }> };
-    const pod: string | undefined = pods.items?.[0]?.metadata.name;
-    const logText: string = pod === undefined ? '' : await call.kube.text_get(`/api/v1/namespaces/${namespace}/pods/${pod}/log?tailLines=60`).catch((): string => '');
-    if ((status.succeeded ?? 0) === 0) {
-      for (const line of logText.trim().split('\n').slice(-10)) if (line.trim() !== '') call.log(`chrisomatic: ${line}`);
-      throw new Error(`the seed job ${(status.failed ?? 0) > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
-    }
-    const summary: string = logText.includes('Summary:') ? (logText.split('Summary:').pop() ?? '').replace(/[─\s]+/g, ' ').trim() : '';
-    return `test user ${call.release.testUser}, compute resource ${PFCON_NAME}, pl-dircopy and pl-simpledsapp${summary !== '' ? ` · ${summary}` : ''}`;
+    const job: string = await seedJob_replace(call, config);
+    const status = await seedJob_wait(call, job);
+    return seedResult_summarize(call, status);
   },
 
   async smoke(call: ChrisCall): Promise<string> {

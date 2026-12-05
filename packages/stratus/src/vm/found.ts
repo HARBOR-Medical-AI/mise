@@ -203,6 +203,57 @@ function takenRecord_fill(current: VmRecord, facts: TakenFacts): void {
 }
 
 /**
+ * Finds or adopts the network that owns a VM's compartment place.
+ *
+ * @param deps - The stores, the cloud and the region.
+ * @param name - The VM's name, for error messages.
+ * @param placeId - The compartment where the VM stands.
+ * @returns The network's name, or `{ error }`.
+ */
+async function vmPlaceNet_resolve(
+  deps: VmTakeoverDeps,
+  name: string,
+  placeId: string,
+): Promise<{ /** Resolved network name. */ net: string } | { /** Refusal message. */ error: string }> {
+  const existing: string | undefined = deps.nets.names_list().find((one: string): boolean => deps.nets.record_read(one)?.placeId === placeId);
+  if (existing !== undefined) return { net: existing };
+  const holder: FoundNet | undefined = (await netsFound_read(deps.driver, deps.region)).find((one: FoundNet): boolean => one.compartmentId === placeId);
+  if (holder === undefined) return { error: `${name}: its network is not found (no ${NET_TAG} tag on its place)` };
+  const read = await netTakeover_run(deps, holder);
+  if ('error' in read) return { error: `${name}: ${read.error}` };
+  return { net: read.net };
+}
+
+/**
+ * Derives a taken-over VM's spec from its machine and data stacks and its running instance.
+ *
+ * @param net - The network's name.
+ * @param machine - Its machine stack, when found.
+ * @param data - Its data stack, when found.
+ * @param instance - Its running instance, when any.
+ * @returns The reconstructed VM spec.
+ */
+function takenSpec_derive(
+  net: string,
+  machine: ModuleStackRead | undefined,
+  data: ModuleStackRead | undefined,
+  instance: FoundInstance | null,
+): VmSpec {
+  const words = machine?.inputs ?? {};
+  const number = (value: string | undefined, fallback: number): number => (value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
+  return {
+    net,
+    open: (words['open'] ?? '').split(',').filter((port: string): boolean => port !== '').map(Number).sort((a: number, b: number): number => a - b),
+    vcpu: number(words['vcpu'], instance?.vcpus ?? 2),
+    memory: number(words['memory'], instance?.memoryGib ?? 8),
+    disk: number(words['disk'], 50),
+    data: number(data?.inputs['data'], 50),
+    dataBackup: data?.inputs['dataBackup'] === 'daily' ? 'daily' : 'none',
+    os: words['os'] !== undefined && words['os'] !== '' ? words['os'] : 'ubuntu-26.04',
+  };
+}
+
+/**
  * Reads a VM the tenancy runs into this host's cache (docs/stratus.adoc,
  * D16: the tenancy is the truth, a host's records a cache of it): its stacks
  * give its spec and what each apply left, the tenancy's vault its SSH key and
@@ -227,32 +278,15 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
   const data: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmData');
   const machine: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmMachine');
   if (data === undefined && machine === undefined) return { error: `${name}: no stack of it was found in its place; nothing to act on` };
-  let net: string | undefined = deps.nets.names_list().find((one: string): boolean => deps.nets.record_read(one)?.placeId === found.placeId);
-  if (net === undefined) {
-    const holder: FoundNet | undefined = (await netsFound_read(deps.driver, deps.region)).find((one: FoundNet): boolean => one.compartmentId === found.placeId);
-    if (holder === undefined) return { error: `${name}: its network is not found (no ${NET_TAG} tag on its place)` };
-    const read = await netTakeover_run(deps, holder);
-    if ('error' in read) return { error: `${name}: ${read.error}` };
-    net = read.net;
-  }
-  const words = machine?.inputs ?? {};
-  const number = (value: string | undefined, fallback: number): number => (value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
-  const spec: VmSpec = {
-    net,
-    open: (words['open'] ?? '').split(',').filter((port: string): boolean => port !== '').map(Number).sort((a: number, b: number): number => a - b),
-    vcpu: number(words['vcpu'], found.instance?.vcpus ?? 2),
-    memory: number(words['memory'], found.instance?.memoryGib ?? 8),
-    disk: number(words['disk'], 50),
-    data: number(data?.inputs['data'], 50),
-    dataBackup: data?.inputs['dataBackup'] === 'daily' ? 'daily' : 'none',
-    os: words['os'] !== undefined && words['os'] !== '' ? words['os'] : 'ubuntu-26.04',
-  };
+  const netRead = await vmPlaceNet_resolve(deps, name, found.placeId);
+  if ('error' in netRead) return netRead;
+  const spec: VmSpec = takenSpec_derive(netRead.net, machine, data, found.instance);
   const now: string = new Date().toISOString();
   // The stacks hold what was last applied: that is what was built, and declared as of the build, so a newer declaration
   // the vault keeps (from another session or host) reads as declared since, not lost.
   const builtAt: string = found.instance?.created || now;
   // The declaration and what the tenancy says of the VM, one record, one write: a takeover never leaves half a record.
-  const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words, data, machine, instance: found.instance };
+  const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words: machine?.inputs ?? {}, data, machine, instance: found.instance };
   deps.store.declare(name, spec, deps.region, { at: builtAt, adopted: true, record_change: (current: VmRecord): void => { takenRecord_fill(current, facts); } });
   const keyed: boolean = await vmKept_restore(deps.builder, deps.store, name, deps.region);
   return { taken: deps.store.record_read(name) as VmRecord, keyed };

@@ -22,6 +22,55 @@ const FAKE_MODULES: Readonly<Record<StackModule, { kinds: ReadonlyArray<string>;
 };
 
 /**
+ * One in-place change row on a fake stack's resource.
+ *
+ * @param type - The Terraform resource type.
+ * @param kind - The neutral kind.
+ * @param owner - Whose stack.
+ * @param path - The attribute path changed.
+ * @param from - Its value before.
+ * @param to - Its value after.
+ * @returns The plan row.
+ */
+function changeRow_make(type: string, kind: string, owner: string, path: string, from: string | null, to: string | null): PlanRow {
+  return { action: 'change', kind, type, name: `${type}.${owner}`, changes: [{ path, before: from, after: to }] };
+}
+
+/**
+ * The rows a fake `vmMachine` stack's plan writes for one changed input, or null when unrecognised.
+ *
+ * @param owner - Whose stack.
+ * @param key - The input changed.
+ * @param before - Its value applied.
+ * @param after - Its value planned.
+ * @returns The rows, or null.
+ */
+function fakeMachineChange_rows(owner: string, key: string, before: string | null, after: string | null): PlanRow[] | null {
+  const half = (value: string | null): string | null => (value === null ? null : String(Number(value) / 2));
+  if (key === 'vcpu') return [changeRow_make('oci_core_instance', 'instances', owner, 'shape_config.ocpus', half(before), half(after))];
+  if (key === 'memory') return [changeRow_make('oci_core_instance', 'instances', owner, 'shape_config.memory_in_gbs', before, after)];
+  if (key === 'disk') return [changeRow_make('oci_core_instance', 'instances', owner, 'source_details.boot_volume_size_in_gbs', before, after)];
+  if (key === 'open') return [{ action: 'create', kind: 'securitygroups', type: 'oci_core_network_security_group_security_rule', name: `oci_core_network_security_group_security_rule.${owner}` }];
+  if (key === 'os' || key === 'image') return ['destroy', 'create'].map((action): PlanRow => ({ action: action as PlanRow['action'], kind: 'instances', type: 'oci_core_instance', name: `oci_core_instance.${owner}` }));
+  return null;
+}
+
+/**
+ * The rows a fake `vmData` stack's plan writes for one changed input, or null when unrecognised.
+ *
+ * @param owner - Whose stack.
+ * @param key - The input changed.
+ * @param before - Its value applied.
+ * @param after - Its value planned.
+ * @returns The rows, or null.
+ */
+function fakeDataChange_rows(owner: string, key: string, before: string | null, after: string | null): PlanRow[] | null {
+  if (key === 'data') return [changeRow_make('oci_core_volume', 'volumes', owner, 'size_in_gbs', before, after)];
+  if (key === 'dataBackup') return [{ action: after === 'daily' ? 'create' : 'destroy', kind: 'backuppolicies', type: 'oci_core_volume_backup_policy_assignment', name: `oci_core_volume_backup_policy_assignment.${owner}` }];
+  return null;
+}
+
+/**
  * The rows OCI's plan writes for one input changed on a stack applied: a
  * VM's size is its instance's shape config and boot disk changed in place,
  * its data's size its volume's, a port a security rule made or removed, its
@@ -35,17 +84,9 @@ const FAKE_MODULES: Readonly<Record<StackModule, { kinds: ReadonlyArray<string>;
  * @returns The rows.
  */
 function fakeChange_rows(module: StackModule, owner: string, key: string, before: string | null, after: string | null): PlanRow[] {
-  const change = (type: string, kind: string, path: string, from: string | null, to: string | null): PlanRow =>
-    ({ action: 'change', kind, type, name: `${type}.${owner}`, changes: [{ path, before: from, after: to }] });
-  const half = (value: string | null): string | null => (value === null ? null : String(Number(value) / 2));
-  if (module === 'vmMachine' && key === 'vcpu') return [change('oci_core_instance', 'instances', 'shape_config.ocpus', half(before), half(after))];
-  if (module === 'vmMachine' && key === 'memory') return [change('oci_core_instance', 'instances', 'shape_config.memory_in_gbs', before, after)];
-  if (module === 'vmMachine' && key === 'disk') return [change('oci_core_instance', 'instances', 'source_details.boot_volume_size_in_gbs', before, after)];
-  if (module === 'vmData' && key === 'data') return [change('oci_core_volume', 'volumes', 'size_in_gbs', before, after)];
-  if (module === 'vmData' && key === 'dataBackup') return [{ action: after === 'daily' ? 'create' : 'destroy', kind: 'backuppolicies', type: 'oci_core_volume_backup_policy_assignment', name: `oci_core_volume_backup_policy_assignment.${owner}` }];
-  if (module === 'vmMachine' && key === 'open') return [{ action: 'create', kind: 'securitygroups', type: 'oci_core_network_security_group_security_rule', name: `oci_core_network_security_group_security_rule.${owner}` }];
-  if (module === 'vmMachine' && (key === 'os' || key === 'image')) return ['destroy', 'create'].map((action): PlanRow => ({ action: action as PlanRow['action'], kind: 'instances', type: 'oci_core_instance', name: `oci_core_instance.${owner}` }));
-  return [{ action: 'change', kind: FAKE_MODULES[module].kinds[0] as string, name: `${owner} ${key}` }];
+  const rows: PlanRow[] | null = module === 'vmMachine' ? fakeMachineChange_rows(owner, key, before, after)
+    : module === 'vmData' ? fakeDataChange_rows(owner, key, before, after) : null;
+  return rows ?? [{ action: 'change', kind: FAKE_MODULES[module].kinds[0] as string, name: `${owner} ${key}` }];
 }
 
 /** The zones the fake region has, as the fake driver names them. */

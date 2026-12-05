@@ -80,6 +80,34 @@ export function vmHost_current(record: VmRecord, spec: VmSpec): VmHostState {
 }
 
 /**
+ * Whether a public SSH door is present and open.
+ *
+ * @param ssh - The SSH door, or null.
+ * @returns True when open.
+ */
+function sshDoor_isOpen(ssh: VmSsh | null): ssh is VmSsh {
+  return ssh !== null && ssh.on;
+}
+
+/**
+ * The public SSH changes a build still has to apply on the machine, in words.
+ *
+ * @param was - The SSH door the machine was set up with.
+ * @param will - The SSH door the spec asks for.
+ * @returns The SSH change phrases.
+ */
+function sshDoor_owed(was: VmSsh | null, will: VmSsh | null): string[] {
+  if (sshDoor_isOpen(will) && !sshDoor_isOpen(was)) return [`public SSH opened on ${will.port} for ${will.user}, key-only, with sudo`];
+  if (!sshDoor_isOpen(will) && sshDoor_isOpen(was)) return [`public SSH on ${was.port} closed (${was.user} and its key kept)`];
+  if (!sshDoor_isOpen(will) || !sshDoor_isOpen(was)) return [];
+  const words: string[] = [];
+  if (was.port !== will.port) words.push(`public SSH moved ${was.port} → ${will.port}`);
+  if (was.user !== will.user) words.push(`public SSH's user ${was.user} → ${will.user}`);
+  if (was.key !== will.key) words.push(`${will.user}'s SSH key replaced`);
+  return words;
+}
+
+/**
  * What a build still has to do on the machine, in words; nothing for a
  * machine not built yet (its first boot admits the ports, and the build's
  * host step follows the machine's apply).
@@ -91,17 +119,7 @@ export function vmHost_current(record: VmRecord, spec: VmSpec): VmHostState {
 export function vmHost_owed(record: VmRecord, spec: VmSpec): string[] {
   const now: VmHostState = record.built === undefined ? { ports: vmPorts_open(spec), ssh: null } : vmHost_current(record, spec);
   const want: VmHostState = vmHost_desired(spec);
-  const words: string[] = [];
-  const was: VmSsh | null = now.ssh;
-  const will: VmSsh | null = want.ssh;
-  const open = (ssh: VmSsh | null): boolean => ssh !== null && ssh.on;
-  if (open(will) && !open(was)) words.push(`public SSH opened on ${will?.port} for ${will?.user}, key-only, with sudo`);
-  else if (!open(will) && open(was)) words.push(`public SSH on ${was?.port} closed (${was?.user} and its key kept)`);
-  else if (open(will) && open(was)) {
-    if (was?.port !== will?.port) words.push(`public SSH moved ${was?.port} → ${will?.port}`);
-    if (was?.user !== will?.user) words.push(`public SSH's user ${was?.user} → ${will?.user}`);
-    if (was?.key !== will?.key) words.push(`${will?.user}'s SSH key replaced`);
-  }
+  const words: string[] = sshDoor_owed(now.ssh, want.ssh);
   const ports = (list: ReadonlyArray<number>): string => list.join(',');
   const sshPorts = (state: VmHostState): number[] => state.ports.filter((port: number): boolean => port !== state.ssh?.port || state.ssh?.on !== true);
   if (record.built !== undefined && ports(sshPorts(now)) !== ports(sshPorts(want))) words.push(`its firewall admits ${ports(sshPorts(want)) || 'no port'}`);

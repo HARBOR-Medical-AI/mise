@@ -78,18 +78,16 @@ export function foundSteps_derive(read: FoundRead): StepState[] {
 }
 
 /**
- * Reads a found cluster from the cloud: its stack's variables for the zone
- * and the spec, its compartment's live resources, and when nothing lives
- * there, whether its stack still holds anything.
+ * Reads a found cluster's base domain and spec from its stack (or the tenancy's single DNS zone).
  *
  * @param found - What the search found.
- * @param driver - The cloud's read half.
- * @param builder - Its build half, which reads stacks, or null.
- * @returns The cluster, described.
+ * @param builder - The cloud's build half, or null.
+ * @returns The base domain and spec when known.
  */
-export async function foundCluster_describe(found: FoundCluster, driver: CloudDriver, builder: CloudBuilder | null): Promise<ShownCluster> {
-  const bare: ShownCluster = foundCluster_make(found);
-  const compartmentId: string | null = bare.settings['OCI_COMPARTMENT_OCID'] ?? null;
+async function foundStack_describe(
+  found: FoundCluster,
+  builder: CloudBuilder | null,
+): Promise<Pick<NonNullable<ShownCluster['found']>, 'baseDomain' | 'spec'>> {
   let baseDomain: string | null = null;
   let spec: ClusterSpec | null = null;
   if (found.stack !== null && builder?.stack_describe !== undefined) {
@@ -109,6 +107,24 @@ export async function foundCluster_describe(found: FoundCluster, driver: CloudDr
       // No zone known.
     }
   }
+  return { baseDomain, spec };
+}
+
+/**
+ * Counts a found cluster's live compartment resources and remaining stack resources, and derives its condition.
+ *
+ * @param found - What the search found.
+ * @param compartmentId - The cluster's compartment id, or null.
+ * @param driver - The cloud's read half.
+ * @param builder - Its build half, or null.
+ * @returns The resource counts, stack resource count, and derived condition.
+ */
+async function foundCounts_read(
+  found: FoundCluster,
+  compartmentId: string | null,
+  driver: CloudDriver,
+  builder: CloudBuilder | null,
+): Promise<Pick<NonNullable<ShownCluster['found']>, 'resources' | 'stackResources' | 'condition'>> {
   let resources: ResourceCounts | null = null;
   if (compartmentId !== null) {
     try { resources = await driver.resources_search(compartmentId, found.region); } catch { resources = null; }
@@ -119,6 +135,24 @@ export async function foundCluster_describe(found: FoundCluster, driver: CloudDr
     try { stackResources = await builder.stackResources_count({ region: found.region, stackRef: found.stack.id }); } catch { stackResources = null; }
   }
   const condition: FoundCondition = instances > 0 ? 'UP' : found.stack === null || stackResources === 0 ? 'GONE' : 'PARTLY BUILT';
+  return { resources, stackResources, condition };
+}
+
+/**
+ * Reads a found cluster from the cloud: its stack's variables for the zone
+ * and the spec, its compartment's live resources, and when nothing lives
+ * there, whether its stack still holds anything.
+ *
+ * @param found - What the search found.
+ * @param driver - The cloud's read half.
+ * @param builder - Its build half, which reads stacks, or null.
+ * @returns The cluster, described.
+ */
+export async function foundCluster_describe(found: FoundCluster, driver: CloudDriver, builder: CloudBuilder | null): Promise<ShownCluster> {
+  const bare: ShownCluster = foundCluster_make(found);
+  const compartmentId: string | null = bare.settings['OCI_COMPARTMENT_OCID'] ?? null;
+  const { baseDomain, spec } = await foundStack_describe(found, builder);
+  const { resources, stackResources, condition } = await foundCounts_read(found, compartmentId, driver, builder);
   const read: FoundRead = { stack: found.stack, compartmentId, baseDomain, spec, resources, stackResources, condition };
   return {
     ...bare,
@@ -127,6 +161,21 @@ export async function foundCluster_describe(found: FoundCluster, driver: CloudDr
     cluster: baseDomain !== null ? `${found.name}.${baseDomain}` : null,
     found: read,
   };
+}
+
+/**
+ * Builds the attested step records for a found cluster when a session records it.
+ *
+ * @param compartmentId - The compartment carrying the cluster, or null.
+ * @param read - The found cluster descriptor, or undefined.
+ * @param now - The clock.
+ * @returns The step records.
+ */
+function foundRecordSteps_build(compartmentId: string | null, read: ShownCluster['found'], now: string): ClusterRecord['steps'] {
+  const instances: number = read?.resources?.instances ?? 0;
+  const steps: ClusterRecord['steps'] = { compartment: { state: 'done', ended: now, note: compartmentId === null ? 'no compartment tagged' : `found ${compartmentId}` } };
+  if (instances > 0) steps[FIRST_BILLING_STEP] = { state: 'done', ended: now, note: `${instances} instance${instances === 1 ? '' : 's'} live in its compartment` };
+  return steps;
 }
 
 /**
@@ -142,13 +191,12 @@ export async function foundCluster_describe(found: FoundCluster, driver: CloudDr
  */
 export function foundRecord_make(cluster: ShownCluster, now: string, protect: boolean): ClusterRecord {
   const read: ShownCluster['found'] = cluster.found;
+  const stackId: string | undefined = read?.stack?.id;
   const compartmentId: string | null = read?.compartmentId ?? read?.stack?.compartmentId ?? null;
-  const instances: number = read?.resources?.instances ?? 0;
-  const steps: ClusterRecord['steps'] = { compartment: { state: 'done', ended: now, note: compartmentId === null ? 'no compartment tagged' : `found ${compartmentId}` } };
-  if (instances > 0) steps[FIRST_BILLING_STEP] = { state: 'done', ended: now, note: `${instances} instance${instances === 1 ? '' : 's'} live in its compartment` };
+  const steps: ClusterRecord['steps'] = foundRecordSteps_build(compartmentId, read, now);
   return {
     name: cluster.name, created: now, region: cluster.settings['OCI_REGION'] ?? '', baseDomain: read?.baseDomain ?? '', steps,
-    ids: read?.stack !== null && read?.stack !== undefined ? { stackRef: read.stack.id } : {},
+    ids: stackId !== undefined ? { stackRef: stackId } : {},
     ...(compartmentId !== null ? { compartmentId } : {}),
     adopted: { from: 'the tenancy', at: now },
     protected: protect,

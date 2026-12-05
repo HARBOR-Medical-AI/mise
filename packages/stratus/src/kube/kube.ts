@@ -54,6 +54,17 @@ interface Kubeconfig {
 }
 
 /**
+ * Picks a named entry from a kubeconfig section, falling back to the first entry.
+ *
+ * @param entries - The section's entries.
+ * @param wanted - The entry name sought.
+ * @returns The matching or first entry, or undefined.
+ */
+function namedEntry_pick<T extends { /** Entry name. */ name: string }>(entries: ReadonlyArray<T> | undefined, wanted: string | undefined): T | undefined {
+  return entries?.find((entry: T): boolean => entry.name === wanted) ?? entries?.[0];
+}
+
+/**
  * Reads a kubeconfig: the current context's cluster and user.
  *
  * @param text - The kubeconfig.
@@ -62,9 +73,9 @@ interface Kubeconfig {
  */
 export function kubeconfig_read(text: string): KubeAccess {
   const config: Kubeconfig = (load(text) ?? {}) as Kubeconfig;
-  const context = config.contexts?.find((entry): boolean => entry.name === config['current-context']) ?? config.contexts?.[0];
-  const cluster = config.clusters?.find((entry): boolean => entry.name === context?.context.cluster) ?? config.clusters?.[0];
-  const user = config.users?.find((entry): boolean => entry.name === context?.context.user) ?? config.users?.[0];
+  const context = namedEntry_pick(config.contexts, config['current-context']);
+  const cluster = namedEntry_pick(config.clusters, context?.context.cluster);
+  const user = namedEntry_pick(config.users, context?.context.user);
   if (cluster === undefined || typeof cluster.cluster?.server !== 'string') throw new Error('the kubeconfig names no cluster server');
   const pem = (data: string | undefined): string | null => (data === undefined ? null : Buffer.from(data, 'base64').toString('utf-8'));
   return {
