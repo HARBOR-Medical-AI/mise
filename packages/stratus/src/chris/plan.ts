@@ -82,20 +82,14 @@ function firstDeploy_plan(ask: ChrisPlanAsk, askedLimits: BerthLimits): ChrisPla
  *
  * @param deployed - The deploy's record.
  * @param ask - What this deploy is asked to put up.
- * @param berthsWas - Whether the deployed record ran berths.
- * @param limitsWas - The berth limits the deployed record ran with.
  * @param askedLimits - The berth limits requested now.
- * @param limitsChange - Whether berth limits change while berths stay on.
- * @returns The change descriptions.
+ * @returns The change descriptions, whether the deployed record ran berths, and whether berth limits change while berths stay on.
  */
 function chrisChanges_derive(
   deployed: NonNullable<VmRecord['chris']>,
   ask: ChrisPlanAsk,
-  berthsWas: boolean,
-  limitsWas: BerthLimits,
   askedLimits: BerthLimits,
-  limitsChange: boolean,
-): string[] {
+): readonly [string[], boolean, boolean] {
   const changes: string[] = [];
   const want = (word: string, kept: string | null | undefined, asked: string | null): void => {
     if ((kept ?? null) !== asked) changes.push(`${word} ${kept ?? 'none'} → ${asked ?? 'none'}`);
@@ -104,9 +98,13 @@ function chrisChanges_derive(
   want('compute', deployed.compute, ask.compute);
   want('host', deployed.host, ask.host);
   want('porter', deployed.porter, ask.porter);
+  const berthsWas: boolean = deployed.berths === 'launcher';
   if (berthsWas !== ask.berths) changes.push(`berths ${berthsWas ? 'on' : 'off'} → ${ask.berths ? 'on' : 'off'}`);
+  // A record from before limits ran its launcher on the defaults, which an empty policy gave.
+  const limitsWas: BerthLimits = deployed.berthLimits ?? BERTH_LIMITS_DEFAULT;
+  const limitsChange: boolean = berthsWas && ask.berths && !berthLimits_equal(limitsWas, askedLimits);
   if (limitsChange) changes.push(`berth limits ${berthLimits_words(limitsWas)} → ${berthLimits_words(askedLimits)}`);
-  return changes;
+  return [changes, berthsWas, limitsChange];
 }
 
 /**
@@ -158,11 +156,7 @@ export function chrisPlan_derive(deployed: VmRecord['chris'], ask: ChrisPlanAsk,
   const askedLimits: BerthLimits = ask.berthLimits ?? BERTH_LIMITS_DEFAULT;
   // A first deploy builds on the machine: it asks, with what it puts up (a-change-is-a-loop, clause 4).
   if (deployed === undefined) return firstDeploy_plan(ask, askedLimits);
-  const berthsWas: boolean = deployed.berths === 'launcher';
-  // A record from before limits ran its launcher on the defaults, which an empty policy gave.
-  const limitsWas: BerthLimits = deployed.berthLimits ?? BERTH_LIMITS_DEFAULT;
-  const limitsChange: boolean = berthsWas && ask.berths && !berthLimits_equal(limitsWas, askedLimits);
-  const changes: string[] = chrisChanges_derive(deployed, ask, berthsWas, limitsWas, askedLimits, limitsChange);
+  const [changes, berthsWas, limitsChange] = chrisChanges_derive(deployed, ask, askedLimits);
   const restarts: string[] = chrisRestarts_derive(deployed, ask, berthsWas, limitsChange);
   return { changes, restarts, sessions, asks: changes.length > 0 || restarts.length > 0, first: false };
 }

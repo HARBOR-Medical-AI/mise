@@ -262,43 +262,41 @@ async function secret_read(wire: KeepWire, name: string): Promise<string | null>
 }
 
 /**
- * Tries one tag-bound update of an existing secret, waiting when the outcome is uncertain.
+ * Verifies that a read secret version carries a non-empty tag before a tag-bound write.
  *
- * @param wire - The keep's clients.
- * @param kept - The secret summary.
- * @param name - The secret's name.
  * @param tag - The version tag read with the current content.
- * @param body - The encoded secret content to write.
- * @param finalTry - Whether this is the last allowed attempt.
- * @returns Null when settled, or the status description when another look is needed.
- * @throws {KeepFault} When the cloud gave no tag or refused the write outright.
+ * @param name - The secret's name.
+ * @returns The validated version tag.
+ * @throws {KeepFault} When the cloud gave no version tag.
  */
-async function secretVersion_try(
-  wire: KeepWire,
-  kept: vault.models.SecretSummary,
-  name: string,
-  tag: string | undefined,
-  body: vault.models.Base64SecretContentDetails,
-  finalTry: boolean,
-): Promise<string | null> {
+function versionTag_require(tag: string | undefined, name: string): string {
   // Without a tag the write would be bound to nothing, and the cloud would take it whatever the secret had become.
   if (typeof tag !== 'string' || tag.trim() === '') {
     throw new KeepFault(`the secret ${name} is kept and the cloud gave no version tag for it, so it was left as it is`);
   }
-  try {
-    await wire.secretsOf.updateSecret({ secretId: kept.id, ifMatch: tag, updateSecretDetails: { secretContent: body } });
-  } catch (error: unknown) {
-    const rawStatus: unknown = typeof error === 'object' && error !== null ? (error as Record<string, unknown>)['statusCode'] : undefined;
-    const status: number | undefined = typeof rawStatus === 'number' ? rawStatus : undefined;
-    const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
-    const unsure: boolean = status === undefined || status >= 500;
-    const last: string = errorStatus_describe(error);
-    if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
-    if (unsure && !finalTry) await wire.pause_wait(10_000);
-    return last;
-  }
-  await secret_settle(wire, kept.id);
-  return null;
+  return tag;
+}
+
+/**
+ * Classifies an error from `updateSecret`: throws `KeepFault` when the cloud refused the write outright, or returns the status description and whether to pause before retrying.
+ *
+ * @param error - The error thrown by `updateSecret`.
+ * @param name - The secret's name.
+ * @param tries - The 1-based attempt number just made.
+ * @returns The status description and whether to wait before the next attempt.
+ * @throws {KeepFault} When the error is neither a version conflict nor an uncertain 5xx/network failure.
+ */
+function updateError_classify(
+  error: unknown,
+  name: string,
+  tries: number,
+): { /** Status description. */ last: string; /** Whether to pause before the next try. */ pause: boolean } {
+  const status: number | undefined = (error as { /** HTTP status code. */ statusCode?: number }).statusCode;
+  const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
+  const unsure: boolean = status === undefined || status >= 500;
+  const last: string = errorStatus_describe(error);
+  if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
+  return { last, pause: unsure && tries < WRITE_TRIES };
 }
 
 /**
@@ -310,7 +308,7 @@ async function secretVersion_try(
  * @param log - Where what is made is said.
  */
 async function secret_write(wire: KeepWire, name: string, content: string, log: (line: string) => void): Promise<void> {
-  const { secretsOf, root } = wire;
+  const { secretsOf, root, pause_wait } = wire;
   const found: keymanagement.models.VaultSummary = await vault_ensure(wire, log);
   const keyId: string = await key_ensure(wire, found, log);
   const body: vault.models.Base64SecretContentDetails = { contentType: vault.models.Base64SecretContentDetails.contentType, content: Buffer.from(content, 'utf-8').toString('base64') };
@@ -333,9 +331,17 @@ async function secret_write(wire: KeepWire, name: string, content: string, log: 
   for (let tries: number = 1; tries <= WRITE_TRIES; tries += 1) {
     const now: { tag: string | undefined; held: string } = await secretHeld_read(wire, found, kept, name);
     if (now.held === content) return;
-    const retry: string | null = await secretVersion_try(wire, kept, name, now.tag, body, tries >= WRITE_TRIES);
-    if (retry === null) return;
-    last = retry;
+    const ifMatch: string = versionTag_require(now.tag, name);
+    try {
+      await secretsOf.updateSecret({ secretId: kept.id, ifMatch, updateSecretDetails: { secretContent: body } });
+    } catch (error: unknown) {
+      const classified = updateError_classify(error, name, tries);
+      last = classified.last;
+      if (classified.pause) await pause_wait(10_000);
+      continue;
+    }
+    await secret_settle(wire, kept.id);
+    return;
   }
   // The last write's fate is not known either. One more look, and no
   // more writes: if it landed, the secret holds what was to be kept.

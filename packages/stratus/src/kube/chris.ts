@@ -504,11 +504,12 @@ function testPassword_ensure(call: ChrisCall): string {
  * Replaces the seed config secret and seed job, waiting for any prior seed job to clear first.
  *
  * @param call - The step call.
+ * @param namespace - The release's namespace.
+ * @param release - The release's name.
  * @param config - The rendered chrisomatic YAML.
  * @returns The seed job's API path.
  */
-async function seedJob_replace(call: ChrisCall, config: string): Promise<string> {
-  const { namespace, release } = call.release;
+async function seedJob_replace(call: ChrisCall, namespace: string, release: string, config: string): Promise<string> {
   // The config carries credentials: it goes into a secret, never to disk.
   const secrets: string = `/api/v1/namespaces/${namespace}/secrets`;
   await object_remove(call.kube, `${secrets}/${release}-seed-config`);
@@ -531,38 +532,42 @@ async function seedJob_replace(call: ChrisCall, config: string): Promise<string>
  *
  * @param call - The step call.
  * @param job - The seed job's API path.
- * @returns The job's final `[succeeded, failed]` counts.
+ * @returns The job's final status counts.
  */
-async function seedJob_wait(call: ChrisCall, job: string): Promise<readonly [number, number]> {
+async function seedJob_wait(call: ChrisCall, job: string): Promise<{ /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number }> {
   const deadline: number = Date.now() + call.waits.seedWaitMs;
-  let succeeded: number = 0;
-  let failed: number = 0;
+  let status: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number } = {};
   while (!call.signal.aborted && Date.now() < deadline) {
-    const body = await call.kube.json_get(job) as Record<string, unknown>;
-    const status: Record<string, unknown> = typeof body['status'] === 'object' && body['status'] !== null ? body['status'] as Record<string, unknown> : {};
-    succeeded = typeof status['succeeded'] === 'number' ? status['succeeded'] : 0;
-    failed = typeof status['failed'] === 'number' ? status['failed'] : 0;
-    if (succeeded > 0 || failed > 0) break;
+    status = (await call.kube.json_get(job) as { /** Job status. */ status?: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number } }).status ?? {};
+    if ((status.succeeded ?? 0) > 0 || (status.failed ?? 0) > 0) break;
     await wait(call.waits.pollMs, call.signal);
   }
-  return [succeeded, failed];
+  return status;
 }
 
 /**
  * Reads the seed pod's log and returns the step's summary, or throws with the last log lines when the job did not succeed.
  *
  * @param call - The step call.
- * @param counts - The seed job's `[succeeded, failed]` counts.
+ * @param namespace - The release's namespace.
+ * @param release - The release's name.
+ * @param status - The seed job's status counts.
+ * @param status.succeeded - Pods that succeeded.
+ * @param status.failed - Pods that failed.
  * @returns The step's completion note.
  */
-async function seedResult_summarize(call: ChrisCall, counts: readonly [number, number]): Promise<string> {
-  const { namespace, release } = call.release;
+async function seedResult_summarize(
+  call: ChrisCall,
+  namespace: string,
+  release: string,
+  status: { /** Succeeded pods. */ succeeded?: number; /** Failed pods. */ failed?: number },
+): Promise<string> {
   const pods = await call.kube.json_get(`/api/v1/namespaces/${namespace}/pods?labelSelector=${encodeURIComponent(`job-name=${release}-seed`)}`) as { /** Pod items. */ items?: Array<{ /** Pod metadata. */ metadata: { /** Pod name. */ name: string } }> };
   const pod: string | undefined = pods.items?.[0]?.metadata.name;
   const logText: string = pod === undefined ? '' : await call.kube.text_get(`/api/v1/namespaces/${namespace}/pods/${pod}/log?tailLines=60`).catch((): string => '');
-  if (counts[0] === 0) {
+  if ((status.succeeded ?? 0) === 0) {
     for (const line of logText.trim().split('\n').slice(-10)) if (line.trim() !== '') call.log(`chrisomatic: ${line}`);
-    throw new Error(`the seed job ${counts[1] > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
+    throw new Error(`the seed job ${(status.failed ?? 0) > 0 ? 'failed' : `did not finish in ${Math.round(call.waits.seedWaitMs / 60_000)} minutes`}`);
   }
   const summary: string = logText.includes('Summary:') ? (logText.split('Summary:').pop() ?? '').replace(/[─\s]+/g, ' ').trim() : '';
   return `test user ${call.release.testUser}, compute resource ${PFCON_NAME}, pl-dircopy and pl-simpledsapp${summary !== '' ? ` · ${summary}` : ''}`;
@@ -593,9 +598,9 @@ export const chrisWork_cluster: ChrisWork = {
       pfconUser: await secretValue_read(call.kube, namespace, `${release}-pfcon`, 'PFCON_USER'),
       pfconPassword: await secretValue_read(call.kube, namespace, `${release}-pfcon`, 'PFCON_PASSWORD'),
     });
-    const job: string = await seedJob_replace(call, config);
+    const job: string = await seedJob_replace(call, namespace, release, config);
     const status = await seedJob_wait(call, job);
-    return seedResult_summarize(call, status);
+    return seedResult_summarize(call, namespace, release, status);
   },
 
   async smoke(call: ChrisCall): Promise<string> {

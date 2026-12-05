@@ -109,24 +109,22 @@ export function update_isDrift(before: Record<string, unknown> | null | undefine
 }
 
 /**
- * Converts one Terraform `resource_changes` entry into plan rows.
+ * Appends the plan rows for one Terraform `resource_changes` entry.
  *
  * @param change - One resource change from the plan JSON.
- * @returns The rows for this resource (destroy and create for a replace, change for an update).
+ * @param rows - Where the rows for this resource (destroy and create for a replace, change for an update) are appended.
  */
-function resourceChange_rows(change: ResourceChange): PlanRow[] {
+function resourceChange_push(change: ResourceChange, rows: PlanRow[]): void {
   const actions: string[] = change.change?.actions ?? [];
   const kind: string = terraformType_kind(change.type ?? '');
   const name: string = change.address ?? `${change.type ?? '?'}.${change.name ?? '?'}`;
   const type: Pick<PlanRow, 'type'> = change.type !== undefined ? { type: change.type } : {};
-  const rows: PlanRow[] = [];
   if (actions.includes('delete')) rows.push({ action: 'destroy', kind, name, ...type });
   if (actions.includes('create')) rows.push({ action: 'create', kind, name, ...type });
   if (actions.length === 1 && actions[0] === 'update') {
     const drift: boolean = update_isDrift(change.change?.before, change.change?.after);
     rows.push({ action: 'change', kind, name, ...type, ...(drift ? { drift: true } : { changes: update_leaves(change.change) }) });
   }
-  return rows;
 }
 
 /**
@@ -138,6 +136,6 @@ function resourceChange_rows(change: ResourceChange): PlanRow[] {
 export function planRows_read(plan: unknown): PlanRow[] {
   const changes: ResourceChange[] = ((plan as { resource_changes?: ResourceChange[] } | null)?.resource_changes) ?? [];
   const rows: PlanRow[] = [];
-  for (const change of changes) rows.push(...resourceChange_rows(change));
+  for (const change of changes) resourceChange_push(change, rows);
   return rows;
 }

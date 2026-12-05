@@ -490,21 +490,19 @@ function deployRemote_open(deps: DeployDeps, vm: string, call: BuildCall): Promi
  * @param request - The deploy asked.
  * @param record - The VM's record as the deploy found it.
  * @param address - The VM's public IP address.
- * @param berths - Whether porter starts berths.
- * @param berthLimits - What one berth may use.
  * @param context - The job's log.
- * @returns The rendered target and whether the berth launcher must restart for changed limits.
+ * @returns The rendered target, whether porter starts berths, the berth limits, and whether the berth launcher must restart.
  */
 async function targetFiles_prepare(
   remote: VmRemote,
   request: DeployRequest,
   record: VmRecord,
   address: string,
-  berths: boolean,
-  berthLimits: BerthLimits,
   context: JobContext,
-): Promise<readonly [ChrisTarget, boolean]> {
+): Promise<readonly [ChrisTarget, boolean, BerthLimits, boolean]> {
   await run_must(remote, `sudo install -d -o ubuntu -g ubuntu -m 0750 ${CHRIS_DIR}`, `making ${CHRIS_DIR}`);
+  const berths: boolean = request.berths && request.porter !== null;
+  const berthLimits: BerthLimits = request.berthLimits ?? BERTH_LIMITS_DEFAULT;
   // The launcher alone is given the group that owns Docker's socket.
   const dockerGid: number | null = berths ? Number((await run_must(remote, 'stat -c %g /var/run/docker.sock', 'reading the group of Docker\'s socket')).stdout.trim()) : null;
   if (dockerGid !== null && !Number.isInteger(dockerGid)) throw new Error('reading the group of Docker\'s socket: not a number');
@@ -512,7 +510,7 @@ async function targetFiles_prepare(
   await chrisFiles_write(remote, request, target, berths, context);
   // What the launcher read when it started is the policy file on the VM, not the record, which a failed run leaves behind; read it before it is written again.
   const launcherRestart: boolean = berths ? await berthPolicy_write(remote, request, record, berthLimits, context) : false;
-  return [target, launcherRestart];
+  return [target, berths, berthLimits, launcherRestart];
 }
 
 /**
@@ -533,9 +531,7 @@ export function chrisDeployRun_make(request: DeployRequest, deps: DeployDeps): J
 
     await cloudInit_wait(remote, request.vm, tick, context);
 
-    const berths: boolean = request.berths && request.porter !== null;
-    const berthLimits: BerthLimits = request.berthLimits ?? BERTH_LIMITS_DEFAULT;
-    const [target, launcherRestart] = await targetFiles_prepare(remote, request, record, address, berths, berthLimits, context);
+    const [target, berths, berthLimits, launcherRestart] = await targetFiles_prepare(remote, request, record, address, context);
 
     const started: ServicesStarted = await services_start(remote, request, record, berths, launcherRestart, context);
     if (berths) await launcherSocket_wait(remote, tick, context);

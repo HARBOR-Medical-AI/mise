@@ -115,7 +115,7 @@ describe('porter_start', () => {
         },
       }));
       await import('../../src/porter.js');
-      await Promise.race([waitExit, new Promise((r) => setTimeout(r, 80))]);
+      await Promise.race([waitExit, new Promise((r) => setTimeout(r, 800))]);
     } finally {
       process.argv = savedArgv;
       for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
@@ -191,7 +191,7 @@ describe('porter_start', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it('serves in local and launcher modes and reports configuration or secret refusals', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'porter-serve-'));

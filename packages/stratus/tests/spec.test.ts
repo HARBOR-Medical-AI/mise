@@ -27,10 +27,12 @@ describe('the spec', () => {
 
   it('refuses a line it cannot read, by its number', () => {
     expect(specYaml_parse('family: E5\nflavour: mint\n')).toEqual({ error: 'line 2: flavour: not a spec field' });
+    expect(specYaml_parse('toString:\n')).toEqual({ error: 'line 1: toString: not a spec field' });
     expect(specYaml_parse('controlPlane:\n  colour: red\n')).toEqual({ error: 'line 2: colour: not a field of controlPlane' });
     expect(specYaml_parse('workers:\n  count: many\n')).toEqual({ error: "line 2: count: wants a whole number, not 'many'" });
     expect(specYaml_parse('- a list\n')).toEqual({ error: 'line 1: not a key: value line' });
     expect(specYaml_parse('  vcpu: 3\n')).toEqual({ error: 'line 1: vcpu: not a field of the spec' });
+    expect(specOptions_apply(SPEC_DEFAULT, new Map([['toString', '1']]))).toEqual({ error: 'toString: unknown option' });
   });
 
   it('sizes from cluster new\'s options', () => {

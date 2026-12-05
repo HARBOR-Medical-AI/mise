@@ -40,11 +40,11 @@ const numeric = (value: string | null): number => (value === null ? Number.NaN :
  * Judges a row whose resource is being replaced (both destroyed and created in the plan).
  *
  * @param row - The plan row.
+ * @param type - The Terraform resource type.
  * @param refused - Where refusal reasons are appended.
  */
-function replacedRow_judge(row: PlanRow, refused: string[]): void {
+function replacedRow_judge(row: PlanRow, type: string, refused: string[]): void {
   if (row.action !== 'destroy') return;
-  const type: string = row.type ?? '';
   if (type === 'oci_core_network_security_group_security_rule' || type === 'oci_core_volume_backup_policy_assignment') return;
   if (type === 'oci_core_instance') refused.push('the machine is replaced: a new machine with a new host key (the data volume stays)');
   else if (type === 'oci_core_volume') refused.push('the data volume is replaced: a new, EMPTY volume');
@@ -55,11 +55,11 @@ function replacedRow_judge(row: PlanRow, refused: string[]): void {
  * Judges a pure `create` or `destroy` row on a non-replaced resource.
  *
  * @param row - The plan row.
+ * @param type - The Terraform resource type.
  * @param words - Where in-place change descriptions are appended.
  * @param refused - Where refusal reasons are appended.
  */
-function addedOrRemovedRow_judge(row: PlanRow, words: string[], refused: string[]): void {
-  const type: string = row.type ?? '';
+function addedOrRemovedRow_judge(row: PlanRow, type: string, words: string[], refused: string[]): void {
   const isRule: boolean = type === 'oci_core_network_security_group_security_rule';
   const isBackup: boolean = type === 'oci_core_volume_backup_policy_assignment';
   if (row.action === 'create') {
@@ -82,17 +82,19 @@ type PlanLeaf = NonNullable<PlanRow['changes']>[number];
  * Judges one attribute leaf change on an `oci_core_instance`, or returns null when unrecognised.
  *
  * @param change - The leaf change.
+ * @param from - The numeric value before the change.
+ * @param to - The numeric value after the change.
  * @returns The judged outcome, or null.
  */
 function instanceLeaf_judge(
   change: PlanLeaf,
+  from: number,
+  to: number,
 ):
   | { /** Reboot required. */ kind: 'reboot'; /** Summary word. */ word?: string }
   | { /** Boot disk grows. */ kind: 'bootGrow'; /** Old and new sizes. */ grow: readonly [number, number]; /** Summary word. */ word: string }
   | { /** Change refused. */ kind: 'refused'; /** Refusal message. */ reason: string }
   | null {
-  const from: number = numeric(change.before);
-  const to: number = numeric(change.after);
   if (change.path === 'shape_config.ocpus') return { kind: 'reboot', word: `${from * 2} → ${to * 2} vCPU` };
   if (change.path === 'shape_config.memory_in_gbs') return { kind: 'reboot', word: `memory ${from} → ${to} GiB` };
   if (change.path.startsWith('shape_config.')) return { kind: 'reboot' };
@@ -107,17 +109,19 @@ function instanceLeaf_judge(
  * Judges one attribute leaf change on an `oci_core_volume`, or returns null when unrecognised.
  *
  * @param change - The leaf change.
+ * @param from - The numeric value before the change.
+ * @param to - The numeric value after the change.
  * @returns The judged outcome, or null.
  */
 function volumeLeaf_judge(
   change: PlanLeaf,
+  from: number,
+  to: number,
 ):
   | { /** Data volume grows. */ kind: 'dataGrow'; /** Old and new sizes. */ grow: readonly [number, number]; /** Summary word. */ word: string }
   | { /** Change refused. */ kind: 'refused'; /** Refusal message. */ reason: string }
   | null {
   if (change.path !== 'size_in_gbs') return null;
-  const from: number = numeric(change.before);
-  const to: number = numeric(change.after);
   if (!(to > from)) return { kind: 'refused', reason: `the data volume shrinks ${from} → ${to} GB (a volume only grows)` };
   return { kind: 'dataGrow', grow: [from, to], word: `data ${from} → ${to} GB` };
 }
@@ -130,8 +134,7 @@ function volumeLeaf_judge(
  * @returns The refusal message.
  */
 function leafRefusal_format(name: string, change: PlanLeaf): string {
-  const values: string = change.before !== null || change.after !== null ? ` (${change.before ?? 'none'} → ${change.after ?? 'none'})` : '';
-  return `${name}: ${change.path} changes${values}`;
+  return `${name}: ${change.path} changes${change.before !== null || change.after !== null ? ` (${change.before ?? 'none'} → ${change.after ?? 'none'})` : ''}`;
 }
 
 /** Mutable accumulator while judging a VM plan. */
@@ -175,9 +178,11 @@ function instanceJudged_apply(inst: NonNullable<ReturnType<typeof instanceLeaf_j
  * @param state - The accumulator.
  */
 function changeLeaf_apply(name: string, type: string, change: PlanLeaf, state: JudgedState): void {
-  const inst = type === 'oci_core_instance' ? instanceLeaf_judge(change) : null;
+  const from: number = numeric(change.before);
+  const to: number = numeric(change.after);
+  const inst = type === 'oci_core_instance' ? instanceLeaf_judge(change, from, to) : null;
   if (inst !== null) { instanceJudged_apply(inst, state); return; }
-  const vol = type === 'oci_core_volume' ? volumeLeaf_judge(change) : null;
+  const vol = type === 'oci_core_volume' ? volumeLeaf_judge(change, from, to) : null;
   if (vol !== null) {
     if (vol.kind === 'dataGrow') { state.dataGrow = vol.grow; state.words.push(vol.word); }
     else state.refused.push(vol.reason);
@@ -190,12 +195,12 @@ function changeLeaf_apply(name: string, type: string, change: PlanLeaf, state: J
  * Judges an in-place `change` row and updates the plan's accumulator.
  *
  * @param row - The change row.
+ * @param type - The Terraform resource type.
  * @param state - The accumulator.
  */
-function changeRow_judge(row: PlanRow, state: JudgedState): void {
+function changeRow_judge(row: PlanRow, type: string, state: JudgedState): void {
   const changes = row.changes ?? [];
   if (changes.length === 0) { state.refused.push(`${row.name} changes (the plan does not say how)`); return; }
-  const type: string = row.type ?? '';
   for (const change of changes) changeLeaf_apply(row.name, type, change, state);
 }
 
@@ -212,9 +217,10 @@ export function vmPlan_judge(plan: InfraPlan): VmPlanJudged {
   const created: Set<string> = new Set(rows.filter((row: PlanRow): boolean => row.action === 'create').map((row: PlanRow): string => row.name));
   const replaced: Set<string> = new Set(rows.filter((row: PlanRow): boolean => row.action === 'destroy' && created.has(row.name)).map((row: PlanRow): string => row.name));
   for (const row of rows) {
-    if (replaced.has(row.name)) { replacedRow_judge(row, state.refused); continue; }
-    if (row.action === 'create' || row.action === 'destroy') { addedOrRemovedRow_judge(row, state.words, state.refused); continue; }
-    changeRow_judge(row, state);
+    const type: string = row.type ?? '';
+    if (replaced.has(row.name)) { replacedRow_judge(row, type, state.refused); continue; }
+    if (row.action === 'create' || row.action === 'destroy') { addedOrRemovedRow_judge(row, type, state.words, state.refused); continue; }
+    changeRow_judge(row, type, state);
   }
   return { refused: state.refused, reboot: state.reboot, bootGrow: state.bootGrow, dataGrow: state.dataGrow, words: state.words };
 }

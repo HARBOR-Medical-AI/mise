@@ -203,20 +203,29 @@ function takenRecord_fill(current: VmRecord, facts: TakenFacts): void {
 }
 
 /**
- * Finds or adopts the network that owns a VM's compartment place.
+ * Finds a network already in this host's cache that owns the given compartment place.
+ *
+ * @param nets - The network store.
+ * @param placeId - The compartment where the VM stands.
+ * @returns The network's name, or undefined when not cached.
+ */
+function netKnown_find(nets: NetStore, placeId: string): string | undefined {
+  return nets.names_list().find((one: string): boolean => nets.record_read(one)?.placeId === placeId);
+}
+
+/**
+ * Searches the tenancy for the network that owns a VM's compartment place and adopts it into the cache.
  *
  * @param deps - The stores, the cloud and the region.
  * @param name - The VM's name, for error messages.
  * @param placeId - The compartment where the VM stands.
  * @returns The network's name, or `{ error }`.
  */
-async function vmPlaceNet_resolve(
+async function vmPlaceNet_adopt(
   deps: VmTakeoverDeps,
   name: string,
   placeId: string,
 ): Promise<{ /** Resolved network name. */ net: string } | { /** Refusal message. */ error: string }> {
-  const existing: string | undefined = deps.nets.names_list().find((one: string): boolean => deps.nets.record_read(one)?.placeId === placeId);
-  if (existing !== undefined) return { net: existing };
   const holder: FoundNet | undefined = (await netsFound_read(deps.driver, deps.region)).find((one: FoundNet): boolean => one.compartmentId === placeId);
   if (holder === undefined) return { error: `${name}: its network is not found (no ${NET_TAG} tag on its place)` };
   const read = await netTakeover_run(deps, holder);
@@ -225,21 +234,20 @@ async function vmPlaceNet_resolve(
 }
 
 /**
- * Derives a taken-over VM's spec from its machine and data stacks and its running instance.
+ * Derives a taken-over VM's spec from its machine and data stack inputs and its running instance.
  *
  * @param net - The network's name.
- * @param machine - Its machine stack, when found.
+ * @param words - Its machine stack's inputs.
  * @param data - Its data stack, when found.
  * @param instance - Its running instance, when any.
  * @returns The reconstructed VM spec.
  */
 function takenSpec_derive(
   net: string,
-  machine: ModuleStackRead | undefined,
+  words: Readonly<Record<string, string>>,
   data: ModuleStackRead | undefined,
   instance: FoundInstance | null,
 ): VmSpec {
-  const words = machine?.inputs ?? {};
   const number = (value: string | undefined, fallback: number): number => (value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
   return {
     net,
@@ -278,15 +286,20 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
   const data: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmData');
   const machine: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmMachine');
   if (data === undefined && machine === undefined) return { error: `${name}: no stack of it was found in its place; nothing to act on` };
-  const netRead = await vmPlaceNet_resolve(deps, name, found.placeId);
-  if ('error' in netRead) return netRead;
-  const spec: VmSpec = takenSpec_derive(netRead.net, machine, data, found.instance);
+  let net: string | undefined = netKnown_find(deps.nets, found.placeId);
+  if (net === undefined) {
+    const netRead = await vmPlaceNet_adopt(deps, name, found.placeId);
+    if ('error' in netRead) return netRead;
+    net = netRead.net;
+  }
+  const words: Record<string, string> = machine?.inputs ?? {};
+  const spec: VmSpec = takenSpec_derive(net, words, data, found.instance);
   const now: string = new Date().toISOString();
   // The stacks hold what was last applied: that is what was built, and declared as of the build, so a newer declaration
   // the vault keeps (from another session or host) reads as declared since, not lost.
   const builtAt: string = found.instance?.created || now;
   // The declaration and what the tenancy says of the VM, one record, one write: a takeover never leaves half a record.
-  const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words: machine?.inputs ?? {}, data, machine, instance: found.instance };
+  const facts: TakenFacts = { spec, builtAt, now, placeId: found.placeId, words, data, machine, instance: found.instance };
   deps.store.declare(name, spec, deps.region, { at: builtAt, adopted: true, record_change: (current: VmRecord): void => { takenRecord_fill(current, facts); } });
   const keyed: boolean = await vmKept_restore(deps.builder, deps.store, name, deps.region);
   return { taken: deps.store.record_read(name) as VmRecord, keyed };

@@ -43,6 +43,7 @@ describe('the kubeconfig', () => {
     expect(access).toEqual({ server: 'https://api.harbor:6443', ca: 'CA', cert: 'CERT', key: 'KEY', token: null });
     expect(kubeconfig_read('clusters:\n- name: a\n  cluster: {server: "https://a"}\nusers:\n- name: u\n  user: {token: t}\n')).toEqual({ server: 'https://a', ca: null, cert: null, key: null, token: 't' });
     expect(() => kubeconfig_read('# nothing\n')).toThrow('names no cluster server');
+    expect(() => kubeconfig_read('contexts:\n- name: ctx\nclusters: []\n')).toThrow('names no cluster server');
     expect(new KubeError(404, 'gone').status).toBe(404);
   });
 });

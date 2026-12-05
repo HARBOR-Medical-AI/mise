@@ -265,15 +265,13 @@ async function berths_read(porter: string | undefined, version: string | null, a
 }
 
 /**
- * Reads porter's `/healthz` endpoint for its status, open session count, and version.
+ * Builds porter's live health summary from its `/healthz` response.
  *
- * @param porterHost - Porter's public hostname.
- * @param get - How a GET is made.
+ * @param url - Porter's `/healthz` URL.
+ * @param health - The HTTP answer from `/healthz`, or null.
  * @returns Porter's live health summary.
  */
-async function porterHealth_read(porterHost: string, get: HttpGet): Promise<NonNullable<ChrisLive['porter']>> {
-  const url: string = `https://${porterHost}/healthz`;
-  const health = await get(url, null);
+function porterHealth_build(url: string, health: Awaited<ReturnType<HttpGet>>): NonNullable<ChrisLive['porter']> {
   const body: Record<string, unknown> = typeof health?.body === 'object' && health.body !== null ? health.body as Record<string, unknown> : {};
   return { url, status: health?.status ?? null, sessions: typeof body['sessions'] === 'number' ? body['sessions'] : null, version: typeof body['version'] === 'string' ? body['version'] : null };
 }
@@ -303,7 +301,11 @@ export async function chrisLive_read(chris: NonNullable<VmRecord['chris']>, secr
   const auth: { user: string; password: string } | null = secrets === null ? null : { user: 'chris', password: secrets.adminPassword };
   const signed = await get(api, auth);
   const cube: ChrisLive['cube'] = { url: api, status: signed?.status ?? null, admin: auth === null || signed === null ? null : signed.status === 200 };
-  const porter: ChrisLive['porter'] = chris.porter === undefined ? null : await porterHealth_read(chris.porter, get);
+  let porter: ChrisLive['porter'] = null;
+  if (chris.porter !== undefined) {
+    const url: string = `https://${chris.porter}/healthz`;
+    porter = porterHealth_build(url, await get(url, null));
+  }
   // Porter's berths and CUBE's accounts are read together: the launcher takes a second to sample a berth.
   const berthsRead = berths_read(chris.porter, porter?.version ?? null, auth, get);
   if (auth === null) return { at, cube, porter, accounts: null, accountsWhy: 'this host keeps no admin password for it', groups: null, ...berthsLive_unpack(await berthsRead) };

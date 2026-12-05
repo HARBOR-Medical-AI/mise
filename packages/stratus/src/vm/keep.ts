@@ -77,17 +77,29 @@ const vmKeptSchema = z.looseObject({
 });
 
 /**
- * Picks whichever of two timestamped entries is present and newer (preferring `here` on ties).
+ * Picks whichever of two declarations is present and newer (preferring `here` on ties).
  *
- * @param here - This host's entry.
- * @param vault - The vault's entry.
- * @param stamp_of - Reads the ISO timestamp of an entry.
- * @returns The newer entry, or undefined when neither is present.
+ * @param vault - The vault's declaration.
+ * @param here - This host's declaration.
+ * @returns The newer declaration, or undefined when neither is present.
  */
-function newerBy_pick<T>(here: T | undefined, vault: T | undefined, stamp_of: (item: T) => string): T | undefined {
+function declared_newer(vault: VmKept['declared'], here: VmKept['declared']): VmKept['declared'] {
   if (vault === undefined) return here;
   if (here === undefined) return vault;
-  return stamp_of(here) >= stamp_of(vault) ? here : vault;
+  return here.at >= vault.at ? here : vault;
+}
+
+/**
+ * Picks whichever of two ChRIS records is present and newer (preferring `here` on ties).
+ *
+ * @param here - This host's ChRIS entry.
+ * @param vault - The vault's ChRIS entry.
+ * @returns The newer ChRIS entry, or undefined when neither is present.
+ */
+function chris_newer(here: VmKept['chris'], vault: VmKept['chris']): VmKept['chris'] {
+  if (here === undefined) return vault;
+  if (vault === undefined) return here;
+  return here.record.deployed >= vault.record.deployed ? here : vault;
 }
 
 /**
@@ -100,10 +112,10 @@ function newerBy_pick<T>(here: T | undefined, vault: T | undefined, stamp_of: (i
  * @returns The keep to write.
  */
 export function vmKept_merge(vault: VmKept | null, here: VmKept): VmKept {
-  const declared: VmKept['declared'] = newerBy_pick(here.declared, vault?.declared, (item): string => item.at);
+  const declared: VmKept['declared'] = declared_newer(vault?.declared, here.declared);
   const ssh: VmKept['ssh'] = here.ssh ?? vault?.ssh;
   // The newer deploy wins: a session holding an older record must not overwrite a replay kept since from elsewhere.
-  const chris: VmKept['chris'] = newerBy_pick(here.chris, vault?.chris, (item): string => item.record.deployed);
+  const chris: VmKept['chris'] = chris_newer(here.chris, vault?.chris);
   const lock: KeptLock | undefined = lock_newer(here.lock, vault?.lock);
   // What neither names is kept from both, this host's over the vault's: a field a newer stratus wrote survives an older one's round trip.
   return { ...vault, ...here, vm: here.vm, ...(ssh !== undefined ? { ssh } : {}), ...(chris !== undefined ? { chris } : {}), ...(declared !== undefined ? { declared } : {}), ...(lock !== undefined ? { lock } : {}) };
@@ -257,15 +269,13 @@ export function vmKeyless_is(store: VmStore, record: VmRecord): boolean {
 }
 
 /**
- * Reads a VM's SSH private and public key pair from its cache folder when both exist.
+ * Reads a VM's SSH private and public key pair from disk.
  *
- * @param store - The VMs.
- * @param name - The VM.
- * @returns The SSH key pair, or undefined.
+ * @param privatePath - The private key's path.
+ * @param publicPath - The public key's path.
+ * @returns The SSH key pair.
  */
-function sshKey_gather(store: VmStore, name: string): VmKept['ssh'] {
-  const { privatePath, publicPath } = keyFiles_derive(store, name);
-  if (!fs.existsSync(privatePath) || !fs.existsSync(publicPath)) return undefined;
+function sshKey_read(privatePath: string, publicPath: string): NonNullable<VmKept['ssh']> {
   return { privateKey: fs.readFileSync(privatePath, 'utf-8'), publicKey: fs.readFileSync(publicPath, 'utf-8').trim() };
 }
 
@@ -284,6 +294,17 @@ function declaredSpec_gather(store: VmStore, name: string, record: VmRecord | nu
 }
 
 /**
+ * Combines a VM's ChRIS deploy record and secrets when both are present.
+ *
+ * @param record - Its record, or null.
+ * @param secrets - Its ChRIS secrets, or null.
+ * @returns The ChRIS keep entry, or undefined.
+ */
+function chrisKept_gather(record: VmRecord | null, secrets: ChrisSecrets | null): VmKept['chris'] {
+  return record?.chris !== undefined && secrets !== null ? { record: record.chris, secrets } : undefined;
+}
+
+/**
  * What the cache holds of the VM's secrets, as the tenancy keeps them.
  *
  * @param store - The VMs.
@@ -291,16 +312,17 @@ function declaredSpec_gather(store: VmStore, name: string, record: VmRecord | nu
  * @returns The secret's content, or null when the cache holds no SSH key for it.
  */
 export function vmKept_gather(store: VmStore, name: string): VmKept | null {
-  const ssh: VmKept['ssh'] = sshKey_gather(store, name);
+  const { privatePath, publicPath } = keyFiles_derive(store, name);
+  const keyed: boolean = fs.existsSync(privatePath) && fs.existsSync(publicPath);
   const record: VmRecord | null = store.record_read(name);
   const secrets: ChrisSecrets | null = secrets_read(store, name);
   const declared: VmKept['declared'] = declaredSpec_gather(store, name, record);
-  const chris: VmKept['chris'] = record?.chris !== undefined && secrets !== null ? { record: record.chris, secrets } : undefined;
+  const chris: VmKept['chris'] = chrisKept_gather(record, secrets);
   const lock: KeptLock | undefined = record?.protected === undefined ? undefined : lock_read(record, false);
-  if (ssh === undefined && chris === undefined && declared === undefined && lock === undefined) return null;
+  if (!keyed && chris === undefined && declared === undefined && lock === undefined) return null;
   return {
     vm: name,
-    ...(ssh !== undefined ? { ssh } : {}),
+    ...(keyed ? { ssh: sshKey_read(privatePath, publicPath) } : {}),
     ...(chris !== undefined ? { chris } : {}),
     ...(declared !== undefined ? { declared } : {}),
     ...(lock !== undefined ? { lock } : {}),

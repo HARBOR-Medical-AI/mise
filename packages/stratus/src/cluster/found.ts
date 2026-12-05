@@ -81,16 +81,16 @@ export function foundSteps_derive(read: FoundRead): StepState[] {
  * Reads a found cluster's base domain and spec from its stack (or the tenancy's single DNS zone).
  *
  * @param found - What the search found.
- * @param builder - The cloud's build half, or null.
+ * @param builder - The cloud's build half.
  * @returns The base domain and spec when known.
  */
 async function foundStack_describe(
   found: FoundCluster,
-  builder: CloudBuilder | null,
+  builder: CloudBuilder,
 ): Promise<Pick<NonNullable<ShownCluster['found']>, 'baseDomain' | 'spec'>> {
   let baseDomain: string | null = null;
   let spec: ClusterSpec | null = null;
-  if (found.stack !== null && builder?.stack_describe !== undefined) {
+  if (found.stack !== null && builder.stack_describe !== undefined) {
     try {
       const described = await builder.stack_describe(found.stack.id, found.region);
       baseDomain = described.baseDomain;
@@ -99,7 +99,7 @@ async function foundStack_describe(
       // A stack that cannot be read leaves the address and spec unknown; the cluster is still shown.
     }
   }
-  if (baseDomain === null && builder?.zones_list !== undefined) {
+  if (baseDomain === null && builder.zones_list !== undefined) {
     try {
       const zones: string[] = await builder.zones_list(found.region);
       if (zones.length === 1) baseDomain = zones[0] as string;
@@ -151,7 +151,8 @@ async function foundCounts_read(
 export async function foundCluster_describe(found: FoundCluster, driver: CloudDriver, builder: CloudBuilder | null): Promise<ShownCluster> {
   const bare: ShownCluster = foundCluster_make(found);
   const compartmentId: string | null = bare.settings['OCI_COMPARTMENT_OCID'] ?? null;
-  const { baseDomain, spec } = await foundStack_describe(found, builder);
+  const hasStackLookup: boolean = builder !== null && ((found.stack !== null && builder.stack_describe !== undefined) || builder.zones_list !== undefined);
+  const { baseDomain, spec } = hasStackLookup && builder !== null ? await foundStack_describe(found, builder) : { baseDomain: null, spec: null };
   const { resources, stackResources, condition } = await foundCounts_read(found, compartmentId, driver, builder);
   const read: FoundRead = { stack: found.stack, compartmentId, baseDomain, spec, resources, stackResources, condition };
   return {
@@ -179,6 +180,16 @@ function foundRecordSteps_build(compartmentId: string | null, read: ShownCluster
 }
 
 /**
+ * Builds the `ids` map (`stackRef` when the found cluster carries a stack) for a found cluster record.
+ *
+ * @param read - The found cluster descriptor, or undefined.
+ * @returns The `ids` map.
+ */
+function foundStackIds_build(read: ShownCluster['found']): ClusterRecord['ids'] {
+  return read?.stack !== null && read?.stack !== undefined ? { stackRef: read.stack.id } : {};
+}
+
+/**
  * The record a session keeps of a found cluster when it takes it on: by
  * `cluster adopt`, or by the teardown of one with nothing left but its tag.
  * The compartment step is done when one carries the tag, the apply when
@@ -191,12 +202,11 @@ function foundRecordSteps_build(compartmentId: string | null, read: ShownCluster
  */
 export function foundRecord_make(cluster: ShownCluster, now: string, protect: boolean): ClusterRecord {
   const read: ShownCluster['found'] = cluster.found;
-  const stackId: string | undefined = read?.stack?.id;
   const compartmentId: string | null = read?.compartmentId ?? read?.stack?.compartmentId ?? null;
   const steps: ClusterRecord['steps'] = foundRecordSteps_build(compartmentId, read, now);
   return {
     name: cluster.name, created: now, region: cluster.settings['OCI_REGION'] ?? '', baseDomain: read?.baseDomain ?? '', steps,
-    ids: stackId !== undefined ? { stackRef: stackId } : {},
+    ids: foundStackIds_build(read),
     ...(compartmentId !== null ? { compartmentId } : {}),
     adopted: { from: 'the tenancy', at: now },
     protected: protect,

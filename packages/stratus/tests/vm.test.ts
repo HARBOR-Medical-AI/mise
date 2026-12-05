@@ -181,7 +181,7 @@ describe('a VM plan read for what it does to what stands', () => {
     const refused = vmPlan_judge(plan([
       { action: 'change', kind: 'volumes', type: 'oci_core_volume', name: 'v', changes: [{ path: 'size_in_gbs', before: '100', after: '50' }] },
       { action: 'destroy', kind: 'attachments', type: 'oci_core_volume_attachment', name: 'a' },
-      { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'm', changes: [{ path: 'display_name', before: 'a', after: 'b' }, { path: 'shape_config.baseline_ocpu_utilization', before: 'a', after: 'b' }, { path: 'source_details.boot_volume_size_in_gbs', before: '80', after: '50' }, { path: 'freeform_tags', before: null, after: null }, { path: 'defined_tags', before: null, after: '1' }, { path: 'metadata', before: '1', after: null }] },
+      { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'm', changes: [{ path: 'display_name', before: 'a', after: 'b' }, { path: 'source_details.boot_volume_size_in_gbs', before: '80', after: '50' }, { path: 'freeform_tags', before: null, after: null }, { path: 'defined_tags', before: null, after: '1' }, { path: 'metadata', before: '1', after: null }] },
       { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'n' },
       { action: 'destroy', kind: 'volumes', type: 'oci_core_volume', name: 'w' }, { action: 'create', kind: 'volumes', type: 'oci_core_volume', name: 'w' },
       { action: 'destroy', kind: 'networks', type: 'oci_core_vcn', name: 'vcn' }, { action: 'create', kind: 'networks', type: 'oci_core_vcn', name: 'vcn' },
@@ -207,7 +207,10 @@ describe('a VM plan read for what it does to what stands', () => {
       'gone-vcn is removed',
     ]);
     expect(refused.words).toEqual(['daily backups on']);
-    expect(refused.reboot).toBe(true);
+    expect(refused.reboot).toBe(false);
+    expect(vmPlan_judge(plan([
+      { action: 'change', kind: 'instances', type: 'oci_core_instance', name: 'm', changes: [{ path: 'shape_config.baseline_ocpu_utilization', before: 'a', after: 'b' }] },
+    ])).reboot).toBe(true);
   });
 });
 

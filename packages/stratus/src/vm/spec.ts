@@ -227,8 +227,9 @@ function vmNumbers_read(
  * @returns The sorted ports, or `{ error }`.
  */
 function openPorts_resolve(options: ReadonlyMap<string, string>, kept: VmSpec | null): ReturnType<typeof ports_read> {
+  const open: number[] = kept?.open ?? [];
   const openText: string | undefined = options.get('--open');
-  if (openText === undefined) return { ports: kept?.open ?? [] };
+  if (openText === undefined) return { ports: open };
   return ports_read(openText);
 }
 

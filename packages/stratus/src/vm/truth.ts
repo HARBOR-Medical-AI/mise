@@ -93,45 +93,42 @@ function instanceMoved_is(seen: NonNullable<VmRecord['seen']>, instance: CloudIn
 }
 
 /**
- * Reconciles one cached VM record against what the tenancy currently runs.
+ * Reconciles one cached VM record synchronously against what the tenancy runs, and reports whether a takeover is needed.
  *
- * @param context - The session.
- * @param region - The region searched.
+ * @param store - The VM store.
  * @param name - The VM's name.
  * @param record - Its cached record.
  * @param there - Its entry in the tenancy search, or undefined when gone.
- * @param notes - Where takeover failure notes are appended.
+ * @returns True when the VM needs `vmTakeover_try` (never built here, or its running instance moved/resized).
  */
-async function cachedVm_reconcile(
-  context: VmTenancyContext,
-  region: string,
+function cachedVm_reconcile(
+  store: VmStore,
   name: string,
   record: VmRecord,
   there: FoundVm | undefined,
-  notes: string[],
-): Promise<void> {
+): boolean {
   const stands: boolean = record.built !== undefined || (record.dataOutputs !== undefined && record.gone === undefined);
   if (there === undefined) {
-    if (stands) context.store.record_update(name, (current: VmRecord): void => {
+    if (stands) store.record_update(name, (current: VmRecord): void => {
       delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.dataOutputs; delete current.dataStackRef; delete current.seen; delete current.machineGone;
       current.gone = new Date().toISOString();
     });
-    return;
+    return false;
   }
   const instance = there.instance;
   if (instance === null) {
-    if (record.built !== undefined) context.store.record_update(name, (current: VmRecord): void => {
+    if (record.built !== undefined) store.record_update(name, (current: VmRecord): void => {
       delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.seen;
       current.machineGone = new Date().toISOString();
     });
-    return;
+    return false;
   }
-  if (record.built === undefined) { await vmTakeover_try(context, region, name, notes); return; }
+  if (record.built === undefined) return true;
   if (record.seen === undefined) {
-    context.store.record_update(name, (current: VmRecord): void => { current.seen = { instanceId: instance.id, vcpus: instance.vcpus ?? 0, memoryGib: instance.memoryGib ?? 0 }; });
-    return;
+    store.record_update(name, (current: VmRecord): void => { current.seen = { instanceId: instance.id, vcpus: instance.vcpus ?? 0, memoryGib: instance.memoryGib ?? 0 }; });
+    return false;
   }
-  if (instanceMoved_is(record.seen, instance)) await vmTakeover_try(context, region, name, notes);
+  return instanceMoved_is(record.seen, instance);
 }
 
 /**
@@ -165,7 +162,9 @@ export async function vmCache_reconcile(context: VmTenancyContext, region: strin
   for (const name of context.store.names_list()) {
     const record: VmRecord | null = context.store.record_read(name);
     if (record === null || record.region !== region || busy(name)) continue;
-    await cachedVm_reconcile(context, region, name, record, byName.get(name), notes);
+    if (cachedVm_reconcile(context.store, name, record, byName.get(name))) {
+      await vmTakeover_try(context, region, name, notes);
+    }
   }
   await vmTruth_read(context, region, byName, busy);
   return { found, notes };
@@ -208,9 +207,10 @@ async function vmStands_record(
  * @param region - The region read.
  */
 async function vmVault_adopt(context: VmTenancyContext, name: string, region: string): Promise<void> {
-  if (context.builder === null) return;
   try {
-    const kept: VmKept | null = await vmKept_read(context.builder, name, region);
+    const builder: CloudBuilder | null = context.builder;
+    if (builder === null) return;
+    const kept: VmKept | null = await vmKept_read(builder, name, region);
     vmDeclared_adopt(context.store, name, kept);
     vmLock_adopt(context.store, name, kept);
     vmChris_adopt(context.store, name, kept);
