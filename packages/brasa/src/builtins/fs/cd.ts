@@ -113,6 +113,29 @@ function cdSuccess_envelope(newCwd: string, rendered: string): CommandEnvelope {
 }
 
 /**
+ * Finds a named entry in a parent directory's listing when the listing succeeded.
+ *
+ * @param parentResult - The parent directory listing result.
+ * @param entryName - The child entry basename.
+ * @returns The matching VFS item, or undefined.
+ */
+function parentEntry_find(parentResult: Result<VFSItem[]>, entryName: string): VFSItem | undefined {
+  return parentResult.ok
+    ? parentResult.value.find((item: VFSItem) => item.name === entryName)
+    : undefined;
+}
+
+/**
+ * Formats the refusal detail when a virtual directory listing fails.
+ *
+ * @param lastError - The top message popped from the error stack, if any.
+ * @returns The human-readable error detail.
+ */
+function listingFailure_detail(lastError: StackMessage | undefined): string {
+  return lastError ? error_stripDebugPrefix(lastError.message) : 'No such file or directory';
+}
+
+/**
  * Handles `cd` into a virtual (VFS) path: structural containers are accepted
  * directly, deeper VFS paths are validated and their listing cached.
  *
@@ -134,9 +157,7 @@ async function cdVirtual_handle(cleanPath: string, pathArg: string): Promise<Com
   const parentPath: string = path.posix.dirname(cleanPath);
   const entryName: string = path.posix.basename(cleanPath);
   const parentResult: Result<VFSItem[]> = await parentListing_get(parentPath);
-  const entry: VFSItem | undefined = parentResult.ok
-    ? parentResult.value.find((item: VFSItem) => item.name === entryName)
-    : undefined;
+  const entry: VFSItem | undefined = parentEntry_find(parentResult, entryName);
   if (entry?.type === 'link') {
     let target: string | undefined = entry.target;
     if (!target) {
@@ -166,8 +187,7 @@ async function cdVirtual_handle(cleanPath: string, pathArg: string): Promise<Com
   const listResult: Result<{ items: unknown[] }> = await vfs.listing_get(cleanPath);
   if (!listResult.ok) {
     const { errorStack } = await import('@fnndsc/fond');
-    const lastError: StackMessage | undefined = errorStack.stack_pop();
-    const detail: string = lastError ? error_stripDebugPrefix(lastError.message) : 'No such file or directory';
+    const detail: string = listingFailure_detail(errorStack.stack_pop());
     return envelope_error('', undefined, `${chalk.red(`cd: ${pathArg}: ${detail}`)}\n`);
   }
 

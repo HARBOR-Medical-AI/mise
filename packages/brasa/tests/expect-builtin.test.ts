@@ -255,6 +255,61 @@ describe('claim_holds', () => {
 
   it('refuses to compare text with a numeric predicate', () => {
     expect(claim_holds('running', 'gt', '3')).toEqual({ refusal: expect_refusal() });
+    expect(claim_holds('3', 'gt', 'running')).toEqual({ refusal: 'gt compares numbers, and "running" is not one' });
+  });
+
+  it('evaluates gt, gte, lt, lte, and contains across true and false cases', () => {
+    expect(claim_holds('2', 'gt', '5')).toEqual({ held: false });
+    expect(claim_holds('5', 'gte', '5')).toEqual({ held: true });
+    expect(claim_holds('2', 'gte', '5')).toEqual({ held: false });
+    expect(claim_holds('2', 'lt', '5')).toEqual({ held: true });
+    expect(claim_holds('5', 'lt', '2')).toEqual({ held: false });
+    expect(claim_holds('5', 'lte', '5')).toEqual({ held: true });
+    expect(claim_holds('hello world', 'contains', 'world')).toEqual({ held: true });
+  });
+
+  it('stops polling immediately when claim_holds returns a refusal or when cancelled during --within', async () => {
+    const refused = await expect_words(['gather', 'size', 'gt', 'notanumber', '--within', '2s']);
+    expect(refused.status).toBe('error');
+    expect(refused.renderedErr).toContain('gt compares numbers');
+
+    statusAnswers = [new Map([[601152, 'started']])];
+    const { commandCancellation_run, commandCancellation_request } = await import('../src/core/cancellation.js');
+    const cancelled = await commandCancellation_run(async () => {
+      const pending = expect_words(['run', '601152', 'status', 'eq', 'finishedSuccessfully', '--within', '5s']);
+      setTimeout(() => { commandCancellation_request(); }, 20);
+      return await pending;
+    });
+    expect(cancelled.status).toBe('error');
+  });
+
+  it('constructs a fresh request object on each poll iteration under --within so memoizing backends do not reuse stale reads', async () => {
+    const { backendInstalled_get } = await import('../src/core/backend.js');
+    const current = backendInstalled_get();
+    const seenRequests: object[] = [];
+    const probeSubject = {
+      name: 'probe',
+      named: false,
+      properties: { count: 0 },
+      read: async (ask: object) => {
+        seenRequests.push(ask);
+        return { got: seenRequests.length === 1 ? '0' : '1' };
+      },
+    };
+    const origSubjects = current?.expectSubjects;
+    if (current) current.expectSubjects = [...(origSubjects ?? []), probeSubject];
+    try {
+      jest.useFakeTimers();
+      const pending = expect_words(['probe', 'count', 'eq', '1', '--within', '5s']);
+      await jest.advanceTimersByTimeAsync(2500);
+      const env = await pending;
+      expect(env.status).toBe('ok');
+      expect(seenRequests.length).toBe(2);
+      expect(seenRequests[0]).not.toBe(seenRequests[1]);
+    } finally {
+      jest.useRealTimers();
+      if (current) current.expectSubjects = origSubjects;
+    }
   });
 
   it('matches on a regular expression, and refuses a broken one', () => {

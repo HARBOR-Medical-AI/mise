@@ -107,6 +107,22 @@ export async function builtin_edit(args: string[]): Promise<CommandEnvelope> {
 }
 
 /**
+ * Verifies that the active surface supports opening a local editor.
+ *
+ * @returns An error envelope when the capability is absent, or null when supported.
+ */
+function localEditCapability_check(): CommandEnvelope | null {
+  try {
+    capability_require('localEdit', 'edit: this surface cannot open a local editor.');
+    return null;
+  } catch (err: unknown) {
+    const message: string = err instanceof CapabilityError ? err.message : String(err);
+    exitCode_set(1);
+    return envelope_error('', undefined, `${chalk.red(message)}\n`);
+  }
+}
+
+/**
  * Opens a ChRIS file in the surface's local editor. On save, replaces the
  * original by salsa's proved write (the original is kept until the new
  * content is at its name). No-ops if content is unchanged.
@@ -118,13 +134,8 @@ async function edit_run(named: string): Promise<CommandEnvelope> {
   // Editing needs a surface that can open a local editor. A surface without
   // the capability (a headless or browser host) fails here with a clear
   // message instead of assuming a terminal exists.
-  try {
-    capability_require('localEdit', 'edit: this surface cannot open a local editor.');
-  } catch (err: unknown) {
-    const message: string = err instanceof CapabilityError ? err.message : String(err);
-    exitCode_set(1);
-    return envelope_error('', undefined, `${chalk.red(message)}\n`);
-  }
+  const uncapable: CommandEnvelope | null = localEditCapability_check();
+  if (uncapable !== null) return uncapable;
 
   // The client the save goes to is bound before the file is found and read:
   // a connection that changes while the editor is open refuses the save,

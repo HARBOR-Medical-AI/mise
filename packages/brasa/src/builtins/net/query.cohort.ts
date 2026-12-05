@@ -101,6 +101,79 @@ export function criteria_format(criteria: Record<string, string>): string {
 }
 
 /**
+ * Projects one fan-out answer's decoded studies, tagging each with its server when multiple servers are queried.
+ *
+ * @param answer - One question's answer.
+ * @param manyServers - Whether the fan-out spans more than one server.
+ * @returns The studies for this answer.
+ */
+function answerStudies_build(answer: QueryAnswer, manyServers: boolean): PacsStudy[] {
+  if (answer.result === null) return [];
+  return pacsQueryModel_build(answer.result.decoded, {
+    queryId: answer.result.queryId,
+    vfsPath: answer.result.vfsPath,
+    pacsName: answer.ask.server,
+    expression: criteria_format(answer.ask.criteria),
+  }).studies.map((study: PacsStudy): PacsStudy => (
+    manyServers ? { ...study, server: answer.ask.identifier } : study
+  ));
+}
+
+/**
+ * Chooses the anchor query result for a fan-out model.
+ *
+ * @param current - The anchor chosen so far.
+ * @param candidate - The current answer's result.
+ * @param hasStudies - Whether the current answer yielded studies.
+ * @returns The updated anchor result.
+ */
+function anchor_pick(
+  current: QueryCreateResult | null,
+  candidate: QueryCreateResult | null,
+  hasStudies: boolean,
+): QueryCreateResult | null {
+  if (candidate !== null && (current === null || hasStudies)) {
+    if (current === null || current.decoded.json === undefined) return candidate;
+  }
+  return current;
+}
+
+/**
+ * Builds one patient audit row from a fan-out answer.
+ *
+ * @param answer - The question and its answer.
+ * @param patientId - The patient MRN asked.
+ * @param found - The studies found for this answer.
+ * @param answeredAt - The timestamp of the answer.
+ * @param manyServers - Whether the fan-out spans more than one server.
+ * @returns The patient audit record.
+ */
+function patientRow_build(
+  answer: QueryAnswer,
+  patientId: string,
+  found: ReadonlyArray<PacsStudy>,
+  answeredAt: string,
+  manyServers: boolean,
+): PacsPatient {
+  const seriesCount: number = found.reduce(
+    (total: number, study: PacsStudy): number => total + study.series.length, 0,
+  );
+  return {
+    patientId,
+    ...(manyServers ? { server: answer.ask.identifier } : {}),
+    ...(found[0]?.patientName ? { patientName: found[0].patientName } : {}),
+    status: answer.result === null ? 'unasked' : (found.length > 0 ? 'found' : 'none'),
+    studyCount: found.length,
+    seriesCount,
+    ...(answer.result === null ? {} : { queryId: answer.result.queryId }),
+    ...(answer.result === null ? {} : {
+      provenance: { replayed: answer.answeredAt !== null, answeredAt },
+    }),
+    ...(answer.error === undefined ? {} : { error: answer.error }),
+  };
+}
+
+/**
  * Unions a fan-out's answers into one model.
  *
  * The studies keep their own identities and paths, each already built
@@ -137,40 +210,17 @@ export function fanoutModel_build(
   let allReplayed: boolean = true;
 
   for (const answer of answers) {
-    const found: PacsStudy[] = answer.result === null ? [] : pacsQueryModel_build(answer.result.decoded, {
-      queryId: answer.result.queryId,
-      vfsPath: answer.result.vfsPath,
-      pacsName: answer.ask.server,
-      expression: criteria_format(answer.ask.criteria),
-    }).studies.map((study: PacsStudy): PacsStudy => (
-      manyServers ? { ...study, server: answer.ask.identifier } : study
-    ));
+    const found: PacsStudy[] = answerStudies_build(answer, manyServers);
     studies.push(...found);
-    if (answer.result !== null && (anchor === null || found.length > 0)) {
-      if (anchor === null || anchor.decoded.json === undefined) anchor = answer.result;
-    }
+    anchor = anchor_pick(anchor, answer.result, found.length > 0);
 
     const answeredAt: string = answer.answeredAt ?? new Date().toISOString();
     if (answer.answeredAt === null) allReplayed = false;
     if (answer.result !== null && (oldest === null || answeredAt < oldest)) oldest = answeredAt;
 
-    if (answer.ask.patientId === undefined) continue;
-    const seriesCount: number = found.reduce(
-      (total: number, study: PacsStudy): number => total + study.series.length, 0,
-    );
-    patients.push({
-      patientId: answer.ask.patientId,
-      ...(manyServers ? { server: answer.ask.identifier } : {}),
-      ...(found[0]?.patientName ? { patientName: found[0].patientName } : {}),
-      status: answer.result === null ? 'unasked' : (found.length > 0 ? 'found' : 'none'),
-      studyCount: found.length,
-      seriesCount,
-      ...(answer.result === null ? {} : { queryId: answer.result.queryId }),
-      ...(answer.result === null ? {} : {
-        provenance: { replayed: answer.answeredAt !== null, answeredAt },
-      }),
-      ...(answer.error === undefined ? {} : { error: answer.error }),
-    });
+    if (answer.ask.patientId !== undefined) {
+      patients.push(patientRow_build(answer, answer.ask.patientId, found, answeredAt, manyServers));
+    }
   }
 
   return {

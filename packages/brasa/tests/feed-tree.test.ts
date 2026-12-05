@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 import { feedTree_render } from '../src/builtins/res/feed.tree.render.js';
+import { diagramTree_walk } from '../src/builtins/res/diagram.tree.js';
 import type { FeedGraph } from '@fnndsc/salsa';
 import { ansi_strip } from '@fnndsc/menu';
 
@@ -82,5 +83,48 @@ describe('feedTree_render collapse', () => {
     expect(out).toContain('pl-dcm2niix_100');
     expect(out).toContain('pl-dcm2niix_104');
     expect(out).not.toContain('×5');
+  });
+
+  it('draws a non-last grouped sibling with ╞═ and a bare hasJoin marker without joinParentIDs', () => {
+    const walk = diagramTree_walk([
+      {
+        memberIDs: [1],
+        pluginName: 'pl-root',
+        functionName: 'pl-root',
+        signalName: 'root',
+        label: 'pl-root_1',
+        multiplicity: 1,
+        hasJoin: false,
+        joinParentIDs: [],
+        arguments: [],
+        children: [
+          {
+            memberIDs: [2, 3],
+            pluginName: 'pl-group',
+            functionName: 'pl-group',
+            signalName: 'group',
+            label: 'pl-group ×2',
+            multiplicity: 2,
+            hasJoin: true,
+            joinParentIDs: [],
+            arguments: [],
+            children: [],
+          },
+          {
+            memberIDs: [4],
+            pluginName: 'pl-tail',
+            functionName: 'pl-tail',
+            signalName: 'tail',
+            label: 'pl-tail_4',
+            multiplicity: 1,
+            hasJoin: false,
+            joinParentIDs: [],
+            arguments: [],
+            children: [],
+          },
+        ],
+      },
+    ], 0);
+    expect(ansi_strip(walk.rendered)).toContain('╞═ pl-group ×2  ⋈');
   });
 });

@@ -74,6 +74,49 @@ function parameter_project(row: PluginParameterData): PluginParameter {
 }
 
 /**
+ * Projects optional non-empty authoring strings from wire plugin data in
+ * their original wire property evaluation order.
+ *
+ * @param data - Wire metadata of the found plugin.
+ * @returns Optional string fields present on the plugin.
+ */
+function pluginOptionalMetadata_project(
+  data: PluginFound['data'],
+): Partial<Pick<PluginInfoModel, 'title' | 'description' | 'authors' | 'documentation' | 'category'>> {
+  return {
+    ...(typeof data.title !== 'string' || data.title === '' ? {} : { title: data.title }),
+    ...(typeof data.description !== 'string' || data.description === '' ? {} : { description: data.description }),
+    ...(typeof data.authors !== 'string' || data.authors === '' ? {} : { authors: data.authors }),
+    ...(typeof data.documentation !== 'string' || data.documentation === '' ? {} : { documentation: data.documentation }),
+    ...(typeof data.category !== 'string' || data.category === '' ? {} : { category: data.category }),
+  };
+}
+
+/**
+ * Projects a found plugin's wire data and drained parameters into a {@link PluginInfoModel}.
+ *
+ * @param data - Wire metadata of the found plugin.
+ * @param specifier - Requested plugin identity.
+ * @param rows - Drained parameter rows.
+ * @returns The projected plugin info model.
+ */
+function pluginData_project(
+  data: PluginFound['data'],
+  specifier: PluginSpecifier,
+  rows: PluginParameterData[],
+): PluginInfoModel {
+  return {
+    ...(typeof data.id === 'number' ? { id: data.id } : {}),
+    name: data.name ?? specifier.name,
+    version: data.version ?? specifier.version,
+    type: data.type ?? 'ds',
+    ...pluginOptionalMetadata_project(data),
+    parameters: rows.map(parameter_project),
+    command: specifier.command,
+  };
+}
+
+/**
  * Reads one registered plugin whole: its identity, its authoring facts, and
  * every parameter it declares.
  *
@@ -99,20 +142,7 @@ export async function pluginInfo_build(
   }
 
   const rows: PluginParameterData[] = await pluginParameters_drain(found.handle);
-  const data = found.data;
-  return Ok({
-    ...(typeof data.id === 'number' ? { id: data.id } : {}),
-    name: data.name ?? specifier.name,
-    version: data.version ?? specifier.version,
-    type: data.type ?? 'ds',
-    ...(typeof data.title !== 'string' || data.title === '' ? {} : { title: data.title }),
-    ...(typeof data.description !== 'string' || data.description === '' ? {} : { description: data.description }),
-    ...(typeof data.authors !== 'string' || data.authors === '' ? {} : { authors: data.authors }),
-    ...(typeof data.documentation !== 'string' || data.documentation === '' ? {} : { documentation: data.documentation }),
-    ...(typeof data.category !== 'string' || data.category === '' ? {} : { category: data.category }),
-    parameters: rows.map(parameter_project),
-    command: specifier.command,
-  });
+  return Ok(pluginData_project(found.data, specifier, rows));
 }
 
 /** Column widths of the rendered parameter table. */

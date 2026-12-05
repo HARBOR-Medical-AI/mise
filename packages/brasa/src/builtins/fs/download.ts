@@ -74,6 +74,103 @@ interface DeliveryTarget {
 }
 
 /**
+ * Appends a directory's listed delivery rows and any refused rows for a surface with a local filesystem.
+ *
+ * @param source - The resolved directory path in the store.
+ * @param listed - The directory's delivery rows and refused entries.
+ * @param targets - The delivery target accumulator.
+ * @param refusedRows - The refused row message accumulator.
+ */
+function directoryTargets_append(
+  source: string,
+  listed: DeliveryRows,
+  targets: DeliveryTarget[],
+  refusedRows: string[],
+): void {
+  for (const refused of listed.refused) refusedRows.push(chalk.red(`  ${refused.remote}: refused: ${refused.reason}`));
+  for (const row of listed.rows) {
+    targets.push({
+      path: row.path,
+      // Keep the tree: a surface with directories reproduces the shape under the destination, by each row's
+      // name inside the folder (the surface places it itself).
+      filename: row.relative,
+      ...(typeof row.size === 'number' ? { size: row.size } : {}),
+      source,
+    });
+  }
+}
+
+/**
+ * Builds the error envelope when archiving a directory for a browser surface fails.
+ *
+ * @param source - The directory that could not be archived.
+ * @returns The error envelope with any stack reasons.
+ */
+function archiveFailure_answer(source: string): CommandEnvelope {
+  exitCode_set(1);
+  const reasons: string = errorStack.stack_getAll?.()
+    .map((entry: unknown): string =>
+      typeof entry === 'string' ? entry : ((entry as { /** Error message. */ message?: string }).message ?? String(entry)))
+    .join('\n  ') ?? '';
+  return envelope_error('', undefined,
+    `${chalk.red(`download: could not archive ${source}.`)}\n${reasons ? `  ${chalk.red(reasons)}\n` : ''}`);
+}
+
+/**
+ * Builds the `fileDeliver` request payload for one delivery target.
+ *
+ * @param target - The delivery target.
+ * @param filename - The destination filename.
+ * @param destination - The destination path from the command line.
+ * @returns The request object for `surface.fileDeliver`.
+ */
+function deliveryRequest_build(
+  target: DeliveryTarget,
+  filename: string,
+  destination: string,
+): Parameters<Surface['fileDeliver']>[0] {
+  return {
+    path: target.path,
+    filename,
+    destination,
+    ...(target.size !== undefined ? { size: target.size } : {}),
+    ...(target.source !== undefined ? { source: target.source } : {}),
+  };
+}
+
+/**
+ * Formats a failed file delivery line.
+ *
+ * @param filename - The file that failed to deliver.
+ * @param error - What `fileDeliver` threw.
+ * @returns The formatted red error line.
+ */
+function deliveryError_format(filename: string, error: unknown): string {
+  const reason: string = error instanceof Error ? error.message : String(error);
+  return chalk.red(`  ${filename}: ${reason}`);
+}
+
+/**
+ * Builds the final envelope summarising surface file deliveries and failures.
+ *
+ * @param delivered - Formatted lines for delivered files.
+ * @param failed - Formatted lines for refused or failed files.
+ * @returns The ok or error command envelope.
+ */
+function deliverySummary_answer(delivered: readonly string[], failed: readonly string[]): CommandEnvelope {
+  let rendered: string = '\n';
+  if (failed.length === 0) {
+    rendered += `${chalk.green(`✓ Delivered ${String(delivered.length)} file(s)`)}\n`;
+  } else {
+    rendered += `${chalk.yellow(`⚠ Delivered ${String(delivered.length)} file(s), ${String(failed.length)} failed`)}\n`;
+    exitCode_set(1);
+  }
+  rendered += [...delivered, ...failed].join('\n');
+  if (delivered.length > 0 || failed.length > 0) rendered += '\n';
+  return failed.length === 0 ? envelope_ok(rendered) : envelope_error(rendered, undefined, '');
+}
+
+/**
  * Hands each requested file to the surface, for a session whose engine runs
  * somewhere its operator is not.
  *
@@ -120,30 +217,12 @@ async function surfaceDownload_run(
 
     if (surface.capabilities.localFilesystem) {
       const listed: DeliveryRows = await deliveryRows_list(source);
-      for (const refused of listed.refused) refusedRows.push(chalk.red(`  ${refused.remote}: refused: ${refused.reason}`));
-      for (const row of listed.rows) {
-        targets.push({
-          path: row.path,
-          // Keep the tree: a surface with directories reproduces the shape under the destination, by each row's
-          // name inside the folder (the surface places it itself).
-          filename: row.relative,
-          ...(typeof row.size === 'number' ? { size: row.size } : {}),
-          source,
-        });
-      }
+      directoryTargets_append(source, listed, targets, refusedRows);
       continue;
     }
 
     const archived: ArchiveResult | null = await directory_archive(source);
-    if (!archived) {
-      exitCode_set(1);
-      const reasons: string = errorStack.stack_getAll?.()
-        .map((entry: unknown): string =>
-          typeof entry === 'string' ? entry : ((entry as { message?: string }).message ?? String(entry)))
-        .join('\n  ') ?? '';
-      return envelope_error('', undefined,
-        `${chalk.red(`download: could not archive ${source}.`)}\n${reasons ? `  ${chalk.red(reasons)}\n` : ''}`);
-    }
+    if (!archived) return archiveFailure_answer(source);
     targets.push(archived);
   }
 
@@ -160,30 +239,14 @@ async function surfaceDownload_run(
     }
     named.add(filename);
     try {
-      const result: FileDeliverResult = await surface.fileDeliver({
-        path: target.path,
-        filename,
-        destination,
-        ...(target.size !== undefined ? { size: target.size } : {}),
-        ...(target.source !== undefined ? { source: target.source } : {}),
-      });
+      const result: FileDeliverResult = await surface.fileDeliver(deliveryRequest_build(target, filename, destination));
       delivered.push(`${chalk.gray(`  ${filename} → ${result.location}`)} ${chalk.gray(`(${transferBytes_format(result.bytes)})`)}`);
     } catch (error: unknown) {
-      const reason: string = error instanceof Error ? error.message : String(error);
-      failed.push(`${chalk.red(`  ${filename}: ${reason}`)}`);
+      failed.push(deliveryError_format(filename, error));
     }
   }
 
-  let rendered: string = '\n';
-  if (failed.length === 0) {
-    rendered += `${chalk.green(`✓ Delivered ${delivered.length} file(s)`)}\n`;
-  } else {
-    rendered += `${chalk.yellow(`⚠ Delivered ${delivered.length} file(s), ${failed.length} failed`)}\n`;
-    exitCode_set(1);
-  }
-  rendered += [...delivered, ...failed].join('\n');
-  if (delivered.length > 0 || failed.length > 0) rendered += '\n';
-  return failed.length === 0 ? envelope_ok(rendered) : envelope_error(rendered, undefined, '');
+  return deliverySummary_answer(delivered, failed);
 }
 
 /** What a `download` line may hold: ChRIS paths (a wildcard matches them), then one place on this machine. */

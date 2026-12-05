@@ -297,6 +297,60 @@ describe('dcm tags on a folder', () => {
     expect(envelope.model).toMatchObject({ data: { read: 1, of: 2, refused: ['/f/0001-x.dcm'] } });
   });
 
+  it('truncates >3 refused files, counts hidden varying tags, and formats plural varying tags with 1 distinct value and 0 missing', async () => {
+    mockFolderList.mockResolvedValue(ok({ files: files(5), order: 'filename' }));
+    mockHeaderGet
+      .mockResolvedValueOnce(err())
+      .mockResolvedValueOnce(err())
+      .mockResolvedValueOnce(err())
+      .mockResolvedValueOnce(err())
+      .mockResolvedValueOnce(ok({ tags: [] }));
+    mockSummarize.mockReturnValue({
+      constant: [],
+      varying: [
+        {
+          tag: '(0020,0013)',
+          name: 'InstanceNumber',
+          vr: 'IS',
+          group: 'image',
+          phi: false,
+          distinct: 1,
+          first: '1',
+          last: '1',
+          values: [{ path: '/f/0005-x.dcm', value: '1' }],
+        },
+        {
+          tag: '(0020,0032)',
+          name: 'ImagePositionPatient',
+          vr: 'DS',
+          group: 'image',
+          phi: false,
+          distinct: 2,
+          first: '0\\0\\0',
+          last: '0\\0\\1',
+          values: [{ path: '/f/0005-x.dcm', value: '0\\0\\0' }],
+        },
+        {
+          tag: '(0009,1001)',
+          name: 'PrivateCreator',
+          vr: 'LO',
+          group: 'private',
+          phi: false,
+          distinct: 2,
+          first: 'A',
+          last: 'B',
+          values: [{ path: '/f/0005-x.dcm', value: 'A' }],
+        },
+      ],
+    });
+    const envelope: CommandEnvelope = await dcm_words(['tags', '/f']);
+    expect(envelope.rendered).toContain('REFUSED 4');
+    expect(envelope.rendered).toContain(', …');
+    expect(envelope.rendered).toContain('2 tags');
+    expect(envelope.rendered).toContain('(1 distinct)');
+    expect(envelope.rendered).toContain('1 meta/private tag hidden');
+  });
+
   it('fails when the folder is empty of DICOM, unlistable, or nothing could be read', async () => {
     mockFolderList.mockResolvedValue(ok({ files: [], order: 'unknown' }));
     expect((await dcm_words(['tags', '/f'])).status).toBe('error');

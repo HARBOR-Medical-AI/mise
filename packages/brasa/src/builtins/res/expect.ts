@@ -82,6 +82,51 @@ export interface ExpectVerdict {
 
 
 /**
+ * Evaluates a numeric ordering predicate (`gt`, `gte`, `lt`, `lte`).
+ *
+ * @param got - The value the session answered.
+ * @param predicate - The numeric predicate.
+ * @param wanted - The value the claim asked for.
+ * @returns Whether the claim holds, or a refusal when either side is not a number.
+ */
+function numericClaim_holds(
+  got: string,
+  predicate: string,
+  wanted: string,
+): { /** Whether the claim held. */ held: boolean } | { /** Refusal message. */ refusal: string } {
+  const left: number = Number(got);
+  const right: number = Number(wanted);
+  if (Number.isNaN(left) || Number.isNaN(right)) {
+    return { refusal: `${predicate} compares numbers, and "${Number.isNaN(left) ? got : wanted}" is not one` };
+  }
+  if (predicate === 'gt') return { held: left > right };
+  if (predicate === 'gte') return { held: left >= right };
+  if (predicate === 'lt') return { held: left < right };
+  return { held: left <= right };
+}
+
+/**
+ * Evaluates an equality predicate (`eq`, `ne`), comparing numerically when both sides parse as numbers.
+ *
+ * @param got - The value the session answered.
+ * @param predicate - Either `'eq'` or `'ne'`.
+ * @param wanted - The value the claim asked for.
+ * @returns Whether the equality or inequality holds.
+ */
+function equalityClaim_holds(
+  got: string,
+  predicate: 'eq' | 'ne',
+  wanted: string,
+): { /** Whether the claim held. */ held: boolean } {
+  // A count read back as text and a count written as a number are the same
+  // claim: 14 and "14" must not disagree because one came from a table.
+  const numeric: boolean = got.trim() !== '' && wanted.trim() !== ''
+    && !Number.isNaN(Number(got)) && !Number.isNaN(Number(wanted));
+  const same: boolean = numeric ? Number(got) === Number(wanted) : got === wanted;
+  return { held: predicate === 'eq' ? same : !same };
+}
+
+/**
  * Compares what was found against what was wanted.
  *
  * @param got - The value the session answered.
@@ -93,28 +138,9 @@ export function claim_holds(
   got: string,
   predicate: string,
   wanted: string,
-): { held: boolean } | { refusal: string } {
-  if (NUMERIC_PREDICATES.has(predicate)) {
-    const left: number = Number(got);
-    const right: number = Number(wanted);
-    if (Number.isNaN(left) || Number.isNaN(right)) {
-      return { refusal: `${predicate} compares numbers, and "${Number.isNaN(left) ? got : wanted}" is not one` };
-    }
-    if (predicate === 'gt') return { held: left > right };
-    if (predicate === 'gte') return { held: left >= right };
-    if (predicate === 'lt') return { held: left < right };
-    return { held: left <= right };
-  }
-
-  if (predicate === 'eq' || predicate === 'ne') {
-    // A count read back as text and a count written as a number are the same
-    // claim: 14 and "14" must not disagree because one came from a table.
-    const numeric: boolean = got.trim() !== '' && wanted.trim() !== ''
-      && !Number.isNaN(Number(got)) && !Number.isNaN(Number(wanted));
-    const same: boolean = numeric ? Number(got) === Number(wanted) : got === wanted;
-    return { held: predicate === 'eq' ? same : !same };
-  }
-
+): { /** Whether the claim held. */ held: boolean } | { /** Refusal message. */ refusal: string } {
+  if (NUMERIC_PREDICATES.has(predicate)) return numericClaim_holds(got, predicate, wanted);
+  if (predicate === 'eq' || predicate === 'ne') return equalityClaim_holds(got, predicate, wanted);
   if (predicate === 'contains') return { held: got.includes(wanted) };
   if (predicate === 'notContains') return { held: !got.includes(wanted) };
 
@@ -494,6 +520,44 @@ function expectVerdict_answer(
 }
 
 /**
+ * Enables foreground cancellation when a positive `--within` deadline is active.
+ *
+ * @param deadlineMs - The deadline in milliseconds.
+ * @returns The active abort signal, or undefined when not waiting.
+ */
+function cancellationSignal_take(deadlineMs: number): AbortSignal | undefined {
+  if (deadlineMs <= 0) return undefined;
+  commandCancellation_enable();
+  return commandCancellation_signalGet();
+}
+
+/**
+ * Builds the subject read request for a single poll iteration.
+ *
+ * @param target - Optional target operand from the plan.
+ * @param property - Subject property to read.
+ * @param words - Subject words from the plan.
+ * @param matching - Optional `--matching` filter captured before the loop.
+ * @param deep - Whether `--deep` is set on the claim.
+ * @returns A fresh read request payload for `answering.read`.
+ */
+function readRequest_build(
+  target: string | undefined,
+  property: string,
+  words: string[],
+  matching: string | undefined,
+  deep: boolean,
+): Parameters<ExpectPlan['answering']['read']>[0] {
+  return {
+    ...(target !== undefined ? { target } : {}),
+    property,
+    words,
+    ...(matching !== undefined ? { matching } : {}),
+    deep,
+  };
+}
+
+/**
  * Checks a claim, asking again until it holds or `--within` runs out.
  *
  * @param asked - The claim as the line made it.
@@ -505,24 +569,16 @@ async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
   const { target, property, words, predicate, wanted, deadlineMs, answering } = plan;
   const matching: string | undefined = asked.matching;
   const started: number = Date.now();
-  if (deadlineMs > 0) commandCancellation_enable();
-  const signal: AbortSignal | undefined = deadlineMs > 0 ? commandCancellation_signalGet() : undefined;
+  const signal: AbortSignal | undefined = cancellationSignal_take(deadlineMs);
 
   let reading: ExpectReading = { got: null };
   let outcome: ClaimOutcome = { held: false };
 
   for (;;) {
-    reading = await answering.read({
-      ...(target !== undefined ? { target } : {}),
-      property,
-      words,
-      ...(matching !== undefined ? { matching } : {}),
-      deep: asked.deep,
-    });
+    reading = await answering.read(readRequest_build(target, property, words, matching, asked.deep));
     if (reading.got !== null) {
       outcome = claim_holds(reading.got, predicate, wanted);
-      if ('refusal' in outcome) break;
-      if (outcome.held) break;
+      if ('refusal' in outcome || outcome.held) break;
     }
     const elapsed: number = Date.now() - started;
     if (elapsed >= deadlineMs) break;

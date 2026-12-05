@@ -100,6 +100,33 @@ const GROUP_TITLES: Readonly<Record<SyncGroup, string>> = {
 };
 
 /**
+ * Builds the options record passed to salsa's plugin registration functions.
+ *
+ * @param parsed - The parsed command arguments.
+ * @returns The plugin add options.
+ */
+function pluginAddOptions_build(parsed: ParsedArgs): {
+  /** Compute resources. */
+  compute?: string;
+  /** Store URL. */
+  store: string;
+  /** Admin username. */
+  adminUser?: string;
+  /** Admin password. */
+  adminPassword?: string;
+  /** Public repository URL. */
+  publicRepo?: string;
+} {
+  return {
+    ...(typeof parsed['compute'] === 'string' ? { compute: parsed['compute'] } : {}),
+    store: typeof parsed['store'] === 'string' ? parsed['store'] : storeUrl_get(),
+    ...(typeof parsed['adminUser'] === 'string' ? { adminUser: parsed['adminUser'] } : {}),
+    ...(typeof parsed['adminPassword'] === 'string' ? { adminPassword: parsed['adminPassword'] } : {}),
+    ...(typeof parsed['publicRepo'] === 'string' ? { publicRepo: parsed['publicRepo'] } : {}),
+  };
+}
+
+/**
  * `plugin add <name|image|url>` and `plugin add --json <file>`.
  *
  * @param parsed - The parsed words (`_[0]` is `add`).
@@ -120,13 +147,7 @@ export async function pluginAdd_run(parsed: ParsedArgs, words: readonly string[]
   errorStack.stack_clear();
   const lines: string[] = [];
   const note = (line: string): void => { lines.push(line); };
-  const options = {
-    ...(typeof parsed['compute'] === 'string' ? { compute: parsed['compute'] } : {}),
-    store: typeof parsed['store'] === 'string' ? parsed['store'] : storeUrl_get(),
-    ...(typeof parsed['adminUser'] === 'string' ? { adminUser: parsed['adminUser'] } : {}),
-    ...(typeof parsed['adminPassword'] === 'string' ? { adminPassword: parsed['adminPassword'] } : {}),
-    ...(typeof parsed['publicRepo'] === 'string' ? { publicRepo: parsed['publicRepo'] } : {}),
-  };
+  const options = pluginAddOptions_build(parsed);
 
   const salsa: Salsa = await salsa_load();
   let result: PluginAddResult;
@@ -160,6 +181,90 @@ export async function plugin_addInteractive(parsed: ParsedArgs): Promise<Command
 }
 
 /**
+ * Prints a single plugin upload outcome line during `plugin sync`.
+ *
+ * @param result - The upload outcome for one plugin entry.
+ */
+function syncNote_print(result: SyncResult): void {
+  sink_dataLine(result.ok
+    ? `${chalk.green('added')}  ${result.name} ${result.version}`
+    : `${chalk.red('failed')} ${result.name} ${result.version}: ${result.reason ?? 'no reason given'}`);
+}
+
+/**
+ * Builds the final command envelope for an applied `plugin sync` receipt.
+ *
+ * @param plan - The sync plan.
+ * @param receipt - The receipt returned by `syncPlan_apply`.
+ * @returns The command envelope with the `plugin.sync` model attached.
+ */
+function syncReceipt_answer(plan: SyncPlan, receipt: SyncReceipt): CommandEnvelope {
+  const summary: string = `${String(receipt.added)} added, ${String(receipt.skipped)} skipped, ${String(receipt.reported)} reported, ${String(receipt.failed)} failed.`;
+  if (receipt.stopped) {
+    exitCode_set(1);
+    return envelopeModel_attach(
+      envelope_error(`${chalk.yellow(`Stopped: ${summary} ${String(receipt.unsent)} never sent; what was added stays, and a rerun continues from it.`)}\n`, undefined, ''),
+      syncModel_build(plan, receipt));
+  }
+  if (receipt.failed > 0) {
+    exitCode_set(1);
+    const failedNames: string = receipt.results.filter((r: SyncResult): boolean => !r.ok).map((r: SyncResult): string => `${r.name} ${r.version}`).join(', ');
+    return envelopeModel_attach(
+      envelope_error(`${chalk.red(summary)}\n`, undefined, `${chalk.red(`Not registered: ${failedNames}`)}\n`),
+      syncModel_build(plan, receipt));
+  }
+  return envelope_ok(`${chalk.green(summary)}\n`, syncModel_build(plan, receipt));
+}
+
+/**
+ * Builds the `plugin sync` envelope when no registration is performed (`--plan` or 0 additions).
+ *
+ * @param plan - The computed sync plan.
+ * @param planText - Rendered plan text.
+ * @param addsCount - Number of plugins scheduled to be added.
+ * @returns The ok envelope carrying the plan model.
+ */
+function planOnly_answer(plan: SyncPlan, planText: string, addsCount: number): CommandEnvelope {
+  const closing: string = addsCount === 0
+    ? `${chalk.green('Nothing to add.')}\n`
+    : `${chalk.cyan(`--plan: ${String(addsCount)} to add; nothing was registered.`)}\n`;
+  return envelope_ok(`${planText}${closing}`, syncModel_build(plan));
+}
+
+/**
+ * Formats the confirmation prompt before registering plugins from a sync plan.
+ *
+ * @param plan - The computed sync plan.
+ * @param addsCount - Number of plugins to register.
+ * @returns The confirmation question text.
+ */
+function syncQuestion_build(plan: SyncPlan, addsCount: number): string {
+  return `Register ${String(addsCount)} plugin${addsCount === 1 ? '' : 's'} from ${plan.label} on ${plan.computes.join(', ')}? Nothing already here is changed or deleted. [y/N]`;
+}
+
+/**
+ * Fails a verb using the top error stack message or a fallback.
+ *
+ * @param prefix - Prefix prepended to the message.
+ * @param fallback - Message used when the error stack is empty.
+ * @returns The error envelope.
+ */
+function stackError_fail(prefix: string, fallback: string): CommandEnvelope {
+  const detail: string = errorStack.stack_pop()?.message ?? fallback;
+  return verb_fail(prefix === '' ? detail : `${prefix}${detail}`);
+}
+
+/**
+ * Reads the optional `--compute` string from parsed arguments.
+ *
+ * @param parsed - The parsed command arguments.
+ * @returns The compute option string when provided, else `undefined`.
+ */
+function computeOption_read(parsed: ParsedArgs): string | undefined {
+  return typeof parsed['compute'] === 'string' ? parsed['compute'] : undefined;
+}
+
+/**
  * `plugin sync [source] [--ref <ref>] [--plan] [--yes] [--compute a,b]`.
  *
  * @param parsed - The parsed words (`_[0]` is `sync`).
@@ -185,10 +290,10 @@ export async function pluginSync_run(parsed: ParsedArgs, words: readonly string[
   const hostRefused: string | null = hostSource_refusal('plugin sync', source);
   if (hostRefused !== null) return verb_fail(hostRefused);
   const index: Result<PluginIndex> = await pluginIndex_load(source);
-  if (!index.ok) return verb_fail(errorStack.stack_pop()?.message ?? 'plugin sync: the index could not be read.');
+  if (!index.ok) return stackError_fail('', 'plugin sync: the index could not be read.');
 
-  const computes: Result<string[]> = await computeNames_resolve(typeof parsed['compute'] === 'string' ? parsed['compute'] : undefined);
-  if (!computes.ok) return verb_fail(`plugin sync: ${errorStack.stack_pop()?.message ?? 'no compute resources'}`);
+  const computes: Result<string[]> = await computeNames_resolve(computeOption_read(parsed));
+  if (!computes.ok) return stackError_fail('plugin sync: ', 'no compute resources');
 
   let plan: SyncPlan;
   try {
@@ -199,8 +304,7 @@ export async function pluginSync_run(parsed: ParsedArgs, words: readonly string[
   const planText: string = syncPlan_render(plan);
   const adds: SyncPlanEntry[] = syncPlanAdds_list(plan);
   if (parsed['plan'] === true || adds.length === 0) {
-    const closing: string = adds.length === 0 ? `${chalk.green('Nothing to add.')}\n` : `${chalk.cyan(`--plan: ${adds.length} to add; nothing was registered.`)}\n`;
-    return envelope_ok(`${planText}${closing}`, syncModel_build(plan));
+    return planOnly_answer(plan, planText, adds.length);
   }
 
   const access: Result<void> = await localAccount_adminAccessEnsure();
@@ -213,32 +317,46 @@ export async function pluginSync_run(parsed: ParsedArgs, words: readonly string[
   }
 
   sink_dataLine(planText.replace(/\n$/, ''));
-  const question: string = `Register ${adds.length} plugin${adds.length === 1 ? '' : 's'} from ${plan.label} on ${plan.computes.join(', ')}? Nothing already here is changed or deleted. [y/N]`;
+  const question: string = syncQuestion_build(plan, adds.length);
   if (parsed['yes'] !== true && !await repl_confirm(question)) {
     return envelope_ok(`${chalk.yellow('No: nothing was registered.')}\n`, syncModel_build(plan));
   }
 
   commandCancellation_enable();
-  const receipt: SyncReceipt = await syncPlan_apply(plan, seams, (result: SyncResult): void => {
-    sink_dataLine(result.ok
-      ? `${chalk.green('added')}  ${result.name} ${result.version}`
-      : `${chalk.red('failed')} ${result.name} ${result.version}: ${result.reason ?? 'no reason given'}`);
-  }, commandCancellation_signalGet());
-  const summary: string = `${receipt.added} added, ${receipt.skipped} skipped, ${receipt.reported} reported, ${receipt.failed} failed.`;
-  if (receipt.stopped) {
+  const receipt: SyncReceipt = await syncPlan_apply(plan, seams, syncNote_print, commandCancellation_signalGet());
+  return syncReceipt_answer(plan, receipt);
+}
+
+/**
+ * Reads the optional `--ref` string from parsed arguments.
+ *
+ * @param parsed - The parsed command arguments.
+ * @returns The ref string when provided, else `undefined`.
+ */
+function validateRef_read(parsed: ParsedArgs): string | undefined {
+  return typeof parsed['ref'] === 'string' ? parsed['ref'] : undefined;
+}
+
+/**
+ * Builds the command envelope for a completed validation report.
+ *
+ * @param report - The validation report.
+ * @returns The envelope carrying rendered report text and `plugin.validate` model.
+ */
+function validateOutcome_answer(report: ValidateReport): CommandEnvelope {
+  const data: PluginValidateModel = {
+    ...report,
+    rules: report.rules.map((r: ValidateRuleState): ValidateRuleState => ({ ...r })),
+  };
+  const model: EnvelopeModel = {
+    kind: PLUGIN_VALIDATE_MODEL_KIND,
+    data,
+  };
+  if (!report.ok) {
     exitCode_set(1);
-    return envelopeModel_attach(
-      envelope_error(`${chalk.yellow(`Stopped: ${summary} ${receipt.unsent} never sent; what was added stays, and a rerun continues from it.`)}\n`, undefined, ''),
-      syncModel_build(plan, receipt));
+    return envelopeModel_attach(envelope_error(validateReport_render(report)), model);
   }
-  if (receipt.failed > 0) {
-    exitCode_set(1);
-    const failedNames: string = receipt.results.filter((r: SyncResult): boolean => !r.ok).map((r: SyncResult): string => `${r.name} ${r.version}`).join(', ');
-    return envelopeModel_attach(
-      envelope_error(`${chalk.red(summary)}\n`, undefined, `${chalk.red(`Not registered: ${failedNames}`)}\n`),
-      syncModel_build(plan, receipt));
-  }
-  return envelope_ok(`${chalk.green(summary)}\n`, syncModel_build(plan, receipt));
+  return envelope_ok(validateReport_render(report), model);
 }
 
 /**
@@ -259,7 +377,7 @@ export async function pluginValidate_run(parsed: ParsedArgs, fetcher: typeof fet
   errorStack.stack_clear();
   const salsa: Salsa = await salsa_load();
   const { pluginIndex_load, pluginIndex_validate, pluginIndexSource_parse }: Salsa = salsa;
-  const ref: string | undefined = typeof parsed['ref'] === 'string' ? parsed['ref'] : undefined;
+  const ref: string | undefined = validateRef_read(parsed);
   const single: boolean = word.endsWith('.json');
   const source: PluginIndexSource | null = single ? null : await sourcePath_resolve(pluginIndexSource_parse(word, 'host', ref));
   const hostRefused: string | null = source === null ? null : hostSource_refusal('plugin validate', source);
@@ -274,12 +392,7 @@ export async function pluginValidate_run(parsed: ParsedArgs, fetcher: typeof fet
   } catch (error: unknown) {
     return verb_fail(`plugin validate: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const model: { kind: typeof PLUGIN_VALIDATE_MODEL_KIND; data: PluginValidateModel } = { kind: PLUGIN_VALIDATE_MODEL_KIND, data: { ...report, rules: report.rules.map((r: ValidateRuleState): ValidateRuleState => ({ ...r })) } };
-  if (!report.ok) {
-    exitCode_set(1);
-    return envelopeModel_attach(envelope_error(validateReport_render(report)), model);
-  }
-  return envelope_ok(validateReport_render(report), model);
+  return validateOutcome_answer(report);
 }
 
 /**

@@ -7,6 +7,7 @@ const mockPlanBuild = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockApply = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockAdmin = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockValidate = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockAdd = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockAddJson = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockFileContent = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 
@@ -14,7 +15,7 @@ jest.unstable_mockModule('@fnndsc/salsa', () => ({
   computeNames_resolve: mockComputes,
   fileContent_get: mockFileContent,
   localAccount_adminAccessEnsure: mockAdmin,
-  plugin_add: jest.fn(),
+  plugin_add: mockAdd,
   plugin_addJson: mockAddJson,
   pluginIndex_load: mockIndexLoad,
   pluginIndex_validate: mockValidate,
@@ -167,10 +168,18 @@ describe('plugin sync', () => {
     mockIndexLoad.mockResolvedValueOnce({ ok: false });
     mockPop.mockReturnValueOnce({ message: 'plugin index x: HTTP 404' });
     expect((await verbs.pluginSync_run({ _: ['sync'] }, ['sync'])).renderedErr).toContain('HTTP 404');
+    mockIndexLoad.mockResolvedValueOnce({ ok: false });
+    mockPop.mockReturnValueOnce(undefined);
+    expect((await verbs.pluginSync_run({ _: ['sync'] }, ['sync'])).renderedErr).toContain('the index could not be read');
     mockComputes.mockResolvedValueOnce({ ok: false });
     expect((await verbs.pluginSync_run({ _: ['sync'], compute: 'zz' }, ['sync'])).renderedErr).toContain('plugin sync:');
     mockPlanBuild.mockRejectedValueOnce(new Error('Not connected'));
     expect((await verbs.pluginSync_run({ _: ['sync'] }, ['sync'])).renderedErr).toContain('this CUBE could not be read: Not connected');
+    mockPlanBuild.mockRejectedValueOnce('raw sync fault');
+    expect((await verbs.pluginSync_run({ _: ['sync'] }, ['sync'])).renderedErr).toContain('this CUBE could not be read: raw sync fault');
+    mockPlanBuild.mockResolvedValueOnce({ ...PLAN, entries: [PLAN.entries[0]!] });
+    mockConfirm.mockResolvedValueOnce(false);
+    expect((await verbs.pluginSync_run({ _: ['sync'] }, ['sync'])).rendered).toContain('No: nothing was registered.');
     expect((await verbs.pluginSync_run({ _: ['sync', ' '] }, ['sync'])).renderedErr).toContain('no index to read');
   });
 });
@@ -207,6 +216,9 @@ describe('plugin validate', () => {
     expect((await verbs.pluginValidate_run({ _: ['validate', '/nonexistent/pl-x.json'] })).renderedErr).toContain('could not read');
     mockValidate.mockRejectedValueOnce(new Error("the index's schema does not compile"));
     expect((await verbs.pluginValidate_run({ _: ['validate', 'FNNDSC/chris-plugins'] })).renderedErr).toContain('does not compile');
+    mockValidate.mockRejectedValueOnce('raw validate fault');
+    expect((await verbs.pluginValidate_run({ _: ['validate', 'FNNDSC/chris-plugins'], ref: 'v2' })).renderedErr).toContain('raw validate fault');
+    expect((await verbs.pluginValidate_run({ _: ['validate', '   '] })).renderedErr).toContain('could not read');
   });
 });
 
@@ -254,6 +266,8 @@ describe('plugin add --json', () => {
     expect(env.rendered).toContain('Registered pl-x 1.');
     mockFileContent.mockResolvedValue({ ok: false });
     expect((await verbs.pluginAdd_run({ _: ['add'], json: 'cube:/x.json' }, ['add'])).renderedErr).toContain('could not read');
+    mockAdd.mockResolvedValueOnce({ outcome: 'installed', name: 'pl-x', version: '1' });
+    await verbs.pluginAdd_run({ _: ['add', 'pl-x'], adminUser: 'chris', adminPassword: 'secret' }, ['add', 'pl-x']);
   });
 });
 

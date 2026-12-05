@@ -62,6 +62,100 @@ export async function pacsServer_resolve(override?: string | null): Promise<stri
 }
 
 /**
+ * Builds one `PACSSeriesInfo` from a raw series object when it has a UID and matches the series filter.
+ *
+ * @param seriesObj - Decoded series object.
+ * @param context - Study and query metadata plus optional series UID filter.
+ * @param context.queryLabel - Label of the parent query folder.
+ * @param context.studyLabel - Sanitized study description.
+ * @param context.studyUID - StudyInstanceUID.
+ * @param context.pacsName - Resolved PACS retrieve AE title or fallback.
+ * @param context.targetSeriesUID - Series UID filter, or null.
+ * @returns The series info, or null when skipped.
+ */
+function seriesInfo_build(
+  seriesObj: Record<string, unknown>,
+  context: {
+    /** Query label. */
+    queryLabel: string;
+    /** Study label. */
+    studyLabel: string;
+    /** Study Instance UID. */
+    studyUID: string;
+    /** PACS retrieve AE title or fallback. */
+    pacsName: string;
+    /** Optional series UID filter. */
+    targetSeriesUID: string | null;
+  },
+): PACSSeriesInfo | null {
+  const seriesUID: string = tag_extractValue(seriesObj.SeriesInstanceUID ?? seriesObj.uid);
+  if (!seriesUID) return null;
+  if (context.targetSeriesUID && seriesUID !== context.targetSeriesUID) return null;
+
+  const seriesLabel: string = tag_extractValue(seriesObj.SeriesDescription ?? 'Series').replace(/[\s/]/g, '_');
+  const expectedFiles: number = Number(tag_extractValue(seriesObj.NumberOfSeriesRelatedInstances ?? '0')) || 0;
+
+  return {
+    label: `${context.queryLabel}|${context.studyLabel}|${seriesLabel}`,
+    seriesLabel,
+    studyLabel: context.studyLabel,
+    queryLabel: context.queryLabel,
+    seriesUID,
+    studyUID: context.studyUID,
+    pacsName: context.pacsName,
+    expectedFiles,
+  };
+}
+
+/**
+ * Appends matching series from one decoded study object into `infos`.
+ *
+ * @param studyObj - Decoded study object.
+ * @param scope - Query label, fallback PACS name, and optional study/series UID filters.
+ * @param scope.queryLabel - Label of the parent query folder.
+ * @param scope.fallbackPacsName - PACS identifier when RetrieveAETitle is absent.
+ * @param scope.targetStudyUID - Study UID filter, or null.
+ * @param scope.targetSeriesUID - Series UID filter, or null.
+ * @param infos - Output list of collected series info records.
+ */
+function studySeries_collect(
+  studyObj: Record<string, unknown>,
+  scope: {
+    /** Query label. */
+    queryLabel: string;
+    /** Fallback PACS name. */
+    fallbackPacsName: string;
+    /** Optional study UID filter. */
+    targetStudyUID: string | null;
+    /** Optional series UID filter. */
+    targetSeriesUID: string | null;
+  },
+  infos: PACSSeriesInfo[],
+): void {
+  const studyUID: string = tag_extractValue(studyObj.StudyInstanceUID ?? studyObj.uid);
+  if (scope.targetStudyUID && studyUID !== scope.targetStudyUID) return;
+
+  const studyLabel: string = tag_extractValue(studyObj.StudyDescription ?? 'Study').replace(/[\s/]/g, '_');
+  const retrieveAETitle: string = tag_extractValue(studyObj.RetrieveAETitle ?? '');
+  const pacsName: string = retrieveAETitle || scope.fallbackPacsName;
+
+  const seriesArr: Record<string, unknown>[] = series_extractFromStudy(studyObj);
+  const context = {
+    queryLabel: scope.queryLabel,
+    studyLabel,
+    studyUID,
+    pacsName,
+    targetSeriesUID: scope.targetSeriesUID,
+  };
+
+  for (const seriesObj of seriesArr) {
+    if (!seriesObj || typeof seriesObj !== 'object') continue;
+    const built: PACSSeriesInfo | null = seriesInfo_build(seriesObj, context);
+    if (built !== null) infos.push(built);
+  }
+}
+
+/**
  * Walks a `/net/pacs/queries/...` VFS path and collects series info.
  *
  * Supports query-level, study-level, and series-level paths.
@@ -113,40 +207,11 @@ export async function pacs_seriesCollect(
     : null;
 
   const infos: PACSSeriesInfo[] = [];
+  const scope = { queryLabel, fallbackPacsName, targetStudyUID, targetSeriesUID };
 
   for (const studyObj of studies) {
     if (!studyObj || typeof studyObj !== 'object') continue;
-
-    const studyUID: string = tag_extractValue(studyObj.StudyInstanceUID ?? studyObj.uid);
-    if (targetStudyUID && studyUID !== targetStudyUID) continue;
-
-    const studyLabel: string = tag_extractValue(studyObj.StudyDescription ?? 'Study').replace(/[\s/]/g, '_');
-    const retrieveAETitle: string = tag_extractValue(studyObj.RetrieveAETitle ?? '');
-    const pacsName: string = retrieveAETitle || fallbackPacsName;
-
-    const seriesArr: Record<string, unknown>[] = series_extractFromStudy(studyObj);
-
-    for (const seriesObj of seriesArr) {
-      if (!seriesObj || typeof seriesObj !== 'object') continue;
-
-      const seriesUID: string = tag_extractValue(seriesObj.SeriesInstanceUID ?? seriesObj.uid);
-      if (!seriesUID) continue;
-      if (targetSeriesUID && seriesUID !== targetSeriesUID) continue;
-
-      const seriesLabel: string = tag_extractValue(seriesObj.SeriesDescription ?? 'Series').replace(/[\s/]/g, '_');
-      const expectedFiles: number = Number(tag_extractValue(seriesObj.NumberOfSeriesRelatedInstances ?? '0')) || 0;
-
-      infos.push({
-        label: `${queryLabel}|${studyLabel}|${seriesLabel}`,
-        seriesLabel,
-        studyLabel,
-        queryLabel,
-        seriesUID,
-        studyUID,
-        pacsName,
-        expectedFiles,
-      });
-    }
+    studySeries_collect(studyObj, scope, infos);
   }
 
   return infos;

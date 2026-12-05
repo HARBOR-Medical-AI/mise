@@ -279,6 +279,35 @@ describe('builtin_edit', () => {
     expect(during).toHaveLength(1);
     expect(existsSync(join(tmpdir(), during[0] ?? 'none'))).toBe(false);
   });
+
+  it('covers extensionless files, missing errorStack on read failure, and non-Error rejections from localEdit and file_write', async () => {
+    mockCat.mockResolvedValueOnce(err());
+    mockStackPop.mockReturnValueOnce(undefined);
+    const readFail = await builtin_edit(['Makefile']);
+    expect(readFail.renderedErr).toContain('Failed to read file');
+
+    mockCat.mockResolvedValueOnce(ok('all:\n'));
+    mockLocalEdit.mockRejectedValueOnce('editor process vanished');
+    const editThrow = await builtin_edit(['Makefile']);
+    expect(editThrow.renderedErr).toContain('editor process vanished');
+    expect(mockLocalEdit).toHaveBeenCalledWith(expect.objectContaining({ extension: '.txt' }));
+
+    mockCat.mockResolvedValueOnce(ok('all:\n'));
+    mockLocalEdit.mockResolvedValueOnce({ content: 'clean:\n', changed: true });
+    mockWrite.mockRejectedValueOnce('store hung');
+    const writeThrow = await builtin_edit(['Makefile']);
+    expect(writeThrow.renderedErr).toContain('store hung');
+
+    surface_set({
+      get capabilities(): SurfaceCapabilities {
+        throw 'raw capability error';
+      },
+      prompt: async () => '',
+      pipeSegment: async (_c: string, i: Buffer) => i,
+    } as unknown as Surface);
+    const capThrow = await builtin_edit(['Makefile']);
+    expect(capThrow.renderedErr).toContain('raw capability error');
+  });
 });
 
 describe('builtin_edit on a projected file', () => {

@@ -133,6 +133,41 @@ function cohort_render(state: GatherState): CommandEnvelope {
 }
 
 /**
+ * Builds one `GatherMember` from a resolved path and its determined kind.
+ *
+ * @param resolved - The resolved VFS path.
+ * @param kind - The determined member kind.
+ * @returns The constructed cohort member.
+ */
+function gatheredMember_build(resolved: string, kind: GatherKind): GatherMember {
+  const member: GatherMember = { vfsPath: resolved, kind };
+  if (member.kind === 'series') {
+    const uid: string | undefined = seriesUID_parse(resolved);
+    if (uid !== undefined) member.seriesUID = uid;
+    member.imagery = true;
+  } else if (placeImagery_is(member)) {
+    member.imagery = true;
+  }
+  return member;
+}
+
+/**
+ * Formats the final envelope after merging incoming members into the cohort.
+ *
+ * @param state - The updated cohort state.
+ * @param added - Count of newly added members.
+ * @param merged - Count of members already present.
+ * @returns The ok command envelope.
+ */
+function gatherAdded_answer(state: GatherState, added: number, merged: number): CommandEnvelope {
+  const noted: string[] = [];
+  if (added > 0) noted.push(`${added} gathered`);
+  if (merged > 0) noted.push(`${merged} already in the cohort`);
+  const envelope: CommandEnvelope = cohort_render(state);
+  return envelope_ok(`${chalk.green(`gather: ${noted.join(', ')}.`)}\n${envelope.rendered}`, envelope.model);
+}
+
+/**
  * Takes paths into the cohort.
  *
  * Each operand is resolved against the session's cwd, so `gather add .` and
@@ -157,15 +192,7 @@ async function gather_add(operands: string[]): Promise<CommandEnvelope> {
     // A path that names nothing is refused by name, before anything is
     // taken: a cohort holding a typo is a cohort a run will be refused on.
     if (kind === null) return gather_error(`gather: ${resolved}: nothing is there.`);
-    const member: GatherMember = { vfsPath: resolved, kind };
-    if (member.kind === 'series') {
-      const uid: string | undefined = seriesUID_parse(resolved);
-      if (uid !== undefined) member.seriesUID = uid;
-      member.imagery = true;
-    } else if (placeImagery_is(member)) {
-      member.imagery = true;
-    }
-    incoming.push(member);
+    incoming.push(gatheredMember_build(resolved, kind));
   }
   await seriesFacts_fill(incoming);
 
@@ -179,11 +206,7 @@ async function gather_add(operands: string[]): Promise<CommandEnvelope> {
   await cohortFolders_fill(state);
   await cohort_write(state);
 
-  const noted: string[] = [];
-  if (added > 0) noted.push(`${added} gathered`);
-  if (merged > 0) noted.push(`${merged} already in the cohort`);
-  const envelope: CommandEnvelope = cohort_render(state);
-  return envelope_ok(`${chalk.green(`gather: ${noted.join(', ')}.`)}\n${envelope.rendered}`, envelope.model);
+  return gatherAdded_answer(state, added, merged);
 }
 
 /**

@@ -302,6 +302,53 @@ async function pipelineRun_follow(name: string, previousInstId: number, created:
 }
 
 /**
+ * Builds the pipeline invocation options when any override or binding is present.
+ *
+ * @param computeOverride - Global compute override, if any.
+ * @param parameterFile - Parsed parameter file overlay, if any.
+ * @param bindings - Node-level CLI bindings.
+ * @returns The invocation options object, or `undefined` when empty.
+ */
+function invocationOptions_build(
+  computeOverride: string | undefined,
+  parameterFile: unknown,
+  bindings: readonly PipelineInvocationBinding[],
+): PipelineRunOptions | undefined {
+  if (computeOverride === undefined && parameterFile === undefined && bindings.length === 0) {
+    return undefined;
+  }
+  return {
+    globalCompute: computeOverride,
+    parameterFile,
+    cliBindings: [...bindings],
+  };
+}
+
+/**
+ * Echoes the starting instance banner for a pipeline run when an instance is known.
+ *
+ * @param name - Resolved pipeline name.
+ * @param previousInstId - Target parent plugin instance ID, or `null`.
+ * @param dry - Whether the invocation is a dry run.
+ */
+function instanceStart_echo(name: string, previousInstId: number | null, dry: boolean): void {
+  if (previousInstId === null) return;
+  sink_dataLine(chalk.gray(dry
+    ? `pipeline '${name}' on instance ${previousInstId}`
+    : `Running pipeline '${name}' on instance ${previousInstId}...`));
+}
+
+/**
+ * Pops the top error stack message or falls back to a default reason.
+ *
+ * @param fallback - Message used when the error stack is empty.
+ * @returns The refusal message.
+ */
+function stackFailure_message(fallback: string): string {
+  return errorStack.stack_pop()?.message ?? fallback;
+}
+
+/**
  * Runs one pipeline: from the instance the request names or the feed node
  * the session stands in, with the overlays it gives; the resolved call is
  * echoed first, and a dry run stops there.
@@ -325,13 +372,9 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
   if (previousInstId === null && !parsed.dryNewFeed) return envelope_error('');
 
   const pipelineResult: Result<PipelineRecord> = await pipeline_resolve(nameOrId);
-  if (!pipelineResult.ok) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'pipeline not found');
+  if (!pipelineResult.ok) return pipelineRun_refuse(stackFailure_message('pipeline not found'));
 
-  if (previousInstId !== null) {
-    sink_dataLine(chalk.gray(parsed.dry
-      ? `pipeline '${pipelineResult.value.name}' on instance ${previousInstId}`
-      : `Running pipeline '${pipelineResult.value.name}' on instance ${previousInstId}...`));
-  }
+  instanceStart_echo(pipelineResult.value.name, previousInstId, parsed.dry);
 
   let parameterFile: unknown;
   if (parsed.paramFile !== undefined) {
@@ -339,22 +382,21 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
     if (!('value' in read)) return read;
     parameterFile = read.value;
   }
-  const hasInvocationOptions: boolean = computeOverride !== undefined || parameterFile !== undefined || parsed.bindings.length > 0;
-  const invocationOptions: PipelineRunOptions | undefined = hasInvocationOptions ? {
-    globalCompute: computeOverride,
+  const invocationOptions: PipelineRunOptions | undefined = invocationOptions_build(
+    computeOverride,
     parameterFile,
-    cliBindings: [...parsed.bindings],
-  } : undefined;
+    parsed.bindings,
+  );
   // The resolved call, said before it is dispatched; `whatif` stops here.
   const echo: string[] | null = await pipelineEcho_build(nameOrId, invocationOptions ?? {}, parsed.verbose || parsed.dry);
-  if (echo === null) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'the run cannot be prepared');
+  if (echo === null) return pipelineRun_refuse(stackFailure_message('the run cannot be prepared'));
   for (const line of echo) sink_dataLine(chalk.gray(line));
   if (parsed.dry || previousInstId === null) {
     sink_dataLine(chalk.gray(`whatif: ${pipelineResult.value.name} was not run; nothing was created`));
     return envelope_ok('');
   }
   const runResult: Result<WorkflowResult> = await pipeline_run(nameOrId, previousInstId, invocationOptions);
-  if (!runResult.ok) return pipelineRun_refuse(errorStack.stack_pop()?.message ?? 'workflow creation failed');
+  if (!runResult.ok) return pipelineRun_refuse(stackFailure_message('workflow creation failed'));
   return pipelineRun_follow(pipelineResult.value.name, previousInstId, runResult.value, parsed.detach);
 }
 

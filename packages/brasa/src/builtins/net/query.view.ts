@@ -39,6 +39,41 @@ function patients_derive(model: PacsQueryModel): ViewPatient[] {
 }
 
 /**
+ * Filters a model's studies to those belonging to one patient view entry.
+ *
+ * @param studies - All studies in the answer.
+ * @param patient - The patient entry.
+ * @returns The matching studies.
+ */
+function patientStudies_filter(studies: ReadonlyArray<PacsStudy>, patient: ViewPatient): PacsStudy[] {
+  return studies.filter((study: PacsStudy): boolean =>
+    study.patientId === patient.patientId && (patient.server === undefined || study.server === undefined || study.server === patient.server));
+}
+
+/**
+ * Appends one study line and its series lines with their numbered handles into `lines`.
+ *
+ * @param study - The study to render.
+ * @param words - Handle words keyed by `KIND:address`.
+ * @param pad - Handle column pad function.
+ * @param lines - Output lines accumulator.
+ */
+function studyLines_render(
+  study: PacsStudy,
+  words: ReadonlyMap<string, string>,
+  pad: (word: string | undefined, kind: string) => string,
+  lines: string[],
+): void {
+  const facts: string = [study.date, study.modalities, study.accession ? `acc ${study.accession}` : ''].filter((one: string): boolean => one !== '').join('   ');
+  lines.push(`    ${pad(study.vfsPath === undefined ? undefined : words.get(`STD:${study.vfsPath}`), 'STD')}  ${chalk.bold.cyan(study.description || '(no description)')}${facts ? chalk.gray(`   ${facts}`) : ''}`);
+  for (const series of study.series as PacsSeries[]) {
+    const files: string = series.fileCount === undefined ? '' : chalk.gray(` ${String(series.fileCount)} files`);
+    const modality: string = series.modality ? chalk.yellow(` [${series.modality}]`) : '';
+    lines.push(`      ${pad(series.vfsPath === undefined ? undefined : words.get(`SER:${series.vfsPath}`), 'SER')}  ${series.description || '(no description)'}${modality}${files}`);
+  }
+}
+
+/**
  * Renders a PACS answer with its handles.
  *
  * @param model - The answer.
@@ -54,19 +89,12 @@ export function pacsAnswer_render(model: PacsQueryModel): string | null {
   const seriesCount: number = model.studies.reduce((sum: number, study: PacsStudy): number => sum + study.series.length, 0);
   const lines: string[] = ['', chalk.gray(`  ${model.studies.length} ${model.studies.length === 1 ? 'study' : 'studies'}, ${seriesCount} series`), ''];
   for (const patient of patients_derive(model)) {
-    const theirs: PacsStudy[] = model.studies.filter((study: PacsStudy): boolean =>
-      study.patientId === patient.patientId && (patient.server === undefined || study.server === undefined || study.server === patient.server));
+    const theirs: PacsStudy[] = patientStudies_filter(model.studies, patient);
     if (theirs.length === 0) continue;
     const name: string = patient.patientName ?? theirs[0]?.patientName ?? '';
     lines.push(`  ${pad(words.get(`PAT:${patientAddress_format(patient)}`), 'PAT')}  ${chalk.bold(name || '(no name)')}${patient.patientId ? chalk.gray(` (ID: ${patient.patientId})`) : ''}`);
     for (const study of theirs) {
-      const facts: string = [study.date, study.modalities, study.accession ? `acc ${study.accession}` : ''].filter((one: string): boolean => one !== '').join('   ');
-      lines.push(`    ${pad(study.vfsPath === undefined ? undefined : words.get(`STD:${study.vfsPath}`), 'STD')}  ${chalk.bold.cyan(study.description || '(no description)')}${facts ? chalk.gray(`   ${facts}`) : ''}`);
-      for (const series of study.series as PacsSeries[]) {
-        const files: string = series.fileCount === undefined ? '' : chalk.gray(` ${series.fileCount} files`);
-        const modality: string = series.modality ? chalk.yellow(` [${series.modality}]`) : '';
-        lines.push(`      ${pad(series.vfsPath === undefined ? undefined : words.get(`SER:${series.vfsPath}`), 'SER')}  ${series.description || '(no description)'}${modality}${files}`);
-      }
+      studyLines_render(study, words, pad, lines);
     }
     lines.push('');
   }

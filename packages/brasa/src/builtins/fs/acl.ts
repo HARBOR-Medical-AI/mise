@@ -141,6 +141,40 @@ export const setfaclCommand = command_declare({
 });
 
 /**
+ * Dispatches one ACL entry mutation for a single feed to the appropriate kernel call.
+ *
+ * @param entry - The ACL entry to apply.
+ * @param feedID - The target feed ID.
+ * @param reads - Whether the entry grants read access.
+ * @returns The kernel call's result promise.
+ */
+function entryFeed_apply(entry: AclEntry, feedID: number, reads: boolean): Promise<Result<boolean>> {
+  if (entry.kind === 'user') return feed_share(feedID, entry.name);
+  if (entry.kind === 'group') return feedShare_group(feedID, entry.name);
+  return reads ? feed_makePublic(feedID) : feed_makePrivate(feedID);
+}
+
+/**
+ * Builds the success envelope and `fs.acl` model after applying an ACL entry across feeds.
+ *
+ * @param entry - The applied ACL entry.
+ * @param done - The `feed_<id>` labels updated.
+ * @param reads - Whether read access was granted.
+ * @returns The ok command envelope.
+ */
+function aclApplied_answer(entry: AclEntry, done: string[], reads: boolean): CommandEnvelope {
+  const said: string = entry.kind === 'user'
+    ? `${entry.name} granted read on ${done.join(' ')}`
+    : entry.kind === 'group'
+      ? `group ${entry.name} granted read on ${done.join(' ')}`
+      : `${done.join(' ')} ${reads ? 'public' : 'private'}`;
+  return envelope_ok(`${said}\n`, {
+    kind: 'fs.acl',
+    data: { usernames: entry.kind === 'user' ? [entry.name] : [], groups: entry.kind === 'group' ? [entry.name] : [], ...(entry.kind === 'other' ? { public: reads } : {}), targets: done },
+  });
+}
+
+/**
  * Applies one entry to feeds: a user or group granted read, or the other
  * entry making them public (`r`) or private (no `r`). `setfacl -m` and
  * `chmod o±r` both land here.
@@ -157,26 +191,14 @@ async function acl_apply(entry: AclEntry, feedIDs: number[], verb: string): Prom
   }
   const done: string[] = [];
   for (const feedID of feedIDs) {
-    const outcome: Result<boolean> = entry.kind === 'user'
-      ? await feed_share(feedID, entry.name)
-      : entry.kind === 'group'
-        ? await feedShare_group(feedID, entry.name)
-        : reads ? await feed_makePublic(feedID) : await feed_makePrivate(feedID);
+    const outcome: Result<boolean> = await entryFeed_apply(entry, feedID, reads);
     if (!outcome.ok) {
       const error: StackMessage | undefined = errorStack.stack_pop();
       return envelope_error(`${error?.message ?? `${verb}: could not change the access of feed ${feedID}`}\n`);
     }
     done.push(`feed_${feedID}`);
   }
-  const said: string = entry.kind === 'user'
-    ? `${entry.name} granted read on ${done.join(' ')}`
-    : entry.kind === 'group'
-      ? `group ${entry.name} granted read on ${done.join(' ')}`
-      : `${done.join(' ')} ${reads ? 'public' : 'private'}`;
-  return envelope_ok(`${said}\n`, {
-    kind: 'fs.acl',
-    data: { usernames: entry.kind === 'user' ? [entry.name] : [], groups: entry.kind === 'group' ? [entry.name] : [], ...(entry.kind === 'other' ? { public: reads } : {}), targets: done },
-  });
+  return aclApplied_answer(entry, done, reads);
 }
 
 /**

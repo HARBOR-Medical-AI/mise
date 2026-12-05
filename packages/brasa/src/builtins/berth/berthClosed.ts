@@ -158,6 +158,38 @@ export function closedReceipt_make(text: string): ClosedFile {
 }
 
 /**
+ * How many bytes a UTF-8 sequence starting with `lead` spans, or 1 when `lead` is not a multi-byte start.
+ *
+ * @param lead - The leading byte.
+ * @returns The byte count (1 to 4).
+ */
+function utf8Lead_length(lead: number): number {
+  if (lead < 0x80) return 1;
+  if (lead >= 0xf0) return 4;
+  if (lead >= 0xe0) return 3;
+  if (lead >= 0xc0) return 2;
+  return 1;
+}
+
+/**
+ * Decodes one UTF-8 character starting at `at` when its bytes round-trip cleanly.
+ *
+ * @param path - The path's bytes.
+ * @param at - The start offset.
+ * @param lead - The leading byte at `at`.
+ * @param length - Expected sequence length.
+ * @returns The decoded character, or null when the bytes are not valid UTF-8.
+ */
+function utf8Slice_decode(path: Buffer, at: number, lead: number, length: number): string | null {
+  const part: Buffer = path.subarray(at, at + length);
+  const text: string = part.toString('utf8');
+  if (part.length === length && (lead < 0x80 || lead >= 0xc0) && Buffer.from(text, 'utf8').equals(part)) {
+    return text;
+  }
+  return null;
+}
+
+/**
  * A path's bytes as words that tell any two paths apart: UTF-8 text as it
  * is, a backslash as `\\`, and each byte that is not part of UTF-8 text as
  * `\xHH`.
@@ -174,10 +206,9 @@ export function pathBytes_show(path: Buffer): string {
   let shown: string = '';
   for (let at: number = 0; at < path.length;) {
     const lead: number = path[at] ?? 0;
-    const length: number = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
-    const part: Buffer = path.subarray(at, at + length);
-    const text: string = part.toString('utf8');
-    if (part.length === length && (lead < 0x80 || lead >= 0xc0) && Buffer.from(text, 'utf8').equals(part)) {
+    const length: number = utf8Lead_length(lead);
+    const text: string | null = utf8Slice_decode(path, at, lead, length);
+    if (text !== null) {
       shown += text === '\\' ? '\\\\' : text;
       at += length;
     } else {

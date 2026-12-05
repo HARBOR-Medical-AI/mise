@@ -134,6 +134,8 @@ describe('setfacl -m', () => {
     mockFeedShare.mockResolvedValue({ ok: false });
     mockStackPop.mockReturnValue({ type: 'error', message: 'CUBE refused: not the owner' });
     expect((await setfacl_words(['-m', 'u:someone:r', 'feed_12'])).rendered).toBe('CUBE refused: not the owner\n');
+    mockStackPop.mockReturnValue(undefined);
+    expect((await setfacl_words(['-m', 'u:someone:r', 'feed_12'])).rendered).toBe('setfacl: could not change the access of feed 12\n');
   });
 });
 

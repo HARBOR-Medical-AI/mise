@@ -163,6 +163,19 @@ describe('feed', () => {
     mockFeedsList.mockResolvedValue({ feeds: [], selectedFields: [], totalCount: 0 });
     await feed_words(['search', 'brain']);
     expect(mockFeedsList).toHaveBeenCalledWith(expect.objectContaining({ search: 'brain' }));
+    await feed_words(['search', 'brain', '--user', 'alice']);
+    expect(mockFeedsList).toHaveBeenCalledWith(expect.objectContaining({ search: 'brain', user: 'alice' }));
+  });
+
+  it('handles feed create with --params and null return, and non-Error throws in feed_run', async () => {
+    mockFeedCreate.mockResolvedValueOnce(null);
+    const createdNull = await feed_words(['create', '--params', 'title:test']);
+    expect(createdNull).toEqual({ status: 'ok', rendered: '' });
+    expect(mockFeedCreate).toHaveBeenCalledWith({ params: 'title:test' });
+
+    mockFeedsList.mockRejectedValueOnce('raw feed failure');
+    const rawErr = await feed_words(['list']);
+    expect(rawErr.renderedErr).toContain('raw feed failure');
   });
 
   it('draws a shallow feed diagram through the dag handler', async () => {

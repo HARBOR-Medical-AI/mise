@@ -111,6 +111,16 @@ describe('pluginInfo_build', () => {
     expect(built.value.version).toBe('1.0.0');
     expect(built.value.type).toBe('ds');
     expect(built.value.description).toBeUndefined();
+
+    pluginFind.mockResolvedValueOnce({ data: { title: 'My Title', category: 'MRI' }, handle: {} });
+    const withTitleAndCategory = await pluginInfo_build({ name: 'pl-example', version: '1.0.0', command: 'pl-example-v1.0.0' });
+    expect(withTitleAndCategory.ok && withTitleAndCategory.value.title).toBe('My Title');
+    expect(withTitleAndCategory.ok && withTitleAndCategory.value.category).toBe('MRI');
+
+    pluginFind.mockResolvedValueOnce({ data: { title: '', category: '' }, handle: {} });
+    const withEmptyStrings = await pluginInfo_build({ name: 'pl-example', version: '1.0.0', command: 'pl-example-v1.0.0' });
+    expect(withEmptyStrings.ok && withEmptyStrings.value.title).toBeUndefined();
+    expect(withEmptyStrings.ok && withEmptyStrings.value.category).toBeUndefined();
   });
 
   it('fails with a reason when there is no connection', async () => {

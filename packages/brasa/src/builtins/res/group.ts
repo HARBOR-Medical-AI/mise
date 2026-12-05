@@ -54,6 +54,99 @@ function group_label(group: GroupReference): string {
 }
 
 /**
+ * Returns the idempotent no-op line when adding an existing member or removing a non-member, or null.
+ *
+ * @param group - Resolved target group.
+ * @param username - Target username.
+ * @param operation - Whether adding or removing.
+ * @param present - Whether the user is currently in the group.
+ * @returns The formatted gray line, or null when a mutation is needed.
+ */
+function membershipNoop_line(
+  group: GroupReference,
+  username: string,
+  operation: 'add' | 'remove',
+  present: boolean,
+): string | null {
+  if (operation === 'add' && present) {
+    return `${chalk.gray(`${username} is already a member of ${group_label(group)}.`)}\n`;
+  }
+  if (operation === 'remove' && !present) {
+    return `${chalk.gray(`${username} was not a member of ${group_label(group)}.`)}\n`;
+  }
+  return null;
+}
+
+/**
+ * Dispatches one group membership add or remove request.
+ *
+ * @param groupId - Target group ID.
+ * @param username - Target username.
+ * @param operation - Whether adding or removing.
+ * @returns The membership mutation result promise.
+ */
+function membershipMutation_run(
+  groupId: number,
+  username: string,
+  operation: 'add' | 'remove',
+): Promise<GroupMembershipResult<GroupMember | boolean>> {
+  return operation === 'add'
+    ? groupUser_add(groupId, username)
+    : groupUser_remove(groupId, username);
+}
+
+/**
+ * Formats a failed membership mutation and appends the sudo hint on the first authorization error.
+ *
+ * @param group - Resolved target group.
+ * @param usernames - All usernames in the batch.
+ * @param username - The username that failed.
+ * @param operation - Whether adding or removing.
+ * @param error - The error message from CUBE.
+ * @param elevationHintShown - Whether the sudo hint was already emitted in this batch.
+ * @returns The error text and updated hint flag.
+ */
+function membershipFailure_format(
+  group: GroupReference,
+  usernames: readonly string[],
+  username: string,
+  operation: 'add' | 'remove',
+  error: string,
+  elevationHintShown: boolean,
+): { /** Formatted error text. */ text: string; /** Updated hint flag. */ hintShown: boolean } {
+  let text: string = `${chalk.red(`Could not ${operation} ${username} ${operation === 'add' ? 'to' : 'from'} ${group_label(group)}: ${error}`)}\n`;
+  let hintShown: boolean = elevationHintShown;
+  if (!hintShown && authorizationFailure_is(error)) {
+    text += sudoHint_build(`group ${operation}user`, [group.name, ...usernames]);
+    hintShown = true;
+  }
+  return { text, hintShown };
+}
+
+/**
+ * Updates the in-memory member set and formats the success line after a group mutation.
+ *
+ * @param members - Current group members set, mutated in place.
+ * @param group - Resolved target group.
+ * @param username - The username added or removed.
+ * @param operation - Whether adding or removing.
+ * @returns The rendered line and count of newly added members (0 or 1).
+ */
+function membershipSuccess_apply(
+  members: Set<string>,
+  group: GroupReference,
+  username: string,
+  operation: 'add' | 'remove',
+): { /** Formatted success line. */ line: string; /** Count of added members. */ added: number } {
+  if (operation === 'add') {
+    members.add(username);
+    return { line: `${chalk.green(`Added ${username} to ${group_label(group)}.`)}\n`, added: 1 };
+  }
+  members.delete(username);
+  return { line: `${chalk.green(`Removed ${username} from ${group_label(group)}.`)}\n`, added: 0 };
+}
+
+/**
  * Applies one membership operation to every named user and renders its outcome.
  *
  * Current membership is read once so adding an existing member or removing a
@@ -83,40 +176,24 @@ async function groupMembership_batch(
   let added: number = 0;
 
   for (const username of usernames) {
-    const present: boolean = members.has(username);
-    if (operation === 'add' && present) {
-      rendered += `${chalk.gray(`${username} is already a member of ${group_label(group)}.`)}\n`;
-      continue;
-    }
-    if (operation === 'remove' && !present) {
-      rendered += `${chalk.gray(`${username} was not a member of ${group_label(group)}.`)}\n`;
+    const noop: string | null = membershipNoop_line(group, username, operation, members.has(username));
+    if (noop !== null) {
+      rendered += noop;
       continue;
     }
 
-    const result: GroupMembershipResult<GroupMember | boolean> = operation === 'add'
-      ? await groupUser_add(group.id, username)
-      : await groupUser_remove(group.id, username);
+    const result: GroupMembershipResult<GroupMember | boolean> = await membershipMutation_run(group.id, username, operation);
     if (!result.ok) {
       failures += 1;
-      renderedErr += `${chalk.red(`Could not ${operation} ${username} ${operation === 'add' ? 'to' : 'from'} ${group_label(group)}: ${result.error}`)}\n`;
-      if (!elevationHintShown && authorizationFailure_is(result.error)) {
-        renderedErr += sudoHint_build(
-          `group ${operation}user`,
-          [group.name, ...usernames],
-        );
-        elevationHintShown = true;
-      }
+      const formatted = membershipFailure_format(group, usernames, username, operation, result.error, elevationHintShown);
+      renderedErr += formatted.text;
+      elevationHintShown = formatted.hintShown;
       continue;
     }
 
-    if (operation === 'add') {
-      members.add(username);
-      added += 1;
-      rendered += `${chalk.green(`Added ${username} to ${group_label(group)}.`)}\n`;
-    } else {
-      members.delete(username);
-      rendered += `${chalk.green(`Removed ${username} from ${group_label(group)}.`)}\n`;
-    }
+    const applied = membershipSuccess_apply(members, group, username, operation);
+    rendered += applied.line;
+    added += applied.added;
   }
 
   // CUBE cannot say whether its groups are its own: one that takes them

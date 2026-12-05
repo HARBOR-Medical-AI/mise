@@ -225,6 +225,34 @@ function dirUsage_render(
 }
 
 /**
+ * Builds the final `du` command envelope, appending the grand total line when requested.
+ *
+ * @param rendered - The accumulated usage output.
+ * @param errOut - The accumulated error output.
+ * @param grandTotal - Sum of all target sizes.
+ * @param opts - The du options.
+ * @param hasTargets - Whether at least one target was scanned.
+ * @returns The completed command envelope.
+ */
+function duResult_build(
+  rendered: string,
+  errOut: string,
+  grandTotal: number,
+  opts: DuOptions,
+  hasTargets: boolean,
+): CommandEnvelope {
+  let finalRendered: string = rendered;
+  if (opts.showTotal && hasTargets) {
+    finalRendered += `${duSize_format(grandTotal, opts.humanReadable)}\ttotal\n`;
+  }
+  const envelope: CommandEnvelope = { status: 'ok', rendered: finalRendered };
+  if (errOut.length > 0) {
+    envelope.renderedErr = errOut;
+  }
+  return envelope;
+}
+
+/**
  * Displays disk usage statistics for ChRIS filesystem directories.
  * Mimics standard Linux du command behavior and flags.
  * Uses chili's scan_do machinery for recursive filesystem traversal.
@@ -302,14 +330,7 @@ async function du_run(pathArgs: readonly string[], opts: DuOptions): Promise<Com
       rendered += usageNames_logical(dirUsage_render(dirSizes, targetPath, opts), targetPath, logicalTargets.get(targetPath) ?? targetPath);
     }
 
-    if (opts.showTotal && rawTargets.length > 0) {
-      rendered += `${duSize_format(grandTotal, opts.humanReadable)}\ttotal\n`;
-    }
-    const envelope: CommandEnvelope = { status: 'ok', rendered };
-    if (errOut.length > 0) {
-      envelope.renderedErr = errOut;
-    }
-    return envelope;
+    return duResult_build(rendered, errOut, grandTotal, opts, rawTargets.length > 0);
   } finally {
     spinner.stop();
   }

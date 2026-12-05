@@ -302,6 +302,20 @@ function unconfirmedLines_print(unconfirmed: RetrieveTask[]): void {
 }
 
 /**
+ * Prints one failed retrieve task's status line and optional reason.
+ *
+ * @param f - The failed retrieve task.
+ */
+function failureLine_print(f: RetrieveTask): void {
+  if (f.status === 'unfired') {
+    sink_dataLine(chalk.red(`  ✗ ${f.label} [FAILED TO FIRE — will not arrive; re-run pull]`));
+    return;
+  }
+  sink_dataLine(chalk.yellow(`  ✗ ${f.label} [${f.status.toUpperCase()} — verify with: pacs status]`));
+  if (f.reason !== undefined) sink_dataLine(chalk.yellow(`      ${f.reason}`));
+}
+
+/**
  * Prints the pull summary and sets a non-zero exit code on any failure.
  *
  * @param allTasks - All pull tasks.
@@ -326,12 +340,7 @@ function pullSummary_print(allTasks: RetrieveTask[], totalFiringErrors: number):
     // An unfired series is permanent loss for this run: no retrieve exists, so
     // nothing will ever arrive for it.
     for (const f of failures) {
-      if (f.status === 'unfired') {
-        sink_dataLine(chalk.red(`  ✗ ${f.label} [FAILED TO FIRE — will not arrive; re-run pull]`));
-      } else {
-        sink_dataLine(chalk.yellow(`  ✗ ${f.label} [${f.status.toUpperCase()} — verify with: pacs status]`));
-        if (f.reason !== undefined) sink_dataLine(chalk.yellow(`      ${f.reason}`));
-      }
+      failureLine_print(f);
     }
     unconfirmedLines_print(unconfirmed);
     // Only a real failure fails the command.
@@ -633,6 +642,34 @@ async function pullFeed_answer(selection: PulledSelection, client: Client): Prom
 }
 
 /**
+ * Validates `--new-feed` options against `--detach` / `--nowait`.
+ *
+ * @param titles - Values passed to `--new-feed`.
+ * @param nowait - Whether `--detach` or `--nowait` is active.
+ * @returns The validated feed title (or null), or a refusal envelope.
+ */
+function newFeedTitle_validate(
+  titles: readonly string[],
+  nowait: boolean,
+): { /** Validated feed title. */ title: string | null } | { /** Refusal envelope. */ refusal: CommandEnvelope } {
+  if (titles.length > 1) return { refusal: pullLine_refuse('--new-feed may only be specified once.') };
+  const title: string | null = titles[0] === undefined ? null : titles[0].trim();
+  if (title === '') return { refusal: pullLine_refuse('--new-feed requires a title.') };
+  if (nowait && title !== null) return { refusal: pullLine_refuse('--new-feed cannot be combined with --detach.') };
+  return { title };
+}
+
+/**
+ * Writes any data and error text produced by `cubepath` to the active sink.
+ *
+ * @param cubeEnvelope - The envelope returned by `builtin_cubepath`.
+ */
+function cubeEnvelope_write(cubeEnvelope: CommandEnvelope): void {
+  if (cubeEnvelope.rendered.length > 0) sink_get().data_write(cubeEnvelope.rendered);
+  if (cubeEnvelope.renderedErr !== undefined && cubeEnvelope.renderedErr.length > 0) sink_get().err_write(cubeEnvelope.renderedErr);
+}
+
+/**
  * Pulls the series a line names: the handler of `pull` and of `pacs pull`.
  *
  * @param args - The line, parsed.
@@ -647,13 +684,9 @@ export async function pullLine_run(args: PullLine): Promise<CommandEnvelope> {
   const nowait: boolean = args.options.detach || args.options.nowait;
   const retryMax: number = args.options.retry ?? 0;
   const paths: string[] = args.operands.target;
-  const titles: string[] = args.options.newFeed;
-
-  if (titles.length > 1) return pullLine_refuse('--new-feed may only be specified once.');
-  const newFeedTitle: string | null = titles[0] === undefined ? null : titles[0].trim();
-  if (newFeedTitle === '') return pullLine_refuse('--new-feed requires a title.');
-
-  if (nowait && newFeedTitle !== null) return pullLine_refuse('--new-feed cannot be combined with --detach.');
+  const validated = newFeedTitle_validate(args.options.newFeed, nowait);
+  if ('refusal' in validated) return validated.refusal;
+  const newFeedTitle: string | null = validated.title;
 
   const pacsIdentifier: string | null = await pacsServer_resolve();
   if (!pacsIdentifier) {
@@ -707,8 +740,7 @@ export async function pullLine_run(args: PullLine): Promise<CommandEnvelope> {
 
   // Report CUBE paths via cubepath; --retry handles pacsseries DB lag post-pull
   const cubeEnvelope: CommandEnvelope = await builtin_cubepath([...resolvedPaths, '--retry']);
-  if (cubeEnvelope.rendered.length > 0) sink_get().data_write(cubeEnvelope.rendered);
-  if (cubeEnvelope.renderedErr !== undefined && cubeEnvelope.renderedErr.length > 0) sink_get().err_write(cubeEnvelope.renderedErr);
+  cubeEnvelope_write(cubeEnvelope);
 
   if (newFeedTitle === null) return pullCohort_answer(cohortChanged);
   return pullFeed_answer({ title: newFeedTitle, selectionComplete: collected.complete, firingErrors: totalFiringErrors, tasks: allTasks, cohortChanged }, client);

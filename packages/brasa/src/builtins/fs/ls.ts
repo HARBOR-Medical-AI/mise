@@ -194,6 +194,34 @@ async function targets_list(targets: ReadonlyArray<string | undefined>, options:
 }
 
 /**
+ * Appends one target listing's error output, failure flag, and model entry into `drawn`.
+ *
+ * @param drawn - The accumulating drawn output.
+ * @param read - The target's listing envelope and optional VFS listing.
+ * @param pathArg - The path as written on the line.
+ * @param multipleReads - Whether more than one target was listed.
+ */
+function blockOutcome_append(
+  drawn: LsDrawn,
+  read: LsRead,
+  pathArg: string | undefined,
+  multipleReads: boolean,
+): void {
+  const { envelope, listing } = read;
+  if (listing?.unread !== undefined && multipleReads) {
+    drawn.renderedErr += `${chalk.yellow(`ls: ${pathArg}: ${error_stripDebugPrefix(listing.unread)}`)}\n`;
+  } else if (envelope.renderedErr !== undefined) {
+    drawn.renderedErr += envelope.renderedErr;
+  }
+  if (envelope.status === 'error') drawn.anyFailed = true;
+  // The entries for the model: the listing vfs.list just rendered, the
+  // rows a partial read kept among them and what it could not read.
+  if (listing !== undefined) {
+    drawn.listings.push({ path: listing.path, items: listing.items, fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
+  }
+}
+
+/**
  * Draws each target's block in order: a folder among several under its own
  * `name:` header, a blank line between blocks. A folder read only in part
  * keeps its header and rows, and what it could not read is said under its
@@ -214,7 +242,8 @@ function blocks_draw(
   const drawn: LsDrawn = { rendered: '', renderedErr: '', anyFailed: false, listings: [] };
   let blocks: number = 0;
   for (const index of order) {
-    const { envelope, listing } = reads[index];
+    const read: LsRead = reads[index];
+    const { envelope, listing } = read;
     // A listing kept its rows, whole or in part: its block is drawn under its name.
     if (folders.has(index)) {
       drawn.rendered += `${blocks > 0 ? '\n' : ''}${pathArgs[index]}:\n`;
@@ -223,17 +252,7 @@ function blocks_draw(
       blocks++;
     }
     drawn.rendered += envelope.rendered;
-    if (listing?.unread !== undefined && reads.length > 1) {
-      drawn.renderedErr += `${chalk.yellow(`ls: ${pathArgs[index]}: ${error_stripDebugPrefix(listing.unread)}`)}\n`;
-    } else if (envelope.renderedErr !== undefined) {
-      drawn.renderedErr += envelope.renderedErr;
-    }
-    if (envelope.status === 'error') drawn.anyFailed = true;
-    // The entries for the model: the listing vfs.list just rendered, the
-    // rows a partial read kept among them and what it could not read.
-    if (listing !== undefined) {
-      drawn.listings.push({ path: listing.path, items: listing.items, fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
-    }
+    blockOutcome_append(drawn, read, pathArgs[index], reads.length > 1);
   }
   return drawn;
 }
@@ -261,6 +280,61 @@ async function listings_forget(pathArgs: ReadonlyArray<string>): Promise<string>
 }
 
 /**
+ * Normalizes optional `ls` presentation flags to their concrete defaults.
+ *
+ * @param runOptions - Raw `ls` options.
+ * @returns Concrete presentation options for `targets_list`.
+ */
+function lsOptions_normalize(runOptions: LsOptions): {
+  /** Long format flag. */
+  long: boolean;
+  /** Human-readable sizes flag. */
+  human: boolean;
+  /** Single-column flag. */
+  oneColumn: boolean;
+  /** Sort field. */
+  sort: LsSortField;
+  /** Reverse sort flag. */
+  reverse: boolean;
+  /** Directory-as-entry flag. */
+  directory: boolean;
+} {
+  return {
+    long: runOptions.long ?? false,
+    human: runOptions.human ?? false,
+    oneColumn: runOptions.oneColumn ?? false,
+    sort: runOptions.sort ?? 'name',
+    reverse: runOptions.reverse ?? false,
+    directory: runOptions.directory ?? false,
+  };
+}
+
+/**
+ * Orders multiple `ls` targets so file operands precede directory blocks unless `-d` is active.
+ *
+ * @param targets - Resolved target paths.
+ * @param reads - Completed VFS reads by target index.
+ * @param directory - Whether `-d` was requested.
+ * @returns The ordered indices and the set of multi-operand folder indices.
+ */
+function targets_order(
+  targets: ReadonlyArray<string | undefined>,
+  reads: ReadonlyArray<LsRead>,
+  directory: boolean,
+): { /** Ordered target indices. */ order: number[]; /** Multi-operand folder indices. */ folders: Set<number> } {
+  const order: number[] = targets.map((_target: string | undefined, index: number): number => index);
+  const folders: Set<number> = new Set<number>();
+  if (targets.length > 1 && !directory) {
+    for (const index of order) {
+      const listing: VfsListing | undefined = reads[index].listing;
+      if (listing !== undefined && listing.entry !== true) folders.add(index);
+    }
+    order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
+  }
+  return { order, folders };
+}
+
+/**
  * Lists directories: the shared typed core behind the parsed builtin and
  * the typed API.
  *
@@ -271,22 +345,7 @@ async function listings_forget(pathArgs: ReadonlyArray<string>): Promise<string>
 export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
   const pathArgs: string[] = runOptions.paths ?? [];
   const shouldRefresh: boolean = runOptions.refresh ?? false;
-
-  const options: {
-    long: boolean;
-    human: boolean;
-    oneColumn: boolean;
-    sort: LsSortField;
-    reverse: boolean;
-    directory: boolean;
-  } = {
-    long: runOptions.long ?? false,
-    human: runOptions.human ?? false,
-    oneColumn: runOptions.oneColumn ?? false,
-    sort: runOptions.sort ?? 'name',
-    reverse: runOptions.reverse ?? false,
-    directory: runOptions.directory ?? false,
-  };
+  const options = lsOptions_normalize(runOptions);
 
   let rendered: string = '';
   let renderedErr: string = '';
@@ -308,15 +367,7 @@ export async function ls_run(runOptions: LsOptions): Promise<CommandEnvelope> {
   // A folder is what listed as one: its own listing says so, even where its
   // parent could not be read to name it.
   const reads: LsRead[] = await targets_list(targets, options);
-  const order: number[] = targets.map((_target: string | undefined, index: number): number => index);
-  const folders: Set<number> = new Set<number>();
-  if (targets.length > 1 && !options.directory) {
-    for (const index of order) {
-      const listing: VfsListing | undefined = reads[index].listing;
-      if (listing !== undefined && listing.entry !== true) folders.add(index);
-    }
-    order.sort((a: number, b: number): number => Number(folders.has(a)) - Number(folders.has(b)));
-  }
+  const { order, folders } = targets_order(targets, reads, options.directory);
 
   const drawn: LsDrawn = blocks_draw(order, reads, pathArgs, folders);
   rendered += drawn.rendered;

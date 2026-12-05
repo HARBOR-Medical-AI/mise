@@ -268,6 +268,29 @@ describe('builtin_pipeline', () => {
     expect(mockProcRefresh).not.toHaveBeenCalled();
   });
 
+  it('handles pipeline_resolve, pipelineEcho_build, and pipeline_run failures with and without errorStack messages', async () => {
+    mockCwd = '/home/me/feeds/feed_1/pl-dircopy_5/data';
+    const request = { pipeline: 'MyPipe', bindings: [], detach: false, verbose: false, dry: false, dryNewFeed: false };
+
+    mockResolve.mockResolvedValueOnce(err());
+    mockStackPop.mockReturnValueOnce(undefined);
+    expect((await pipelineRun_execute(request)).status).toBe('error');
+
+    mockResolve.mockResolvedValue(ok({ name: 'MyPipe' }));
+    mockManifestGet.mockResolvedValueOnce(err());
+    mockStackPop.mockReturnValueOnce({ message: 'echo prep failed' });
+    expect((await pipelineRun_execute(request)).status).toBe('error');
+
+    mockManifestGet.mockResolvedValueOnce(err());
+    mockStackPop.mockReturnValueOnce(undefined);
+    expect((await pipelineRun_execute(request)).status).toBe('error');
+
+    mockPrepare.mockReturnValue(ok({ pipelineID: 7, nodeOverrides: [] }));
+    mockRun.mockResolvedValueOnce(err());
+    mockStackPop.mockReturnValueOnce(undefined);
+    expect((await pipelineRun_execute(request)).status).toBe('error');
+  });
+
   it('answers every node it made, with where each writes and the nodes nothing runs off', async () => {
     mockCwd = '/home/me/feeds/feed_1/pl-dircopy_5/data';
     mockResolve.mockResolvedValue(ok({ name: 'MyPipe' }));

@@ -390,13 +390,18 @@ describe('builtin_pull engine consumption', () => {
     mockFireAndWatch.mockImplementation(async (tasks: TestTask[]) => {
       tasks[0].status = 'unfired';
       tasks[1].status = 'error';
+      tasks[1].reason = 'retrieve worker crashed';
       return 1;
     });
+    mockCubepath.mockResolvedValueOnce({ status: 'ok', rendered: '  Series -> /cube/s\n', renderedErr: 'cubepath warning\n' });
     await builtin_pull([QUERY_PATH]);
     expect(sinkData).toContain('0/2 series confirmed');
     expect(sinkData).toContain('FAILED TO FIRE');
     expect(sinkData).toContain('[ERROR — verify with: pacs status]');
+    expect(sinkData).toContain('retrieve worker crashed');
     expect(sinkData).toContain('1 retrieve(s) were never fired');
+    expect(sinkData).toContain('Series -> /cube/s');
+    expect(sinkErr).toContain('cubepath warning');
     expect(process.exitCode).toBe(1);
   });
 

@@ -253,6 +253,22 @@ describe('a question that is never answered', () => {
     expect(said()).not.toContain('not asked about');
     expect(envelope.status).toBe('ok');
   });
+
+  it('catches a sink throw while noting a skipped operand in the per-operand handler, asks about the next operand, and returns an error', async () => {
+    mockConfirm
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    mockSinkWrite.mockImplementationOnce((): void => {
+      throw new Error('sink write failed on skip');
+    });
+
+    const envelope = await rm_run({ recursive: false, force: false, interactive: true, once: false, paths: ['a', 'b'] });
+    expect(mockConfirm).toHaveBeenCalledTimes(2);
+    expect(envelope.status).toBe('error');
+    expect(said()).toContain("rm: cannot remove 'a': sink write failed on skip");
+    expect(await home_names()).toContain('a');
+    expect(await home_names()).not.toContain('b');
+  });
 });
 
 describe('a question does not move what rm removes', () => {
@@ -286,6 +302,17 @@ describe('a question does not move what rm removes', () => {
     }
     expect(await home_names()).not.toContain('c');
     expect(await home_names()).not.toContain('d');
+  });
+
+  it('refuses empty paths in rm_run and records non-Error throws during target resolution', async () => {
+    const empty = await rm_run({ recursive: false, force: false, interactive: false, once: false, paths: [] });
+    expect(empty.status).toBe('error');
+    expect(empty.renderedErr).toContain('Usage: rm');
+
+    mockResolve.mockRejectedValueOnce('string path fault');
+    const failed = await rm_run({ recursive: false, force: false, interactive: false, once: false, paths: ['bad'] });
+    expect(failed.status).toBe('error');
+    expect(failed.renderedErr).toContain('string path fault');
   });
 });
 

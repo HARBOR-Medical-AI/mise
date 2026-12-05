@@ -72,7 +72,10 @@ const cutFolders: Map<string, string> = new Map();
  */
 function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: string }> } {
   const thrown: string | undefined = throwingFolders.get(folder);
-  if (thrown !== undefined) throw new Error(thrown);
+  if (thrown !== undefined) {
+    if (thrown.startsWith('raw:')) throw thrown.slice(4);
+    throw new Error(thrown);
+  }
   const cut: string | undefined = cutFolders.get(folder);
   if (cut !== undefined) errorStack.stack_push('error', cut);
   const held: string[] | undefined = filesByFolder.get(folder);
@@ -460,5 +463,60 @@ describe('where a gathered series landed', () => {
     expect(state.series[0].folderPath).toBe('/home/chris/SERVICES/PACS/s');
     expect(state.series[1].folderPath).toBeUndefined();
     expect(cohort_held().series[0]).toMatchObject({ folderPath: '/home/chris/SERVICES/PACS/s' });
+  });
+
+  it('fills seriesFacts_fill when fields are empty or fall back to patientName', async () => {
+    const { seriesFacts_fill } = await import('../src/builtins/res/gather.facts.js');
+    answers.set(8, {
+      raw: '',
+      json: [{
+        StudyInstanceUID: '1.8',
+        StudyDescription: '',
+        PatientID: '',
+        PatientName: '',
+        series: [{ SeriesInstanceUID: '1.8.1', SeriesDescription: '', Modality: '' }],
+      }],
+    });
+    answers.set(9, {
+      raw: '',
+      json: [{
+        StudyInstanceUID: '1.9',
+        StudyDescription: 'Chest',
+        PatientID: '',
+        PatientName: 'DOE^JANE',
+        series: [{ SeriesInstanceUID: '1.9.1', SeriesDescription: 'Scout', Modality: 'CT', NumberOfSeriesRelatedInstances: '5' }],
+      }],
+    });
+    const members = [
+      { vfsPath: '/net/pacs/queries/q_qid:8/Study_1.8_/Series_1.8.1_', kind: 'series' as const, seriesUID: '1.8.1' },
+      { vfsPath: '/net/pacs/queries/q_qid:9/Study_1.9_Chest/Series_1.9.1_Scout', kind: 'series' as const, seriesUID: '1.9.1' },
+    ];
+    await seriesFacts_fill(members);
+    expect(members[0]?.description).toBeUndefined();
+    expect(members[0]?.patient).toBeUndefined();
+    expect(members[1]?.patient).toBe('DOE^JANE');
+
+    const { gatherCommand } = await import('../src/builtins/res/gather.js');
+    const emptyAdd = await gatherCommand.handler({ subcommand: 'add', operands: { paths: [] }, options: {}, expanded: {} } as never);
+    expect(emptyAdd.status).toBe('error');
+
+    const studyAdd = await gather_words(['add', '/net/pacs/queries/q/Study_1.9_MRI_BRAIN']);
+    expect(studyAdd.status).toBe('ok');
+
+    const { backend_install } = await import('../src/core/backend.js');
+    backend_install({
+      id: 'chris',
+      session: {} as never,
+      get listingLook(): never {
+        throw 'non-error rejection';
+      },
+    });
+    try {
+      const nonErrorThrown = await gather_words(['add', '/home/chris/uploads/notes.txt']);
+      expect(nonErrorThrown.status).toBe('error');
+      expect(nonErrorThrown.renderedErr).toContain('non-error rejection; nothing was taken.');
+    } finally {
+      backend_install({ id: 'chris', session: {} as never });
+    }
   });
 });

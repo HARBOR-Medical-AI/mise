@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const { processesOwn_list, surface_is } = await import('../src/builtins/berth/berthProcesses.js');
+const { pathBytes_show } = await import('../src/builtins/berth/berthClosed.js');
 
 /** This test's user, who owns every fake process. */
 const UID: number = process.getuid?.() ?? 0;
@@ -137,5 +138,22 @@ describe('the person\'s processes in a berth', () => {
 
   it('reads the running system without failing', () => {
     expect(Array.isArray(processesOwn_list(OUTGOING))).toBe(true);
+  });
+
+  it('stops walking parent pids when an ancestor is absent from both entries and /proc', () => {
+    process_put(70, 999, 'node', ['node', 'calypso']);
+    process_put(71, 998, 'node', ['node', 'orphan-parent'], [], {});
+    // Make pid 999 belong to another user or unreadable after entry read: here 70's parent is 71, whose parent 998 does not exist in /proc.
+    process_put(72, 71, 'node', ['node', 'calypso']);
+    const running = processesOwn_list(OUTGOING, procRoot, 72, UID);
+    expect(running.map((one) => one.pid)).not.toContain(71);
+  });
+
+  it('formats path bytes across 1-, 2-, 3-, and 4-byte UTF-8, backslashes, and non-UTF-8 bytes', () => {
+    const sample = Buffer.concat([
+      Buffer.from('a\\é€😀', 'utf8'),
+      Buffer.from([0x80, 0xc3, 0xe2, 0x82, 0xf0, 0x9f, 0x98]),
+    ]);
+    expect(pathBytes_show(sample)).toBe('a\\\\é€😀\\x80\\xc3\\xe2\\x82\\xf0\\x9f\\x98');
   });
 });

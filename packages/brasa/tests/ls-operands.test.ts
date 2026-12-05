@@ -23,7 +23,7 @@ jest.unstable_mockModule('../src/core/filesystem.js', () => ({
 // Each listing renders as the names it holds (a file renders as itself), and hands its entries back as vfs.list does when it listed.
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   vfs: {
-    list: async (target: string, _options: unknown, kept?: { listing?: unknown }) => {
+    list: async (target: string = '/home/chris', _options: unknown, kept?: { listing?: unknown }) => {
       const listed = await dispatcher.list(target);
       const names: string = listed.ok ? listed.value.map((item) => item.name).join(' ') : target.split('/').pop() ?? '';
       if (target.endsWith('missing')) return { status: 'error', rendered: '', renderedErr: `Cannot list ${target}\n` };
@@ -39,7 +39,7 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   },
 }));
 
-const { lsCommand } = await import('../src/builtins/fs/ls.js');
+const { lsCommand, ls_run } = await import('../src/builtins/fs/ls.js');
 const ls_words = words_run(lsCommand);
 
 describe('ls of several operands', () => {
@@ -64,5 +64,10 @@ describe('ls of several operands', () => {
     const envelope = await ls_words(['docs', 'missing']);
     expect(envelope.rendered).toBe('docs:\nb.txt\n');
     expect(envelope.status).toBe('error');
+  });
+
+  it('defaults all optional flags when ls_run is called with an empty options bag', async () => {
+    const envelope = await ls_run({});
+    expect(envelope.status).toBe('ok');
   });
 });

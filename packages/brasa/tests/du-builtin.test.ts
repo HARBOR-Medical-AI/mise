@@ -119,4 +119,18 @@ describe('du', () => {
     await du_words(['data']);
     expect(mockSetCWD).not.toHaveBeenCalled();
   });
+
+  it('defaults to the working directory when given no paths and stops before scanning if already cancelled', async () => {
+    mockDataGet.mockResolvedValue(ok([{ type: 'file', size: 512 }]));
+    const defaultEnv = await du_words([]);
+    expect(defaultEnv.status).toBe('ok');
+    expect(defaultEnv.rendered).toContain('/home/chris');
+
+    mockGetCWD.mockImplementationOnce(async () => {
+      commandCancellation_request();
+      return '/home/chris';
+    });
+    const cancelledEnv = await commandCancellation_run(async () => du_words(['a.txt']));
+    expect(cancelledEnv).toEqual({ status: 'error', rendered: '', renderedErr: 'du: cancelled\n' });
+  });
 });

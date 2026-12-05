@@ -46,6 +46,22 @@ function readFailure_say(error: unknown): string {
 }
 
 /**
+ * Formats a host-disk read error as a failed {@link ManifestRead}.
+ *
+ * @param target - The manifest path as requested.
+ * @param where - Why the session's filesystem did not have it.
+ * @param error - What `disk_read` threw.
+ * @returns The failed manifest read result.
+ */
+function diskReadError_format(target: string, where: string, error: unknown): ManifestRead {
+  if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    return { ok: false, reason: `cannot read ${target} — ${where}, and none beside the engine.` };
+  }
+  const detail: string = (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error));
+  return { ok: false, reason: `cannot read ${target} — ${where}, and beside the engine it could not be read (${detail})` };
+}
+
+/**
  * Reads a manifest, from the backend's filesystem (ChRIS: CFS) or from the
  * engine's own disk.
  *
@@ -106,9 +122,6 @@ export async function manifestText_read(target: string, disk_read: DiskRead = di
     const text: string = await disk_read(target);
     return { ok: true, value: { text, from: target } };
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { ok: false, reason: `cannot read ${target} — ${where}, and none beside the engine.` };
-    }
-    return { ok: false, reason: `cannot read ${target} — ${where}, and beside the engine it could not be read (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error))})` };
+    return diskReadError_format(target, where, error);
   }
 }

@@ -470,6 +470,108 @@ function binaryNotice_say(pathArg: string, target: string): void {
 }
 
 /**
+ * Refuses an unsupported highlight language when at least one target will be read as text.
+ *
+ * @param targets - The resolved targets.
+ * @param parsed - The parsed cat options.
+ * @returns An error envelope when the language is unknown, or null.
+ */
+function highlightLanguage_refuse(targets: ReadonlyArray<CatTarget>, parsed: CatArguments): CommandEnvelope | null {
+  const hasTextTarget: boolean = !parsed.binaryMode
+    && targets.some((target: CatTarget): boolean => !target.isBinaryFile);
+  if (
+    hasTextTarget
+    && parsed.highlightLanguage !== undefined
+    && !supportsLanguage(parsed.highlightLanguage)
+  ) {
+    return envelope_error(
+      '',
+      undefined,
+      `${chalk.red(`cat: unknown highlight language '${parsed.highlightLanguage}'`)}\n`,
+    );
+  }
+  return null;
+}
+
+/**
+ * Emits the binary auto-detection notice for the first target when running on a TTY without `--binary`.
+ *
+ * @param index - Target index.
+ * @param item - The resolved target.
+ * @param binaryMode - Whether `--binary` was explicitly given.
+ */
+function binaryNotice_maybeSay(index: number, item: CatTarget, binaryMode: boolean): void {
+  if (index === 0 && item.isBinaryFile && !binaryMode && process.stdout.isTTY) {
+    binaryNotice_say(item.pathArg, item.target);
+  }
+}
+
+/**
+ * Reads a binary target and writes its bytes to the active sink, keeping the
+ * `try/catch` boundary around `bytes_read` only.
+ *
+ * @param pathArg - The file as typed.
+ * @param target - Where it resolved.
+ * @param report - The accumulating cat report.
+ */
+async function binaryTarget_cat(pathArg: string, target: string, report: CatReport): Promise<void> {
+  let result: Result<Buffer>;
+  try {
+    result = await bytes_read(target);
+  } catch (error: unknown) {
+    report.failure_note(pathArg, thrownReason_read(error), true);
+    return;
+  }
+  if (!result.ok) {
+    report.failure_note(pathArg, stackReason_take(), true);
+    return;
+  }
+  // Raw bytes go to the active sink: the terminal for a direct cat, or the
+  // pipe/redirect capture buffer (kept byte-for-byte) when piped.
+  sink_get().data_write(result.value);
+  report.outcomes.push({ path: pathArg, ok: true, binary: true, bytes: result.value.length });
+}
+
+/**
+ * Reads a text target and appends its highlighted content to the report,
+ * keeping the `try/catch` boundary around `textFile_read` only.
+ *
+ * @param pathArg - The file as typed.
+ * @param target - Where it resolved.
+ * @param parsed - The parsed cat options.
+ * @param report - The accumulating cat report.
+ */
+async function textTarget_cat(
+  pathArg: string,
+  target: string,
+  parsed: CatArguments,
+  report: CatReport,
+): Promise<void> {
+  let result: Result<string>;
+  try {
+    result = await textFile_read(target);
+  } catch (error: unknown) {
+    report.failure_note(pathArg, thrownReason_read(error), false);
+    return;
+  }
+  if (!result.ok) {
+    report.failure_note(pathArg, stackReason_take(), false);
+    return;
+  }
+  const highlighted: string = content_highlight(
+    result.value,
+    target,
+    parsed.highlightMode,
+    parsed.highlightLanguage,
+  );
+  // The file's own last newline ends it; one is added only to a file
+  // without (so the next output starts on a line of its own), never a
+  // second: `cat f > out` reproduces a file that ends as files do.
+  report.rendered += highlighted.endsWith('\n') ? highlighted : `${highlighted}\n`;
+  report.outcomes.push({ path: pathArg, ok: true, binary: false });
+}
+
+/**
  * Prints files: the shared typed core behind the parsed builtin and the
  * typed API.
  *
@@ -497,69 +599,24 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
       report.failure_note(pathArg, thrownReason_read(error), false);
     }
   }
-  const hasTextTarget: boolean = !parsed.binaryMode
-    && targets.some((target: CatTarget): boolean => !target.isBinaryFile);
 
-  if (
-    hasTextTarget
-    && parsed.highlightLanguage !== undefined
-    && !supportsLanguage(parsed.highlightLanguage)
-  ) {
-    return envelope_error(
-      '',
-      undefined,
-      `${chalk.red(`cat: unknown highlight language '${parsed.highlightLanguage}'`)}\n`,
-    );
-  }
+  const refused: CommandEnvelope | null = highlightLanguage_refuse(targets, parsed);
+  if (refused !== null) return refused;
 
   for (let i: number = 0; i < targets.length; i++) {
-    const { pathArg, target, isBinaryFile }: CatTarget = targets[i];
+    const item: CatTarget = targets[i];
+    const { pathArg, target, isBinaryFile }: CatTarget = item;
 
     // Inform user about auto-detection only if in interactive mode (stdout is TTY).
     // Emitted live (not buffered) so the notice precedes the raw bytes it announces.
     // Only show on first file to avoid spam.
-    if (i === 0 && isBinaryFile && !parsed.binaryMode && process.stdout.isTTY) binaryNotice_say(pathArg, target);
+    binaryNotice_maybeSay(i, item, parsed.binaryMode);
 
     // Use binary mode if requested OR if file is detected as binary
     if (parsed.binaryMode || isBinaryFile) {
-      let result: Result<Buffer>;
-      try {
-        result = await bytes_read(target);
-      } catch (error: unknown) {
-        report.failure_note(pathArg, thrownReason_read(error), true);
-        continue;
-      }
-      if (!result.ok) {
-        report.failure_note(pathArg, stackReason_take(), true);
-        continue;
-      }
-      // Raw bytes go to the active sink: the terminal for a direct cat, or the
-      // pipe/redirect capture buffer (kept byte-for-byte) when piped.
-      sink_get().data_write(result.value);
-      report.outcomes.push({ path: pathArg, ok: true, binary: true, bytes: result.value.length });
+      await binaryTarget_cat(pathArg, target, report);
     } else {
-      let result: Result<string>;
-      try {
-        result = await textFile_read(target);
-      } catch (error: unknown) {
-        report.failure_note(pathArg, thrownReason_read(error), false);
-        continue;
-      }
-      if (!result.ok) {
-        report.failure_note(pathArg, stackReason_take(), false);
-        continue;
-      }
-      const highlighted: string = content_highlight(
-        result.value,
-        target,
-        parsed.highlightMode,
-        parsed.highlightLanguage,
-      );
-      // The file's own last newline ends it; one is added only to a file
-      // without (so the next output starts on a line of its own), never a
-      // second: `cat f > out` reproduces a file that ends as files do.
-      report.rendered += highlighted.endsWith('\n') ? highlighted : `${highlighted}\n`;
-      report.outcomes.push({ path: pathArg, ok: true, binary: false });
+      await textTarget_cat(pathArg, target, parsed, report);
     }
   }
 

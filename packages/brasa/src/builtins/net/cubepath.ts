@@ -91,6 +91,38 @@ export async function builtin_cubepath(args: string[]): Promise<CommandEnvelope>
 }
 
 /**
+ * Renders each series' CUBE path and file count, plus a summary of any series not in CUBE.
+ *
+ * @param results - The resolved series and their CUBE paths.
+ * @returns The formatted output lines.
+ */
+function seriesPaths_render(
+  results: ReadonlyArray<{ /** Series info. */ info: PACSSeriesInfo; /** Resolved CUBE path. */ cubePath: SeriesCubePath | null }>,
+): string {
+  const maxLabelLen: number = Math.max(...results.map((r) => r.info.seriesLabel.length));
+  let rendered: string = '';
+  let notInCube: number = 0;
+  for (const { info, cubePath } of results) {
+    const label: string = info.seriesLabel.padEnd(maxLabelLen);
+    const arrow: string = chalk.cyan('->');
+    if (cubePath) {
+      const countStr: string = cubePath.fileCount > 0
+        ? chalk.green(`(${String(cubePath.fileCount)} files)`)
+        : chalk.yellow('(0 files — may not be pulled)');
+      rendered += `  ${chalk.white(label)}  ${arrow}  ${chalk.cyan(cubePath.folderPath)}  ${countStr}\n`;
+    } else {
+      rendered += `  ${chalk.white(label)}  ${arrow}  ${chalk.gray('(not in CUBE)')}\n`;
+      notInCube++;
+    }
+  }
+
+  if (notInCube > 0) {
+    rendered += `${chalk.gray(`\n  ${String(notInCube)}/${String(results.length)} series not found in CUBE — use pull to retrieve.`)}\n`;
+  }
+  return rendered;
+}
+
+/**
  * Resolves CUBE FS paths and file counts for all series under one or more PACS VFS paths.
  *
  * @param positional - The PACS paths.
@@ -145,28 +177,7 @@ async function cubepath_run(positional: readonly string[], pacsserverOverride: s
       }),
     );
 
-  const maxLabelLen: number = Math.max(...results.map((r: SeriesResult) => r.info.seriesLabel.length));
-
-  let rendered: string = '';
-  let notInCube: number = 0;
-  for (const { info, cubePath } of results) {
-    const label: string = info.seriesLabel.padEnd(maxLabelLen);
-    const arrow: string = chalk.cyan('->');
-    if (cubePath) {
-      const countStr: string = cubePath.fileCount > 0
-        ? chalk.green(`(${cubePath.fileCount} files)`)
-        : chalk.yellow('(0 files — may not be pulled)');
-      rendered += `  ${chalk.white(label)}  ${arrow}  ${chalk.cyan(cubePath.folderPath)}  ${countStr}\n`;
-    } else {
-      rendered += `  ${chalk.white(label)}  ${arrow}  ${chalk.gray('(not in CUBE)')}\n`;
-      notInCube++;
-    }
-  }
-
-  if (notInCube > 0) {
-    rendered += `${chalk.gray(`\n  ${notInCube}/${results.length} series not found in CUBE — use pull to retrieve.`)}\n`;
-  }
-
+  const rendered: string = seriesPaths_render(results);
   const envelope: CommandEnvelope = envelope_ok(rendered);
   if (errOut.length > 0) {
     envelope.renderedErr = errOut;
