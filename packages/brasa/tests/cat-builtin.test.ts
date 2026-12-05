@@ -197,10 +197,35 @@ describe('cat — syntax highlighting on a TTY', (): void => {
     expect((await cat_words(['config.json'])).rendered.length).toBeGreaterThan(0);
   });
 
-  it('emits the binary notice on a TTY when auto-detecting a binary file and refuses empty filePaths in cat_run', async (): Promise<void> => {
+  it('emits the binary notice on a TTY once before writing binary bytes, refuses empty filePaths in cat_run, and propagates sink write errors outside the read catch', async (): Promise<void> => {
     mockCatBinary.mockResolvedValue(ok(Buffer.from('DICOM')));
-    const env = await cat_words(['scan.dcm']);
-    expect(env.status).toBe('ok');
+    const events: string[] = [];
+    const activeSink = sink_get();
+    const errWriteSpy = jest.spyOn(activeSink, 'err_write').mockImplementation((chunk: string | Uint8Array): void => {
+      events.push(`err:${String(chunk)}`);
+    });
+    const dataWriteSpy = jest.spyOn(activeSink, 'data_write').mockImplementation((chunk: string | Uint8Array): void => {
+      events.push(`data:${Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)}`);
+    });
+    try {
+      const env = await cat_words(['scan.dcm', 'second.dcm']);
+      expect(env.status).toBe('ok');
+      const noticeEvents = events.filter((e) => e.startsWith('err:') && e.includes('detected as binary file'));
+      expect(noticeEvents).toHaveLength(1);
+      const firstNoticeIdx = events.findIndex((e) => e.startsWith('err:') && e.includes('detected as binary file'));
+      const firstDataIdx = events.findIndex((e) => e === 'data:DICOM');
+      expect(firstNoticeIdx).toBeGreaterThanOrEqual(0);
+      expect(firstDataIdx).toBeGreaterThan(firstNoticeIdx);
+
+      dataWriteSpy.mockImplementationOnce((): void => {
+        throw new Error('broken pipe on sink');
+      });
+      await expect(cat_words(['scan.dcm'])).rejects.toThrow('broken pipe on sink');
+    } finally {
+      errWriteSpy.mockRestore();
+      dataWriteSpy.mockRestore();
+    }
+
     const { cat_run } = await import('../src/builtins/fs/cat.js');
     const emptyEnv = await cat_run({ filePaths: [], binaryMode: false, highlightMode: 'auto' });
     expect(emptyEnv.status).toBe('error');

@@ -74,13 +74,22 @@ function parameter_project(row: PluginParameterData): PluginParameter {
 }
 
 /**
- * Returns `value` when it is a non-empty string, else `undefined`.
+ * Projects optional non-empty authoring strings from wire plugin data in
+ * their original wire property evaluation order.
  *
- * @param value - Candidate wire field value.
- * @returns The non-empty string or `undefined`.
+ * @param data - Wire metadata of the found plugin.
+ * @returns Optional string fields present on the plugin.
  */
-function nonEmptyString_pick(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined;
+function pluginOptionalMetadata_project(
+  data: PluginFound['data'],
+): Partial<Pick<PluginInfoModel, 'title' | 'description' | 'authors' | 'documentation' | 'category'>> {
+  return {
+    ...(typeof data.title !== 'string' || data.title === '' ? {} : { title: data.title }),
+    ...(typeof data.description !== 'string' || data.description === '' ? {} : { description: data.description }),
+    ...(typeof data.authors !== 'string' || data.authors === '' ? {} : { authors: data.authors }),
+    ...(typeof data.documentation !== 'string' || data.documentation === '' ? {} : { documentation: data.documentation }),
+    ...(typeof data.category !== 'string' || data.category === '' ? {} : { category: data.category }),
+  };
 }
 
 /**
@@ -96,21 +105,12 @@ function pluginData_project(
   specifier: PluginSpecifier,
   rows: PluginParameterData[],
 ): PluginInfoModel {
-  const title: string | undefined = nonEmptyString_pick(data.title);
-  const description: string | undefined = nonEmptyString_pick(data.description);
-  const authors: string | undefined = nonEmptyString_pick(data.authors);
-  const documentation: string | undefined = nonEmptyString_pick(data.documentation);
-  const category: string | undefined = nonEmptyString_pick(data.category);
   return {
     ...(typeof data.id === 'number' ? { id: data.id } : {}),
     name: data.name ?? specifier.name,
     version: data.version ?? specifier.version,
     type: data.type ?? 'ds',
-    ...(title === undefined ? {} : { title }),
-    ...(description === undefined ? {} : { description }),
-    ...(authors === undefined ? {} : { authors }),
-    ...(documentation === undefined ? {} : { documentation }),
-    ...(category === undefined ? {} : { category }),
+    ...pluginOptionalMetadata_project(data),
     parameters: rows.map(parameter_project),
     command: specifier.command,
   };

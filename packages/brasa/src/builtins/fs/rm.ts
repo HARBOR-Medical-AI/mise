@@ -462,11 +462,11 @@ function thrownError_say(error: unknown): string {
  * @param paths - All target paths on the command line.
  * @returns The refusal/kept envelope when declined or unanswered, or null when confirmed.
  */
-async function onceConfirmation_ask(paths: readonly string[]): Promise<CommandEnvelope | null> {
+async function onceConfirmation_ask(paths: string[]): Promise<CommandEnvelope | null> {
   let agreed: boolean = false;
   let unanswered: string | null = null;
-  const { prompt, target } = onceQuestion_build(paths);
   try {
+    const { prompt, target } = onceQuestion_build(paths);
     agreed = await prompt_confirm(prompt, target);
   } catch (e: unknown) {
     // A question with no answer keeps everything, the same as a no. It
@@ -474,40 +474,41 @@ async function onceConfirmation_ask(paths: readonly string[]): Promise<CommandEn
     // as an operator who declined.
     unanswered = unanswered_reason(e);
   }
-  return agreed ? null : rmKept_answer([...paths], unanswered);
+  return agreed ? null : rmKept_answer(paths, unanswered);
 }
 
 /**
- * Resolves and removes one confirmed operand, recording the outcome or failure on `report`.
+ * Extracts the resolved logical path from a fixed operand, throwing its
+ * resolution failure when it could not be fixed.
+ *
+ * @param operand - The fixed operand entry.
+ * @returns The resolved logical path.
+ * @throws {unknown} When the operand could not be resolved.
+ */
+function operandShown_take(operand: FixedOperand | UnfixedTarget): string {
+  if ('failure' in operand) throw operand.failure;
+  return operand.shown;
+}
+
+/**
+ * Resolves and removes one confirmed operand, recording the outcome on `report`.
  *
  * @param dispatcher - The VFS dispatcher.
  * @param report - The accumulating removal report.
- * @param target - Operand paths and removal flags.
- * @param target.pathArg - The path as typed.
- * @param target.shown - The resolved logical path.
- * @param target.recursive - Whether `-r` is active.
- * @param target.force - Whether `-f` is active.
- * @param target.multiple - Whether multiple paths were given on the line.
+ * @param pathArg - The path as typed.
+ * @param shown - The resolved logical path.
+ * @param runArgs - Flags and target paths.
  */
 async function confirmedOperand_remove(
   dispatcher: VFSDispatcher,
   report: RmReport,
-  target: {
-    /** Raw path operand. */ pathArg: string;
-    /** Resolved logical path. */ shown: string;
-    /** Recursive flag. */ recursive: boolean;
-    /** Force flag. */ force: boolean;
-    /** Multiple operands flag. */ multiple: boolean;
-  },
+  pathArg: string,
+  shown: string,
+  runArgs: RmArgs,
 ): Promise<void> {
-  const { pathArg, shown, recursive, force, multiple } = target;
-  try {
-    const resolution: FixedTarget = { shown, target: await storePath_resolve(shown, { entry: true }) };
-    const removed: EntryRemoval = await entry_remove(dispatcher, resolution.target, recursive, force);
-    rmRemoval_record(report, pathArg, resolution, removed, multiple);
-  } catch (e: unknown) {
-    report.failure_note(pathArg, thrownError_say(e));
-  }
+  const resolution: FixedTarget = { shown, target: await storePath_resolve(shown, { entry: true }) };
+  const removed: EntryRemoval = await entry_remove(dispatcher, resolution.target, runArgs.recursive, runArgs.force);
+  rmRemoval_record(report, pathArg, resolution, removed, runArgs.paths.length > 1);
 }
 
 /**
@@ -539,8 +540,9 @@ function rmReport_finish(
 }
 
 /**
- * Prompts for interactive removal of a single operand and records any refusal
- * or abandonment on the report.
+ * Prompts for interactive removal of a single operand, keeping the `try/catch`
+ * around `prompt_confirm` only so any sink error during `skip_note` propagates
+ * to the per-operand error handler.
  *
  * @param report - The removal report.
  * @param pathArg - The operand as typed.
@@ -550,13 +552,9 @@ async function interactiveOperand_confirm(
   report: RmReport,
   pathArg: string,
 ): Promise<'confirmed' | 'skipped' | 'abandoned'> {
+  let confirmed: boolean = false;
   try {
-    const confirmed: boolean = await prompt_confirm(`rm: remove '${pathArg}'? (y/n): `, pathArg);
-    if (!confirmed) {
-      report.skip_note(pathArg, null);
-      return 'skipped';
-    }
-    return 'confirmed';
+    confirmed = await prompt_confirm(`rm: remove '${pathArg}'? (y/n): `, pathArg);
   } catch (e: unknown) {
     // Abandoning is an answer, and it answers for the rest of the
     // walk: an operator who backed out of this question is not
@@ -564,44 +562,23 @@ async function interactiveOperand_confirm(
     report.skip_note(pathArg, unanswered_reason(e));
     return 'abandoned';
   }
+  if (!confirmed) {
+    report.skip_note(pathArg, null);
+    return 'skipped';
+  }
+  return 'confirmed';
 }
 
 /**
- * Processes one fixed operand in `rm_run`: notes resolution failure, asks for
- * interactive confirmation when `-i` is active, and removes when confirmed.
+ * Fixes every operand as an absolute logical path before any interactive question is asked.
  *
- * @param dispatcher - The VFS dispatcher.
- * @param report - The removal report.
- * @param pathArg - The operand as typed.
- * @param operand - Resolved operand or resolution failure.
- * @param runArgs - Flags and target paths.
- * @returns `true` to continue the operand walk, or `false` when `-i` was abandoned.
+ * @param paths - All target paths on the command line.
+ * @returns Fixed operands or their resolution failures in order.
  */
-async function fixedOperand_step(
-  dispatcher: VFSDispatcher,
-  report: RmReport,
-  pathArg: string,
-  operand: FixedOperand | UnfixedTarget,
-  runArgs: RmArgs,
-): Promise<boolean> {
-  if ('failure' in operand) {
-    report.failure_note(pathArg, thrownError_say(operand.failure));
-    return true;
-  }
-
-  if (runArgs.interactive) {
-    const verdict: 'confirmed' | 'skipped' | 'abandoned' = await interactiveOperand_confirm(report, pathArg);
-    if (verdict !== 'confirmed') return verdict !== 'abandoned';
-  }
-
-  await confirmedOperand_remove(dispatcher, report, {
-    pathArg,
-    shown: operand.shown,
-    recursive: runArgs.recursive,
-    force: runArgs.force,
-    multiple: runArgs.paths.length > 1,
-  });
-  return true;
+async function operands_fix(paths: readonly string[]): Promise<Array<FixedOperand | UnfixedTarget>> {
+  const fixed: Array<FixedOperand | UnfixedTarget> = [];
+  for (const pathArg of paths) fixed.push(await target_fix(pathArg));
+  return fixed;
 }
 
 /**
@@ -627,16 +604,13 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
   // `cd` among them must not turn the answer into a removal somewhere else.
   // Where the store keeps it is asked at its turn, after the removals
   // before it. A path that does not resolve keeps its failure, said below.
-  const fixed: Array<FixedOperand | UnfixedTarget> = [];
-  for (const pathArg of paths) fixed.push(await target_fix(pathArg));
+  const fixed: Array<FixedOperand | UnfixedTarget> = await operands_fix(paths);
 
   // One question for the whole list, asked before anything is removed and
   // naming what will go. A refusal removes nothing at all — there is no
   // half of a set.
-  if (once) {
-    const kept: CommandEnvelope | null = await onceConfirmation_ask(paths);
-    if (kept !== null) return kept;
-  }
+  const kept: CommandEnvelope | null = once ? await onceConfirmation_ask(paths) : null;
+  if (kept !== null) return kept;
 
   const dispatcher: VFSDispatcher = vfsDispatcher_get();
   const report: RmReport = rmReport_create(interactive, once);
@@ -646,10 +620,19 @@ export async function rm_run(runArgs: RmArgs): Promise<CommandEnvelope> {
 
   for (let index: number = 0; index < paths.length; index++) {
     const pathArg: string = paths[index] as string;
-    const operand: FixedOperand | UnfixedTarget = fixed[index] as FixedOperand | UnfixedTarget;
-    if (!await fixedOperand_step(dispatcher, report, pathArg, operand, runArgs)) {
-      abandonedAt = index;
-      break;
+    try {
+      const shown: string = operandShown_take(fixed[index] as FixedOperand | UnfixedTarget);
+      const verdict: 'confirmed' | 'skipped' | 'abandoned' = interactive
+        ? await interactiveOperand_confirm(report, pathArg)
+        : 'confirmed';
+      if (verdict === 'abandoned') {
+        abandonedAt = index;
+        break;
+      }
+      if (verdict === 'skipped') continue;
+      await confirmedOperand_remove(dispatcher, report, pathArg, shown, runArgs);
+    } catch (e: unknown) {
+      report.failure_note(pathArg, thrownError_say(e));
     }
   }
 

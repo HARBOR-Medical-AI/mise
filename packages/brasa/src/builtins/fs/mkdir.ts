@@ -187,34 +187,42 @@ export const mkdirCommand = command_declare({
     mkdir_run({ paths: args.operands.paths, parents: args.options.parents }),
 });
 
+/** Accumulator for rendered mkdir output and per-target outcomes. */
+interface MkdirReportState {
+  /** Buffered stdout lines. */
+  rendered: string;
+  /** Buffered stderr lines. */
+  renderedErr: string;
+  /** Per-target outcomes. */
+  outcomes: MkdirOutcome[];
+}
+
 /**
- * Records the outcome of creating a folder inside a virtual projection.
+ * Records the outcome of creating a folder inside a virtual projection,
+ * committing output to `state` before invalidating listing caches.
  *
  * @param made - The virtual folder creation outcome.
  * @param shown - The resolved logical path.
  * @param targetPath - The resolved store path.
  * @param pathArg - The path as typed.
- * @param outcomes - The outcome accumulator.
- * @returns The rendered stdout and stderr additions for this target.
+ * @param state - The mutable output and outcome accumulator.
  */
 function virtualOutcome_record(
   made: MkdirOutcome,
   shown: string,
   targetPath: string,
   pathArg: string,
-  outcomes: MkdirOutcome[],
-): { /** Stdout text. */ out: string; /** Stderr text. */ err: string } {
-  let out: string = '';
-  let err: string = '';
-  if (made.created) out = `${mkdir_render(shown, true)}\n`;
-  else if (made.existed !== true) err = `${chalk.red(refusal_said(`mkdir: cannot create directory '${pathArg}'`))}\n`;
-  outcomes.push({ ...made, path: shown });
+  state: MkdirReportState,
+): void {
+  if (made.created) state.rendered += `${mkdir_render(shown, true)}\n`;
+  else if (made.existed !== true) state.renderedErr += `${chalk.red(refusal_said(`mkdir: cannot create directory '${pathArg}'`))}\n`;
+  state.outcomes.push({ ...made, path: shown });
   if (made.created) listings_forget(shown, targetPath, false);
-  return { out, err };
 }
 
 /**
- * Records the outcome of creating a folder in the backing store.
+ * Records the outcome of creating a folder in the backing store,
+ * committing output to `state` before invalidating listing caches.
  *
  * @param made - The VFS mkdir outcome.
  * @param existedAsFolder - Whether an `EEXIST` under `-p` was confirmed to be an existing folder.
@@ -223,8 +231,7 @@ function virtualOutcome_record(
  * @param names.targetPath - The resolved store path.
  * @param names.pathArg - The path as typed.
  * @param names.parents - Whether `-p` was given.
- * @param outcomes - The outcome accumulator.
- * @returns The rendered stdout and stderr additions for this target.
+ * @param state - The mutable output and outcome accumulator.
  */
 function storeOutcome_record(
   made: VfsOutcome,
@@ -235,39 +242,40 @@ function storeOutcome_record(
     /** Raw operand. */ pathArg: string;
     /** Parents flag. */ parents: boolean;
   },
-  outcomes: MkdirOutcome[],
-): { /** Stdout text. */ out: string; /** Stderr text. */ err: string } {
+  state: MkdirReportState,
+): void {
   const { shown, targetPath, pathArg, parents } = names;
   if (made.ok) {
     const present: boolean = made.present === true;
-    const out: string = `${present ? folderPresent_render(shown) : mkdir_render(shown, true)}\n`;
-    outcomes.push(present ? { path: shown, created: false, present } : { path: shown, created: true });
+    state.rendered += `${present ? folderPresent_render(shown) : mkdir_render(shown, true)}\n`;
+    state.outcomes.push(present ? { path: shown, created: false, present } : { path: shown, created: true });
     listings_forget(shown, targetPath, parents);
-    return { out, err: '' };
+    return;
   }
   if (made.errno === 'EEXIST') {
     if (existedAsFolder) {
-      outcomes.push({ path: shown, created: false, existed: true });
-      return { out: '', err: '' };
+      state.outcomes.push({ path: shown, created: false, existed: true });
+    } else {
+      state.renderedErr += `${chalk.red(`mkdir: cannot create directory '${pathArg}': File exists`)}\n`;
+      state.outcomes.push({ path: shown, created: false });
     }
-    outcomes.push({ path: shown, created: false });
-    return { out: '', err: `${chalk.red(`mkdir: cannot create directory '${pathArg}': File exists`)}\n` };
+    return;
   }
   if (made.errno === 'ENOENT') {
-    outcomes.push({ path: shown, created: false });
-    return { out: '', err: `${chalk.red(`mkdir: cannot create directory '${pathArg}': No such file or directory`)}\n` };
+    state.renderedErr += `${chalk.red(`mkdir: cannot create directory '${pathArg}': No such file or directory`)}\n`;
+    state.outcomes.push({ path: shown, created: false });
+    return;
   }
   if (made.errno === 'ENOTDIR') {
     // A file above the target: CUBE would otherwise have made a folder over it.
-    outcomes.push({ path: shown, created: false });
-    return { out: '', err: `${chalk.red(`mkdir: cannot create directory '${pathArg}': Not a directory`)}\n` };
+    state.renderedErr += `${chalk.red(`mkdir: cannot create directory '${pathArg}': Not a directory`)}\n`;
+    state.outcomes.push({ path: shown, created: false });
+    return;
   }
+  state.rendered += `${mkdir_render(shown, false)}\n`;
   // A refusal with no words of its own (a store that will not, EACCES) still says why.
-  outcomes.push({ path: shown, created: false });
-  return {
-    out: `${mkdir_render(shown, false)}\n`,
-    err: `${chalk.red(made.reason ?? `mkdir: cannot create directory '${pathArg}': ${errno_words(made.errno)}`)}\n`,
-  };
+  state.renderedErr += `${chalk.red(made.reason ?? `mkdir: cannot create directory '${pathArg}': ${errno_words(made.errno)}`)}\n`;
+  state.outcomes.push({ path: shown, created: false });
 }
 
 /**
@@ -285,9 +293,11 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
     return envelope_error('', undefined, `${chalk.red('Usage: mkdir [-p] <directory> [directory...]')}\n`);
   }
 
-  let rendered: string = '';
-  let renderedErr: string = '';
-  const outcomes: MkdirOutcome[] = [];
+  const state: MkdirReportState = {
+    rendered: '',
+    renderedErr: '',
+    outcomes: [],
+  };
 
   for (const pathArg of args) {
     try {
@@ -298,24 +308,22 @@ export async function mkdir_run(options: MkdirOptions): Promise<CommandEnvelope>
       const dispatcher: VFSDispatcher = vfsDispatcher_get();
       if (dispatcher.path_isVirtual(targetPath)) {
         const made: MkdirOutcome = await virtualFolder_make(targetPath, parents);
-        const step = virtualOutcome_record(made, shown, targetPath, pathArg, outcomes);
-        rendered += step.out;
-        renderedErr += step.err;
+        virtualOutcome_record(made, shown, targetPath, pathArg, state);
         continue;
       }
       const made: VfsOutcome = parents ? await folderTree_make(dispatcher, targetPath) : await dispatcher.mkdir(targetPath);
       const existedAsFolder: boolean = !made.ok && made.errno === 'EEXIST' && parents
         ? await existingFolder_is(dispatcher, targetPath, made)
         : false;
-      const step = storeOutcome_record(made, existedAsFolder, { shown, targetPath, pathArg, parents }, outcomes);
-      rendered += step.out;
-      renderedErr += step.err;
+      storeOutcome_record(made, existedAsFolder, { shown, targetPath, pathArg, parents }, state);
     } catch (e: unknown) {
       const msg: string = e instanceof Error ? e.message : String(e);
-      renderedErr += `${chalk.red(`mkdir: ${pathArg}: ${msg}`)}\n`;
-      outcomes.push({ path: pathArg, created: false });
+      state.renderedErr += `${chalk.red(`mkdir: ${pathArg}: ${msg}`)}\n`;
+      state.outcomes.push({ path: pathArg, created: false });
     }
   }
+
+  const { rendered, renderedErr, outcomes } = state;
 
   const anyFailed: boolean = outcomes.some((outcome: MkdirOutcome): boolean => !outcome.created && outcome.existed !== true && outcome.present !== true);
   const model: { kind: string; data: MkdirOutcome[] } = { kind: 'fs.mkdir', data: outcomes };

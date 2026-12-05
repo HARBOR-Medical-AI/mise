@@ -364,9 +364,11 @@ function stackFailure_message(fallback: string): string {
 export async function pipelineRun_execute(request: PipelineRunRequest): Promise<CommandEnvelope> {
   const nameOrId: string = request.pipeline;
   const parsed: PipelineRunRequest = request;
+  const computeOverride: string | undefined = request.compute;
+  const previousOverride: number | undefined = request.previous;
 
   // A dry run on a feed that would be rooted first has no node yet: the caller said where it would attach.
-  const previousInstId: number | null = parsed.dryNewFeed ? null : await pipelineRun_previousInstId(request.previous);
+  const previousInstId: number | null = parsed.dryNewFeed ? null : await pipelineRun_previousInstId(previousOverride);
   if (previousInstId === null && !parsed.dryNewFeed) return envelope_error('');
 
   const pipelineResult: Result<PipelineRecord> = await pipeline_resolve(nameOrId);
@@ -381,7 +383,7 @@ export async function pipelineRun_execute(request: PipelineRunRequest): Promise<
     parameterFile = read.value;
   }
   const invocationOptions: PipelineRunOptions | undefined = invocationOptions_build(
-    request.compute,
+    computeOverride,
     parameterFile,
     parsed.bindings,
   );

@@ -547,5 +547,17 @@ describe('a play judges its own lines', () => {
     expect(multiAns.status).toBe('ok');
     expect(multiAns.rendered).toContain('played 2 lines of f.mise');
     expect(output.some((l) => l.includes('cwd locked'))).toBe(true);
+
+    const { backendInstalled_get } = await import('../src/core/backend.js');
+    const installed = backendInstalled_get();
+    const origLineStatuses = installed?.lineStatuses;
+    if (installed) installed.lineStatuses = undefined;
+    try {
+      const noProvidersEnv = await play_words(['f.mise', '--status', '--text', 'vm new store']);
+      expect(noProvidersEnv.status).toBe('ok');
+      expect(noProvidersEnv.rendered).toContain('0 done, 0 ready, 0 changed, 0 not yet, of 1 lines');
+    } finally {
+      if (installed) installed.lineStatuses = origLineStatuses;
+    }
   });
 });

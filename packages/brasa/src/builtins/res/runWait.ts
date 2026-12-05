@@ -156,30 +156,27 @@ function pollInterval_pick(cadence: RunWaitCadence, elapsed: number): number {
 
 /**
  * Merges a batch of status readings into the tracked map, emits progress, and
- * returns a final settlement when all instances have reached a terminal status.
+ * returns the updated settled and failed counts.
  *
  * @param statuses - Mutable status map by instance ID.
  * @param read - Latest status batch from CUBE.
- * @param instanceIDs - The full list of waited instance IDs.
+ * @param total - Total number of waited instance IDs.
  * @param label - Progress label.
- * @param started - Timestamp when the wait began.
- * @returns The completed {@link RunSettlement}, or `null` when still working.
+ * @returns The updated `{ settled, failed }` counts.
  */
-function batchStatuses_merge(
+function batchStatuses_record(
   statuses: Map<number, string>,
   read: ReadonlyMap<number, string>,
-  instanceIDs: number[],
+  total: number,
   label: string,
-  started: number,
-): RunSettlement | null {
+): { /** Settled count. */ settled: number; /** Failed count. */ failed: number } {
   for (const [id, status] of read) statuses.set(id, status);
   const { settled, failed } = settlement_count(statuses);
-  if (settled === instanceIDs.length) {
-    runProgress_emit(label, settled, instanceIDs.length, failed > 0 ? 'failed' : 'complete');
-    return { instanceIDs, statuses, outcome: 'settled', failed, elapsedMs: Date.now() - started };
-  }
-  runProgress_emit(label, settled, instanceIDs.length, 'working');
-  return null;
+  const phase: 'working' | 'complete' | 'failed' = settled === total
+    ? (failed > 0 ? 'failed' : 'complete')
+    : 'working';
+  runProgress_emit(label, settled, total, phase);
+  return { settled, failed };
 }
 
 /**
@@ -218,8 +215,10 @@ export async function runs_awaitSettled(
       }
     } else {
       misses = 0;
-      const done: RunSettlement | null = batchStatuses_merge(statuses, read, instanceIDs, label, started);
-      if (done !== null) return done;
+      const { settled, failed } = batchStatuses_record(statuses, read, instanceIDs.length, label);
+      if (settled === instanceIDs.length) {
+        return { instanceIDs, statuses, outcome: 'settled', failed, elapsedMs: Date.now() - started };
+      }
     }
 
     const interval: number = pollInterval_pick(cadence, Date.now() - started);

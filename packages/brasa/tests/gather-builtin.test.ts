@@ -72,7 +72,10 @@ const cutFolders: Map<string, string> = new Map();
  */
 function folderFake_list(folder: string): { ok: boolean; value?: Array<{ name: string }> } {
   const thrown: string | undefined = throwingFolders.get(folder);
-  if (thrown !== undefined) throw new Error(thrown);
+  if (thrown !== undefined) {
+    if (thrown.startsWith('raw:')) throw thrown.slice(4);
+    throw new Error(thrown);
+  }
   const cut: string | undefined = cutFolders.get(folder);
   if (cut !== undefined) errorStack.stack_push('error', cut);
   const held: string[] | undefined = filesByFolder.get(folder);
@@ -499,5 +502,21 @@ describe('where a gathered series landed', () => {
 
     const studyAdd = await gather_words(['add', '/net/pacs/queries/q/Study_1.9_MRI_BRAIN']);
     expect(studyAdd.status).toBe('ok');
+
+    const { backend_install } = await import('../src/core/backend.js');
+    backend_install({
+      id: 'chris',
+      session: {} as never,
+      get listingLook(): never {
+        throw 'non-error rejection';
+      },
+    });
+    try {
+      const nonErrorThrown = await gather_words(['add', '/home/chris/uploads/notes.txt']);
+      expect(nonErrorThrown.status).toBe('error');
+      expect(nonErrorThrown.renderedErr).toContain('non-error rejection; nothing was taken.');
+    } finally {
+      backend_install({ id: 'chris', session: {} as never });
+    }
   });
 });

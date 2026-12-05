@@ -341,15 +341,15 @@ function varyingTags_render(varying: ReadonlyArray<DicomVaryingTag>, nameWidth: 
  *
  * @param shownCount - Total constant and varying tags shown.
  * @param hidden - Count of meta/private tags hidden because `--all` was not passed.
- * @param filter - Optional tag filter substring.
+ * @param options - Tag rendering options (`options.filter` is read lazily only when `shownCount === 0`).
  * @returns The footer lines.
  */
-function tagsFooter_render(shownCount: number, hidden: number, filter: string | undefined): string[] {
+function tagsFooter_render(shownCount: number, hidden: number, options: TagsRenderOptions): string[] {
   const lines: string[] = [];
   if (shownCount === 0) {
-    lines.push(`  ${chalk.yellow(filter !== undefined ? `no tags match '${filter}'` : 'no tags')}`);
+    lines.push(`  ${chalk.yellow(options.filter !== undefined ? `no tags match '${options.filter}'` : 'no tags')}`);
   }
-  if (hidden > 0) lines.push(`  ${chalk.gray(`${hidden} meta/private tag${hidden === 1 ? '' : 's'} hidden; --all shows them`)}`);
+  if (hidden > 0) lines.push(`  ${chalk.gray(`${String(hidden)} meta/private tag${hidden === 1 ? '' : 's'} hidden; --all shows them`)}`);
   return lines;
 }
 
@@ -373,7 +373,7 @@ export function tags_render(model: DicomTagsModel, options: TagsRenderOptions): 
     ...tagsHeader_render(model),
     ...constantGroups_render(constant, varying.length > 0, model.subject, nameWidth),
     ...varyingTags_render(varying, nameWidth),
-    ...tagsFooter_render(constant.length + varying.length, hidden, options.filter),
+    ...tagsFooter_render(constant.length + varying.length, hidden, options),
   ];
   return lines.join('\n') + '\n';
 }

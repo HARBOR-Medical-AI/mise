@@ -75,7 +75,7 @@
     "@typescript-eslint/no-unnecessary-type-parameters": 1,
     "@typescript-eslint/no-unused-vars": 48,
     "@typescript-eslint/require-await": 67,
-    "@typescript-eslint/restrict-template-expressions": 457,
+    "@typescript-eslint/restrict-template-expressions": 455,
     "@typescript-eslint/return-await": 2,
     "import/first": 48,
     "import/order": 799,

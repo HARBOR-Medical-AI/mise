@@ -507,13 +507,21 @@ function binaryNotice_maybeSay(index: number, item: CatTarget, binaryMode: boole
 }
 
 /**
- * Records a completed binary read into the active sink and report.
+ * Reads a binary target and writes its bytes to the active sink, keeping the
+ * `try/catch` boundary around `bytes_read` only.
  *
  * @param pathArg - The file as typed.
- * @param result - The binary read outcome.
+ * @param target - Where it resolved.
  * @param report - The accumulating cat report.
  */
-function binaryOutcome_record(pathArg: string, result: Result<Buffer>, report: CatReport): void {
+async function binaryTarget_cat(pathArg: string, target: string, report: CatReport): Promise<void> {
+  let result: Result<Buffer>;
+  try {
+    result = await bytes_read(target);
+  } catch (error: unknown) {
+    report.failure_note(pathArg, thrownReason_read(error), true);
+    return;
+  }
   if (!result.ok) {
     report.failure_note(pathArg, stackReason_take(), true);
     return;
@@ -525,21 +533,27 @@ function binaryOutcome_record(pathArg: string, result: Result<Buffer>, report: C
 }
 
 /**
- * Records a completed text read, applying syntax highlighting and trailing newline normalization.
+ * Reads a text target and appends its highlighted content to the report,
+ * keeping the `try/catch` boundary around `textFile_read` only.
  *
  * @param pathArg - The file as typed.
  * @param target - Where it resolved.
- * @param result - The text read outcome.
  * @param parsed - The parsed cat options.
  * @param report - The accumulating cat report.
  */
-function textOutcome_record(
+async function textTarget_cat(
   pathArg: string,
   target: string,
-  result: Result<string>,
   parsed: CatArguments,
   report: CatReport,
-): void {
+): Promise<void> {
+  let result: Result<string>;
+  try {
+    result = await textFile_read(target);
+  } catch (error: unknown) {
+    report.failure_note(pathArg, thrownReason_read(error), false);
+    return;
+  }
   if (!result.ok) {
     report.failure_note(pathArg, stackReason_take(), false);
     return;
@@ -600,20 +614,9 @@ export async function cat_run(parsed: CatArguments): Promise<CommandEnvelope> {
 
     // Use binary mode if requested OR if file is detected as binary
     if (parsed.binaryMode || isBinaryFile) {
-      try {
-        const result: Result<Buffer> = await bytes_read(target);
-        binaryOutcome_record(pathArg, result, report);
-      } catch (error: unknown) {
-        report.failure_note(pathArg, thrownReason_read(error), true);
-      }
-      continue;
-    }
-
-    try {
-      const result: Result<string> = await textFile_read(target);
-      textOutcome_record(pathArg, target, result, parsed, report);
-    } catch (error: unknown) {
-      report.failure_note(pathArg, thrownReason_read(error), false);
+      await binaryTarget_cat(pathArg, target, report);
+    } else {
+      await textTarget_cat(pathArg, target, parsed, report);
     }
   }
 

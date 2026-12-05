@@ -64,14 +64,15 @@ function studySeriesRaw_pick(study: Record<string, unknown>): unknown[] {
  * Projects one decoded series object onto a `PacsStudy` series entry.
  *
  * @param one - The raw series record.
- * @param vfsPath - The query's root VFS path.
+ * @param facts - Query facts object holding `vfsPath`.
+ * @param facts.vfsPath - The query's root VFS path.
  * @param studyUID - The parent study's UID.
  * @param studyFolder - The parent study's VFS folder name.
  * @returns The projected series entry.
  */
 function seriesRow_build(
   one: Record<string, unknown>,
-  vfsPath: string,
+  facts: { /** Query VFS path. */ readonly vfsPath: string },
   studyUID: string,
   studyFolder: string,
 ): PacsStudy['series'][number] {
@@ -85,7 +86,7 @@ function seriesRow_build(
     modality: tagValue_read(one.Modality ?? ''),
     ...(Number.isFinite(files) ? { fileCount: files } : {}),
     ...(studyUID && seriesUID
-      ? { vfsPath: `${vfsPath}/${studyFolder}/${seriesFolder}` }
+      ? { vfsPath: `${facts.vfsPath}/${studyFolder}/${seriesFolder}` }
       : {}),
   };
 }
@@ -94,10 +95,14 @@ function seriesRow_build(
  * Projects one decoded study object onto a `PacsStudy` record.
  *
  * @param study - The raw study record.
- * @param vfsPath - The query's root VFS path.
+ * @param facts - Query facts object holding `vfsPath`.
+ * @param facts.vfsPath - The query's root VFS path.
  * @returns The projected study record.
  */
-function studyRow_build(study: Record<string, unknown>, vfsPath: string): PacsStudy {
+function studyRow_build(
+  study: Record<string, unknown>,
+  facts: { /** Query VFS path. */ readonly vfsPath: string },
+): PacsStudy {
   const seriesArr: unknown[] = studySeriesRaw_pick(study);
   const studyUID: string = tagValue_read(study.StudyInstanceUID ?? '');
   const studyDesc: string = tagValue_read(study.StudyDescription ?? '');
@@ -107,11 +112,11 @@ function studyRow_build(study: Record<string, unknown>, vfsPath: string): PacsSt
   const series: PacsStudy['series'] = [];
   for (const seriesRaw of seriesArr) {
     if (!seriesRaw || typeof seriesRaw !== 'object') continue;
-    series.push(seriesRow_build(seriesRaw as Record<string, unknown>, vfsPath, studyUID, studyFolder));
+    series.push(seriesRow_build(seriesRaw as Record<string, unknown>, facts, studyUID, studyFolder));
   }
   return {
     ...(studyUID ? { studyUID } : {}),
-    ...(studyUID ? { vfsPath: `${vfsPath}/${studyFolder}` } : {}),
+    ...(studyUID ? { vfsPath: `${facts.vfsPath}/${studyFolder}` } : {}),
     description: studyDesc,
     patientName: tagValue_read(study.PatientName ?? study.patient_name ?? ''),
     patientId: tagValue_read(study.PatientID ?? study.patient_id ?? ''),
@@ -150,7 +155,7 @@ export function pacsQueryModel_build(
   const studies: PacsStudy[] = [];
   for (const studyRaw of payloadArr) {
     if (!studyRaw || typeof studyRaw !== 'object') continue;
-    studies.push(studyRow_build(studyRaw as Record<string, unknown>, facts.vfsPath));
+    studies.push(studyRow_build(studyRaw as Record<string, unknown>, facts));
   }
   return { ...facts, studies };
 }

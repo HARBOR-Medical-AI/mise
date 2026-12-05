@@ -283,6 +283,35 @@ describe('claim_holds', () => {
     expect(cancelled.status).toBe('error');
   });
 
+  it('constructs a fresh request object on each poll iteration under --within so memoizing backends do not reuse stale reads', async () => {
+    const { backendInstalled_get } = await import('../src/core/backend.js');
+    const current = backendInstalled_get();
+    const seenRequests: object[] = [];
+    const probeSubject = {
+      name: 'probe',
+      named: false,
+      properties: { count: 0 },
+      read: async (ask: object) => {
+        seenRequests.push(ask);
+        return { got: seenRequests.length === 1 ? '0' : '1' };
+      },
+    };
+    const origSubjects = current?.expectSubjects;
+    if (current) current.expectSubjects = [...(origSubjects ?? []), probeSubject];
+    try {
+      jest.useFakeTimers();
+      const pending = expect_words(['probe', 'count', 'eq', '1', '--within', '5s']);
+      await jest.advanceTimersByTimeAsync(2500);
+      const env = await pending;
+      expect(env.status).toBe('ok');
+      expect(seenRequests.length).toBe(2);
+      expect(seenRequests[0]).not.toBe(seenRequests[1]);
+    } finally {
+      jest.useRealTimers();
+      if (current) current.expectSubjects = origSubjects;
+    }
+  });
+
   it('matches on a regular expression, and refuses a broken one', () => {
     expect(claim_holds('feed_4599', 'matches', '^feed_\\d+$')).toEqual({ held: true });
     expect('refusal' in claim_holds('x', 'matches', '([')).toBe(true);

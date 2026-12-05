@@ -532,24 +532,28 @@ function cancellationSignal_take(deadlineMs: number): AbortSignal | undefined {
 }
 
 /**
- * Builds the subject read request from the parsed plan and claim flags.
+ * Builds the subject read request for a single poll iteration.
  *
- * @param plan - The validated expect plan.
- * @param asked - The claim as typed.
- * @returns The read request payload.
+ * @param target - Optional target operand from the plan.
+ * @param property - Subject property to read.
+ * @param words - Subject words from the plan.
+ * @param matching - Optional `--matching` filter captured before the loop.
+ * @param deep - Whether `--deep` is set on the claim.
+ * @returns A fresh read request payload for `answering.read`.
  */
 function readRequest_build(
-  plan: ExpectPlan,
-  asked: ExpectClaim,
+  target: string | undefined,
+  property: string,
+  words: string[],
+  matching: string | undefined,
+  deep: boolean,
 ): Parameters<ExpectPlan['answering']['read']>[0] {
-  const { target, property, words } = plan;
-  const matching: string | undefined = asked.matching;
   return {
     ...(target !== undefined ? { target } : {}),
     property,
     words,
     ...(matching !== undefined ? { matching } : {}),
-    deep: asked.deep,
+    deep,
   };
 }
 
@@ -562,16 +566,16 @@ function readRequest_build(
 async function expect_run(asked: ExpectClaim): Promise<CommandEnvelope> {
   const plan: ExpectPlan | CommandEnvelope = expectClaim_read(asked, expectSubjects_get());
   if ('status' in plan) return plan;
-  const { predicate, wanted, deadlineMs, answering } = plan;
+  const { target, property, words, predicate, wanted, deadlineMs, answering } = plan;
+  const matching: string | undefined = asked.matching;
   const started: number = Date.now();
   const signal: AbortSignal | undefined = cancellationSignal_take(deadlineMs);
-  const request = readRequest_build(plan, asked);
 
   let reading: ExpectReading = { got: null };
   let outcome: ClaimOutcome = { held: false };
 
   for (;;) {
-    reading = await answering.read(request);
+    reading = await answering.read(readRequest_build(target, property, words, matching, asked.deep));
     if (reading.got !== null) {
       outcome = claim_holds(reading.got, predicate, wanted);
       if ('refusal' in outcome || outcome.held) break;

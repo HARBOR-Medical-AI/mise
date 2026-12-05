@@ -51,27 +51,26 @@ function patientStudies_filter(studies: ReadonlyArray<PacsStudy>, patient: ViewP
 }
 
 /**
- * Renders one study line and its series lines with their numbered handles.
+ * Appends one study line and its series lines with their numbered handles into `lines`.
  *
  * @param study - The study to render.
  * @param words - Handle words keyed by `KIND:address`.
  * @param pad - Handle column pad function.
- * @returns The rendered lines for the study and its series.
+ * @param lines - Output lines accumulator.
  */
 function studyLines_render(
   study: PacsStudy,
   words: ReadonlyMap<string, string>,
   pad: (word: string | undefined, kind: string) => string,
-): string[] {
-  const out: string[] = [];
+  lines: string[],
+): void {
   const facts: string = [study.date, study.modalities, study.accession ? `acc ${study.accession}` : ''].filter((one: string): boolean => one !== '').join('   ');
-  out.push(`    ${pad(study.vfsPath === undefined ? undefined : words.get(`STD:${study.vfsPath}`), 'STD')}  ${chalk.bold.cyan(study.description || '(no description)')}${facts ? chalk.gray(`   ${facts}`) : ''}`);
+  lines.push(`    ${pad(study.vfsPath === undefined ? undefined : words.get(`STD:${study.vfsPath}`), 'STD')}  ${chalk.bold.cyan(study.description || '(no description)')}${facts ? chalk.gray(`   ${facts}`) : ''}`);
   for (const series of study.series as PacsSeries[]) {
-    const files: string = series.fileCount === undefined ? '' : chalk.gray(` ${series.fileCount} files`);
+    const files: string = series.fileCount === undefined ? '' : chalk.gray(` ${String(series.fileCount)} files`);
     const modality: string = series.modality ? chalk.yellow(` [${series.modality}]`) : '';
-    out.push(`      ${pad(series.vfsPath === undefined ? undefined : words.get(`SER:${series.vfsPath}`), 'SER')}  ${series.description || '(no description)'}${modality}${files}`);
+    lines.push(`      ${pad(series.vfsPath === undefined ? undefined : words.get(`SER:${series.vfsPath}`), 'SER')}  ${series.description || '(no description)'}${modality}${files}`);
   }
-  return out;
 }
 
 /**
@@ -95,7 +94,7 @@ export function pacsAnswer_render(model: PacsQueryModel): string | null {
     const name: string = patient.patientName ?? theirs[0]?.patientName ?? '';
     lines.push(`  ${pad(words.get(`PAT:${patientAddress_format(patient)}`), 'PAT')}  ${chalk.bold(name || '(no name)')}${patient.patientId ? chalk.gray(` (ID: ${patient.patientId})`) : ''}`);
     for (const study of theirs) {
-      lines.push(...studyLines_render(study, words, pad));
+      studyLines_render(study, words, pad, lines);
     }
     lines.push('');
   }
