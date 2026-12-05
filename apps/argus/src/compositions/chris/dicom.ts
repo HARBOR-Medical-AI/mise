@@ -187,6 +187,67 @@ async function subfolders_ask(ctx: ChrisDicomContext, path: string, signal?: Abo
   return [];
 }
 
+/** Regard anchor for a series or volume opened without a host pane. */
+interface ImageRegardAnchor {
+  /** The series or volume path. */
+  address: string;
+  /** The model kind (`'dicom.series'` or `'image.volume'`). */
+  modelKind: string;
+}
+
+/** An existing shown image pane matched by anchor or link group. */
+interface MatchedImagePane {
+  /** The pane id to write the anchor regard to, or `''` when matched by group. */
+  id: string;
+  /** The matched image panel. */
+  panel: ImagePanel | null;
+}
+
+/**
+ * Finds an existing shown image pane matching the anchor address or link group.
+ *
+ * @param ctx - The DICOM context.
+ * @param fromId - The initiating pane id, or null.
+ * @param shown - The set of currently shown pane ids.
+ * @param anchor - The optional series/volume regard anchor.
+ * @returns The matched id and panel, or null when a new pane must be spawned.
+ */
+function existingImagePane_find(
+  ctx: ChrisDicomContext,
+  fromId: string | null,
+  shown: ReadonlySet<string>,
+  anchor?: ImageRegardAnchor,
+): MatchedImagePane | null {
+  if (anchor !== undefined) {
+    for (const [id, panel] of ctx.panels().entries('image')) {
+      if (shown.has(id) && ctx.subjects().regard_get(id)?.address === anchor.address) return { id, panel };
+    }
+  }
+  const group: string | null = fromId !== null ? ctx.subjects().group_resolve(fromId) : null;
+  for (const [id, panel] of ctx.panels().entries('image')) {
+    if (shown.has(id) && group !== null && ctx.subjects().group_resolve(id) === group) return { id: '', panel };
+  }
+  return null;
+}
+
+/**
+ * Splits `host` to place `spawnedId` using the current replay placement and records the birth.
+ *
+ * @param ctx - The DICOM context.
+ * @param host - The host pane id.
+ * @param spawnedId - The newly spawned pane id.
+ * @returns True when the split succeeded; false after disposing the unplaced pane.
+ */
+function paneBeside_split(ctx: ChrisDicomContext, host: string, spawnedId: string): boolean {
+  if (!ctx.layout().leaf_split(host, ctx.desktop().replayPlace_get()?.dir ?? 'col', spawnedId, ctx.desktop().replayPlace_get()?.before ?? false)) {
+    paneInstance_dispose(spawnedId);
+    ctx.layout().mount_remove(spawnedId);
+    return false;
+  }
+  ctx.birth_record(spawnedId, host, ctx.desktop().replayPlace_get()?.dir ?? 'col', ctx.desktop().replayPlace_get()?.before ?? false);
+  return true;
+}
+
 /**
  * The image pane that answers for a pane: itself when it is one, else
  * the image pane in its link group, else a new one split beside it.
@@ -197,29 +258,106 @@ function imagePane_resolve(ctx: ChrisDicomContext, fromId: string | null, anchor
   // the group's regard is set to the series so it IS that series' group,
   // and a viewer already on stage regarding the same series is reused
   // rather than spawning a second viewer for it.
-  const anchor_set = (id: string): void => { if (anchor !== undefined) ctx.subjects().regard_write(id, anchor); };
-  if (fromId !== null && ctx.panels().has('image', fromId)) { anchor_set(fromId); return ctx.panels().get('image', fromId) ?? null; }
-  const shown: Set<string> = new Set(ctx.layout().panes_shown());
-  if (anchor !== undefined) {
-    for (const [id, panel] of ctx.panels().entries('image')) {
-      if (shown.has(id) && ctx.subjects().regard_get(id)?.address === anchor.address) { anchor_set(id); return panel; }
-    }
+  const anchor_set = (id: string): void => { if (anchor !== undefined && id !== '') ctx.subjects().regard_write(id, anchor); };
+  if (fromId !== null && ctx.panels().has('image', fromId)) {
+    anchor_set(fromId);
+    return ctx.panels().get('image', fromId) ?? null;
   }
-  const group: string | null = fromId !== null ? ctx.subjects().group_resolve(fromId) : null;
-  for (const [id, panel] of ctx.panels().entries('image')) {
-    if (shown.has(id) && group !== null && ctx.subjects().group_resolve(id) === group) return panel;
+  const shown: Set<string> = new Set(ctx.layout().panes_shown());
+  const existing = existingImagePane_find(ctx, fromId, shown, anchor);
+  if (existing !== null) {
+    anchor_set(existing.id);
+    return existing.panel;
   }
   const host: string | null = fromId !== null && shown.has(fromId) ? fromId : ctx.errandHost_find();
   if (host === null) return null;
   const spawned: PaneInstance = ctx.instance_spawn('image', fromId ?? undefined);
-  if (!ctx.layout().leaf_split(host, ctx.desktop().replayPlace_get()?.dir ?? 'col', spawned.id, ctx.desktop().replayPlace_get()?.before ?? false)) {
-    paneInstance_dispose(spawned.id);
-    ctx.layout().mount_remove(spawned.id);
-    return null;
-  }
-  ctx.birth_record(spawned.id, host, ctx.desktop().replayPlace_get()?.dir ?? 'col', ctx.desktop().replayPlace_get()?.before ?? false);
+  if (!paneBeside_split(ctx, host, spawned.id)) return null;
   anchor_set(spawned.id);
   return ctx.panels().get('image', spawned.id) ?? null;
+}
+
+/**
+ * Derives the regard anchor when an image viewer is opened without a host pane.
+ *
+ * @param fromId - The initiating pane id, or null.
+ * @param path - The target path.
+ * @returns The anchor, or undefined when `fromId` is present.
+ */
+function imageAnchor_derive(fromId: string | null, path: string): ImageRegardAnchor | undefined {
+  if (fromId !== null) return undefined;
+  if (VOLUME_FILE_PATTERN.test(path)) return { address: path, modelKind: 'image.volume' };
+  const address: string = DICOM_FILE_PATTERN.test(path) ? path.slice(0, path.lastIndexOf('/')) : path.replace(/\/$/, '');
+  return { address, modelKind: 'dicom.series' };
+}
+
+/**
+ * Notifies `onOpen` with the resolved image pane id when present.
+ *
+ * @param ctx - The DICOM context.
+ * @param panel - The resolved image panel.
+ * @param onOpen - Optional callback invoked with the pane id.
+ * @returns The pane id, or null.
+ */
+function openedPane_notify(ctx: ChrisDicomContext, panel: ImagePanel, onOpen?: (id: string) => void): string | null {
+  const openedId: string | null = ctx.panels().idOf('image', panel);
+  if (openedId !== null) onOpen?.(openedId);
+  return openedId;
+}
+
+/**
+ * Derives the series folder path from a file or folder path.
+ *
+ * @param path - The input path.
+ * @param isFile - Whether `path` names a single DICOM file.
+ * @returns The series or study folder path.
+ */
+function seriesFolder_derive(path: string, isFile: boolean): string {
+  return isFile ? path.slice(0, path.lastIndexOf('/')) : path.replace(/\/$/, '');
+}
+
+/**
+ * Builds the `SeriesChoice` list for a study's subfolders.
+ *
+ * @param folders - The study subfolder paths.
+ * @returns The sibling series choices.
+ */
+function studySiblings_build(folders: readonly string[]): SeriesChoice[] {
+  return folders.map((sibling: string): SeriesChoice => ({ path: sibling, label: sibling.split('/').pop() ?? sibling }));
+}
+
+/**
+ * Completes a DICOM series/study open after querying the session.
+ *
+ * @param panel - The target image panel.
+ * @param path - The original requested path.
+ * @param isFile - Whether `path` named a single DICOM file.
+ * @param serial - The opening serial token.
+ * @param aborted - Whether the request was aborted.
+ * @param series - The resolved series model, or null.
+ * @param siblings - Sibling series choices when opened from a study.
+ * @param force - Whether to force a reload.
+ * @returns The console line to print.
+ */
+function openedSeries_finish(
+  panel: ImagePanel,
+  path: string,
+  isFile: boolean,
+  serial: number,
+  aborted: boolean,
+  series: DicomSeriesModel | null,
+  siblings: SeriesChoice[],
+  force: boolean,
+): string {
+  if (aborted) return `image: ${path}: stopped`;
+  if (!panel.opening_checkIsLatest(serial)) return `image ${path}: a later open took the pane`;
+  if (series === null) {
+    panel.opening_fail(path, 'NOT A READABLE SERIES');
+    return `image: ${path}: not a readable DICOM series, study, or volume`;
+  }
+  const startAt: number = isFile ? Math.max(1, series.files.indexOf(path) + 1) : 1;
+  void panel.series_show(series, { siblings, startAt, ...(force ? { force: true } : {}) });
+  return `image ${series.path}${siblings.length > 1 ? ` (1 of ${siblings.length} series)` : ''}`;
 }
 
 /**
@@ -232,43 +370,26 @@ function imagePane_resolve(ctx: ChrisDicomContext, fromId: string | null, anchor
  */
 async function image_open(ctx: ChrisDicomContext, fromId: string | null, path: string, options: { force?: boolean } = {}, onOpen?: (id: string) => void): Promise<string> {
   ctx.launcher_yield();
-  // The pane is on stage before the kernel is asked. The ask is a header
-  // read over a wire and can take seconds; a press that shows nothing for
-  // those seconds is a press the operator repeats.
-  // A viewer opened without a host group (from PACS) anchors its own group
-  // on the series (or volume) it shows, so it is that series' group: the
-  // pane drawer reaches it, and a second IMAGE on the same series reuses it.
-  // A viewer opened from a pane that has a group (a files row) joins that
-  // group as before, so no anchor is passed.
-  const anchor: { address: string; modelKind: string } | undefined = fromId !== null ? undefined
-    : VOLUME_FILE_PATTERN.test(path)
-      ? { address: path, modelKind: 'image.volume' }
-      : { address: DICOM_FILE_PATTERN.test(path) ? path.slice(0, path.lastIndexOf('/')) : path.replace(/\/$/, ''), modelKind: 'dicom.series' };
-  const panel: ImagePanel | null = imagePane_resolve(ctx, fromId, anchor);
+  const panel: ImagePanel | null = imagePane_resolve(ctx, fromId, imageAnchor_derive(fromId, path));
   if (panel === null) return 'image: no pane to open beside';
   // Structure-first: the pane exists now (spawned + split synchronously), so
   // hand its id back before the header read over the wire — a replay resolves
   // its next action's target against it without waiting for pixels to land.
-  const openedId: string | null = ctx.panels().idOf('image', panel);
-  if (openedId !== null) onOpen?.(openedId);
+  const openedId: string | null = openedPane_notify(ctx, panel, onOpen);
   if (VOLUME_FILE_PATTERN.test(path)) {
     panel.opening_show(path);
     void panel.volume_show(path);
     return `image ${path}`;
   }
   const isFile: boolean = DICOM_FILE_PATTERN.test(path);
-  const folder: string = isFile ? path.slice(0, path.lastIndexOf('/')) : path.replace(/\/$/, '');
-  // The frame's STOP ends the ask: the line running in the session is
-  // cancelled, no further one is sent, and a late answer is not shown.
+  const folder: string = seriesFolder_derive(path, isFile);
   const asking: AbortController = new AbortController();
-  const stopped_say = (): string => `image: ${path}: stopped`;
-  const superseded_say = (): string => `image ${path}: a later open took the pane`;
   const serial: number = panel.opening_show(folder, (): void => asking.abort(), (): void => {
     // OPEN AGAIN on the stopped notice: the same open, on the same pane.
     void image_open(ctx, openedId ?? fromId, path, options).then((line: string): void => ctx.terminal().line_note(line));
   });
   let series: DicomSeriesModel | null = await series_ask(ctx, folder, asking.signal);
-  if (asking.signal.aborted) return stopped_say();
+  if (asking.signal.aborted) return `image: ${path}: stopped`;
   let siblings: SeriesChoice[] = [];
   if (series === null && !isFile) {
     // A study folder: hang its first series, list the rest.
@@ -276,21 +397,14 @@ async function image_open(ctx: ChrisDicomContext, fromId: string | null, path: s
     for (const candidate of folders) {
       if (asking.signal.aborted) break;
       const found: DicomSeriesModel | null = await series_ask(ctx, candidate, asking.signal);
-      if (found === null) continue;
-      siblings = folders.map((sibling: string): SeriesChoice => ({ path: sibling, label: sibling.split('/').pop() ?? sibling }));
-      series = found;
-      break;
+      if (found !== null) {
+        siblings = studySiblings_build(folders);
+        series = found;
+        break;
+      }
     }
   }
-  if (asking.signal.aborted) return stopped_say();
-  if (!panel.opening_checkIsLatest(serial)) return superseded_say();
-  if (series === null) {
-    panel.opening_fail(path, 'NOT A READABLE SERIES');
-    return `image: ${path}: not a readable DICOM series, study, or volume`;
-  }
-  const startAt: number = isFile ? Math.max(1, series.files.indexOf(path) + 1) : 1;
-  void panel.series_show(series, { siblings, startAt, ...(options.force === true ? { force: true } : {}) });
-  return `image ${series.path}${siblings.length > 1 ? ` (1 of ${siblings.length} series)` : ''}`;
+  return openedSeries_finish(panel, path, isFile, serial, asking.signal.aborted, series, siblings, options.force === true);
 }
 /** The DICOM panes' builders and the verbs that open them, bound to a surface. */
 export interface ChrisDicom {

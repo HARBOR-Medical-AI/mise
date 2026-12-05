@@ -140,6 +140,33 @@ export function drawer_wire(
 }
 
 /**
+ * Marks a zoomed pane's leaf and every ancestor split box up to `#layout-root`.
+ *
+ * @param pane - The zoomed pane id.
+ */
+function zoomLeaf_mark(pane: string): void {
+  const mount: HTMLElement | undefined = paneInstance_get(pane)?.mount;
+  const leaf: HTMLElement | null = mount?.parentElement ?? null;
+  leaf?.classList.add('pane-zoomed');
+  let ancestor: HTMLElement | null = leaf?.parentElement ?? null;
+  while (ancestor !== null && ancestor.id !== 'layout-root') {
+    ancestor.classList.add('pane-zoomed-path');
+    ancestor = ancestor.parentElement;
+  }
+}
+
+/**
+ * Updates all `.drawer-zoom` capsules to read `'RESTORE'` on the zoomed pane and `'ZOOM'` elsewhere.
+ *
+ * @param pane - The currently zoomed pane id, or null.
+ */
+function zoomCapsules_sync(pane: string | null): void {
+  for (const capsule of document.querySelectorAll<HTMLElement>('.drawer-zoom')) {
+    capsule.textContent = pane !== null && capsule.dataset['pane'] === pane ? 'RESTORE' : 'ZOOM';
+  }
+}
+
+/**
  * Wires pane zoom: any control carrying data-pane names a pane, and
  * activating it zooms that pane to the full viewport — the gutter glides
  * off stage left, the header off stage top. Esc (or the same control
@@ -165,52 +192,23 @@ export function zoom_wire(terminal: ArgusTerminal): (pane: string | null) => voi
     }
     if (pane === null) {
       delete body.dataset['zoom'];
-      // Give the header back the state zoom set aside.
       if (headerBeforeZoom !== undefined) {
         body.dataset['header'] = headerBeforeZoom;
         headerBeforeZoom = undefined;
       }
     } else {
-      // A scrolled page would carry its offset into the clamped zoom view,
-      // hiding the pane's top edge; zoom always starts from the origin.
       window.scrollTo(0, 0);
-      // Zoom presents from the header-present geometry: its own slide is the
-      // one that reclaims the header's space. If the header is already away it
-      // has slid the wrap up once already, so leaving that state on with zoom
-      // slides the pane up twice — its top frame, and its controls, off the
-      // page. Set the away state aside for the duration; restore it on unzoom.
-      // Synchronous with the data-zoom set below, so no header flash paints.
       if (body.dataset['header'] === 'away') {
         headerBeforeZoom = 'away';
         delete body.dataset['header'];
-        // The header is mid-slide as its away state clears, so it cannot be
-        // measured now; use its last rested extent for the slide distance.
         if (headerRestHeight > 0) body.style.setProperty('--zoom-header-height', `${headerRestHeight}px`);
       } else if (header !== null) {
-        // The header's height is content-driven; measure its viewport bottom
-        // (not offsetHeight — the first bar's top margin collapses OUT of the
-        // wrap, and an offsetHeight slide left that margin's worth of header
-        // crushed on stage).
         headerHeight_track(header, body);
       }
       body.dataset['zoom'] = pane;
-      // A tree pane's zoom marks its leaf AND the split path above it:
-      // hiding siblings alone left the leaf imprisoned in its old cell
-      // (half a pane of graph, half a pane of nothing) — every ancestor
-      // box on the path must also yield its full region.
-      const mount: HTMLElement | undefined = paneInstance_get(pane)?.mount;
-      const leaf: HTMLElement | null = mount?.parentElement ?? null;
-      leaf?.classList.add('pane-zoomed');
-      let ancestor: HTMLElement | null = leaf?.parentElement ?? null;
-      while (ancestor !== null && ancestor.id !== 'layout-root') {
-        ancestor.classList.add('pane-zoomed-path');
-        ancestor = ancestor.parentElement;
-      }
+      zoomLeaf_mark(pane);
     }
-    // The capsule is a toggle and must read as its next action.
-    for (const capsule of document.querySelectorAll<HTMLElement>('.drawer-zoom')) {
-      capsule.textContent = pane !== null && capsule.dataset['pane'] === pane ? 'RESTORE' : 'ZOOM';
-    }
+    zoomCapsules_sync(pane);
     sound_play('audio3');
   };
   // While zoomed, the thin top strip is the restore control (the

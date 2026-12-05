@@ -249,12 +249,140 @@ export function surfaceBrowser_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'b
  * surfaceOpeners_wire(surface);
  * ```
  */
+/**
+ * Spawns a pane of `kind` and splits it beside `host` using the current replay placement, disposing on failure.
+ *
+ * @param s - The surface state subset.
+ * @param kind - The pane kind to spawn.
+ * @param host - The host pane id to split.
+ * @param inheritFrom - The optional pane id to inherit link group from.
+ * @returns The spawned pane id, or null when the split failed.
+ */
+function splitPane_spawn(
+  s: Pick<SurfaceState, 'birth_record' | 'desktop' | 'instance_spawn' | 'layout'>,
+  kind: PaneKind,
+  host: string,
+  inheritFrom?: string,
+): string | null {
+  const spawned: PaneInstance = s.instance_spawn(kind, inheritFrom);
+  if (!s.layout.leaf_split(host, s.desktop.replayPlace_get()?.dir ?? 'col', spawned.id, s.desktop.replayPlace_get()?.before ?? false)) {
+    paneInstance_dispose(spawned.id);
+    s.layout.mount_remove(spawned.id);
+    return null;
+  }
+  s.birth_record(spawned.id, host, s.desktop.replayPlace_get()?.dir ?? 'col', s.desktop.replayPlace_get()?.before ?? false);
+  return spawned.id;
+}
+
+/**
+ * Collects distinct recent plugin names for the current user from a single `pluginInstanceList` envelope.
+ *
+ * @param data - The envelope model data.
+ * @param promptUser - The current session username, or null.
+ * @param names - The accumulator of distinct plugin names.
+ */
+function recentEnvelope_collect(data: unknown, promptUser: string | null, names: string[]): void {
+  for (const row of elements_read(data, pluginInstanceRowSchema).kept) {
+    if (promptUser !== null && row.owner !== undefined && row.owner !== promptUser) continue;
+    if (row.pluginName === 'pl-dircopy') continue;
+    const name: string = `${row.pluginName}-v${row.pluginVersion}`;
+    if (!names.includes(name)) names.push(name);
+    if (names.length >= RECENT_SHOWN) return;
+  }
+}
+
+/**
+ * Extracts up to `RECENT_SHOWN` distinct recent plugin names for the current user from a `plugininstance list` outcome.
+ *
+ * @param outcome - The execution outcome.
+ * @param promptUser - The current session username, or null.
+ * @returns The recent plugin names, or null when none.
+ */
+function recentNames_extract(outcome: ExecuteOutcome, promptUser: string | null): string[] | null {
+  const names: string[] = [];
+  for (const envelope of outcome.envelopes) {
+    if (envelope.model?.kind !== ANSWER_MODEL_KINDS.pluginInstanceList) continue;
+    recentEnvelope_collect(envelope.model.data, promptUser, names);
+  }
+  return names.length === 0 ? null : names;
+}
+
+/**
+ * Resolves the initial command line for a catalogue RUN before any feed-title prompt.
+ *
+ * @param panel - The catalogue files panel.
+ * @param binding - The catalogue binding.
+ * @param executable - The executable name.
+ * @returns The existing or newly composed command line.
+ */
+function catalogueInitialLine_resolve(panel: FilesPanel, binding: CatalogueBinding, executable: string): string {
+  const line: string = panel.commandLine_get();
+  if (line === '' || runLine_executable(line) !== executable) return runLine_compose(binding.input, executable);
+  return line;
+}
+
+/**
+ * Prompts on `id` for a new feed title and appends it to `line`.
+ *
+ * @param s - The surface state subset.
+ * @param id - The catalogue pane id.
+ * @param binding - The catalogue binding.
+ * @param line - The base command line.
+ * @returns The command line with title appended, or null when the prompt was cancelled.
+ */
+async function catalogueTitleLine_ask(
+  s: Pick<SurfaceState, 'askOnPane_await'>,
+  id: string,
+  binding: CatalogueBinding,
+  line: string,
+): Promise<string | null> {
+  const suggested: string = binding.input.split('/').filter(Boolean).pop() ?? 'feed';
+  const title: string | null = await s.askOnPane_await(id, { message: 'Feed title: ', kind: 'text', suggest: suggested, commit: 'RUN' });
+  const wanted: string = (title ?? '').trim();
+  if (wanted === '') return null;
+  return runLine_titleAppend(line, wanted);
+}
+
+/**
+ * Applies the outcome of a catalogue RUN to the terminal and catalogue panel.
+ *
+ * @param s - The surface state subset.
+ * @param panel - The catalogue files panel.
+ * @param outcome - The command execution outcome.
+ */
+function catalogueOutcome_apply(
+  s: Pick<SurfaceState, 'client' | 'terminal'>,
+  panel: FilesPanel,
+  outcome: ExecuteOutcome,
+): void {
+  s.terminal.outcome_write(outcome);
+  if (outcome.envelopes.some((envelope): boolean => envelope.model?.kind === 'fs.cwd')) {
+    void s.client.line_execute('ls', { silent: true });
+  }
+  const scheduled: WireEnvelope | undefined = outcome.envelopes.find(
+    (envelope: WireEnvelope): boolean => envelope.model?.kind === 'run.scheduled' || envelope.model?.kind === 'pipeline.scheduled',
+  );
+  const landed = runScheduledSchema.safeParse(scheduled?.model?.data);
+  if (landed.success) {
+    panel.run_show(landed.data.feedId);
+    return;
+  }
+  const refusal: string = ansi_strip(outcome.envelopes.map((envelope: WireEnvelope): string => envelope.renderedErr ?? '').join(' ')).trim().split('\n')[0] ?? '';
+  const indicated: string | null = panel.indicated_get();
+  if (indicated !== null) panel.rowReadout_show(indicated, refusal === '' ? 'NOT SCHEDULED' : refusal.toUpperCase().slice(0, 80));
+}
+
+/**
+ * Wires the DICOM panes and the PROCESS catalogue opener onto the surface.
+ *
+ * @param s - What the surface holds, of which this part reads and writes only the named members.
+ *
+ * @example
+ * ```ts
+ * surfaceOpeners_wire(surface);
+ * ```
+ */
 export function surfaceOpeners_wire(s: Pick<SurfaceState, 'birth_record' | 'catalogueBindings' | 'client' | 'desktop' | 'errandHost_find' | 'feed_open' | 'imageInstance_build' | 'imagePane_resolve' | 'image_open' | 'instance_spawn' | 'launcher_yield' | 'layout' | 'panels' | 'process_open' | 'recent_lead' | 'rootedListing_show' | 'series_ask' | 'subfolders_ask' | 'subjects' | 'tagsInstance_build' | 'tagsPane_follow' | 'tagsPane_open' | 'tags_ask' | 'terminal' | 'vfsUrl_build'>): void {
-
-  // Builds one viewer pane instance: a slaved projection of its group's
-  // regard. The subscription happens at spawn time, after the instance has
-  // joined its group (the retained cell then replays immediately).
-
 
   // The DICOM panes: a series or volume, and its instance's tags
   // (compositions/chris/dicom.ts), bound to this surface.
@@ -294,24 +422,20 @@ export function surfaceOpeners_wire(s: Pick<SurfaceState, 'birth_record' | 'cata
       if (shown.has(id) && bound.input === binding.input) { s.layout.focus_set(id); return; }
     }
     const host: string = shown.has(fromId) ? fromId : (s.errandHost_find() ?? fromId);
-    const spawned: PaneInstance = s.instance_spawn('catalogue', fromId);
-    if (!s.layout.leaf_split(host, s.desktop.replayPlace_get()?.dir ?? 'col', spawned.id, s.desktop.replayPlace_get()?.before ?? false)) {
-      paneInstance_dispose(spawned.id);
-      s.layout.mount_remove(spawned.id);
-      return;
-    }
-    s.birth_record(spawned.id, host, s.desktop.replayPlace_get()?.dir ?? 'col', s.desktop.replayPlace_get()?.before ?? false);
-    s.catalogueBindings.set(spawned.id, binding);
-    const panel: FilesPanel | undefined = s.panels.get('files', spawned.id);
+    const spawnedId: string | null = splitPane_spawn(s, 'catalogue', host, fromId);
+    if (spawnedId === null) return;
+    s.catalogueBindings.set(spawnedId, binding);
+    const panel: FilesPanel | undefined = s.panels.get('files', spawnedId);
     if (panel === undefined) return;
+    const nodeSuffix: string = binding.node === null ? '' : ` · node ${binding.node}`;
     panel.binding_set({
       input: binding.input,
-      place: binding.feed === null ? 'new feed' : `feed ${binding.feed}${binding.node === null ? '' : ` · node ${binding.node}`}`,
+      place: binding.feed === null ? 'new feed' : `feed ${binding.feed}${nodeSuffix}`,
     });
-    panel.feedOpen_declare((feedId: number): void => s.feed_open(spawned.id, feedId));
-    s.rootedListing_show(spawned.id, panel, '/bin');
+    panel.feedOpen_declare((feedId: number): void => s.feed_open(spawnedId, feedId));
+    s.rootedListing_show(spawnedId, panel, '/bin');
     s.recent_lead(panel);
-    s.layout.focus_set(spawned.id);
+    s.layout.focus_set(spawnedId);
   };
 
 }
@@ -339,19 +463,7 @@ export function surfaceRecents_wire(s: Pick<SurfaceState, 'birth_record' | 'clie
     const fields: string = 'id,plugin_name,plugin_version,owner_username';
     void s.client.line_execute(`plugininstance list --limit ${RECENT_LOOKBACK} --fields ${fields}`, { silent: true, observe: false })
       .then((outcome: ExecuteOutcome): void => {
-        const names: string[] = [];
-        for (const envelope of outcome.envelopes) {
-          if (envelope.model?.kind !== ANSWER_MODEL_KINDS.pluginInstanceList) continue;
-          // Row by row, by shape: a row without a plugin's name and version is left out, the rest kept.
-          for (const row of elements_read(envelope.model.data, pluginInstanceRowSchema).kept) {
-            if (s.promptUser !== null && row.owner !== undefined && row.owner !== s.promptUser) continue;
-            if (row.pluginName === 'pl-dircopy') continue;
-            const name: string = `${row.pluginName}-v${row.pluginVersion}`;
-            if (!names.includes(name)) names.push(name);
-            if (names.length >= RECENT_SHOWN) break;
-          }
-        }
-        panel.recent_set(names.length === 0 ? null : names);
+        panel.recent_set(recentNames_extract(outcome, s.promptUser));
       })
       .catch((): void => { /* no history is no block */ });
   };
@@ -370,14 +482,9 @@ export function surfaceRecents_wire(s: Pick<SurfaceState, 'birth_record' | 'clie
       if (id !== 'dag' && shown.has(id) && panel.feed_get() === feedId) { s.layout.focus_set(id); return; }
     }
     const host: string = shown.has(fromId) ? fromId : (s.errandHost_find() ?? fromId);
-    const spawned: PaneInstance = s.instance_spawn('dag', fromId);
-    if (!s.layout.leaf_split(host, s.desktop.replayPlace_get()?.dir ?? 'col', spawned.id, s.desktop.replayPlace_get()?.before ?? false)) {
-      paneInstance_dispose(spawned.id);
-      s.layout.mount_remove(spawned.id);
-      return;
-    }
-    s.birth_record(spawned.id, host, s.desktop.replayPlace_get()?.dir ?? 'col', s.desktop.replayPlace_get()?.before ?? false);
-    s.panels.get('dag', spawned.id)?.feed_enter(feedId);
+    const spawnedId: string | null = splitPane_spawn(s, 'dag', host, fromId);
+    if (spawnedId === null) return;
+    s.panels.get('dag', spawnedId)?.feed_enter(feedId);
   };
 }
 
@@ -393,23 +500,6 @@ export function surfaceRecents_wire(s: Pick<SurfaceState, 'birth_record' | 'clie
  */
 export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catalogueBindings' | 'client' | 'panels' | 'run_press' | 'terminal'>): void {
 
-  /**
-   * RUN: runs an executable on the catalogue's input. The line the strip
-   * holds is authoritative; empty, it is composed — a `cd` to the input
-   * (which is how the kernel takes its input) then the executable, and for
-   * a new feed a title, asked once with the input's name to hand. The line
-   * is echoed as if typed; the kernel's answer names the feed, which lights
-   * the strip's FEED capsule. A refusal reads beside the row's verbs.
-   *
-   * The line stands as the strip holds it when it runs this executable (a
-   * dive's values and hand edits alike); otherwise it starts afresh. A new
-   * feed's title is asked once, when the line has none. A pipeline runs on
-   * a node, so off one it is refused by name rather than sent to fail.
-   *
-   * @param id - The catalogue pane.
-   * @param executable - The row's executable name.
-   * @param kind - Whether it is a plugin or a pipeline.
-   */
   s.run_press = async (id: string, executable: string, kind: 'plugin' | 'pipeline'): Promise<void> => {
     const binding: CatalogueBinding | undefined = s.catalogueBindings.get(id);
     const panel: FilesPanel | undefined = s.panels.get('files', id);
@@ -423,14 +513,11 @@ export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catal
       refuse(`${executable}: a pipeline runs on a node — PROCESS a node of a feed`);
       return;
     }
-    let line: string = panel.commandLine_get();
-    if (line === '' || runLine_executable(line) !== executable) line = runLine_compose(binding.input, executable);
+    let line: string = catalogueInitialLine_resolve(panel, binding, executable);
     if (binding.feed === null && !runLine_hasTitle(line)) {
-      const suggested: string = binding.input.split('/').filter(Boolean).pop() ?? 'feed';
-      const title: string | null = await s.askOnPane_await(id, { message: 'Feed title: ', kind: 'text', suggest: suggested, commit: 'RUN' });
-      const wanted: string = (title ?? '').trim();
-      if (wanted === '') return;
-      line = runLine_titleAppend(line, wanted);
+      const titled: string | null = await catalogueTitleLine_ask(s, id, binding, line);
+      if (titled === null) return;
+      line = titled;
     }
     panel.commandLine_set(line);
     s.terminal.line_echo(line);
@@ -441,27 +528,7 @@ export function surfaceRun_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'catal
       refuse(error instanceof Error ? error.message : String(error));
       return;
     }
-    s.terminal.outcome_write(outcome);
-    if (outcome.envelopes.some((envelope): boolean => envelope.model?.kind === 'fs.cwd')) {
-      void s.client.line_execute('ls', { silent: true });
-    }
-    // A plugin answers run.scheduled, a pipeline pipeline.scheduled; both say
-    // which feed the work landed in, and the surface lights that feed.
-    const scheduled: WireEnvelope | undefined = outcome.envelopes.find(
-      (envelope: WireEnvelope): boolean => envelope.model?.kind === 'run.scheduled' || envelope.model?.kind === 'pipeline.scheduled',
-    );
-    const landed = runScheduledSchema.safeParse(scheduled?.model?.data);
-    if (landed.success) {
-      panel.run_show(landed.data.feedId);
-      return;
-    }
-    const refusal: string = ansi_strip(outcome.envelopes
-      .map((envelope: WireEnvelope): string => envelope.renderedErr ?? '')
-      .join(' '))
-      .trim()
-      .split('\n')[0] ?? '';
-    const indicated: string | null = panel.indicated_get();
-    if (indicated !== null) panel.rowReadout_show(indicated, refusal === '' ? 'NOT SCHEDULED' : refusal.toUpperCase().slice(0, 80));
+    catalogueOutcome_apply(s, panel, outcome);
   };
 }
 
@@ -483,22 +550,16 @@ export function surfaceCohort_wire(s: Pick<SurfaceState, 'askOnPane_await' | 'bi
     for (const [id] of s.panels.entries('files')) {
       if (shown.has(id) && s.subjects.regard_get(id)?.address === folderPath) { s.layout.focus_set(id); return; }
     }
-    let inheritFrom: string | undefined;
-    for (const [id, panel] of s.panels.entries('image')) {
-      if (shown.has(id) && (s.subjects.regard_get(id)?.address === folderPath || panel.state_get()?.path === folderPath)) { inheritFrom = id; break; }
-    }
+    const inheritFrom: string | undefined = s.panels.entries('image').find(
+      ([id, panel]): boolean => shown.has(id) && (s.subjects.regard_get(id)?.address === folderPath || panel.state_get()?.path === folderPath),
+    )?.[0];
     const host: string | null = s.errandHost_find();
     if (host === null) return;
-    const spawned: PaneInstance = s.instance_spawn('files', inheritFrom);
-    if (!s.layout.leaf_split(host, s.desktop.replayPlace_get()?.dir ?? 'col', spawned.id, s.desktop.replayPlace_get()?.before ?? false)) {
-      paneInstance_dispose(spawned.id);
-      s.layout.mount_remove(spawned.id);
-      return;
-    }
-    s.birth_record(spawned.id, host, s.desktop.replayPlace_get()?.dir ?? 'col', s.desktop.replayPlace_get()?.before ?? false);
-    if (inheritFrom === undefined) s.subjects.regard_write(spawned.id, { address: folderPath, modelKind: 'dicom.series' });
-    const panel: FilesPanel | undefined = s.panels.get('files', spawned.id);
-    if (panel !== undefined) s.rootedListing_show(spawned.id, panel, folderPath);
+    const spawnedId: string | null = splitPane_spawn(s, 'files', host, inheritFrom);
+    if (spawnedId === null) return;
+    if (inheritFrom === undefined) s.subjects.regard_write(spawnedId, { address: folderPath, modelKind: 'dicom.series' });
+    const panel: FilesPanel | undefined = s.panels.get('files', spawnedId);
+    if (panel !== undefined) s.rootedListing_show(spawnedId, panel, folderPath);
   };
 
   /**

@@ -191,6 +191,72 @@ function escape_run(context: KeysContext, escapeSteps: ReadonlyArray<() => Retre
 }
 
 /**
+ * Handles host-level drawer chords that do not press a drawer capsule (`o`, `O`, `?`, `;`, `q`, `Space`, `!`, `w`, `r`, `&`, `[`).
+ *
+ * @param context - The keys context.
+ * @param layout - The captured layout manager.
+ * @param hooks - The key hooks.
+ * @param key - The pressed key.
+ * @returns An action callback to run after closing the drawer, or null when not a host chord.
+ */
+function hostChord_resolve(context: KeysContext, layout: KeysContext['layout'], hooks: KeyHooks, key: string): (() => void) | null {
+  switch (key) {
+    case 'o': case 'O': {
+      const shown: string[] = layout.panes_shown();
+      const at: number = shown.indexOf(layout.focused_get() ?? '');
+      const next: string | undefined = shown[(at + (key === 'o' ? 1 : shown.length - 1)) % shown.length];
+      return (): void => { console_letGo(hooks); if (next !== undefined) { layout.focus_set(next); context.sound('audio3'); } };
+    }
+    case '?': return (): void => context.terminal.line_run('argus keys');
+    case ';': return (): void => { console_letGo(hooks); if (layout.focus_last() !== null) context.sound('audio3'); };
+    case 'q': return (): void => { for (const shown of layout.panes_shown()) hooks.verbs.bar_note(shown, `@${shown}`); };
+    case ' ': {
+      const focused: string | null = layout.focused_get();
+      return (): void => { if (focused !== null) hooks.verbs.flip(focused); };
+    }
+    case '!': {
+      const focused: string | null = layout.focused_get();
+      return (): void => {
+        if (focused !== null && layout.panes_shown().length > 1) {
+          hooks.stage_alone(focused);
+          hooks.verbs.bar_note(focused, 'ALONE ON STAGE');
+          context.sound('audio3');
+        }
+      };
+    }
+    case 'w': return (): void => hooks.element_require('gutter-panes').click();
+    case 'r': return (): void => { console_letGo(hooks); const pane: HTMLElement | null = focusedPane_get(context); if (pane !== null) frame_enter(context, pane); };
+    case '&': return (): void => context.terminal.line_run('pane close all');
+    case '[':
+      return (): void => {
+        const scrollback: HTMLElement | null = document.querySelector<HTMLElement>('.argus-output');
+        if (scrollback !== null) { scrollback.tabIndex = -1; scrollback.focus(); }
+      };
+    default: return null;
+  }
+}
+
+/**
+ * Presses a drawer capsule matching the chord key, arming MOVE first for capital chords.
+ *
+ * @param drawer - The open drawer element.
+ * @param key - The pressed key.
+ * @returns True when a matching capsule chord was claimed.
+ */
+function capsuleChord_press(drawer: HTMLElement, key: string): boolean {
+  const chord: DrawerChord | undefined = DRAWER_CHORDS.find((one: DrawerChord): boolean => one.key === key && one.selector !== null);
+  if (chord === undefined || chord.selector === null) return false;
+  if (chord.move === true) drawer.querySelector<HTMLButtonElement>('.drawer-mode[data-mode="move"]')?.click();
+  const control: HTMLButtonElement | null = drawer.querySelector<HTMLButtonElement>(chord.selector);
+  if (control === null || control.disabled) {
+    if (chord.move === true) drawer.querySelector<HTMLButtonElement>('.drawer-mode[data-mode="split"]')?.click();
+  } else {
+    control.click();
+  }
+  return true;
+}
+
+/**
  * A chord with a drawer open: tmux's letters where tmux has one, vim's for
  * a direction, a capital to MOVE; the arrows focus; Tab still walks the
  * verbs. A key typed into a line is never a chord.
@@ -206,7 +272,6 @@ function chord_run(context: KeysContext, hooks: KeyHooks, event: KeyboardEvent, 
   const claim = (): void => { event.preventDefault(); event.stopImmediatePropagation(); };
   const arrowSide: Side | null = side_findByArrow(event.key);
   if (event.ctrlKey && !event.metaKey && !event.altKey && arrowSide !== null) {
-    // Ctrl-arrow: the boundary beside this pane moves a step; the drawer stays.
     const focused: string | null = layout.focused_get();
     if (focused !== null) hooks.verbs.resize(focused, arrowSide, 0.05);
     claim();
@@ -214,56 +279,10 @@ function chord_run(context: KeysContext, hooks: KeyHooks, event: KeyboardEvent, 
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return false;
   const close_and = (act: () => void): boolean => { hooks.drawers_close(); act(); claim(); return true; };
-  // A focus move is the keys going to a pane: the console lets go of them.
   if (arrowSide !== null) return close_and((): void => { console_letGo(hooks); if (focus_move(hooks.host(), SIDES[arrowSide].focusWord) !== null) context.sound('audio3'); });
-  switch (event.key) {
-    case 'o': case 'O': {
-      const shown: string[] = layout.panes_shown();
-      const at: number = shown.indexOf(layout.focused_get() ?? '');
-      const next: string | undefined = shown[(at + (event.key === 'o' ? 1 : shown.length - 1)) % shown.length];
-      return close_and((): void => { console_letGo(hooks); if (next !== undefined) { layout.focus_set(next); context.sound('audio3'); } });
-    }
-    case '?': return close_and((): void => context.terminal.line_run('argus keys'));
-    case ';': return close_and((): void => { console_letGo(hooks); if (layout.focus_last() !== null) context.sound('audio3'); });
-    case 'q':
-      // Every pane names itself on its bar for a moment, so a target (@id) can be read off the stage.
-      return close_and((): void => { for (const shown of layout.panes_shown()) hooks.verbs.bar_note(shown, `@${shown}`); });
-    case ' ': {
-      const focused: string | null = layout.focused_get();
-      return close_and((): void => { if (focused !== null) hooks.verbs.flip(focused); });
-    }
-    case '!': {
-      const focused: string | null = layout.focused_get();
-      return close_and((): void => {
-        if (focused !== null && layout.panes_shown().length > 1) {
-          hooks.stage_alone(focused);
-          hooks.verbs.bar_note(focused, 'ALONE ON STAGE');
-          context.sound('audio3');
-        }
-      });
-    }
-    case 'w': return close_and((): void => hooks.element_require('gutter-panes').click());
-    case 'r': return close_and((): void => { console_letGo(hooks); const pane: HTMLElement | null = focusedPane_get(context); if (pane !== null) frame_enter(context, pane); });
-    case '&': return close_and((): void => context.terminal.line_run('pane close all'));
-    case '[':
-      // The scrollback takes the keys: PageUp/PageDown page it, Esc gives them back.
-      return close_and((): void => {
-        const scrollback: HTMLElement | null = document.querySelector<HTMLElement>('.argus-output');
-        if (scrollback !== null) { scrollback.tabIndex = -1; scrollback.focus(); }
-      });
-    default: break;
-  }
-  const chord: DrawerChord | undefined = DRAWER_CHORDS.find((one: DrawerChord): boolean => one.key === event.key && one.selector !== null);
-  if (chord === undefined || chord.selector === null) return false;
-  // A capital arms MOVE first; a side the pane cannot go is dimmed and the
-  // press lands on nothing, so MOVE is stood down again.
-  if (chord.move === true) drawer.querySelector<HTMLButtonElement>('.drawer-mode[data-mode="move"]')?.click();
-  const control: HTMLButtonElement | null = drawer.querySelector<HTMLButtonElement>(chord.selector);
-  if (control === null || control.disabled) {
-    if (chord.move === true) drawer.querySelector<HTMLButtonElement>('.drawer-mode[data-mode="split"]')?.click();
-  } else {
-    control.click();
-  }
+  const hostAct: (() => void) | null = hostChord_resolve(context, layout, hooks, event.key);
+  if (hostAct !== null) return close_and(hostAct);
+  if (!capsuleChord_press(drawer, event.key)) return false;
   claim();
   return true;
 }
@@ -325,6 +344,73 @@ function frame_enter(context: KeysContext, pane: HTMLElement): boolean {
 }
 
 /**
+ * Handles arrow navigation when focus is inside a pane's `.mode-frame`.
+ *
+ * @param pane - The workspace pane element.
+ * @param active - The focused mode-frame button.
+ * @param key - The pressed key.
+ * @returns True when the key was handled inside the frame.
+ */
+function frameKey_handle(pane: HTMLElement, active: HTMLButtonElement, key: string): boolean {
+  if (key === 'ArrowLeft') {
+    active.blur();
+    return true;
+  }
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    const buttons: HTMLButtonElement[] = frameButtons_list(pane);
+    const at: number = buttons.indexOf(active);
+    const next: HTMLButtonElement | undefined = buttons[key === 'ArrowDown' ? Math.min(buttons.length - 1, at + 1) : Math.max(0, at - 1)];
+    next?.focus();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Triggers selection or activation on a listing row when Enter is pressed.
+ *
+ * @param row - The target listing row element.
+ */
+function listingRow_activate(row: HTMLElement): void {
+  if (row.classList.contains('listing-indicated')) {
+    const control: HTMLElement | null = row.querySelector<HTMLElement>('.listing-control');
+    if (control !== null) control.click();
+    else row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    return;
+  }
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+}
+
+/**
+ * Handles listing navigation keys (`ArrowRight`, `Enter`, and row cursor keys) over a pane's listing rows.
+ *
+ * @param context - The keys context.
+ * @param pane - The workspace pane element.
+ * @param key - The pressed key.
+ * @returns True when the listing key was handled.
+ */
+function listingKey_handle(context: KeysContext, pane: HTMLElement, key: string): boolean {
+  const rows: HTMLElement[] = listingRows_list(pane);
+  if (rows.length === 0) return false;
+  if (key === 'ArrowRight') return frame_enter(context, pane);
+  const cursorAt: number = rows.findIndex((row: HTMLElement): boolean => row.classList.contains('listing-cursor'));
+  const at: number = cursorAt >= 0 ? cursorAt : rows.findIndex((row: HTMLElement): boolean => row.classList.contains('listing-indicated'));
+  if (key === 'Enter') {
+    const row: HTMLElement | undefined = rows[at];
+    if (row === undefined) return false;
+    listingRow_activate(row);
+    return true;
+  }
+  const next: number | null = rowCursor_next(at, rows.length, key);
+  if (next === null) return false;
+  for (const row of rows) row.classList.remove('listing-cursor');
+  const row: HTMLElement | undefined = rows[next];
+  row?.classList.add('listing-cursor');
+  row?.scrollIntoView({ block: 'nearest' });
+  return true;
+}
+
+/**
  * The keys a pane answers with no prefix: inside its frame the arrows walk
  * the verbs and ← leaves; over its listing the arrows move a row cursor,
  * Enter indicates the row (its verbs ride the frame) and Enter again goes,
@@ -341,48 +427,27 @@ function paneKey_run(context: KeysContext, event: KeyboardEvent): boolean {
   if (pane === null) return false;
   const claim = (): boolean => { event.preventDefault(); event.stopImmediatePropagation(); return true; };
   const active: Element | null = document.activeElement;
-  // Inside the frame: the arrows walk its verbs, ← gives the keys back.
   if (active instanceof HTMLButtonElement && active.closest('.mode-frame') !== null && pane.contains(active)) {
-    const buttons: HTMLButtonElement[] = frameButtons_list(pane);
-    const at: number = buttons.indexOf(active);
-    if (event.key === 'ArrowLeft') { active.blur(); return claim(); }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const next: HTMLButtonElement | undefined = buttons[event.key === 'ArrowDown' ? Math.min(buttons.length - 1, at + 1) : Math.max(0, at - 1)];
-      next?.focus();
-      return claim();
-    }
-    return false;
+    return frameKey_handle(pane, active, event.key) && claim();
   }
-  // Over the listing only when nothing else holds the keys.
   if (active !== null && active !== document.body && !active.classList.contains('listing-row')) return false;
-  const rows: HTMLElement[] = listingRows_list(pane);
-  if (rows.length === 0) return false;
-  const cursorAt: number = rows.findIndex((row: HTMLElement): boolean => row.classList.contains('listing-cursor'));
-  const at: number = cursorAt >= 0 ? cursorAt : rows.findIndex((row: HTMLElement): boolean => row.classList.contains('listing-indicated'));
-  if (event.key === 'ArrowRight') return frame_enter(context, pane) && claim();
-  if (event.key === 'Enter') {
-    const row: HTMLElement | undefined = rows[at];
-    if (row === undefined) return false;
-    // A click says "this one", a double-click "go": Enter on a row already
-    // indicated goes, as the second press of the mouse does — through the
-    // row's control cell where it declares one (a study folding open its
-    // series), since that cell is the row's only way to go.
-    if (row.classList.contains('listing-indicated')) {
-      const control: HTMLElement | null = row.querySelector<HTMLElement>('.listing-control');
-      if (control !== null) control.click();
-      else row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    } else {
-      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    }
-    return claim();
-  }
-  const next: number | null = rowCursor_next(at, rows.length, event.key);
-  if (next === null) return false;
-  for (const row of rows) row.classList.remove('listing-cursor');
-  const row: HTMLElement | undefined = rows[next];
-  row?.classList.add('listing-cursor');
-  row?.scrollIntoView({ block: 'nearest' });
-  return claim();
+  return listingKey_handle(context, pane, event.key) && claim();
+}
+
+/**
+ * Resolves the target `.pane-drawer` element for the Ctrl-B prefix.
+ *
+ * @param context - The keys context.
+ * @param hooks - The key hooks.
+ * @returns The drawer element, or null.
+ */
+function prefixDrawer_resolve(context: KeysContext, hooks: KeyHooks): HTMLElement | null {
+  const { layout, paneInstance_get } = context;
+  const zoomed: string | undefined = document.body.dataset['zoom'];
+  const consoleHasIt: boolean = zoomed === 'console' || (zoomed === undefined && hooks.consoleFocused());
+  if (consoleHasIt) return hooks.element_require('console-drawer');
+  const focused: string = zoomed !== undefined ? zoomed : (layout.focused_get() ?? 'files');
+  return paneInstance_get(focused)?.mount?.querySelector<HTMLElement>('.pane-drawer') ?? null;
 }
 
 /**
@@ -393,7 +458,6 @@ function paneKey_run(context: KeysContext, event: KeyboardEvent): boolean {
  * @param event - The press.
  */
 function prefix_run(context: KeysContext, hooks: KeyHooks, event: KeyboardEvent): void {
-  const { layout, paneInstance_get } = context;
   const open: boolean = document.querySelector('.pane-drawer:not([hidden])') !== null;
   if (event.key === ':' && open) {
     hooks.drawers_close();
@@ -403,23 +467,13 @@ function prefix_run(context: KeysContext, hooks: KeyHooks, event: KeyboardEvent)
     return;
   }
   if (!(event.key === 'b' && event.ctrlKey && !event.altKey && !event.metaKey)) return;
-  // The prefix belongs to argus EVERYWHERE: the terminal implements no
-  // readline Ctrl-B, so an exclusion only donated the key to the browser's
-  // bookmarks. Claim it unconditionally.
   event.preventDefault();
   if (open) {
     hooks.drawers_close();
     hooks.palette_open();
     return;
   }
-  // A zoomed tree pane is the only one on stage: the prefix must reach its
-  // drawer, whatever the layout focus was before the zoom.
-  const zoomed: string | undefined = document.body.dataset['zoom'];
-  const consoleHasIt: boolean = zoomed === 'console' || (zoomed === undefined && hooks.consoleFocused());
-  const focused: string = zoomed !== undefined && zoomed !== 'console' ? zoomed : (layout.focused_get() ?? 'files');
-  const drawer: HTMLElement | null = consoleHasIt
-    ? hooks.element_require('console-drawer')
-    : (paneInstance_get(focused)?.mount?.querySelector<HTMLElement>('.pane-drawer') ?? null);
+  const drawer: HTMLElement | null = prefixDrawer_resolve(context, hooks);
   if (drawer === null) return;
   drawer.hidden = !drawer.hidden;
   if (!drawer.hidden) drawer.querySelector<HTMLButtonElement>('button')?.focus();

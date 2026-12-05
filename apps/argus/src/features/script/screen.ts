@@ -26,7 +26,7 @@ import type { ScriptFace } from './face.js';
 import { LIBRARY_VIEW, type OpenAsk, type QuietAnswer, type ScreenLook, type ScriptDraft, type ScriptHooks, type LineBusy, type LineRefusal, type LineStandings, type StepLogFrom, type DraftRestored, type VmRunsRead, type ChrisAbsence } from './hooks.js';
 import { ScriptLibrary } from './library.js';
 import { ScriptLog } from './log.js';
-import { ASK_UNNAMED, counts_words, duration_words, line_parse, lineOption_get, lines_build, rate_words, runningStep_find, words_split, script_render, scriptName_derive, scriptSource_derive, states_count, stepKind_derive, stepKind_isTask, steps_build, workingCopy_derive, type AskAbout, type RunEnd, type ScriptLine, type ScriptStep, type StateCounts } from './model.js';
+import { ANSWERED_GOING, ASK_UNNAMED, conditionWhy_text, counts_words, line_parse, lineAppearance_derive, lineOption_get, lines_build, rate_words, refusalWhy_derive, runOutcome_normalize, runningRows_derive, runningStep_find, words_split, script_render, scriptChip_text, scriptName_derive, scriptSource_derive, seatMark_derive, standingWord_derive, states_count, stepKind_derive, stepKind_isTask, steps_build, workingCopy_derive, type AskAbout, type ScriptLine, type ScriptStep, type StateCounts } from './model.js';
 import { NetSeat } from './netSeat.js';
 import { type ScreenParts, screenParts_build } from './parts.js';
 import { ScreenPricing } from './pricing.js';
@@ -55,19 +55,11 @@ const SCRIPT_LOOK: ScreenLook = {
   seatLabel: 'The script',
 };
 
-/** What a line answered yes here reads while its task is not yet named. */
-const ANSWERED_GOING: string = 'its answer is given: the act goes on';
-
 /** How long a line answered yes here may read RUNNING with no task named: the build's next step starts well inside it. */
 const ANSWERED_GOING_MS: number = 120_000;
 
 /** How often the standing is read again while that line waits to be seen running. */
 const ANSWERED_POLL_MS: number = 1_500;
-
-/** The ChRIS profiles a deploy may name; the session refuses any other by name. */
-
-/** The word a seat wears for each state. */
-const STATE_MARKS: Readonly<Record<LineState, string>> = { 'not yet': '·', ready: '▸', done: '✓', changed: '~' };
 
 /** The script screen over a stratus session. */
 export class ScriptScreen {
@@ -253,22 +245,15 @@ export class ScriptScreen {
    * @param hooks - The host's verbs.
    */
   constructor(protected readonly hooks: ScriptHooks, look: ScreenLook = SCRIPT_LOOK) {
-    this.frame = takeoverFrame_build({
-      id: look.id,
-      className: look.className,
-      brand: look.brand,
-      banner: look.banner,
-      views: look === SCRIPT_LOOK ? [{ key: LIBRARY_VIEW, label: 'LIBRARY' }] : [],
-      leave: { label: 'LEAVE' },
-      stage: look.stage,
-      log: look.log,
-      labels: look.labels,
-    }, (key: string): void => this.view_press(key), (): void => { this.hooks.voice.pill('LEAVE'); this.hooks.leave(); });
+    this.frame = takeoverFrame_build(
+      { id: look.id, className: look.className, brand: look.brand, banner: look.banner, views: look === SCRIPT_LOOK ? [{ key: LIBRARY_VIEW, label: 'LIBRARY' }] : [], leave: { label: 'LEAVE' }, stage: look.stage, log: look.log, labels: look.labels },
+      (key: string): void => this.view_press(key),
+      (): void => { this.hooks.voice.pill('LEAVE'); this.hooks.leave(); },
+    );
     this.root = this.frame.root;
     this.root.setAttribute('role', 'application');
     this.root.setAttribute('aria-label', look === SCRIPT_LOOK ? 'Script screen' : look.brand.sub);
     this.frame.seat.setAttribute('aria-label', look.seatLabel);
-
     this.parts = screenParts_build(this.frame, (typed: string): void => { void this.line_send(typed, null); });
   }
 
@@ -790,19 +775,13 @@ export class ScriptScreen {
   // ---------------------------------------------------------------- sending
 
   /**
-   * Sends a line: shown in the log as typed, run by the host, the script's
-   * standing read again after.
+   * Records a line entering the lane, clears stale receipts, and schedules task standing refresh when needed.
    *
-   * @param line - The line.
-   * @param step - The step it belongs to, whose body shows its output; null for a typed line.
-   * @param keepLog - Whether the step's output so far stays (the second line of a seat sent as one).
-   * @returns Whether the line ended with no error.
+   * @param line - The line being sent.
+   * @param step - The step key, or null for a prompt line.
+   * @param keepLog - Whether to preserve existing step log lines.
    */
-  public async line_send(line: string, step: string | null, keepLog: boolean = false): Promise<boolean> {
-    if (this.busy !== null) {
-      this.log_add(`the lane is held by: ${this.busy.line} (STOP FOLLOWING frees it; the line goes on)`, 'note');
-      return false;
-    }
+  private lineStart_record(line: string, step: string | null, keepLog: boolean): void {
     this.busy = { line, step, since: Date.now() };
     this.busyOut = [];
     this.busyDeclined = false;
@@ -816,19 +795,57 @@ export class ScriptScreen {
     this.draw();
     // The line's own kind, not its seat's: a seat that declares and builds starts a task only with its build.
     if (step !== null && stepKind_isTask(stepKind_derive(line)) && !line.startsWith('wait ')) this.refresh_schedule(line);
+  }
+
+  /**
+   * Settles the lane immediately after a line finishes before refreshing standings: flushes trailing output, records PULL or refusal receipts, and cues audio.
+   *
+   * @param line - The line that ran.
+   * @param step - The step key, or null.
+   * @param failed - Whether the line failed.
+   * @param endWhy - The reason from `RunEnd.why`.
+   * @param typedEnd - Whether `hooks.run` returned a structured `RunEnd`.
+   */
+  private lineFinish_settle(line: string, step: string | null, failed: boolean, endWhy: string, typedEnd: boolean): void {
+    this.partial += this.plain.stream_end().replace(/\r/g, '');
+    if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
+    this.busy = null;
+    // A refusal is said where its control stands, with why, and stays there until that seat sends again (a-change-is-a-loop, clauses 5 and 6).
+    if (line === 'scripts pull') this.library.pulled_note(new Date().toISOString(), this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
+    if (failed || this.busyDeclined) this.refusal = { view: step ?? this.view, line, at: new Date().toISOString(), declined: this.busyDeclined, why: refusalWhy_derive(endWhy, typedEnd, this.busyOut) };
+    this.hooks.voice.cue(failed ? 'redalert' : 'ack');
+  }
+
+  /**
+   * Sends a line: shown in the log as typed, run by the host, the script's
+   * standing read again after.
+   *
+   * @param line - The line.
+   * @param step - The step it belongs to, whose body shows its output; null for a typed line.
+   * @param keepLog - Whether the step's output so far stays (the second line of a seat sent as one).
+   * @returns Whether the line ended with no error.
+   *
+   * @example
+   * ```ts
+   * await this.line_send('vm status', null);
+   * ```
+   */
+  public async line_send(line: string, step: string | null, keepLog: boolean = false): Promise<boolean> {
+    if (this.busy !== null) {
+      this.log_add(`the lane is held by: ${this.busy.line} (STOP FOLLOWING frees it; the line goes on)`, 'note');
+      return false;
+    }
+    this.lineStart_record(line, step, keepLog);
     let failed: boolean = false;
-    /** What the session said was wrong, in its own answer; '' when it said nothing there. */
     let endWhy: string = '';
-    /** True when the host said how the line ended: the reason is then the session's own, or none. */
     let typedEnd: boolean = false;
     try {
-      const ended: boolean | RunEnd = await this.hooks.run(line);
-      const end: RunEnd = typeof ended === 'boolean' ? { ok: ended, declined: false, why: [] } : ended;
-      failed = !end.ok;
+      const outcome = runOutcome_normalize(await this.hooks.run(line));
+      failed = outcome.failed;
       // A NO is the session's own word for how the line ended, never read off what was typed or printed.
-      if (end.declined) this.busyDeclined = true;
-      endWhy = end.why.join(' ').trim();
-      typedEnd = typeof ended !== 'boolean';
+      if (outcome.declined) this.busyDeclined = true;
+      endWhy = outcome.endWhy;
+      typedEnd = outcome.typedEnd;
     } catch (error: unknown) {
       failed = true;
       const said: string = error instanceof Error ? error.message : String(error);
@@ -836,13 +853,7 @@ export class ScriptScreen {
       // The session's own reason is the refusal's why, on the seat, not only in the log.
       this.busyOut.push(said);
     } finally {
-      this.partial += this.plain.stream_end().replace(/\r/g, '');
-      if (this.partial !== '') { this.log_add(this.partial, 'out'); this.partial = ''; }
-      this.busy = null;
-      // A refusal is said where its control stands, with why, and stays there until that seat sends again (a-change-is-a-loop, clauses 5 and 6).
-      if (line === 'scripts pull') this.library.pulled_note(new Date().toISOString(), this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-6));
-      if (failed || this.busyDeclined) this.refusal = { view: step ?? this.view, line, at: new Date().toISOString(), declined: this.busyDeclined, why: endWhy || (typedEnd ? '' : this.busyOut.filter((one: string): boolean => one.trim() !== '').slice(-2).join(' ')) || 'the session refused it' };
-      this.hooks.voice.cue(failed ? 'redalert' : 'ack');
+      this.lineFinish_settle(line, step, failed, endWhy, typedEnd);
       await this.standings_refresh();
       // A declaration sent moves what the price compares with: VM NEW's price is asked again of what now stands.
       const shown: ScriptStep | undefined = this.steps.find((each: ScriptStep): boolean => each.key === this.view);
@@ -922,25 +933,33 @@ export class ScriptScreen {
     if (!this.left) document.title = this.title_get();
   }
 
+  /**
+   * Updates one step's seat button on the rail with its running/asking state and mark.
+   *
+   * @param step - The step.
+   */
+  private railSeat_update(step: ScriptStep): void {
+    const seat: HTMLButtonElement | undefined = this.frame.views.get(step.key);
+    if (seat === undefined) return;
+    seat.dataset['state'] = step.state ?? 'none';
+    // The seat runs when its task does, followed or not, and while a line of its own holds the lane.
+    const running: boolean = step.running !== null || this.busy?.step === step.key;
+    // A seat whose line's question stands reads ASKING, never its last standing.
+    const asking: boolean = this.ask !== null && this.askLine !== null && step.lines.some((line: ScriptLine): boolean => line.text === this.askLine);
+    seat.classList.toggle('ss-seat-running', running || asking);
+    seat.querySelector('.ss-seat-mark')?.remove();
+    const { glyph, label } = seatMark_derive(step, running, asking);
+    const mark: HTMLElement = el('span', 'ss-seat-mark', glyph);
+    mark.setAttribute('aria-label', label);
+    seat.append(mark);
+  }
+
   /** The rail: LIBRARY, then a seat per step wearing its state. */
   protected rail_draw(): void {
     const views: TakeoverView[] = [{ key: LIBRARY_VIEW, label: 'LIBRARY' }, ...this.steps.map((step: ScriptStep): TakeoverView => ({ key: step.key, label: step.label }))];
     const shown: string[] = [...this.frame.views.keys()];
     if (shown.length !== views.length || views.some((view: TakeoverView, index: number): boolean => shown[index] !== view.key)) this.frame.views_set(views);
-    for (const step of this.steps) {
-      const seat: HTMLButtonElement | undefined = this.frame.views.get(step.key);
-      if (seat === undefined) continue;
-      seat.dataset['state'] = step.state ?? 'none';
-      // The seat runs when its task does, followed or not, and while a line of its own holds the lane.
-      const running: boolean = step.running !== null || (this.busy !== null && this.busy.step === step.key);
-      // A seat whose line's question stands reads ASKING, never its last standing.
-      const asking: boolean = this.ask !== null && this.askLine !== null && step.lines.some((line: ScriptLine): boolean => line.text === this.askLine);
-      seat.classList.toggle('ss-seat-running', running || asking);
-      seat.querySelector('.ss-seat-mark')?.remove();
-      const mark: HTMLElement = el('span', 'ss-seat-mark', asking ? '?' : running ? '▶' : step.state === null ? '' : STATE_MARKS[step.state]);
-      mark.setAttribute('aria-label', asking ? 'asking' : running ? 'running' : step.state ?? '');
-      seat.append(mark);
-    }
+    for (const step of this.steps) this.railSeat_update(step);
     // The seat under the brand: the script's name and source, as the controller shows its clusters.
     const seat: HTMLElement = this.frame.seat;
     seat.replaceChildren();
@@ -955,23 +974,18 @@ export class ScriptScreen {
     const header: HTMLElement = this.parts.header;
     header.replaceChildren();
     const counts: StateCounts = states_count(this.lines);
-    const runningStep: ScriptStep | undefined = runningStep_find(this.steps);
-    const standingWord: string = this.path === '' ? 'LIBRARY' : this.ask !== null ? 'ASKING' : this.busy !== null || runningStep !== undefined ? 'RUNNING' : counts.changed > 0 ? 'CHANGED' : counts.notYet > 0 ? 'NOT YET' : counts.ready > 0 ? 'READY' : counts.total > 0 ? 'DONE' : 'READING';
+    const standingWord: string = standingWord_derive(this.path, this.ask !== null, this.busy !== null, runningStep_find(this.steps), counts);
     const condition: HTMLElement = el('section', 'tdc-head-condition');
     const pill: HTMLElement = el('div', 'tdc-condition');
     pill.dataset['condition'] = standingWord;
     pill.append(el('span', 'tdc-condition-label', 'THE SCRIPT'), el('span', 'tdc-condition-name', standingWord));
     const mode: HTMLElement | null = modePill_make(this.hooks.manage_is());
-    condition.append(pill, ...(mode === null ? [] : [mode]), el('div', 'tdc-condition-why', this.path === '' ? `${this.library.scripts.length} SCRIPT${this.library.scripts.length === 1 ? '' : 'S'} · ${this.library.sources.length} SOURCE${this.library.sources.length === 1 ? '' : 'S'}` : counts_words(counts)));
+    condition.append(pill, ...(mode === null ? [] : [mode]), el('div', 'tdc-condition-why', conditionWhy_text(this.path, this.library.scripts.length, this.library.sources.length, counts)));
     const chips: HTMLElement = el('div', 'tdc-chips');
-    if (this.path !== '') chips.append(el('span', 'tdc-chip', this.edited ? 'EDITED · NOT SAVED' : scriptSource_derive(this.path) === 'mine' ? 'WORKING COPY' : 'FROM GIT · READ-ONLY'));
+    if (this.path !== '') chips.append(el('span', 'tdc-chip', scriptChip_text(this.path, this.edited)));
     condition.append(chips);
-    header.append(condition);
-
-    header.append(headSection_make('SCRIPT', this.path === '' ? [['LIBRARY', '/scripts'], ['MINE', '/scripts/mine']] : [['NAME', scriptName_derive(this.path)], ['SOURCE', scriptSource_derive(this.path) || '—'], ['PATH', this.path]]));
-    header.append(this.costSection_make());
-    header.append(this.runningSection_make());
-    header.append(headSection_make('STANDING', [['DONE', String(counts.done)], ['READY', String(counts.ready)], ['CHANGED', String(counts.changed)], ['NOT YET', String(counts.notYet)]]));
+    const scriptRows: Array<[string, string]> = this.path === '' ? [['LIBRARY', '/scripts'], ['MINE', '/scripts/mine']] : [['NAME', scriptName_derive(this.path)], ['SOURCE', scriptSource_derive(this.path) || '—'], ['PATH', this.path]];
+    header.append(condition, headSection_make('SCRIPT', scriptRows), this.costSection_make(), this.runningSection_make(), headSection_make('STANDING', [['DONE', String(counts.done)], ['READY', String(counts.ready)], ['CHANGED', String(counts.changed)], ['NOT YET', String(counts.notYet)]]));
   }
 
   /** The cost section: what stands now, and what the VM NEW step shown would add. */
@@ -993,16 +1007,7 @@ export class ScriptScreen {
   /** The running section: the line the lane holds, or the task running unfollowed, with STOP FOLLOWING or FOLLOW. */
   protected runningSection_make(): HTMLElement {
     const runningStep: ScriptStep | undefined = runningStep_find(this.steps);
-    // The lane: the line it holds, or the task running unfollowed, which FOLLOW follows again; following is stopped, the task never.
-    const running: Array<[string, string]> = this.busy !== null
-      ? [['LINE', this.busy.line], ['FOR', duration_words(Date.now() - this.busy.since)]]
-      // A question that stands with no line in this screen's lane (asked while the screen was away) is what runs: a line waiting on its answer.
-      : this.ask !== null ? [['LINE', 'waiting on the question above'], ['FOR', 'until it is answered']]
-      : runningStep !== undefined && runningStep.running === ANSWERED_GOING
-        ? [['LINE', `${this.answeredGoing?.line ?? runningStep.lines[0]?.text ?? ''}: answered yes, the act goes on`], ['FOR', 'its task is read as it starts']]
-      : runningStep !== undefined
-        ? [['TASK', runningStep.running ?? ''], ['FOR', 'not followed']]
-        : [['LINE', 'nothing'], ['FOR', '—']];
+    const running: Array<[string, string]> = runningRows_derive(this.busy, this.ask !== null, runningStep, this.answeredGoing?.line);
     const lanePills: HTMLElement[] = [];
     // While a question stands, the strip's STOP is the answer; the follow's stop waits for the line to go on.
     if (this.busy !== null && this.ask === null && this.following_is()) {
@@ -1011,11 +1016,10 @@ export class ScriptScreen {
       stop.title = 'Ctrl-C at the console: the lane is freed, the task goes on';
       stop.addEventListener('click', (): void => { this.hooks.voice.pill('STOP FOLLOWING'); this.log_add('^C (stops following, not the task)', 'note'); this.hooks.stop(); });
       lanePills.push(stop);
-    } else if (this.busy === null && runningStep !== undefined && runningStep.running !== null && runningStep.running !== ANSWERED_GOING) {
-      const path: string = runningStep.running;
+    } else if (this.busy === null && runningStep?.running != null && runningStep.running !== ANSWERED_GOING) {
       const follow: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', 'FOLLOW');
       follow.type = 'button';
-      follow.title = `sends: wait ${path}`;
+      follow.title = `sends: wait ${runningStep.running}`;
       follow.addEventListener('click', (): void => { this.hooks.voice.pill('FOLLOW'); this.running_follow(); });
       lanePills.push(follow);
     }
@@ -1117,6 +1121,21 @@ export class ScriptScreen {
   }
 
   /**
+   * Builds the side column for a `chris deploy` step: what runs when deployed, the first-deploy side when read absent, or the step's state.
+   *
+   * @param step - The `chris deploy` step.
+   * @param vm - The target VM name.
+   * @returns The side column element.
+   */
+  private chrisDeploySide_make(step: ScriptStep, vm: string): HTMLElement {
+    const chris: ChrisStatusRow | null = this.chrisRow_get(vm);
+    if (chris !== null) return this.chrisSeat.chrisSide_make(step, chris);
+    const absent: ChrisAbsence | null = this.chrisAbsent_read(vm);
+    if (absent !== null) return this.chrisSeat.chrisFirstSide_make(step, vm, absent);
+    return this.state_make(step);
+  }
+
+  /**
    * The column beside a step's form: what stands of what the step makes,
    * read against the line as it is now.
    *
@@ -1127,13 +1146,15 @@ export class ScriptScreen {
    * side.replaceWith(this.side_make(step));
    */
   protected side_make(step: ScriptStep): HTMLElement {
+    if (step.kind === 'vm new') return this.vmSeat.cost_make(step);
     const vm: string = line_parse(step.lines[0]?.text ?? '').subject ?? '';
-    const chris: ChrisStatusRow | null = step.kind === 'chris deploy' ? this.chrisRow_get(vm) : step.kind === 'users' ? this.chrisRow_get(this.usersVm_get(step)) : null;
-    return step.kind === 'vm new' ? this.vmSeat.cost_make(step)
-      : step.kind === 'net new' || step.kind === 'net build' ? this.netSeat.netSide_make(step, vm)
-      : step.kind === 'chris deploy' && chris !== null ? this.chrisSeat.chrisSide_make(step, chris)
-        : step.kind === 'chris deploy' && this.chrisAbsent_read(vm) !== null ? this.chrisSeat.chrisFirstSide_make(step, vm, this.chrisAbsent_read(vm) as ChrisAbsence)
-        : step.kind === 'users' && chris !== null ? this.usersSeat.usersSide_make(step, chris) : this.state_make(step);
+    if (step.kind === 'net new' || step.kind === 'net build') return this.netSeat.netSide_make(step, vm);
+    if (step.kind === 'chris deploy') return this.chrisDeploySide_make(step, vm);
+    if (step.kind === 'users') {
+      const chris: ChrisStatusRow | null = this.chrisRow_get(this.usersVm_get(step));
+      if (chris !== null) return this.usersSeat.usersSide_make(step, chris);
+    }
+    return this.state_make(step);
   }
 
   /** The line as it will run, and its state. */
@@ -1143,8 +1164,9 @@ export class ScriptScreen {
     const asking: boolean = this.ask !== null && this.askLine === line.text;
     // A line edited since its standing was read: its old standing is not its own; said as such.
     const edited: boolean = this.stoodFor.has(line.number) && this.stoodFor.get(line.number) !== line.text;
-    const box: HTMLElement = el('div', `ss-line ss-line-${asking ? 'asking' : running ? 'running' : (line.state ?? 'none').replace(' ', '-')}`);
-    box.append(el('span', 'ss-line-state', asking ? '? ASKING · ITS QUESTION STANDS ABOVE' : running ? '▶ RUNNING' : edited ? '~ EDITED · NOT DECLARED (BUILD declares and builds it)' : line.state === null ? '—' : `${STATE_MARKS[line.state]} ${line.state.toUpperCase()}`), el('code', 'tdc-mono ss-line-text', line.text));
+    const { suffix, stateText } = lineAppearance_derive(line, running, asking, edited);
+    const box: HTMLElement = el('div', `ss-line ss-line-${suffix}`);
+    box.append(el('span', 'ss-line-state', stateText), el('code', 'tdc-mono ss-line-text', line.text));
     // An edited line's standing was read for its text before the edit: never said under it (it would read unchanged).
     if (line.detail !== '' && !edited) box.append(el('span', 'tdc-prose tdc-quiet ss-line-detail', line.detail));
     return box;

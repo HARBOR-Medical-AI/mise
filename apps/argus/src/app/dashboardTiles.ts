@@ -49,6 +49,62 @@ export interface TileContribution {
   afterPanes: LauncherTile[];
 }
 
+/** The built FILES tile and the total number of entries in home. */
+interface FilesTileResult {
+  /** The FILES launcher tile. */
+  tile: LauncherTile;
+  /** The number of entries in the home listing. */
+  entryCount: number;
+}
+
+/**
+ * Builds the FILES dashboard tile from the home listing and composition overrides.
+ *
+ * @param hooks - The dashboard hooks.
+ * @param first - The first listing from `ls ~`.
+ * @param about - The optional tile about override.
+ * @returns The FILES tile and total entry count.
+ */
+function filesTile_make(hooks: DashboardHooks, first: Listed | undefined, about: TileAbout | undefined): FilesTileResult {
+  const entries: Listed['items'] = first?.items ?? [];
+  const homePath: string = first?.path ?? '~';
+  const folders: Listed['items'] = entries.filter((entry): boolean => entry.type === 'dir');
+  const tile: LauncherTile = {
+    key: 'files', name: 'FILES', hue: '--harvestgold', numeral: '2',
+    figures: [{ text: `${entries.length} ENTRIES` }],
+    rows: folders.slice(0, 5).map((entry): LauncherRow => ({
+      text: entry.name,
+      open: (): void => hooks.home_cd(homePath.endsWith('/') ? `${homePath}${entry.name}` : `${homePath}/${entry.name}`),
+    })),
+    verb: 'OPEN HOME',
+    about: about ?? TILE_ABOUT['files'],
+    enter: (): void => hooks.home_open(),
+  };
+  return { tile, entryCount: entries.length };
+}
+
+/**
+ * Builds the WHAT'S NEW dashboard tile from the latest session release notes.
+ *
+ * @param hooks - The dashboard hooks.
+ * @param notes - The latest session release notes, or null.
+ * @returns The WHAT'S NEW tile.
+ */
+function whatsNewTile_make(hooks: DashboardHooks, notes: SessionNotes | null): LauncherTile {
+  const release = notes?.releases[0];
+  const changes = release?.entries.flatMap((entry) => entry.changes.filter((change) => !change.internal)) ?? [];
+  return {
+    key: 'notes', name: "WHAT'S NEW", hue: '--butter', numeral: '',
+    figures: release === undefined
+      ? [{ text: 'NO NOTES' }]
+      : [{ text: hooks.daemon_stale() ? 'AFTER RESTART' : (release.date ?? 'UNDATED') }, { text: `${changes.length} CHANGE${changes.length === 1 ? '' : 'S'}` }],
+    rows: changes.slice(0, 3).map((change): LauncherRow => ({ text: `${change.package.padEnd(7)} ${change.headline}`, open: (): void => hooks.notes_open() })),
+    verb: 'OPEN THE NOTES',
+    about: TILE_ABOUT['notes'],
+    enter: (): void => hooks.notes_open(),
+  };
+}
+
 /**
  * Builds the dashboard's tile source.
  *
@@ -64,22 +120,8 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
     ]);
     // The home listing read by shape: a malformed entry is left out, never cast.
     const first: Listed | undefined = answerListings_extract(home)[0];
-    const entries: Listed['items'] = first?.items ?? [];
-    const homePath: string = first?.path ?? '~';
-    const folders: Listed['items'] = entries.filter((entry): boolean => entry.type === 'dir');
     const desktops: GroupSnapshot[] = hooks.desktops();
-
-    const files: LauncherTile = {
-      key: 'files', name: 'FILES', hue: '--harvestgold', numeral: '2',
-      figures: [{ text: `${entries.length} ENTRIES` }],
-      rows: folders.slice(0, 5).map((entry): LauncherRow => ({
-        text: entry.name,
-        open: (): void => hooks.home_cd(homePath.endsWith('/') ? `${homePath}${entry.name}` : `${homePath}/${entry.name}`),
-      })),
-      verb: 'OPEN HOME',
-      about: contribution.about?.['files'] ?? TILE_ABOUT['files'],
-      enter: (): void => hooks.home_open(),
-    };
+    const { tile: files, entryCount } = filesTile_make(hooks, first, contribution.about?.['files']);
     const panes: LauncherTile = {
       key: 'panes', name: 'PANES', hue: '--butter', numeral: '6',
       figures: [{ text: desktops.length === 0 ? 'EMPTY' : `${desktops.length} DESKTOPS` }],
@@ -99,21 +141,7 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
       about: TILE_ABOUT['keys'],
       enter: (): void => hooks.keys_open(),
     };
-    // What the installed releases changed: the daemon's notes, the newest
-    // release's headlines. Behind a daemon whose code moved on disk the
-    // block says so, since what it lists is the running one's.
-    const release = notes?.releases[0];
-    const changes = release?.entries.flatMap((entry) => entry.changes.filter((change) => !change.internal)) ?? [];
-    const whatsNew: LauncherTile = {
-      key: 'notes', name: "WHAT'S NEW", hue: '--butter', numeral: '',
-      figures: release === undefined
-        ? [{ text: 'NO NOTES' }]
-        : [{ text: hooks.daemon_stale() ? 'AFTER RESTART' : (release.date ?? 'UNDATED') }, { text: `${changes.length} CHANGE${changes.length === 1 ? '' : 'S'}` }],
-      rows: changes.slice(0, 3).map((change): LauncherRow => ({ text: `${change.package.padEnd(7)} ${change.headline}`, open: (): void => hooks.notes_open() })),
-      verb: 'OPEN THE NOTES',
-      about: TILE_ABOUT['notes'],
-      enter: (): void => hooks.notes_open(),
-    };
+    const whatsNew: LauncherTile = whatsNewTile_make(hooks, notes);
     // The console is a door too: the same session, typed.
     const console_: LauncherTile = {
       key: 'console', name: 'CONSOLE', hue: '--daybreak', numeral: '5',
@@ -126,7 +154,7 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
     // The block with the most to say takes the wide seat.
     const lead: LauncherTile[] = contribution.lead === undefined ? [] : [contribution.lead.tile];
     const tail: LauncherTile[] = [...contribution.afterFiles, panes, ...contribution.afterPanes, help, whatsNew, console_];
-    return contribution.lead !== undefined && contribution.lead.weight >= entries.length
+    return contribution.lead !== undefined && contribution.lead.weight >= entryCount
       ? [...lead, files, ...tail]
       : [files, ...lead, ...tail];
   };

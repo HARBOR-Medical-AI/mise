@@ -39,6 +39,98 @@ export type ChrisLangHost = ArgusHost & ChrisHostVerbs;
  */
 const IMAGE_SURFACE_VERBS: ReadonlySet<string> = new Set(['layout', 'slice', 'series', 'wl', 'colormap', 'save', 'tags', 'load', 'stop', 'guard', 'ghost', 'state']);
 
+/** A single-valued mode-frame pill specification on the DAG pane. */
+interface DagModeSpec {
+  /** The CSS selector for the pill. */
+  selector: string;
+  /** The usage message when the mode cannot be set. */
+  usage: string;
+}
+
+/** A boolean/toggle mode-frame pill specification on the DAG pane. */
+interface DagToggleSpec {
+  /** The CSS selector for the pill. */
+  selector: string;
+  /** The label when the mode is on. */
+  on: string;
+  /** The label when the mode is off. */
+  off: string;
+}
+
+/** Mode-frame pills on the DAG pane that take a single named value. */
+const DAG_MODE_SPECS: Readonly<Record<string, DagModeSpec>> = {
+  layout: { selector: '.dag-strategy', usage: 'dag layout ranked|molecule' },
+  projection: { selector: '.dag-projection', usage: 'dag projection 2d|3d' },
+  scale: { selector: '.dag-scale', usage: 'dag scale time|size' },
+  hue: { selector: '.dag-hue', usage: 'dag hue status|compute' },
+  draw: { selector: '.dag-draw', usage: 'dag draw spheres|stars' },
+};
+
+/** Mode-frame pills on the DAG pane that toggle or accept `on`/`off`. */
+const DAG_TOGGLE_SPECS: Readonly<Record<string, DagToggleSpec>> = {
+  pulse: { selector: '.dag-pulse', on: 'PULSE ON', off: 'PULSE OFF' },
+  census: { selector: '.dag-census', on: 'CENSUS', off: 'SHAPE' },
+  gravity: { selector: '.dag-gravity', on: 'GRAVITY ON', off: 'GRAVITY OFF' },
+};
+
+/**
+ * Sets or toggles one of the DAG pane's boolean mode pills.
+ *
+ * @param host - The surface.
+ * @param paneId - The target pane id.
+ * @param name - The verb name (`pulse`, `census`, `gravity`).
+ * @param spec - The selector and on/off labels.
+ * @param arg - The argument word (`on`, `off`, or `''`).
+ * @returns The console status line.
+ */
+function dagToggle_run(host: ChrisLangHost, paneId: string, name: string, spec: DagToggleSpec, arg: string): string {
+  const asked: string = arg.toLowerCase();
+  if (asked === 'on' || asked === 'off') {
+    return modePill_setTo(host, paneId, spec.selector, asked === 'on' ? spec.on : spec.off) ? `${name} ${asked}` : `dag ${name}: no mode frame`;
+  }
+  if (asked !== '') return `dag ${name} on|off`;
+  return control_click(host, paneId, spec.selector) ? `${name} toggled` : `dag ${name}: no mode frame`;
+}
+
+/**
+ * Dispatches a physics term change or reset event to a DAG pane.
+ *
+ * @param host - The surface.
+ * @param paneId - The target pane id.
+ * @param term - The physics term or `reset`.
+ * @param words - All words after the subject.
+ * @returns The console status line.
+ */
+function dagPhysics_run(host: ChrisLangHost, paneId: string, term: string, words: string[]): string {
+  const mount: HTMLElement | null = host.paneMount_get(paneId);
+  const pane: HTMLElement | null = mount?.querySelector<HTMLElement>('.pane-dag') ?? mount;
+  if (pane === null) return 'dag physics: no DAG pane';
+  if (term === 'reset') {
+    pane.dispatchEvent(new CustomEvent('argus:dag-physics', { detail: 'reset' }));
+    return 'physics reset';
+  }
+  const on: boolean = (words[2] ?? 'on').toLowerCase() !== 'off';
+  if (!['charge', 'link', 'collide', 'gravity'].includes(term)) return `dag physics: unknown term '${term}' (charge|link|collide|gravity|reset)`;
+  pane.dispatchEvent(new CustomEvent('argus:dag-physics', { detail: { term, on } }));
+  return `physics ${term} ${on ? 'on' : 'off'}`;
+}
+
+/**
+ * Runs `dag select` or `dag enter` on a RUNS pane.
+ *
+ * @param host - The surface.
+ * @param paneId - The target pane id.
+ * @param verb - Either `select` or `enter`.
+ * @param arg - The target feed or job.
+ * @returns The console status line.
+ */
+function dagJump_run(host: ChrisLangHost, paneId: string, verb: 'select' | 'enter', arg: string): string {
+  if (arg === '') return verb === 'select' ? 'dag select <feed or job>' : 'dag enter <job>';
+  const enter: boolean = verb === 'enter';
+  const gerund: string = enter ? 'entering' : 'selecting';
+  return host.dag_jump(paneId, arg, ...(enter ? [true] : [])) ? `${gerund} ${arg}` : `dag ${verb}: no RUNS pane (view runs)`;
+}
+
 /**
  * The `dag` verbs: the RUNS pane's mode frame and physics.
  *
@@ -50,49 +142,17 @@ const IMAGE_SURFACE_VERBS: ReadonlySet<string> = new Set(['layout', 'slice', 'se
  * @returns What happened.
  */
 function dag_run(host: ChrisLangHost, paneId: string, verb: string, arg: string, words: string[]): string {
-  if (verb === 'layout') return modePill_setTo(host, paneId, '.dag-strategy', arg.toUpperCase()) ? `layout ${arg}` : 'dag layout ranked|molecule';
-  if (verb === 'projection') return modePill_setTo(host, paneId, '.dag-projection', arg.toUpperCase()) ? `projection ${arg}` : 'dag projection 2d|3d';
-  if (verb === 'scale') return modePill_setTo(host, paneId, '.dag-scale', arg.toUpperCase()) ? `scale ${arg}` : 'dag scale time|size';
-  if (verb === 'hue') return modePill_setTo(host, paneId, '.dag-hue', arg.toUpperCase()) ? `hue ${arg}` : 'dag hue status|compute';
-  // A mode named both ways sets it (a script says what it wants); bare, it
-  // toggles, as the pill does.
-  const toggle = (selector: string, name: string, on: string, off: string): string => {
-    const asked: string = arg.toLowerCase();
-    if (asked === 'on' || asked === 'off') {
-      return modePill_setTo(host, paneId, selector, asked === 'on' ? on : off) ? `${name} ${asked}` : `dag ${name}: no mode frame`;
-    }
-    if (asked !== '') return `dag ${name} on|off`;
-    return control_click(host, paneId, selector) ? `${name} toggled` : `dag ${name}: no mode frame`;
-  };
-  if (verb === 'pulse') return toggle('.dag-pulse', 'pulse', 'PULSE ON', 'PULSE OFF');
-  if (verb === 'census') return toggle('.dag-census', 'census', 'CENSUS', 'SHAPE');
-  if (verb === 'gravity') return toggle('.dag-gravity', 'gravity', 'GRAVITY ON', 'GRAVITY OFF');
-  if (verb === 'draw') return modePill_setTo(host, paneId, '.dag-draw', arg.toUpperCase()) ? `draw ${arg}` : 'dag draw spheres|stars';
-  // The JUMP TO fly-to by name: a feed or a job, by number or `/proc` name.
-  if (verb === 'select') {
-    if (arg === '') return 'dag select <feed or job>';
-    return host.dag_jump(paneId, arg) ? `selecting ${arg}` : 'dag select: no RUNS pane (view runs)';
+  const modeSpec: DagModeSpec | undefined = Object.hasOwn(DAG_MODE_SPECS, verb) ? DAG_MODE_SPECS[verb] : undefined;
+  if (modeSpec !== undefined) {
+    return modePill_setTo(host, paneId, modeSpec.selector, arg.toUpperCase()) ? `${verb} ${arg}` : modeSpec.usage;
   }
-  // The same, then ENTER NODE on it.
-  if (verb === 'enter') {
-    if (arg === '') return 'dag enter <job>';
-    return host.dag_jump(paneId, arg, true) ? `entering ${arg}` : 'dag enter: no RUNS pane (view runs)';
+  const toggleSpec: DagToggleSpec | undefined = Object.hasOwn(DAG_TOGGLE_SPECS, verb) ? DAG_TOGGLE_SPECS[verb] : undefined;
+  if (toggleSpec !== undefined) {
+    return dagToggle_run(host, paneId, verb, toggleSpec, arg);
   }
+  if (verb === 'select' || verb === 'enter') return dagJump_run(host, paneId, verb, arg);
   if (verb === 'refresh') return drawerChild_click(host, paneId, 'REFRESH') ? 'refreshing' : 'dag refresh: no DAG pane';
-  if (verb === 'physics') {
-    const term: string = arg;
-    const mount: HTMLElement | null = host.paneMount_get(paneId);
-    const pane: HTMLElement | null = mount?.querySelector<HTMLElement>('.pane-dag') ?? mount;
-    if (pane === null) return 'dag physics: no DAG pane';
-    if (term === 'reset') {
-      pane.dispatchEvent(new CustomEvent('argus:dag-physics', { detail: 'reset' }));
-      return 'physics reset';
-    }
-    const on: boolean = (words[2] ?? 'on').toLowerCase() !== 'off';
-    if (!['charge', 'link', 'collide', 'gravity'].includes(term)) return `dag physics: unknown term '${term}' (charge|link|collide|gravity|reset)`;
-    pane.dispatchEvent(new CustomEvent('argus:dag-physics', { detail: { term, on } }));
-    return `physics ${term} ${on ? 'on' : 'off'}`;
-  }
+  if (verb === 'physics') return dagPhysics_run(host, paneId, arg, words);
   return `dag: unknown verb '${verb}' (layout|projection|scale|hue|draw|pulse|census|gravity|select|enter|physics|refresh)`;
 }
 

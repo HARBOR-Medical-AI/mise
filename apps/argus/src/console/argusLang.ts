@@ -312,26 +312,35 @@ export function modePill_setTo(host: ArgusHost, paneId: string, selector: string
   return pill.textContent?.trim().toUpperCase() === wanted;
 }
 
+/**
+ * Scores a candidate pane rectangle in the requested screen direction, or null when not in that direction.
+ *
+ * @param from - The origin pane rectangle.
+ * @param rect - The candidate pane rectangle.
+ * @param direction - The screen direction (`left`, `right`, `up`, `down`).
+ * @returns The directional distance score, or null when not ahead.
+ */
+function directionScore_compute(from: DOMRect, rect: DOMRect, direction: string): number | null {
+  const dx: number = rect.x + rect.width / 2 - (from.x + from.width / 2);
+  const dy: number = rect.y + rect.height / 2 - (from.y + from.height / 2);
+  const horizontal: boolean = direction === 'left' || direction === 'right';
+  const along: number = direction === 'left' ? -dx : direction === 'right' ? dx : direction === 'up' ? -dy : dy;
+  if (along <= 1) return null;
+  const across: number = horizontal ? Math.abs(dy) : Math.abs(dx);
+  return along + across * 2;
+}
+
 /** Spatial focus: the nearest shown pane in a screen direction. */
 export function focus_move(host: ArgusHost, direction: string): string | null {
   const fromId: string | null = host.focused_get();
   const from: DOMRect | null = fromId !== null ? host.paneRect_get(fromId) : null;
   if (from === null) return null;
-  const fx: number = from.x + from.width / 2;
-  const fy: number = from.y + from.height / 2;
   let best: { id: string; score: number } | null = null;
   for (const id of host.panes_shown()) {
     if (id === fromId) continue;
     const rect: DOMRect | null = host.paneRect_get(id);
-    if (rect === null) continue;
-    const dx: number = rect.x + rect.width / 2 - fx;
-    const dy: number = rect.y + rect.height / 2 - fy;
-    const along: number =
-      direction === 'left' ? -dx : direction === 'right' ? dx : direction === 'up' ? -dy : dy;
-    if (along <= 1) continue;
-    const across: number = direction === 'left' || direction === 'right' ? Math.abs(dy) : Math.abs(dx);
-    const score: number = along + across * 2;
-    if (best === null || score < best.score) best = { id, score };
+    const score: number | null = rect === null ? null : directionScore_compute(from, rect, direction);
+    if (score !== null && (best === null || score < best.score)) best = { id, score };
   }
   if (best === null) return null;
   host.focus_set(best.id);
@@ -561,84 +570,314 @@ function attachLines_compose(host: ArgusHost, reveal: boolean): string {
  * @param extension - The composition's language, when one is installed.
  * @returns The result text; undefined when the subject is not one of these, or the verb is not theirs.
  */
+/**
+ * Runs the `header` subject verbs (`restore`, `stats`, `dag`, `away`).
+ *
+ * @param verb - The lowered verb.
+ * @returns The status message.
+ */
+function headerVerb_run(verb: string): string {
+  if (verb === 'restore') { document.getElementById('header-restore')?.click(); return 'header restored'; }
+  if (verb === 'stats') { document.querySelector<HTMLElement>('.panel-1')?.click(); return 'header stats'; }
+  if (verb === 'dag') { document.querySelector<HTMLElement>('.panel-2')?.click(); return 'header dag'; }
+  if (verb === 'away') {
+    const face: string | undefined = document.body.dataset['header'];
+    const button: string = face === 'stats' ? '.panel-1' : '.panel-2';
+    if (face !== 'away') {
+      if (face === undefined) document.querySelector<HTMLElement>('.panel-2')?.click();
+      document.querySelector<HTMLElement>(button)?.click();
+    }
+    return 'header away';
+  }
+  return `header: unknown face '${verb}' (stats|dag|away|restore)`;
+}
+
+/**
+ * Runs the `console` subject verbs (`open`, `close`, `toggle`, `zoom`, `height`).
+ *
+ * @param host - The surface bindings.
+ * @param verb - The lowered verb.
+ * @param arg - The lowered first argument.
+ * @returns The status message.
+ */
+function consoleVerb_run(host: ArgusHost, verb: string, arg: string): string {
+  const drawer: HTMLElement | null = document.getElementById('drawer');
+  if (drawer === null) return 'console: no drawer';
+  const closed: boolean = drawer.classList.contains('drawer-closed');
+  if (verb === 'toggle' || (verb === 'open' && closed) || (verb === 'close' && !closed)) {
+    // The lid is the one mechanism (the bar law): it toggles both ways.
+    document.getElementById('drawer-toggle')?.click();
+    return `console ${verb}`;
+  }
+  if (verb === 'zoom') {
+    host.consoleZoom_toggle();
+    return 'console zoom';
+  }
+  if (verb === 'height') {
+    const px: number = parseInt(arg, 10);
+    if (Number.isNaN(px)) return 'console height <px>';
+    drawer.style.height = `${px}px`;
+    return `console height ${px}`;
+  }
+  if (verb === 'open' || verb === 'close') return `console already ${verb === 'open' ? 'open' : 'closed'}`;
+  return `console: unknown verb '${verb}' (open|close|toggle|zoom|height)`;
+}
+
+/** A listing subject's DOM selector and display name. */
+interface ListingSpec {
+  /** The CSS selector for the listing pane. */
+  selector: string;
+  /** The display name for error messages. */
+  named: string;
+}
+
+/** A view preset's gutter button id and primary pane id. */
+interface ViewSpec {
+  /** The gutter button element id. */
+  button: string;
+  /** The primary pane id. */
+  primary: string;
+}
+
+/**
+ * Runs `sort` or `filter` on a listing subject (`file`, `runs`, `pacs`).
+ *
+ * @param host - The surface bindings.
+ * @param sentence - The parsed sentence.
+ * @param subject - The listing subject.
+ * @param words - The sentence words.
+ * @param verb - `sort` or `filter`.
+ * @param arg - The lowered first argument.
+ * @param spec - The listing selector and display name.
+ * @returns The status message.
+ */
+function listingVerb_run(
+  host: ArgusHost,
+  sentence: Sentence,
+  subject: string,
+  words: readonly string[],
+  verb: 'sort' | 'filter',
+  arg: string,
+  spec: ListingSpec,
+): string {
+  const targeted: string | null = target_resolve(host, sentence.target);
+  const mount: HTMLElement | null = targeted === null ? null : host.paneMount_get(targeted);
+  // The subject names the kind: fall back to any such pane on stage.
+  const pane: HTMLElement | null = mount?.querySelector<HTMLElement>(spec.selector) ?? document.querySelector<HTMLElement>(spec.selector);
+  if (pane === null) return `${subject} ${verb}: no ${spec.named} pane`;
+  if (verb === 'sort') {
+    if (arg === '') return `${subject} sort <column> [asc|desc]`;
+    const dir: 'asc' | 'desc' = (words[2] ?? 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
+    pane.dispatchEvent(new CustomEvent('argus:roster', { detail: { op: 'sort', key: arg, dir } }));
+    return `${subject} sorted by ${arg} ${dir}`;
+  }
+  const text: string = arg === 'off' ? '' : words.slice(1).join(' ');
+  pane.dispatchEvent(new CustomEvent('argus:roster', { detail: { op: 'filter', text } }));
+  return text === '' ? `${subject} filter off` : `${subject} filtered: ${text}`;
+}
+
+/**
+ * Runs the `view` subject verb by clicking the matching gutter button and resetting `replayPanes`.
+ *
+ * @param verb - The lowered view preset name.
+ * @param extension - The composition's language, when one is installed.
+ * @returns The status message.
+ */
+function viewSubject_run(verb: string, extension: LanguageExtension | null): string {
+  const views: Record<string, ViewSpec> = { files: { button: 'gutter-files', primary: 'files' }, ...(extension?.views ?? {}) };
+  const view: ViewSpec | undefined = Object.hasOwn(views, verb) ? views[verb] : undefined;
+  if (view === undefined) return `view: unknown given '${verb}' (${Object.keys(views).join('|')})`;
+  document.getElementById(view.button)?.click();
+  // During a desktop replay the preset's primary pane is ordinal %1.
+  if (replayPanes !== null) {
+    replayPanes.length = 0;
+    replayPanes.push(view.primary);
+  }
+  return `view ${verb}`;
+}
+
+/**
+ * The frame's own subjects that act on no one pane: VIEW, HEADER, CONSOLE, and a listing's SORT and FILTER.
+ *
+ * @param host - The surface bindings.
+ * @param sentence - The sentence.
+ * @param subject - Its subject.
+ * @param words - Its words.
+ * @param verb - Its verb, lowered.
+ * @param arg - Its first argument, lowered.
+ * @param extension - The composition's language, when one is installed.
+ * @returns The result text; undefined when the subject is not one of these, or the verb is not theirs.
+ */
 function frameSubject_run(host: ArgusHost, sentence: Sentence, subject: string, words: readonly string[], verb: string, arg: string, extension: LanguageExtension | null): string | undefined {
-  if (subject === 'view') {
-    const views: Record<string, { button: string; primary: string }> = { files: { button: 'gutter-files', primary: 'files' }, ...(extension?.views ?? {}) };
-    const view: { button: string; primary: string } | undefined = views[verb];
-    if (view === undefined) return `view: unknown given '${verb}' (${Object.keys(views).join('|')})`;
-    document.getElementById(view.button)?.click();
-    // During a desktop replay the preset's primary pane is ordinal %1.
-    if (replayPanes !== null) {
-      replayPanes.length = 0;
-      replayPanes.push(view.primary);
-    }
-    return `view ${verb}`;
-  }
-
-  if (subject === 'header') {
-    if (verb === 'restore') { document.getElementById('header-restore')?.click(); return 'header restored'; }
-    if (verb === 'stats') { document.querySelector<HTMLElement>('.panel-1')?.click(); return 'header stats'; }
-    if (verb === 'dag') { document.querySelector<HTMLElement>('.panel-2')?.click(); return 'header dag'; }
-    if (verb === 'away') {
-      const face: string | undefined = document.body.dataset['header'];
-      const button: string = face === 'stats' ? '.panel-1' : '.panel-2';
-      if (face !== 'away') {
-        if (face === undefined) document.querySelector<HTMLElement>('.panel-2')?.click();
-        document.querySelector<HTMLElement>(button)?.click();
-      }
-      return 'header away';
-    }
-    return `header: unknown face '${verb}' (stats|dag|away|restore)`;
-  }
-
-  if (subject === 'console') {
-    const drawer: HTMLElement | null = document.getElementById('drawer');
-    if (drawer === null) return 'console: no drawer';
-    const closed: boolean = drawer.classList.contains('drawer-closed');
-    if (verb === 'toggle' || (verb === 'open' && closed) || (verb === 'close' && !closed)) {
-      // The lid is the one mechanism (the bar law): it toggles both ways.
-      document.getElementById('drawer-toggle')?.click();
-      return `console ${verb}`;
-    }
-    if (verb === 'zoom') {
-      host.consoleZoom_toggle();
-      return 'console zoom';
-    }
-    if (verb === 'height') {
-      const px: number = parseInt(arg, 10);
-      if (Number.isNaN(px)) return 'console height <px>';
-      drawer.style.height = `${px}px`;
-      return `console height ${px}`;
-    }
-    if (verb === 'open' || verb === 'close') return `console already ${verb === 'open' ? 'open' : 'closed'}`;
-    return `console: unknown verb '${verb}' (open|close|toggle|zoom|height)`;
-  }
-
-  const listings: Record<string, { selector: string; named: string }> = { file: { selector: '.pane-files', named: 'files' }, ...(extension?.listings ?? {}) };
-  if (listings[subject] !== undefined) {
-    if (verb === 'sort' || verb === 'filter') {
-      const kind: string = (listings[subject] as { selector: string }).selector;
-      const targeted: string | null = target_resolve(host, sentence.target);
-      const mount: HTMLElement | null = targeted === null ? null : host.paneMount_get(targeted);
-      // The subject names the kind: fall back to any such pane on stage.
-      const pane: HTMLElement | null =
-        mount?.querySelector<HTMLElement>(kind) ?? document.querySelector<HTMLElement>(kind);
-      if (pane === null) {
-        const named: string = (listings[subject] as { named: string }).named;
-        return `${subject} ${verb}: no ${named} pane`;
-      }
-      if (verb === 'sort') {
-        if (arg === '') return `${subject} sort <column> [asc|desc]`;
-        const dir: 'asc' | 'desc' = (words[2] ?? 'asc').toLowerCase() === 'desc' ? 'desc' : 'asc';
-        pane.dispatchEvent(new CustomEvent('argus:roster', { detail: { op: 'sort', key: arg, dir } }));
-        return `${subject} sorted by ${arg} ${dir}`;
-      }
-      const text: string = arg === 'off' ? '' : words.slice(1).join(' ');
-      pane.dispatchEvent(new CustomEvent('argus:roster', { detail: { op: 'filter', text } }));
-      return text === '' ? `${subject} filter off` : `${subject} filtered: ${text}`;
-    }
+  if (subject === 'view') return viewSubject_run(verb, extension);
+  if (subject === 'header') return headerVerb_run(verb);
+  if (subject === 'console') return consoleVerb_run(host, verb, arg);
+  const listings: Record<string, ListingSpec> = { file: { selector: '.pane-files', named: 'files' }, ...(extension?.listings ?? {}) };
+  const listing: ListingSpec | undefined = Object.hasOwn(listings, subject) ? listings[subject] : undefined;
+  if (listing !== undefined && (verb === 'sort' || verb === 'filter')) {
+    return listingVerb_run(host, sentence, subject, words, verb, arg, listing);
   }
   return undefined;
+}
+
+/**
+ * Splits a pane in the requested direction and records the newly created pane during replay.
+ *
+ * @param host - The surface bindings.
+ * @param paneId - The target pane id.
+ * @param arg - The split side argument.
+ * @returns The status message.
+ */
+function paneSplit_run(host: ArgusHost, paneId: string, arg: string): string {
+  if (!side_is(arg)) return 'pane split left|right|above|below';
+  const beforeIds: Set<string> = new Set(host.panes_shown());
+  if (!control_click(host, paneId, splitSelector_format(arg))) return `pane split: '${paneId}' has no drawer`;
+  const created: string | undefined = host.panes_shown().find((id: string): boolean => !beforeIds.has(id));
+  if (created !== undefined && replayPanes !== null) replayPanes.push(created);
+  return `split ${arg}: ${created ?? '(no pane created)'}`;
+}
+
+/**
+ * Resizes a pane in the requested direction by a percentage step.
+ *
+ * @param host - The surface bindings.
+ * @param paneId - The target pane id.
+ * @param arg - The focus direction word.
+ * @param stepWord - The optional percentage word.
+ * @returns The status message.
+ */
+function paneResize_run(host: ArgusHost, paneId: string, arg: string, stepWord: string | undefined): string {
+  const side: Side | null = side_findByFocusWord(arg);
+  if (side === null) return 'pane resize left|right|up|down [percent]';
+  const percent: number = stepWord !== undefined ? Number(stepWord) : 5;
+  if (!Number.isFinite(percent) || percent <= 0 || percent > 70) return 'pane resize: the step is a percent, 1 to 70';
+  return host.pane_resize(paneId, side, percent / 100);
+}
+
+/**
+ * Focuses the last pane, a named `@id` pane, or the nearest pane in a direction.
+ *
+ * @param host - The surface bindings.
+ * @param arg - The focus argument.
+ * @returns The status message.
+ */
+function paneFocus_run(host: ArgusHost, arg: string): string {
+  if (arg === 'last') return host.focus_last() ?? 'pane focus last: no pane was focused before this one';
+  if (arg.startsWith('@')) {
+    return host.focus_set(arg.slice(1)) ? `focused ${arg.slice(1)}` : `no pane '${arg.slice(1)}'`;
+  }
+  const moved: string | null = focus_move(host, arg);
+  return moved !== null ? `focused ${moved}` : `pane focus: nothing ${arg} of here`;
+}
+
+/**
+ * Runs `pane bind` or `pane claim` on a target pane.
+ *
+ * @param host - The surface bindings.
+ * @param verb - Either `'bind'` or `'claim'`.
+ * @param arg - The lowered first argument.
+ * @param paneId - The target pane id.
+ * @returns The status message.
+ */
+function paneBindOrClaim_run(host: ArgusHost, verb: 'bind' | 'claim', arg: string, paneId: string): string {
+  if (verb === 'bind') {
+    if (!['unlinked', 'fs', 'viewer'].includes(arg)) return 'pane bind unlinked|fs|viewer';
+    return control_click(host, paneId, `.drawer-bind[data-bind="${arg}"]`) ? `bind ${arg}` : 'pane bind: no drawer';
+  }
+  const pill: Record<string, string> = { files: '.empty-go-files', ...(extension?.claims ?? {}) };
+  const selector: string | undefined = Object.hasOwn(pill, arg) ? pill[arg] : undefined;
+  if (selector === undefined) return `pane claim ${Object.keys(pill).join('|')}`;
+  return control_click(host, paneId, selector) ? `claiming ${paneId} as ${arg}` : `pane claim: '${paneId}' is not an unlinked pane`;
+}
+
+/**
+ * Runs `pane zoom` or `pane close` on a target pane.
+ *
+ * @param host - The surface bindings.
+ * @param verb - Either `'zoom'` or `'close'`.
+ * @param arg - The lowered first argument.
+ * @param paneId - The target pane id.
+ * @returns The status message.
+ */
+function paneDrawerAction_run(host: ArgusHost, verb: 'zoom' | 'close', arg: string, paneId: string): string {
+  if (verb === 'zoom') return control_click(host, paneId, '.drawer-zoom') ? `zoomed ${paneId}` : 'pane zoom: no drawer';
+  if (arg === 'all') return paneCloseAll_run(host);
+  return control_click(host, paneId, '.drawer-close') ? `closed ${paneId}` : 'pane close: no drawer';
+}
+
+/**
+ * Runs a verb on the `pane` subject.
+ *
+ * @param host - The surface bindings.
+ * @param words - The sentence words.
+ * @param verb - The lowered verb.
+ * @param arg - The lowered first argument.
+ * @param paneId - The target pane id.
+ * @returns The status message.
+ */
+function paneVerb_run(host: ArgusHost, words: readonly string[], verb: string, arg: string, paneId: string): string {
+  if (verb === 'split') return paneSplit_run(host, paneId, arg);
+  if (verb === 'move') return side_is(arg) ? host.pane_move(paneId, arg) : 'pane move left|right|above|below';
+  if (verb === 'zoom' || verb === 'close') return paneDrawerAction_run(host, verb, arg, paneId);
+  if (verb === 'bind' || verb === 'claim') return paneBindOrClaim_run(host, verb, arg, paneId);
+  if (verb === 'flip') return host.pane_flip(paneId);
+  if (verb === 'resize') return paneResize_run(host, paneId, arg, words[2]);
+  if (verb === 'focus') return paneFocus_run(host, arg);
+  return `pane: unknown verb '${verb}'`;
+}
+
+/**
+ * Runs a navigation or binding control click on a files pane (`follow`, `root`, `home`, `back`).
+ *
+ * @param host - The surface bindings.
+ * @param filesId - The resolved files pane id.
+ * @param verb - The navigation verb.
+ * @returns The status message.
+ */
+function fileNavVerb_run(host: ArgusHost, filesId: string, verb: 'follow' | 'root' | 'home' | 'back'): string {
+  const clicked: boolean = verb === 'follow' || verb === 'root'
+    ? cwdBind_click(host, filesId, verb === 'follow')
+    : control_click(host, filesId, verb === 'home' ? '.files-home' : '.files-back');
+  return clicked ? `file ${verb}` : `file ${verb}: not offered by '${filesId}'`;
+}
+
+/**
+ * Runs a row action (`download` or `delete`) on a files pane.
+ *
+ * @param host - The surface bindings.
+ * @param filesId - The resolved files pane id.
+ * @param verb - Either `'download'` or `'delete'`.
+ * @returns The status message.
+ */
+function fileRowVerb_run(host: ArgusHost, filesId: string, verb: 'download' | 'delete'): string {
+  const acted: boolean = verb === 'download' ? host.file_download(filesId) : host.file_delete(filesId);
+  return acted ? `file ${verb}` : `file ${verb}: nothing indicated`;
+}
+
+/**
+ * Runs a verb on the `file` subject.
+ *
+ * @param host - The surface bindings.
+ * @param words - The sentence words.
+ * @param verb - The lowered verb.
+ * @param paneId - The resolved target pane id.
+ * @returns The status message.
+ */
+function fileVerb_run(host: ArgusHost, words: readonly string[], verb: string, paneId: string): string {
+  // The subject names the kind: a focused image or graph beside the browser is not where `file` acts.
+  const filesId: string | null = kindPane_resolve(host, paneId, ['files', 'catalogue']);
+  if (filesId === null) return `file ${verb}: no files pane on stage`;
+  if (verb === 'list' || verb === 'cards' || verb === 'preview') {
+    return modePill_setTo(host, filesId, '.files-view', verb.toUpperCase()) ? `file ${verb}` : `file ${verb}: no files mode frame`;
+  }
+  if (verb === 'open') {
+    const path: string = words.slice(1).join(' ');
+    if (path === '') return 'file open <folder>';
+    return host.files_open(filesId, path) ? `file open ${path}` : `file open: '${filesId}' is not a files pane`;
+  }
+  if (verb === 'follow' || verb === 'root' || verb === 'home' || verb === 'back') return fileNavVerb_run(host, filesId, verb);
+  if (verb === 'download' || verb === 'delete') return fileRowVerb_run(host, filesId, verb);
+  return 'file home|back|download|delete|sort|filter|follow|root|list|cards|preview';
 }
 
 /**
@@ -653,91 +892,8 @@ function frameSubject_run(host: ArgusHost, sentence: Sentence, subject: string, 
  * @returns The result text; null when the session owns the line.
  */
 function paneSubject_run(host: ArgusHost, subject: string, words: readonly string[], verb: string, arg: string, paneId: string): string | null {
-  if (subject === 'pane') {
-    if (verb === 'split') {
-      if (!side_is(arg)) return 'pane split left|right|above|below';
-      const beforeIds: Set<string> = new Set(host.panes_shown());
-      if (!control_click(host, paneId, splitSelector_format(arg))) {
-        return `pane split: '${paneId}' has no drawer`;
-      }
-      const created: string | undefined = host.panes_shown().find((id: string): boolean => !beforeIds.has(id));
-      if (created !== undefined && replayPanes !== null) replayPanes.push(created);
-      return `split ${arg}: ${created ?? '(no pane created)'}`;
-    }
-    if (verb === 'move') {
-      // The drawer's MOVE: the pane walks to that side (aegis.adoc: a-pane-can-be-moved).
-      if (!side_is(arg)) return 'pane move left|right|above|below';
-      return host.pane_move(paneId, arg);
-    }
-    if (verb === 'zoom') return control_click(host, paneId, '.drawer-zoom') ? `zoomed ${paneId}` : 'pane zoom: no drawer';
-    if (verb === 'close' && arg === 'all') return paneCloseAll_run(host);
-    if (verb === 'close') return control_click(host, paneId, '.drawer-close') ? `closed ${paneId}` : 'pane close: no drawer';
-    if (verb === 'bind') {
-      if (!['unlinked', 'fs', 'viewer'].includes(arg)) return 'pane bind unlinked|fs|viewer';
-      return control_click(host, paneId, `.drawer-bind[data-bind="${arg}"]`)
-        ? `bind ${arg}` : 'pane bind: no drawer';
-    }
-    if (verb === 'claim') {
-      const pill: Record<string, string> = { files: '.empty-go-files', ...(extension?.claims ?? {}) };
-      const selector: string | undefined = pill[arg];
-      if (selector === undefined) return `pane claim ${Object.keys(pill).join('|')}`;
-      return control_click(host, paneId, selector)
-        ? `claiming ${paneId} as ${arg}` : `pane claim: '${paneId}' is not an unlinked pane`;
-    }
-    if (verb === 'flip') return host.pane_flip(paneId);
-    if (verb === 'resize') {
-      const side: Side | null = side_findByFocusWord(arg);
-      if (side === null) return 'pane resize left|right|up|down [percent]';
-      const percent: number = words[2] !== undefined ? Number(words[2]) : 5;
-      if (!Number.isFinite(percent) || percent <= 0 || percent > 70) return 'pane resize: the step is a percent, 1 to 70';
-      return host.pane_resize(paneId, side, percent / 100);
-    }
-    if (verb === 'focus') {
-      if (arg === 'last') return host.focus_last() ?? 'pane focus last: no pane was focused before this one';
-      if (arg.startsWith('@')) {
-        return host.focus_set(arg.slice(1)) ? `focused ${arg.slice(1)}` : `no pane '${arg.slice(1)}'`;
-      }
-      const moved: string | null = focus_move(host, arg);
-      return moved !== null ? `focused ${moved}` : `pane focus: nothing ${arg} of here`;
-    }
-    return `pane: unknown verb '${verb}'`;
-  }
-
-  if (subject === 'file') {
-    // The subject names the kind: a focused image or graph beside the browser is not where `file` acts.
-    const filesId: string | null = kindPane_resolve(host, paneId, ['files', 'catalogue']);
-    if (filesId === null) return `file ${verb}: no files pane on stage`;
-    if (verb === 'list' || verb === 'cards' || verb === 'preview') {
-      return modePill_setTo(host, filesId, '.files-view', verb.toUpperCase()) ? `file ${verb}` : `file ${verb}: no files mode frame`;
-    }
-    // Each verb is reached where it now lives: binding on the drawer's
-    // binding group, field navigation on the frame, and the row verbs
-    // through the host, which is what the row's own track presses too.
-    // A folder by name: the pane lists it, rooted there, as a desktop records it.
-    if (verb === 'open') {
-      // The folder as the line gave it: one quoted word, or (unquoted) its words with a space between.
-      const path: string = words.slice(1).join(' ');
-      if (path === '') return 'file open <folder>';
-      return host.files_open(filesId, path) ? `file open ${path}` : `file open: '${filesId}' is not a files pane`;
-    }
-    if (verb === 'follow' || verb === 'root') {
-      return cwdBind_click(host, filesId, verb === 'follow')
-        ? `file ${verb}`
-        : `file ${verb}: not offered by '${filesId}'`;
-    }
-    if (verb === 'home' || verb === 'back') {
-      return control_click(host, filesId, verb === 'home' ? '.files-home' : '.files-back')
-        ? `file ${verb}`
-        : `file ${verb}: not offered by '${filesId}'`;
-    }
-    if (verb === 'download') {
-      return host.file_download(filesId) ? 'file download' : 'file download: nothing indicated';
-    }
-    if (verb === 'delete') {
-      return host.file_delete(filesId) ? 'file delete' : 'file delete: nothing indicated';
-    }
-    return 'file home|back|download|delete|sort|filter|follow|root|list|cards|preview';
-  }
+  if (subject === 'pane') return paneVerb_run(host, words, verb, arg, paneId);
+  if (subject === 'file') return fileVerb_run(host, words, verb, paneId);
   return null;
 }
 
@@ -828,6 +984,100 @@ async function manageMode_raise(host: ArgusHost, mode: boolean, run: ArgusLineRu
   return 'stratus oci manage: not raised; MODE READ';
 }
 
+/** Validated argument for `stratus oci`. */
+interface StratusValidation {
+  /** Validation error message, or null when valid. */
+  error: string | null;
+  /** The validated mode word (`'read'`, `'manage'`, or `undefined`). */
+  said: 'read' | 'manage' | undefined;
+}
+
+/**
+ * Validates the arguments to `stratus` and returns either an error string or the parsed mode word (`'read'`, `'manage'`, or `undefined`).
+ *
+ * @param words - The words after `stratus`.
+ * @returns An error message or the validated mode word.
+ */
+function stratusArgs_validate(words: readonly string[]): StratusValidation {
+  const cloud: string = (words[0] ?? 'oci').toLowerCase();
+  if (cloud !== 'oci') return { error: `stratus: ${cloud}: the only cloud is oci`, said: undefined };
+  if (words.length > 2) return { error: 'stratus oci: takes one word, read or manage', said: undefined };
+  const raw: string | undefined = words[1]?.toLowerCase();
+  if (raw !== undefined && raw !== 'read' && raw !== 'manage') {
+    return { error: `stratus oci: ${raw}: unknown word (read looks only; manage may build, tear down and spend, after your password)`, said: undefined };
+  }
+  return { error: null, said: raw };
+}
+
+/**
+ * Handles `stratus` and `chris` session-switching and mode-raising commands, returning synchronously when no session switch or elevation is needed.
+ *
+ * @param host - The surface bindings.
+ * @param subject - Either `'stratus'` or `'chris'`.
+ * @param words - The words after the subject.
+ * @param run - The line run state.
+ * @returns The status message, or a promise when switching sessions or raising mode.
+ */
+function sessionSwitch_run(host: ArgusHost, subject: string, words: readonly string[], run: ArgusLineRun): Promise<string> | string {
+  if (subject === 'chris') return words.length === 0 ? host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
+  const { error, said } = stratusArgs_validate(words);
+  if (error !== null) return error;
+  // The door opens only for an act on this page: a line relayed from a shell elsewhere never asks the password here.
+  if (said === 'manage' && run.origin === 'relayed' && host.manage_is() !== true) { run.failed = true; return RELAYED_MANAGE_REFUSAL; }
+  // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
+  const mode: boolean | null = host.manage_is();
+  if (mode !== null) {
+    if (said === 'manage') return manageMode_raise(host, mode, run);
+    return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
+  }
+  return host.session_switch('stratus', said === 'manage');
+}
+
+/**
+ * Handles synchronous top-level subjects checked before frame subjects (`argus`, `back`, `trek`, `attach`, `dashboard`, `launcher`).
+ *
+ * @param host - The surface bindings.
+ * @param subject - The sentence's subject.
+ * @param words - The words after the subject.
+ * @param verb - The lowered first word.
+ * @param arg - The lowered second word.
+ * @returns The result text, `null` when the session owns the line, or `undefined` when not one of these subjects.
+ */
+function directSubject_run(host: ArgusHost, subject: string, words: readonly string[], verb: string, arg: string): string | null | undefined {
+  if (subject === 'argus') return verb === 'keys' ? keysHelp_text() : VERB_LINES.join('\n');
+  if (subject === 'back') {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return 'back';
+  }
+  if (subject === 'trek') {
+    const fullLine: string = ['trek', ...words].join(' ');
+    return trekLine_isGame(fullLine) ? host.trek_open(fullLine) : null;
+  }
+  if (subject === 'attach') return attachLines_compose(host, verb === '--reveal' || arg === '--reveal');
+  if (subject === 'dashboard' || subject === 'launcher') {
+    host.launcher_enter();
+    return 'dashboard';
+  }
+  return undefined;
+}
+
+/**
+ * Handles synchronous reference and capacity subjects (`help`, `notes`, `capacity`) checked after composition extensions.
+ *
+ * @param host - The surface bindings.
+ * @param subject - The sentence's subject.
+ * @param words - The words after the subject.
+ * @param verb - The lowered first word.
+ * @returns The result text, or `undefined` when not one of these subjects.
+ */
+function postExtensionSubject_run(host: ArgusHost, subject: string, words: readonly string[], verb: string): string | undefined {
+  if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
+  if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
+  return undefined;
+}
+
+const SESSION_SUBJECTS: ReadonlySet<string> = new Set(['stratus', 'chris']);
+
 /**
  * Runs one argus-language line.
  *
@@ -849,57 +1099,9 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
   const verb: string = (words[0] ?? '').toLowerCase();
   const arg: string = (words[1] ?? '').toLowerCase();
 
-  if (subject === 'argus') return verb === 'keys' ? keysHelp_text() : VERB_LINES.join('\n');
-
-  if (subject === 'back') {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    return 'back';
-  }
-
-  if (subject === 'trek') {
-    // The surface claims only a game: `trek --credits` and its kin answer at once in the session, as they always did.
-    if (!trekLine_isGame(['trek', ...words].join(' '))) return null;
-    return host.trek_open(['trek', ...words].join(' '));
-  }
-
-  if (subject === 'stratus' || subject === 'chris') {
-    // The switch between a person's sessions is the door's: the page asks
-    // the porter it came through, and follows (docs/stratus.adoc, D14).
-    if (subject === 'chris') return words.length === 0 ? await host.session_switch('chris', false) : 'chris: takes no words (it returns to your ChRIS session)';
-    const cloud: string = (words[0] ?? 'oci').toLowerCase();
-    if (cloud !== 'oci') return `stratus: ${cloud}: the only cloud is oci`;
-    const rest: string[] = words.slice(1).map((word: string): string => word.toLowerCase());
-    if (rest.length > 1) return 'stratus oci: takes one word, read or manage';
-    const said: string | undefined = rest[0];
-    if (said !== undefined && said !== 'read' && said !== 'manage') return `stratus oci: ${said}: unknown word (read looks only; manage may build, tear down and spend, after your password)`;
-    // The door opens only for an act on this page: a line relayed from a shell elsewhere never asks the password here.
-    if (said === 'manage' && run.origin === 'relayed' && host.manage_is() !== true) { run.failed = true; return RELAYED_MANAGE_REFUSAL; }
-    // In the cloud session already: `manage` asks the password once and raises it; the rest says where it stands (D14).
-    const mode: boolean | null = host.manage_is();
-    if (mode !== null) {
-      if (said === 'manage') return await manageMode_raise(host, mode, run);
-      return `stratus oci: this is your cloud session, MODE ${mode ? 'MANAGE' : 'READ'}${mode ? '' : ' (stratus oci manage asks your password once)'}`;
-    }
-    // Entered as READ: the first line that would act asks the password. `manage` enters MANAGE from the start, for a play nobody attends.
-    const entry: CloudEntry = said === 'manage' ? 'manage' : 'read';
-    return await host.session_switch('stratus', entry === 'manage');
-  }
-
-  if (subject === 'attach') {
-    // The surface holds what a second surface needs: this page reached the
-    // daemon by a URL that carries the attach token, so nothing is asked of
-    // the session to answer this — and nothing could be, since the daemon
-    // deliberately has no route that hands a token out.
-    return attachLines_compose(host, verb === '--reveal' || arg === '--reveal');
-  }
-
-  if (subject === 'dashboard' || subject === 'launcher') {
-    // DASHBOARD-04 on the gutter is the pointer's way in; this is the
-    // keyboard's. `launcher` still answers, since that is what the thing
-    // was called before it had a block of its own.
-    host.launcher_enter();
-    return 'dashboard';
-  }
+  const direct: string | null | undefined = directSubject_run(host, subject, words, verb, arg);
+  if (direct !== undefined) return direct;
+  if (SESSION_SUBJECTS.has(subject)) return sessionSwitch_run(host, subject, words, run);
 
   const framed: string | undefined = frameSubject_run(host, sentence, subject, words, verb, arg, extension);
   if (framed !== undefined) return framed;
@@ -910,12 +1112,9 @@ export async function argusLine_run(host: ArgusHost, line: string, parsed?: read
     if (handled !== undefined) return handled;
   }
 
-  if (subject === 'help' || subject === 'notes') return pages_handle(host, subject, verb);
-  if (subject === 'capacity') return verb === 'pane' ? host.capacity_open(words[1] ?? '') : 'capacity pane [<family>]';
-  if (subject === 'desktop') {
-    // A desktop's lines run with the origin of the line that loaded it: a relayed load never opens the door here.
-    return desktop_handle(host, verb, words[1], run);
-  }
+  const post: string | undefined = postExtensionSubject_run(host, subject, words, verb);
+  if (post !== undefined) return post;
+  if (subject === 'desktop') return desktop_handle(host, verb, words[1], run);
 
   // Everything below acts on a pane.
   const paneId: string | null = target_resolve(host, sentence.target);
@@ -1086,73 +1285,99 @@ export async function viewScript_run(host: ArgusHost, script: string, received: 
  * @param run - The run the line is part of; a load replays its lines in it.
  * @returns What happened.
  */
-async function desktop_handle(host: ArgusHost, verb: string, name: string | undefined, run: ArgusLineRun): Promise<string> {
-  if (verb === 'list') {
-    const names: string[] = [];
-    for (let index: number = 0; index < window.localStorage.length; index++) {
-      const key: string | null = window.localStorage.key(index);
-      if (key?.startsWith(DESKTOP_PREFIX)) names.push(key.slice(DESKTOP_PREFIX.length));
-    }
-    return names.length > 0 ? names.sort().join('\n') : '(no desktops saved)';
+/**
+ * Lists the saved desktop names from `localStorage`.
+ *
+ * @returns The sorted list of names, or `'(no desktops saved)'`.
+ */
+function desktopList_format(): string {
+  const names: string[] = [];
+  for (let index: number = 0; index < window.localStorage.length; index++) {
+    const key: string | null = window.localStorage.key(index);
+    if (key?.startsWith(DESKTOP_PREFIX)) names.push(key.slice(DESKTOP_PREFIX.length));
   }
+  return names.length > 0 ? names.sort().join('\n') : '(no desktops saved)';
+}
+
+/**
+ * Saves the current desktop to `localStorage` and writes through to CFS.
+ *
+ * @param host - The surface bindings.
+ * @param name - The desktop name.
+ * @returns The status message.
+ */
+async function desktopSave_run(host: ArgusHost, name: string): Promise<string> {
+  const script: string = host.desktop_serialize();
+  try {
+    window.localStorage.setItem(DESKTOP_PREFIX + name, script);
+  } catch {
+    return 'desktop save: local storage refused the write';
+  }
+  // Write-through to the durable layer, honestly reported either way.
+  const encoded: string = window.btoa(unescape(encodeURIComponent(script)));
+  const kept: SessionAnswer = await host.session_run(
+    `config write ${home_path(`${DESKTOP_CFS_DIR}/${name}.desk`)} ${encoded}`,
+  );
+  return `saved '${name}' (local${kept.ok ? ' + CFS' : '; CFS unavailable: ' + (kept.text.trim().split('\n')[0] ?? '')})`;
+}
+
+/**
+ * Loads a desktop by path (from ChRIS) or by saved name (from `localStorage` or CFS) and runs its view script.
+ *
+ * @param host - The surface bindings.
+ * @param name - The desktop name or file path.
+ * @param run - The line run state.
+ * @returns The status message.
+ */
+async function desktopLoad_run(host: ArgusHost, name: string, run: ArgusLineRun): Promise<string> {
+  // A path is a file in ChRIS: a colleague's view, or one of the
+  // operator's own kept outside the desktops folder.
+  if (name.includes('/')) {
+    const read: SessionAnswer = await host.session_run(`cat ${name.startsWith('~/') ? home_path(name.slice(2)) : path_write(name)}`);
+    if (!read.ok || read.text.trim() === '') return `desktop load: cannot read ${name}`;
+    const text: string = read.text;
+    const me: string = (host.identity_get() ?? '').split('@')[0] ?? '';
+    const own: boolean = me !== '' && (name === '~' || name.startsWith('~/') || name.startsWith(`/home/${me}/`));
+    return `loaded ${name}\n${await viewScript_run(host, text, own ? null : name, run)}`;
+  }
+  let script: string | null = window.localStorage.getItem(DESKTOP_PREFIX + name);
+  if (script === null) {
+    const remote: SessionAnswer = await host.session_run(`cat ${home_path(`${DESKTOP_CFS_DIR}/${name}.desk`)}`);
+    if (remote.ok && remote.text.trim().length > 0) script = remote.text;
+  }
+  if (script === null) return `(no desktop '${name}')`;
+  return `loaded '${name}'\n${await viewScript_run(host, script, null, run)}`;
+}
+
+/**
+ * The desktop verbs: save/load/show/list/delete over the dual store.
+ *
+ * @param host - The surface.
+ * @param verb - The verb.
+ * @param name - The desktop, when one is named.
+ * @param run - The run the line is part of; a load replays its lines in it.
+ * @returns What happened.
+ */
+function desktop_handle(host: ArgusHost, verb: string, name: string | undefined, run: ArgusLineRun): Promise<string> | string {
+  if (verb === 'list') return desktopList_format();
   if (verb === 'show') {
     if (name === undefined) return host.desktop_serialize();
-    const stored: string | null = window.localStorage.getItem(DESKTOP_PREFIX + name);
-    return stored ?? `(no desktop '${name}')`;
+    return window.localStorage.getItem(DESKTOP_PREFIX + name) ?? `(no desktop '${name}')`;
   }
-  // The baseline a shared view starts from: every pane closed, the
-  // dashboard on stage — where every session begins.
   if (verb === 'clear') {
-    // The receiver's own screen is kept first, as a PANES card, so a view
-    // opened from a colleague never costs them what they had up.
     host.stage_keep();
     const closed: string = paneCloseAll_run(host);
     host.launcher_enter();
-    // The lines after the baseline name panes as a replay does (%1 the
-    // view's primary, %2 the next born), whether a load replays them or the
-    // operator types or pastes them.
     replayPanes = [];
     return `your screen is kept in PANES; ${closed}; at the dashboard`;
   }
-  // The stage as a script anyone can replay from the baseline (SHARE VIEW).
   if (verb === 'share') return viewScript_compose(host.desktop_serialize());
   if (name === undefined) return `desktop ${verb} <name>`;
-  if (verb === 'save') {
-    const script: string = host.desktop_serialize();
-    try {
-      window.localStorage.setItem(DESKTOP_PREFIX + name, script);
-    } catch {
-      return 'desktop save: local storage refused the write';
-    }
-    // Write-through to the durable layer, honestly reported either way.
-    const encoded: string = window.btoa(unescape(encodeURIComponent(script)));
-    const kept: SessionAnswer = await host.session_run(
-      `config write ${home_path(`${DESKTOP_CFS_DIR}/${name}.desk`)} ${encoded}`,
-    );
-    return `saved '${name}' (local${kept.ok ? ' + CFS' : '; CFS unavailable: ' + (kept.text.trim().split('\n')[0] ?? '')})`;
-  }
+  if (verb === 'save') return desktopSave_run(host, name);
   if (verb === 'delete') {
     window.localStorage.removeItem(DESKTOP_PREFIX + name);
     return `deleted '${name}' (local; a CFS copy, if any, is yours to rm)`;
   }
-  if (verb === 'load') {
-    // A path is a file in ChRIS: a colleague's view, or one of the
-    // operator's own kept outside the desktops folder.
-    if (name.includes('/')) {
-      const read: SessionAnswer = await host.session_run(`cat ${name.startsWith('~/') ? home_path(name.slice(2)) : path_write(name)}`);
-      if (!read.ok || read.text.trim() === '') return `desktop load: cannot read ${name}`;
-      const text: string = read.text;
-      const me: string = (host.identity_get() ?? '').split('@')[0] ?? '';
-      const own: boolean = me !== '' && (name === `~` || name.startsWith('~/') || name.startsWith(`/home/${me}/`));
-      return `loaded ${name}\n${await viewScript_run(host, text, own ? null : name, run)}`;
-    }
-    let script: string | null = window.localStorage.getItem(DESKTOP_PREFIX + name);
-    if (script === null) {
-      const remote: SessionAnswer = await host.session_run(`cat ${home_path(`${DESKTOP_CFS_DIR}/${name}.desk`)}`);
-      if (remote.ok && remote.text.trim().length > 0) script = remote.text;
-    }
-    if (script === null) return `(no desktop '${name}')`;
-    return `loaded '${name}'\n${await viewScript_run(host, script, null, run)}`;
-  }
+  if (verb === 'load') return desktopLoad_run(host, name, run);
   return 'desktop save|load|show|list|delete [name] · load <ChRIS file> · clear · share';
 }

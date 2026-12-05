@@ -23,6 +23,26 @@ import { el } from '../takeover/el.js';
 import { section_make, pairs_make } from '../takeover/sections.js';
 import { lockWhere_text } from '../takeover/tier.js';
 
+/** Derived bounds and center note for a VM resource slider. */
+interface SliderBounds {
+  /** Minimum slider value. */
+  min: number;
+  /** Maximum slider value. */
+  max: number;
+  /** Center note label. */
+  note: string;
+}
+
+/** Standing flags and header label for a VM's undoing section. */
+interface VmStandingSummary {
+  /** Whether the machine stands. */
+  machineStands: boolean;
+  /** Whether anything of the VM stands. */
+  anyStands: boolean;
+  /** Header label for the undoing row. */
+  what: string;
+}
+
 /**
  * The script screen's VM seats: VM NEW's levers and offer, VM BUILD, and what runs of each VM beside them.
  *
@@ -93,40 +113,110 @@ export class VmSeat {
     this.face.screen_draw();
   }
 
+  /**
+   * Builds the size sliders and backup pills section for `vm new`, or a loading note while limits are unread.
+   *
+   * @param line - The `vm new` line.
+   * @param name - The VM name.
+   * @returns The lever elements.
+   */
+  private vmLeversSection_make(line: ScriptLine, name: string): HTMLElement[] {
+    if (this.face.pricing.limits === null) {
+      return [el('p', 'tdc-prose tdc-quiet', 'reading what the shape sells: vm limits')];
+    }
+    const limits: VmLimitsModel = this.face.pricing.limits;
+    const group: HTMLElement = el('div', 'tdc-lever-group');
+    const runs = this.face.runs_get(name);
+    group.append(el('span', 'tdc-section-title', `SIZE · ${limits.shape}${runs === null ? '' : ` · RUNS AS READ FROM THE TENANCY ${runs.at.slice(11, 16)} UTC`}`));
+    for (const spec of vmSliders_build(limits)) group.append(this.slider_make(line, spec, limits));
+    return [group, this.backupPills_make('tdc-families', line, runs?.backup ?? null)];
+  }
+
+  /**
+   * Selects the explanatory prose shown under the `vm new` fields.
+   *
+   * @param built - The accompanying `vm build` line, if present.
+   * @returns The prose text.
+   */
+  private vmNewProse_text(built: ScriptLine | undefined): string {
+    if (built === undefined) {
+      return 'DECLARE declares the VM; nothing is built. On a built VM a changed size is planned and asked by its build line; a smaller data volume is refused unless named.';
+    }
+    if (this.face.offerDeclare_is()) {
+      return 'DECLARE saves the size and builds nothing. BUILD declares it and builds it: on a built VM the change is planned, priced and asked before anything bills, and a reboot is said first; a smaller data volume is refused unless named.';
+    }
+    return 'BUILD declares the size and builds it: the change is planned, priced and asked in place before anything bills, and what runs is read back after.';
+  }
+
   public vmNew_make(step: ScriptStep): HTMLElement[] {
     const line: ScriptLine = step.lines[0] as ScriptLine;
     const built: ScriptLine | undefined = stepBuildLine_get(step);
     const name: string = line_parse(line.text).subject ?? '';
     // The levers first, so the offer opens in view; the commit right under them; the lines as they will run after.
-    const nodes: HTMLElement[] = [];
-    if (this.face.pricing.limits === null) {
-      nodes.push(el('p', 'tdc-prose tdc-quiet', 'reading what the shape sells: vm limits'));
-    } else {
-      const limits: VmLimitsModel = this.face.pricing.limits;
-      const group: HTMLElement = el('div', 'tdc-lever-group');
-      const runs = this.face.runs_get(name);
-      group.append(el('span', 'tdc-section-title', `SIZE · ${limits.shape}${runs === null ? '' : ` · RUNS AS READ FROM THE TENANCY ${runs.at.slice(11, 16)} UTC`}`));
-      for (const spec of vmSliders_build(limits)) group.append(this.slider_make(line, spec, limits));
-      nodes.push(group);
-      nodes.push(this.backupPills_make('tdc-families', line, runs?.backup ?? null));
-    }
+    const nodes: HTMLElement[] = [...this.vmLeversSection_make(line, name)];
     // loop: ss-vm-declare, ss-vm-build, vm-size-build
     nodes.push(this.face.rows.declareRow_make(step, line, built));
     nodes.push(this.face.rows.lineBoxNumbered_make(line), ...(built === undefined ? [] : [this.face.rows.lineBoxNumbered_make(built)]), pairs_make([['VM', name], ['NETWORK', lineOption_get(line.text, '--net') ?? '—']]));
     // What runs beside each field, read from the tenancy, so a change typed is seen against it (a-change-is-a-loop, clause 1).
     const standing = this.face.runs_get(name);
     const ports: HTMLElement = this.face.edits.optionField_make(line, '--open', 'OPEN PORTS', '80,443');
-    if (standing?.open !== undefined && standing.open !== null) ports.append(el('span', 'ss-field-runs', `RUNS ${ports_word(standing.open).toUpperCase()}`));
+    if (standing?.open != null) ports.append(el('span', 'ss-field-runs', `RUNS ${ports_word(standing.open).toUpperCase()}`));
     const os: HTMLElement = this.face.edits.optionField_make(line, '--os', 'OS', 'ubuntu-26.04');
-    if (standing?.os !== undefined && standing.os !== null) os.append(el('span', 'ss-field-runs', `RUNS ${standing.os.toUpperCase()}`));
-    nodes.push(ports, os);
-    nodes.push(el('p', 'tdc-prose tdc-quiet', built === undefined
-      ? 'DECLARE declares the VM; nothing is built. On a built VM a changed size is planned and asked by its build line; a smaller data volume is refused unless named.'
-      : this.face.offerDeclare_is()
-        ? 'DECLARE saves the size and builds nothing. BUILD declares it and builds it: on a built VM the change is planned, priced and asked before anything bills, and a reboot is said first; a smaller data volume is refused unless named.'
-        : 'BUILD declares the size and builds it: the change is planned, priced and asked in place before anything bills, and what runs is read back after.'));
+    if (standing?.os != null) os.append(el('span', 'ss-field-runs', `RUNS ${standing.os.toUpperCase()}`));
+    nodes.push(ports, os, el('p', 'tdc-prose tdc-quiet', this.vmNewProse_text(built)));
     if (built !== undefined) nodes.push(this.vmBuilds_make(name), ...this.vmUndoing_make(name, step.key));
     return nodes;
+  }
+
+  /**
+   * Resolves the slider bounds and center note for one VM resource lever.
+   *
+   * @param spec - The slider specification.
+   * @param limits - The shape limits model.
+   * @param vcpu - The currently selected vCPU count, if any.
+   * @returns The bounds and note text.
+   */
+  private sliderBounds_derive(spec: SliderSpec, limits: VmLimitsModel, vcpu: number | null): SliderBounds {
+    let min: number = spec.min;
+    let max: number = spec.max;
+    if (spec.word === '--memory' && vcpu !== null) {
+      const range = memoryRange_derive(limits, vcpu);
+      min = range.min;
+      max = Math.min(range.max, spec.max);
+    }
+    const note: string = spec.word === '--memory' && limits.memory.perVcpu !== null
+      ? `${limits.memory.perVcpu.min} TO ${limits.memory.perVcpu.max} GiB PER vCPU`
+      : spec.word === '--data' ? 'KEPT BY A TEARDOWN' : '';
+    return { min, max, note };
+  }
+
+  /**
+   * Formats a slider value with its unit.
+   *
+   * @param value - The raw value text or number.
+   * @param unit - The unit suffix.
+   * @returns The formatted label.
+   */
+  private sliderValue_text(value: string | number, unit: string): string {
+    return `${value}${unit === '' ? '' : ` ${unit}`}`;
+  }
+
+  /**
+   * Reads the currently running value for a slider's option word when known.
+   *
+   * @param lineText - The `vm new` line text.
+   * @param word - The slider's option word.
+   * @returns The running numeric value, or null.
+   */
+  private sliderRuns_read(lineText: string, word: string): number | null {
+    const table: Readonly<Record<string, 'vcpu' | 'memory' | 'disk' | 'data'>> = {
+      '--vcpu': 'vcpu',
+      '--memory': 'memory',
+      '--disk': 'disk',
+      '--data': 'data',
+    };
+    const key = Object.hasOwn(table, word) ? table[word] : undefined;
+    return key === undefined ? null : this.face.runs_get(line_parse(lineText).subject ?? '')?.[key] ?? null;
   }
 
   public slider_make(line: ScriptLine, spec: SliderSpec, limits: VmLimitsModel): HTMLElement {
@@ -138,29 +228,22 @@ export class VmSeat {
     label.setAttribute('for', input.id);
     const levers = vmLevers_read(line.text);
     const current: number | null = { '--vcpu': levers.vcpu, '--memory': levers.memory, '--disk': levers.disk, '--data': levers.data }[spec.word] ?? null;
-    let min: number = spec.min;
-    let max: number = spec.max;
-    if (spec.word === '--memory' && levers.vcpu !== null) {
-      const range = memoryRange_derive(limits, levers.vcpu);
-      min = range.min;
-      max = Math.min(range.max, spec.max);
-    }
+    const { min, max, note } = this.sliderBounds_derive(spec, limits, levers.vcpu);
     input.min = String(min);
     input.max = String(max);
     input.step = String(spec.step);
     input.value = String(current ?? min);
     input.disabled = this.face.busy !== null;
-    const shown: HTMLElement = el('span', 'tdc-slider-value', `${current ?? '—'}${spec.unit === '' ? '' : ` ${spec.unit}`}`);
+    const shown: HTMLElement = el('span', 'tdc-slider-value', this.sliderValue_text(current ?? '—', spec.unit));
     // What runs of this lever, read from the tenancy, beside the offer: the slider moves from it, never from the declaration alone.
-    const key = ({ '--vcpu': 'vcpu', '--memory': 'memory', '--disk': 'disk', '--data': 'data' } as const)[spec.word as '--vcpu' | '--memory' | '--disk' | '--data'];
-    const runs: number | null = key === undefined ? null : this.face.runs_get(line_parse(line.text).subject ?? '')?.[key] ?? null;
-    const runsMark: HTMLElement | null = runs === null ? null : el('span', 'ss-slider-runs', `RUNS ${runs}${spec.unit === '' ? '' : ` ${spec.unit}`}`);
+    const runs: number | null = this.sliderRuns_read(line.text, spec.word);
+    const runsMark: HTMLElement | null = runs === null ? null : el('span', 'ss-slider-runs', `RUNS ${this.sliderValue_text(runs, spec.unit)}`);
     const runsMark_redraw = (): void => { runsMark?.classList.toggle('ss-slider-differs', runs !== null && Number(input.value) !== runs); };
     runsMark_redraw();
     input.addEventListener('input', (): void => {
       line.text = lineOption_set(line.text, spec.word, input.value);
       this.face.edited = true;
-      shown.textContent = `${input.value}${spec.unit === '' ? '' : ` ${spec.unit}`}`;
+      shown.textContent = this.sliderValue_text(input.value, spec.unit);
       runsMark_redraw();
       this.face.lineShown_redraw(line);
       this.wouldNote_redraw(line);
@@ -171,7 +254,7 @@ export class VmSeat {
     if (spec.word === '--vcpu') input.addEventListener('change', (): void => this.face.screen_draw());
     const track: HTMLElement = el('div', 'tdc-slider-track');
     const ends: HTMLElement = el('div', 'tdc-slider-ends');
-    ends.append(el('span', '', String(min)), el('span', 'tdc-slider-note', spec.word === '--memory' && limits.memory.perVcpu !== null ? `${limits.memory.perVcpu.min} TO ${limits.memory.perVcpu.max} GiB PER vCPU` : spec.word === '--data' ? 'KEPT BY A TEARDOWN' : ''), el('span', '', String(max)));
+    ends.append(el('span', '', String(min)), el('span', 'tdc-slider-note', note), el('span', '', String(max)));
     track.append(input, ends);
     row.append(label, track, shown, ...(runsMark === null ? [] : [runsMark]));
     return row;
@@ -291,17 +374,71 @@ export class VmSeat {
     ]);
   }
 
+  /**
+   * Formats the lock header label for a VM's undoing section.
+   *
+   * @param row - The VM status row, or null when unread.
+   * @returns The lock label.
+   */
+  private vmLock_label(row: VmStatusRow | null): string {
+    if (row === null) return 'THE LOCK · NOT READ';
+    if (row.state === 'gone') return 'THE LOCK · NOTHING STANDS TO LOCK';
+    const where: string | null = lockWhere_text(row.lock);
+    return `THE LOCK · ${row.protected ? 'PROTECTED' : 'UNLOCKED'}${where !== null ? ` · ${where.toUpperCase()}` : ''}`;
+  }
+
+  /**
+   * Formats the undoing header label and standing flags for a VM.
+   *
+   * @param row - The VM status row, or null when unread.
+   * @returns The standing flags and header label.
+   */
+  private vmStanding_summary(row: VmStatusRow | null): VmStandingSummary {
+    const machineStands: boolean = row === null || (row.stands != null ? row.stands.vcpu !== null : row.state === 'built');
+    const anyStands: boolean = row === null || row.state !== 'gone';
+    if (row?.stands != null) {
+      const machineWord: string = row.stands.vcpu !== null ? 'MACHINE STANDS' : 'NO MACHINE';
+      const dataWord: string = row.stands.data !== null ? 'DATA STANDS' : 'NO DATA';
+      return { machineStands, anyStands, what: `UNDOING · ${machineWord} · ${dataWord} · READ ${row.stands.at.slice(11, 16)}` };
+    }
+    return { machineStands, anyStands, what: row?.state === 'gone' ? 'UNDOING · NOTHING OF IT STANDS' : 'UNDOING' };
+  }
+
+  /**
+   * Disables undoing pills with a reason when the VM is not built or is protected.
+   *
+   * @param name - The VM name.
+   * @param row - The VM status row, or null when unread.
+   * @param protectPills - The protect on/off pills.
+   * @param teardownPills - The teardown pills.
+   */
+  private vmUndoing_hold(name: string, row: VmStatusRow | null, protectPills: HTMLButtonElement[], teardownPills: HTMLButtonElement[]): void {
+    const hold = (pill: HTMLButtonElement, why: string, word: string): void => {
+      if (pill.disabled) return;
+      pill.disabled = true;
+      pill.textContent = `${pill.textContent ?? ''} · ${word}`;
+      pill.title = why;
+    };
+    if (this.vmsSeenRead && (row === null || row.state === 'gone')) {
+      const why: string = row === null
+        ? `${name} is not in the tenancy nor kept here: declare and build it first`
+        : `nothing of ${name} stands: there is nothing to lock or tear down`;
+      for (const pill of [...protectPills, ...teardownPills]) hold(pill, why, 'NOTHING BUILT');
+    } else if (row?.protected === true) {
+      for (const pill of teardownPills) hold(pill, `${name} is protected: PROTECT · OFF lifts the lock, as a line of its own`, 'LOCKED');
+    }
+  }
+
   private vmUndoing_make(name: string, step: string): HTMLElement[] {
     if (!this.face.undoing_shown()) return [];
     // The lock and what stands, as `vm status` read them: the lock drawn, only its other setting offered, an undoing only of what stands.
     const row: VmStatusRow | null = this.vmsSeen.get(name) ?? null;
     const protect: HTMLElement = el('div', 'tdc-commands');
-    const lockWord: string = row === null ? 'THE LOCK · NOT READ' : row.state === 'gone' ? 'THE LOCK · NOTHING STANDS TO LOCK' : `THE LOCK · ${row.protected ? 'PROTECTED' : 'UNLOCKED'}${lockWhere_text(row.lock) !== null ? ` · ${(lockWhere_text(row.lock) as string).toUpperCase()}` : ''}`;
     // loop: ss-vm-protect
     const on: HTMLButtonElement = this.face.rows.linePill_make('PROTECT · ON', `vm protect ${name} on`, step, 'quiet');
     // loop: ss-vm-protect
     const off: HTMLButtonElement = this.face.rows.linePill_make('PROTECT · OFF', `vm protect ${name} off`, step, 'quiet');
-    protect.append(el('span', 'tdc-commands-label', lockWord), ...(row === null ? [on, off] : row.protected ? [off] : [on]));
+    protect.append(el('span', 'tdc-commands-label', this.vmLock_label(row)), ...(row === null ? [on, off] : row.protected ? [off] : [on]));
     const teardown: HTMLElement = el('div', 'tdc-commands');
     // loop: ss-vm-teardown
     const machine: HTMLButtonElement = this.face.rows.linePill_make('TEARDOWN', `vm teardown ${name}`, step, 'destroy');
@@ -310,16 +447,9 @@ export class VmSeat {
     const all: HTMLButtonElement = this.face.rows.linePill_make('TEARDOWN · ALL', `vm teardown ${name} --all`, step, 'destroy');
     all.classList.add('ss-pill-redder');
     all.title = `sends: vm teardown ${name} --all (the data too; asks for the name typed back)`;
-    const machineStands: boolean = row === null || (row.stands != null ? row.stands.vcpu !== null : row.state === 'built');
-    const anyStands: boolean = row === null || row.state !== 'gone';
-    const what: string = row?.stands != null ? `UNDOING · ${row.stands.vcpu !== null ? 'MACHINE STANDS' : 'NO MACHINE'} · ${row.stands.data !== null ? 'DATA STANDS' : 'NO DATA'} · READ ${row.stands.at.slice(11, 16)}` : row?.state === 'gone' ? 'UNDOING · NOTHING OF IT STANDS' : 'UNDOING';
+    const { machineStands, anyStands, what } = this.vmStanding_summary(row);
     // Held, and saying why, where the act cannot run: the lock is on, or nothing of the VM is known to the tenancy.
-    const hold = (pill: HTMLButtonElement, why: string, word: string): void => { if (pill.disabled) return; pill.disabled = true; pill.textContent = `${pill.textContent ?? ''} · ${word}`; pill.title = why; };
-    if (this.vmsSeenRead && (row === null || row.state === 'gone')) {
-      for (const pill of [on, off, machine, all]) hold(pill, row === null ? `${name} is not in the tenancy nor kept here: declare and build it first` : `nothing of ${name} stands: there is nothing to lock or tear down`, 'NOTHING BUILT');
-    } else if (row?.protected === true) {
-      for (const pill of [machine, all]) hold(pill, `${name} is protected: PROTECT · OFF lifts the lock, as a line of its own`, 'LOCKED');
-    }
+    this.vmUndoing_hold(name, row, [on, off], [machine, all]);
     teardown.append(el('span', 'tdc-commands-label', what), ...(machineStands ? [machine] : []), ...(anyStands ? [all] : []));
     const goes: HTMLElement = this.vmGoes_make(name, machineStands, anyStands);
     return [el('p', 'tdc-prose tdc-quiet', 'A VM is born protected: teardown refuses until PROTECT · OFF, a line of its own. A teardown returns the build to ready.'), protect, teardown, goes];

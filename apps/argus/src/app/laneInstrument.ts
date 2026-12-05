@@ -67,32 +67,77 @@ export class LaneInstrument {
   }
 
   /**
-   * The rows the current facts call for.
+   * Composes the primary `LANE` status row from the current lane telemetry.
    *
-   * @returns LANE, ASKING (when a question is open), one row per joblet, BEAT, CUBE, in that order.
+   * @param lane - The lane telemetry, if any.
+   * @returns The `LANE` row.
    */
-  public rows_compose(): LaneRow[] {
-    const rows: LaneRow[] = [];
-
-    const lane = this.lane;
+  private laneRow_compose(lane: LaneTelemetry | undefined): LaneRow {
     if (lane === undefined) {
-      rows.push({ label: 'LANE', value: '—', title: 'The daemon has not said what holds its lane (an older daemon).', degraded: false });
-    } else if (lane.running === null) {
-      rows.push({
+      return { label: 'LANE', value: '—', title: 'The daemon has not said what holds its lane (an older daemon).', degraded: false };
+    }
+    if (lane.running === null) {
+      return {
         label: 'LANE',
         value: lane.waiting > 0 ? `IDLE · ${lane.waiting} WAITING` : 'IDLE',
         title: 'The serialized command lane: nothing is executing.',
         degraded: false,
-      });
-    } else {
-      const seconds: string = (lane.running.sinceMs / 1000).toFixed(1);
-      rows.push({
-        label: 'LANE',
-        value: `${lane.running.line} · ${seconds} S${lane.waiting > 0 ? ` · ${lane.waiting} WAITING` : ''}`,
-        title: `The command holding the lane${lane.running.surface ? `, from surface ${lane.running.surface}` : ''}; every other command waits behind it.`,
-        degraded: lane.running.sinceMs >= 10_000,
-      });
+      };
     }
+    const seconds: string = (lane.running.sinceMs / 1000).toFixed(1);
+    const waitingSuffix: string = lane.waiting > 0 ? ` · ${lane.waiting} WAITING` : '';
+    const surfaceClause: string = lane.running.surface ? `, from surface ${lane.running.surface}` : '';
+    return {
+      label: 'LANE',
+      value: `${lane.running.line} · ${seconds} S${waitingSuffix}`,
+      title: `The command holding the lane${surfaceClause}; every other command waits behind it.`,
+      degraded: lane.running.sinceMs >= 10_000,
+    };
+  }
+
+  /**
+   * Appends the `BEAT` and `CUBE` rows from heartbeat timestamp and CUBE pace telemetry.
+   *
+   * @param rows - Target row array to append to.
+   */
+  private beatAndCubeRows_append(rows: LaneRow[]): void {
+    const beatRow: LaneRow = this.beatAt === null
+      ? { label: 'BEAT', value: 'NONE YET', title: 'No telemetry heartbeat has landed.', degraded: false }
+      : ((): LaneRow => {
+        const age: number = Math.max(0, this.clock() - this.beatAt);
+        return {
+          label: 'BEAT',
+          value: `${(age / 1000).toFixed(1)} S AGO`,
+          title: 'The age of the last telemetry heartbeat; the daemon beats once a second while a surface is attached.',
+          degraded: age >= BEAT_LATE_MS,
+        };
+      })();
+    rows.push(beatRow);
+    const cube = this.cube;
+    const cubeRow: LaneRow = cube === undefined
+      ? { label: 'CUBE', value: 'NO PAGE TIMED', title: 'CUBE\'s pace is known once a page of a list has been fetched.', degraded: false }
+      : {
+        label: 'CUBE',
+        value: `${(cube.msPerPage / 1000).toFixed(1)} S/PAGE · ${cube.msPerPage > 0 ? Math.round(60_000 / cube.msPerPage) : 0} PAGES/MIN`,
+        title: `The median of the last ${cube.samples} page fetches (100 rows each).`,
+        degraded: false,
+      };
+    rows.push(cubeRow);
+  }
+
+  /**
+   * The rows the current facts call for.
+   *
+   * @returns LANE, ASKING (when a question is open), one row per joblet, BEAT, CUBE, in that order.
+   *
+   * @example
+   * ```ts
+   * const rows: LaneRow[] = this.rows_compose();
+   * ```
+   */
+  public rows_compose(): LaneRow[] {
+    const lane = this.lane;
+    const rows: LaneRow[] = [this.laneRow_compose(lane)];
 
     const questions = lane?.questions ?? [];
     if (questions.length > 0) {
@@ -105,8 +150,6 @@ export class LaneInstrument {
       });
     }
 
-    // The joblets running (`line &`): beside the lane, not in it. Each STOP
-    // is `kill %N`, the line a console would type.
     for (const joblet of lane?.joblets ?? []) {
       rows.push({
         label: `%${joblet.number}`,
@@ -117,30 +160,7 @@ export class LaneInstrument {
       });
     }
 
-    if (this.beatAt === null) {
-      rows.push({ label: 'BEAT', value: 'NONE YET', title: 'No telemetry heartbeat has landed.', degraded: false });
-    } else {
-      const age: number = Math.max(0, this.clock() - this.beatAt);
-      rows.push({
-        label: 'BEAT',
-        value: `${(age / 1000).toFixed(1)} S AGO`,
-        title: 'The age of the last telemetry heartbeat; the daemon beats once a second while a surface is attached.',
-        degraded: age >= BEAT_LATE_MS,
-      });
-    }
-
-    const cube = this.cube;
-    if (cube === undefined) {
-      rows.push({ label: 'CUBE', value: 'NO PAGE TIMED', title: 'CUBE\'s pace is known once a page of a list has been fetched.', degraded: false });
-    } else {
-      const perMin: number = cube.msPerPage > 0 ? Math.round(60_000 / cube.msPerPage) : 0;
-      rows.push({
-        label: 'CUBE',
-        value: `${(cube.msPerPage / 1000).toFixed(1)} S/PAGE · ${perMin} PAGES/MIN`,
-        title: `The median of the last ${cube.samples} page fetches (100 rows each).`,
-        degraded: false,
-      });
-    }
+    this.beatAndCubeRows_append(rows);
     return rows;
   }
 

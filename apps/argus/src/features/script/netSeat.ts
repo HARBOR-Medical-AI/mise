@@ -23,6 +23,63 @@ import { el } from '../takeover/el.js';
 import { section_make, pairs_make } from '../takeover/sections.js';
 
 /**
+ * How a network's CIDR reads in the side column against what stands in the tenancy.
+ *
+ * @param row - The network status row.
+ * @returns The CIDR text.
+ */
+function netCidr_text(row: NetStatusRow): string {
+  const stands = row.stands ?? null;
+  const runs: string | null = stands !== null ? stands.cidr : row.builtCidr;
+  const how: string = stands !== null ? 'the VCN, read from the tenancy' : 'as built, this host\'s record';
+  const declared: string = row.cidr !== null ? ` · ${row.cidr} declared` : '';
+  if (stands !== null && stands.cidr === null) return `the tenancy holds no VCN of it${declared}`;
+  // Torn down, nothing of it stands: the range it was built with is history, not what stands.
+  if (row.state === 'gone') {
+    const builtWith: string = row.builtCidr !== null ? ` (it was built with ${row.builtCidr})` : '';
+    return `none stands: torn down${builtWith}${declared}`;
+  }
+  if (runs === null) return row.cidr ?? '—';
+  return row.cidr === null || row.cidr === runs ? `${runs} (${how})` : `${runs} (${how})${declared}`;
+}
+
+/**
+ * The `THIS LINE` row when the step's `--cidr` differs from what stands or is declared.
+ *
+ * @param step - The network step.
+ * @param row - The network status row.
+ * @returns Zero or one `[label, detail]` pair.
+ */
+function netLineChange_rows(step: ScriptStep, row: NetStatusRow): Array<[string, string]> {
+  const asked: string | null = lineOption_get(step.lines[0]?.text ?? '', '--cidr');
+  const against: string | null = row.stands?.cidr ?? (row.state === 'built' ? row.builtCidr : row.cidr);
+  if (asked === null || against === null || asked === against) return [];
+  const effect: string = row.state === 'built'
+    ? ': replaces the VCN and subnet and every machine on them (refused unless --allow-alter)'
+    : ': declares the new range; nothing is built yet';
+  return [['THIS LINE', `${against} → ${asked}${effect}`]];
+}
+
+/**
+ * The key-value pairs describing a network that exists in the tenancy or host records.
+ *
+ * @param step - The network step.
+ * @param row - The network status row.
+ * @returns The pairs element.
+ */
+function netStanding_pairs(step: ScriptStep, row: NetStatusRow): HTMLElement {
+  const stack: string = row.stack === null ? 'none found in the tenancy' : `${row.stack.state.toUpperCase()} · ${row.stack.id}`;
+  const bastion: string = row.bastion === null ? '—' : `${row.bastion}${row.admits !== null ? ` · admits ${row.admits}` : ''}`;
+  return pairs_make([
+    ['STATE', row.state.toUpperCase()],
+    ['CIDR', netCidr_text(row)],
+    ...netLineChange_rows(step, row),
+    ['STACK', stack],
+    ['BASTION', bastion],
+  ]);
+}
+
+/**
  * The script screen's network seats: NET NEW and NET BUILD, and what stands of each network beside its line.
  *
  * @example
@@ -53,34 +110,48 @@ export class NetSeat {
   /** What stands of each network, by name, as `net status` answered it with when it read the tenancy (null while asked). */
   public readonly nets: Map<string, { row: NetStatusRow | null; read: string | null } | null> = new Map();
 
+  /**
+   * Builds the TEARDOWN pill and its explanation when a `net new` step also holds its `net build` line.
+   *
+   * @param step - The `net new` step.
+   * @param name - The network name.
+   * @returns The extra elements to place beside BUILD.
+   */
+  private netTeardown_extra(step: ScriptStep, name: string): HTMLElement[] {
+    // loop: ss-net-teardown
+    const teardown: HTMLButtonElement = this.face.rows.linePill_make('TEARDOWN', `net teardown ${name}`, step.key, 'destroy');
+    teardown.title = `sends: net teardown ${name} (refused while anything stands on it)`;
+    const row: NetStatusRow | null = this.nets.get(name)?.row ?? null;
+    const standing: string[] = [...this.face.vmSeat.vmsSeen.values()]
+      .filter((vm: VmStatusRow): boolean => vm.spec?.net === name && vm.state !== 'gone')
+      .map((vm: VmStatusRow): string => vm.name);
+    const unbuilt: boolean = this.nets.has(name) && (row === null || (row.state !== 'built' && row.stack === null));
+    const standClause: string = `${standing.join(', ')} still stand${standing.length === 1 ? 's' : ''} on it: TEARDOWN · ALL on ${standing.length === 1 ? 'its' : 'their'} VM NEW seat first`;
+    if (unbuilt) {
+      teardown.disabled = true;
+      teardown.textContent = 'TEARDOWN · NOTHING BUILT';
+      teardown.title = 'nothing of this network is built: there is nothing to tear down';
+    } else if (standing.length > 0) {
+      teardown.disabled = true;
+      teardown.textContent = 'TEARDOWN · REFUSED';
+      teardown.title = standClause;
+    }
+    const why: string = standing.length > 0
+      ? `refused while ${standing.join(', ')} stand${standing.length === 1 ? 's' : ''} on it: TEARDOWN · ALL on ${standing.length === 1 ? 'its' : 'their'} VM NEW seat first. `
+      : '';
+    return [
+      el('span', 'tdc-flex'),
+      teardown,
+      el('span', 'tdc-prose tdc-quiet ss-teardown-says', `${why}TEARDOWN removes its gateway, subnet and bastion, then its compartment, asking the name typed back; nothing a network is made of bills.`),
+    ];
+  }
+
   public netNew_make(step: ScriptStep): HTMLElement[] {
     const line: ScriptLine = step.lines[0] as ScriptLine;
     const built: ScriptLine | undefined = stepBuildLine_get(step);
     const parts = line_parse(line.text);
     const name: string = parts.subject ?? '';
-    const extra: HTMLElement[] = [];
-    if (built !== undefined) {
-      // loop: ss-net-teardown
-      const teardown: HTMLButtonElement = this.face.rows.linePill_make('TEARDOWN', `net teardown ${name}`, step.key, 'destroy');
-      teardown.title = `sends: net teardown ${name} (refused while anything stands on it)`;
-      // Nothing of it built (as net status last read it): there is nothing to tear down, so the pill is held and says why.
-      const row: NetStatusRow | null = this.nets.get(name)?.row ?? null;
-      // VMs whose data or machine still stand on it, as `vm status` read them: the engine refuses while they do, so the pill says so first.
-      const standing: string[] = [...this.face.vmSeat.vmsSeen.values()].filter((vm: VmStatusRow): boolean => vm.spec?.net === name && vm.state !== 'gone').map((vm: VmStatusRow): string => vm.name);
-      if (this.nets.has(name) && (row === null || (row.state !== 'built' && row.stack === null))) {
-        teardown.disabled = true;
-        teardown.textContent = 'TEARDOWN · NOTHING BUILT';
-        teardown.title = 'nothing of this network is built: there is nothing to tear down';
-      } else if (standing.length > 0) {
-        teardown.disabled = true;
-        teardown.textContent = 'TEARDOWN · REFUSED';
-        teardown.title = `${standing.join(', ')} still stand${standing.length === 1 ? 's' : ''} on it: TEARDOWN · ALL on ${standing.length === 1 ? 'its' : 'their'} VM NEW seat first`;
-      }
-      extra.push(el('span', 'tdc-flex'), teardown);
-      // What TEARDOWN removes, beside it; and, refused, why, beside it too (never beside BUILD).
-      const why: string = standing.length > 0 ? `refused while ${standing.join(', ')} stand${standing.length === 1 ? 's' : ''} on it: TEARDOWN · ALL on ${standing.length === 1 ? 'its' : 'their'} VM NEW seat first. ` : '';
-      extra.push(el('span', 'tdc-prose tdc-quiet ss-teardown-says', `${why}TEARDOWN removes its gateway, subnet and bastion, then its compartment, asking the name typed back; nothing a network is made of bills.`));
-    }
+    const extra: HTMLElement[] = built === undefined ? [] : this.netTeardown_extra(step, name);
     return [
       this.face.rows.lineBoxNumbered_make(line),
       ...(built === undefined ? [] : [this.face.rows.lineBoxNumbered_make(built)]),
@@ -127,33 +198,19 @@ export class NetSeat {
   public netSide_make(step: ScriptStep, net: string): HTMLElement {
     if (!this.nets.has(net)) this.net_ask(net);
     const read = this.nets.get(net) ?? null;
-    const side: HTMLElement = section_make('THE NETWORK · AS IT STANDS', 'ss-col-side', read?.read == null ? 'NOT READ' : `READ FROM THE TENANCY ${read.read.slice(11, 16)} UTC`);
+    const aside: string = read?.read == null ? 'NOT READ' : `READ FROM THE TENANCY ${read.read.slice(11, 16)} UTC`;
+    const side: HTMLElement = section_make('THE NETWORK · AS IT STANDS', 'ss-col-side', aside);
     const row: NetStatusRow | null = read?.row ?? null;
-    if (read === null) side.append(el('p', 'tdc-prose tdc-quiet', 'reading what stands: net status'));
-    else if (row === null) side.append(el('p', 'tdc-prose', read.read == null ? 'The tenancy was not searched, and this host keeps no record of a network by that name: what stands there is not known.' : 'Nothing of it stands: neither this host nor the tenancy holds a network by that name.'));
-    else side.append(pairs_make([
-      ['STATE', row.state.toUpperCase()],
-      // The range it stands with is the VCN's, read from the tenancy; this host's record of the last build speaks only where the VCN was not read.
-      ['CIDR', ((): string => {
-        const stands = row.stands ?? null;
-        const runs: string | null = stands !== null ? stands.cidr : row.builtCidr;
-        const how: string = stands !== null ? 'the VCN, read from the tenancy' : 'as built, this host\'s record';
-        if (stands !== null && stands.cidr === null) return `the tenancy holds no VCN of it${row.cidr !== null ? ` · ${row.cidr} declared` : ''}`;
-        // Torn down, nothing of it stands: the range it was built with is history, not what stands.
-        if (row.state === 'gone') return `none stands: torn down${row.builtCidr !== null ? ` (it was built with ${row.builtCidr})` : ''}${row.cidr !== null ? ` · ${row.cidr} declared` : ''}`;
-        if (runs === null) return row.cidr ?? '—';
-        return row.cidr === null || row.cidr === runs ? `${runs} (${how})` : `${runs} (${how}) · ${row.cidr} declared`;
-      })()],
-      // The line's range against what stands (the VCN's) or, unbuilt, what is declared: the change the line would make, in the operator's direction.
-      ...((): Array<[string, string]> => {
-        const asked: string | null = lineOption_get(step.lines[0]?.text ?? '', '--cidr');
-        const against: string | null = row.stands?.cidr ?? (row.state === 'built' ? row.builtCidr : row.cidr);
-        if (asked === null || against === null || asked === against) return [];
-        return [['THIS LINE', `${against} → ${asked}${row.state === 'built' ? ': replaces the VCN and subnet and every machine on them (refused unless --allow-alter)' : ': declares the new range; nothing is built yet'}`]];
-      })(),
-      ['STACK', row.stack === null ? 'none found in the tenancy' : `${row.stack.state.toUpperCase()} · ${row.stack.id}`],
-      ['BASTION', row.bastion === null ? '—' : `${row.bastion}${row.admits !== null ? ` · admits ${row.admits}` : ''}`],
-    ]));
+    if (read === null) {
+      side.append(el('p', 'tdc-prose tdc-quiet', 'reading what stands: net status'));
+    } else if (row === null) {
+      const absentText: string = read.read == null
+        ? 'The tenancy was not searched, and this host keeps no record of a network by that name: what stands there is not known.'
+        : 'Nothing of it stands: neither this host nor the tenancy holds a network by that name.';
+      side.append(el('p', 'tdc-prose', absentText));
+    } else {
+      side.append(netStanding_pairs(step, row));
+    }
     const said: string = step.lines.map((line: ScriptLine): string => line.detail).filter((detail: string): boolean => detail !== '').join('; ');
     if (said !== '') side.append(pairs_make([['SAID', said]]));
     const running: HTMLElement | null = this.face.runningNote_make(step);

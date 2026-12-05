@@ -204,6 +204,79 @@ export class StatusBar {
   }
 
   /**
+   * Formats one active feed walk into its status bar string.
+   *
+   * @param walk - The feed walk telemetry.
+   * @returns The formatted `FEED` walk string.
+   */
+  private feedWalk_format(walk: FeedWalkTelemetry): string {
+    const total: string = walk.total > 0 ? `/${walk.total}` : '';
+    return walk.failed !== undefined ? `FEED ${walk.id} FAILED ${walk.loaded}${total}` : `FEED ${walk.id} ${walk.loaded}${total}`;
+  }
+
+  /**
+   * Composes the process-index warm-up parts (`JOBS`, active `FEED` walks, `ROSTER`, `+FEED`).
+   *
+   * @param warmup - The `procWarmup` payload from the prompt context.
+   * @param walks - The active feed walks.
+   * @returns The process-index warm-up strings.
+   */
+  private procWarmupParts_compose(
+    warmup: PromptContext['procWarmup'],
+    walks: ReadonlyArray<FeedWalkTelemetry>,
+  ): string[] {
+    if (warmup === undefined) return [];
+    const parts: string[] = [];
+    if (warmup.sweeping !== false) {
+      const total: string = warmup.total !== undefined ? `/${warmup.total}` : '';
+      const state: string = warmup.state !== undefined ? ` ${warmup.state.toUpperCase()}` : '';
+      parts.push(`JOBS ${warmup.loaded}${total}${state}`);
+    }
+    for (const walk of walks) parts.push(this.feedWalk_format(walk));
+    if (warmup.roster !== undefined) parts.push(warmup.roster === 'full' ? 'ROSTER WALK' : 'ROSTER DELTA');
+    if (warmup.arrived !== undefined && warmup.arrived.length > 0) {
+      parts.push(warmup.arrived.length <= 2 ? `+FEED ${warmup.arrived.join(' ')}` : `+${warmup.arrived.length} FEEDS`);
+    }
+    return parts;
+  }
+
+  /**
+   * Composes the JOBS readout parts from process warm-up, pending warm-up, and warm-up failure telemetry.
+   *
+   * @param warmup - The `procWarmup` payload from the prompt context.
+   * @param walks - The active feed walks.
+   * @param warming - The pending warm-up labels.
+   * @param failed - The warm-up failure entries.
+   * @returns The parts to join for the JOBS field.
+   */
+  private jobsParts_compose(
+    warmup: PromptContext['procWarmup'],
+    walks: ReadonlyArray<FeedWalkTelemetry>,
+    warming: ReadonlyArray<string>,
+    failed: ReadonlyArray<WarmupFailureEntry>,
+  ): string[] {
+    const parts: string[] = this.procWarmupParts_compose(warmup, walks);
+    if (warming.length > 0) parts.push(`WARMING ${warming.map((label: string): string => label.toUpperCase()).join(' ')}`);
+    if (failed.length > 0) parts.push(`WARM-UP FAILED: ${failed.map((f) => f.label.toUpperCase()).join(' ')}`);
+    return parts;
+  }
+
+  /**
+   * Derives the hover title for the JOBS status field.
+   *
+   * @param failed - The warm-up failures, if any.
+   * @param hasWalks - Whether any feed walks are in flight.
+   * @param hasWarming - Whether any warm-up tasks are pending.
+   * @returns The title text.
+   */
+  private jobsTitle_derive(failed: ReadonlyArray<WarmupFailureEntry>, hasWalks: boolean, hasWarming: boolean): string {
+    if (failed.length > 0) return failed.map((f) => `${f.label}: ${f.message}`).join('\n');
+    if (hasWalks) return 'A feed is being indexed on its first visit; it opens when the walk completes.';
+    if (hasWarming) return 'The session answers while these warm; a listing they cover may take a moment longer the first time.';
+    return '';
+  }
+
+  /**
    * Paints the identity, the process-index count, and the last round-trip.
    *
    * @param context - The engine-known prompt facts.
@@ -212,53 +285,15 @@ export class StatusBar {
     const host: string = context.uri.replace(/^https?:\/\//, '');
     this.fields.identity.textContent = `${context.user}@${host}`.toUpperCase();
 
-    // Index movement no command announces: the global sweep, one feed's
-    // first-visit load, and roster arrivals share the JOBS readout.
     const warmup = context.procWarmup;
-    const parts: string[] = [];
-    if (warmup !== undefined && warmup.sweeping !== false) {
-      const total: string = warmup.total !== undefined ? `/${warmup.total}` : '';
-      const state: string = warmup.state !== undefined ? ` ${warmup.state.toUpperCase()}` : '';
-      parts.push(`JOBS ${warmup.loaded}${total}${state}`);
-    }
-    // Every walk in flight, earliest first (older daemons send only the first).
     const walks = warmup?.feeds ?? (warmup?.feed !== undefined ? [warmup.feed] : []);
-    for (const walk of walks) {
-      const total: string = walk.total > 0 ? `/${walk.total}` : '';
-      parts.push(walk.failed !== undefined ? `FEED ${walk.id} FAILED ${walk.loaded}${total}` : `FEED ${walk.id} ${walk.loaded}${total}`);
-    }
-    if (warmup?.roster !== undefined) parts.push(warmup.roster === 'full' ? 'ROSTER WALK' : 'ROSTER DELTA');
-    if (warmup?.arrived !== undefined && warmup.arrived.length > 0) {
-      parts.push(warmup.arrived.length <= 2
-        ? `+FEED ${warmup.arrived.join(' ')}`
-        : `+${warmup.arrived.length} FEEDS`);
-    }
-    // A session still warming behind the prompt: the daemon answers before
-    // its warm-up ends, and the bar says what is still on its way.
     const warming: string[] = context.warmupPending ?? [];
-    if (warming.length > 0) {
-      parts.push(`WARMING ${warming.map((label: string): string => label.toUpperCase()).join(' ')}`);
-    }
-    // A warm-up that failed behind the prompt has no boot readout left to
-    // be printed to. It stays here, named, until a later attempt clears
-    // it: a message that vanishes is one nobody acts on.
     const failed = context.warmupFailures ?? [];
-    if (failed.length > 0) {
-      parts.push(`WARM-UP FAILED: ${failed.map((f) => f.label.toUpperCase()).join(' ')}`);
-    }
-    this.fields.jobs.textContent = parts.join(' \u00b7 ');
-    this.fields.jobs.classList.toggle('status-degraded', failed.length > 0);
-    this.fields.jobs.title = failed.length > 0
-      ? failed.map((f) => `${f.label}: ${f.message}`).join('\n')
-      : walks.length > 0
-        ? 'A feed is being indexed on its first visit; it opens when the walk completes.'
-        : warming.length > 0
-          ? 'The session answers while these warm; a listing they cover may take a moment longer the first time.'
-          : '';
 
-    this.fields.latency.textContent = context.lastCommandDurationMs > 0
-      ? `${context.lastCommandDurationMs}MS`
-      : '';
+    this.fields.jobs.textContent = this.jobsParts_compose(warmup, walks, warming, failed).join(' \u00b7 ');
+    this.fields.jobs.classList.toggle('status-degraded', failed.length > 0);
+    this.fields.jobs.title = this.jobsTitle_derive(failed, walks.length > 0, warming.length > 0);
+    this.fields.latency.textContent = context.lastCommandDurationMs > 0 ? `${context.lastCommandDurationMs}MS` : '';
   }
 
   /**
@@ -316,6 +351,26 @@ export class StatusBar {
       }, ACTIVITY_FRAME_MS);
     }
   }
+}
+
+/** One active feed walk in the process-index warm-up telemetry. */
+interface FeedWalkTelemetry {
+  /** The feed id. */
+  id: number;
+  /** Number of jobs loaded so far. */
+  loaded: number;
+  /** Total jobs in the feed, when known. */
+  total: number;
+  /** Failure reason, if the walk failed. */
+  failed?: string;
+}
+
+/** One warm-up failure entry from the prompt context. */
+interface WarmupFailureEntry {
+  /** The subsystem label. */
+  label: string;
+  /** The failure message. */
+  message: string;
 }
 
 /**

@@ -40,6 +40,33 @@ interface LibrarySource {
 }
 
 /**
+ * Builds a `LibrarySource` from a top-level `/scripts` listing item.
+ *
+ * @param item - The listing item.
+ * @returns The source record.
+ */
+function sourceEntry_parse(item: Listed['items'][number]): LibrarySource {
+  const status: string = item.status ?? '';
+  return {
+    name: item.name,
+    repo: (item.title ?? '').split(' ')[0] ?? '',
+    cloned: status.startsWith('cloned'),
+    head: /^cloned · at (.+)$/.exec(status)?.[1] ?? null,
+  };
+}
+
+/**
+ * Formats a source's repository and clone state for the SOURCES section.
+ *
+ * @param source - The library source.
+ * @returns The `[label, detail]` pair.
+ */
+function sourcePair_format(source: LibrarySource): [string, string] {
+  const suffix: string = !source.cloned ? ' · NOT CLONED' : source.head !== null ? ` · AT ${source.head}` : '';
+  return [source.name.toUpperCase(), `${source.repo}${suffix}`];
+}
+
+/**
  * The script screen's library: the sources and scripts `/scripts` holds, each with where its lines stand, and PULL's receipt.
  *
  * @example
@@ -91,6 +118,31 @@ export class ScriptLibrary {
   /** The last answer of a line that changes only this host's clones (PULL), with when: its receipt stands in the library, not only in the log. */
   public pulled: { at: string; said: string[] } | null = null;
 
+  /**
+   * Appends the `.mise` scripts found inside one `/scripts/<folder>` listing.
+   *
+   * @param folder - The source folder name.
+   * @param listed - The extracted listing for that folder.
+   * @param scripts - The target list to append to.
+   */
+  private folderScripts_append(folder: string, listed: Listed[], scripts: LibraryScript[]): void {
+    for (const item of listed[0]?.items ?? []) {
+      if (item.type !== 'script' && !item.name.endsWith('.mise')) continue;
+      scripts.push({ path: `/scripts/${folder}/${item.name}`, source: folder, name: scriptName_derive(item.name), counts: null });
+    }
+  }
+
+  /**
+   * Applies one script's line standings and redraws the library body when shown.
+   *
+   * @param script - The script to populate `counts` on.
+   * @param standings - The standings read for `script.path`.
+   */
+  private scriptStanding_apply(script: LibraryScript, standings: Awaited<ReturnType<ScriptFace['status_read']>>): void {
+    script.counts = standings === null ? null : states_count(lines_build(standings.lines.map((line): string => line.text).join('\n'), standings.lines));
+    if (this.face.view === LIBRARY_VIEW) this.face.body_draw();
+  }
+
   public async library_read(): Promise<void> {
     const sources: LibrarySource[] = [];
     const scripts: LibraryScript[] = [];
@@ -98,16 +150,13 @@ export class ScriptLibrary {
       const top: Listed[] = answerListings_extract(await this.face.hooks.ask('ls /scripts'));
       const folders: string[] = [];
       for (const item of top[0]?.items ?? []) {
-        if (item.type === 'source') sources.push({ name: item.name, repo: (item.title ?? '').split(' ')[0] ?? '', cloned: (item.status ?? '').startsWith('cloned'), head: /^cloned · at (.+)$/.exec(item.status ?? '')?.[1] ?? null });
+        if (item.type === 'source') sources.push(sourceEntry_parse(item));
         folders.push(item.name);
       }
       for (const folder of folders) {
         let listed: Listed[] = [];
         try { listed = answerListings_extract(await this.face.hooks.ask(`ls ${path_write(`/scripts/${folder}`)}`)); } catch { continue; }
-        for (const item of listed[0]?.items ?? []) {
-          if (item.type !== 'script' && !item.name.endsWith('.mise')) continue;
-          scripts.push({ path: `/scripts/${folder}/${item.name}`, source: folder, name: scriptName_derive(item.name), counts: null });
-        }
+        this.folderScripts_append(folder, listed, scripts);
       }
     } catch (error: unknown) {
       this.face.log_add(`ls /scripts: ${error instanceof Error ? error.message : String(error)}`, 'note');
@@ -118,11 +167,65 @@ export class ScriptLibrary {
     this.face.screen_draw();
     for (const script of scripts) {
       const standings = await this.face.status_read(script.path);
-      script.counts = standings === null ? null : states_count(lines_build(standings.lines.map((line): string => line.text).join('\n'), standings.lines));
-      if (this.face.view === LIBRARY_VIEW) this.face.body_draw();
+      this.scriptStanding_apply(script, standings);
     }
   }
 
+  /**
+   * Builds one script row for the library list.
+   *
+   * @param script - The script entry.
+   * @returns The row element.
+   */
+  private scriptRow_make(script: LibraryScript): HTMLElement {
+    const isOpen: boolean = script.path === this.face.path;
+    const row: HTMLElement = el('div', `ss-script${isOpen ? ' ss-script-open' : ''}`);
+    const standing: string = script.counts === null ? 'READING' : counts_words(script.counts);
+    row.append(el('span', 'ss-script-name', script.name), el('span', 'ss-script-source', script.source.toUpperCase()), el('span', 'ss-script-standing', standing));
+    const open: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', isOpen ? 'OPEN · SHOWN' : 'OPEN');
+    open.type = 'button';
+    open.title = `opens ${script.path} on the rail`;
+    open.disabled = this.face.busy !== null;
+    open.addEventListener('click', (): void => { this.face.hooks.voice.pill('OPEN'); void this.face.script_open(script.path); });
+    row.append(open);
+    return row;
+  }
+
+  /**
+   * Builds the SOURCES side section with PULL and its receipt.
+   *
+   * @returns The section element.
+   */
+  private sourcesSection_make(): HTMLElement {
+    const sources: HTMLElement = section_make('SOURCES', 'ss-col-side', 'GIT REPOSITORIES');
+    if (this.sources.length === 0) {
+      sources.append(el('p', 'tdc-prose tdc-quiet', this.libraryRead ? 'no sources named (scripts add)' : '…'));
+    } else {
+      sources.append(pairs_make(this.sources.map(sourcePair_format)));
+    }
+    const commands: HTMLElement = el('div', 'tdc-commands');
+    // loop: ss-pull
+    commands.append(this.face.rows.linePill_make('PULL', 'scripts pull', null, 'quiet'), el('span', 'tdc-commands-label', 'FAST-FORWARD EVERY CLONE · THIS HOST\'S CLONES ONLY; NOTHING IN THE CLOUD CHANGES'));
+    // What the last PULL did, with when: its receipt, here beside PULL (a-change-is-a-loop, clause 5).
+    if (this.pulled !== null) {
+      const said: string = this.pulled.said.length === 0 ? 'nothing said' : this.pulled.said.join(' · ');
+      sources.append(pairs_make([[`PULLED · ${this.pulled.at.slice(11, 16)}`, said]]));
+    }
+    sources.append(commands);
+    sources.append(el('p', 'tdc-prose tdc-quiet', 'MINE holds this host\'s working copies, written by SAVE on a step.'));
+    return sources;
+  }
+
+  /**
+   * Builds the SCRIPTS and SOURCES sections for the library view.
+   *
+   * @returns The library view elements.
+   *
+   * @example
+   * ```ts
+   * body.append(...this.library.library_make());
+   * ```
+   */
   public library_make(): HTMLElement[] {
     const scripts: HTMLElement = section_make('SCRIPTS', 'ss-col-wide', `${this.scripts.length} IN THE LIBRARY`);
     if (!this.libraryRead) {
@@ -131,35 +234,10 @@ export class ScriptLibrary {
       scripts.append(el('p', 'tdc-prose', 'No scripts yet. A source is a git repository: scripts add <name> <repo> [--folder <folder>] names one and clones it; /scripts/mine/ is this host\'s own folder.'));
     } else {
       const rows: HTMLElement = el('div', 'ss-scripts');
-      for (const script of this.scripts) {
-        const row: HTMLElement = el('div', `ss-script${script.path === this.face.path ? ' ss-script-open' : ''}`);
-        row.append(el('span', 'ss-script-name', script.name), el('span', 'ss-script-source', script.source.toUpperCase()), el('span', 'ss-script-standing', script.counts === null ? 'READING' : counts_words(script.counts)));
-        const open: HTMLButtonElement = el('button', 'tdc-pill tdc-pill-plain', script.path === this.face.path ? 'OPEN · SHOWN' : 'OPEN');
-        open.type = 'button';
-        open.title = `opens ${script.path} on the rail`;
-        open.disabled = this.face.busy !== null;
-        open.addEventListener('click', (): void => { this.face.hooks.voice.pill('OPEN'); void this.face.script_open(script.path); });
-        row.append(open);
-        rows.append(row);
-      }
+      for (const script of this.scripts) rows.append(this.scriptRow_make(script));
       scripts.append(rows);
     }
     scripts.append(el('p', 'tdc-prose tdc-quiet', 'A script states what should exist. Opening one makes its lines the rail; each wears what play --status read for it, from the host\'s records and never the cloud. A step\'s edits land in a working copy under /scripts/mine/; the way back into a repository is git.'));
-
-    const sources: HTMLElement = section_make('SOURCES', 'ss-col-side', 'GIT REPOSITORIES');
-    if (this.sources.length === 0) {
-      sources.append(el('p', 'tdc-prose tdc-quiet', this.libraryRead ? 'no sources named (scripts add)' : '…'));
-    } else {
-      const rows: Array<[string, string]> = this.sources.map((source: LibrarySource): [string, string] => [source.name.toUpperCase(), `${source.repo}${!source.cloned ? ' · NOT CLONED' : source.head !== null ? ` · AT ${source.head}` : ''}`]);
-      sources.append(pairs_make(rows));
-    }
-    const commands: HTMLElement = el('div', 'tdc-commands');
-    // loop: ss-pull
-    commands.append(this.face.rows.linePill_make('PULL', 'scripts pull', null, 'quiet'), el('span', 'tdc-commands-label', 'FAST-FORWARD EVERY CLONE · THIS HOST\'S CLONES ONLY; NOTHING IN THE CLOUD CHANGES'));
-    // What the last PULL did, with when: its receipt, here beside PULL (a-change-is-a-loop, clause 5).
-    if (this.pulled !== null) sources.append(pairs_make([[`PULLED · ${this.pulled.at.slice(11, 16)}`, this.pulled.said.length === 0 ? 'nothing said' : this.pulled.said.join(' · ')]]));
-    sources.append(commands);
-    sources.append(el('p', 'tdc-prose tdc-quiet', 'MINE holds this host\'s working copies, written by SAVE on a step.'));
-    return [scripts, sources];
+    return [scripts, this.sourcesSection_make()];
   }
 }
