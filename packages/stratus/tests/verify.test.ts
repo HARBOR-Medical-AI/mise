@@ -117,12 +117,24 @@ describe('cluster verify', () => {
   });
 
   it('fails when a check fails, and refuses what it cannot verify', async () => {
+    const emptyStore = new ClusterStore(join(root, 'empty'));
+    const emptyTree = new ClusterTree({ owner: (): string => 'r', now: (): Date => new Date(), store: emptyStore });
+    expect((await cluster_run({ ...context, clusters: emptyTree, build: { ...context.build!, clusters: emptyTree, store: emptyStore } }, ['verify'])).renderedErr).toBe('cluster verify: which cluster? (none kept here)\n');
+    const ghostTree = { cluster_read: () => ({ name: 'ghost', root: '/r', spec: null, settings: {}, state: null, secrets: [], cluster: null, origin: 'built', steps: [] }), clusters_read: () => [] } as unknown as ClusterTree;
+    expect((await cluster_run({ ...context, clusters: ghostTree, build: { ...context.build!, clusters: ghostTree } }, ['verify', 'ghost'])).renderedErr).toBe('cluster verify: ghost: no such cluster\n');
     store.secret_write('harbor', 'kubeconfig', 'clusters:\n- name: h\n  cluster: {server: "https://api"}\n');
     const sick: ClusterCommandContext = { ...context, build: { ...context.build!, verifyReach: { ...context.build!.verifyReach!, https_status: async () => 500 } } };
     const failed: CommandEnvelope = await cluster_run(sick, ['verify', 'harbor']);
     expect(failed.status).toBe('error');
     expect(plain(failed.rendered)).toContain('verify: 8 of 10 pass, 1 fail');
     expect(store.record_read('harbor')?.steps['verify']?.state).toBe('failed');
+    // Offline region, missing shapes, or unreadable spec still run the checks.
+    const offline: ClusterCommandContext = { ...context, region: () => null, build: { ...context.build!, region: () => null } };
+    expect((await cluster_run(offline, ['verify', 'harbor'])).status).toBe('ok');
+    const shapelessDriver = { ...context.driver, shapes_list: async () => [] } as unknown as FakeDriver;
+    expect((await cluster_run({ ...context, driver: shapelessDriver, build: { ...context.build!, driver: shapelessDriver } }, ['verify', 'harbor'])).status).toBe('ok');
+    const specNullStore = Object.assign(Object.create(store) as ClusterStore, { spec_read: () => null });
+    expect((await cluster_run({ ...context, build: { ...context.build!, store: specNullStore } }, ['verify', 'harbor'])).status).toBe('error');
     expect((await cluster_run(context, ['verify', 'nope'])).renderedErr).toBe('cluster verify: nope: no such cluster\n');
     expect((await cluster_run(context, ['verify', '-x'])).renderedErr).toBe("cluster: verify: invalid option -- 'x'; usage: cluster verify [name]\n");
     store.create({ name: 'other', created: 'now', region: 'r', baseDomain: 'b', steps: {}, ids: {} }, SPEC_DEFAULT);

@@ -60,6 +60,26 @@ function check_line(check: VerifyCheck): string {
 }
 
 /**
+ * Resolves the cluster, its record, and its kubeconfig path for `cluster verify`.
+ *
+ * @param context - The session.
+ * @param named - The cluster, or none for the only one kept here.
+ * @returns The cluster name, record, and kubeconfig path, or the refusal message.
+ */
+function verifyTarget_need(context: BuildCommandContext, named: string | undefined): { /** The cluster name. */ name: string; /** Its record. */ record: ClusterRecord; /** Its kubeconfig path. */ kubeconfigPath: string } | { /** The refusal reason. */ error: string } {
+  const kept: string[] = context.store.names_list();
+  const name: string | undefined = named ?? (kept.length === 1 ? kept[0] : undefined);
+  if (name === undefined) return { error: `cluster verify: which cluster? (${kept.join(', ') || 'none kept here'})\n` };
+  const cluster: ShownCluster | null = context.clusters.cluster_read(name);
+  if (cluster === null) return { error: `cluster verify: ${name}: no such cluster\n` };
+  const record: ClusterRecord | null = context.store.record_read(name);
+  if (record === null) return { error: `cluster verify: ${name}: no such cluster\n` };
+  const kubeconfig = cluster.secrets.find((secret): boolean => secret.name === 'kubeconfig');
+  if (kubeconfig === undefined) return { error: `cluster verify: ${name}: no kubeconfig yet: its cluster is not installed\n` };
+  return { name, record, kubeconfigPath: kubeconfig.hostPath };
+}
+
+/**
  * `cluster verify [<name>]`.
  *
  * @param context - The session.
@@ -68,20 +88,14 @@ function check_line(check: VerifyCheck): string {
  * @returns The envelope: failed when a check failed.
  */
 export async function clusterVerify_run(context: BuildCommandContext, reach: VerifyReach, named: string | undefined): Promise<CommandEnvelope> {
-  const kept: string[] = context.store.names_list();
-  const name: string | undefined = named ?? (kept.length === 1 ? kept[0] : undefined);
-  if (name === undefined) return envelope_error('', undefined, `cluster verify: which cluster? (${kept.join(', ') || 'none kept here'})\n`);
-  const cluster: ShownCluster | null = context.clusters.cluster_read(name);
-  if (cluster === null) return envelope_error('', undefined, `cluster verify: ${name}: no such cluster\n`);
-  const record: ClusterRecord | null = context.store.record_read(name);
-  if (record === null) return envelope_error('', undefined, `cluster verify: ${name}: no such cluster\n`);
-  const kubeconfig = cluster.secrets.find((secret): boolean => secret.name === 'kubeconfig');
-  if (kubeconfig === undefined) return envelope_error('', undefined, `cluster verify: ${name}: no kubeconfig yet: its cluster is not installed\n`);
+  const target = verifyTarget_need(context, named);
+  if ('error' in target) return envelope_error('', undefined, target.error);
+  const { name, record, kubeconfigPath } = target;
   const spec = context.store.spec_read(name)?.spec ?? null;
   const shapes = context.region() === null ? [] : await context.driver.shapes_list(record.region).catch(() => []);
   commandCancellation_enable();
   const checks: VerifyCheck[] = await verify_run({
-    kube: reach.kube_make(readFileSync(kubeconfig.hostPath, 'utf-8')),
+    kube: reach.kube_make(readFileSync(kubeconfigPath, 'utf-8')),
     resolve: reach.resolve,
     https_status: reach.https_status,
     cluster: name,

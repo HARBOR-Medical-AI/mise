@@ -124,6 +124,9 @@ describe('the library of scripts', () => {
     const context = { library };
     expect(plain((await scripts_run(context, [])).rendered)).toContain('no sources');
     expect((await scripts_run(context, ['add', 'Bad', repo])).renderedErr).toContain('a source\'s name is lower-case');
+    expect((await scripts_run(context, ['add', 'mine', repo])).renderedErr).toContain('mine is this host\'s own folder, not a source');
+    const failingGit = new ScriptLibrary(join(root, 'config'), join(root, 'state', 'scripts'), () => ({ ok: false, text: 'fatal: repository not found' }));
+    expect(failingGit.source_add({ name: 'broken', repo: 'https://example.org/broken.git' })).toEqual({ ok: false, text: 'git clone https://example.org/broken.git: fatal: repository not found' });
     expect((await scripts_run(context, ['add', 'infra', repo, '--folder', 'nowhere'])).renderedErr).toContain('has no folder nowhere');
     expect(existsSync(library.clone_derive('infra'))).toBe(false);
     const added = await scripts_run(context, ['add', 'chrisproject', repo, '--folder', 'chrisproject']);
@@ -478,6 +481,7 @@ describe('the library stays inside itself', () => {
     // A read that failed, and a value that is no policy, are neither of them taken for "not set".
     expect(networkOnly_keys((key: string) => (key === 'protocol.ssh.allow' ? { unread: 'protocol.ssh.allow: bad config line 3' } : null))).toEqual({ refused: "git's transport policy could not be read (protocol.ssh.allow: bad config line 3); nothing was fetched" });
     expect(networkOnly_keys((key: string) => (key === 'protocol.allow' ? 'sometimes' : null))).toEqual({ refused: 'git\'s transport policy could not be read (protocol.allow is "sometimes"); nothing was fetched' });
+    expect(networkOnly_keys((key: string) => (key === 'protocol.ssh.allow' ? 'sometimes' : null))).toEqual({ refused: 'git\'s transport policy could not be read (protocol.ssh.allow is "sometimes"); nothing was fetched' });
     // And through git itself: a configuration file that cannot be parsed stops the fetch before git is asked for anything.
     const config: string = join(root, 'broken-gitconfig');
     writeFileSync(config, '[protocol\n\tallow = ');

@@ -151,14 +151,31 @@ export function gitProtocols_configured(cwd?: string): ReadonlyArray<string> | C
  * @param configured - The transports the configuration gives a key of their own.
  * @returns The `-c` arguments, or a refusal when the operator's policy could not be read or is no policy git knows.
  */
+/**
+ * Reads one transport policy key (`protocol.allow` or `protocol.<name>.allow`)
+ * and checks that its value is a policy git knows.
+ *
+ * @param read - How a configuration key is read.
+ * @param key - The configuration key.
+ * @returns The value (or null when unset), or the reason it is not a readable policy.
+ */
+function policyKey_read(
+  read: (key: string) => string | null | ConfigUnread,
+  key: string,
+): { /** The policy value. */ readonly value: string | null } | { /** Why it was refused. */ readonly refused: string } {
+  const found: string | null | ConfigUnread = read(key);
+  if (found !== null && typeof found !== 'string') return { refused: found.unread };
+  if (found !== null && !POLICIES.includes(found)) return { refused: `${key} is ${JSON.stringify(found)}` };
+  return { value: found };
+}
+
 export function networkOnly_keys(
   read: (key: string) => string | null | ConfigUnread,
   configured: () => ReadonlyArray<string> | ConfigUnread = (): ReadonlyArray<string> => [],
 ): ReadonlyArray<string> | { readonly refused: string } {
-  const refuse = (why: string): { readonly refused: string } => ({ refused: `git's transport policy could not be read (${why}); nothing was fetched` });
-  const general: string | null | ConfigUnread = read('protocol.allow');
-  if (general !== null && typeof general !== 'string') return refuse(general.unread);
-  if (general !== null && !POLICIES.includes(general)) return refuse(`protocol.allow is ${JSON.stringify(general)}`);
+  const refuse = (why: string): { /** Why it was refused. */ readonly refused: string } => ({ refused: `git's transport policy could not be read (${why}); nothing was fetched` });
+  const general = policyKey_read(read, 'protocol.allow');
+  if ('refused' in general) return refuse(general.refused);
   const named: ReadonlyArray<string> | ConfigUnread = configured();
   if (!Array.isArray(named)) return refuse((named as ConfigUnread).unread);
   const keys: string[] = ['-c', 'protocol.allow=never'];
@@ -172,11 +189,10 @@ export function networkOnly_keys(
     keys.push('-c', `protocol.${name}.allow=never`);
   }
   for (const [protocol, builtIn] of Object.entries(NETWORK_PROTOCOLS)) {
-    const own: string | null | ConfigUnread = read(`protocol.${protocol}.allow`);
-    if (own !== null && typeof own !== 'string') return refuse(own.unread);
-    if (own !== null && !POLICIES.includes(own)) return refuse(`protocol.${protocol}.allow is ${JSON.stringify(own)}`);
+    const own = policyKey_read(read, `protocol.${protocol}.allow`);
+    if ('refused' in own) return refuse(own.refused);
     // The operator's own key for this transport stands as it is; only where there is none is one given.
-    if (own === null) keys.push('-c', `protocol.${protocol}.allow=${general ?? builtIn}`);
+    if (own.value === null) keys.push('-c', `protocol.${protocol}.allow=${general.value ?? builtIn}`);
   }
   return keys;
 }
@@ -339,6 +355,34 @@ export class ScriptLibrary {
   }
 
   /**
+   * Checks whether a source's name may be added to the library.
+   *
+   * @param name - The source's name.
+   * @returns The refusal text, or null when the name is free and valid.
+   */
+  private sourceName_check(name: string): string | null {
+    if (!SOURCE_NAME.test(name)) return `${name}: a source's name is lower-case letters, digits and hyphens, starting with a letter, at most 32`;
+    if (name === MINE) return `${MINE} is this host's own folder, not a source`;
+    if (this.source_read(name) !== null) return `${name}: already a source (scripts remove ${name} first)`;
+    return null;
+  }
+
+  /**
+   * Checks a source's `--folder` against its cloned repository on disk.
+   *
+   * @param source - The source.
+   * @returns The refusal text, or null when no folder was asked or it stands inside the clone.
+   */
+  private clonedFolder_check(source: ScriptSource): string | null {
+    if (source.folder === undefined || source.folder === '') return null;
+    // Again now that the clone is there: the folder may be, or pass through, a link the repository carries.
+    const shown: HostPlace = this.shown_place(source);
+    if (!shown.ok) return `--folder ${source.folder}: it leads out of the repository's clone (${shown.reason})`;
+    if (!fs.existsSync(shown.place)) return `${source.repo} has no folder ${source.folder}`;
+    return null;
+  }
+
+  /**
    * Adds a source and clones it.
    *
    * @param source - The source.
@@ -349,9 +393,8 @@ export class ScriptLibrary {
     // git is a program on this host: the shell tier's, asked before anything is written or run.
     const refused: string | null = hostProcess_refusal('scripts add (git)');
     if (refused !== null) return { ok: false, text: refused };
-    if (!SOURCE_NAME.test(source.name)) return { ok: false, text: `${source.name}: a source's name is lower-case letters, digits and hyphens, starting with a letter, at most 32` };
-    if (source.name === MINE) return { ok: false, text: `${MINE} is this host's own folder, not a source` };
-    if (this.source_read(source.name) !== null) return { ok: false, text: `${source.name}: already a source (scripts remove ${source.name} first)` };
+    const badName: string | null = this.sourceName_check(source.name);
+    if (badName !== null) return { ok: false, text: badName };
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     // First of all: whatever already stands at the clone's name is the library's own folder, or nothing under
     // it is looked at and git is not run there.
@@ -370,13 +413,10 @@ export class ScriptLibrary {
       const cloned: GitAnswer = this.git(['clone', '--quiet', source.repo, clone], undefined, network);
       if (!cloned.ok) return { ok: false, text: `git clone ${source.repo}: ${cloned.text}` };
     }
-    if (source.folder !== undefined && source.folder !== '') {
-      // Again now that the clone is there: the folder may be, or pass through, a link the repository carries.
-      const shown: HostPlace = this.shown_place(source);
-      if (!shown.ok || !fs.existsSync(shown.place)) {
-        if (fresh) fs.rmSync(clone, { recursive: true, force: true });
-        return { ok: false, text: !shown.ok ? `--folder ${source.folder}: it leads out of the repository's clone (${shown.reason})` : `${source.repo} has no folder ${source.folder}` };
-      }
+    const badFolder: string | null = this.clonedFolder_check(source);
+    if (badFolder !== null) {
+      if (fresh) fs.rmSync(clone, { recursive: true, force: true });
+      return { ok: false, text: badFolder };
     }
     this.sources_write([...this.sources_list(), source]);
     return { ok: true, text: `${source.name}: ${source.repo}${source.folder !== undefined && source.folder !== '' ? ` (${source.folder})` : ''} cloned to ${clone}` };

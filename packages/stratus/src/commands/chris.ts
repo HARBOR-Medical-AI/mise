@@ -76,6 +76,59 @@ export interface ChrisCommandContext {
 }
 
 /**
+ * Formats the header line for a VM's deployed ChRIS in `chris status`.
+ *
+ * @param name - The VM name.
+ * @param chris - The deployed ChRIS record.
+ * @returns The header line.
+ */
+function chrisHeader_line(name: string, chris: NonNullable<VmRecord['chris']>): string {
+  const porterPart: string = chris.porter !== undefined ? `  porter https://${chris.porter}/` : '';
+  const dnsPart: string = chris.dns === 'waiting' ? chalk.yellow('  waiting on DNS') : '';
+  const imagePart: string = chris.image !== undefined ? ` (${chris.image}${chris.porterVersion !== undefined ? `, porter ${chris.porterVersion}` : ''})` : '';
+  return `${chalk.bold(name)}  ${chalk.cyan(chris.profile)}  ${chris.url}  compute ${chris.compute}${porterPart}${dnsPart}${chalk.gray(`  deployed ${chris.deployed}${imagePart}`)}`;
+}
+
+/**
+ * Copies a live ChRIS readout into the `chris status` model row shape.
+ *
+ * @param live - What was read over HTTPS, or null.
+ * @returns The model row's `live` field.
+ */
+function chrisLiveRow_make(live: ChrisLive | null): ChrisStatusRow['live'] {
+  if (live === null) return null;
+  return {
+    at: live.at,
+    cube: live.cube,
+    porter: live.porter,
+    accounts: live.accounts === null ? null : live.accounts.map((one) => ({ ...one, groups: [...one.groups] })),
+    accountsWhy: live.accountsWhy,
+    groups: live.groups === null ? null : [...live.groups],
+    berths: live.berths === null ? null : live.berths.map((one) => ({ ...one })),
+    berthsWhy: live.berthsWhy,
+    berthsOff: live.berthsOff,
+  };
+}
+
+/**
+ * Formats one deployed VM's `chris status` lines and model row.
+ *
+ * @param name - The VM name.
+ * @param chris - The deployed ChRIS record.
+ * @param live - What was read over HTTPS, or null.
+ * @returns The lines and model row for this VM.
+ */
+function chrisStatus_format(name: string, chris: NonNullable<VmRecord['chris']>, live: ChrisLive | null): { /** Output lines. */ lines: string[]; /** Model row. */ row: ChrisStatusRow } {
+  const lines: string[] = [chrisHeader_line(name, chris), ...(live !== null ? chrisLive_lines(live) : [])];
+  const row: ChrisStatusRow = {
+    vm: name, profile: chris.profile, compute: chris.compute, url: chris.url, host: chris.host, porter: chris.porter ?? null, deployed: chris.deployed,
+    image: chris.image ?? null, porterVersion: chris.porterVersion ?? null, berths: chris.berths === 'launcher', berthLimits: chris.berthLimits ?? null,
+    live: chrisLiveRow_make(live),
+  };
+  return { lines, row };
+}
+
+/**
  * `chris status [<vm>…]`.
  *
  * @param context - The session.
@@ -83,7 +136,8 @@ export interface ChrisCommandContext {
  * @returns The envelope.
  */
 async function chrisStatus_run(context: ChrisCommandContext, names: ReadonlyArray<string>): Promise<CommandEnvelope> {
-  const records: VmRecord[] = (names.length > 0 ? [...names] : context.vms.names_list()).map((name: string): VmRecord | null => context.vms.record_read(name)).filter((record): record is VmRecord => record !== null && (names.length > 0 || record.chris !== undefined));
+  const chosen: ReadonlyArray<string> = names.length > 0 ? names : context.vms.names_list();
+  const records: VmRecord[] = chosen.map((name: string): VmRecord | null => context.vms.record_read(name)).filter((record): record is VmRecord => record !== null && (names.length > 0 || record.chris !== undefined));
   if (records.length === 0) return envelope_ok('no ChRIS deployed: chris deploy <vm> --profile minimal puts one on a built VM\n', { kind: STRATUS_CHRIS_STATUS_MODEL_KIND, data: { chris: [] } });
   const lines: string[] = [];
   const rows: ChrisStatusRow[] = [];
@@ -92,15 +146,39 @@ async function chrisStatus_run(context: ChrisCommandContext, names: ReadonlyArra
     const chris = record.chris;
     // What runs, read from it over HTTPS (AEGIS a-change-is-a-loop, clause 1): never the deploy's record standing in for it.
     const live: ChrisLive | null = context.http_get === undefined ? null : await chrisLive_read(chris, secrets_read(context.vms, record.name), context.http_get);
-    lines.push(`${chalk.bold(record.name)}  ${chalk.cyan(chris.profile)}  ${chris.url}  compute ${chris.compute}${chris.porter !== undefined ? `  porter https://${chris.porter}/` : ''}${chris.dns === 'waiting' ? chalk.yellow('  waiting on DNS') : ''}${chalk.gray(`  deployed ${chris.deployed}${chris.image !== undefined ? ` (${chris.image}${chris.porterVersion !== undefined ? `, porter ${chris.porterVersion}` : ''})` : ''}`)}`);
-    if (live !== null) lines.push(...chrisLive_lines(live));
-    rows.push({
-      vm: record.name, profile: chris.profile, compute: chris.compute, url: chris.url, host: chris.host, porter: chris.porter ?? null, deployed: chris.deployed,
-      image: chris.image ?? null, porterVersion: chris.porterVersion ?? null, berths: chris.berths === 'launcher', berthLimits: chris.berthLimits ?? null,
-      live: live === null ? null : { at: live.at, cube: live.cube, porter: live.porter, accounts: live.accounts === null ? null : live.accounts.map((one) => ({ ...one, groups: [...one.groups] })), accountsWhy: live.accountsWhy, groups: live.groups === null ? null : [...live.groups], berths: live.berths === null ? null : live.berths.map((one) => ({ ...one })), berthsWhy: live.berthsWhy, berthsOff: live.berthsOff },
-    });
+    const entry = chrisStatus_format(record.name, chris, live);
+    lines.push(...entry.lines);
+    rows.push(entry.row);
   }
   return envelope_ok(`${lines.join('\n')}\n`, { kind: STRATUS_CHRIS_STATUS_MODEL_KIND, data: { chris: rows } });
+}
+
+/**
+ * Formats the porter half of a live ChRIS `runs` line.
+ *
+ * @param porter - The live porter readout, or null.
+ * @returns The porter clause.
+ */
+function chrisLivePorter_words(porter: ChrisLive['porter']): string {
+  if (porter === null) return '';
+  if (porter.status === null) return `; ${chalk.red('porter does not answer')}`;
+  const sessions: string = porter.sessions !== null ? `, ${porter.sessions} session${porter.sessions === 1 ? '' : 's'} open` : '';
+  const version: string = porter.version !== null ? `, porter ${porter.version}` : '';
+  return `; porter answers ${porter.status}${sessions}${version}`;
+}
+
+/**
+ * Formats the `berths` line for a live ChRIS with porter.
+ *
+ * @param live - What was read.
+ * @returns The berths summary words.
+ */
+function chrisLiveBerths_words(live: ChrisLive): string {
+  if (live.berths === null) return live.berthsOff ? 'off' : chalk.yellow(`not read: ${live.berthsWhy ?? '?'}`);
+  if (live.berths.length === 0) return 'none';
+  const running: number = live.berths.filter((one): boolean => one.state === 'running').length;
+  const stopped: number = live.berths.length - running;
+  return `${running} running, ${stopped} home${stopped === 1 ? '' : 's'} kept (${live.berths.map((one) => `${one.user} ${one.state}`).join(', ')})`;
 }
 
 /**
@@ -111,16 +189,13 @@ async function chrisStatus_run(context: ChrisCommandContext, names: ReadonlyArra
  */
 function chrisLive_lines(live: ChrisLive): string[] {
   const read: string = chalk.gray(`  (read ${live.at.slice(11, 16)} UTC)`);
-  const cube: string = live.cube.status === null ? chalk.red('CUBE does not answer') : `CUBE answers ${live.cube.status}${live.cube.admin === true ? ', chris signs in' : live.cube.admin === false ? chalk.red(', chris does not sign in') : ''}`;
-  const porter: string = live.porter === null ? '' : live.porter.status === null ? `; ${chalk.red('porter does not answer')}` : `; porter answers ${live.porter.status}${live.porter.sessions !== null ? `, ${live.porter.sessions} session${live.porter.sessions === 1 ? '' : 's'} open` : ''}${live.porter.version !== null ? `, porter ${live.porter.version}` : ''}`;
+  const signIn: string = live.cube.admin === true ? ', chris signs in' : live.cube.admin === false ? chalk.red(', chris does not sign in') : '';
+  const cube: string = live.cube.status === null ? chalk.red('CUBE does not answer') : `CUBE answers ${live.cube.status}${signIn}`;
+  const porter: string = chrisLivePorter_words(live.porter);
   const accounts: string = live.accounts === null ? chalk.yellow(`accounts not read: ${live.accountsWhy ?? '?'}`) : `${live.accounts.length} account${live.accounts.length === 1 ? '' : 's'}: ${live.accounts.map((one) => one.username).join(', ')}`;
   const lines: string[] = [`  runs      ${cube}${porter}${read}`, `  accounts  ${accounts}`];
   // Berths are porter's: a ChRIS with no porter has none to say.
-  if (live.porter !== null) {
-    const running: number = live.berths?.filter((one): boolean => one.state === 'running').length ?? 0;
-    const stopped: number = (live.berths?.length ?? 0) - running;
-    lines.push(`  berths    ${live.berths === null ? (live.berthsOff ? 'off' : chalk.yellow(`not read: ${live.berthsWhy ?? '?'}`)) : live.berths.length === 0 ? 'none' : `${running} running, ${stopped} home${stopped === 1 ? '' : 's'} kept (${live.berths.map((one) => `${one.user} ${one.state}`).join(', ')})`}`);
-  }
+  if (live.porter !== null) lines.push(`  berths    ${chrisLiveBerths_words(live)}`);
   return lines;
 }
 
@@ -216,57 +291,149 @@ function chrisTarget_pick(context: ChrisCommandContext, on: string | undefined):
   return { vm: only.name, url: only.chris.url };
 }
 
+/** A target VM and its deployed ChRIS URL. */
+interface ChrisTarget {
+  /** The VM name. */
+  readonly vm: string;
+  /** The ChRIS URL. */
+  readonly url: string;
+}
+
+/** A resolved account password. */
+interface ResolvedPassword {
+  /** The password text. */
+  readonly password: string;
+  /** Whether the password was generated. */
+  readonly generated: boolean;
+}
+
 /**
- * `chris user add <name> --email <address> …`.
+ * Validates the options and session tier for `chris user add`.
  *
  * @param context - The session.
  * @param username - The account.
  * @param options - Its options given, by flag.
- * @returns The envelope.
+ * @returns The validated email, groups, and target, or the refusal envelope.
  */
-async function chrisUserAdd_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
+function userAddOptions_read(
+  context: ChrisCommandContext,
+  username: string,
+  options: ReadonlyMap<string, string>,
+): { /** The account email. */ email: string; /** Additional groups. */ groups: string[]; /** Target ChRIS. */ target: ChrisTarget } | { /** The refusal envelope. */ envelope: CommandEnvelope } {
+  if (!USER_NAME.test(username)) return { envelope: envelope_error('', undefined, `chris user add: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`) };
   const email: string | undefined = options.get('--email');
-  if (email === undefined) return envelope_error('', undefined, `chris user add: ${username}: --email <address> is needed (CUBE makes no account without one)\n`);
-  if (!EMAIL.test(email)) return envelope_error('', undefined, `chris user add: --email ${email}: not an email address\n`);
+  if (email === undefined) return { envelope: envelope_error('', undefined, `chris user add: ${username}: --email <address> is needed (CUBE makes no account without one)\n`) };
+  if (!EMAIL.test(email)) return { envelope: envelope_error('', undefined, `chris user add: --email ${email}: not an email address\n`) };
   const groups = groups_read(options.get('--groups'));
-  if ('error' in groups) return envelope_error('', undefined, `chris user add: ${groups.error}\n`);
+  if ('error' in groups) return { envelope: envelope_error('', undefined, `chris user add: ${groups.error}\n`) };
   const target = chrisTarget_pick(context, options.get('--on'));
-  if ('error' in target) return envelope_error('', undefined, `chris user add: ${target.error}\n`);
+  if ('error' in target) return { envelope: envelope_error('', undefined, `chris user add: ${target.error}\n`) };
   const refused: CommandEnvelope | null = tierRefusal_get('chris user add');
-  if (refused !== null) return refused;
-  if (context.builder === null) return envelope_error('', undefined, 'chris user add: this cloud builds nothing yet\n');
-  // What CUBE holds, read before the question (AEGIS a-change-is-a-loop, clauses 1 and 4): an account already there is left as it is, unasked.
-  const record: VmRecord | null = context.vms.record_read(target.vm);
-  const live: ChrisLive | null = context.http_get === undefined || record?.chris === undefined ? null : await chrisLive_read(record.chris, secrets_read(context.vms, target.vm), context.http_get);
-  const held = live?.accounts?.find((one): boolean => one.username === username) ?? null;
+  if (refused !== null) return { envelope: refused };
+  if (context.builder === null) return { envelope: envelope_error('', undefined, 'chris user add: this cloud builds nothing yet\n') };
+  return { email, groups: groups.groups, target };
+}
+
+/**
+ * Builds the `DeployDeps` bundle from the command context and a verified cloud builder.
+ *
+ * @param context - The session.
+ * @param builder - The cloud's build half.
+ * @returns The deploy dependencies.
+ */
+function deployDeps_make(context: ChrisCommandContext, builder: CloudBuilder): DeployDeps {
+  return {
+    store: context.vms,
+    nets: context.nets,
+    builder,
+    resolve: context.resolve,
+    status_get: context.status_get,
+    ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}),
+    ...(context.tickMs !== undefined ? { tickMs: context.tickMs } : {}),
+  };
+}
+
+/**
+ * Checks the live CUBE state before `chris user add` asks its question.
+ *
+ * @param live - What was read from CUBE, or null.
+ * @param vm - The target VM.
+ * @param username - The account.
+ * @param email - Its email.
+ * @param groups - Its additional groups.
+ * @returns Null when the account can be made, or the envelope to answer.
+ */
+function userAddLive_check(
+  live: ChrisLive | null,
+  vm: string,
+  username: string,
+  email: string,
+  groups: ReadonlyArray<string>,
+): CommandEnvelope | null {
+  if (live === null) return null;
+  const accounts = live.accounts ?? [];
+  const held = accounts.find((one): boolean => one.username === username) ?? null;
   if (held !== null) {
     return held.email === email
-      ? envelope_ok(`${target.vm}: ${username} is there already (${email}, read ${live?.at.slice(11, 16) ?? '?'} UTC); left as it is\n`)
-      : envelope_error('', undefined, `chris user add: ${target.vm}: ${username} already exists, with ${held.email}; left as it is\n`);
+      ? envelope_ok(`${vm}: ${username} is there already (${email}, read ${live.at.slice(11, 16)} UTC); left as it is\n`)
+      : envelope_error('', undefined, `chris user add: ${vm}: ${username} already exists, with ${held.email}; left as it is\n`);
   }
-  const owner = live?.accounts?.find((one): boolean => one.email === email) ?? null;
-  if (owner !== null) return envelope_error('', undefined, `chris user add: ${target.vm}: ${email} is ${owner.username}'s already\n`);
+  const owner = accounts.find((one): boolean => one.email === email) ?? null;
+  if (owner !== null) return envelope_error('', undefined, `chris user add: ${vm}: ${email} is ${owner.username}'s already\n`);
   // Only groups CUBE holds are joined: one it does not is refused before the question.
-  const unheld: string[] = live?.groups == null ? [] : groups.groups.filter((name: string): boolean => !(live.groups ?? []).includes(name));
-  if (unheld.length > 0) return envelope_error('', undefined, `chris user add: ${target.vm}: CUBE has no group ${unheld.join(', ')} (it holds ${live?.groups?.join(', ') ?? '?'})\n`);
-  const file: string | undefined = options.get('--password-file');
-  // A file's password is read before the question, so a bad file refuses without asking.
-  const filed = file === undefined ? null : await userPassword_get(username, file);
-  if (filed !== null && 'error' in filed) return envelope_error('', undefined, `chris user add: ${filed.error}\n`);
-  const counted: string = live?.accounts === null || live === null ? `its accounts not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}` : `${live.accounts.length} account${live.accounts.length === 1 ? '' : 's'} there now, read ${live.at.slice(11, 16)} UTC`;
-  const joins: string = groups.groups.length === 0 ? '' : `, in ${['all_users', ...groups.groups].join(', ')}`;
-  const question: string = `chris user add ${username}: makes the account ${username} (${email}${joins}) on the ChRIS at ${target.url}, on ${target.vm} (${counted}); its password ${file !== undefined ? `read from ${file}` : 'asked next, hidden'}. A NO makes nothing. Continue? [y/N]`;
-  if (!await repl_confirm(question)) {
-    return envelope_ok(`${chalk.gray(`stopped before ${username} was made; nothing changed on ${target.vm} (chris user add ${username} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `chris user add ${username}`, kept: 'nothing made' } });
-  }
-  const password = filed ?? await userPassword_get(username, undefined);
-  if ('error' in password) return envelope_error('', undefined, `chris user add: ${password.error}\n`);
-  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
-  const result: UserAddResult = {};
-  const ran = await job_runFollowed(USER_JOBS.add(target.vm), `add ${username} to the ChRIS on ${target.vm}`, chrisUserAddRun_make(target.vm, { username, email, password: password.password, ...(groups.groups.length > 0 ? { groups: groups.groups } : {}) }, deps, result));
-  if ('error' in ran) return envelope_error('', undefined, `chris user add: ${ran.error}\n`);
-  const answer: UserAnswer | undefined = result.answer;
+  const heldGroups = live.groups;
+  const unheld: string[] = heldGroups === null ? [] : groups.filter((name: string): boolean => !heldGroups.includes(name));
+  if (unheld.length > 0) return envelope_error('', undefined, `chris user add: ${vm}: CUBE has no group ${unheld.join(', ')} (it holds ${heldGroups?.join(', ') ?? '?'})\n`);
+  return null;
+}
+
+/**
+ * Composes the confirmation question for `chris user add`.
+ *
+ * @param username - The account.
+ * @param email - Its email.
+ * @param groups - Its additional groups.
+ * @param target - The target VM and URL.
+ * @param live - What was read from CUBE, or null.
+ * @param file - `--password-file`, when given.
+ * @returns The question and the group-join clause.
+ */
+function userAddQuestion_compose(
+  username: string,
+  email: string,
+  groups: ReadonlyArray<string>,
+  target: ChrisTarget,
+  live: ChrisLive | null,
+  file: string | undefined,
+): { /** The confirmation question. */ question: string; /** The group-join clause. */ joins: string } {
+  const counted: string = live?.accounts === null || live === null
+    ? `its accounts not read${live?.accountsWhy ? `: ${live.accountsWhy}` : ''}`
+    : `${live.accounts.length} account${live.accounts.length === 1 ? '' : 's'} there now, read ${live.at.slice(11, 16)} UTC`;
+  const joins: string = groups.length === 0 ? '' : `, in ${['all_users', ...groups].join(', ')}`;
+  const passwordFrom: string = file !== undefined ? `read from ${file}` : 'asked next, hidden';
+  const question: string = `chris user add ${username}: makes the account ${username} (${email}${joins}) on the ChRIS at ${target.url}, on ${target.vm} (${counted}); its password ${passwordFrom}. A NO makes nothing. Continue? [y/N]`;
+  return { question, joins };
+}
+
+/**
+ * Formats the closing envelope after the `chris user add` job finishes.
+ *
+ * @param target - The target VM and URL.
+ * @param username - The account.
+ * @param email - Its email.
+ * @param joins - The group-join clause.
+ * @param password - The password and whether it was generated.
+ * @param answer - The job's outcome answer, if any.
+ * @returns The envelope.
+ */
+function userAddAnswer_envelope(
+  target: ChrisTarget,
+  username: string,
+  email: string,
+  joins: string,
+  password: ResolvedPassword,
+  answer: UserAnswer | undefined,
+): CommandEnvelope {
   if (answer?.kind === 'exists') {
     return answer.email === email
       ? envelope_ok(`${target.vm}: ${username} is there already (${email}); left as it is\n`)
@@ -276,6 +443,40 @@ async function chrisUserAdd_run(context: ChrisCommandContext, username: string, 
   if (answer?.kind === 'noGroup') return envelope_error('', undefined, `chris user add: ${target.vm}: CUBE has no group ${answer.groups.join(', ')}; nothing made\n`);
   const shown: string = password.generated ? `${chalk.yellow(`the password for ${username}, generated, shown this once: ${password.password}`)}\n` : '';
   return envelope_ok(`${shown}${target.vm}: ${username} added at ${target.url} (${email}${joins})\n`);
+}
+
+/**
+ * `chris user add <name> --email <address> …`.
+ *
+ * @param context - The session.
+ * @param username - The account.
+ * @param options - Its options given, by flag.
+ * @returns The envelope.
+ */
+async function chrisUserAdd_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
+  const parsed = userAddOptions_read(context, username, options);
+  if ('envelope' in parsed) return parsed.envelope;
+  const { email, groups, target } = parsed;
+  // What CUBE holds, read before the question (AEGIS a-change-is-a-loop, clauses 1 and 4): an account already there is left as it is, unasked.
+  const record: VmRecord | null = context.vms.record_read(target.vm);
+  const live: ChrisLive | null = context.http_get === undefined || record?.chris === undefined ? null : await chrisLive_read(record.chris, secrets_read(context.vms, target.vm), context.http_get);
+  const liveCheck: CommandEnvelope | null = userAddLive_check(live, target.vm, username, email, groups);
+  if (liveCheck !== null) return liveCheck;
+  const file: string | undefined = options.get('--password-file');
+  // A file's password is read before the question, so a bad file refuses without asking.
+  const filed = file === undefined ? null : await userPassword_get(username, file);
+  if (filed !== null && 'error' in filed) return envelope_error('', undefined, `chris user add: ${filed.error}\n`);
+  const { question, joins } = userAddQuestion_compose(username, email, groups, target, live, file);
+  if (!await repl_confirm(question)) {
+    return envelope_ok(`${chalk.gray(`stopped before ${username} was made; nothing changed on ${target.vm} (chris user add ${username} asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `chris user add ${username}`, kept: 'nothing made' } });
+  }
+  const password = filed ?? await userPassword_get(username, undefined);
+  if ('error' in password) return envelope_error('', undefined, `chris user add: ${password.error}\n`);
+  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder as CloudBuilder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
+  const result: UserAddResult = {};
+  const ran = await job_runFollowed(USER_JOBS.add(target.vm), `add ${username} to the ChRIS on ${target.vm}`, chrisUserAddRun_make(target.vm, { username, email, password: password.password, ...(groups.length > 0 ? { groups } : {}) }, deps, result));
+  if ('error' in ran) return envelope_error('', undefined, `chris user add: ${ran.error}\n`);
+  return userAddAnswer_envelope(target, username, email, joins, password, result.answer);
 }
 
 /**
@@ -294,6 +495,116 @@ function groups_read(value: string | undefined): { groups: string[] } | { error:
 }
 
 /**
+ * Validates the options, target VM, SSH key, and session tier for `chris user mod`.
+ *
+ * @param context - The session.
+ * @param username - The account.
+ * @param options - Its options given, by flag.
+ * @returns The validated options and target, or the refusal envelope.
+ */
+function userModOptions_read(
+  context: ChrisCommandContext,
+  username: string,
+  options: ReadonlyMap<string, string>,
+): { /** New email. */ email: string | undefined; /** Raw groups flag. */ named: string | undefined; /** Parsed groups. */ groups: string[]; /** Target ChRIS. */ target: ChrisTarget; /** VM record. */ record: VmRecord | null } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  if (options.has('--password-file')) return { envelope: envelope_error('', undefined, 'chris user mod: --password-file: unknown option (--email, --groups, --on): chris passwd changes a password\n') };
+  if (!USER_NAME.test(username)) return { envelope: envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`) };
+  const email: string | undefined = options.get('--email');
+  if (email !== undefined && !EMAIL.test(email)) return { envelope: envelope_error('', undefined, `chris user mod: --email ${email}: not an email address\n`) };
+  const named: string | undefined = options.get('--groups');
+  const groups = groups_read(named);
+  if ('error' in groups) return { envelope: envelope_error('', undefined, `chris user mod: ${groups.error}\n`) };
+  if (email === undefined && named === undefined) return { envelope: envelope_error('', undefined, `chris user mod: ${username}: nothing to change: --email or --groups\n`) };
+  const target = chrisTarget_pick(context, options.get('--on'));
+  if ('error' in target) return { envelope: envelope_error('', undefined, `chris user mod: ${target.error}\n`) };
+  const record: VmRecord | null = context.vms.record_read(target.vm);
+  if (record !== null && vmKeyless_is(context.vms, record)) return { envelope: envelope_error('', undefined, `chris user mod: ${target.vm}: ${VM_KEYLESS}\n`) };
+  const refused: CommandEnvelope | null = tierRefusal_get('chris user mod');
+  if (refused !== null) return { envelope: refused };
+  if (context.builder === null) return { envelope: envelope_error('', undefined, 'chris user mod: this cloud builds nothing yet\n') };
+  return { email, named, groups: groups.groups, target, record };
+}
+
+/**
+ * Checks the live CUBE state before `chris user mod` asks its question.
+ *
+ * @param live - What was read from CUBE, or null.
+ * @param vm - The target VM.
+ * @param username - The account.
+ * @param email - Its new email, when given.
+ * @param groups - Its new groups.
+ * @returns The account held in CUBE, or the refusal envelope.
+ */
+function userModLive_check(
+  live: ChrisLive | null,
+  vm: string,
+  username: string,
+  email: string | undefined,
+  groups: ReadonlyArray<string>,
+): { /** Account held in CUBE. */ held: NonNullable<ChrisLive['accounts']>[number] | null } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  if (live === null) return { held: null };
+  const accounts = live.accounts ?? [];
+  const held = accounts.find((one): boolean => one.username === username) ?? null;
+  if (live.accounts !== null && held === null) return { envelope: envelope_error('', undefined, `chris user mod: ${vm}: no account ${username} (chris user add ${username} --email <address>)\n`) };
+  const owner = email === undefined ? null : accounts.find((one): boolean => one.email === email && one.username !== username) ?? null;
+  if (owner !== null) return { envelope: envelope_error('', undefined, `chris user mod: ${vm}: ${email ?? ''} is ${owner.username}'s already\n`) };
+  const heldGroups = live.groups;
+  const unheld: string[] = heldGroups === null ? [] : groups.filter((name: string): boolean => !heldGroups.includes(name));
+  if (unheld.length > 0) return { envelope: envelope_error('', undefined, `chris user mod: ${vm}: CUBE has no group ${unheld.join(', ')} (it holds ${heldGroups?.join(', ') ?? '?'})\n`) };
+  return { held };
+}
+
+/**
+ * Formats the changes `chris user mod` will make against what CUBE holds.
+ *
+ * @param held - The account held in CUBE, or null when unread.
+ * @param email - The requested email, when given.
+ * @param named - The raw `--groups` flag value, when given.
+ * @param groups - The parsed groups list.
+ * @returns The change clauses.
+ */
+function userModDiff_words(
+  held: NonNullable<ChrisLive['accounts']>[number] | null,
+  email: string | undefined,
+  named: string | undefined,
+  groups: ReadonlyArray<string>,
+): string[] {
+  const wanted: string[] = [ALL_USERS, ...groups].sort();
+  const had: ReadonlyArray<string> | null = held?.groups ?? null;
+  const said: string[] = [];
+  if (email !== undefined && held?.email !== email) said.push(`email ${held?.email ?? '?'} → ${email}`);
+  if (named !== undefined) {
+    const plus: string[] = had === null ? wanted : wanted.filter((name: string): boolean => !had.includes(name));
+    const minus: string[] = had === null ? [] : had.filter((name: string): boolean => !wanted.includes(name));
+    if (plus.length > 0 || minus.length > 0) said.push(`groups ${[...plus.map((name: string): string => `+ ${name}`), ...minus.map((name: string): string => `− ${name}`)].join(', ')}`);
+  }
+  return said;
+}
+
+/**
+ * Formats the closing envelope after the `chris user mod` job finishes.
+ *
+ * @param target - The target VM and URL.
+ * @param username - The account.
+ * @param email - The requested email, when given.
+ * @param said - The change clauses.
+ * @param answer - The job's outcome answer, if any.
+ * @returns The envelope.
+ */
+function userModAnswer_envelope(
+  target: ChrisTarget,
+  username: string,
+  email: string | undefined,
+  said: ReadonlyArray<string>,
+  answer: UserAnswer | undefined,
+): CommandEnvelope {
+  if (answer?.kind === 'absent') return envelope_error('', undefined, `chris user mod: ${target.vm}: no account ${username}\n`);
+  if (answer?.kind === 'emailTaken') return envelope_error('', undefined, `chris user mod: ${target.vm}: ${email ?? ''} is ${answer.username}'s already\n`);
+  if (answer?.kind === 'noGroup') return envelope_error('', undefined, `chris user mod: ${target.vm}: CUBE has no group ${answer.groups.join(', ')}; nothing changed\n`);
+  return envelope_ok(`${target.vm}: ${username} changed at ${target.url}: ${said.join('; ')}\n`);
+}
+
+/**
  * `chris user mod <name> [--email <address>] [--groups <group,…>] [--on <vm>]`:
  * an account's email or groups changed on a ChRIS this stratus deployed. What
  * CUBE holds is read first: no account, an email another's, a group CUBE
@@ -306,54 +617,76 @@ function groups_read(value: string | undefined): { groups: string[] } | { error:
  * @returns The envelope.
  */
 async function chrisUserMod_run(context: ChrisCommandContext, username: string, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
-  if (options.has('--password-file')) return envelope_error('', undefined, 'chris user mod: --password-file: unknown option (--email, --groups, --on): chris passwd changes a password\n');
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris user mod: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
-  const email: string | undefined = options.get('--email');
-  if (email !== undefined && !EMAIL.test(email)) return envelope_error('', undefined, `chris user mod: --email ${email}: not an email address\n`);
-  const named: string | undefined = options.get('--groups');
-  const groups = groups_read(named);
-  if ('error' in groups) return envelope_error('', undefined, `chris user mod: ${groups.error}\n`);
-  if (email === undefined && named === undefined) return envelope_error('', undefined, `chris user mod: ${username}: nothing to change: --email or --groups\n`);
-  const target = chrisTarget_pick(context, options.get('--on'));
-  if ('error' in target) return envelope_error('', undefined, `chris user mod: ${target.error}\n`);
-  const record: VmRecord | null = context.vms.record_read(target.vm);
-  if (record !== null && vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris user mod: ${target.vm}: ${VM_KEYLESS}\n`);
-  const refused: CommandEnvelope | null = tierRefusal_get('chris user mod');
-  if (refused !== null) return refused;
-  if (context.builder === null) return envelope_error('', undefined, 'chris user mod: this cloud builds nothing yet\n');
+  const parsed = userModOptions_read(context, username, options);
+  if ('envelope' in parsed) return parsed.envelope;
+  const { email, named, groups, target, record } = parsed;
   // What CUBE holds, read before the question (AEGIS a-change-is-a-loop, clauses 1 and 4).
   const live: ChrisLive | null = context.http_get === undefined || record?.chris === undefined ? null : await chrisLive_read(record.chris, secrets_read(context.vms, target.vm), context.http_get);
-  const held = live?.accounts?.find((one): boolean => one.username === username) ?? null;
-  if (live?.accounts != null && held === null) return envelope_error('', undefined, `chris user mod: ${target.vm}: no account ${username} (chris user add ${username} --email <address>)\n`);
-  const owner = email === undefined ? null : live?.accounts?.find((one): boolean => one.email === email && one.username !== username) ?? null;
-  if (owner !== null) return envelope_error('', undefined, `chris user mod: ${target.vm}: ${email ?? ''} is ${owner.username}'s already\n`);
-  const unheld: string[] = live?.groups == null ? [] : groups.groups.filter((name: string): boolean => !(live.groups ?? []).includes(name));
-  if (unheld.length > 0) return envelope_error('', undefined, `chris user mod: ${target.vm}: CUBE has no group ${unheld.join(', ')} (it holds ${live?.groups?.join(', ') ?? '?'})\n`);
+  const checked = userModLive_check(live, target.vm, username, email, groups);
+  if ('envelope' in checked) return checked.envelope;
   // The change in words, against what CUBE holds when it was read.
-  const wanted: string[] = [ALL_USERS, ...groups.groups].sort();
-  const had: ReadonlyArray<string> | null = held?.groups ?? null;
-  const said: string[] = [];
-  if (email !== undefined && held?.email !== email) said.push(`email ${held?.email ?? '?'} → ${email}`);
-  if (named !== undefined) {
-    const plus: string[] = had === null ? wanted : wanted.filter((name: string): boolean => !had.includes(name));
-    const minus: string[] = had === null ? [] : had.filter((name: string): boolean => !wanted.includes(name));
-    if (plus.length > 0 || minus.length > 0) said.push(`groups ${[...plus.map((name: string): string => `+ ${name}`), ...minus.map((name: string): string => `− ${name}`)].join(', ')}`);
-  }
+  const said: string[] = userModDiff_words(checked.held, email, named, groups);
   if (said.length === 0) return envelope_ok(`${target.vm}: ${username} is so already (read ${live?.at.slice(11, 16) ?? '?'} UTC); nothing changed\n`);
   const question: string = `chris user mod ${username}: on the ChRIS at ${target.url}, on ${target.vm}: ${said.join('; ')}. A NO changes nothing. Continue? [y/N]`;
   if (!await repl_confirm(question)) {
     return envelope_ok(`${chalk.gray(`stopped before ${username} was changed; nothing changed on ${target.vm}`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `chris user mod ${username}`, kept: 'nothing changed' } });
   }
-  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
+  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder as CloudBuilder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
   const result: UserAddResult = {};
-  const ask: UserModAsk = { username, ...(email !== undefined ? { email } : {}), ...(named !== undefined ? { groups: groups.groups } : {}) };
+  const ask: UserModAsk = { username, ...(email !== undefined ? { email } : {}), ...(named !== undefined ? { groups } : {}) };
   const ran = await job_runFollowed(USER_JOBS.mod(target.vm), `change ${username} on the ChRIS on ${target.vm}`, chrisUserModRun_make(target.vm, ask, deps, result));
   if ('error' in ran) return envelope_error('', undefined, `chris user mod: ${ran.error}\n`);
-  const answer: UserAnswer | undefined = result.answer;
-  if (answer?.kind === 'absent') return envelope_error('', undefined, `chris user mod: ${target.vm}: no account ${username}\n`);
-  if (answer?.kind === 'emailTaken') return envelope_error('', undefined, `chris user mod: ${target.vm}: ${email ?? ''} is ${answer.username}'s already\n`);
-  if (answer?.kind === 'noGroup') return envelope_error('', undefined, `chris user mod: ${target.vm}: CUBE has no group ${answer.groups.join(', ')}; nothing changed\n`);
-  return envelope_ok(`${target.vm}: ${username} changed at ${target.url}: ${said.join('; ')}\n`);
+  return userModAnswer_envelope(target, username, email, said, result.answer);
+}
+
+/**
+ * Validates the source, ref, target VM, porter, SSH key, and session tier for
+ * `chris plugin sync`.
+ *
+ * @param context - The session.
+ * @param source - The index, if named.
+ * @param options - The options given, by flag.
+ * @returns The target and deploy dependencies, or the refusal envelope.
+ */
+function pluginSyncTarget_prepare(
+  context: ChrisCommandContext,
+  source: string | undefined,
+  options: ReadonlyMap<string, string>,
+): { /** Target ChRIS. */ target: ChrisTarget; /** Deploy dependencies. */ deps: DeployDeps } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  if (source !== undefined && !PLUGIN_SOURCE.test(source)) return { envelope: envelope_error('', undefined, `chris plugin sync: ${source}: an index is owner/repo[@ref], cube:<path> or host:<path>\n`) };
+  const ref: string | undefined = options.get('--ref');
+  if (ref !== undefined && !PLUGIN_REF.test(ref)) return { envelope: envelope_error('', undefined, `chris plugin sync: --ref ${ref}: a branch, a tag or a commit\n`) };
+  const target = chrisTarget_pick(context, options.get('--on'));
+  if ('error' in target) return { envelope: envelope_error('', undefined, `chris plugin sync: ${target.error}\n`) };
+  const record: VmRecord | null = context.vms.record_read(target.vm);
+  if (record?.chris?.porter === undefined) return { envelope: envelope_error('', undefined, `chris plugin sync: ${target.vm}: no porter runs there, and plugin sync runs in porter's chell (chris deploy ${target.vm} --host <name> --porter <name>)\n`) };
+  if (vmKeyless_is(context.vms, record)) return { envelope: envelope_error('', undefined, `chris plugin sync: ${target.vm}: ${VM_KEYLESS}\n`) };
+  const refused: CommandEnvelope | null = tierRefusal_get('chris plugin sync');
+  if (refused !== null) return { envelope: refused };
+  if (context.builder === null) return { envelope: envelope_error('', undefined, 'chris plugin sync: this cloud builds nothing yet\n') };
+  return { target, deps: deployDeps_make(context, context.builder) };
+}
+
+/**
+ * Formats the closing envelope from a `chris plugin sync` apply receipt.
+ *
+ * @param target - The target VM and URL.
+ * @param plan - The plugin plan that was applied.
+ * @param line - The command line for replay notes.
+ * @param receipt - The receipt read from the apply run.
+ * @returns The envelope.
+ */
+function pluginReceipt_envelope(
+  target: ChrisTarget,
+  plan: PluginPlanRead,
+  line: string,
+  receipt: PluginApplyResult['receipt'],
+): CommandEnvelope {
+  if (receipt === undefined) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: no receipt was read\n`);
+  const summary: string = `${receipt.added} added, ${receipt.skipped} skipped, ${receipt.reported} reported, ${receipt.failed} failed`;
+  if (receipt.stopped) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: stopped: ${summary}; what was added stays, and ${line} continues from it\n`);
+  if (receipt.failed > 0) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: ${summary} from ${plan.label} (the task's log names each)\n`);
+  return envelope_ok(`${target.vm}: ${summary} from ${plan.label} at ${target.url}\n`);
 }
 
 /**
@@ -369,18 +702,10 @@ async function chrisUserMod_run(context: ChrisCommandContext, username: string, 
  * @returns The envelope.
  */
 async function chrisPlugin_run(context: ChrisCommandContext, source: string | undefined, options: ReadonlyMap<string, string>, planOnly: boolean): Promise<CommandEnvelope> {
-  if (source !== undefined && !PLUGIN_SOURCE.test(source)) return envelope_error('', undefined, `chris plugin sync: ${source}: an index is owner/repo[@ref], cube:<path> or host:<path>\n`);
+  const prepared = pluginSyncTarget_prepare(context, source, options);
+  if ('envelope' in prepared) return prepared.envelope;
+  const { target, deps } = prepared;
   const ref: string | undefined = options.get('--ref');
-  if (ref !== undefined && !PLUGIN_REF.test(ref)) return envelope_error('', undefined, `chris plugin sync: --ref ${ref}: a branch, a tag or a commit\n`);
-  const target = chrisTarget_pick(context, options.get('--on'));
-  if ('error' in target) return envelope_error('', undefined, `chris plugin sync: ${target.error}\n`);
-  const record: VmRecord | null = context.vms.record_read(target.vm);
-  if (record?.chris?.porter === undefined) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: no porter runs there, and plugin sync runs in porter's chell (chris deploy ${target.vm} --host <name> --porter <name>)\n`);
-  if (vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: ${VM_KEYLESS}\n`);
-  const refused: CommandEnvelope | null = tierRefusal_get('chris plugin sync');
-  if (refused !== null) return refused;
-  if (context.builder === null) return envelope_error('', undefined, 'chris plugin sync: this cloud builds nothing yet\n');
-  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}) };
   const ask: PluginSyncAsk = { ...(source !== undefined ? { source } : {}), ...(ref !== undefined ? { ref } : {}) };
   const line: string = `chris plugin sync${source !== undefined ? ` ${source}` : ''}${options.has('--on') ? ` --on ${target.vm}` : ''}`;
   // What the index holds against what CUBE holds, read on the VM before the question (AEGIS a-change-is-a-loop, clauses 1, 2 and 4).
@@ -391,21 +716,56 @@ async function chrisPlugin_run(context: ChrisCommandContext, source: string | un
   const plan: PluginPlanRead | undefined = planned.plan;
   if (plan === undefined) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: no plan was read\n`);
   const adds: number = pluginPlanAdds_count(plan);
-  const question: string = pluginSyncQuestion_words(target.vm, plan);
   if (adds === 0) return envelope_ok(`${target.vm}: nothing to add from ${plan.label}; ${pluginPlanStanding_words(plan)}\n`);
   if (planOnly) return envelope_ok(`chris plugin sync ${target.vm}: would add ${adds} from ${plan.label}, ${pluginPlanStanding_words(plan)}; --plan: nothing was registered\n`);
-  if (!await repl_confirm(question)) {
+  if (!await repl_confirm(pluginSyncQuestion_words(target.vm, plan))) {
     return envelope_ok(`${chalk.gray(`stopped before any plugin was registered; nothing changed on ${target.vm} (${line} plans and asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line, kept: 'nothing registered' } });
   }
   const applied: PluginApplyResult = {};
   const applyRun = await job_runFollowed(PLUGIN_JOBS.sync(target.vm), `sync plugins on ${target.vm} from ${plan.label}`, chrisPluginApplyRun_make(target.vm, target.url, plan, deps, applied));
   if ('error' in applyRun) return envelope_error('', undefined, `chris plugin sync: ${applyRun.error}\n`);
-  const receipt = applied.receipt;
-  if (receipt === undefined) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: no receipt was read\n`);
-  const summary: string = `${receipt.added} added, ${receipt.skipped} skipped, ${receipt.reported} reported, ${receipt.failed} failed`;
-  if (receipt.stopped) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: stopped: ${summary}; what was added stays, and ${line} continues from it\n`);
-  if (receipt.failed > 0) return envelope_error('', undefined, `chris plugin sync: ${target.vm}: ${summary} from ${plan.label} (the task's log names each)\n`);
-  return envelope_ok(`${target.vm}: ${summary} from ${plan.label} at ${target.url}\n`);
+  return pluginReceipt_envelope(target, plan, line, applied.receipt);
+}
+
+/**
+ * Validates the username, target VM, SSH key, secrets, and session tier for `chris passwd`.
+ *
+ * @param context - The session.
+ * @param username - The account.
+ * @param options - The options given, by flag.
+ * @returns The target VM and whether the account is the admin, or the refusal envelope.
+ */
+function passwdTarget_prepare(
+  context: ChrisCommandContext,
+  username: string,
+  options: ReadonlyMap<string, string>,
+): { /** Target ChRIS. */ target: ChrisTarget; /** Whether admin. */ admin: boolean } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  if (!USER_NAME.test(username)) return { envelope: envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`) };
+  const target = chrisTarget_pick(context, options.get('--on'));
+  if ('error' in target) return { envelope: envelope_error('', undefined, `chris passwd: ${target.error}\n`) };
+  const record: VmRecord | null = context.vms.record_read(target.vm);
+  if (record !== null && vmKeyless_is(context.vms, record)) return { envelope: envelope_error('', undefined, `chris passwd: ${target.vm}: ${VM_KEYLESS}\n`) };
+  const admin: boolean = username === CHRIS_ADMIN;
+  if (admin && secrets_read(context.vms, target.vm) === null) return { envelope: envelope_error('', undefined, `chris passwd: ${target.vm}: this host keeps no ChRIS secrets for it (chris deploy ${target.vm})\n`) };
+  const refused: CommandEnvelope | null = tierRefusal_get('chris passwd');
+  if (refused !== null) return { envelope: refused };
+  if (context.builder === null) return { envelope: envelope_error('', undefined, 'chris passwd: this cloud builds nothing yet\n') };
+  return { target, admin };
+}
+
+/**
+ * Formats the suffix describing where a changed password is kept.
+ *
+ * @param vm - The target VM.
+ * @param admin - Whether the account is the admin.
+ * @param kept - Whether the admin password was kept in the tenancy.
+ * @returns The keeping note.
+ */
+function passwdWhere_words(vm: string, admin: boolean, kept: boolean | undefined): string {
+  if (!admin) return ' (never kept)';
+  return kept === true
+    ? ' (kept on this host and in the tenancy, never shown again)'
+    : ` (kept on this host, never shown again; NOT in the tenancy: the next chris deploy ${vm} keeps it there)`;
 }
 
 /**
@@ -418,22 +778,15 @@ async function chrisPlugin_run(context: ChrisCommandContext, source: string | un
  */
 async function chrisPasswd_run(context: ChrisCommandContext, user: string | undefined, options: ReadonlyMap<string, string>): Promise<CommandEnvelope> {
   const username: string = user ?? CHRIS_ADMIN;
-  if (!USER_NAME.test(username)) return envelope_error('', undefined, `chris passwd: ${username}: a user name is 4 to 32 letters, digits or . @ + - _, not beginning with - or @\n`);
-  const target = chrisTarget_pick(context, options.get('--on'));
-  if ('error' in target) return envelope_error('', undefined, `chris passwd: ${target.error}\n`);
-  const record: VmRecord | null = context.vms.record_read(target.vm);
-  if (record !== null && vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris passwd: ${target.vm}: ${VM_KEYLESS}\n`);
-  const admin: boolean = username === CHRIS_ADMIN;
-  if (admin && secrets_read(context.vms, target.vm) === null) return envelope_error('', undefined, `chris passwd: ${target.vm}: this host keeps no ChRIS secrets for it (chris deploy ${target.vm})\n`);
-  const refused: CommandEnvelope | null = tierRefusal_get('chris passwd');
-  if (refused !== null) return refused;
-  if (context.builder === null) return envelope_error('', undefined, 'chris passwd: this cloud builds nothing yet\n');
+  const prepared = passwdTarget_prepare(context, username, options);
+  if ('envelope' in prepared) return prepared.envelope;
+  const { target, admin } = prepared;
   if (admin && !await repl_confirm(`chris passwd: ${CHRIS_ADMIN} on ${target.vm}: CUBE at ${target.url} starts again to take the new password, and is down for a minute or so. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.chrisPasswordRestart, subject: { vm: target.vm, account: username } })) {
     return envelope_ok(`${target.vm}: ${CHRIS_ADMIN}'s password not changed\n`);
   }
   const password = await newPassword_get(username, options.get('--password-file'), target.vm);
   if ('error' in password) return envelope_error('', undefined, `chris passwd: ${password.error}\n`);
-  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}), ...(context.tickMs !== undefined ? { tickMs: context.tickMs } : {}) };
+  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder as CloudBuilder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}), ...(context.tickMs !== undefined ? { tickMs: context.tickMs } : {}) };
   const result: PasswdResult = {};
   const shown: string = password.generated ? `${chalk.yellow(`the new password for ${username}, generated, shown this once: ${password.password}`)}\n` : '';
   const ran = await job_runFollowed(PASSWD_JOBS.passwd(target.vm), `change ${username}'s password on the ChRIS on ${target.vm}`, chrisPasswdRun_make(target.vm, { username, password: password.password }, deps, result));
@@ -442,8 +795,7 @@ async function chrisPasswd_run(context: ChrisCommandContext, user: string | unde
     return envelope_error('', undefined, `${shown}chris passwd: ${ran.error}${again}\n`);
   }
   if (result.answer?.kind === 'absent') return envelope_error('', undefined, `chris passwd: ${target.vm}: no account ${username} (chris user add ${username} --email <address>)\n`);
-  const where: string = !admin ? ' (never kept)' : result.kept === true ? ' (kept on this host and in the tenancy, never shown again)' : ` (kept on this host, never shown again; NOT in the tenancy: the next chris deploy ${target.vm} keeps it there)`;
-  return envelope_ok(`${shown}${target.vm}: ${username}'s password changed at ${target.url}${where}\n`);
+  return envelope_ok(`${shown}${target.vm}: ${username}'s password changed at ${target.url}${passwdWhere_words(target.vm, admin, result.kept)}\n`);
 }
 
 /**
@@ -495,6 +847,198 @@ function berthLimit_parse(option: string, word: string | undefined, shape: RegEx
 }
 
 /**
+ * Parses and validates `--berths`, `--berth-cpus`, and `--berth-memory` for `chris deploy`.
+ *
+ * @param options - The options given, by flag.
+ * @param porter - The porter hostname, or null.
+ * @returns Whether berths are enabled and their limits, or the refusal envelope.
+ */
+function berthOptions_parse(
+  options: ReadonlyMap<string, string>,
+  porter: string | null,
+): { /** Whether berths run. */ berths: boolean; /** Berth limits. */ berthLimits: BerthLimits } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  // A porter starts each person's session in a berth of its own unless the deploy says off.
+  const berthsWord: string | undefined = options.get('--berths');
+  if (berthsWord !== undefined && berthsWord !== 'on' && berthsWord !== 'off') return { envelope: envelope_error('', undefined, `chris deploy: --berths ${berthsWord}: on or off\n`) };
+  if (berthsWord === 'on' && porter === null) return { envelope: envelope_error('', undefined, 'chris deploy: --berths on needs --porter: berths are started behind porter\'s door\n') };
+  const berths: boolean = porter !== null && berthsWord !== 'off';
+  const cpus = berthLimit_parse('--berth-cpus', options.get('--berth-cpus'), BERTH_CPUS, 'a positive number of CPUs, at most two decimals', BERTH_LIMITS_DEFAULT.cpus);
+  if ('error' in cpus) return { envelope: envelope_error('', undefined, cpus.error) };
+  const memory = berthLimit_parse('--berth-memory', options.get('--berth-memory'), BERTH_MEMORY, 'a positive number of GiB, at most one decimal', BERTH_LIMITS_DEFAULT.memoryGib);
+  if ('error' in memory) return { envelope: envelope_error('', undefined, memory.error) };
+  for (const option of ['--berth-cpus', '--berth-memory']) {
+    if (options.has(option) && !berths) return { envelope: envelope_error('', undefined, `chris deploy: ${option} needs berths (a --porter, and not --berths off)\n`) };
+  }
+  return { berths, berthLimits: { cpus: cpus.value, memoryGib: memory.value } };
+}
+
+/**
+ * Resolves the requested `--profile` for `chris deploy`, refusing unknown or
+ * unbuilt profiles.
+ *
+ * @param profileName - The `--profile` option value, if given.
+ * @returns The resolved profile, or the refusal envelope.
+ */
+function deployProfile_pick(profileName: string | undefined): { /** Resolved profile. */ profile: ChrisProfile } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  const profile: ChrisProfile | undefined = profileName !== undefined && Object.hasOwn(CHRIS_PROFILES, profileName) ? CHRIS_PROFILES[profileName] : undefined;
+  if (profile !== undefined) return { profile };
+  const unbuilt: boolean = CHRIS_PROFILE_OFFERS.some((offer: ChrisProfileOffer): boolean => offer.name === profileName && !offer.built);
+  if (unbuilt) return { envelope: envelope_error('', undefined, `chris deploy: --profile ${profileName ?? ''} is not built yet; one of ${Object.keys(CHRIS_PROFILES).join(', ')}\n`) };
+  return { envelope: envelope_error('', undefined, `chris deploy: --profile ${profileName ?? '<profile>'}: one of ${Object.keys(CHRIS_PROFILES).join(', ')}\n`) };
+}
+
+/**
+ * Parses and validates the profile, host, porter, and berth options for `chris deploy`.
+ *
+ * @param options - The options given, by flag.
+ * @returns The parsed deploy options, or the refusal envelope.
+ */
+function deployOptions_parse(
+  options: ReadonlyMap<string, string>,
+): { /** Profile. */ profile: ChrisProfile; /** Public host. */ host: string | null; /** Porter host. */ porter: string | null; /** Whether berths run. */ berths: boolean; /** Berth limits. */ berthLimits: BerthLimits } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  const picked = deployProfile_pick(options.get('--profile'));
+  if ('envelope' in picked) return picked;
+  const { profile } = picked;
+  const host: string | null = options.get('--host') ?? null;
+  if (host !== null && !HOST_NAME.test(host)) return { envelope: envelope_error('', undefined, `chris deploy: --host ${host}: not a host name\n`) };
+  const porter: string | null = options.get('--porter') ?? null;
+  if (porter !== null && !HOST_NAME.test(porter)) return { envelope: envelope_error('', undefined, `chris deploy: --porter ${porter}: not a host name\n`) };
+  if (porter !== null && host === null) return { envelope: envelope_error('', undefined, `chris deploy: --porter ${porter} needs --host: porter's sessions reach CUBE by its name, both over HTTPS\n`) };
+  if (porter !== null && porter === host) return { envelope: envelope_error('', undefined, `chris deploy: --porter ${porter}: porter needs a name of its own, not CUBE's\n`) };
+  const parsedBerths = berthOptions_parse(options, porter);
+  if ('envelope' in parsedBerths) return parsedBerths;
+  return { profile, host, porter, ...parsedBerths };
+}
+
+/**
+ * Checks that the target VM is built, reachable, fits the profile floor and
+ * berth limits, and opens the required ports.
+ *
+ * @param context - The session.
+ * @param name - The VM.
+ * @param profile - The ChRIS profile.
+ * @param host - The public host, or null.
+ * @param berths - Whether berths are enabled.
+ * @param berthLimits - The berth CPU and memory limits.
+ * @returns The VM record, or the refusal envelope.
+ */
+function deployVm_validate(
+  context: ChrisCommandContext,
+  name: string,
+  profile: ChrisProfile,
+  host: string | null,
+  berths: boolean,
+  berthLimits: BerthLimits,
+): { /** Validated VM record. */ record: VmRecord } | { /** Refusal envelope. */ envelope: CommandEnvelope } {
+  const record: VmRecord | null = context.vms.record_read(name);
+  const spec = context.vms.spec_read(name);
+  if (record === null || spec === null || 'error' in spec) return { envelope: envelope_error('', undefined, `chris deploy: ${name}: no such VM (vm new declares one)\n`) };
+  if (record.built === undefined) return { envelope: envelope_error('', undefined, `chris deploy: ${name}: not built (vm build ${name})\n`) };
+  // Reaching the machine needs its own SSH key: kept in the tenancy, read into this host's cache with the VM.
+  if (vmKeyless_is(context.vms, record)) return { envelope: envelope_error('', undefined, `chris deploy: ${name}: ${VM_KEYLESS}\n`) };
+  const vmSpec: VmSpec = spec.spec;
+  const short: string[] = floor_short(profile, vmSpec);
+  if (short.length > 0) return { envelope: envelope_error('', undefined, `chris deploy: ${name} is below the ${profile.name} profile's floor: ${short.join('; ')}\n`) };
+  // A berth's CPUs are a cap on CPUs it shares with CUBE: no more than the machine has; how many berths it holds is memory alone.
+  if (berths && berthLimits.cpus > vmSpec.vcpu) return { envelope: envelope_error('', undefined, `chris deploy: --berth-cpus ${berthLimits.cpus}: ${name} has ${vmSpec.vcpu} vCPU\n`) };
+  if (berths && berthCapacity_derive({ cpus: vmSpec.vcpu, memoryGib: vmSpec.memory }, profile.floor, { limits: berthLimits, holds: null }) === 0) {
+    return { envelope: envelope_error('', undefined, `chris deploy: berths of ${berthLimits.memoryGib} GiB do not fit ${name} above the ${profile.name} profile's floor (${vmSpec.memory} GiB; the floor takes ${profile.floor.memory} GiB)\n`) };
+  }
+  const portsOk: boolean = vmSpec.open.includes(80) && (host === null || vmSpec.open.includes(443));
+  if (!portsOk) return { envelope: envelope_error('', undefined, `chris deploy: ${name} does not open ${host !== null ? '80 and 443' : '80'} (vm new ${name} --open 80,443, then vm build ${name})\n`) };
+  return { record };
+}
+
+/**
+ * Ensures the internal ChRIS, porter, and berth launcher secrets exist on the
+ * host for `chris deploy`, asking for or reading the admin password on first deploy.
+ *
+ * @param context - The session.
+ * @param name - The VM.
+ * @param options - The options given, by flag.
+ * @param porter - The porter hostname, or null.
+ * @param berths - Whether berths are enabled.
+ * @returns The secrets and the one-time generated password line, or the refusal envelope.
+ */
+async function deploySecrets_prepare(
+  context: ChrisCommandContext,
+  name: string,
+  options: ReadonlyMap<string, string>,
+  porter: string | null,
+  berths: boolean,
+): Promise<{ /** Prepared secrets. */ secrets: NonNullable<ReturnType<typeof secrets_read>>; /** Generated password line. */ shown: string } | { /** Refusal envelope. */ envelope: CommandEnvelope }> {
+  let generated: string | null = null;
+  if (secrets_read(context.vms, name) === null) {
+    const admin = await adminPassword_get(options.get('--admin-password-file'));
+    if ('error' in admin) return { envelope: envelope_error('', undefined, `chris deploy: ${admin.error}\n`) };
+    if (admin.generated) generated = admin.password;
+    secrets_ensure(context.vms, name, admin.password);
+  }
+  const kept = secrets_read(context.vms, name);
+  if (kept === null) return { envelope: envelope_error('', undefined, `chris deploy: ${name}: its secrets were not kept\n`) };
+  const withPorter = porter !== null ? porterSecret_ensure(context.vms, name, kept) : kept;
+  const secrets = berths ? launcherSecret_ensure(context.vms, name, withPorter) : withPorter;
+  const shown: string = generated !== null ? `${chalk.yellow(`the admin password for chris, generated, shown this once: ${generated}`)}\n` : '';
+  return { secrets, shown };
+}
+
+/**
+ * Points the CUBE host and optional porter host at the VM's public IP before
+ * starting the deploy job.
+ *
+ * @param context - The session.
+ * @param record - The VM's record.
+ * @param host - The public host, or null.
+ * @param porter - The porter hostname, or null.
+ * @returns The DNS lines printed, or the error message.
+ */
+async function deployDns_pointAll(
+  context: ChrisCommandContext,
+  record: VmRecord,
+  host: string | null,
+  porter: string | null,
+): Promise<{ /** DNS lines printed. */ pointed: string } | { /** Error message. */ error: string }> {
+  let pointed: string = '';
+  const address: string | undefined = record.dataOutputs?.['public_ip'];
+  if (host === null || address === undefined) return { pointed };
+  for (const each of [host, ...(porter !== null ? [porter] : [])]) {
+    const point = await dns_point(context, each, address);
+    if ('error' in point) return { error: `${pointed}chris deploy: pointing ${each}: ${point.error}\n` };
+    pointed += `${point.line}\n`;
+  }
+  return { pointed };
+}
+
+/**
+ * Checks the session tier and asks the operator to confirm a `chris deploy`
+ * plan when the plan requires confirmation.
+ *
+ * @param context - The session.
+ * @param name - The VM.
+ * @param options - The options given, by flag.
+ * @param plan - The derived deploy plan.
+ * @returns Null when confirmed, or the refusal/declined envelope.
+ */
+async function deployConfirm_ask(
+  context: ChrisCommandContext,
+  name: string,
+  options: ReadonlyMap<string, string>,
+  plan: ChrisPlan,
+): Promise<CommandEnvelope | null> {
+  const refused: CommandEnvelope | null = tierRefusal_get('chris deploy');
+  if (refused !== null) return refused;
+  // A first deploy, or a replay that restarts or changes what runs, asks first, with all of it (a-change-is-a-loop, clause 4);
+  // a first deploy's admin password is asked after the yes, so the question says what it is for.
+  const passwordNext: boolean = secrets_read(context.vms, name) === null && !options.has('--admin-password-file');
+  const question: string = `${chrisPlan_words(name, plan)}${passwordNext ? '; the admin password for chris is asked next, hidden (empty: one is generated)' : ''}. A NO changes nothing. Continue? [y/N]`;
+  if (plan.asks && !(await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.chrisDeploy, subject: { vm: name } }))) {
+    return envelope_ok(`${chalk.gray(`stopped before the deploy; nothing changed (chris deploy ${name} plans and asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `chris deploy ${name}`, kept: 'nothing made or changed' } });
+  }
+  if (context.builder === null) return envelope_error('', undefined, 'chris deploy: this cloud builds nothing yet\n');
+  return null;
+}
+
+/**
  * `chris deploy <vm> --profile <profile> …`.
  *
  * @param context - The session.
@@ -504,78 +1048,24 @@ function berthLimit_parse(option: string, word: string | undefined, shape: RegEx
  * @returns The envelope.
  */
 async function chrisDeploy_run(context: ChrisCommandContext, name: string, options: ReadonlyMap<string, string>, planOnly: boolean): Promise<CommandEnvelope> {
-  const profileName: string | undefined = options.get('--profile');
-  const profile: ChrisProfile | undefined = profileName === undefined ? undefined : CHRIS_PROFILES[profileName];
-  const unbuilt: boolean = CHRIS_PROFILE_OFFERS.some((offer: ChrisProfileOffer): boolean => offer.name === profileName && !offer.built);
-  if (profile === undefined && unbuilt) return envelope_error('', undefined, `chris deploy: --profile ${profileName ?? ''} is not built yet; one of ${Object.keys(CHRIS_PROFILES).join(', ')}\n`);
-  if (profile === undefined) return envelope_error('', undefined, `chris deploy: --profile ${profileName ?? '<profile>'}: one of ${Object.keys(CHRIS_PROFILES).join(', ')}\n`);
-  const host: string | null = options.get('--host') ?? null;
-  if (host !== null && !HOST_NAME.test(host)) return envelope_error('', undefined, `chris deploy: --host ${host}: not a host name\n`);
-  const porter: string | null = options.get('--porter') ?? null;
-  if (porter !== null && !HOST_NAME.test(porter)) return envelope_error('', undefined, `chris deploy: --porter ${porter}: not a host name\n`);
-  if (porter !== null && host === null) return envelope_error('', undefined, `chris deploy: --porter ${porter} needs --host: porter's sessions reach CUBE by its name, both over HTTPS\n`);
-  if (porter !== null && porter === host) return envelope_error('', undefined, `chris deploy: --porter ${porter}: porter needs a name of its own, not CUBE's\n`);
-  // A porter starts each person's session in a berth of its own unless the deploy says off.
-  const berthsWord: string | undefined = options.get('--berths');
-  if (berthsWord !== undefined && berthsWord !== 'on' && berthsWord !== 'off') return envelope_error('', undefined, `chris deploy: --berths ${berthsWord}: on or off\n`);
-  if (berthsWord === 'on' && porter === null) return envelope_error('', undefined, 'chris deploy: --berths on needs --porter: berths are started behind porter\'s door\n');
-  const berths: boolean = porter !== null && berthsWord !== 'off';
-  const cpus = berthLimit_parse('--berth-cpus', options.get('--berth-cpus'), BERTH_CPUS, 'a positive number of CPUs, at most two decimals', BERTH_LIMITS_DEFAULT.cpus);
-  if ('error' in cpus) return envelope_error('', undefined, cpus.error);
-  const memory = berthLimit_parse('--berth-memory', options.get('--berth-memory'), BERTH_MEMORY, 'a positive number of GiB, at most one decimal', BERTH_LIMITS_DEFAULT.memoryGib);
-  if ('error' in memory) return envelope_error('', undefined, memory.error);
-  for (const option of ['--berth-cpus', '--berth-memory']) {
-    if (options.has(option) && !berths) return envelope_error('', undefined, `chris deploy: ${option} needs berths (a --porter, and not --berths off)\n`);
-  }
-  const berthLimits: BerthLimits = { cpus: cpus.value, memoryGib: memory.value };
-  const record: VmRecord | null = context.vms.record_read(name);
-  const spec = context.vms.spec_read(name);
-  if (record === null || spec === null || 'error' in spec) return envelope_error('', undefined, `chris deploy: ${name}: no such VM (vm new declares one)\n`);
-  if (record.built === undefined) return envelope_error('', undefined, `chris deploy: ${name}: not built (vm build ${name})\n`);
-  // Reaching the machine needs its own SSH key: kept in the tenancy, read into this host's cache with the VM.
-  if (vmKeyless_is(context.vms, record)) return envelope_error('', undefined, `chris deploy: ${name}: ${VM_KEYLESS}\n`);
-  const vmSpec: VmSpec = spec.spec;
-  const short: string[] = floor_short(profile, vmSpec);
-  if (short.length > 0) return envelope_error('', undefined, `chris deploy: ${name} is below the ${profile.name} profile's floor: ${short.join('; ')}\n`);
-  // A berth's CPUs are a cap on CPUs it shares with CUBE: no more than the machine has; how many berths it holds is memory alone.
-  if (berths && berthLimits.cpus > vmSpec.vcpu) return envelope_error('', undefined, `chris deploy: --berth-cpus ${berthLimits.cpus}: ${name} has ${vmSpec.vcpu} vCPU\n`);
-  if (berths && berthCapacity_derive({ cpus: vmSpec.vcpu, memoryGib: vmSpec.memory }, profile.floor, { limits: berthLimits, holds: null }) === 0) {
-    return envelope_error('', undefined, `chris deploy: berths of ${berthLimits.memoryGib} GiB do not fit ${name} above the ${profile.name} profile's floor (${vmSpec.memory} GiB; the floor takes ${profile.floor.memory} GiB)\n`);
-  }
-  if (!vmSpec.open.includes(80) || (host !== null && !vmSpec.open.includes(443))) return envelope_error('', undefined, `chris deploy: ${name} does not open ${host !== null ? '80 and 443' : '80'} (vm new ${name} --open 80,443, then vm build ${name})\n`);
+  const parsed = deployOptions_parse(options);
+  if ('envelope' in parsed) return parsed.envelope;
+  const { profile, host, porter, berths, berthLimits } = parsed;
+  const validated = deployVm_validate(context, name, profile, host, berths, berthLimits);
+  if ('envelope' in validated) return validated.envelope;
+  const { record } = validated;
   const compute: string = options.get('--compute') ?? name;
   const plan: ChrisPlan = await chrisPlan_read(context, record, { profile: profile.name, compute, host, porter, berths, berthLimits });
   if (planOnly) return envelope_ok(`${chrisPlan_words(name, plan)}\n`, { kind: STRATUS_CHRIS_PLAN_MODEL_KIND, data: { vm: name, ...plan } });
-  const refused: CommandEnvelope | null = tierRefusal_get('chris deploy');
-  if (refused !== null) return refused;
-  // A first deploy, or a replay that restarts or changes what runs, asks first, with all of it (a-change-is-a-loop, clause 4);
-  // a first deploy's admin password is asked after the yes, so the question says what it is for.
-  const passwordNext: boolean = secrets_read(context.vms, name) === null && !options.has('--admin-password-file');
-  const question: string = `${chrisPlan_words(name, plan)}${passwordNext ? '; the admin password for chris is asked next, hidden (empty: one is generated)' : ''}. A NO changes nothing. Continue? [y/N]`;
-  if (plan.asks && !(await repl_confirm(question, { purpose: STRATUS_PROMPT_PURPOSES.chrisDeploy, subject: { vm: name } }))) return envelope_ok(`${chalk.gray(`stopped before the deploy; nothing changed (chris deploy ${name} plans and asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line: `chris deploy ${name}`, kept: 'nothing made or changed' } });
-  if (context.builder === null) return envelope_error('', undefined, 'chris deploy: this cloud builds nothing yet\n');
-  let generated: string | null = null;
-  if (secrets_read(context.vms, name) === null) {
-    const admin = await adminPassword_get(options.get('--admin-password-file'));
-    if ('error' in admin) return envelope_error('', undefined, `chris deploy: ${admin.error}\n`);
-    if (admin.generated) generated = admin.password;
-    secrets_ensure(context.vms, name, admin.password);
-  }
-  const kept = secrets_read(context.vms, name);
-  if (kept === null) return envelope_error('', undefined, `chris deploy: ${name}: its secrets were not kept\n`);
-  const withPorter = porter !== null ? porterSecret_ensure(context.vms, name, kept) : kept;
-  const secrets = berths ? launcherSecret_ensure(context.vms, name, withPorter) : withPorter;
-  const deps: DeployDeps = { store: context.vms, nets: context.nets, builder: context.builder, resolve: context.resolve, status_get: context.status_get, ...(context.remote_open !== undefined ? { remote_open: context.remote_open } : {}), ...(context.tickMs !== undefined ? { tickMs: context.tickMs } : {}) };
-  let pointed: string = '';
-  const address: string | undefined = record.dataOutputs?.['public_ip'];
-  if (host !== null && address !== undefined) {
-    for (const each of [host, ...(porter !== null ? [porter] : [])]) {
-      const point = await dns_point(context, each, address);
-      if ('error' in point) return envelope_error('', undefined, `${pointed}chris deploy: pointing ${each}: ${point.error}\n`);
-      pointed += `${point.line}\n`;
-    }
-  }
-  const shown: string = generated !== null ? `${chalk.yellow(`the admin password for chris, generated, shown this once: ${generated}`)}\n` : '';
+  const stopped: CommandEnvelope | null = await deployConfirm_ask(context, name, options, plan);
+  if (stopped !== null) return stopped;
+  const preparedSecrets = await deploySecrets_prepare(context, name, options, porter, berths);
+  if ('envelope' in preparedSecrets) return preparedSecrets.envelope;
+  const { secrets, shown } = preparedSecrets;
+  const deps: DeployDeps = deployDeps_make(context, context.builder as CloudBuilder);
+  const dns = await deployDns_pointAll(context, record, host, porter);
+  if ('error' in dns) return envelope_error('', undefined, dns.error);
+  const { pointed } = dns;
   const ran = await job_runFollowed(CHRIS_JOBS.deploy(name), `deploy ChRIS on ${name}`, chrisDeployRun_make({ vm: name, profile, compute, host, porter, berths, berthLimits, secrets }, deps));
   if ('error' in ran) return envelope_error('', undefined, `${shown}${pointed}chris deploy: ${ran.error}\n`);
   const done: VmRecord | null = context.vms.record_read(name);

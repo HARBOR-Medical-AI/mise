@@ -132,6 +132,20 @@ describe('chris plugin sync, by the chell porter runs beside CUBE', () => {
     expect((await chris_run(context, ['plugin', 'sync', "x';rm"])).renderedErr).toContain('an index is owner/repo[@ref], cube:<path> or host:<path>');
     expect((await chris_run(context, ['plugin', 'sync', '--ref', 'a b'])).renderedErr).toContain('--ref a b: a branch, a tag or a commit');
     expect((await chris_run(context, ['plugin', 'list'])).renderedErr).toContain("chris: plugin: invalid argument 'list' for <action> (valid: sync)");
+    expect((await chris_run(context, ['plugin', 'sync', '--on', 'nowhere'])).renderedErr).toBe('chris plugin sync: --on nowhere: no such VM\n');
+    vms.record_update('store', (record): void => { record.takenFrom = 'the tenancy'; if (record.chris !== undefined) record.chris.porter = 'porter.example.org'; });
+    rmSync(join(vms.folder_derive('store'), 'ssh'), { recursive: true, force: true });
+    expect((await chris_run(context, ['plugin', 'sync', '--on', 'store'])).renderedErr).toContain('the tenancy keeps no SSH key for it');
+    vms.record_update('store', (record): void => { delete record.takenFrom; });
+    vms.key_ensure('store');
+    expect((await chris_run({ ...context, builder: null }, ['plugin', 'sync', '--on', 'store'])).renderedErr).toBe('chris plugin sync: this cloud builds nothing yet\n');
+    // Stopped or failed plugin sync receipt:
+    const stoppedRemote: VmRemote = { run: async (_l, _i, w) => { const s = 'stratus-sync chell 5.20.0\nstratus-sync indexed 1\nstratus-sync label l\nstratus-sync source s\nstratus-sync computes c\nstratus-sync entries.group add\nstratus-sync entries.name pl-a\nStopped: 1 added, 0 skipped, 0 reported, 0 failed.\n'; w?.(s); return { code: 0, stdout: s, stderr: '' }; } };
+    surface.answers = ['y'];
+    expect((await chris_run({ ...context, remote_open: async () => stoppedRemote }, ['plugin', 'sync', '--on', 'store'])).renderedErr).toContain('stopped: 1 added, 0 skipped, 0 reported, 0 failed; what was added stays');
+    const failedRemote: VmRemote = { run: async (_l, _i, w) => { const s = 'stratus-sync chell 5.20.0\nstratus-sync indexed 1\nstratus-sync label l\nstratus-sync source s\nstratus-sync computes c\nstratus-sync entries.group add\nstratus-sync entries.name pl-a\n0 added, 0 skipped, 0 reported, 1 failed.\n'; w?.(s); return { code: 0, stdout: s, stderr: '' }; } };
+    surface.answers = ['y'];
+    expect((await chris_run({ ...context, remote_open: async () => failedRemote }, ['plugin', 'sync', '--on', 'store'])).renderedErr).toContain('0 added, 0 skipped, 0 reported, 1 failed from l');
     expect(vm.syncs).toEqual([]);
   });
 

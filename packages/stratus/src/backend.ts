@@ -220,6 +220,51 @@ export function keptStores_settle(stores: ReadonlyArray<KeptFolders<NamedRecord>
 }
 
 /**
+ * The command context `stratusCommands_make` takes, built from the backend's
+ * options and stores.
+ *
+ * @param options - The backend's options.
+ * @param session - The session.
+ * @param clusters - The cluster tree.
+ * @param store - Where the clusters are kept.
+ * @param nets - Where the networks are kept.
+ * @param vms - Where the VMs are kept.
+ * @param library - The script library.
+ * @param deps - The cluster build's deps, or null.
+ * @returns The command context.
+ */
+function commandContext_make(
+  options: StratusBackendOptions,
+  session: StratusSession,
+  clusters: ClusterTree,
+  store: ClusterStore,
+  nets: NetStore,
+  vms: VmStore,
+  library: ScriptLibrary,
+  deps: BuildDeps | null,
+): Parameters<typeof stratusCommands_make>[0] {
+  const region = (): string | null => session.region;
+  const clustersPath = (): string => `${session.tenancyPath}/clusters`;
+  const builder = options.builder ?? null;
+  return {
+    clusters, driver: options.driver, region, clustersPath,
+    cache: new AnswerCache(CAPACITY_CACHE_LIFE_MS),
+    net: { store: nets, driver: options.driver, builder, region, clientCidr_read: options.clientCidr_read ?? ((): Promise<string> => clientCidr_read()) },
+    vm: { store: vms, nets, driver: options.driver, builder, region, ...(options.chrisReach?.remote_open !== undefined ? { remote_open: options.chrisReach.remote_open } : {}) },
+    chris: {
+      vms, nets, builder,
+      ...(options.chrisReach ?? { resolve: publicAddresses_resolve, nameservers_get: publicNameservers_get, registrar: goDaddy_make(), status_get: urlStatus_get, http_get: httpGet_default }),
+    },
+    scripts: { library },
+    build: {
+      clusters, store, driver: options.driver, region, deps, clustersPath, builder, baseDomain: options.baseDomain ?? null,
+      ...(options.account !== undefined ? { account: options.account } : {}),
+      ...(options.verifyReach !== undefined ? { verifyReach: options.verifyReach } : {}),
+    },
+  };
+}
+
+/**
  * Makes the stratus backend over a driver.
  *
  * @param options - The driver and the session's settings.
@@ -238,19 +283,10 @@ export function stratusBackend_make(options: StratusBackendOptions): StratusBack
     manifests: shippedManifests_read(),
   });
   const tenancy: TenancyProvider = new TenancyProvider({ driver: options.driver, cache: new AnswerCache(options.cacheLifeMs), region: (): string | null => session.region, clusters });
-  const region = (): string | null => session.region;
   const nets: NetStore = options.nets ?? new NetStore(netsRoot_derive());
   const vms: VmStore = options.vms ?? new VmStore(vmsRoot_derive());
   const library: ScriptLibrary = options.library ?? new ScriptLibrary(options.configDir ?? configDir_default());
-  commands_register(stratusCommands_make({
-    clusters, driver: options.driver, region, clustersPath: (): string => `${session.tenancyPath}/clusters`,
-    cache: new AnswerCache(CAPACITY_CACHE_LIFE_MS),
-    net: { store: nets, driver: options.driver, builder: options.builder ?? null, region, clientCidr_read: options.clientCidr_read ?? ((): Promise<string> => clientCidr_read()) },
-    vm: { store: vms, nets, driver: options.driver, builder: options.builder ?? null, region, ...(options.chrisReach?.remote_open !== undefined ? { remote_open: options.chrisReach.remote_open } : {}) },
-    chris: { vms, nets, builder: options.builder ?? null, ...(options.chrisReach ?? { resolve: publicAddresses_resolve, nameservers_get: publicNameservers_get, registrar: goDaddy_make(), status_get: urlStatus_get, http_get: httpGet_default }) },
-    scripts: { library },
-    build: { clusters, store, driver: options.driver, region, deps, clustersPath: (): string => `${session.tenancyPath}/clusters`, builder: options.builder ?? null, baseDomain: options.baseDomain ?? null, ...(options.account !== undefined ? { account: options.account } : {}), ...(options.verifyReach !== undefined ? { verifyReach: options.verifyReach } : {}) },
-  }), 'backend');
+  commands_register(stratusCommands_make(commandContext_make(options, session, clusters, store, nets, vms, library, deps)), 'backend');
   const dispatcher: VFSDispatcher = new VFSDispatcher();
   dispatcher.provider_register(tenancy);
   // The library of scripts, beside the tenancy: `play` and the script screen read one path.

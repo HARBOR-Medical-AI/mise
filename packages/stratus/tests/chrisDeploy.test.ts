@@ -186,7 +186,25 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
 
   it('refuses an unknown profile, a VM not declared, and a VM below the floor', async () => {
     expect((await chris_run(context, ['deploy', 'store', '--profile', 'huge'])).renderedErr).toContain('--profile huge: one of minimal');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'constructor'])).renderedErr).toContain('--profile constructor: one of minimal');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'complete'])).renderedErr).toContain('--profile complete is not built yet; one of minimal');
+    expect((await chris_run(context, ['deploy', 'store'])).renderedErr).toContain('--profile <profile>: one of minimal');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal', '--host', 'bad_host'])).renderedErr).toBe('chris deploy: --host bad_host: not a host name\n');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal', '--host', 'cube.example.org', '--porter', 'bad_porter'])).renderedErr).toBe('chris deploy: --porter bad_porter: not a host name\n');
     expect((await chris_run(context, ['deploy', 'nowhere', '--profile', 'minimal'])).renderedErr).toContain('nowhere: no such VM');
+    await vm_run(vmContext, ['new', 'store', '--open', 'none']);
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: store does not open 80 (vm new store --open 80,443, then vm build store)\n');
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal', '--host', 'cube.example.org'])).renderedErr).toBe('chris deploy: store does not open 80 and 443 (vm new store --open 80,443, then vm build store)\n');
+    await vm_run(vmContext, ['new', 'store', '--open', '80,443']);
+    vms.record_update('store', (rec): void => { delete rec.built; });
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: store: not built (vm build store)\n');
+    vms.record_update('store', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; rec.takenFrom = 'the tenancy'; });
+    rmSync(join(vms.folder_derive('store'), 'ssh'), { recursive: true, force: true });
+    expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toContain('the tenancy keeps no SSH key for it');
+    vms.record_update('store', (rec): void => { delete rec.takenFrom; });
+    vms.key_ensure('store');
+    surface.answers = ['y'];
+    expect((await chris_run({ ...context, builder: null }, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: this cloud builds nothing yet\n');
     await vm_run(vmContext, ['new', 'store', '--memory', '2']);
     expect((await chris_run(context, ['deploy', 'store', '--profile', 'minimal'])).renderedErr).toContain('below the minimal profile\'s floor: 2 GiB, 2 short of 4');
   });
@@ -389,6 +407,26 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--on', 'blt'])).renderedErr).toContain('--on blt: no ChRIS deployed there');
     vms.record_update('blt', (record): void => { record.chris = { profile: 'complete', compute: 'blt', host: null, url: 'http://203.0.113.11/api/v1/', deployed: 'now' }; });
     expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org'])).renderedErr).toContain('stratus runs 2 ChRIS (blt, store); say which with --on');
+    expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--groups', 'bad group', '--on', 'store'])).renderedErr).toContain('bad group is not a group name');
+    expect((await chris_run({ ...context, builder: null }, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--on', 'store'])).renderedErr).toBe('chris user add: this cloud builds nothing yet\n');
+    surface.answers = ['y', 'short'];
+    expect((await chris_run(context, ['user', 'add', 'jorge', '--email', 'jorge@example.org', '--on', 'store'])).renderedErr).toBe('chris user add: the password is shorter than eight characters\n');
+    expect((await chris_run(context, ['user', 'mod', 'jorge', '--password-file', '/x'])).renderedErr).toBe('chris user mod: --password-file: unknown option (--email, --groups, --on): chris passwd changes a password\n');
+    expect((await chris_run(context, ['user', 'mod', 'jo', '--email', 'j@example.org'])).renderedErr).toContain('a user name is 4 to 32');
+    expect((await chris_run(context, ['user', 'mod', 'jorge', '--email', 'bad'])).renderedErr).toBe('chris user mod: --email bad: not an email address\n');
+    expect((await chris_run(context, ['user', 'mod', 'jorge', '--groups', 'bad group'])).renderedErr).toContain('bad group is not a group name');
+    expect((await chris_run(context, ['user', 'mod', 'jorge', '--email', 'j@example.org'])).renderedErr).toContain('stratus runs 2 ChRIS');
+    expect((await chris_run({ ...context, builder: null }, ['user', 'mod', 'jorge', '--email', 'j@example.org', '--on', 'store'])).renderedErr).toBe('chris user mod: this cloud builds nothing yet\n');
+    expect((await chris_run(context, ['passwd', 'jorge'])).renderedErr).toContain('stratus runs 2 ChRIS');
+    expect((await chris_run({ ...context, builder: null }, ['passwd', 'jorge', '--on', 'store'])).renderedErr).toBe('chris passwd: this cloud builds nothing yet\n');
+    expect((await chris_run(context, ['passwd', 'chris', '--on', 'blt'])).renderedErr).toBe('chris passwd: blt: this host keeps no ChRIS secrets for it (chris deploy blt)\n');
+    expect(plain((await chris_run(context, ['status', 'nowhere'])).rendered)).toBe('no ChRIS deployed: chris deploy <vm> --profile minimal puts one on a built VM\n');
+    await vm_run(vmContext, ['new', 'barevm', '--net', 'scratch', '--open', '80,443', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--os', 'ubuntu-26.04']);
+    expect(plain((await chris_run(context, ['status', 'barevm'])).rendered)).toBe('barevm  no ChRIS\n');
+    const downLive: ChrisCommandContext = { ...context, http_get: async () => null };
+    expect(plain((await chris_run(downLive, ['status', 'store'])).rendered)).toContain('CUBE does not answer');
+    const badAdminLive: ChrisCommandContext = { ...context, http_get: async (url) => url.endsWith('/api/v1/') ? { status: 401, body: null } : null };
+    expect(plain((await chris_run(badAdminLive, ['status', 'store'])).rendered)).toContain('chris does not sign in');
     expect(vm.made).toEqual([]);
   });
 
@@ -858,6 +896,65 @@ describe('chris deploy, over the fake cloud and a fake VM', () => {
     // With a host whose DNS has not caught up, the deploy is ready to resume.
     vms.record_update('store', (record): void => { if (record.chris !== undefined) { record.chris.host = 'cube.example.org'; record.chris.dns = 'waiting'; } delete record.declared; });
     expect(await read('chris deploy store --profile minimal --compute NERC --host cube.example.org')).toBe('ready (waiting on DNS for cube.example.org; a replay resumes there)');
+    // Additional lineStatus branches for net, vm, and chris (including unknown and constructor verbs):
+    expect(await read('net')).toBe('—');
+    expect(await read('net constructor scratch')).toBe('—');
+    expect(await read('net new scratch')).toBe('ready (--cidr <range> is needed)');
+    expect(await read('net new scratch --cidr 10.0.0.0/8')).toBe('ready (--cidr 10.0.0.0/8: a network is /16 to /24)');
+    context.nets.record_update('scratch', (rec): void => { rec.declared = '2099-01-01T00:00:00Z'; });
+    expect(await read('net build scratch')).toBe('changed (declared again since it was built)');
+    context.nets.record_update('scratch', (rec): void => { delete rec.built; });
+    expect(await read('net build scratch')).toBe('ready');
+    context.nets.record_update('scratch', (rec): void => { rec.gone = '2026-11-01T00:00:00Z'; });
+    expect(await read('net build scratch')).toBe('ready (torn down; a build brings it back)');
+    context.nets.record_update('scratch', (rec): void => { delete rec.gone; rec.built = '2026-11-01T00:00:00Z'; delete rec.declared; });
+    expect(await read('vm')).toBe('—');
+    expect(await read('vm constructor store')).toBe('—');
+    expect(await read('vm new store --unknown')).toBe('ready');
+    expect(await read('vm new store --disk 10')).toBe('ready (--disk 10: a whole number from 50 to 32768)');
+    expect(await read('vm new blt2 --net scratch --vcpu 2 --memory 8 --disk 50 --data 50 --os ubuntu-26.04')).toBe('ready');
+    expect(await read('vm new store --net scratch --open 80,443 --vcpu 4 --memory 16 --disk 50 --data 50 --os ubuntu-26.04')).toBe('changed (vcpu 2 → 4)');
+    expect(await read('vm protect nowhere on')).toBe('not yet (nowhere: not declared (vm new nowhere))');
+    expect(await read('vm protect store invalid')).toBe('—');
+    expect(await read('vm protect store on')).toMatch(/^done \(protected /);
+    expect(await read('vm teardown nowhere')).toBe('not yet (nowhere: not declared (vm new nowhere))');
+    expect(await read('vm teardown store --all')).toMatch(/^not yet \(its machine and data stand/);
+    vms.record_update('store', (rec): void => { delete rec.stands; delete rec.lockKept; delete rec.protectedAt; rec.protected = false; });
+    expect(await read('vm protect store on')).toMatch(/^ready \(unprotected now \(this host only, set .* UTC\); this line locks it\)$/);
+    vms.record_update('store', (rec): void => { delete rec.built; delete rec.dataOutputs; });
+    expect(await read('vm teardown store --all')).toBe('done (nothing of it stands)');
+    vms.record_update('store', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; rec.declared = '2026-11-02T00:00:00Z'; rec.builtSpec = vms.spec_read('store') && 'spec' in vms.spec_read('store')! ? (vms.spec_read('store') as { spec: never }).spec : undefined; });
+    expect(await read('vm build store')).toBe('done (built 2026-11-01; declared again unchanged)');
+    const origVmRecordRead = vms.record_read.bind(vms);
+    vms.record_read = ((name: string) => {
+      const rec = origVmRecordRead(name);
+      return rec === null ? null : { ...rec, builtSpec: undefined, stands: undefined, built: 100 as unknown as string, declared: 200 as unknown as string };
+    }) as typeof vms.record_read;
+    expect(await read('vm build store')).toBe('changed (declared again since it was built; the build plans and asks)');
+    vms.record_read = origVmRecordRead;
+    vms.record_update('store', (rec): void => { delete rec.built; });
+    expect(await read('vm build store')).toBe('ready');
+    vms.record_update('store', (rec): void => { rec.machineGone = '2026-11-01T00:00:00Z'; });
+    expect(await read('vm build store')).toBe('ready (its machine is torn down; a build brings it back over its data)');
+    vms.record_update('store', (rec): void => { rec.gone = '2026-11-01T00:00:00Z'; });
+    expect(await read('vm build store')).toBe('ready (torn down; a build makes it anew)');
+    context.nets.record_update('scratch', (rec): void => { delete rec.built; });
+    expect(await read('vm build store')).toBe('not yet (the network scratch is not built (net build scratch))');
+    context.nets.record_update('scratch', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; });
+    expect(await read('chris deploy')).toBe('—');
+    expect(await read('chris constructor')).toBe('—');
+    expect(await read('chris deploy blt --profile minimal')).toBe('not yet (blt: not declared (vm new blt))');
+    expect(await read('chris deploy store --profile minimal')).toBe('not yet (store: not built (vm build store))');
+    vms.record_update('store', (rec): void => { delete rec.gone; delete rec.machineGone; rec.built = '2026-11-01T00:00:00Z'; });
+    expect(await read('chris deploy store --unknown')).toBe('ready');
+    expect(await read('chris user add')).toBe('ready (asks CUBE when it runs; a name already there is left as it is)');
+    await vm_run(vmContext, ['new', 'blt', '--net', 'scratch', '--open', '80,443', '--vcpu', '2', '--memory', '8', '--disk', '50', '--data', '50', '--os', 'ubuntu-26.04']);
+    vms.record_update('blt', (rec): void => { rec.chris = { profile: 'minimal', compute: 'blt', host: null, url: 'http://x', deployed: '2026-11-01T00:00:00Z' }; });
+    expect(await read('chris user add jorge --email j@example.org')).toBe('ready (stratus runs 2 ChRIS; the line needs --on)');
+    expect(await read('chris plugin sync')).toBe('ready (stratus runs 2 ChRIS; the line needs --on)');
+    vms.record_update('store', (rec): void => { delete rec.chris; });
+    vms.record_update('blt', (rec): void => { delete rec.chris; });
+    expect(await read('chris plugin sync')).toBe('not yet (no ChRIS deployed (chris deploy))');
   });
 
   it('names the task running a line now beside its state, and only that line\'s', async () => {

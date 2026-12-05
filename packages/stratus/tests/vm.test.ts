@@ -854,6 +854,71 @@ describe('vm, over the fake cloud', () => {
 
   it('refuses a verb it does not have, by name', async () => {
     expect((await vm_run(context, ['restart', 'store'])).renderedErr).toContain("vm: unexpected operand 'store'");
+    expect(plain((await vm_run(context, ['constructor'])).rendered)).toContain('no VMs here or in the tenancy');
+    expect((await vm_run(context, ['BadVerb'])).renderedErr).toContain('not a verb');
+    expect(plain((await vm_run({ ...context, region: () => null }, ['status'])).rendered)).toContain('the tenancy was not searched for VMs (not connected)');
+    expect(plain((await vm_run(context, ['status'])).rendered)).toBe('no VMs here or in the tenancy: vm new <name> --net <network> --vcpu … declares one\n');
+    expect((await vm_run(context, ['new', 'store', '--vcpu', '2'])).renderedErr).toBe('vm new: --net <network> is needed (net new declares one)\n');
+    expect((await vm_run({ ...context, region: () => null }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe("vm new: not connected: the region a VM is built in is the session's\n");
+    const errDriver = { ...context.driver, instances_find: async (): Promise<never> => { throw new Error('search err'); } } as unknown as CloudDriver;
+    expect((await vm_run({ ...context, driver: errDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe('vm new: store: the tenancy was not searched (search err): refusing, a VM by that name may already run\n');
+    const strErrDriver = { ...context.driver, instances_find: async (): Promise<never> => { throw 'raw search err'; } } as unknown as CloudDriver;
+    expect((await vm_run({ ...context, driver: strErrDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toBe('vm new: store: the tenancy was not searched (raw search err): refusing, a VM by that name may already run\n');
+    expect(plain((await vm_run({ ...context, driver: errDriver }, ['status'])).rendered)).toContain('the tenancy was not searched for VMs (search err)');
+    expect(plain((await vm_run({ ...context, driver: strErrDriver }, ['status'])).rendered)).toContain('the tenancy was not searched for VMs (raw search err)');
+    const untaggedCollisionDriver = {
+      ...context.driver,
+      instances_find: async () => [{ name: 'store', id: 'i-1', state: 'running', region: 'us-ashburn-1', created: '', tags: {}, raw: {}, shape: 'VM.Standard.E5.Flex', zone: 'AD-1', ips: ['10.0.0.2'], vcpus: 2, memoryGib: 8 }],
+      stacks_find: async () => [],
+    } as unknown as CloudDriver;
+    expect((await vm_run({ ...context, driver: untaggedCollisionDriver }, ['new', 'store', ...STORE_LINE])).renderedErr).toContain('the tenancy already runs a VM by that name (made outside stratus)');
+    await vm_run(context, ['new', 'store', ...STORE_LINE]);
+    expect((await vm_run(context, ['status', 'nope'])).renderedErr).toBe('vm: nope: no such VM (store)\n');
+    expect(plain((await vm_run(context, ['status'])).rendered)).toContain('store  declared');
+    // A kept teardown record with started and no steps reports machine and data as not done:
+    store.record_update('store', (rec): void => { rec.teardown = { started: '2026-11-01T00:00:00Z' } as unknown as NonNullable<VmRecord['teardown']>; });
+    const statusWithTeardown = await vm_run(context, ['status']);
+    expect((statusWithTeardown.model as { data: { vms: Array<{ teardown: { steps: Array<{ name: string; state: string }> } }> } }).data.vms[0]?.teardown.steps).toEqual([
+      { name: 'machine', state: 'not done', started: null, ended: null, note: null },
+      { name: 'data', state: 'not done', started: null, ended: null, note: null },
+    ]);
+    store.record_update('store', (rec): void => { delete rec.teardown; });
+    const badSpecStore = Object.assign(Object.create(store) as VmStore, { spec_read: () => ({ error: 'bad yaml' }) });
+    expect(plain((await vm_run({ ...context, store: badSpecStore }, ['status'])).rendered)).toContain('spec.yaml does not read');
+    expect(plain((await vm_run({ ...context, store: badSpecStore }, ['cost'])).rendered)).toContain('its spec cannot be read');
+    // Unpriced cost change and runs not priced:
+    const unpricedDriver = { ...context.driver, prices_list: async (): Promise<never> => { throw new Error('no prices'); } } as unknown as CloudDriver;
+    expect(plain((await vm_run({ ...context, driver: unpricedDriver }, ['cost', 'store', '--memory', '16'])).rendered)).toContain('not priced');
+    store.record_update('store', (rec): void => { rec.stands = { vcpu: 2, memory: 8, disk: 50, data: 50, open: [], backup: 'daily', os: 'ubuntu-26.04', at: '2026-11-01T12:00:00Z' }; });
+    expect(plain((await vm_run({ ...context, driver: unpricedDriver, region: () => null }, ['cost'])).rendered)).toContain('; runs not priced (read from the tenancy 12:00 UTC)');
+    expect(plain((await vm_run({ ...context, region: () => null }, ['status'])).rendered)).toContain('open none');
+    expect((await vm_run(context, ['build', 'nope'])).renderedErr).toContain('nope: no such VM');
+    expect((await vm_run({ ...context, builder: null }, ['build', 'store'])).renderedErr).toBe('vm build: this cloud builds nothing yet\n');
+    expect((await vm_run(context, ['teardown', 'nope'])).renderedErr).toContain('nope: no such VM');
+    expect(plain((await vm_run(context, ['teardown', 'store', '--all'])).rendered)).toBe('store: nothing of it is built\n');
+    expect(plain((await vm_run(context, ['teardown', 'store'])).rendered)).toBe('store: nothing of it but its kept data is built (vm teardown --all takes that)\n');
+    // Shell error paths:
+    (surface.capabilities as { engineProcesses?: boolean }).engineProcesses = true;
+    expect((await vm_run(context, ['shell', 'nope'])).renderedErr).toContain('nope: no such VM');
+    expect((await vm_run(context, ['shell', 'store'])).renderedErr).toBe('vm shell: store: not built (vm build store)\n');
+    store.record_update('store', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; rec.machineOutputs = { private_ip: '10.40.0.10' }; });
+    expect((await vm_run({ ...context, builder: null }, ['shell', 'store'])).renderedErr).toBe("vm shell: the session's cloud opens no shell sessions\n");
+    nets.record_update('scratch', (rec): void => { rec.outputs = {}; });
+    expect((await vm_run(context, ['shell', 'store'])).renderedErr).toBe('vm shell: store: the network scratch has no bastion\n');
+    nets.record_update('scratch', (rec): void => { delete rec.built; });
+    expect((await vm_run(context, ['shell', 'store'])).renderedErr).toContain('the network scratch is not built');
+    nets.record_update('scratch', (rec): void => { rec.built = '2026-11-01T00:00:00Z'; rec.outputs = { bastion_id: 'b-1' }; });
+    const badShellBuilder = Object.assign(Object.create(context.builder) as FakeCloudBuilder, { shellSession_open: async (): Promise<never> => { throw new Error('bastion err'); } });
+    expect((await vm_run({ ...context, builder: badShellBuilder }, ['shell', 'store'])).renderedErr).toBe('vm shell: store: bastion err\n');
+    // Teardown decline & empty answer & data-loss warning on vm new:
+    store.record_update('store', (rec): void => { rec.dataOutputs = { public_ip: '203.0.113.10' }; rec.machineStackRef = 's-m'; rec.dataStackRef = 's-d'; rec.protected = false; });
+    expect(plain((await vm_run(context, ['new', 'store', '--data', '100'])).rendered)).toContain('data 50 → 100');
+    expect(plain((await vm_run(context, ['new', 'store', '--data', '50'])).rendered)).toContain('the build refuses this unless --allow-alter: it makes a new, empty data volume');
+    surface.answers = ['n'];
+    expect(plain((await vm_run(context, ['teardown', 'store'])).rendered)).toBe('nothing removed\n');
+    surface.answers = [''];
+    expect(plain((await vm_run(context, ['teardown', 'store', '--all'])).rendered)).toBe('nothing typed: nothing removed\n');
+    expect((await vm_run({ ...context, builder: null }, ['teardown', 'store'])).renderedErr).toBe('vm teardown: this cloud builds nothing yet\n');
   });
 });
 

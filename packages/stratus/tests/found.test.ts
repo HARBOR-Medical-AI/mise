@@ -217,6 +217,14 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     expect(record?.protected).toBe(false);
     expect(record?.gone).toBeDefined();
     expect(world.stacks.has(QUAY_STACK)).toBe(false);
+    // Already torn down, and region offline or search error on teardown:
+    const emptyDriver = new FakeDriver(cloud_make({ containers: fakeCloud_sample().containers, stacks: [] }));
+    expect(ansi_strip((await cluster_run(context_make(emptyDriver), ['teardown', 'quay'])).rendered)).toContain('quay: already torn down');
+    expect(ansi_strip((await cluster_run({ ...context, region: () => null, build: { ...context.build!, region: () => null } }, ['teardown', 'quay'])).rendered)).toContain('quay: already torn down');
+    expect((await cluster_run({ ...context, region: () => null, build: { ...context.build!, region: () => null } }, ['teardown', 'nope'])).renderedErr).toBe('cluster teardown: nope: no such cluster\n');
+    expect((await cluster_run({ ...context, build: { ...context.build!, builder: null } }, ['teardown', 'quay'])).renderedErr).toBe('cluster teardown: this cloud cannot tear a cluster down yet\n');
+    const throwingDriver = { ...context.driver, clusters_find: async (): Promise<never> => { throw new Error('boom'); } } as unknown as CloudDriver;
+    expect((await cluster_run(context_make(throwingDriver), ['teardown', 'nope'])).renderedErr).toBe('cluster teardown: nope: the tenancy was not searched: boom\n');
   });
 
   it('cluster adopt <name> keeps the found cluster here from what its stack says, and the build verbs then answer', async () => {
@@ -244,6 +252,16 @@ describe('a session over a tenancy holding a cluster it keeps nothing of', () =>
     expect(preflight).toMatchObject({ state: 'unknown', evidence: 'the cloud does not say; verify to know' });
     expect((await cluster_run(context, ['adopt', 'quay'])).rendered).toBe(`quay: already adopted; its stack is ${QUAY_STACK}\n`);
     expect((await cluster_run(context, ['adopt', 'nope'])).renderedErr).toBe('cluster adopt: nope: nothing in the tenancy is tagged mise-cluster=nope\n');
+    expect((await cluster_run(context, ['adopt', 'BadName'])).renderedErr).toBe("cluster adopt: BadName: a cluster's name is a DNS label\n");
+    expect((await cluster_run({ ...context, region: () => null, build: { ...context.build!, region: () => null } }, ['adopt', 'x'])).renderedErr).toBe('cluster adopt: not connected: the tenancy cannot be searched\n');
+    store.create({ name: 'built-one', created: 'now', region: REGION, baseDomain: 'b', steps: {}, ids: {} }, SPEC_DEFAULT);
+    expect((await cluster_run(context, ['adopt', 'built-one'])).renderedErr).toBe('cluster adopt: built-one: a cluster of that name was built here\n');
+    const badFindDriver = { ...context.driver, clusters_find: async (): Promise<never> => { throw new Error('search err'); } } as unknown as CloudDriver;
+    expect((await cluster_run(context_make(badFindDriver), ['adopt', 'x'])).renderedErr).toBe('cluster adopt: the tenancy was not searched: search err\n');
+    const badStackBuilder = Object.assign(Object.create(builder) as FakeCloudBuilder, { stack_describe: async (): Promise<never> => { throw new Error('stack err'); } });
+    world.stacks.set('s-2', { state: 'active', compartmentId: QUAY_COMPARTMENT, baseDomain: 'oci.example.org', spec });
+    const withStack2 = new FakeDriver(cloud_make({ stacks: [stack_make('quay2', 's-2', QUAY_COMPARTMENT)] }));
+    expect((await cluster_run({ ...context_make(withStack2), build: { ...context_make(withStack2).build!, builder: badStackBuilder } }, ['adopt', 'quay2'])).renderedErr).toBe('cluster adopt: quay2: its stack s-2 could not be read: stack err\n');
   });
 
   it('a cluster kept here stands in for the one found under its name', async () => {

@@ -87,7 +87,7 @@ describe('stratusBackend_make', () => {
     await expect(files.write!('/net/oci/fnndsc/clusters/x.mise', Buffer.from('x'))).rejects.toThrow('cannot write /net/oci/fnndsc/clusters/x.mise: the substrate is read-only here: a cluster changes through cluster');
   });
 
-  it('resumes a cluster\'s build only over a cloud with its build half and an installer, and only for a record naming its cluster', () => {
+  it('resumes a cluster\'s build only over a cloud with its build half and an installer, and only for a record naming its cluster', async () => {
     const configDir = mkdtempSync(path.join(tmpdir(), 'stratus-backend-'));
     const store = new ClusterStore(path.join(configDir, 'clusters'));
     const library = new ScriptLibrary(configDir, path.join(configDir, 'state', 'scripts'));
@@ -101,6 +101,39 @@ describe('stratusBackend_make', () => {
     expect(resume?.(record({}))).toBeNull();
     const reading = stratusBackend_make({ ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store, library, builder: new FakeCloudBuilder(world) });
     expect(reading.backend.jobs?.[0]?.resume?.(record({ cluster: 'c' }))).toBeNull();
+    const withOptions = stratusBackend_make({
+      ...keptRoots_isolate(), driver: new FakeDriver(fakeCloud_sample()), configDir, store, library,
+      chrisReach: { remote_open: async (): Promise<never> => { throw new Error('unused'); }, resolve: async () => [], nameservers_get: async () => [], registrar: null, status_get: async () => null },
+      account: { path: '/tmp/a', present: (): boolean => true, keep: (): void => undefined },
+      verifyReach: { kube_make: (): never => { throw new Error('unused'); }, resolve: async () => [], https_status: async () => 200, probeTimeoutMs: 1, pollMs: 1 },
+    });
+    expect(withOptions.backend.id).toBe('stratus');
+    const savedState = process.env['XDG_STATE_HOME'];
+    const savedConfig = process.env['XDG_CONFIG_HOME'];
+    try {
+      process.env['XDG_CONFIG_HOME'] = '\0invalid';
+      // When chrisReach is supplied, stratusBackend_make does not call goDaddy_make() or probe XDG_CONFIG_HOME.
+      const withReach = stratusBackend_make({
+        ...keptRoots_isolate(),
+        configDir,
+        driver: new FakeDriver(fakeCloud_sample()),
+        chrisReach: {
+          resolve: async () => [],
+          nameservers_get: async () => [],
+          registrar: null,
+          status_get: async () => 200,
+        },
+      });
+      expect(withReach.backend.id).toBe('stratus');
+      process.env['XDG_STATE_HOME'] = path.join(configDir, 'xdg-state');
+      process.env['XDG_CONFIG_HOME'] = path.join(configDir, 'xdg-config');
+      const defaults = stratusBackend_make({ driver: new FakeDriver(fakeCloud_sample()) });
+      const listing = await defaults.backend.vfs!.dispatcher.list('/scripts');
+      expect(listing.ok && listing.value[0]?.owner).toBe('disconnected');
+    } finally {
+      if (savedState === undefined) delete process.env['XDG_STATE_HOME']; else process.env['XDG_STATE_HOME'] = savedState;
+      if (savedConfig === undefined) delete process.env['XDG_CONFIG_HOME']; else process.env['XDG_CONFIG_HOME'] = savedConfig;
+    }
   });
 
   it('prompts as disconnected when the credential does not work', async () => {
