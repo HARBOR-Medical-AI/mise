@@ -13,6 +13,7 @@ const mockListCache = {
   cache_get: jest.fn(),
   cache_set: jest.fn(),
   cache_invalidate: jest.fn(),
+  stamp_take: jest.fn<() => number | undefined>(() => undefined),
 };
 
 const mockFeedTagsByFeed = jest.fn(async (): Promise<{ ok: boolean; value?: Map<number, string[]> }> => ({ ok: true, value: new Map() }));
@@ -116,9 +117,11 @@ const mockVfsDispatcher = {
   provider_get: jest.fn().mockReturnValue({ prefix: '/' })
 };
 
+const mockLogicalPathResolve = jest.fn(async (p: string): Promise<{ ok: boolean; value: string }> => ({ ok: true, value: p }));
 jest.unstable_mockModule('@fnndsc/salsa', () => ({
   plugins_listAll: mockPlugins_listAll,
   vfsDispatcher: mockVfsDispatcher,
+  logicalPath_resolve: mockLogicalPathResolve,
   pathMapper_get: () => ({ blindParents_take: mockBlindParentsTake }),
   context_getSingle: jest.fn(() => ({
     user: 'testuser',
@@ -530,6 +533,47 @@ describe('VFS', () => {
         { human: true },
         LISTING_LOOK_PLAIN,
       );
+    });
+  });
+
+  describe('alias cache invalidation during cold list()', () => {
+    it('does not cache stale entries under an alias when the resolved target path is invalidated in flight', async () => {
+      mockGetCWD.mockResolvedValue('/home/user');
+      mockLogicalPathResolve.mockImplementation(async (p: string) => ({
+        ok: true,
+        value: p === '/shared' ? '/real' : p,
+      }));
+      let invalidations = 0;
+      const invalidatedAt = new Map<string, number>();
+      const cached = new Map<string, unknown>();
+      mockListCache.stamp_take.mockImplementation(() => invalidations);
+      mockListCache.cache_get.mockImplementation((p: string) =>
+        cached.has(p) ? { data: cached.get(p), fresh: true } : null,
+      );
+      mockListCache.cache_invalidate.mockImplementation((p: string) => {
+        invalidations += 1;
+        cached.delete(p);
+        invalidatedAt.set(p, invalidations);
+      });
+      mockListCache.cache_set.mockImplementation((p: string, data: unknown, opts?: { since?: number }) => {
+        if (opts?.since !== undefined && (invalidatedAt.get(p) ?? 0) > opts.since) return false;
+        cached.set(p, data);
+        return true;
+      });
+
+      let releaseFetch: (() => void) | null = null;
+      mockFiles_list.mockImplementationOnce(async () => {
+        await new Promise<void>((r) => { releaseFetch = r; });
+        return [{ name: 'stale.txt', type: 'file', size: 1, owner: 'user', date: '2025-01-01' }];
+      });
+
+      const listingPromise = vfs.list('/shared');
+      for (let i = 0; i < 5 && releaseFetch === null; i++) await new Promise((r) => setTimeout(r, 0));
+      mockListCache.cache_invalidate('/real');
+      releaseFetch!();
+      await listingPromise;
+
+      expect(cached.has('/shared')).toBe(false);
     });
   });
 

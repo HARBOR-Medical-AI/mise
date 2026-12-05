@@ -53,4 +53,32 @@ describe('the walk', () => {
     const walked: string[] = groupMock.mock.calls.map((call: unknown[]) => String(call[1]));
     expect([...new Set(walked)].sort()).toEqual(['/', '/ok']);
   });
+
+  it('records the folder in refused when a group is null, throws, or returns incomplete: true', async () => {
+    groupMock.mockReset();
+    groupMock.mockImplementation(async (asset: string) => (asset === 'files' ? null : group_answer([])));
+    const nullGroup = await files_listRecursiveChecked('/missing-group');
+    expect(nullGroup.rows).toEqual([]);
+    expect(nullGroup.refused).toEqual([{ path: '/missing-group', reason: 'could not list files of "/missing-group"' }]);
+
+    groupMock.mockReset();
+    groupMock.mockImplementation(async (asset: string) => (
+      asset === 'files'
+        ? { asset: { resources_getAll: async () => ({ tableData: [{ fname: '/trunc/a.dcm', fsize: 1 }], incomplete: { gathered: 1, reason: 'stopped after page 1' } }) } }
+        : group_answer([])
+    ));
+    const truncated = await files_listRecursiveChecked('/trunc');
+    expect(truncated.rows).toEqual([]);
+    expect(truncated.refused).toEqual([{ path: '/trunc', reason: 'stopped after page 1' }]);
+
+    groupMock.mockReset();
+    groupMock.mockImplementation(async (asset: string) => (
+      asset === 'files'
+        ? { asset: { resources_getAll: async () => null, firstPage_isWhole: () => false } }
+        : group_answer([])
+    ));
+    const unwholeNull = await files_listRecursiveChecked('/unwhole');
+    expect(unwholeNull.rows).toEqual([]);
+    expect(unwholeNull.refused).toEqual([{ path: '/unwhole', reason: 'the files of "/unwhole" did not come as a list' }]);
+  });
 });

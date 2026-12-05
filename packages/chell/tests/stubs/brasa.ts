@@ -9,3 +9,4 @@
  * so the logo characterization tests run against the real art.
  */
 export * from '../../../brasa/src/logo/brain.js';
+export { hostFile_prove, hostFiles_take } from '../../../brasa/src/builtins/res/manifestRead.js';

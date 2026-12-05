@@ -266,8 +266,10 @@ export function privateTemp_write(prefix: string, name: string, data: unknown): 
   const folder: string = mkdtempSync(path.join(tmpdir(), prefix));
   const file: string = path.join(folder, name);
   try {
-    chmodSync(folder, 0o700);
-    writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
+    for (const [at, mode, write] of [[folder, 0o700, true], [file, 0o600, false]] as const) {
+      chmodSync(at, mode);
+      if (write) writeFileSync(file, data, { flag: 'wx', mode: 0o600 });
+    }
   } catch (error: unknown) {
     // A folder half made (a full disk mid-write, say) is not left behind.
     rmSync(folder, { recursive: true, force: true });
@@ -630,7 +632,7 @@ function ownFile_judge(file: string, stats: Stats, uid: number | null): OwnRefus
   if (stats.isSymbolicLink()) return { ok: false, reason: `${file}: a link, left as it is` };
   if (!stats.isFile()) return { ok: false, reason: `${file}: not a regular file, left as it is` };
   if (uid !== null && stats.uid !== uid) return { ok: false, reason: `${file}: another account's, left as it is` };
-  if ((stats.mode & 0o077) !== 0) return { ok: false, reason: `${file}: wider than 0600, left as it is` };
+  if ((stats.mode & 0o177) !== 0) return { ok: false, reason: `${file}: wider than 0600, left as it is` };
   return null;
 }
 

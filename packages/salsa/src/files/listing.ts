@@ -172,7 +172,9 @@ export async function files_listRecursiveChecked(rootPath: string): Promise<Chec
  * @param listed - Where rows and refusals go.
  */
 async function folder_walk(folder: string, relative: string, listed: CheckedListing): Promise<void> {
-  for (const row of await group_rows('files', folder)) {
+  const files: GroupRow[] = (await group_rows('files', folder, listed)) ?? [];
+  const dirs: GroupRow[] = (await group_rows('dirs', folder, listed)) ?? [];
+  for (const row of files) {
     const name: string | null = listedRow_name(folder, row.path);
     if (name === null) {
       listed.refused.push({ path: row.path, reason: `not a name directly inside ${JSON.stringify(folder)}` });
@@ -180,7 +182,7 @@ async function folder_walk(folder: string, relative: string, listed: CheckedList
     }
     listed.rows.push({ path: row.path, type: 'file', relative: relative === '' ? name : `${relative}/${name}`, ...(row.size !== undefined ? { size: row.size } : {}) });
   }
-  for (const row of await group_rows('dirs', folder)) {
+  for (const row of dirs) {
     const name: string | null = listedRow_name(folder, row.path);
     if (name === null) {
       listed.refused.push({ path: row.path, reason: `not a folder directly inside ${JSON.stringify(folder)}` });
@@ -202,16 +204,39 @@ interface GroupRow {
 
 /**
  * The rows of one asset group of a folder: its files (by `fname`) or its folders (by `path`).
+ * A group that could not be made, failed, or returned an incomplete listing records `folder`
+ * in `listed.refused` and returns `null`.
  *
  * @param asset - Which group.
  * @param folder - The folder.
- * @returns The rows.
+ * @param listed - Where refusals go.
+ * @returns The rows, or null when the group could not be read whole.
  */
-async function group_rows(asset: 'files' | 'dirs', folder: string): Promise<GroupRow[]> {
+async function group_rows(asset: 'files' | 'dirs', folder: string, listed: CheckedListing): Promise<GroupRow[] | null> {
   const group: ChRISEmbeddedResourceGroup<ChrisPathNode> | null = await files_getGroup(asset, folder);
-  if (!group) return [];
-  const results: FilteredResourceData | null = await group.asset.resources_getAll();
-  if (!results?.tableData) return [];
+  if (!group) {
+    listed.refused.push({ path: folder, reason: `could not list ${asset} of ${JSON.stringify(folder)}` });
+    return null;
+  }
+  let results: FilteredResourceData | null;
+  try {
+    results = typeof group.asset.resources_getWhole === 'function'
+      ? await group.asset.resources_getWhole()
+      : await group.asset.resources_getAll();
+  } catch (error: unknown) {
+    listed.refused.push({ path: folder, reason: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+  if (results === null) {
+    const firstPage_isWhole: (() => boolean) | undefined = (group.asset as { /** True when the first page arrived whole. */ firstPage_isWhole?: () => boolean }).firstPage_isWhole;
+    if (firstPage_isWhole === undefined || firstPage_isWhole.call(group.asset)) return [];
+    listed.refused.push({ path: folder, reason: `the ${asset} of ${JSON.stringify(folder)} did not come as a list` });
+    return null;
+  }
+  if (results.incomplete !== undefined) {
+    listed.refused.push({ path: folder, reason: results.incomplete.reason });
+    return null;
+  }
   return results.tableData.map((one: Record<string, unknown>): GroupRow => (asset === 'files'
     ? { path: typeof one['fname'] === 'string' ? one['fname'] : '', size: typeof one['fsize'] === 'number' ? one['fsize'] : 0 }
     : { path: typeof one['path'] === 'string' ? one['path'] : '' }));

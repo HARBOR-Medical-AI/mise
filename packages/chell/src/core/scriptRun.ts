@@ -21,7 +21,7 @@
 import { existsSync } from 'fs';
 import path from 'path';
 
-import type { BrasaEngine } from '@fnndsc/brasa';
+import { hostFile_prove, hostFiles_take, type BrasaEngine } from '@fnndsc/brasa';
 import { path_quote } from '@fnndsc/menu';
 import chalk from 'chalk';
 
@@ -52,8 +52,13 @@ export async function script_execute(engine: BrasaEngine, scriptPath: string): P
     return 1;
   }
   const absolute: string = path.resolve(scriptPath);
+  hostFile_prove(absolute);
   let scriptExit: number = 0;
   const scriptExit_hear: (code: number) => void = (code: number): void => { scriptExit = code; };
-  await surfaceLine_execute(engine, `play ${path_quote(absolute)}`, { ended: scriptExit_hear });
+  try {
+    await surfaceLine_execute(engine, `play ${path_quote(absolute)}`, { ended: scriptExit_hear });
+  } finally {
+    hostFiles_take(absolute);
+  }
   return scriptExit;
 }

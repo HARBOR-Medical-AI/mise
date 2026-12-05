@@ -624,6 +624,22 @@ function sharedNames_place(sources: readonly string[], options: DownloadOptions)
 }
 
 /**
+ * Classifies one batch source as a folder or file, recording any parent-listing refusal in `plan.refused`.
+ *
+ * @param source - The source path.
+ * @param plan - Where any refusal is recorded.
+ * @returns `true` for a folder, `false` for a file, or `null` when classification failed.
+ */
+async function source_isFolder(source: string, plan: BatchPlan): Promise<boolean | null> {
+  try {
+    return await files_path_isDirectory(source);
+  } catch (error: unknown) {
+    plan.refused.push({ remote: source, reason: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}
+
+/**
  * Plans one source of several: a folder's rows below its local name, or the file at its local name.
  *
  * @param source - The source.
@@ -641,7 +657,9 @@ async function source_plan(source: string, name: string | null, root: PlacedPath
     plan.refused.push({ remote: source, reason: placing.reason });
     return;
   }
-  if (!(await files_path_isDirectory(source))) {
+  const isFolder: boolean | null = await source_isFolder(source, plan);
+  if (isFolder === null) return;
+  if (!isFolder) {
     if (place_take(plan, source, placing.placed)) plan.files.push({ remote: source, placed: placing.placed });
     return;
   }

@@ -153,10 +153,40 @@ describe('ProcessHost', () => {
     expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report.state).toBe('failed');
   });
 
+  it('fails the boot cleanly when spawning the child emits an error', async () => {
+    const host: ProcessHost = host_make();
+    const starting: Promise<unknown> = host.spawn(IDENTITY, 'chris', 'https://cube.example.org/api/v1/', 'BAD');
+    await new Promise((r) => setTimeout(r, 10));
+    child.emit('error', new Error('spawn ENOENT'));
+    await expect(starting).rejects.toThrow('the session could not be started (spawn ENOENT)');
+    expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report).toMatchObject({
+      state: 'failed',
+      reason: 'the session could not be started (spawn ENOENT)',
+    });
+  });
+
   it('gives up on a boot that never answers, and kills the child', async () => {
     const host: ProcessHost = new ProcessHost({ stateDir, chellEntry: '/opt/chell/dist/index.js', spawn, alive: async (): Promise<BerthLiveness> => 'live', bootTimeoutMs: 100, pollMs: 20 });
     await expect(host.spawn(IDENTITY, 'chris', 'https://cube.example.org/api/v1/', 'MINTED')).rejects.toThrow('did not answer');
     expect(child.killed).toBe('SIGTERM');
+  });
+
+  it('escalates to SIGKILL when a timed-out booting child ignores SIGTERM', async () => {
+    const signals: string[] = [];
+    child.kill = (signal?: NodeJS.Signals): boolean => {
+      const sig: NodeJS.Signals = signal ?? 'SIGTERM';
+      signals.push(sig);
+      if (sig === 'SIGKILL') child.exit(137);
+      return true;
+    };
+    const host: ProcessHost = new ProcessHost({
+      stateDir, chellEntry: '/opt/chell/dist/index.js', spawn,
+      alive: async (): Promise<BerthLiveness> => 'live',
+      bootTimeoutMs: 60, pollMs: 15, stopWaitMs: 30, killWaitMs: 30,
+    });
+    await expect(host.spawn(IDENTITY, 'chris', 'https://cube.example.org/api/v1/', 'MINTED')).rejects.toThrow('did not answer');
+    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(child.exitCode).toBe(137);
   });
 
   it('joins a boot already under way rather than starting a rival', async () => {
@@ -415,7 +445,7 @@ describe('a porter restarted', () => {
     await host.sessions_adopt();
     host.restart_begin(IDENTITY, 'chris', 'https://cube.example.org/api/v1/');
     expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report.state).toBe('booting');
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 400));
     const report = host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report;
     expect(report).toMatchObject({ state: 'failed', reason: 'the old calypso daemon did not stop, even when killed' });
     expect(spawnCalls).toEqual([]);

@@ -75,14 +75,16 @@ export async function folderListing_read(physicalPath: string, options?: Listing
 }
 
 /**
- * Keeps a whole listing in the cache, unless its folder was invalidated
- * after `since`: a read begun before a change (an upload, an rm) brings back
- * the folder as it was, and kept it would stand as current.
+ * Keeps a whole listing in the cache, unless its folder (or the store folder
+ * an alias resolved to) was invalidated after `since`: a read begun before a
+ * change (an upload, an rm) brings back the folder as it was, and kept it
+ * would stand as current.
  *
  * @param cache - The listing cache.
- * @param physicalPath - The folder listed.
+ * @param physicalPath - The folder key the listing is cached under.
  * @param items - Its rows, read whole.
  * @param since - The cache's stamp taken before the read; undefined when the cache keeps none.
+ * @param resolvedPath - The store path the folder resolved to, when `physicalPath` is an alias/link.
  * @returns Whether the cache kept the rows.
  *
  * @example
@@ -92,7 +94,21 @@ export async function folderListing_read(physicalPath: string, options?: Listing
  * if (listed.ok && listed.value.unread === null) folderListing_keep(cache, '/home/ada', listed.value.items, since);
  * ```
  */
-export function folderListing_keep(cache: ListingCache, physicalPath: string, items: ListingItem[], since: number | undefined): boolean {
+export function folderListing_keep(
+  cache: ListingCache,
+  physicalPath: string,
+  items: ListingItem[],
+  since: number | undefined,
+  resolvedPath?: string,
+): boolean {
   if (since === undefined) return cache.cache_set(physicalPath, items);
+  if (resolvedPath !== undefined && resolvedPath !== physicalPath) {
+    const targetCache = cache as { /** Checks whether a path's stamp is stale. */ stamp_isStale?: (path: string, stamp: number) => boolean };
+    if (typeof targetCache.stamp_isStale === 'function') {
+      if (targetCache.stamp_isStale(resolvedPath, since)) return false;
+    } else if (!cache.cache_set(resolvedPath, items, { since })) {
+      return false;
+    }
+  }
   return cache.cache_set(physicalPath, items, { since });
 }

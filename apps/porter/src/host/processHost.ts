@@ -88,7 +88,7 @@ export interface SpawnedSession {
   /** The signal that ended it, when one did (`exitCode` stays null then). */
   signalCode?: NodeJS.Signals | null;
   kill(signal?: NodeJS.Signals): boolean;
-  once(event: 'exit', listener: (code: number | null) => void): unknown;
+  once(event: 'exit' | 'error', listener: ((code: number | null) => void) & ((error: Error) => void)): unknown;
 }
 
 /** A process spawner with the shape of `child_process.spawn`. */
@@ -782,7 +782,17 @@ export class ProcessHost implements SessionHost {
       starting: null,
     };
     this.sessions.set(identity, record);
-    record.starting = this.boot_run(record, { kind: 'chris', user, cubeUrl, token }).finally((): void => { record.starting = null; });
+    record.starting = (existing === undefined
+      ? this.boot_run(record, { kind: 'chris', user, cubeUrl, token })
+      : (async (): Promise<Berth> => {
+          try {
+            await this.daemon_stop(identity, existing, 'restart');
+          } catch (error: unknown) {
+            ProcessHost.evidence_keep(record, existing);
+            return this.boot_end(record, 'failed', error instanceof Error ? error.message : String(error));
+          }
+          return this.boot_run(record, { kind: 'chris', user, cubeUrl, token });
+        })()).finally((): void => { record.starting = null; });
     return record.starting;
   }
 
@@ -805,6 +815,10 @@ export class ProcessHost implements SessionHost {
     // starts, never changed under it.
     if (replace) {
       this.relaunch_begin(identity, launch, spend ? 'Restarting with the tasks tier: this session may change the cloud and bill' : 'Restarting read-only: this session changes nothing in the cloud');
+      return;
+    }
+    if (existing !== undefined && (existing.child !== null || existing.adoptedPid !== null)) {
+      this.relaunch_begin(identity, launch, 'Starting session');
       return;
     }
     const record: SessionRecord = this.record_new(identity);
@@ -939,13 +953,18 @@ export class ProcessHost implements SessionHost {
     stream_lines(child.stdout, (text: string): void => line_note('out', text));
     stream_lines(child.stderr, (text: string): void => line_note('err', text));
     child.stdin?.end(stdin);
-    let exited: number | null = null;
-    child.once('exit', (code: number | null): void => { exited = code ?? 0; });
+    let exited: number | null = null as number | null;
+    let spawnFailed: string | null = null as string | null;
+    child.once('exit', (code: unknown): void => { exited = typeof code === 'number' ? code : 0; });
+    child.once('error', (error: unknown): void => { spawnFailed = error instanceof Error ? error.message : String(error); });
 
     const deadline: number = Date.now() + this.bootTimeoutMs;
     while (Date.now() < deadline) {
+      if (spawnFailed !== null) {
+        return this.boot_end(record, 'failed', `the session could not be started (${spawnFailed})`);
+      }
       if (exited !== null) {
-        return this.boot_end(record, 'failed', `the session exited during boot (code ${exited})`);
+        return this.boot_end(record, 'failed', `the session exited during boot (code ${String(exited)})`);
       }
       const judged: JudgedBerth | null = await this.berthJudged_read(record.identity);
       if (judged?.liveness === 'live') {
@@ -954,8 +973,24 @@ export class ProcessHost implements SessionHost {
       }
       await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, this.pollMs); });
     }
+    const stopped: boolean = await this.bootChild_stop(record.identity, child);
+    const timeoutMessage: string = `the session did not answer within ${Math.round(this.bootTimeoutMs / 1000)} s${stopped ? '' : ' (and its child did not stop when killed)'}`;
+    return this.boot_end(record, 'failed', timeoutMessage);
+  }
+
+  /**
+   * Stops a child whose boot timed out: asked first (`SIGTERM`), and killed
+   * (`SIGKILL`) if it outlives the wait.
+   *
+   * @param identity - The session.
+   * @param child - The booting child.
+   * @returns Whether the child was proved gone.
+   */
+  private async bootChild_stop(identity: string, child: SpawnedSession): Promise<boolean> {
     child.kill('SIGTERM');
-    return this.boot_end(record, 'failed', `the session did not answer within ${Math.round(this.bootTimeoutMs / 1000)} s`);
+    if (await this.gone_wait(identity, child, this.stopWaitMs) === 'gone') return true;
+    child.kill('SIGKILL');
+    return await this.gone_wait(identity, child, this.killWaitMs) === 'gone';
   }
 
   /** Settles a boot and tells everyone following it. */
