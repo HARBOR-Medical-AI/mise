@@ -57,13 +57,12 @@ export function options_convertToParams(
 }
 
 /**
- * Resolves the base directory for a relative ChRIS path from `optionPath` or the active context.
+ * Ensures `rawBase` starts with a leading `/`.
  *
- * @param optionPath - Explicit `--path` option value, if any.
- * @returns The resolved leading-slash base directory.
+ * @param rawBase - Candidate base directory path.
+ * @returns The leading-slash directory path.
  */
-async function relativeBaseDir_resolve(optionPath: string | undefined): Promise<string> {
-  const rawBase: string = optionPath ? optionPath : ((await chrisContext.current_get(Context.ChRISfolder)) || "/");
+function leadingSlash_ensure(rawBase: string): string {
   return rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
 }
 
@@ -102,7 +101,8 @@ export async function path_resolveChrisFs(
     return physicalPath_resolveOrFallback(logicalPath, `Failed to resolve logical path '${logicalPath}' to physical location`);
   }
 
-  const baseDir: string = await relativeBaseDir_resolve(options.path);
+  const rawBase: string = options.path ? options.path : ((await chrisContext.current_get(Context.ChRISfolder)) || '/');
+  const baseDir: string = leadingSlash_ensure(rawBase);
   const pathFragment: string | undefined = options.name || fileIdentifier;
   if (!pathFragment) {
     const logicalPath: string = baseDir.replace(/\/\//g, '/');

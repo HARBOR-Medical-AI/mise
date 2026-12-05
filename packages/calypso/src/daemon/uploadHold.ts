@@ -118,32 +118,45 @@ function fixedChunk_append(whole: Buffer, received: number, part: Buffer): Uploa
   return null;
 }
 
+/** Mutable accumulator state for an in-flight upload read. */
+interface UploadReadState {
+  /** Bytes currently reserved under `hold`. */
+  reserved: number;
+  /** Bytes received so far. */
+  received: number;
+  /** Accumulated buffer pieces for an unstated-length upload. */
+  pieces: Buffer[];
+}
+
 /**
- * Appends a chunked upload piece into `pieces`, reserving twice its length under `hold`.
+ * Appends a chunked upload piece into `state.pieces`, reserving twice its length under `hold` before pushing.
  *
- * @param pieces - Accumulated buffer pieces.
- * @param received - Bytes received so far.
+ * @param state - Mutable upload read state.
  * @param part - Incoming chunk.
  * @param limit - Per-request byte limit.
  * @param hold - Upload hold budget.
- * @param tooLarge - Refusal when `limit` is exceeded.
- * @param noRoom - Refusal when `hold` cannot reserve.
- * @returns The extra bytes reserved and any refusal.
+ * @returns A refusal when the chunk cannot be taken, or null.
  */
 function unstatedChunk_append(
-  pieces: Buffer[],
-  received: number,
+  state: UploadReadState,
   part: Buffer,
   limit: number,
   hold: UploadHold,
-  tooLarge: UploadRefusal,
-  noRoom: UploadRefusal,
-): { /** Additional bytes reserved under `hold`. */ extraReserved: number; /** Refusal when the chunk cannot be taken. */ refusal: UploadRefusal | null } {
-  if (received + part.length > limit) return { extraReserved: 0, refusal: tooLarge };
+): UploadRefusal | null {
+  if (state.received + part.length > limit) {
+    return { status: 413, message: `file too large: this route takes at most ${String(limit)} bytes` };
+  }
   // Held twice while it is joined: once in its pieces, once in the whole.
-  if (!hold.reserve(2 * part.length)) return { extraReserved: 0, refusal: noRoom };
-  pieces.push(part);
-  return { extraReserved: 2 * part.length, refusal: null };
+  if (!hold.reserve(2 * part.length)) {
+    return {
+      status: 503,
+      message: `the session is holding as many uploaded bytes as it may (${String(hold.ceiling)}): try again shortly`,
+      retryAfter: UPLOAD_RETRY_SECONDS,
+    };
+  }
+  state.reserved += 2 * part.length;
+  state.pieces.push(part);
+  return null;
 }
 
 /**
@@ -174,22 +187,26 @@ function uploadReadError_classify(error: unknown): UploadRefusal {
  * @param request - Incoming HTTP request.
  * @param hold - Upload hold budget.
  * @param limit - Per-request byte limit.
- * @param tooLarge - Refusal when `limit` is exceeded.
- * @param noRoom - Refusal when `hold` cannot reserve.
  * @returns The stated length and reserved byte count, or a refusal.
  */
 function statedReservation_open(
   request: IncomingMessage,
   hold: UploadHold,
   limit: number,
-  tooLarge: UploadRefusal,
-  noRoom: UploadRefusal,
 ): { /** Stated content-length, or null when unstated. */ stated: number | null; /** Bytes reserved upfront. */ reserved: number } | { /** Why the upload was refused before reading. */ refusal: UploadRefusal } {
   const stated: number | null | UploadRefusal = lengthStated_read(request);
   if (typeof stated === 'object' && stated !== null) return { refusal: stated };
   if (stated === null) return { stated: null, reserved: 0 };
-  if (stated > limit) return { refusal: tooLarge };
-  if (!hold.reserve(stated)) return { refusal: noRoom };
+  if (stated > limit) return { refusal: { status: 413, message: `file too large: this route takes at most ${String(limit)} bytes` } };
+  if (!hold.reserve(stated)) {
+    return {
+      refusal: {
+        status: 503,
+        message: `the session is holding as many uploaded bytes as it may (${String(hold.ceiling)}): try again shortly`,
+        retryAfter: UPLOAD_RETRY_SECONDS,
+      },
+    };
+  }
   return { stated, reserved: stated };
 }
 
@@ -208,16 +225,12 @@ function statedReservation_open(
  * @returns The body and its release, or why it was not taken.
  */
 export async function upload_take(request: IncomingMessage, hold: UploadHold, limit: number): Promise<UploadTaken | { refusal: UploadRefusal }> {
-  const tooLarge: UploadRefusal = { status: 413, message: `file too large: this route takes at most ${limit} bytes` };
-  const noRoom: UploadRefusal = { status: 503, message: `the session is holding as many uploaded bytes as it may (${hold.ceiling}): try again shortly`, retryAfter: UPLOAD_RETRY_SECONDS };
-  const opened = statedReservation_open(request, hold, limit, tooLarge, noRoom);
+  const opened = statedReservation_open(request, hold, limit);
   if ('refusal' in opened) return opened;
   const { stated } = opened;
-  let reserved: number = opened.reserved;
-  const give = (): void => { hold.release(reserved); reserved = 0; };
+  const state: UploadReadState = { reserved: opened.reserved, received: 0, pieces: [] };
+  const give = (): void => { hold.release(state.reserved); state.reserved = 0; };
 
-  const pieces: Buffer[] = [];
-  let received: number = 0;
   let refusal: UploadRefusal | null = null;
   // Everything from here to the return can fail after bytes were reserved,
   // the allocations included: whatever happens, what is not handed to the
@@ -228,20 +241,16 @@ export async function upload_take(request: IncomingMessage, hold: UploadHold, li
     // destroyed takes its socket with it, and the refusal could not be sent.
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       const part: Buffer = chunkBuffer_coerce(chunk);
-      if (whole !== null) {
-        refusal = fixedChunk_append(whole, received, part);
-      } else {
-        const step = unstatedChunk_append(pieces, received, part, limit, hold, tooLarge, noRoom);
-        reserved += step.extraReserved;
-        refusal = step.refusal;
-      }
+      refusal = whole !== null
+        ? fixedChunk_append(whole, state.received, part)
+        : unstatedChunk_append(state, part, limit, hold);
       if (refusal !== null) break;
-      received += part.length;
+      state.received += part.length;
     }
-    if (refusal === null && whole !== null && received !== whole.length) {
+    if (refusal === null && whole !== null && state.received !== whole.length) {
       refusal = { status: 400, message: 'the body is shorter than its stated length' };
     }
-    if (refusal === null) return { bytes: whole ?? Buffer.concat(pieces, received), release: give };
+    if (refusal === null) return { bytes: whole ?? Buffer.concat(state.pieces, state.received), release: give };
   } catch (error: unknown) {
     refusal = uploadReadError_classify(error);
   }

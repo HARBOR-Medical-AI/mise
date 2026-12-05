@@ -35,14 +35,35 @@ function interactiveSession_is(config: ChellCLIConfig): boolean {
 }
 
 /**
- * Resolves an interactive boolean flag that defaults to true when interactive and false otherwise.
+ * Resolves the five interactive-only boot flags without reading them when `isInteractiveSession` is false.
  *
- * @param interactive - Whether the session is interactive.
- * @param setting - Explicit user flag setting, if any.
- * @returns The resolved boolean flag.
+ * @param isInteractiveSession - Whether the session is interactive.
+ * @param config - Parsed CLI configuration.
+ * @param isTTY - Whether stdout is a TTY.
+ * @returns The interactive-only boot flags.
  */
-function interactiveFlag_resolve(interactive: boolean, setting: boolean | undefined): boolean {
-  return interactive && (setting ?? true);
+function interactiveFlags_resolve(
+  isInteractiveSession: boolean,
+  config: ChellCLIConfig,
+  isTTY: boolean,
+): Omit<BootFlags, 'isInteractiveSession' | 'useAsciiBoot'> {
+  if (!isInteractiveSession) {
+    return {
+      prefetchPlugins: false,
+      prefetchFeeds: false,
+      prefetchPublicFeeds: false,
+      prefetchJobs: false,
+      showLogo: false,
+    };
+  }
+  const prefetchFeeds: boolean = config.prefetchFeeds ?? true;
+  return {
+    prefetchPlugins: config.prefetchPlugins ?? true,
+    prefetchFeeds,
+    prefetchPublicFeeds: prefetchFeeds && (config.prefetchPublicFeeds ?? true),
+    prefetchJobs: config.prefetchJobs ?? true,
+    showLogo: isTTY && (config.showLogo ?? true),
+  };
 }
 
 /**
@@ -58,15 +79,10 @@ function interactiveFlag_resolve(interactive: boolean, setting: boolean | undefi
 export function bootFlags_compute(config: ChellCLIConfig, isTTY: boolean): BootFlags {
   const isInteractiveSession: boolean = interactiveSession_is(config);
   const useAsciiBoot: boolean = (config.asciiBoot ?? false) || !isTTY;
-  const prefetchFeeds: boolean = interactiveFlag_resolve(isInteractiveSession, config.prefetchFeeds);
   return {
     isInteractiveSession,
     useAsciiBoot,
-    prefetchPlugins: interactiveFlag_resolve(isInteractiveSession, config.prefetchPlugins),
-    prefetchFeeds,
-    prefetchPublicFeeds: interactiveFlag_resolve(prefetchFeeds, config.prefetchPublicFeeds),
-    prefetchJobs: interactiveFlag_resolve(isInteractiveSession, config.prefetchJobs),
-    showLogo: interactiveFlag_resolve(isInteractiveSession && isTTY, config.showLogo),
+    ...interactiveFlags_resolve(isInteractiveSession, config, isTTY),
   };
 }
 

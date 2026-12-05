@@ -312,15 +312,15 @@ function launchTerminals_offer(
 }
 
 /**
- * Exits with the rival refusal lines if another daemon already holds `identity`.
+ * Exits with the rival refusal lines if `rival` is non-null.
  *
+ * @param rival - Standing rival daemon, or null.
  * @param identity - Normalized session identity.
- * @param connected - True when the session is connected to a live backend.
+ * @param sessionIdentity - Session identity (read for `.connected` only when `rival` is non-null).
  */
-async function rivalGuard_enforce(identity: string, connected: boolean): Promise<void> {
-  const rival: RivalStanding | null = await rival_read(identity);
+function rivalGuard_enforce(rival: RivalStanding | null, identity: string, sessionIdentity: SessionIdentity): void {
   if (rival === null) return;
-  const [refusal, hint] = rivalRefusal_lines(rival, connected ? ` ${identity}` : '');
+  const [refusal, hint] = rivalRefusal_lines(rival, sessionIdentity.connected ? ` ${identity}` : '');
   console.error(chalk.red(refusal));
   console.error(chalk.gray(hint));
   process.exit(1);
@@ -446,7 +446,7 @@ export async function daemon_launch(
   const sessionIdentity: SessionIdentity = await backend.session.identity_get();
   const identity: string = identity_normalise(sessionIdentity.user, sessionIdentity.where);
 
-  await rivalGuard_enforce(identity, sessionIdentity.connected);
+  rivalGuard_enforce(await rival_read(identity), identity, sessionIdentity);
   if (beforeListen) await beforeListen();
 
   const token: string = token_generate();

@@ -38,7 +38,7 @@
     "local/file-overview-sections": 455
   },
   "apps/porter": {
-    "@typescript-eslint/naming-convention": 143,
+    "@typescript-eslint/naming-convention": 142,
     "@typescript-eslint/no-confusing-void-expression": 2,
     "@typescript-eslint/no-deprecated": 2,
     "@typescript-eslint/no-unnecessary-condition": 3,
@@ -102,7 +102,7 @@
     "@typescript-eslint/no-unnecessary-condition": 12,
     "@typescript-eslint/no-unnecessary-type-assertion": 3,
     "@typescript-eslint/no-unused-expressions": 1,
-    "@typescript-eslint/restrict-template-expressions": 10,
+    "@typescript-eslint/restrict-template-expressions": 8,
     "@typescript-eslint/unbound-method": 4,
     "import/order": 33,
     "jsdoc/check-param-names": 5,
@@ -139,15 +139,15 @@
     "jsdoc/check-tag-names": 42,
     "jsdoc/require-example": 173,
     "jsdoc/require-jsdoc": 341,
-    "jsdoc/require-param": 58,
-    "jsdoc/require-returns": 35,
+    "jsdoc/require-param": 52,
+    "jsdoc/require-returns": 34,
     "jsdoc/require-throws-type": 1,
     "local/file-overview-sections": 120,
     "prefer-const": 2
   },
   "packages/chili": {
     "@typescript-eslint/explicit-function-return-type": 1,
-    "@typescript-eslint/naming-convention": 86,
+    "@typescript-eslint/naming-convention": 85,
     "@typescript-eslint/no-base-to-string": 15,
     "@typescript-eslint/no-confusing-void-expression": 11,
     "@typescript-eslint/no-deprecated": 4,

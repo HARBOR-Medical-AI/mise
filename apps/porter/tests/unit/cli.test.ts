@@ -151,6 +151,7 @@ describe('porter_start', () => {
     const noProc = await entry_run(['--version'], {}, { exists: false });
     expect(noProc.exitCode).toBe(1);
     expect(noProc.errs.join('\n')).toContain('porter needs Linux');
+    expect(noProc.logs).toEqual([]);
 
     const ver = await entry_run(['--version']);
     expect(ver.exitCode).toBeNull();

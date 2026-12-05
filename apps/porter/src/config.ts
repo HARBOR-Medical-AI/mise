@@ -215,17 +215,25 @@ function port_parse(raw: string | undefined): number {
 }
 
 /**
- * Resolves the cookie signing secret from `PORTER_SECRET` or generates one.
+ * Validates that `PORTER_SECRET`, when provided, is at least 20 characters long.
  *
  * @param raw - Raw `PORTER_SECRET` value.
- * @returns The resolved secret and whether it was generated.
  * @throws {Error} When `raw` is shorter than 20 characters.
  */
-function secret_resolve(raw: string | undefined): ResolvedSecret {
+function secret_validate(raw: string | undefined): void {
   if (raw !== undefined && raw.length < 20) {
     throw new Error('PORTER_SECRET is too short: give at least 20 characters, or none to have one made up per start');
   }
-  if (raw !== undefined) return { secret: raw, secretGenerated: false };
+}
+
+/**
+ * Resolves the cookie signing secret from validated `PORTER_SECRET` or generates one.
+ *
+ * @param raw - Validated `PORTER_SECRET` value.
+ * @returns The resolved secret and whether it was generated.
+ */
+function secret_resolve(raw: string | undefined): ResolvedSecret {
+  if (raw !== undefined && raw.length >= 20) return { secret: raw, secretGenerated: false };
   return { secret: randomBytes(32).toString('hex'), secretGenerated: true };
 }
 
@@ -264,16 +272,21 @@ export function porterConfig_resolve(env: PorterEnv, locateChell: () => string =
   const idleHours: number = positiveSpan_parse(env.PORTER_IDLE_HOURS, PORTER_DEFAULT_IDLE_HOURS, 'PORTER_IDLE_HOURS', 'hours');
   const tokenDays: number = positiveSpan_parse(env.PORTER_TOKEN_DAYS, PORTER_DEFAULT_TOKEN_DAYS, 'PORTER_TOKEN_DAYS', 'days');
   const stateDir: string = porterStateRoot_resolve(env);
-  const { secret, secretGenerated } = secret_resolve(env.PORTER_SECRET);
+  secret_validate(env.PORTER_SECRET);
   const berths: PorterConfig['berths'] = berthsConfig_resolve(env);
+  const host: string = env.PORTER_HOST ?? '127.0.0.1';
+  const origins: DoorOrigins = doorOrigins_resolve(env.PORTER_PUBLIC_ORIGIN, port);
+  const trustedProxies: string[] = trustedProxies_read(env.PORTER_TRUSTED_PROXIES);
+  const chellEntry: string = env.PORTER_CHELL ?? locateChell();
+  const { secret, secretGenerated } = secret_resolve(env.PORTER_SECRET);
   return {
     cubeUrl,
     stateDir,
-    host: env.PORTER_HOST ?? '127.0.0.1',
+    host,
     port,
-    origins: doorOrigins_resolve(env.PORTER_PUBLIC_ORIGIN, port),
-    trustedProxies: trustedProxies_read(env.PORTER_TRUSTED_PROXIES),
-    chellEntry: env.PORTER_CHELL ?? locateChell(),
+    origins,
+    trustedProxies,
+    chellEntry,
     secret,
     secretGenerated,
     cookieHours,

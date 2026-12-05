@@ -106,6 +106,18 @@ async function start_follow(launcher: BerthLauncher, ask: BerthAsk, res: ServerR
 }
 
 /**
+ * Writes a JSON response with `status` and `body`.
+ *
+ * @param res - HTTP response.
+ * @param status - HTTP status code.
+ * @param body - JSON-serializable body.
+ */
+function jsonAnswer_write(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+/**
  * Handles `POST /berths/start`.
  *
  * @param launcher - Berth launcher.
@@ -113,7 +125,6 @@ async function start_follow(launcher: BerthLauncher, ask: BerthAsk, res: ServerR
  * @param res - HTTP response.
  * @param url - Parsed request URL.
  * @param log - Line logger.
- * @param answer - JSON responder.
  */
 async function startRoute_handle(
   launcher: BerthLauncher,
@@ -121,7 +132,6 @@ async function startRoute_handle(
   res: ServerResponse,
   url: URL,
   log: (line: string) => void,
-  answer: (status: number, body: unknown) => void,
 ): Promise<void> {
   const ask = startSchema.safeParse(await body_read(req));
   if (!ask.success) throw new BerthRefusal(400, 'start wants {user, uid, gid, cubeUrl, token} and at most a cohort');
@@ -130,7 +140,7 @@ async function startRoute_handle(
   if (url.searchParams.get('follow') === 'lines') { await start_follow(launcher, ask.data, res, log); return; }
   const berth: BerthState = await launcher.start(ask.data);
   log(`${berth.user}: berth running at ${berth.url ?? '?'} (cohort ${berth.cohort})`);
-  answer(200, berth_render(berth));
+  jsonAnswer_write(res, 200, berth_render(berth));
 }
 
 /**
@@ -138,66 +148,61 @@ async function startRoute_handle(
  *
  * @param launcher - Berth launcher.
  * @param req - Incoming HTTP request.
+ * @param res - HTTP response.
  * @param log - Line logger.
- * @param answer - JSON responder.
  */
 async function stopRoute_handle(
   launcher: BerthLauncher,
   req: IncomingMessage,
+  res: ServerResponse,
   log: (line: string) => void,
-  answer: (status: number, body: unknown) => void,
 ): Promise<void> {
   const ask = stopSchema.safeParse(await body_read(req));
   if (!ask.success) throw new BerthRefusal(400, 'stop wants {user, cubeUrl} and at most restart');
   const stopped: boolean = await launcher.stop(ask.data.user, ask.data.cubeUrl, ask.data.restart === true);
   log(`${ask.data.user}: berth ${stopped ? 'stopped; its volumes kept' : 'was not running'}`);
-  answer(200, { stopped });
+  jsonAnswer_write(res, 200, { stopped });
 }
 
 /**
  * Handles `GET /berths/status`.
  *
  * @param launcher - Berth launcher.
+ * @param res - HTTP response.
  * @param url - Parsed request URL.
- * @param answer - JSON responder.
  */
 async function statusRoute_handle(
   launcher: BerthLauncher,
+  res: ServerResponse,
   url: URL,
-  answer: (status: number, body: unknown) => void,
 ): Promise<void> {
   const user: string | null = url.searchParams.get('user');
   const cubeUrl: string | null = url.searchParams.get('cubeUrl');
   const berths: BerthState[] = await launcher.status(user !== null && cubeUrl !== null ? { user, cubeUrl } : null);
-  answer(200, { berths: berths.map(berth_render), capacity: await launcher.capacity_get() });
+  jsonAnswer_write(res, 200, { berths: berths.map(berth_render), capacity: await launcher.capacity_get() });
 }
 
 /**
- * Handles `GET /berths/access`.
+ * Validates and returns the `cubeUrl` query parameter for `GET /berths/access`.
  *
- * @param launcher - Berth launcher.
  * @param url - Parsed request URL.
- * @param answer - JSON responder.
+ * @returns Non-empty `cubeUrl` query parameter.
+ * @throws {BerthRefusal} Synchronously when `cubeUrl` is missing or empty.
  */
-async function accessRoute_handle(
-  launcher: BerthLauncher,
-  url: URL,
-  answer: (status: number, body: unknown) => void,
-): Promise<void> {
+function accessCubeUrl_require(url: URL): string {
   const cubeUrl: string | null = url.searchParams.get('cubeUrl');
   if (cubeUrl === null || cubeUrl === '') throw new BerthRefusal(400, 'access wants ?cubeUrl=<the CUBE whose people are read>');
-  answer(200, { berths: await launcher.access_read(cubeUrl) });
+  return cubeUrl;
 }
 
 /**
- * Dispatches a single authenticated launcher HTTP request.
+ * Dispatches and settles a single authenticated launcher HTTP request.
  *
  * @param launcher - Berth launcher.
  * @param req - Incoming HTTP request.
  * @param res - HTTP response.
  * @param url - Parsed request URL.
  * @param log - Line logger.
- * @param answer - JSON responder.
  */
 async function launcherRequest_dispatch(
   launcher: BerthLauncher,
@@ -205,14 +210,24 @@ async function launcherRequest_dispatch(
   res: ServerResponse,
   url: URL,
   log: (line: string) => void,
-  answer: (status: number, body: unknown) => void,
 ): Promise<void> {
-  const key: string = `${req.method ?? ''} ${url.pathname}`;
-  if (key === 'POST /berths/start') { await startRoute_handle(launcher, req, res, url, log, answer); return; }
-  if (key === 'POST /berths/stop') { await stopRoute_handle(launcher, req, log, answer); return; }
-  if (key === 'GET /berths/status') { await statusRoute_handle(launcher, url, answer); return; }
-  if (key === 'GET /berths/access') { await accessRoute_handle(launcher, url, answer); return; }
-  answer(404, { error: 'the launcher knows start, stop, status and access' });
+  try {
+    const key: string = `${req.method ?? ''} ${url.pathname}`;
+    if (key === 'POST /berths/start') { await startRoute_handle(launcher, req, res, url, log); return; }
+    if (key === 'POST /berths/stop') { await stopRoute_handle(launcher, req, res, log); return; }
+    if (key === 'GET /berths/status') { await statusRoute_handle(launcher, res, url); return; }
+    if (key === 'GET /berths/access') {
+      const cubeUrl: string = accessCubeUrl_require(url);
+      jsonAnswer_write(res, 200, { berths: await launcher.access_read(cubeUrl) });
+      return;
+    }
+    jsonAnswer_write(res, 404, { error: 'the launcher knows start, stop, status and access' });
+  } catch (error: unknown) {
+    const status: number = error instanceof BerthRefusal ? error.status : 500;
+    const message: string = error instanceof Error ? error.message : String(error);
+    log(`refused: ${message}`);
+    jsonAnswer_write(res, status, { error: message });
+  }
 }
 
 /**
@@ -225,21 +240,11 @@ async function launcherRequest_dispatch(
  */
 export function launcherServer_create(launcher: BerthLauncher, secret: string, log: (line: string) => void = (): void => undefined): Server {
   return createServer((req: IncomingMessage, res: ServerResponse): void => {
-    const answer = (status: number, body: unknown): void => {
-      res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(body));
-    };
-    if (!secret_matches(req.headers.authorization, secret)) { answer(401, { error: 'the launcher answers porter alone' }); return; }
+    if (!secret_matches(req.headers.authorization, secret)) {
+      jsonAnswer_write(res, 401, { error: 'the launcher answers porter alone' });
+      return;
+    }
     const url: URL = new URL(req.url ?? '/', 'http://launcher');
-    void (async (): Promise<void> => {
-      try {
-        await launcherRequest_dispatch(launcher, req, res, url, log, answer);
-      } catch (error: unknown) {
-        const status: number = error instanceof BerthRefusal ? error.status : 500;
-        const message: string = error instanceof Error ? error.message : String(error);
-        log(`refused: ${message}`);
-        answer(status, { error: message });
-      }
-    })();
+    void launcherRequest_dispatch(launcher, req, res, url, log);
   });
 }

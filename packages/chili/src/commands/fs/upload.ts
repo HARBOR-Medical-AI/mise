@@ -315,6 +315,16 @@ function uploadFile_settle(
 }
 
 /**
+ * Resolves the folder-merge confirmation callback for `options`.
+ *
+ * @param options - Upload options.
+ * @returns The confirmation callback, or null when forced.
+ */
+function uploadConfirm_resolve(options: UploadOptions): ((message: string) => Promise<void>) | null {
+  return options.force ? null : (options.confirm ?? prompt_confirmOrThrow);
+}
+
+/**
  * Uploads files or directories with progress tracking.
  *
  * @param localPath - Local path (file or directory) or a host-local glob.
@@ -355,8 +365,8 @@ export async function files_uploadWithProgress(
 
   // Asked and settled before the first file is sent: a "no" at the second
   // of two folders must not leave the first already uploaded.
-  const confirmHandler = options.force ? null : (options.confirm ?? prompt_confirmOrThrow);
-  const plan: UploadPlan = await uploadPlan_make(await directoryTargets_derive(localPaths, resolvedRemote), confirmHandler);
+  const directoryTargets: string[] = await directoryTargets_derive(localPaths, resolvedRemote);
+  const plan: UploadPlan = await uploadPlan_make(directoryTargets, uploadConfirm_resolve(options));
 
   // Upload files
   const summary: UploadSummary = {

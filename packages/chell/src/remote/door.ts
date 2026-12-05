@@ -526,15 +526,29 @@ export function doorRefusal_words(doorUrl: string, env: NodeJS.ProcessEnv = proc
 }
 
 /**
+ * Normalizes `door` or logs the refusal and returns null.
+ *
+ * @param door - Raw door URL.
+ * @returns The normalized door URL, or null.
+ */
+function doorUrl_parseOrSay(door: string): string | null {
+  try {
+    return door_normalise(door);
+  } catch (error: unknown) {
+    console.error(chalk.red(`[!] ${error instanceof Error ? error.message : String(error)}`));
+    return null;
+  }
+}
+
+/**
  * Follows a `'starting'` door session until ready, or logs the failure and returns false.
  *
  * @param doorUrl - Normalized door URL.
- * @param entered - Door login response.
+ * @param entered - Door login response in `'starting'` state.
  * @param fetchLike - HTTP client.
  * @returns True when the session is ready; false on failure.
  */
 async function startingDoorSession_await(doorUrl: string, entered: DoorEntry, fetchLike: DoorFetch): Promise<boolean> {
-  if (entered.state !== 'starting') return true;
   // The boot is progress, not the answer: stderr, so `chell -c` stdout is
   // the command's output alone even when a session had to be started.
   console.error(chalk.gray(`[+] Starting your session at ${doorUrl} — the boot as it happens:`));
@@ -552,60 +566,80 @@ async function startingDoorSession_await(doorUrl: string, entered: DoorEntry, fe
   return true;
 }
 
+/** Synchronous outcome of checking for an environmental or saved door token. */
+type DoorTokenCredentialCheck =
+  | { /** Token resolution or transport check refused. */ kind: 'refused' }
+  | { /** No token credential configured; proceed to username/password. */ kind: 'none' }
+  | { /** Valid token ready to send. */ kind: 'token'; /** Secret token. */ token: string; /** Token name, if known. */ name: string | null; /** Expiry timestamp, if known. */ expires: string | null };
+
 /**
- * Checks whether a door token credential may be used on `doorUrl` and enters if so.
+ * Synchronously checks whether a door token credential applies to `doorUrl`.
  *
  * @param doorUrl - Normalized door URL.
  * @param env - Process environment.
- * @param fetchLike - HTTP client.
- * @returns Whether a token credential handled the login and its resulting reach.
+ * @returns Whether the token was refused, absent, or ready to use.
  */
-async function doorTokenCredential_try(
-  doorUrl: string,
-  env: NodeJS.ProcessEnv,
-  fetchLike: DoorFetch,
-): Promise<{ /** True when handled by token flow. */ handled: true; /** Resulting door reach or null. */ reach: DoorReach | null } | { /** False when no token credential applies. */ handled: false }> {
+function doorTokenCredential_check(doorUrl: string, env: NodeJS.ProcessEnv): DoorTokenCredentialCheck {
   const credential = doorCredential_resolve(doorUrl, env);
   if ('refused' in credential) {
     console.error(chalk.red(`[!] ${credential.refused}`));
-    return { handled: true, reach: null };
+    return { kind: 'refused' };
   }
-  if (credential.kind !== 'token') return { handled: false };
+  if (credential.kind !== 'token') return { kind: 'none' };
   if (!door_carriesTokens(doorUrl)) {
     if (credential.insecure !== true) {
       console.error(chalk.red(`[!] ${doorRefusal_words(doorUrl, env)}`));
-      return { handled: true, reach: null };
+      return { kind: 'refused' };
     }
     // Said at login, kept with the door, and said again on each use.
     console.error(chalk.yellow(`[!] ${doorUrl} is plain http: the token goes readable on the wire (--insecure-door, chosen at login).`));
   }
-  return { handled: true, reach: await doorByToken_enter(doorUrl, credential.token, credential.name, credential.expires, fetchLike) };
+  return { kind: 'token', token: credential.token, name: credential.name, expires: credential.expires };
 }
 
 /**
- * Prompts for or validates `username` and `password` for a password door login.
+ * Verifies that missing credentials can be prompted on a TTY, logging a refusal when not.
  *
  * @param doorUrl - Normalized door URL.
  * @param username - Provided username, if any.
  * @param password - Provided password, if any.
- * @returns The username and password, or null when missing off a TTY.
+ * @returns True when credentials are present or stdin is a TTY.
  */
-async function doorUserPassword_prompt(
-  doorUrl: string,
-  username: string | undefined,
-  password: string | undefined,
-): Promise<{ /** CUBE username. */ user: string; /** Password secret. */ secret: string } | null> {
+function doorPasswordPrompt_ready(doorUrl: string, username: string | undefined, password: string | undefined): boolean {
   if ((doorCredential_missing(username) || doorCredential_missing(password)) && process.stdin.isTTY !== true) {
     console.error(chalk.red(`[!] No credential for ${doorUrl} and no terminal to ask on: run chell auth login once, or set CHELL_DOOR_TOKEN.`));
-    return null;
+    return false;
   }
-  const user: string = doorCredential_missing(username) ? await terminalLine_ask(`Username at ${doorUrl}: `, false) : username;
+  return true;
+}
+
+/**
+ * Verifies that `user` is non-empty, logging a refusal when empty.
+ *
+ * @param user - Resolved username string.
+ * @returns True when `user` is non-empty.
+ */
+function doorUser_validate(user: string): boolean {
   if (doorCredential_missing(user)) {
     console.error(chalk.red('[!] A username is required to come through the door (give -u <user>, or answer the question).'));
-    return null;
+    return false;
   }
-  const secret: string = doorCredential_missing(password) ? await terminalLine_ask(`Password for ${user} at ${doorUrl}: `, true) : password;
-  return { user, secret };
+  return true;
+}
+
+/**
+ * Warns on stderr when a door token expires within 7 days.
+ *
+ * @param expires - ISO expiry string, or null.
+ * @param name - Token label, or null.
+ */
+function tokenExpiry_warn(expires: string | null, name: string | null): void {
+  if (expires === null) return;
+  const left: number = days_until(expires);
+  const label: string = name === null ? '' : ` "${name}"`;
+  if (left >= 0 && left < 7) {
+    console.error(chalk.yellow(`[!] the door token${label} expires in ${String(left)} day${left === 1 ? '' : 's'}; run chell auth login`));
+  }
 }
 
 /**
@@ -616,28 +650,27 @@ async function doorUserPassword_prompt(
  * @param username - The CUBE username, or undefined to ask.
  * @param password - The password, or undefined to ask.
  * @param fetchLike - The HTTP client.
+ * @param env - Process environment for token resolution.
  * @returns The reach, or null when the door refused (already said why).
  */
 export async function door_enter(door: string, username: string | undefined, password: string | undefined, fetchLike: DoorFetch = fetch, env: NodeJS.ProcessEnv = process.env): Promise<DoorReach | null> {
-  let doorUrl: string;
-  try {
-    doorUrl = door_normalise(door);
-  } catch (error: unknown) {
-    console.error(chalk.red(`[!] ${error instanceof Error ? error.message : String(error)}`));
-    return null;
-  }
+  const doorUrl: string | null = doorUrl_parseOrSay(door);
+  if (doorUrl === null) return null;
   // A token first, when no password was given: the environment, then the
   // door file (`chell auth login`). A refused token is said and is the end;
   // a script is never left at a prompt it cannot answer.
   if (doorCredential_missing(password)) {
-    const tokenAttempt = await doorTokenCredential_try(doorUrl, env, fetchLike);
-    if (tokenAttempt.handled) return tokenAttempt.reach;
+    const tokenCheck: DoorTokenCredentialCheck = doorTokenCredential_check(doorUrl, env);
+    if (tokenCheck.kind === 'refused') return null;
+    if (tokenCheck.kind === 'token') return doorByToken_enter(doorUrl, tokenCheck.token, tokenCheck.name, tokenCheck.expires, fetchLike);
   }
-  const creds = await doorUserPassword_prompt(doorUrl, username, password);
-  if (creds === null) return null;
+  if (!doorPasswordPrompt_ready(doorUrl, username, password)) return null;
+  const user: string = doorCredential_missing(username) ? await terminalLine_ask(`Username at ${doorUrl}: `, false) : username;
+  if (!doorUser_validate(user)) return null;
+  const secret: string = doorCredential_missing(password) ? await terminalLine_ask(`Password for ${user} at ${doorUrl}: `, true) : password;
   let entered: DoorEntry | { refused: string };
   try {
-    entered = await door_login(doorUrl, creds.user, creds.secret, fetchLike);
+    entered = await door_login(doorUrl, user, secret, fetchLike);
   } catch (error: unknown) {
     console.error(chalk.red(`[!] The door at ${doorUrl} could not be reached: ${doorUnreached_reason(error)}`));
     return null;
@@ -646,9 +679,9 @@ export async function door_enter(door: string, username: string | undefined, pas
     console.error(chalk.red(`[!] The door refused: ${entered.refused}`));
     return null;
   }
-  if (!(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
+  if (entered.state === 'starting' && !(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
   return {
-    identity: `${creds.user} through the door at ${doorUrl}`,
+    identity: `${user} through the door at ${doorUrl}`,
     url: doorWire_build(doorUrl, entered.key),
     // The wire is opened on the door's cookie, and so says it is opened from the door.
     headers: { cookie: entered.cookie, origin: doorOrigin_derive(doorUrl) },
@@ -659,13 +692,16 @@ export async function door_enter(door: string, username: string | undefined, pas
  * Takes a terminal through the door on a door token, following the boot
  * when there is one. The token's remaining life is said from seven days
  * out, so a script's owner hears before it stops.
+ *
+ * @param doorUrl - Normalized door URL.
+ * @param token - Door token secret.
+ * @param name - Token name, or null.
+ * @param expires - Token expiry timestamp, or null.
+ * @param fetchLike - HTTP client.
+ * @returns The reach, or null when refused or unreachable.
  */
 async function doorByToken_enter(doorUrl: string, token: string, name: string | null, expires: string | null, fetchLike: DoorFetch): Promise<DoorReach | null> {
-  if (expires !== null) {
-    const left: number = days_until(expires);
-    const label: string = name === null ? '' : ` "${name}"`;
-    if (left >= 0 && left < 7) console.error(chalk.yellow(`[!] the door token${label} expires in ${String(left)} day${left === 1 ? '' : 's'}; run chell auth login`));
-  }
+  tokenExpiry_warn(expires, name);
   let entered: DoorTokenEntry | { refused: string };
   try {
     entered = await door_loginByToken(doorUrl, token, fetchLike);
@@ -677,7 +713,7 @@ async function doorByToken_enter(doorUrl: string, token: string, name: string | 
     console.error(chalk.red(`[!] The door refused the token: ${entered.refused}`));
     return null;
   }
-  if (!(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
+  if (entered.state === 'starting' && !(await startingDoorSession_await(doorUrl, entered, fetchLike))) return null;
   return {
     identity: `${entered.user || 'you'} through the door at ${doorUrl}`,
     url: doorWire_build(doorUrl, entered.key),

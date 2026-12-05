@@ -383,13 +383,14 @@ async function cliCommand_run(ask: PorterCliCommand): Promise<void> {
  */
 function sessionHost_open(config: PorterConfig): SessionHost {
   if (config.berths.mode === 'launcher') {
+    let secret: string;
     try {
-      const secret: string = launcherSecret_read(config.berths.secretFile);
-      return new LauncherHost({ listen: config.berths.listen, secret });
+      secret = launcherSecret_read(config.berths.secretFile);
     } catch (error: unknown) {
       console.error(`[!] ${error instanceof Error ? error.message : String(error)}`);
       process.exit(1);
     }
+    return new LauncherHost({ listen: config.berths.listen, secret });
   }
   // Before anything is served or adopted: the state root must be on a trusted path.
   return new ProcessHost({ stateDir: stateRoot_hold(config.stateDir), chellEntry: config.chellEntry, stratusEntry: stratusEntry_locate() });
@@ -423,14 +424,14 @@ async function porter_start(): Promise<void> {
   const ask: PorterAsk | { refusal: string } = porterArgs_parse(process.argv.slice(2));
   if ('refusal' in ask) {
     console.error(`[!] porter: ${ask.refusal}\n${PORTER_USAGE}`);
-    process.exit(1);
+    return process.exit(1);
   }
   if (ask.mode === 'help') { console.log(PORTER_USAGE); return; }
   // Porter reaches its own folders through the handles it holds on them (/proc/self/fd), so a folder swapped
   // under it is never written into: it needs Linux, and says so rather than run without that.
   if (!existsSync('/proc/self/fd')) {
     console.error('[!] porter needs Linux: it holds its folders open and reaches them through /proc/self/fd, which this host does not have');
-    process.exit(1);
+    return process.exit(1);
   }
   if (ask.mode !== 'serve') { await cliCommand_run(ask); return; }
   let config: PorterConfig;
@@ -438,7 +439,7 @@ async function porter_start(): Promise<void> {
     config = porterConfig_resolve(process.env);
   } catch (error: unknown) {
     console.error(`[!] ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
+    return process.exit(1);
   }
   // Sessions beside this porter, or berths the launcher starts (PORTER_BERTHS=launcher).
   const host: SessionHost = sessionHost_open(config);

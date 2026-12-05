@@ -61,17 +61,17 @@ describe('the published package', () => {
       encoding: 'utf8',
     });
     const out = JSON.parse(raw.trim()) as string[];
-    expect(out).toHaveLength(10);
-    expect(out[0]).toContain('bin');
-    expect(out[1]).toContain('/usr');
-    expect(out[2]).toContain('etc');
-    expect(out[3]).toContain('pl-dircopy');
-    expect(out[3]).toContain('-v2.1.0');
-    expect(out[4]).toContain('pl-dircopy');
-    expect(out[5]).toContain('pipe-1');
-    expect(out[6]).toContain('feed_12');
-    expect(out[7]).toContain('notes.txt');
-    expect(out[8]).toContain('mystery');
-    expect(out[9]).toContain('proto');
+    expect(out).toEqual([
+      '\u001b[1m\u001b[35m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[35mbin\u001b[39m\u001b[22m',
+      '\u001b[1m\u001b[35m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[35m/usr\u001b[39m\u001b[22m',
+      '\u001b[1m\u001b[33m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[33metc\u001b[39m\u001b[22m',
+      '\u001b[32m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[32m\u001b[1mpl-dircopy\u001b[22m\u001b[39m\u001b[32m\u001b[2m-v2.1.0\u001b[22m\u001b[39m',
+      '\u001b[92m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[92m\u001b[1mpl-dircopy\u001b[22m\u001b[39m',
+      '\u001b[35m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[35m\u001b[1mpipe-1\u001b[22m\u001b[39m',
+      '\u001b[36m\u001b[1m\uf15b \u001b[22m\u001b[39m\u001b[36m\u001b[1mfeed_12\u001b[22m\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mnotes.txt\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mmystery\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mproto\u001b[39m',
+    ]);
   });
 });

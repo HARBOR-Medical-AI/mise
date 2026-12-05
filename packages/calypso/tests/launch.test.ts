@@ -139,15 +139,46 @@ describe('daemon_launch', () => {
     process.env['CALYPSO_ELEVATION_USER'] = 'chris';
     mockNotePath = '/tmp/attach.txt';
     mockCodeWatchReject = true;
+    const sigintAdded: Array<(...args: unknown[]) => void> = [];
+    const sigtermAdded: Array<(...args: unknown[]) => void> = [];
+    const onceSpy = jest.spyOn(process, 'once').mockImplementation(((event: string, listener: (...args: unknown[]) => void) => {
+      if (event === 'SIGINT') sigintAdded.push(listener);
+      if (event === 'SIGTERM') sigtermAdded.push(listener);
+      return process;
+    }) as typeof process.once);
     const beforeListen = jest.fn(async (): Promise<void> => { events.push('beforeListen'); });
     const info = await daemon_launch(engine, beforeListen, { webRoot: null });
     stops.push((): Promise<void> => info.daemon.stop());
+    onceSpy.mockRestore();
     expect(beforeListen).toHaveBeenCalledTimes(1);
     expect(events.indexOf('beforeListen')).toBeLessThan(events.indexOf('berth'));
+    expect(sigintAdded).toHaveLength(1);
+    expect(sigtermAdded).toHaveLength(1);
     delete process.env['CALYPSO_ELEVATION_URL'];
     delete process.env['CALYPSO_ELEVATION_USER'];
     mockNotePath = null;
     mockCodeWatchReject = false;
+
+    const exitCodes: Array<number | string | null | undefined> = [];
+    const nonThrowingExit = jest.spyOn(process, 'exit').mockImplementation(((code?: string | number | null): never => {
+      exitCodes.push(code);
+      return undefined as never;
+    }) as typeof process.exit);
+    const announceSpy = jest.spyOn(info.daemon, 'closing_announce').mockResolvedValue(undefined);
+    try {
+      sigintAdded[0]?.();
+      expect(exitCodes).toEqual([0]);
+      mockClosingCause = 'restart';
+      sigtermAdded[0]?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(announceSpy).toHaveBeenCalledWith('restart');
+      expect(exitCodes).toEqual([0, 0]);
+    } finally {
+      mockClosingCause = null;
+      announceSpy.mockRestore();
+      nonThrowingExit.mockRestore();
+    }
 
     const errSpy = jest.spyOn(console, 'error').mockImplementation((): void => undefined);
     const exitSpy = jest.spyOn(process, 'exit').mockImplementation(((): never => { throw new Error('__EXIT__'); }) as typeof process.exit);

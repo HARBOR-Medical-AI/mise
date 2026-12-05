@@ -67,6 +67,19 @@ function itemIcon_resolve(config: ColorConfig, type: string): string {
 }
 
 /**
+ * Reads an own truthy `ColorStyle` entry from `specialPaths`.
+ *
+ * @param specialPaths - Special path styles map.
+ * @param key - Candidate path key.
+ * @returns The truthy `ColorStyle`, or null.
+ */
+function specialPath_lookup(specialPaths: Record<string, ColorStyle>, key: string): ColorStyle | null {
+  if (!Object.prototype.hasOwnProperty.call(specialPaths, key)) return null;
+  const present: boolean = Boolean(Reflect.get(specialPaths, key));
+  return present ? specialPaths[key] : null;
+}
+
+/**
  * Looks up a matching `ColorStyle` in `specialPaths` by `fullPath`, `name`, or `/${name}`.
  *
  * @param specialPaths - Special path styles map.
@@ -75,10 +88,11 @@ function itemIcon_resolve(config: ColorConfig, type: string): string {
  * @returns The matching `ColorStyle`, or null.
  */
 function specialPathStyle_find(specialPaths: Record<string, ColorStyle>, name: string, fullPath: string | undefined): ColorStyle | null {
-  if (fullPath && Object.prototype.hasOwnProperty.call(specialPaths, fullPath)) return specialPaths[fullPath];
-  if (Object.prototype.hasOwnProperty.call(specialPaths, name)) return specialPaths[name];
-  if (Object.prototype.hasOwnProperty.call(specialPaths, `/${name}`)) return specialPaths[`/${name}`];
-  return null;
+  if (fullPath) {
+    const byFull: ColorStyle | null = specialPath_lookup(specialPaths, fullPath);
+    if (byFull !== null) return byFull;
+  }
+  return specialPath_lookup(specialPaths, name) ?? specialPath_lookup(specialPaths, `/${name}`);
 }
 
 /**
@@ -114,6 +128,18 @@ function pluginItem_colorize(name: string, icon: string): string {
 }
 
 /**
+ * Resolves the `ColorStyle` for `type` from `fileTypes`, falling back to `fileTypes.file` when missing or nullish.
+ *
+ * @param fileTypes - File-type styles map.
+ * @param type - Item type key.
+ * @returns The resolved `ColorStyle`.
+ */
+function fileTypeStyle_resolve(fileTypes: ColorConfig['fileTypes'], type: string): ColorStyle {
+  const raw: unknown = Object.prototype.hasOwnProperty.call(fileTypes, type) ? Reflect.get(fileTypes, type) : undefined;
+  return raw !== null && raw !== undefined ? fileTypes[type as keyof typeof fileTypes] : fileTypes.file;
+}
+
+/**
  * Gets the colorized text for a file system item based on its type.
  *
  * @param name - The name of the item.
@@ -133,8 +159,5 @@ export function fileSystemItem_colorize(
   if (type === 'plugin') return pluginItem_colorize(name, icon);
   if (type === 'pipeline') return (icon ? chalk.magenta.bold(icon) : '') + chalk.magenta.bold(name);
   if (type === 'job') return (icon ? chalk.cyan.bold(icon) : '') + chalk.cyan.bold(name);
-  const style: ColorStyle = Object.prototype.hasOwnProperty.call(config.fileTypes, type)
-    ? config.fileTypes[type as keyof typeof config.fileTypes]
-    : config.fileTypes.file;
-  return styleWithIcon_format(name, icon, style);
+  return styleWithIcon_format(name, icon, fileTypeStyle_resolve(config.fileTypes, type));
 }

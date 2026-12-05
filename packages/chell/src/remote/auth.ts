@@ -79,14 +79,19 @@ const AUTH_USAGE: string = [
   'chell auth tokens [--door <url>]                                    this identity\'s tokens at the door',
 ].join('\n');
 
-const AUTH_VALUE_FLAGS: ReadonlyMap<string, 'door' | 'name' | 'user' | 'password'> = new Map([
-  ['--door', 'door'],
-  ['--name', 'name'],
-  ['-u', 'user'],
-  ['--user', 'user'],
-  ['-p', 'password'],
-  ['--password', 'password'],
-]);
+/**
+ * Maps a value-taking flag to its `AuthAsk` key.
+ *
+ * @param word - The CLI flag token.
+ * @returns The matching `AuthAsk` property key, if any.
+ */
+function authValueFlag_key(word: string): 'door' | 'name' | 'user' | 'password' | undefined {
+  if (word === '--door') return 'door';
+  if (word === '--name') return 'name';
+  if (word === '-u' || word === '--user') return 'user';
+  if (word === '-p' || word === '--password') return 'password';
+  return undefined;
+}
 
 const AUTH_BOOL_FLAGS: ReadonlyMap<string, 'withPassword' | 'withToken' | 'insecureDoor' | 'makeDefault'> = new Map([
   ['--with-password', 'withPassword'],
@@ -126,7 +131,7 @@ export function authArgs_parse(words: ReadonlyArray<string>): AuthAsk | { refusa
   const ask: AuthAsk = { verb: verb as AuthVerb };
   for (let i = 0; i < rest.length; i++) {
     const word: string = rest[i] as string;
-    const valueKey = AUTH_VALUE_FLAGS.get(word);
+    const valueKey = authValueFlag_key(word);
     if (valueKey !== undefined) {
       const value: string | undefined = rest[i + 1];
       if (value === undefined || value.startsWith('-')) return { refusal: `auth ${verb}: ${word} wants a value` };
