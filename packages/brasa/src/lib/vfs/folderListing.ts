@@ -101,14 +101,16 @@ export function folderListing_keep(
   since: number | undefined,
   resolvedPath?: string,
 ): boolean {
-  if (since === undefined) return cache.cache_set(physicalPath, items);
-  if (resolvedPath !== undefined && resolvedPath !== physicalPath) {
-    const targetCache = cache as { /** Checks whether a path's stamp is stale. */ stamp_isStale?: (path: string, stamp: number) => boolean };
-    if (typeof targetCache.stamp_isStale === 'function') {
-      if (targetCache.stamp_isStale(resolvedPath, since)) return false;
-    } else if (!cache.cache_set(resolvedPath, items, { since })) {
+  const aliasTarget: string | undefined = resolvedPath !== undefined && resolvedPath !== physicalPath ? resolvedPath : undefined;
+  if (since === undefined) {
+    return aliasTarget === undefined ? cache.cache_set(physicalPath, items) : cache.cache_set(physicalPath, items, { resolvedPath: aliasTarget });
+  }
+  if (aliasTarget !== undefined) {
+    if (typeof cache.stamp_isStale === 'function') {
+      if (cache.stamp_isStale(aliasTarget, since)) return false;
+    } else if (!cache.cache_set(aliasTarget, items, { since })) {
       return false;
     }
   }
-  return cache.cache_set(physicalPath, items, { since });
+  return cache.cache_set(physicalPath, items, aliasTarget === undefined ? { since } : { since, resolvedPath: aliasTarget });
 }

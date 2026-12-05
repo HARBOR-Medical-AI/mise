@@ -573,4 +573,21 @@ describe('ListCache Enhanced', () => {
     });
   });
 
+  describe('Resolved target alias invalidation', () => {
+    it('evicts or dirties a warm alias when its resolved target folder changes', () => {
+      cache.cache_set('/shared/alias', ['before.txt'], { resolvedPath: '/home/u/feeds/feed_7/data' });
+      expect(cache.resolvedPath_get('/shared/alias')).toBe('/home/u/feeds/feed_7/data');
+      cache.cache_markDirty('/home/u/feeds/feed_7/data');
+      expect(cache.cache_get('/shared/alias')?.fresh).toBe(false);
+
+      cache.cache_set('/shared/alias', ['before.txt'], { resolvedPath: '/home/u/feeds/feed_7/data' });
+      cache.cache_invalidate('/home/u/feeds/feed_7/data');
+      expect(cache.cache_get('/shared/alias')).toBeNull();
+
+      cache.cache_set('/shared/alias', ['before.txt'], { resolvedPath: '/home/u/feeds/feed_7/data' });
+      cache.cache_invalidateTree('/home/u/feeds/feed_7');
+      expect(cache.cache_get('/shared/alias')).toBeNull();
+    });
+  });
+
 });

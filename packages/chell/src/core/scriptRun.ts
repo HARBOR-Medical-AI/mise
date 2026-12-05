@@ -18,8 +18,7 @@
  * @module
  */
 
-import { existsSync } from 'fs';
-import path from 'path';
+import { existsSync, realpathSync } from 'fs';
 
 import { hostFile_prove, hostFiles_take, type BrasaEngine } from '@fnndsc/brasa';
 import { path_quote } from '@fnndsc/menu';
@@ -34,8 +33,11 @@ import { surfaceLine_execute } from './surfaceDispatch.js';
  * `-e` asked for exactly that and is still accepted. A shebang first line
  * is a comment.
  *
- * The path is the host's: it is made absolute here, so `play` finds the file
- * beside the engine rather than a CFS file that happens to share its name.
+ * The path is the host's: it is made canonical (`realpathSync`) here after
+ * existence is verified, so a path containing a symlink and `..` proves and
+ * plays the exact physical file opened on disk rather than a lexical sibling,
+ * and `play` finds the file beside the engine rather than a CFS file that
+ * happens to share its name.
  *
  * @param engine - The engine that runs the play.
  * @param scriptPath - Path to the script file, on this host.
@@ -51,7 +53,7 @@ export async function script_execute(engine: BrasaEngine, scriptPath: string): P
     console.error(chalk.red(`Error: Script file not found: ${scriptPath}`));
     return 1;
   }
-  const absolute: string = path.resolve(scriptPath);
+  const absolute: string = realpathSync.native(scriptPath);
   hostFile_prove(absolute);
   let scriptExit: number = 0;
   const scriptExit_hear: (code: number) => void = (code: number): void => { scriptExit = code; };

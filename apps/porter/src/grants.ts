@@ -27,10 +27,11 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
-import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { Transform, type TransformCallback } from 'node:stream';
+
+import { recordFile_writeAsync } from '@fnndsc/fond';
 
 import { ownFile_read } from './tokens.js';
 
@@ -563,19 +564,7 @@ export class GrantStore {
       return;
     }
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    const temp: string = join(dirname(this.path), `.door-grants.${String(process.pid)}.${randomBytes(6).toString('hex')}`);
-    const file: FileHandle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    try {
-      await file.writeFile(body, 'utf8');
-    } finally {
-      await file.close().catch((): void => undefined);
-    }
-    try {
-      await rename(temp, this.path);
-    } catch (error: unknown) {
-      await rm(temp, { force: true });
-      throw error;
-    }
+    await recordFile_writeAsync(this.path, body);
   }
 
 

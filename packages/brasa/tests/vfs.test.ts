@@ -575,6 +575,39 @@ describe('VFS', () => {
 
       expect(cached.has('/shared')).toBe(false);
     });
+
+    it('evicts a warm alias entry when its resolved target folder is later invalidated', async () => {
+      mockGetCWD.mockResolvedValue('/home/user');
+      mockLogicalPathResolve.mockImplementation(async (p: string) => ({
+        ok: true,
+        value: p === '/shared' ? '/real' : p,
+      }));
+      const cached = new Map<string, { data: unknown; resolvedPath?: string }>();
+      mockListCache.stamp_take.mockImplementation(() => 0);
+      mockListCache.cache_get.mockImplementation((p: string) => {
+        const entry = cached.get(p);
+        return entry ? { data: entry.data, fresh: true } : null;
+      });
+      mockListCache.cache_set.mockImplementation((p: string, data: unknown, opts?: { since?: number; resolvedPath?: string }) => {
+        cached.set(p, { data, ...(opts?.resolvedPath !== undefined ? { resolvedPath: opts.resolvedPath } : {}) });
+        return true;
+      });
+      mockListCache.cache_invalidate.mockImplementation((p: string) => {
+        cached.delete(p);
+        for (const [key, entry] of cached) {
+          if (entry.resolvedPath === p) cached.delete(key);
+        }
+      });
+
+      mockFiles_list.mockResolvedValueOnce([
+        { name: 'before.txt', type: 'file', size: 1, owner: 'user', date: '2025-01-01' },
+      ]);
+      await vfs.list('/shared');
+      expect(cached.get('/shared')?.resolvedPath).toBe('/real');
+
+      mockListCache.cache_invalidate('/real');
+      expect(cached.has('/shared')).toBe(false);
+    });
   });
 
   describe('vfs singleton', () => {

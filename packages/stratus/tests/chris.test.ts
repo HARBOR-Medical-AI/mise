@@ -171,6 +171,26 @@ describe('ChRIS on a cluster', () => {
     });
     await expect(chrisWork_cluster.seed(call_make(failingKube))).rejects.toThrow('the seed job failed');
     expect(log).toContain('chrisomatic: line 2');
+    // Seed job fails with a malformed string-valued succeeded counter ("0") or out-of-range int32 / Failed condition:
+    let malformedReads: number = 0;
+    const malformedKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => { if (malformedReads++ === 0) throw new KubeError(404, 'gone'); return { status: { succeeded: '0', failed: 1 } }; },
+      [`/api/v1/namespaces/chris/pods?labelSelector=${encodeURIComponent('job-name=chris-seed')}`]: () => ({ items: [] }),
+    });
+    await expect(chrisWork_cluster.seed(call_make(malformedKube))).rejects.toThrow('the seed job failed');
+    let overflowReads: number = 0;
+    const overflowKube: ScriptedKube = new ScriptedKube({
+      '/api/v1/namespaces/chris/secrets/chris-chris-backend': () => ({ data: { CHRIS_SUPERUSER_PASSWORD: b64('pw') } }),
+      '/api/v1/namespaces/chris/secrets/chris-pfcon': () => ({ data: { PFCON_USER: b64('pfcon'), PFCON_PASSWORD: b64('pfpw') } }),
+      '/apis/batch/v1/namespaces/chris/jobs/chris-seed': () => {
+        if (overflowReads++ === 0) throw new KubeError(404, 'gone');
+        return { status: { succeeded: 2_147_483_648, failed: 1, conditions: [{ type: 'Failed', status: 'True' }] } };
+      },
+      [`/api/v1/namespaces/chris/pods?labelSelector=${encodeURIComponent('job-name=chris-seed')}`]: () => ({ items: [] }),
+    });
+    await expect(chrisWork_cluster.seed(call_make(overflowKube))).rejects.toThrow('the seed job failed');
     // Seed job times out:
     let timeoutReads: number = 0;
     const timeoutKube: ScriptedKube = new ScriptedKube({

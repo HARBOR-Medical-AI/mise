@@ -7,7 +7,7 @@
  * existing one go the same way, no upload is asked that could land beside a
  * held name, and a write that fails says the write's own reason.
  */
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { ansi_strip } from '@fnndsc/menu';
 import { cuminMock_install } from './support/cuminMock.js';
 import { words_run } from './support/words.js';
@@ -53,6 +53,10 @@ describe('config write', () => {
     fileWrite.mockImplementation(async (target: string, content: Blob) => { store.set(target, await content.text()); return true; });
     // An upload onto a held name stores a renamed sibling and says it succeeded: what config write must never ask.
     uploadPath.mockImplementation(async (_local: string, remote: string) => { store.set(`${remote}_x7Q2`, 'sibling'); return true; });
+  });
+
+  afterEach(() => {
+    process.exitCode = 0;
   });
 
   it('writes the decoded document at the resolved CFS path, once', async () => {

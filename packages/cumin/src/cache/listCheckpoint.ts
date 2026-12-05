@@ -21,7 +21,7 @@ import { checkpointWatch_start } from './checkpointWatch';
 import { listCache_get, type ListCacheEntrySnapshot, type ListCacheSnapshot } from './listCache';
 import { identityCache_usable, identityEpoch_get } from '../connect/identityEpoch';
 
-const LIST_CHECKPOINT_SCHEMA: number = 1;
+const LIST_CHECKPOINT_SCHEMA: number = 2;
 
 /** Minimum spacing between two writes of the listing checkpoint. */
 export const LIST_CHECKPOINT_FLOOR_MS: number = 10 * 1000;
@@ -70,7 +70,8 @@ function entry_check(value: unknown): value is ListCacheEntrySnapshot {
     entry.data !== undefined && entry.data !== null &&
     typeof entry.timestamp === 'number' && Number.isFinite(entry.timestamp) &&
     typeof entry.dirty === 'boolean' &&
-    typeof entry.ttl === 'number' && Number.isFinite(entry.ttl) && entry.ttl > 0;
+    typeof entry.ttl === 'number' && Number.isFinite(entry.ttl) && entry.ttl > 0 &&
+    (entry.resolvedPath === undefined || (typeof entry.resolvedPath === 'string' && entry.resolvedPath.startsWith('/')));
 }
 
 /** Reports whether parsed JSON is a compatible checkpoint for an identity. */

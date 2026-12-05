@@ -112,6 +112,22 @@ describe('listing invalidation', () => {
       expect(cache.cache_get('/home/someone/feeds/feed_5')).not.toBeNull();
     });
 
+    it('drops and dirties aliases whose resolved target belongs to a departed or moved feed, including cross-feed aliases', () => {
+      cache.cache_set('/home/u/links/out', ['x'], { resolvedPath: '/SHARED/owner/feeds/feed_6/pl-a_1/data' });
+      cache.cache_set('/home/u/links/live', ['y'], { resolvedPath: '/SHARED/owner/feeds/feed_5/pl-a_1/data' });
+      cache.cache_set('/home/u/feeds/feed_5/elsewhere', ['z'], { resolvedPath: '/home/u/feeds/feed_99' });
+      listingsForFeeds_note([5]);
+      expect(listingInvalidation_flush()).toEqual(['/home/u/links/live', '/home/u/feeds/feed_5/elsewhere']);
+      expect(cache.cache_get('/home/u/links/live')?.fresh).toBe(false);
+      cache.cache_set('/home/u/feeds/feed_5/elsewhere', ['z'], { resolvedPath: '/home/u/feeds/feed_99' });
+      listingsForFeeds_note([99]);
+      expect(listingInvalidation_flush()).toEqual(['/home/u/feeds/feed_5/elsewhere']);
+      expect(cache.cache_get('/home/u/feeds/feed_5/elsewhere')?.fresh).toBe(false);
+      expect(listingsForFeeds_drop([6, 99])).toEqual(['/home/u/links/out', '/home/u/feeds/feed_5/elsewhere']);
+      expect(cache.cache_get('/home/u/links/out')).toBeNull();
+      expect(cache.cache_get('/home/u/feeds/feed_5/elsewhere')).toBeNull();
+    });
+
     it('is not resurrected by movement noted before it left', () => {
       cache.cache_set('/home/someone/feeds/feed_6', ['a']);
       listingsForFeeds_note([6]);

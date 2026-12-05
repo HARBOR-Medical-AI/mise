@@ -84,6 +84,24 @@ export function chiliErrLog(...args: unknown[]): void {
 }
 
 /**
+ * Records a command's nonzero exit code on the process only when running as a
+ * standalone CLI outside {@link chili_capture}. Inside a capture, the host
+ * caller owns `process.exitCode` and reads the returned {@link ChiliCaptured}.
+ *
+ * @param code - Nonzero exit status to record on the standalone process.
+ *
+ * @example
+ * ```ts
+ * chiliExitCode_note(1);
+ * ```
+ */
+export function chiliExitCode_note(code: number): void {
+  if (capturing.getStore() === undefined && code !== 0) {
+    process.exitCode = code;
+  }
+}
+
+/**
  * The text captured from a run, one string per channel.
  */
 export interface ChiliCaptured {

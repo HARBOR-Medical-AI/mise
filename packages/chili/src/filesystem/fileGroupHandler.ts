@@ -22,7 +22,7 @@ import { files_searchByTerm, files_deleteById } from "../commands/files/delete.j
 import { prompt_confirm } from "../utils/ui.js";
 import { files_viewContent } from "../commands/file/view.js";
 import { fileList_render, FileResource } from "../views/file.js";
-import { chiliErrLog, chiliLog } from "../screen/output.js";
+import { chiliErrLog, chiliExitCode_note, chiliLog } from "../screen/output.js";
 
 /**
  * Handles commands related to groups of ChRIS files, links, or directories.
@@ -195,6 +195,7 @@ export class FileGroupHandler {
       chiliErrLog(
         `Cannot share ${this.assetName}: no ChRIS context is available in the current directory.`
       );
+      chiliExitCode_note(1);
       return;
     }
     try {
@@ -204,6 +205,7 @@ export class FileGroupHandler {
       }
       await controller.files_share(options);
     } catch (error: unknown) {
+      chiliExitCode_note(1);
       if (error instanceof Error) {
         chiliErrLog(`Error sharing ${this.assetName}: ${error.message}`);
       } else {

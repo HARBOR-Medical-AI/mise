@@ -36,7 +36,7 @@ import {
   NodeStorageProvider,
 } from "@fnndsc/cumin";
 import { FileGroupHandler } from "./filesystem/fileGroupHandler.js";
-import { chiliErrLog, chiliLog, chili_capture, type ChiliCaptured } from "./screen/output.js";
+import { chiliErrLog, chiliExitCode_note, chiliLog, chili_capture, type ChiliCaptured } from "./screen/output.js";
 
 /**
  * Suppress the DEP0169 (`url.parse()`) warning emitted transitively by
@@ -187,6 +187,7 @@ export async function run(argv: string[]): Promise<void> {
     const contextSetSuccess: boolean = await connection.context_set(context);
     if (!contextSetSuccess) {
       chiliErrLog("Failed to set context.");
+      chiliExitCode_note(1);
       return;
     }
     fullArgv = newArgs;
@@ -219,8 +220,9 @@ export async function run(argv: string[]): Promise<void> {
   } catch (err: unknown) {
     // Under exitOverride, --help/--version/usage errors throw a CommanderError
     // whose message Commander has already written. Swallow these so the host
-    // (e.g. a chell REPL) is not torn down; rethrow anything else.
+    // (e.g. a chell REPL) is not torn down; record nonzero status for the CLI.
     if (err instanceof CommanderError) {
+      chiliExitCode_note(err.exitCode);
       return;
     }
     throw err;

@@ -201,9 +201,11 @@ export interface ListingCache {
   /** A kept listing and whether it is current, or null when none is kept. */
   cache_get<T = unknown>(path: string): KeptListing<T> | null;
   /** Keeps a listing; with `since`, only when nothing invalidated its folder after that stamp. Says whether it was kept. */
-  cache_set<T = unknown>(path: string, data: T, options?: { since?: number }): boolean;
+  cache_set<T = unknown>(path: string, data: T, options?: { /** Stamp taken before the read. */ since?: number; /** Canonical store path resolved from an alias. */ resolvedPath?: string }): boolean;
   /** A stamp to take before fetching a listing, handed back to `cache_set` as `since`. */
   stamp_take?(): number;
+  /** Whether a listing fetched at `since` was overtaken by an invalidation of `path` or a tree above it. */
+  stamp_isStale?(path: string, since: number): boolean;
   /** Forgets one folder's listing: something in it changed. */
   cache_invalidate?(path: string): void;
   /** Forgets a folder's listing and every one beneath it: the folder went. */

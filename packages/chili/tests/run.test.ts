@@ -17,6 +17,7 @@
  * is absent (e.g. `npm test` without a prior build) the test is skipped.
  */
 
+import { describe, it, expect } from '@jest/globals';
 import { execFileSync } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'fs';
 import * as os from 'os';
@@ -38,11 +39,20 @@ if (!built) {
     const script: string = `
       const realExit = process.exit.bind(process);
       process.exit = (c) => { console.log('UNEXPECTED_EXIT:' + c); realExit(99); };
-      const { run } = await import(${JSON.stringify(runUrl)});
+      const { run, run_capture } = await import(${JSON.stringify(runUrl)});
       await run(['--help', '-s']); console.log('MARK1');
       await run(['--help', '-s']); console.log('MARK2');
       await run(['__definitely_not_a_command__', '-s']); console.log('MARK3');
       await run(['--version']); console.log('MARK4');
+      process.exitCode = 0;
+      const pending = run_capture(['--version']);
+      process.exitCode = 7;
+      await pending;
+      if (process.exitCode === 7) console.log('CAPTURE_PRESERVED_7');
+      await run_capture(['__definitely_not_a_command__', '-s']);
+      if (process.exitCode === 7) console.log('CAPTURE_FAIL_PRESERVED_7');
+      await run_capture(['connect', 'not-a-valid-url', '-s']);
+      if (process.exitCode === 7) console.log('CAPTURE_CONNECT_PRESERVED_7');
       console.log('ALL_OK');
       realExit(0);
     `;
@@ -78,6 +88,9 @@ if (!built) {
     expect(out).toContain('MARK3');
     // --version answers inside run() too, without an error or an exit.
     expect(out).toContain('MARK4');
+    expect(out).toContain('CAPTURE_PRESERVED_7');
+    expect(out).toContain('CAPTURE_FAIL_PRESERVED_7');
+    expect(out).toContain('CAPTURE_CONNECT_PRESERVED_7');
     expect(out).not.toContain('CommanderError');
     expect(out).toContain('ALL_OK');
     expect(out).not.toContain('UNEXPECTED_EXIT');
@@ -102,6 +115,20 @@ const CHILI_BIN: string = path.resolve(__dirname, '..', (JSON.parse(readFileSync
         env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config') },
       });
       expect(out.trim()).toBe(manifest.version);
+    }
+    for (const badArgs of [['--nosplash', '__definitely_not_a_command__'], ['--nosplash', 'files', 'share']]) {
+      let status: number = 0;
+      try {
+        execFileSync(CHILI_BIN, badArgs, {
+          encoding: 'utf-8',
+          timeout: 60000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config') },
+        });
+      } catch (e: unknown) {
+        status = (e as { status?: number }).status ?? 1;
+      }
+      expect(status).not.toBe(0);
     }
   });
 });
