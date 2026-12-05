@@ -224,6 +224,11 @@ describe('shellWords_expand() over typed words', () => {
     const onlyLink = await values_expand('/*/child*');
     expect(onlyLink.ok && onlyLink.value).toEqual(['/*/child*']);
 
+    // Unclosed bracket word has pathnameExpansion=true in tokenizer but hasMagic()=false in Minimatch
+    mockVfsList.mockResolvedValueOnce({ ok: true, value: [{ name: 'review[', type: 'file' }, { name: 'other', type: 'file' }] });
+    const unclosedBracket = await values_expand('review[');
+    expect(unclosedBracket.ok && unclosedBracket.value).toEqual(['review[']);
+
     // Thrown Error and non-Error in wildcardMatches_expand
     mockGetCWD.mockRejectedValueOnce(new Error('cwd error'));
     expect((await values_expand('*.txt')).ok).toBe(false);

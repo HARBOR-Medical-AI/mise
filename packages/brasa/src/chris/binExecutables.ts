@@ -67,7 +67,7 @@ function versionSegment_compare(one: string, other: string): number {
   const oneNumber: number = /^\d+$/.test(one) ? Number(one) : NaN;
   const otherNumber: number = /^\d+$/.test(other) ? Number(other) : NaN;
   if (!Number.isNaN(oneNumber) && !Number.isNaN(otherNumber)) {
-    return oneNumber - otherNumber;
+    return oneNumber === otherNumber ? 0 : oneNumber - otherNumber;
   }
   // A pre-release word where the other side has a number, or has ended
   // (`1.0.4` against `1.0.4-rc1`: the bare one is higher).

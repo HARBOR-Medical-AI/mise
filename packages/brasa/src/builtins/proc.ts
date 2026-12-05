@@ -639,13 +639,16 @@ export function procUniverseModel_build(): ProcUniverseModel {
  * Stores a universe layout's node positions for `proc layout put <name> <places>`.
  *
  * @param name - The validated layout name.
- * @param rawPlaces - The raw JSON string of node positions.
+ * @param operands - The parsed `proc layout` operands (whose `places` property is read inside `try`).
  * @returns The command envelope confirming the kept layout or reporting invalid positions.
  */
-async function procLayout_put(name: string, rawPlaces: string | undefined): Promise<CommandEnvelope> {
+async function procLayout_put(
+  name: string,
+  operands: SubcommandArguments<typeof PROC_GRAMMAR, 'layout'>['operands'],
+): Promise<CommandEnvelope> {
   let places: unknown = null;
   try {
-    places = JSON.parse(rawPlaces ?? '');
+    places = JSON.parse(operands.places ?? '');
   } catch {
     places = null;
   }
@@ -700,7 +703,7 @@ async function procLayout_handle(args: SubcommandArguments<typeof PROC_GRAMMAR, 
     exitCode_set(1);
     return envelope_error('', undefined, `${chalk.red(`proc layout: not a layout: '${name}'`)}\n`);
   }
-  if (putting) return procLayout_put(name, args.operands.places);
+  if (putting) return procLayout_put(name, args.operands);
   const kept: ProcLayoutRecord | null = await procLayout_get(name);
   // None kept and the index whole: the session lays the universe out, and
   // says how far it has come to whoever asks meanwhile.

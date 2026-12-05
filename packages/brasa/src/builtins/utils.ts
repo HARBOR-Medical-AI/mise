@@ -25,6 +25,7 @@ export interface CommandArgsOptions {
 /**
  * Parses a `--key` or `--key=value` long option argument into `result`.
  *
+ * @param arg - The `--` option token already read at `index`.
  * @param args - Full argument token list.
  * @param index - Index of the `--` option token.
  * @param booleanLongOptions - Set of long option names that take no value.
@@ -32,22 +33,22 @@ export interface CommandArgsOptions {
  * @returns The updated loop index.
  */
 function longOption_process(
+  arg: string,
   args: readonly string[],
   index: number,
   booleanLongOptions: ReadonlySet<string>,
   result: ParsedArgs,
 ): number {
-  const rawKey: string = args[index].substring(2);
+  const rawKey: string = arg.substring(2);
   const separator: number = rawKey.indexOf('=');
   const key: string = separator === -1 ? rawKey : rawKey.slice(0, separator);
   if (separator !== -1) {
     result[key] = rawKey.slice(separator + 1);
     return index;
   }
-  const next: string | undefined = args[index + 1];
-  if (!booleanLongOptions.has(key) && next !== undefined && !next.startsWith('-')) {
+  if (!booleanLongOptions.has(key) && args[index + 1] !== undefined && !args[index + 1].startsWith('-')) {
     // An empty word is a value (`--flag ''`), never a missing one.
-    result[key] = next;
+    result[key] = args[index + 1];
     return index + 1;
   }
   result[key] = true;
@@ -83,7 +84,7 @@ export function commandArgs_process(args: string[], options: CommandArgsOptions 
     }
 
     if (arg.startsWith('--')) {
-      i = longOption_process(args, i, booleanLongOptions, result);
+      i = longOption_process(arg, args, i, booleanLongOptions, result);
     } else if (arg.startsWith('-') && arg.length > 1) {
       const flags: string[] = arg.substring(1).split('');
       flags.forEach(flag => result[flag] = true);

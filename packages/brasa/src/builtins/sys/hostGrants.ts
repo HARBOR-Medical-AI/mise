@@ -193,19 +193,18 @@ function segment_isLiteral(segment: string): boolean {
 }
 
 /**
- * Inspects a single segment of a pipeline and returns the host grant it
- * requires, `null` when none is needed, or `'abort'` when routing cannot be established.
+ * Classifies how a pipeline segment routes without performing async delegation lookups.
  *
  * @param segment - The pipeline segment text.
  * @param at - The index of the segment in the pipeline (`0` for the head).
  * @param engineRuns - Resolver for whether the session engine runs a leading command word.
- * @returns A `PipeGrant` to record, `null` when no host grant is needed, or `'abort'` when the pipeline is ungrantable.
+ * @returns `'abort'` when ungrantable, `'skip'` when no grant is needed, `'delegate'` when `delegation_read` must run, or a direct host `PipeGrant`.
  */
-async function pipelineSegment_read(
+function segmentRoute_classify(
   segment: string,
   at: number,
   engineRuns: (word: string) => WordRoute,
-): Promise<PipeGrant | null | 'abort'> {
+): 'abort' | 'skip' | 'delegate' | PipeGrant {
   const word: string = pipeSegment_word(segment);
   if (word === '') return 'abort';
   const route: WordRoute = engineRuns(word);
@@ -213,13 +212,11 @@ async function pipelineSegment_read(
   // whole pipeline uncertain: neither its segment nor any delegation is granted.
   if (route === 'unknown') return 'abort';
   if (at > 0 && route === 'host') {
-    if (!segment_isLiteral(segment)) return 'abort';
-    return { command: segment, required: true };
+    return segment_isLiteral(segment) ? { command: segment, required: true } : 'abort';
   }
   // The head's input is the line's own: only `command` hands it to the host there.
-  if (at === 0 && word !== 'command') return null;
-  const delegated: string | null = await delegation_read(segment);
-  return delegated === null ? null : { command: delegated, required: false };
+  if (at === 0 && word !== 'command') return 'skip';
+  return 'delegate';
 }
 
 /**
@@ -235,9 +232,16 @@ async function pipelineSegment_read(
 async function pipeline_read(segments: readonly string[], engineRuns: (word: string) => WordRoute): Promise<PipeGrant[] | null> {
   const pipes: PipeGrant[] = [];
   for (let at = 0; at < segments.length; at++) {
-    const step = await pipelineSegment_read(segments[at], at, engineRuns);
+    const segment: string = segments[at];
+    const step = segmentRoute_classify(segment, at, engineRuns);
     if (step === 'abort') return null;
-    if (step !== null) pipes.push(step);
+    if (step === 'skip') continue;
+    if (step !== 'delegate') {
+      pipes.push(step);
+      continue;
+    }
+    const delegated: string | null = await delegation_read(segment);
+    if (delegated !== null) pipes.push({ command: delegated, required: false });
   }
   return pipes;
 }

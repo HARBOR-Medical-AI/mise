@@ -56,6 +56,7 @@ export interface ArgvRoles {
 /**
  * Reads a `--name` or `--name=value` option in Commander argv scanning.
  *
+ * @param arg - The `--` argument token already read at `at`.
  * @param args - Full argument list.
  * @param at - Index of the `--` argument.
  * @param valued - Options that take a value.
@@ -63,12 +64,12 @@ export interface ArgvRoles {
  * @returns The updated index after consuming any following value word.
  */
 function argvLongOption_read(
+  arg: string,
   args: ReadonlyArray<string>,
   at: number,
   valued: ReadonlyArray<string>,
   options: Map<string, string | true>,
 ): number {
-  const arg: string = args[at];
   const equals: number = arg.indexOf('=');
   const name: string = equals === -1 ? arg : arg.slice(0, equals);
   if (equals !== -1) {
@@ -86,6 +87,7 @@ function argvLongOption_read(
 /**
  * Reads a `-ab` short option cluster in Commander argv scanning.
  *
+ * @param arg - The `-` argument token already read at `at`.
  * @param args - Full argument list.
  * @param at - Index of the `-` argument.
  * @param valued - Options that take a value.
@@ -93,12 +95,12 @@ function argvLongOption_read(
  * @returns The updated index after consuming any following value word.
  */
 function argvShortCluster_read(
+  arg: string,
   args: ReadonlyArray<string>,
   at: number,
   valued: ReadonlyArray<string>,
   options: Map<string, string | true>,
 ): number {
-  const arg: string = args[at];
   for (let letterAt: number = 1; letterAt < arg.length; letterAt++) {
     const letter: string = arg[letterAt];
     if (!valued.includes(letter)) {
@@ -138,17 +140,17 @@ export function argvRoles_read(args: ReadonlyArray<string>, valued: ReadonlyArra
   const options: Map<string, string | true> = new Map<string, string | true>();
   const operands: string[] = [];
   for (let at: number = 0; at < args.length; at++) {
-    const arg: string = args[at] as string;
+    const arg: string = args[at];
     if (arg === '--') {
       operands.push(...args.slice(at + 1));
       break;
     }
     if (arg.startsWith('--')) {
-      at = argvLongOption_read(args, at, valued, options);
+      at = argvLongOption_read(arg, args, at, valued, options);
       continue;
     }
     if (arg.startsWith('-') && arg.length > 1) {
-      at = argvShortCluster_read(args, at, valued, options);
+      at = argvShortCluster_read(arg, args, at, valued, options);
       continue;
     }
     operands.push(arg);

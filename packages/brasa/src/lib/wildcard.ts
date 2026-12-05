@@ -94,40 +94,62 @@ function directoryItems_filterSort(
 }
 
 /**
- * Expands one path component across all current candidate parent matches.
+ * Resolves the minimatch pattern and optional literal match target for one path component.
  *
- * @param matches - Candidate matches from the previous component level.
+ * @param rawPattern - Component pattern string from `patternParts`.
+ * @param rawValue - Corresponding rendered component string from `valueParts`.
+ * @returns Tuple of `[pattern, literal]`.
+ */
+function componentPattern_resolve(rawPattern: string | undefined, rawValue: string | undefined): [string, string | null] {
+  const pattern: string = rawPattern || '*';
+  const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (rawValue ?? pattern);
+  return [pattern, literal];
+}
+
+/**
+ * Processes the directory listing outcome for one parent candidate, appending
+ * matched child paths to `next` and returning `false` when the expansion must fail.
+ *
+ * @param next - Destination array of next-level matches.
+ * @param parent - Parent candidate match.
+ * @param items - Listed items for `parent.path`, `'partial'`, `null`, or `'skip'`.
  * @param pattern - Minimatch pattern for the current component.
  * @param literal - Exact component name when `pattern` has no magic, or null.
  * @param isFirstLevel - Whether this is the first expanded wildcard component.
- * @param rawValue - Original rendered shell-word value (for error reporting).
- * @returns Next-level candidate matches, or `Err()` when a required directory listing fails.
+ * @returns True to continue expanding, false to abort with `Err()`.
  */
-async function wildcardLevel_expand(
-  matches: readonly WildcardMatch[],
+function parentItems_collect(
+  next: WildcardMatch[],
+  parent: WildcardMatch,
+  items: ListingItem[] | null | 'partial' | 'skip',
   pattern: string,
   literal: string | null,
   isFirstLevel: boolean,
-  rawValue: string,
-): Promise<Result<WildcardMatch[]>> {
-  const next: WildcardMatch[] = [];
-  for (const parent of matches) {
-    // Past the first level a file has nothing under it, nor a link or
-    // other entry that cannot be listed; a container that cannot be (a
-    // folder, a mount, a kind the backend's look holds others in) is no ground.
-    if (!isFirstLevel && parent.type === 'file') continue;
-    const items: ListingItem[] | null | 'partial' = await directoryItems_list(parent.path, rawValue);
-    if (items === 'partial') return Err();
-    if (items === null) {
-      if (isFirstLevel || itemType_isContainer(parent.type)) return Err();
-      continue;
-    }
-    const kept: ListingItem[] = directoryItems_filterSort(items, pattern, literal);
-    for (const item of kept) {
-      next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
-    }
+): boolean {
+  if (items === 'skip') return true;
+  if (items === 'partial') return false;
+  if (items === null) {
+    return !(isFirstLevel || itemType_isContainer(parent.type));
   }
-  return Ok(next);
+  const kept: ListingItem[] = directoryItems_filterSort(items, pattern, literal);
+  for (const item of kept) {
+    next.push({ path: `${parent.path}/${item.name}`.replace(/\/+/g, '/'), type: item.type });
+  }
+  return true;
+}
+
+/**
+ * Strips the leading `cwd` prefix from matches when the expansion started in `cwd`.
+ *
+ * @param matches - Expanded wildcard matches.
+ * @param base - Literal base path where expansion started.
+ * @param cwd - Current working directory.
+ * @returns Matches formatted relative to `cwd` when `base === cwd`, else unchanged.
+ */
+function cwdMatches_strip(matches: WildcardMatch[], base: string, cwd: string): WildcardMatch[] {
+  if (base !== cwd) return matches;
+  const prefixLength: number = cwd.replace(/\/+$/, '').length + 1;
+  return matches.map((match: WildcardMatch): WildcardMatch => ({ ...match, path: match.path.slice(prefixLength) }));
 }
 
 /**
@@ -157,18 +179,25 @@ async function wildcardMatches_expand(
 
     let matches: WildcardMatch[] = [{ path: base, type: 'dir' }];
     for (let index: number = first; index < patternParts.length; index++) {
-      const pattern: string = patternParts[index] || '*';
-      const literal: string | null = new Minimatch(pattern).hasMagic() ? null : (valueParts[index] ?? pattern);
-      const step: Result<WildcardMatch[]> = await wildcardLevel_expand(matches, pattern, literal, index === first, value);
-      if (!step.ok) return step;
-      matches = step.value;
+      const [pattern, literal] = componentPattern_resolve(patternParts[index], valueParts[index]);
+      const next: WildcardMatch[] = [];
+      let failed: boolean = false;
+      for (let at: number = 0; at < matches.length && !failed; at++) {
+        const parent: WildcardMatch = matches[at];
+        // Past the first level a file has nothing under it, nor a link or
+        // other entry that cannot be listed; a container that cannot be (a
+        // folder, a mount, a kind the backend's look holds others in) is no ground.
+        const items: ListingItem[] | null | 'partial' | 'skip' = index > first && parent.type === 'file'
+          ? 'skip'
+          : await directoryItems_list(parent.path, value);
+        failed = !parentItems_collect(next, parent, items, pattern, literal, index === first);
+      }
+      if (failed) return Err();
+      matches = next;
     }
 
     // A match under cwd reads as the caller typed it: the bare name.
-    if (base === cwd) {
-      matches = matches.map((match: WildcardMatch): WildcardMatch => ({ ...match, path: match.path.slice(cwd.replace(/\/+$/, '').length + 1) }));
-    }
-    return Ok(matches);
+    return Ok(cwdMatches_strip(matches, base, cwd));
 
   } catch (error: unknown) {
     const errorMsg: string = error instanceof Error ? error.message : String(error);

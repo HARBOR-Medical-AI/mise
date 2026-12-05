@@ -52,6 +52,9 @@ describe('pluginVersions_compare', () => {
     expect(pluginVersions_compare('1.0.4-rc1', '1.0.4-rc2')).toBe(-1);
     expect(pluginVersions_compare('1.0.4', '1.0.4-rc1')).toBe(1);
     expect(pluginVersions_compare('1.0.4-rc1', '1.0.4')).toBe(-1);
+    const huge: string = '9'.repeat(310);
+    expect(pluginVersions_compare(`1.${huge}.1`, `1.${huge}.2`)).toBe(-1);
+    expect(pluginVersions_compare(`1.${huge}.2`, `1.${huge}.1`)).toBe(1);
   });
 });
 

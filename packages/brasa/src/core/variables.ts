@@ -287,23 +287,36 @@ export function answer_read(answer: SessionAnswer, name: string, fields: Readonl
 }
 
 /**
- * Advances one character inside a quoted span of a `$(…)` command substitution.
+ * Checks whether a backslash inside a quoted span of a `$(…)` command substitution escapes the next character.
  *
- * @param text - The text being scanned.
- * @param at - The current index inside `text`.
+ * @param char - The current character.
  * @param quote - The active quote character (`"` or `'`).
- * @returns The updated index and active quote state.
+ * @param next - The character immediately following `char`.
+ * @returns True when `char` is a backslash that escapes `next`.
  */
-function quotedSubstitution_step(
-  text: string,
-  at: number,
-  quote: '"' | "'",
-): [number, '"' | "'" | null] {
-  const char: string = text[at];
-  if (char === '\\' && backslash_escapesNext(quote === "'", quote === '"', text[at + 1])) {
-    return [at + 1, quote];
-  }
-  return [at, char === quote ? null : quote];
+function quotedChar_escapes(char: string, quote: '"' | "'", next: string | undefined): boolean {
+  return char === '\\' && backslash_escapesNext(quote === "'", quote === '"', next);
+}
+
+/**
+ * Returns `null` when `char` closes the active quote, or the active quote otherwise.
+ *
+ * @param char - The current character inside a quoted span.
+ * @param quote - The active quote character (`"` or `'`).
+ * @returns The updated quote state.
+ */
+function quote_closeIfMatching(char: string, quote: '"' | "'"): '"' | "'" | null {
+  return char === quote ? null : quote;
+}
+
+/**
+ * Checks whether `char` is a single or double quote delimiter.
+ *
+ * @param char - The character being scanned.
+ * @returns True when `char` is `"` or `'`.
+ */
+function char_isQuote(char: string): char is '"' | "'" {
+  return char === '"' || char === "'";
 }
 
 /**
@@ -320,16 +333,14 @@ export function substitution_end(text: string, open: number): number {
   for (let at: number = open + 1; at < text.length; at++) {
     const char: string = text[at];
     if (quote !== null) {
-      [at, quote] = quotedSubstitution_step(text, at, quote);
+      if (quotedChar_escapes(char, quote, text[at + 1])) { at++; continue; }
+      quote = quote_closeIfMatching(char, quote);
       continue;
     }
     if (char === '\\') { at++; continue; }
-    if (char === '"' || char === "'") { quote = char; continue; }
+    if (char_isQuote(char)) { quote = char; continue; }
     if (char === '(') depth++;
-    else if (char === ')') {
-      depth--;
-      if (depth === 0) return at;
-    }
+    else if (char === ')' && --depth === 0) return at;
   }
   return -1;
 }

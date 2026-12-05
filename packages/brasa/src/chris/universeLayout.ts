@@ -162,27 +162,6 @@ function layoutFailure_note(layout: UniverseLayout, error: unknown): void {
 }
 
 /**
- * Attempts to lay out one layout and notes a warning if the layout engine throws.
- *
- * @param layout - The layout to settle.
- * @param feeds - Every landed feed, when asked.
- * @param run - How an engine runs.
- * @returns 1 when the layout was settled and kept, 0 otherwise.
- */
-async function singleLayout_warm(
-  layout: UniverseLayout,
-  feeds: () => ReadonlyArray<LandedFeed>,
-  run: typeof layout_runInWorker,
-): Promise<number> {
-  try {
-    return (await universeLayout_lay(layout, feeds(), run)) ? 1 : 0;
-  } catch (error: unknown) {
-    layoutFailure_note(layout, error);
-    return 0;
-  }
-}
-
-/**
  * Lays out, once, every layout the session does not keep yet — DATA last,
  * after the facts sweep settles, and afresh, since its hubs are the facts.
  * One pass at a time; a failed layout is left for surfaces to settle.
@@ -198,10 +177,18 @@ export async function universeLayouts_warm(feeds: () => ReadonlyArray<LandedFeed
   try {
     for (const layout of UNIVERSE_LAYOUTS.filter((l: UniverseLayout): boolean => l !== 'data')) {
       if (await procLayout_get(layout) !== null) continue;
-      laid += await singleLayout_warm(layout, feeds, run);
+      try {
+        laid += (await universeLayout_lay(layout, feeds(), run)) ? 1 : 0;
+      } catch (error: unknown) {
+        layoutFailure_note(layout, error);
+      }
     }
     await procDataFacts_settled();
-    laid += await singleLayout_warm('data', feeds, run);
+    try {
+      laid += (await universeLayout_lay('data', feeds(), run)) ? 1 : 0;
+    } catch (error: unknown) {
+      layoutFailure_note('data', error);
+    }
   } finally {
     warming = false;
   }

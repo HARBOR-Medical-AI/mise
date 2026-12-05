@@ -439,9 +439,8 @@ function pipelineNodeOptions_add(
   manifest: PipelineManifest,
   node: PipelineManifestNode,
 ): void {
-  const selectors: string[] = nodeSelectors_list(manifest, node);
   for (const field of nodeFields_list(node)) {
-    for (const selector of selectors) {
+    for (const selector of nodeSelectors_list(manifest, node)) {
       const key: string = `${selector}.${field.name}`;
       if (Object.hasOwn(options, key)) continue;
       options[key] = { long: key, summary: field.summary, ...(field.value !== undefined ? { value: field.value } : {}) };

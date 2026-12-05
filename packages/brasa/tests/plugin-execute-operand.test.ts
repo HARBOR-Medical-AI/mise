@@ -55,7 +55,9 @@ const world: Record<string, 'dir' | 'file'> = {};
 const made: string[] = [];
 const copied: Array<[string, string]> = [];
 let mkdirFail: boolean = false;
+let mkdirThrow: Error | null = null;
 let listThrow: Error | null = null;
+let listCallHook: (() => void) | null = null;
 let vfsDataOk: boolean = true;
 jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
   vfs: { data_get: async () => (vfsDataOk ? { ok: true, value: [{ name: 'pl-dircopy-v2.1.2', type: 'plugin' }] } : { ok: false }) },
@@ -63,10 +65,12 @@ jest.unstable_mockModule('../src/lib/vfs/vfs.js', () => ({
 jest.unstable_mockModule('../src/core/filesystem.js', () => ({
   vfsDispatcher_get: () => ({
     list: async (parent: string) => {
+      listCallHook?.();
       if (listThrow !== null) throw listThrow;
       return { ok: true, value: Object.entries(world).filter(([path]) => path.slice(0, path.lastIndexOf('/')) === parent).map(([path, type]) => ({ name: path.slice(path.lastIndexOf('/') + 1), type })) };
     },
     mkdir: async (path: string) => {
+      if (mkdirThrow !== null) throw mkdirThrow;
       if (mkdirFail) return { ok: false };
       made.push(path); world[path] = 'dir'; return { ok: true, value: true };
     },
@@ -293,18 +297,42 @@ describe('builtin_executePlugin with an operand', () => {
     expect(multiFailed.status).toBe('error');
     expect(mockExitCodeSet).toHaveBeenCalledWith(1);
 
-    // Non-OperandRefusal thrown in operands_read
+    // Non-OperandRefusal thrown in operands_read (in pluginParsed_run, and on the 3rd list call inside runOperand_place)
     listThrow = new Error('unexpected fs failure');
     await expect(pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] })).rejects.toThrow('unexpected fs failure');
-    // And in runOperand_place (single operand passed to pluginRun_execute directly when runs.length === 1)
     listThrow = null;
 
-    // Stage failure (OperandRefusal from stage_make when mkdir fails)
+    let listCalls: number = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 3) delete world['/home/u/uploads/subjects'];
+    };
+    const refusedInRunOperand = await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] });
+    expect(refusedInRunOperand.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('pl-freesurfer-v1.0.4: /home/u/uploads/subjects: no such file or directory');
+    world['/home/u/uploads/subjects'] = 'dir';
+
+    listCalls = 0;
+    listCallHook = () => {
+      listCalls += 1;
+      if (listCalls === 3) throw new Error('third list boom');
+    };
+    const rethrownInRunOperand = await pluginParsed_run('pl-freesurfer-v1.0.4', { ...lineBase, operands: ['/home/u/uploads/subjects'] });
+    expect(rethrownInRunOperand.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error executing plugin: third list boom');
+    listCallHook = null;
+
+    // Stage failure (OperandRefusal from stage_make when mkdir fails) and non-OperandRefusal rethrow from stage_make
     mkdirFail = true;
     const stageFailed = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/t1.nii', 'as', 'sub-01']);
     expect(stageFailed.status).toBe('error');
     expect(errors.map(ansi_strip).join('\n')).toContain('could not make');
     mkdirFail = false;
+    mkdirThrow = new Error('mkdir exploded');
+    const stageThrown = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/t1.nii', 'as', 'sub-01']);
+    expect(stageThrown.status).toBe('error');
+    expect(errors.map(ansi_strip).join('\n')).toContain('Error executing plugin: mkdir exploded');
+    mkdirThrow = null;
 
     // Place + operand refusal, and "/" default title
     const placeAndOp = await builtin_executePlugin('pl-freesurfer-v1.0.4', ['/home/u/uploads/subjects'], '/home/u/uploads');

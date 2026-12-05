@@ -396,40 +396,60 @@ function unresolvedReference_render(ref: string): string {
 }
 
 /**
- * Expands the reference segments of a single tokenized shell word.
+ * Checks whether a word's segments consist of a single unquoted reference.
  *
  * @param segments - The segments composing the shell word.
- * @param resolve - Answers what a reference refers to.
- * @param unresolvedStands - Whether to leave unresolved references as written.
- * @returns The expanded word(s), or the missing reference name.
+ * @returns True when the word is a single bare reference.
  */
-async function segmentedWord_referencesExpand(
-  segments: readonly ShellSegment[],
-  resolve: ReferenceResolver,
+function wordIsLoneReference_check(segments: readonly ShellSegment[]): boolean {
+  return segments.length === 1 && segments[0].ref !== null && !segments[0].quoted;
+}
+
+/**
+ * Applies a resolved reference value to the running word accumulator, returning
+ * `null` when the reference is missing and `unresolvedStands` is false.
+ *
+ * @param ref - The reference name.
+ * @param held - The resolved reference value, or null if missing.
+ * @param lone - Whether the word is a single bare reference.
+ * @param unresolvedStands - Whether to leave unresolved references as written.
+ * @param rendered - Running rendered string for the word.
+ * @param split - Multi-word split array when a lone reference expands to multiple values.
+ * @returns Updated `[rendered, split]` tuple, or `null` when expansion must refuse.
+ */
+function resolvedSegment_apply(
+  ref: string,
+  held: ReferenceValue,
+  lone: boolean,
   unresolvedStands: boolean,
-): Promise<ReferenceExpansion> {
-  // A word that is nothing but one bare reference is the list case: it may
-  // leave as several operands. Anything else joins into one word.
-  const lone: boolean = segments.length === 1 && segments[0].ref !== null && !segments[0].quoted;
-  let rendered: string = '';
-  let split: string[] | null = null;
-
-  for (const segment of segments) {
-    if (segment.ref === null) { rendered += segment.text; continue; }
-    const held: ReferenceValue = await resolve(segment.ref);
-    if (held === null) {
-      if (!unresolvedStands) return { ok: false, missing: segment.ref };
-      rendered += unresolvedReference_render(segment.ref);
-      continue;
-    }
-    if (lone && held.values.length !== 1) { split = held.values; continue; }
-    rendered += held.values.join(' ');
+  rendered: string,
+  split: string[] | null,
+): [string, string[] | null] | null {
+  if (held === null) {
+    if (!unresolvedStands) return null;
+    return [rendered + unresolvedReference_render(ref), split];
   }
+  if (lone && held.values.length !== 1) return [rendered, held.values];
+  return [rendered + held.values.join(' '), split];
+}
 
+/**
+ * Appends the expanded word(s) of a segmented shell word to `expanded`.
+ *
+ * @param expanded - Destination array of expanded shell words.
+ * @param rendered - Joined text when the word remains a single operand.
+ * @param split - Separate values when a lone bare reference expanded into a list, or null.
+ */
+function expandedWord_append(
+  expanded: ShellWord[],
+  rendered: string,
+  split: readonly string[] | null,
+): void {
   if (split !== null) {
-    return { ok: true, words: split.map((value: string): ShellWord => shellWord_literal(value)) };
+    for (const value of split) expanded.push(shellWord_literal(value));
+    return;
   }
-  return { ok: true, words: [shellWord_literal(rendered)] };
+  expanded.push(shellWord_literal(rendered));
 }
 
 /**
@@ -460,9 +480,22 @@ export async function shellWords_referencesExpand(
       expanded.push(word);
       continue;
     }
-    const wordResult: ReferenceExpansion = await segmentedWord_referencesExpand(segments, resolve, unresolvedStands);
-    if (!wordResult.ok) return wordResult;
-    expanded.push(...wordResult.words);
+
+    // A word that is nothing but one bare reference is the list case: it may
+    // leave as several operands. Anything else joins into one word.
+    const lone: boolean = wordIsLoneReference_check(segments);
+    let rendered: string = '';
+    let split: string[] | null = null;
+
+    for (const segment of segments) {
+      if (segment.ref === null) { rendered += segment.text; continue; }
+      const held: ReferenceValue = await resolve(segment.ref);
+      const next = resolvedSegment_apply(segment.ref, held, lone, unresolvedStands, rendered, split);
+      if (next === null) return { ok: false, missing: segment.ref };
+      [rendered, split] = next;
+    }
+
+    expandedWord_append(expanded, rendered, split);
   }
 
   return { ok: true, words: expanded };

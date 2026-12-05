@@ -194,28 +194,22 @@ export class VFS {
   }
 
   /**
-   * Reads the parent folder's items (from a fresh cache entry or by listing
-   * the parent) to look up a single child entry.
+   * Lists the parent folder from the store when its cache entry is absent or stale.
    *
+   * @param listCache - Active listing cache.
    * @param parentPath - The parent directory path.
-   * @param sort - Optional sort field forwarded to the parent listing.
-   * @param reverse - Whether to reverse the sort order.
+   * @param options - Sort options forwarded to the parent listing.
    * @returns The parent items (if read) and whether the parent was read whole.
    */
-  private async parentItemsForEntry_read(
+  private async parentItemsForEntry_fetch(
+    listCache: ListingCache,
     parentPath: string,
-    sort?: 'name' | 'size' | 'date' | 'owner',
-    reverse?: boolean,
+    options: Parameters<typeof folderListing_read>[1],
   ): Promise<[ListingItem[] | null, boolean]> {
-    const listCache: ListingCache = listingCache_get();
-    const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(parentPath);
-    if (cached?.fresh === true) {
-      return [cached.data, true];
-    }
     // The parent is read only to find one name; what it could not read is not this answer's.
     const parentMark: number = errorStack.checkpoint_mark();
     const since: number | undefined = listCache.stamp_take?.();
-    const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), { sort, reverse });
+    const parentResult: Result<FolderListing> = await folderListing_read(await storePath_resolve(parentPath), options);
     errorStack.checkpoint_drain(parentMark);
     if (!parentResult.ok) return [null, false];
     const items: ListingItem[] = parentResult.value.items;
@@ -244,7 +238,11 @@ export class VFS {
     }
 
     // Fetch parent listing (use cache when it is current)
-    const [parentItems, parentWhole] = await this.parentItemsForEntry_read(parentPath, options.sort, options.reverse);
+    const listCache: ListingCache = listingCache_get();
+    const cached: KeptListing<ListingItem[]> | null = listCache.cache_get<ListingItem[]>(parentPath);
+    const [parentItems, parentWhole] = cached?.fresh === true
+      ? [cached.data, true]
+      : await this.parentItemsForEntry_fetch(listCache, parentPath, options);
 
     if (parentItems) {
       const match: ListingItem | undefined = parentItems.find((item: ListingItem) => item.name === baseName);
@@ -263,10 +261,7 @@ export class VFS {
     if (itself.ok) {
       return Ok([{ name: baseName, type: 'dir', size: 0, owner: 'system', date: '' }]);
     }
-    const reason: StackMessage | undefined = said.filter((message: StackMessage): boolean => message.type === 'error').at(-1);
-    if (parentWhole) errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
-    else errorStack.stack_push('error', reason === undefined ? `Cannot list ${absolutePath}: ${parentPath} could not be read whole, and it did not list` : error_stripDebugPrefix(reason.message));
-    return Err();
+    return unlistedEntryFailure_report(absolutePath, parentPath, parentWhole, said);
   }
 
   /**
@@ -388,8 +383,14 @@ export class VFS {
       return partial === '' ? envelope_ok('') : envelope_error('', undefined, partial);
     }
 
-    const rendered: string = await listItems_render(listing.value.items, listing.value.fresh, options.long, options.human, options.oneColumn);
-    return partial === '' ? envelope_ok(rendered) : envelope_error(rendered, undefined, partial);
+    // Render based on options. A long listing over feeds shows their tags:
+    // one map for the whole listing, never a read per feed.
+    const look: ListingLook = listingLook_get();
+    const rows: string = options.long
+      ? `${long_render(await longRows_annotate(listing.value.items), { human: !!options.human }, look)}\n`
+      : `${grid_render(listing.value.items, { oneColumn: !!options.oneColumn }, look)}\n`;
+
+    return listSuccess_envelope(rows, listing.value.fresh, partial);
   }
 
   // Removed legacy virtual directory list helpers (fully unified under StaticVfsProvider and VFSDispatcher)
@@ -399,6 +400,28 @@ export class VFS {
  * Shared VFS singleton.
  */
 export const vfs: VFS = new VFS();
+
+/**
+ * Pushes the appropriate error onto `errorStack` when `directoryEntry_get`
+ * neither finds `absolutePath` in its parent nor lists `absolutePath` itself.
+ *
+ * @param absolutePath - Target path that could not be resolved as an entry.
+ * @param parentPath - Parent directory path.
+ * @param parentWhole - Whether the parent directory was read in full.
+ * @param said - Error stack messages drained from listing `absolutePath`.
+ * @returns `Err()`.
+ */
+function unlistedEntryFailure_report(
+  absolutePath: string,
+  parentPath: string,
+  parentWhole: boolean,
+  said: readonly StackMessage[],
+): Result<ListingItem[]> {
+  const reason: StackMessage | undefined = said.filter((message: StackMessage): boolean => message.type === 'error').at(-1);
+  if (parentWhole) errorStack.stack_push('error', `Cannot list ${absolutePath}: No such file or directory`);
+  else errorStack.stack_push('error', reason === undefined ? `Cannot list ${absolutePath}: ${parentPath} could not be read whole, and it did not list` : error_stripDebugPrefix(reason.message));
+  return Err();
+}
 
 /**
  * Stores a freshly read folder listing in the cache when eligible and packages
@@ -447,36 +470,19 @@ function listFailure_envelope(blindParents: readonly string[]): CommandEnvelope 
 }
 
 /**
- * Renders non-empty directory listing items in long or grid format, appending
- * the stale-cache refresh notice when applicable.
+ * Packages rendered directory rows into a command envelope, appending the
+ * stale-cache refresh indicator when `fresh` is false.
  *
- * @param items - The listing items to render.
- * @param fresh - Whether the listing is fresh (false when served from stale cache).
- * @param long - Whether to render in `-l` long format.
- * @param human - Whether to render human-readable file sizes.
- * @param oneColumn - Whether to render one entry per line in grid mode.
- * @returns The rendered listing text.
+ * @param rows - Rendered long or grid output string.
+ * @param fresh - Whether the listing is current.
+ * @param partial - Warning text when part of the folder could not be read, or `''`.
+ * @returns The command envelope.
  */
-async function listItems_render(
-  items: ListingItem[],
-  fresh: boolean,
-  long?: boolean,
-  human?: boolean,
-  oneColumn?: boolean,
-): Promise<string> {
-  // Render based on options. A long listing over feeds shows their tags:
-  // one map for the whole listing, never a read per feed.
-  const look: ListingLook = listingLook_get();
-  let rendered: string = long
-    ? `${long_render(await longRows_annotate(items), { human: !!human }, look)}\n`
-    : `${grid_render(items, { oneColumn: !!oneColumn }, look)}\n`;
-
+function listSuccess_envelope(rows: string, fresh: boolean, partial: string): CommandEnvelope {
   // Served stale: say so. The refresh is already running behind this
   // answer and reaches every surface as an ambient listing.
-  if (!fresh) {
-    rendered += `${chalk.gray('(cached, refreshing...)')}\n`;
-  }
-  return rendered;
+  const rendered: string = fresh ? rows : `${rows}${chalk.gray('(cached, refreshing...)')}\n`;
+  return partial === '' ? envelope_ok(rendered) : envelope_error(rendered, undefined, partial);
 }
 
 /**

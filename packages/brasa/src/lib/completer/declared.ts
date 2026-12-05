@@ -198,40 +198,49 @@ async function optionNames_complete(options: readonly OptionGrammar[], word: str
 }
 
 /**
- * Completes the value portion of an inline `--option=value` word.
+ * Finds the option value grammar and `--name=` prefix for an inline `--option=value` word.
  *
  * @param options - The options in reach.
  * @param word - The `--option=value` word being typed.
- * @returns Matching `--option=candidate` strings.
+ * @returns Tuple of `[option.value, head]`, or `null` when the option does not take a value.
  */
-async function equalsOption_complete(options: readonly OptionGrammar[], word: string): Promise<string[]> {
+function equalsOption_find(options: readonly OptionGrammar[], word: string): [ArgumentGrammar, string] | null {
   const name: string = word.slice(2, word.indexOf('='));
   const option: OptionGrammar | undefined = options.find((one: OptionGrammar): boolean => one.long === name);
-  if (option?.value === undefined) return [];
-  const head: string = word.slice(0, word.indexOf('=') + 1);
-  return (await value_complete(option.value, word.slice(head.length))).map((value: string): string => `${head}${value}`);
+  if (option?.value === undefined) return null;
+  return [option.value, word.slice(0, word.indexOf('=') + 1)];
 }
 
 /**
- * Completes a positional word (subcommand or operand) at the current line reach.
+ * Collects matching subcommand names at the start of a command line and reports
+ * whether the command takes no top-level operands (so completion stops at subcommands).
  *
  * @param grammar - The command's grammar.
  * @param reach - Where the line stands before the word being typed.
  * @param word - The word typed so far.
- * @returns Matching subcommand and operand candidates.
+ * @returns Tuple of `[candidates, subcommandsOnly]`.
  */
-async function positionalWord_complete(grammar: CommandGrammar, reach: LineReach, word: string): Promise<string[]> {
+function subcommandCandidates_collect(
+  grammar: CommandGrammar,
+  reach: LineReach,
+  word: string,
+): [string[], boolean] {
   const subcommands: Readonly<Record<string, SubcommandGrammar>> | undefined = grammar.subcommands;
-  const operands: readonly OperandGrammar[] = reach.subcommand?.operands ?? grammar.operands ?? [];
-  const candidates: string[] = [];
   if (subcommands !== undefined && reach.subcommand === null && reach.operands === 0 && !reach.optionsEnded) {
-    candidates.push(...candidates_filter(Object.keys(subcommands), word));
-    if ((grammar.operands ?? []).length === 0) return candidates;
+    return [candidates_filter(Object.keys(subcommands), word), (grammar.operands ?? []).length === 0];
   }
-  for (const operand of operandsAtPlace_list(operands, reach.operands)) {
-    candidates.push(...await value_complete(operand, word));
-  }
-  return [...new Set(candidates)];
+  return [[], false];
+}
+
+/**
+ * Returns the operand grammars active at the current subcommand or top-level command reach.
+ *
+ * @param grammar - The command's grammar.
+ * @param reach - Where the line stands.
+ * @returns The active operand grammars.
+ */
+function activeOperands_list(grammar: CommandGrammar, reach: LineReach): readonly OperandGrammar[] {
+  return reach.subcommand?.operands ?? grammar.operands ?? [];
 }
 
 /**
@@ -254,8 +263,17 @@ export async function declaredWord_complete(declaration: AnyCommandDeclaration, 
   if (reach.pending?.value !== undefined) return value_complete(reach.pending.value, word);
   const options: OptionGrammar[] = optionsInReach_list(grammar, reach.subcommand);
   if (!reach.optionsEnded && word.startsWith('--') && word.includes('=')) {
-    return equalsOption_complete(options, word);
+    const found = equalsOption_find(options, word);
+    if (found === null) return [];
+    const [optionValue, head] = found;
+    return (await value_complete(optionValue, word.slice(head.length))).map((value: string): string => `${head}${value}`);
   }
   if (!reach.optionsEnded && word.startsWith('-') && !NEGATIVE_NUMBER.test(word)) return optionNames_complete(options, word, reach.operandWords);
-  return positionalWord_complete(grammar, reach, word);
+  const operands: readonly OperandGrammar[] = activeOperands_list(grammar, reach);
+  const [candidates, subcommandsOnly] = subcommandCandidates_collect(grammar, reach, word);
+  if (subcommandsOnly) return candidates;
+  for (const operand of operandsAtPlace_list(operands, reach.operands)) {
+    candidates.push(...await value_complete(operand, word));
+  }
+  return [...new Set(candidates)];
 }

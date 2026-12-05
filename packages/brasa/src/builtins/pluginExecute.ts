@@ -110,35 +110,28 @@ export async function builtin_executePlugin(
 }
 
 /**
- * Dispatches a plugin inspection flag (`--parameters`, `--readme`, or `--readme --raw`).
+ * Selects the CLI flags forwarded to `pluginExecutable_handle` for an inspection request.
  *
- * @param pluginName - Full plugin name with version.
  * @param inspect - Which inspection view the line requested.
- * @returns The inspection command envelope.
+ * @returns The flags array.
  */
-async function pluginInspect_run(pluginName: string, inspect: NonNullable<PluginLine['inspect']>): Promise<CommandEnvelope> {
-  const flags: string[] = inspect === 'parameters' ? ['--parameters'] : inspect === 'readme' ? ['--readme'] : ['--readme', '--raw'];
-  const { pluginExecutable_handle } = await import('./executable.js');
-  return (await pluginExecutable_handle(pluginName, flags)) ?? envelope_ok('');
+function inspectFlags_select(inspect: NonNullable<PluginLine['inspect']>): string[] {
+  return inspect === 'parameters' ? ['--parameters'] : inspect === 'readme' ? ['--readme'] : ['--readme', '--raw'];
 }
 
 /**
- * Splits a plugin line's operands into individual run word lists, keeping all operands together for `fs` plugins.
+ * Reports an `OperandRefusal` to the error sink and returns an error envelope,
+ * or rethrows any non-`OperandRefusal` exception.
  *
  * @param pluginName - Full plugin name with version.
- * @param operands - The raw operand tokens from the parsed line.
- * @returns The per-run operand lists, or an error envelope when an operand refusal was reported.
+ * @param error - The caught exception.
+ * @returns The error command envelope when `error` is an `OperandRefusal`.
+ * @throws {unknown} When `error` is not an `OperandRefusal`.
  */
-async function pluginOperandRuns_resolve(pluginName: string, operands: readonly string[]): Promise<string[][] | CommandEnvelope> {
-  try {
-    const parsedOperands: BinOperands = await operands_read(operands);
-    const placed: boolean = parsedOperands.directories.length > 1 || parsedOperands.subjects.length > 0;
-    return placed && await pluginKind_read(pluginName) === 'fs' ? [[...operands]] : await operandRuns_split(operands);
-  } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
-  }
+function pluginOperandRefusal_report(pluginName: string, error: unknown): CommandEnvelope {
+  if (!(error instanceof OperandRefusal)) throw error;
+  sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
+  return envelope_error('');
 }
 
 /**
@@ -163,7 +156,7 @@ async function pluginMultiRuns_execute(
     sink_dataLine(chalk.gray(`${pluginName} ${words[0]}:`));
     last = await pluginRun_execute(pluginName, { ...line, operands: words, detach: true }, undefined, dry);
     failed ||= last.status === 'error';
-    const instanceID: unknown = last.model?.kind === 'run.scheduled' ? (last.model.data as { instanceId?: unknown }).instanceId : undefined;
+    const instanceID: unknown = last.model?.kind === 'run.scheduled' ? (last.model.data as { /** Scheduled instance ID. */ instanceId?: unknown }).instanceId : undefined;
     if (typeof instanceID === 'number') instanceIDs.push(instanceID);
   }
   if (!line.detach && instanceIDs.length > 0) {
@@ -195,13 +188,23 @@ export async function pluginParsed_run(
   place?: string,
   dry: boolean = false,
 ): Promise<CommandEnvelope> {
-  if (line.inspect !== null) return pluginInspect_run(pluginName, line.inspect);
+  if (line.inspect !== null) {
+    const flags: string[] = inspectFlags_select(line.inspect);
+    const { pluginExecutable_handle } = await import('./executable.js');
+    return (await pluginExecutable_handle(pluginName, flags)) ?? envelope_ok('');
+  }
   if (place !== undefined) return pluginRun_execute(pluginName, line, place, dry);
   // Several directory operands are several runs, one each, and file operands
   // stand in one node; to an fs plugin every operand is its one `dir`,
   // untranslated, so that line is one run and its paths are not looked at.
-  const runs: string[][] | CommandEnvelope = await pluginOperandRuns_resolve(pluginName, line.operands);
-  if ('status' in runs) return runs;
+  let runs: string[][];
+  try {
+    const operands: BinOperands = await operands_read(line.operands);
+    const placed: boolean = operands.directories.length > 1 || operands.subjects.length > 0;
+    runs = placed && await pluginKind_read(pluginName) === 'fs' ? [[...line.operands]] : await operandRuns_split(line.operands);
+  } catch (error: unknown) {
+    return pluginOperandRefusal_report(pluginName, error);
+  }
   if (runs.length === 1) return pluginRun_execute(pluginName, line, undefined, dry);
   // Every run is dispatched before any is waited for; then one wait holds the line for them all.
   return pluginMultiRuns_execute(pluginName, line, runs, dry);
@@ -255,9 +258,7 @@ async function runOperand_place(pluginName: string, line: PluginLine, dry: boole
   try {
     operands = await operands_read(line.operands);
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
+    return pluginOperandRefusal_report(pluginName, error);
   }
   const placed: OperandPlacement = { ...PLACEMENT_NONE, assigned: operands.rest };
   if (operands.directory === null && operands.subjects.length === 0) return placed;
@@ -272,9 +273,7 @@ async function runOperand_place(pluginName: string, line: PluginLine, dry: boole
   try {
     stage = await stage_make(operands.subjects, await path_resolve('~'), dry ? stageWriter_none() : stageWriter_default());
   } catch (error: unknown) {
-    if (!(error instanceof OperandRefusal)) throw error;
-    sink_errLine(chalk.red(`${pluginName}: ${error.message}`));
-    return envelope_error('');
+    return pluginOperandRefusal_report(pluginName, error);
   }
   if (dry) sink_dataLine(chalk.cyan(`would stage under ${stage.path}`));
   for (const stageLine of stage_lines(stage)) sink_dataLine(chalk.cyan(stageLine));
