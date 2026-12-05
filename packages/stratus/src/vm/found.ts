@@ -203,6 +203,65 @@ function takenRecord_fill(current: VmRecord, facts: TakenFacts): void {
 }
 
 /**
+ * Finds a network already in this host's cache that owns the given compartment place.
+ *
+ * @param nets - The network store.
+ * @param placeId - The compartment where the VM stands.
+ * @returns The network's name, or undefined when not cached.
+ */
+function netKnown_find(nets: NetStore, placeId: string): string | undefined {
+  return nets.names_list().find((one: string): boolean => nets.record_read(one)?.placeId === placeId);
+}
+
+/**
+ * Searches the tenancy for the network that owns a VM's compartment place and adopts it into the cache.
+ *
+ * @param deps - The stores, the cloud and the region.
+ * @param name - The VM's name, for error messages.
+ * @param placeId - The compartment where the VM stands.
+ * @returns The network's name, or `{ error }`.
+ */
+async function vmPlaceNet_adopt(
+  deps: VmTakeoverDeps,
+  name: string,
+  placeId: string,
+): Promise<{ /** Resolved network name. */ net: string } | { /** Refusal message. */ error: string }> {
+  const holder: FoundNet | undefined = (await netsFound_read(deps.driver, deps.region)).find((one: FoundNet): boolean => one.compartmentId === placeId);
+  if (holder === undefined) return { error: `${name}: its network is not found (no ${NET_TAG} tag on its place)` };
+  const read = await netTakeover_run(deps, holder);
+  if ('error' in read) return { error: `${name}: ${read.error}` };
+  return { net: read.net };
+}
+
+/**
+ * Derives a taken-over VM's spec from its machine and data stack inputs and its running instance.
+ *
+ * @param net - The network's name.
+ * @param words - Its machine stack's inputs.
+ * @param data - Its data stack, when found.
+ * @param instance - Its running instance, when any.
+ * @returns The reconstructed VM spec.
+ */
+function takenSpec_derive(
+  net: string,
+  words: Readonly<Record<string, string>>,
+  data: ModuleStackRead | undefined,
+  instance: FoundInstance | null,
+): VmSpec {
+  const number = (value: string | undefined, fallback: number): number => (value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
+  return {
+    net,
+    open: (words['open'] ?? '').split(',').filter((port: string): boolean => port !== '').map(Number).sort((a: number, b: number): number => a - b),
+    vcpu: number(words['vcpu'], instance?.vcpus ?? 2),
+    memory: number(words['memory'], instance?.memoryGib ?? 8),
+    disk: number(words['disk'], 50),
+    data: number(data?.inputs['data'], 50),
+    dataBackup: data?.inputs['dataBackup'] === 'daily' ? 'daily' : 'none',
+    os: words['os'] !== undefined && words['os'] !== '' ? words['os'] : 'ubuntu-26.04',
+  };
+}
+
+/**
  * Reads a VM the tenancy runs into this host's cache (docs/stratus.adoc,
  * D16: the tenancy is the truth, a host's records a cache of it): its stacks
  * give its spec and what each apply left, the tenancy's vault its SSH key and
@@ -227,26 +286,14 @@ export async function vmTakeover_run(deps: VmTakeoverDeps, name: string): Promis
   const data: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmData');
   const machine: ModuleStackRead | undefined = stacks.find((stack: ModuleStackRead): boolean => stack.module === 'vmMachine');
   if (data === undefined && machine === undefined) return { error: `${name}: no stack of it was found in its place; nothing to act on` };
-  let net: string | undefined = deps.nets.names_list().find((one: string): boolean => deps.nets.record_read(one)?.placeId === found.placeId);
+  let net: string | undefined = netKnown_find(deps.nets, found.placeId);
   if (net === undefined) {
-    const holder: FoundNet | undefined = (await netsFound_read(deps.driver, deps.region)).find((one: FoundNet): boolean => one.compartmentId === found.placeId);
-    if (holder === undefined) return { error: `${name}: its network is not found (no ${NET_TAG} tag on its place)` };
-    const read = await netTakeover_run(deps, holder);
-    if ('error' in read) return { error: `${name}: ${read.error}` };
-    net = read.net;
+    const netRead = await vmPlaceNet_adopt(deps, name, found.placeId);
+    if ('error' in netRead) return netRead;
+    net = netRead.net;
   }
-  const words = machine?.inputs ?? {};
-  const number = (value: string | undefined, fallback: number): number => (value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
-  const spec: VmSpec = {
-    net,
-    open: (words['open'] ?? '').split(',').filter((port: string): boolean => port !== '').map(Number).sort((a: number, b: number): number => a - b),
-    vcpu: number(words['vcpu'], found.instance?.vcpus ?? 2),
-    memory: number(words['memory'], found.instance?.memoryGib ?? 8),
-    disk: number(words['disk'], 50),
-    data: number(data?.inputs['data'], 50),
-    dataBackup: data?.inputs['dataBackup'] === 'daily' ? 'daily' : 'none',
-    os: words['os'] !== undefined && words['os'] !== '' ? words['os'] : 'ubuntu-26.04',
-  };
+  const words: Record<string, string> = machine?.inputs ?? {};
+  const spec: VmSpec = takenSpec_derive(net, words, data, found.instance);
   const now: string = new Date().toISOString();
   // The stacks hold what was last applied: that is what was built, and declared as of the build, so a newer declaration
   // the vault keeps (from another session or host) reads as declared since, not lost.

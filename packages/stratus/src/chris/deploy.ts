@@ -471,6 +471,49 @@ async function publicNames_wait(deps: DeployDeps, request: DeployRequest, host: 
 }
 
 /**
+ * Opens a remote session to the target VM using `deps.remote_open` or the bastion opener.
+ *
+ * @param deps - The deploy's deps.
+ * @param vm - The VM's name.
+ * @param call - The build call.
+ * @returns The opened remote.
+ */
+function deployRemote_open(deps: DeployDeps, vm: string, call: BuildCall): Promise<VmRemote> {
+  const open = deps.remote_open ?? ((name: string, inner: BuildCall): Promise<VmRemote> => vmRemote_open(name, { store: deps.store, nets: deps.nets, builder: deps.builder }, inner));
+  return open(vm, call);
+}
+
+/**
+ * Prepares the ChRIS directory, renders and writes compose/env files, and writes the berth launcher policy when berths are enabled.
+ *
+ * @param remote - The VM.
+ * @param request - The deploy asked.
+ * @param record - The VM's record as the deploy found it.
+ * @param address - The VM's public IP address.
+ * @param context - The job's log.
+ * @returns The rendered target, whether porter starts berths, the berth limits, and whether the berth launcher must restart.
+ */
+async function targetFiles_prepare(
+  remote: VmRemote,
+  request: DeployRequest,
+  record: VmRecord,
+  address: string,
+  context: JobContext,
+): Promise<readonly [ChrisTarget, boolean, BerthLimits, boolean]> {
+  await run_must(remote, `sudo install -d -o ubuntu -g ubuntu -m 0750 ${CHRIS_DIR}`, `making ${CHRIS_DIR}`);
+  const berths: boolean = request.berths && request.porter !== null;
+  const berthLimits: BerthLimits = request.berthLimits ?? BERTH_LIMITS_DEFAULT;
+  // The launcher alone is given the group that owns Docker's socket.
+  const dockerGid: number | null = berths ? Number((await run_must(remote, 'stat -c %g /var/run/docker.sock', 'reading the group of Docker\'s socket')).stdout.trim()) : null;
+  if (dockerGid !== null && !Number.isInteger(dockerGid)) throw new Error('reading the group of Docker\'s socket: not a number');
+  const target: ChrisTarget = { host: request.host, address, porter: request.porter, berths: dockerGid !== null ? { dockerGid } : null };
+  await chrisFiles_write(remote, request, target, berths, context);
+  // What the launcher read when it started is the policy file on the VM, not the record, which a failed run leaves behind; read it before it is written again.
+  const launcherRestart: boolean = berths ? await berthPolicy_write(remote, request, record, berthLimits, context) : false;
+  return [target, berths, berthLimits, launcherRestart];
+}
+
+/**
  * The deploy's job.
  *
  * @param request - The VM, the profile, the compute, the host, the secrets.
@@ -484,20 +527,11 @@ export function chrisDeployRun_make(request: DeployRequest, deps: DeployDeps): J
     const { record } = vm_read(deps.store, request.vm);
     const address: string | undefined = record.dataOutputs?.['public_ip'];
     if (address === undefined) throw new Error(`${request.vm}: it has no public address`);
-    const remote: VmRemote = await (deps.remote_open ?? ((name: string, inner: BuildCall): Promise<VmRemote> => vmRemote_open(name, { store: deps.store, nets: deps.nets, builder: deps.builder }, inner)))(request.vm, call);
+    const remote: VmRemote = await deployRemote_open(deps, request.vm, call);
 
     await cloudInit_wait(remote, request.vm, tick, context);
 
-    await run_must(remote, `sudo install -d -o ubuntu -g ubuntu -m 0750 ${CHRIS_DIR}`, `making ${CHRIS_DIR}`);
-    const berths: boolean = request.berths && request.porter !== null;
-    const berthLimits: BerthLimits = request.berthLimits ?? BERTH_LIMITS_DEFAULT;
-    // The launcher alone is given the group that owns Docker's socket.
-    const dockerGid: number | null = berths ? Number((await run_must(remote, 'stat -c %g /var/run/docker.sock', 'reading the group of Docker\'s socket')).stdout.trim()) : null;
-    if (dockerGid !== null && !Number.isInteger(dockerGid)) throw new Error('reading the group of Docker\'s socket: not a number');
-    const target: ChrisTarget = { host: request.host, address, porter: request.porter, berths: dockerGid !== null ? { dockerGid } : null };
-    await chrisFiles_write(remote, request, target, berths, context);
-    // What the launcher read when it started is the policy file on the VM, not the record, which a failed run leaves behind; read it before it is written again.
-    const launcherRestart: boolean = berths ? await berthPolicy_write(remote, request, record, berthLimits, context) : false;
+    const [target, berths, berthLimits, launcherRestart] = await targetFiles_prepare(remote, request, record, address, context);
 
     const started: ServicesStarted = await services_start(remote, request, record, berths, launcherRestart, context);
     if (berths) await launcherSocket_wait(remote, tick, context);

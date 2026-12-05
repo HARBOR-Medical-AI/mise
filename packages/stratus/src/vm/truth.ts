@@ -47,6 +47,91 @@ export interface VmTenancyContext {
 }
 
 /**
+ * Whether a VM has a plan waiting on its apply or a teardown step running on this host.
+ *
+ * @param store - The VM store.
+ * @param name - The VM's name.
+ * @returns True when busy.
+ */
+function vmAct_isBusy(store: VmStore, name: string): boolean {
+  return store.file_read(name, planFile_derive('data')) !== null
+    || store.file_read(name, planFile_derive('machine')) !== null
+    || Object.values(store.record_read(name)?.teardown?.steps ?? {}).some((step): boolean => step.state === 'running');
+}
+
+/**
+ * Runs a VM takeover from the tenancy into this host's cache, recording any refusal or error note.
+ *
+ * @param context - The session.
+ * @param region - The region searched.
+ * @param name - The VM's name.
+ * @param notes - Where error notes are appended.
+ * @returns True when the VM was taken into the cache.
+ */
+async function vmTakeover_try(context: VmTenancyContext, region: string, name: string, notes: string[]): Promise<boolean> {
+  try {
+    const took = await vmTakeover_run({ store: context.store, nets: context.nets, driver: context.driver, builder: context.builder, region }, name);
+    if ('error' in took) { notes.push(took.error); return false; }
+    return 'taken' in took;
+  } catch (error: unknown) {
+    notes.push(`${name}: not read from the tenancy (${error instanceof Error ? error.message : String(error)})`);
+    return false;
+  }
+}
+
+/**
+ * Whether a running instance differs in id, vCPUs, or memory from what the cache last saw.
+ *
+ * @param seen - What the cache last saw.
+ * @param instance - The running instance in the tenancy.
+ * @returns True when the instance was rebuilt or resized.
+ */
+function instanceMoved_is(seen: NonNullable<VmRecord['seen']>, instance: CloudInstance): boolean {
+  return seen.instanceId !== instance.id
+    || (instance.vcpus !== undefined && seen.vcpus !== instance.vcpus)
+    || (instance.memoryGib !== undefined && seen.memoryGib !== instance.memoryGib);
+}
+
+/**
+ * Reconciles one cached VM record synchronously against what the tenancy runs, and reports whether a takeover is needed.
+ *
+ * @param store - The VM store.
+ * @param name - The VM's name.
+ * @param record - Its cached record.
+ * @param there - Its entry in the tenancy search, or undefined when gone.
+ * @returns True when the VM needs `vmTakeover_try` (never built here, or its running instance moved/resized).
+ */
+function cachedVm_reconcile(
+  store: VmStore,
+  name: string,
+  record: VmRecord,
+  there: FoundVm | undefined,
+): boolean {
+  const stands: boolean = record.built !== undefined || (record.dataOutputs !== undefined && record.gone === undefined);
+  if (there === undefined) {
+    if (stands) store.record_update(name, (current: VmRecord): void => {
+      delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.dataOutputs; delete current.dataStackRef; delete current.seen; delete current.machineGone;
+      current.gone = new Date().toISOString();
+    });
+    return false;
+  }
+  const instance = there.instance;
+  if (instance === null) {
+    if (record.built !== undefined) store.record_update(name, (current: VmRecord): void => {
+      delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.seen;
+      current.machineGone = new Date().toISOString();
+    });
+    return false;
+  }
+  if (record.built === undefined) return true;
+  if (record.seen === undefined) {
+    store.record_update(name, (current: VmRecord): void => { current.seen = { instanceId: instance.id, vcpus: instance.vcpus ?? 0, memoryGib: instance.memoryGib ?? 0 }; });
+    return false;
+  }
+  return instanceMoved_is(record.seen, instance);
+}
+
+/**
  * Brings this host's cache in line with the tenancy (docs/stratus.adoc, D16:
  * the tenancy is the truth, a host's records its cache). A VM stratus built
  * that the cache lacks is read in from its stacks and the vault; a cached VM
@@ -68,54 +153,74 @@ export interface VmTenancyContext {
 export async function vmCache_reconcile(context: VmTenancyContext, region: string, tenancy: ReadonlyArray<FoundVm>): Promise<{ found: FoundVm[]; notes: string[] }> {
   const notes: string[] = [];
   const found: FoundVm[] = [];
-  const busy = (name: string): boolean => context.store.file_read(name, planFile_derive('data')) !== null || context.store.file_read(name, planFile_derive('machine')) !== null
-    || Object.values(context.store.record_read(name)?.teardown?.steps ?? {}).some((step): boolean => step.state === 'running');
-  const take = async (name: string): Promise<boolean> => {
-    try {
-      const took = await vmTakeover_run({ store: context.store, nets: context.nets, driver: context.driver, builder: context.builder, region }, name);
-      if ('error' in took) { notes.push(took.error); return false; }
-      return 'taken' in took;
-    } catch (error: unknown) {
-      notes.push(`${name}: not read from the tenancy (${error instanceof Error ? error.message : String(error)})`);
-      return false;
-    }
-  };
+  const busy = (name: string): boolean => vmAct_isBusy(context.store, name);
   const byName: Map<string, FoundVm> = new Map(tenancy.map((vm: FoundVm): [string, FoundVm] => [vm.name, vm]));
   for (const vm of tenancy) {
     if (context.store.record_read(vm.name) !== null) continue;
-    if (!vm.tagged || !await take(vm.name)) found.push(vm);
+    if (!vm.tagged || !await vmTakeover_try(context, region, vm.name, notes)) found.push(vm);
   }
   for (const name of context.store.names_list()) {
     const record: VmRecord | null = context.store.record_read(name);
     if (record === null || record.region !== region || busy(name)) continue;
-    const there: FoundVm | undefined = byName.get(name);
-    const stands: boolean = record.built !== undefined || (record.dataOutputs !== undefined && record.gone === undefined);
-    if (there === undefined) {
-      if (stands) context.store.record_update(name, (current: VmRecord): void => {
-        delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.dataOutputs; delete current.dataStackRef; delete current.seen; delete current.machineGone;
-        current.gone = new Date().toISOString();
-      });
-      continue;
+    if (cachedVm_reconcile(context.store, name, record, byName.get(name))) {
+      await vmTakeover_try(context, region, name, notes);
     }
-    const instance = there.instance;
-    if (instance === null) {
-      if (record.built !== undefined) context.store.record_update(name, (current: VmRecord): void => {
-        delete current.built; delete current.machineOutputs; delete current.machineStackRef; delete current.seen;
-        current.machineGone = new Date().toISOString();
-      });
-      continue;
-    }
-    if (record.built === undefined) { await take(name); continue; }
-    if (record.seen === undefined) {
-      context.store.record_update(name, (current: VmRecord): void => { current.seen = { instanceId: instance.id, vcpus: instance.vcpus ?? 0, memoryGib: instance.memoryGib ?? 0 }; });
-      continue;
-    }
-    const moved: boolean = record.seen.instanceId !== instance.id
-      || (instance.vcpus !== undefined && record.seen.vcpus !== instance.vcpus) || (instance.memoryGib !== undefined && record.seen.memoryGib !== instance.memoryGib);
-    if (moved) await take(name);
   }
   await vmTruth_read(context, region, byName, busy);
   return { found, notes };
+}
+
+/**
+ * Reads what runs of one cached VM (its instance sizes, boot and data volume sizes, open ports, backups, OS) and records `stands`.
+ *
+ * @param context - The session.
+ * @param region - The region read.
+ * @param name - The VM's name.
+ * @param record - Its cached record.
+ * @param instance - Its running instance, or null.
+ * @param volumes - The volumes in its compartment.
+ */
+async function vmStands_record(
+  context: VmTenancyContext,
+  region: string,
+  name: string,
+  record: VmRecord,
+  instance: CloudInstance | null,
+  volumes: ReadonlyArray<CloudVolume>,
+): Promise<void> {
+  const volumeId: string | undefined = record.dataOutputs?.['volume_id'];
+  const disk: number | null = instance === null ? null : volumes.find((volume: CloudVolume): boolean => volume.boot && volume.attachedTo === instance.id)?.sizeGib ?? null;
+  const data: number | null = volumeId === undefined ? null : volumes.find((volume: CloudVolume): boolean => volume.id === volumeId)?.sizeGib ?? null;
+  const facts = await vmFacts_read(context.driver, region, instance, volumeId === undefined || data === null ? null : volumeId);
+  const at: string = new Date().toISOString();
+  context.store.record_update(name, (current: VmRecord): void => {
+    if (instance === null && data === null) delete current.stands;
+    else current.stands = { at, vcpu: instance?.vcpus ?? null, memory: instance?.memoryGib ?? null, disk, data, ...facts };
+  });
+}
+
+/**
+ * Reads a VM's kept secret from the vault and adopts newer declarations, locks, and ChRIS records into the cache.
+ *
+ * @param context - The session.
+ * @param name - The VM's name.
+ * @param region - The region read.
+ */
+async function vmVault_adopt(context: VmTenancyContext, name: string, region: string): Promise<void> {
+  try {
+    const builder: CloudBuilder | null = context.builder;
+    if (builder === null) return;
+    const kept: VmKept | null = await vmKept_read(builder, name, region);
+    vmDeclared_adopt(context.store, name, kept);
+    vmLock_adopt(context.store, name, kept);
+    vmChris_adopt(context.store, name, kept);
+    context.store.record_update(name, (current: VmRecord): void => {
+      if (kept?.declared === undefined) delete current.keptDeclared;
+      else current.keptDeclared = kept.declared.at;
+    });
+  } catch {
+    // The vault did not answer: what is kept stays as last read.
+  }
 }
 
 /**
@@ -149,28 +254,9 @@ async function vmTruth_read(context: VmTenancyContext, region: string, byName: R
     const acting: boolean = busy(name);
     const instance = byName.get(name)?.instance ?? null;
     const volumes: CloudVolume[] = record.placeId === undefined ? [] : await volumes_get(record.placeId);
-    const volumeId: string | undefined = record.dataOutputs?.['volume_id'];
-    const disk: number | null = instance === null ? null : volumes.find((volume: CloudVolume): boolean => volume.boot && volume.attachedTo === instance.id)?.sizeGib ?? null;
-    const data: number | null = volumeId === undefined ? null : volumes.find((volume: CloudVolume): boolean => volume.id === volumeId)?.sizeGib ?? null;
-    const facts = await vmFacts_read(context.driver, region, instance, volumeId === undefined || data === null ? null : volumeId);
-    const at: string = new Date().toISOString();
-    context.store.record_update(name, (current: VmRecord): void => {
-      if (instance === null && data === null) delete current.stands;
-      else current.stands = { at, vcpu: instance?.vcpus ?? null, memory: instance?.memoryGib ?? null, disk, data, ...facts };
-    });
+    await vmStands_record(context, region, name, record, instance, volumes);
     if (context.builder?.keep_read === undefined || acting) continue;
-    try {
-      const kept: VmKept | null = await vmKept_read(context.builder, name, region);
-      vmDeclared_adopt(context.store, name, kept);
-      vmLock_adopt(context.store, name, kept);
-      vmChris_adopt(context.store, name, kept);
-      context.store.record_update(name, (current: VmRecord): void => {
-        if (kept?.declared === undefined) delete current.keptDeclared;
-        else current.keptDeclared = kept.declared.at;
-      });
-    } catch {
-      // The vault did not answer: what is kept stays as last read.
-    }
+    await vmVault_adopt(context, name, region);
   }
 }
 

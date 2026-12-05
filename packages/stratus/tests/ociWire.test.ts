@@ -927,10 +927,15 @@ describe('rmApi_make', () => {
     expect(await rm.jobLog_read('j1')).toStrictEqual(['c', 'd']);
     answers_set({ getJobLogsContent: resolved({ value: new ReadableStream({ start(controller): void { controller.enqueue(new TextEncoder().encode('e')); controller.close(); } }) }) });
     expect(await rm.jobLog_read('j1')).toStrictEqual(['e']);
+    let readStep: number = 0;
+    answers_set({ getJobLogsContent: resolved({ value: { getReader: () => ({ read: async () => (readStep++ === 0 ? { done: false, value: new TextEncoder().encode('f\n') } : { done: true, value: undefined }) }) } }) });
+    expect(await rm.jobLog_read('j1')).toStrictEqual(['f']);
+    answers_set({ getJobLogsContent: resolved({ value: {} }) });
+    expect(await rm.jobLog_read('j1')).toStrictEqual(['[object Object]']);
     answers_set({ getJobLogsContent: resolved({ value: 42 }) });
     expect(await rm.jobLog_read('j1')).toStrictEqual(['42']);
     const request: Row = on('getJobLogsContent', { jobId: 'j1' });
-    expect(seen_take()).toStrictEqual([request, request, request, request, request]);
+    expect(seen_take()).toStrictEqual([request, request, request, request, request, request, request]);
   });
 
   it('jobPlan_read asks for JSON', async () => {

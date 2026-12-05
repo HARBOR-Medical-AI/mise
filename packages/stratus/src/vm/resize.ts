@@ -37,6 +37,174 @@ export interface VmPlanJudged {
 const numeric = (value: string | null): number => (value === null ? Number.NaN : Number(value));
 
 /**
+ * Judges a row whose resource is being replaced (both destroyed and created in the plan).
+ *
+ * @param row - The plan row.
+ * @param type - The Terraform resource type.
+ * @param refused - Where refusal reasons are appended.
+ */
+function replacedRow_judge(row: PlanRow, type: string, refused: string[]): void {
+  if (row.action !== 'destroy') return;
+  if (type === 'oci_core_network_security_group_security_rule' || type === 'oci_core_volume_backup_policy_assignment') return;
+  if (type === 'oci_core_instance') refused.push('the machine is replaced: a new machine with a new host key (the data volume stays)');
+  else if (type === 'oci_core_volume') refused.push('the data volume is replaced: a new, EMPTY volume');
+  else refused.push(`${row.name} is replaced`);
+}
+
+/**
+ * Judges a pure `create` or `destroy` row on a non-replaced resource.
+ *
+ * @param row - The plan row.
+ * @param type - The Terraform resource type.
+ * @param words - Where in-place change descriptions are appended.
+ * @param refused - Where refusal reasons are appended.
+ */
+function addedOrRemovedRow_judge(row: PlanRow, type: string, words: string[], refused: string[]): void {
+  const isRule: boolean = type === 'oci_core_network_security_group_security_rule';
+  const isBackup: boolean = type === 'oci_core_volume_backup_policy_assignment';
+  if (row.action === 'create') {
+    if (isRule) words.push('a port opened');
+    else if (isBackup) words.push('daily backups on');
+    return;
+  }
+  if (isRule) words.push('a port closed');
+  else if (isBackup) words.push('daily backups off');
+  else if (type === 'oci_core_instance') refused.push('the machine is removed');
+  else if (type === 'oci_core_volume') refused.push('the data volume is removed');
+  else if (type === 'oci_core_volume_attachment') refused.push('the data volume is detached from the machine');
+  else refused.push(`${row.name} is removed`);
+}
+
+/** One leaf change on a plan row. */
+type PlanLeaf = NonNullable<PlanRow['changes']>[number];
+
+/**
+ * Judges one attribute leaf change on an `oci_core_instance`, or returns null when unrecognised.
+ *
+ * @param change - The leaf change.
+ * @param from - The numeric value before the change.
+ * @param to - The numeric value after the change.
+ * @returns The judged outcome, or null.
+ */
+function instanceLeaf_judge(
+  change: PlanLeaf,
+  from: number,
+  to: number,
+):
+  | { /** Reboot required. */ kind: 'reboot'; /** Summary word. */ word?: string }
+  | { /** Boot disk grows. */ kind: 'bootGrow'; /** Old and new sizes. */ grow: readonly [number, number]; /** Summary word. */ word: string }
+  | { /** Change refused. */ kind: 'refused'; /** Refusal message. */ reason: string }
+  | null {
+  if (change.path === 'shape_config.ocpus') return { kind: 'reboot', word: `${from * 2} → ${to * 2} vCPU` };
+  if (change.path === 'shape_config.memory_in_gbs') return { kind: 'reboot', word: `memory ${from} → ${to} GiB` };
+  if (change.path.startsWith('shape_config.')) return { kind: 'reboot' };
+  if (change.path === 'source_details.boot_volume_size_in_gbs') {
+    if (!(to > from)) return { kind: 'refused', reason: `the boot disk shrinks ${from} → ${to} GB (a disk only grows)` };
+    return { kind: 'bootGrow', grow: [from, to], word: `boot disk ${from} → ${to} GB` };
+  }
+  return null;
+}
+
+/**
+ * Judges one attribute leaf change on an `oci_core_volume`, or returns null when unrecognised.
+ *
+ * @param change - The leaf change.
+ * @param from - The numeric value before the change.
+ * @param to - The numeric value after the change.
+ * @returns The judged outcome, or null.
+ */
+function volumeLeaf_judge(
+  change: PlanLeaf,
+  from: number,
+  to: number,
+):
+  | { /** Data volume grows. */ kind: 'dataGrow'; /** Old and new sizes. */ grow: readonly [number, number]; /** Summary word. */ word: string }
+  | { /** Change refused. */ kind: 'refused'; /** Refusal message. */ reason: string }
+  | null {
+  if (change.path !== 'size_in_gbs') return null;
+  if (!(to > from)) return { kind: 'refused', reason: `the data volume shrinks ${from} → ${to} GB (a volume only grows)` };
+  return { kind: 'dataGrow', grow: [from, to], word: `data ${from} → ${to} GB` };
+}
+
+/**
+ * Formats a refusal line for an unrecognised leaf change on a resource.
+ *
+ * @param name - The resource name.
+ * @param change - The leaf change.
+ * @returns The refusal message.
+ */
+function leafRefusal_format(name: string, change: PlanLeaf): string {
+  return `${name}: ${change.path} changes${change.before !== null || change.after !== null ? ` (${change.before ?? 'none'} → ${change.after ?? 'none'})` : ''}`;
+}
+
+/** Mutable accumulator while judging a VM plan. */
+interface JudgedState {
+  /** Refusal reasons collected. */
+  readonly refused: string[];
+  /** Human-readable change words collected. */
+  readonly words: string[];
+  /** Whether the instance reboots. */
+  reboot: boolean;
+  /** Boot volume growth `[from, to]`, or null. */
+  bootGrow: readonly [number, number] | null;
+  /** Data volume growth `[from, to]`, or null. */
+  dataGrow: readonly [number, number] | null;
+}
+
+/**
+ * Applies a judged `oci_core_instance` leaf outcome to the plan's accumulator.
+ *
+ * @param inst - The judged instance leaf outcome.
+ * @param state - The accumulator.
+ */
+function instanceJudged_apply(inst: NonNullable<ReturnType<typeof instanceLeaf_judge>>, state: JudgedState): void {
+  if (inst.kind === 'reboot') {
+    state.reboot = true;
+    if (inst.word !== undefined) state.words.push(inst.word);
+  } else if (inst.kind === 'bootGrow') {
+    state.bootGrow = inst.grow;
+    state.words.push(inst.word);
+  } else {
+    state.refused.push(inst.reason);
+  }
+}
+
+/**
+ * Judges one attribute leaf change on an in-place `change` row and updates the accumulator.
+ *
+ * @param name - The resource name.
+ * @param type - The Terraform resource type.
+ * @param change - The leaf change.
+ * @param state - The accumulator.
+ */
+function changeLeaf_apply(name: string, type: string, change: PlanLeaf, state: JudgedState): void {
+  const from: number = numeric(change.before);
+  const to: number = numeric(change.after);
+  const inst = type === 'oci_core_instance' ? instanceLeaf_judge(change, from, to) : null;
+  if (inst !== null) { instanceJudged_apply(inst, state); return; }
+  const vol = type === 'oci_core_volume' ? volumeLeaf_judge(change, from, to) : null;
+  if (vol !== null) {
+    if (vol.kind === 'dataGrow') { state.dataGrow = vol.grow; state.words.push(vol.word); }
+    else state.refused.push(vol.reason);
+    return;
+  }
+  state.refused.push(leafRefusal_format(name, change));
+}
+
+/**
+ * Judges an in-place `change` row and updates the plan's accumulator.
+ *
+ * @param row - The change row.
+ * @param type - The Terraform resource type.
+ * @param state - The accumulator.
+ */
+function changeRow_judge(row: PlanRow, type: string, state: JudgedState): void {
+  const changes = row.changes ?? [];
+  if (changes.length === 0) { state.refused.push(`${row.name} changes (the plan does not say how)`); return; }
+  for (const change of changes) changeLeaf_apply(row.name, type, change, state);
+}
+
+/**
  * Reads what a VM part's plan does to what stands. A plan of a part not yet
  * built creates everything and is read as nothing done to what stands.
  *
@@ -44,61 +212,17 @@ const numeric = (value: string | null): number => (value === null ? Number.NaN :
  * @returns What it does.
  */
 export function vmPlan_judge(plan: InfraPlan): VmPlanJudged {
-  const refused: string[] = [];
-  const words: string[] = [];
-  let reboot: boolean = false;
-  let bootGrow: readonly [number, number] | null = null;
-  let dataGrow: readonly [number, number] | null = null;
+  const state: JudgedState = { refused: [], words: [], reboot: false, bootGrow: null, dataGrow: null };
   const rows: ReadonlyArray<PlanRow> = plan.rows.filter((row: PlanRow): boolean => row.drift !== true);
   const created: Set<string> = new Set(rows.filter((row: PlanRow): boolean => row.action === 'create').map((row: PlanRow): string => row.name));
   const replaced: Set<string> = new Set(rows.filter((row: PlanRow): boolean => row.action === 'destroy' && created.has(row.name)).map((row: PlanRow): string => row.name));
   for (const row of rows) {
     const type: string = row.type ?? '';
-    const isRule: boolean = type === 'oci_core_network_security_group_security_rule';
-    const isBackup: boolean = type === 'oci_core_volume_backup_policy_assignment';
-    if (replaced.has(row.name)) {
-      if (row.action !== 'destroy') continue;
-      if (isRule || isBackup) continue;
-      if (type === 'oci_core_instance') refused.push('the machine is replaced: a new machine with a new host key (the data volume stays)');
-      else if (type === 'oci_core_volume') refused.push('the data volume is replaced: a new, EMPTY volume');
-      else refused.push(`${row.name} is replaced`);
-      continue;
-    }
-    if (row.action === 'create') {
-      if (isRule) words.push('a port opened');
-      else if (isBackup) words.push('daily backups on');
-      continue;
-    }
-    if (row.action === 'destroy') {
-      if (isRule) words.push('a port closed');
-      else if (isBackup) words.push('daily backups off');
-      else if (type === 'oci_core_instance') refused.push('the machine is removed');
-      else if (type === 'oci_core_volume') refused.push('the data volume is removed');
-      else if (type === 'oci_core_volume_attachment') refused.push('the data volume is detached from the machine');
-      else refused.push(`${row.name} is removed`);
-      continue;
-    }
-    // A change in place: only a size is changed so.
-    const changes = row.changes ?? [];
-    if (changes.length === 0) { refused.push(`${row.name} changes (the plan does not say how)`); continue; }
-    for (const change of changes) {
-      const from: number = numeric(change.before);
-      const to: number = numeric(change.after);
-      if (type === 'oci_core_instance' && change.path === 'shape_config.ocpus') { reboot = true; words.push(`${from * 2} → ${to * 2} vCPU`); continue; }
-      if (type === 'oci_core_instance' && change.path === 'shape_config.memory_in_gbs') { reboot = true; words.push(`memory ${from} → ${to} GiB`); continue; }
-      if (type === 'oci_core_instance' && change.path.startsWith('shape_config.')) { reboot = true; continue; }
-      if (type === 'oci_core_instance' && change.path === 'source_details.boot_volume_size_in_gbs') {
-        if (!(to > from)) { refused.push(`the boot disk shrinks ${from} → ${to} GB (a disk only grows)`); continue; }
-        bootGrow = [from, to]; words.push(`boot disk ${from} → ${to} GB`); continue;
-      }
-      if (type === 'oci_core_volume' && change.path === 'size_in_gbs') {
-        if (!(to > from)) { refused.push(`the data volume shrinks ${from} → ${to} GB (a volume only grows)`); continue; }
-        dataGrow = [from, to]; words.push(`data ${from} → ${to} GB`); continue;
-      }
-      refused.push(`${row.name}: ${change.path} changes${change.before !== null || change.after !== null ? ` (${change.before ?? 'none'} → ${change.after ?? 'none'})` : ''}`);
-    }
+    if (replaced.has(row.name)) { replacedRow_judge(row, type, state.refused); continue; }
+    if (row.action === 'create' || row.action === 'destroy') { addedOrRemovedRow_judge(row, type, state.words, state.refused); continue; }
+    changeRow_judge(row, type, state);
   }
-  return { refused, reboot, bootGrow, dataGrow, words };
+  return { refused: state.refused, reboot: state.reboot, bootGrow: state.bootGrow, dataGrow: state.dataGrow, words: state.words };
 }
 
 /** The grow step's job id. */

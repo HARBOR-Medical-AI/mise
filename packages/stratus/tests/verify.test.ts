@@ -10,7 +10,7 @@ import { HeadlessSurface, surface_set, type CommandEnvelope } from '@fnndsc/bras
 import { ansi_strip } from '@fnndsc/menu';
 import { kubeconfig_read, KubeError, type KubeApi } from '../src/kube/kube.js';
 import { FakeKube, fakeVerifyReach, type FakeNode } from '../src/kube/fakeKube.js';
-import { cpuQuantity_parse, verify_run, type VerifyContext } from '../src/cluster/verify.js';
+import { cpuFree_read, cpuQuantity_parse, verify_run, type VerifyContext } from '../src/cluster/verify.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
 import { ClusterStore } from '../src/cluster/state.js';
 import { SPEC_DEFAULT } from '../src/cluster/spec.js';
@@ -43,6 +43,7 @@ describe('the kubeconfig', () => {
     expect(access).toEqual({ server: 'https://api.harbor:6443', ca: 'CA', cert: 'CERT', key: 'KEY', token: null });
     expect(kubeconfig_read('clusters:\n- name: a\n  cluster: {server: "https://a"}\nusers:\n- name: u\n  user: {token: t}\n')).toEqual({ server: 'https://a', ca: null, cert: null, key: null, token: 't' });
     expect(() => kubeconfig_read('# nothing\n')).toThrow('names no cluster server');
+    expect(() => kubeconfig_read('contexts:\n- name: ctx\nclusters: []\n')).toThrow('names no cluster server');
     expect(new KubeError(404, 'gone').status).toBe(404);
   });
 });
@@ -54,6 +55,15 @@ describe('the ten checks', () => {
     expect(checks[9]).toMatchObject({ how: 'writes', detail: expect.stringContaining('needs MANAGE at the door') });
     expect(checks[8]?.detail).toBe('unrequested cores: 4.5 / 4.5 / 4.5 (a plugin job asks 2)');
     expect(cpuQuantity_parse('250m')).toBe(0.25);
+    const sparseKube: KubeApi = {
+      json_get: async (path: string) => path === '/api/v1/nodes'
+        ? { items: [{ metadata: { name: 'n1' } }] }
+        : { items: [{ status: { phase: 'Succeeded' } }, { status: { phase: 'Failed' } }, { spec: {} }, { spec: { nodeName: 'n1' } }, { spec: { nodeName: 'n1', containers: [{}] } }] },
+      text_get: async () => '', json_post: async () => ({}), delete: async () => undefined,
+    };
+    expect(await cpuFree_read(sparseKube)).toEqual([{ name: 'n1', hostname: 'n1', cores: 0 }]);
+    const emptyKube: KubeApi = { json_get: async () => ({}), text_get: async () => '', json_post: async () => ({}), delete: async () => undefined };
+    expect(await cpuFree_read(emptyKube)).toEqual([]);
   });
 
   it('runs the probe under the tier, and deletes what it made', async () => {

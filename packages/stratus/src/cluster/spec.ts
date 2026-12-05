@@ -113,6 +113,58 @@ export function specYaml_render(spec: ClusterSpec): string {
 }
 
 /**
+ * Applies an indented `key: value` line inside a spec section (`controlPlane`, `workers`, or `chris`).
+ *
+ * @param spec - The spec being built.
+ * @param section - The active section name, or null.
+ * @param key - The field name.
+ * @param value - The raw value text.
+ * @param lineNumber - The 1-based line number for error reporting.
+ * @returns `{ section }` on success, or `{ error }` when invalid.
+ */
+function sectionLine_apply(
+  spec: ClusterSpec,
+  section: string | null,
+  key: string,
+  value: string,
+  lineNumber: number,
+): { /** Active section name. */ section: string | null } | { /** Validation error message. */ error: string } {
+  if (section === null || !(SECTIONS[section] ?? []).includes(key)) return { error: `line ${lineNumber}: ${key}: not a field of ${section ?? 'the spec'}` };
+  const number: number = Number(value);
+  if (key !== 'bootTier' && (!Number.isInteger(number) || number < 0)) return { error: `line ${lineNumber}: ${key}: wants a whole number, not '${value}'` };
+  specField_set(spec, section, key, key === 'bootTier' ? value : number);
+  return { section };
+}
+
+/**
+ * Parses and applies one non-empty, comment-stripped line of `spec.yaml`.
+ *
+ * @param spec - The spec being built.
+ * @param section - The active section name, or null.
+ * @param line - The comment-stripped line.
+ * @param lineNumber - The 1-based line number.
+ * @returns The updated section, or `{ error }`.
+ */
+function specLine_apply(
+  spec: ClusterSpec,
+  section: string | null,
+  line: string,
+  lineNumber: number,
+): { /** Active section name. */ section: string | null } | { /** Validation error message. */ error: string } {
+  const match: RegExpMatchArray | null = /^(\s*)([A-Za-z]+):\s*(\S*)\s*$/.exec(line);
+  if (match === null) return { error: `line ${lineNumber}: not a key: value line` };
+  const indent: string = match[1] ?? '';
+  const key: string = match[2] ?? '';
+  const value: string = match[3] ?? '';
+  if (indent === '') {
+    if (key === 'family' && value !== '') { spec.family = value; return { section: null }; }
+    if (Object.hasOwn(SECTIONS, key) && value === '') return { section: key };
+    return { error: `line ${lineNumber}: ${key}: not a spec field` };
+  }
+  return sectionLine_apply(spec, section, key, value, lineNumber);
+}
+
+/**
  * Reads `spec.yaml`.
  *
  * @param text - The file's text.
@@ -125,20 +177,9 @@ export function specYaml_parse(text: string): { spec: ClusterSpec } | { error: s
   for (let index: number = 0; index < lines.length; index++) {
     const line: string = (lines[index] ?? '').replace(/\s+#.*$/, '').replace(/^#.*$/, '');
     if (line.trim() === '') continue;
-    const match: RegExpMatchArray | null = /^(\s*)([A-Za-z]+):\s*(\S*)\s*$/.exec(line);
-    if (match === null) return { error: `line ${index + 1}: not a key: value line` };
-    const indent: string = match[1] ?? '';
-    const key: string = match[2] ?? '';
-    const value: string = match[3] ?? '';
-    if (indent === '') {
-      if (key === 'family' && value !== '') { spec.family = value; section = null; continue; }
-      if (SECTIONS[key] !== undefined && value === '') { section = key; continue; }
-      return { error: `line ${index + 1}: ${key}: not a spec field` };
-    }
-    if (section === null || !(SECTIONS[section] ?? []).includes(key)) return { error: `line ${index + 1}: ${key}: not a field of ${section ?? 'the spec'}` };
-    const number: number = Number(value);
-    if (key !== 'bootTier' && (!Number.isInteger(number) || number < 0)) return { error: `line ${index + 1}: ${key}: wants a whole number, not '${value}'` };
-    specField_set(spec, section, key, key === 'bootTier' ? value : number);
+    const step = specLine_apply(spec, section, line, index + 1);
+    if ('error' in step) return step;
+    section = step.section;
   }
   return { spec };
 }
@@ -155,6 +196,38 @@ export function poolArg_parse(text: string): { count: number; vcpu: number; ramG
   return { count: Number(match[1]), vcpu: Number(match[2]), ramGib: Number(match[3]) };
 }
 
+/** Map of ChRIS volume option names to their `ChrisSizing` fields. */
+const CHRIS_SIZE_OPTIONS: ReadonlyMap<string, keyof ChrisSizing> = new Map<string, keyof ChrisSizing>([
+  ['--data', 'dataGib'],
+  ['--database', 'databaseGib'],
+  ['--queue', 'queueGib'],
+]);
+
+/**
+ * Applies one sizing option from `cluster new` to a spec in place.
+ *
+ * @param spec - The spec to update.
+ * @param name - The option name (`--family`, `--plane`, `--workers`, `--data`, `--database`, `--queue`).
+ * @param value - The option value.
+ * @returns An error message when invalid, or null when applied.
+ */
+function specOption_apply(spec: ClusterSpec, name: string, value: string): string | null {
+  if (name === '--family') { spec.family = value; return null; }
+  if (name === '--plane' || name === '--workers') {
+    const pool = poolArg_parse(value);
+    if (pool === null) return `${name} takes <count>x<vCPU>/<GiB>, as 3x8/24, not '${value}'`;
+    if (name === '--plane' && pool.count !== 3) return '--plane: the control plane is three nodes, one per availability domain';
+    Object.assign(name === '--plane' ? spec.controlPlane : spec.workers, pool);
+    return null;
+  }
+  const field: keyof ChrisSizing | undefined = CHRIS_SIZE_OPTIONS.get(name);
+  if (field === undefined) return `${name}: unknown option`;
+  const number: number = Number(value);
+  if (!Number.isInteger(number) || number <= 0) return `${name} wants a whole number of GiB, not '${value}'`;
+  spec.chris[field] = number;
+  return null;
+}
+
 /**
  * Applies `cluster new`'s sizing options to a spec.
  *
@@ -165,19 +238,8 @@ export function poolArg_parse(text: string): { count: number; vcpu: number; ramG
 export function specOptions_apply(base: ClusterSpec, options: ReadonlyMap<string, string>): { spec: ClusterSpec } | { error: string } {
   const spec: ClusterSpec = spec_copy(base);
   for (const [name, value] of options) {
-    if (name === '--family') { spec.family = value; continue; }
-    if (name === '--plane' || name === '--workers') {
-      const pool = poolArg_parse(value);
-      if (pool === null) return { error: `${name} takes <count>x<vCPU>/<GiB>, as 3x8/24, not '${value}'` };
-      if (name === '--plane' && pool.count !== 3) return { error: '--plane: the control plane is three nodes, one per availability domain' };
-      Object.assign(name === '--plane' ? spec.controlPlane : spec.workers, pool);
-      continue;
-    }
-    const field: keyof ChrisSizing | undefined = ({ '--data': 'dataGib', '--database': 'databaseGib', '--queue': 'queueGib' } as const)[name as '--data' | '--database' | '--queue'];
-    if (field === undefined) return { error: `${name}: unknown option` };
-    const number: number = Number(value);
-    if (!Number.isInteger(number) || number <= 0) return { error: `${name} wants a whole number of GiB, not '${value}'` };
-    spec.chris[field] = number;
+    const error: string | null = specOption_apply(spec, name, value);
+    if (error !== null) return { error };
   }
   return { spec };
 }

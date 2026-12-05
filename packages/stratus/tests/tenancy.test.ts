@@ -152,5 +152,9 @@ describe('a tenancy tree that is not connected', () => {
     expect((await tree.list('/net/oci/fnndsc')).ok).toBe(false);
     expect(errorStack_getAllOfType('error').join('\n')).toContain('not connected: config file not found');
     expect(await tree.read('/net/oci/fnndsc/info.json')).toEqual({ ok: false, errno: 'ENOENT', reason: 'not connected: config file not found' });
+    const stringBroken: CloudDriver = new (class extends FakeDriver {
+      override async identity_get(): Promise<never> { throw 'string fault'; }
+    })(fakeCloud_sample());
+    expect(await new TenancyProvider({ driver: stringBroken }).read('/net/oci/fnndsc/info.json')).toEqual({ ok: false, errno: 'ENOENT', reason: 'not connected: string fault' });
   });
 });

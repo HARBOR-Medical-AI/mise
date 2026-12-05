@@ -203,6 +203,18 @@ export class TenancyProvider implements VFSProvider {
     const [tenancy, ...rest] = segments;
     if (tenancy !== identity.tenancy) return { kind: 'missing' };
     if (rest.length === 0) return { kind: 'tenancy', identity, root };
+    return this.tenancyChild_resolve(identity, root, rest);
+  }
+
+  /**
+   * Resolves a path inside the tenancy root (`regions`, `clusters`, `info.json`, a resource kind folder, or a compartment).
+   *
+   * @param identity - The tenancy's identity.
+   * @param root - The root container.
+   * @param rest - The segments below the tenancy name.
+   * @returns The resolved node.
+   */
+  private tenancyChild_resolve(identity: CloudIdentity, root: CloudContainer, rest: string[]): Node | Promise<Node> {
     if (rest[0] === 'regions') return this.regionNode_resolve(rest.slice(1));
     if (rest[0] === 'clusters') {
       if (this.clusters === null) return rest.length === 1 ? { kind: 'listing', list: async (): Promise<VFSItem[]> => [] } : { kind: 'missing' };
@@ -342,6 +354,43 @@ export class TenancyProvider implements VFSProvider {
     return items;
   }
 
+  /**
+   * Returns folder items for zoned limits when any are zone-scoped, or null when the limit is region-scoped.
+   *
+   * @param limits - The limits of that name.
+   * @returns The zone folder items, or null.
+   */
+  private zonedLimits_items(limits: CloudLimit[]): VFSItem[] | null {
+    const zoned: CloudLimit[] = limits.filter((limit: CloudLimit): boolean => limit.scope === 'zone');
+    return zoned.length > 0 ? zoned.map((limit: CloudLimit): VFSItem => this.folder_item(limit.zone ?? '', 'zone')) : null;
+  }
+
+  /**
+   * Lists a node whose listing is synchronous (`region`, `zone`, `shape`, `price`) or not a folder (`file`, `bytes`, `refused`, `missing`).
+   *
+   * @param node - The synchronous or non-folder node.
+   * @returns The listing result.
+   */
+  private syncNode_list(
+    node: Extract<Node, { /** Node kind. */ readonly kind: 'region' | 'zone' | 'shape' | 'price' | 'file' | 'bytes' | 'refused' | 'missing' }>,
+  ): Result<VFSItem[]> {
+    switch (node.kind) {
+      case 'region':
+        return Ok(REGION_FOLDERS.map((folder: string): VFSItem => this.folder_item(folder)));
+      case 'zone':
+        return Ok(zone_fields(node.zone).map((field: Field): VFSItem => this.file_item(field)));
+      case 'shape':
+        return Ok(shape_fields(node.shape).map((field: Field): VFSItem => this.file_item(field)));
+      case 'price':
+        return Ok(price_fields(node.price).map((field: Field): VFSItem => this.file_item(field)));
+      case 'file':
+      case 'bytes':
+      case 'refused':
+      case 'missing':
+        return Err();
+    }
+  }
+
   /** What a node lists. */
   private async node_list(node: Node): Promise<Result<VFSItem[]>> {
     switch (node.kind) {
@@ -359,12 +408,8 @@ export class TenancyProvider implements VFSProvider {
         return Ok(await this.containerLevel_list(node.identity, node.container, CONTAINER_RESERVED, []));
       case 'regions':
         return Ok((await this.regions_list()).map((region: string): VFSItem => this.folder_item(region, 'region')));
-      case 'region':
-        return Ok(REGION_FOLDERS.map((folder: string): VFSItem => this.folder_item(folder)));
       case 'zones':
         return Ok((await this.zones_list(node.region)).map((zone: CloudZone): VFSItem => this.folder_item(zone.name, 'zone')));
-      case 'zone':
-        return Ok(zone_fields(node.zone).map((field: Field): VFSItem => this.file_item(field)));
       case 'services':
         return Ok((await this.services_list(node.region)).map((service: string): VFSItem => this.folder_item(service, 'service')));
       case 'service': {
@@ -372,29 +417,20 @@ export class TenancyProvider implements VFSProvider {
         return Ok(names.map((name: string): VFSItem => this.folder_item(name, 'limit')));
       }
       case 'limit': {
-        const zoned: CloudLimit[] = node.limits.filter((limit: CloudLimit): boolean => limit.scope === 'zone');
-        if (zoned.length > 0) {
-          return Ok(zoned.map((limit: CloudLimit): VFSItem => this.folder_item(limit.zone ?? '', 'zone')));
-        }
+        const zoned: VFSItem[] | null = this.zonedLimits_items(node.limits);
+        if (zoned !== null) return Ok(zoned);
         return Ok((await this.limit_fields(node.region, node.limits[0])).map((field: Field): VFSItem => this.file_item(field)));
       }
       case 'limitZone':
         return Ok((await this.limit_fields(node.region, node.limit)).map((field: Field): VFSItem => this.file_item(field)));
       case 'shapes':
         return Ok((await this.shapes_list(node.region)).map((shape: CloudShape): VFSItem => this.folder_item(shape.name, 'shape', { title: shape.processor })));
-      case 'shape':
-        return Ok(shape_fields(node.shape).map((field: Field): VFSItem => this.file_item(field)));
       case 'prices':
         return Ok((await this.prices_list()).map((price: CloudPrice): VFSItem => this.folder_item(price.shape, 'price')));
-      case 'price':
-        return Ok(price_fields(node.price).map((field: Field): VFSItem => this.file_item(field)));
       case 'listing':
         return Ok(await node.list());
-      case 'file':
-      case 'bytes':
-      case 'refused':
-      case 'missing':
-        return Err();
+      default:
+        return this.syncNode_list(node);
     }
   }
 

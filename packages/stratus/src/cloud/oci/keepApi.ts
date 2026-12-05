@@ -262,6 +262,44 @@ async function secret_read(wire: KeepWire, name: string): Promise<string | null>
 }
 
 /**
+ * Verifies that a read secret version carries a non-empty tag before a tag-bound write.
+ *
+ * @param tag - The version tag read with the current content.
+ * @param name - The secret's name.
+ * @returns The validated version tag.
+ * @throws {KeepFault} When the cloud gave no version tag.
+ */
+function versionTag_require(tag: string | undefined, name: string): string {
+  // Without a tag the write would be bound to nothing, and the cloud would take it whatever the secret had become.
+  if (typeof tag !== 'string' || tag.trim() === '') {
+    throw new KeepFault(`the secret ${name} is kept and the cloud gave no version tag for it, so it was left as it is`);
+  }
+  return tag;
+}
+
+/**
+ * Classifies an error from `updateSecret`: throws `KeepFault` when the cloud refused the write outright, or returns the status description and whether to pause before retrying.
+ *
+ * @param error - The error thrown by `updateSecret`.
+ * @param name - The secret's name.
+ * @param tries - The 1-based attempt number just made.
+ * @returns The status description and whether to wait before the next attempt.
+ * @throws {KeepFault} When the error is neither a version conflict nor an uncertain 5xx/network failure.
+ */
+function updateError_classify(
+  error: unknown,
+  name: string,
+  tries: number,
+): { /** Status description. */ last: string; /** Whether to pause before the next try. */ pause: boolean } {
+  const status: number | undefined = (error as { /** HTTP status code. */ statusCode?: number }).statusCode;
+  const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
+  const unsure: boolean = status === undefined || status >= 500;
+  const last: string = errorStatus_describe(error);
+  if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
+  return { last, pause: unsure && tries < WRITE_TRIES };
+}
+
+/**
  * Writes a secret's content: a new version when it differs, else a new secret; the vault and its key made first when missing.
  *
  * @param wire - The keep's clients.
@@ -293,20 +331,13 @@ async function secret_write(wire: KeepWire, name: string, content: string, log: 
   for (let tries: number = 1; tries <= WRITE_TRIES; tries += 1) {
     const now: { tag: string | undefined; held: string } = await secretHeld_read(wire, found, kept, name);
     if (now.held === content) return;
-    // Without a tag the write would be bound to nothing, and the cloud
-    // would take it whatever the secret had become.
-    if (typeof now.tag !== 'string' || now.tag.trim() === '') {
-      throw new KeepFault(`the secret ${name} is kept and the cloud gave no version tag for it, so it was left as it is`);
-    }
+    const ifMatch: string = versionTag_require(now.tag, name);
     try {
-      await secretsOf.updateSecret({ secretId: kept.id, ifMatch: now.tag, updateSecretDetails: { secretContent: body } });
+      await secretsOf.updateSecret({ secretId: kept.id, ifMatch, updateSecretDetails: { secretContent: body } });
     } catch (error: unknown) {
-      const status: number | undefined = (error as { statusCode?: number }).statusCode;
-      const changedSince: boolean = status !== undefined && HTTP_CONFLICTS.includes(status);
-      const unsure: boolean = status === undefined || status >= 500;
-      last = errorStatus_describe(error);
-      if (!changedSince && !unsure) throw new KeepFault(`the secret ${name} could not be written (${last})`);
-      if (unsure && tries < WRITE_TRIES) await pause_wait(10_000);
+      const classified = updateError_classify(error, name, tries);
+      last = classified.last;
+      if (classified.pause) await pause_wait(10_000);
       continue;
     }
     await secret_settle(wire, kept.id);

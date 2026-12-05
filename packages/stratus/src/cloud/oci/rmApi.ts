@@ -84,6 +84,26 @@ export interface RmApiOptions {
 }
 
 /**
+ * Converts a stream chunk (`Buffer` or `string`) to a `Buffer`.
+ *
+ * @param chunk - The stream chunk.
+ * @returns The chunk as a `Buffer`.
+ */
+function chunk_buffer(chunk: Buffer | string): Buffer {
+  return Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+}
+
+/**
+ * Whether a value is a non-null object.
+ *
+ * @param value - The value to check.
+ * @returns True when `value` is a non-null object.
+ */
+function object_is(value: unknown): value is object {
+  return value !== null && typeof value === 'object';
+}
+
+/**
  * A readable stream's whole text.
  *
  * @param value - The stream the SDK answered with.
@@ -94,11 +114,11 @@ async function stream_text(value: unknown): Promise<string> {
   if (value === undefined || value === null) return '';
   if (typeof value === 'string') return value;
   const chunks: Buffer[] = [];
-  if (value !== null && typeof value === 'object' && Symbol.asyncIterator in value) {
-    for await (const chunk of value as AsyncIterable<Buffer | string>) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  if (object_is(value) && Symbol.asyncIterator in value) {
+    for await (const chunk of value as AsyncIterable<Buffer | string>) chunks.push(chunk_buffer(chunk));
     return Buffer.concat(chunks).toString('utf-8');
   }
-  if (value !== null && typeof value === 'object' && 'getReader' in value) {
+  if (object_is(value) && 'getReader' in value) {
     const reader = (value as ReadableStream<Uint8Array>).getReader();
     for (;;) {
       const read = await reader.read();

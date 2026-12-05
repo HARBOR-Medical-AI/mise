@@ -109,6 +109,25 @@ export function update_isDrift(before: Record<string, unknown> | null | undefine
 }
 
 /**
+ * Appends the plan rows for one Terraform `resource_changes` entry.
+ *
+ * @param change - One resource change from the plan JSON.
+ * @param rows - Where the rows for this resource (destroy and create for a replace, change for an update) are appended.
+ */
+function resourceChange_push(change: ResourceChange, rows: PlanRow[]): void {
+  const actions: string[] = change.change?.actions ?? [];
+  const kind: string = terraformType_kind(change.type ?? '');
+  const name: string = change.address ?? `${change.type ?? '?'}.${change.name ?? '?'}`;
+  const type: Pick<PlanRow, 'type'> = change.type !== undefined ? { type: change.type } : {};
+  if (actions.includes('delete')) rows.push({ action: 'destroy', kind, name, ...type });
+  if (actions.includes('create')) rows.push({ action: 'create', kind, name, ...type });
+  if (actions.length === 1 && actions[0] === 'update') {
+    const drift: boolean = update_isDrift(change.change?.before, change.change?.after);
+    rows.push({ action: 'change', kind, name, ...type, ...(drift ? { drift: true } : { changes: update_leaves(change.change) }) });
+  }
+}
+
+/**
  * A plan's rows.
  *
  * @param plan - Terraform's plan JSON.
@@ -117,17 +136,6 @@ export function update_isDrift(before: Record<string, unknown> | null | undefine
 export function planRows_read(plan: unknown): PlanRow[] {
   const changes: ResourceChange[] = ((plan as { resource_changes?: ResourceChange[] } | null)?.resource_changes) ?? [];
   const rows: PlanRow[] = [];
-  for (const change of changes) {
-    const actions: string[] = change.change?.actions ?? [];
-    const kind: string = terraformType_kind(change.type ?? '');
-    const name: string = change.address ?? `${change.type ?? '?'}.${change.name ?? '?'}`;
-    const type: { type?: string } = change.type !== undefined ? { type: change.type } : {};
-    if (actions.includes('delete')) rows.push({ action: 'destroy', kind, name, ...type });
-    if (actions.includes('create')) rows.push({ action: 'create', kind, name, ...type });
-    if (actions.length === 1 && actions[0] === 'update') {
-      const drift: boolean = update_isDrift(change.change?.before, change.change?.after);
-      rows.push({ action: 'change', kind, name, ...type, ...(drift ? { drift: true } : { changes: update_leaves(change.change) }) });
-    }
-  }
+  for (const change of changes) resourceChange_push(change, rows);
   return rows;
 }

@@ -22,6 +22,9 @@ describe('the plan read from Terraform\'s JSON', () => {
         { address: 'oci_core_vcn.v', type: 'oci_core_vcn', change: { actions: ['create'], before: null, after: {} } },
         { address: 'oci_core_subnet.s', type: 'oci_core_subnet', change: { actions: ['no-op'] } },
         { type: 'oci_identity_policy', name: 'p', change: { actions: ['read'] } },
+        { change: { actions: ['create'] } },
+        { change: {} },
+        {},
       ],
     });
     expect(rows).toEqual([
@@ -30,6 +33,7 @@ describe('the plan read from Terraform\'s JSON', () => {
       { action: 'destroy', kind: 'loadbalancers', type: 'oci_load_balancer_backend', name: 'oci_load_balancer_backend.b' },
       { action: 'create', kind: 'loadbalancers', type: 'oci_load_balancer_backend', name: 'oci_load_balancer_backend.b' },
       { action: 'create', kind: 'networks', type: 'oci_core_vcn', name: 'oci_core_vcn.v' },
+      { action: 'create', kind: '', name: '?.?' },
     ]);
     expect(planRows_read(null)).toEqual([]);
     expect(terraformType_kind('oci_dns_rrset')).toBe('dns');

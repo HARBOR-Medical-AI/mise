@@ -63,23 +63,33 @@ export function berthLimits_equal(one: BerthLimits, other: BerthLimits): boolean
 }
 
 /**
- * What a deploy would do over what was deployed.
+ * The plan for a first deploy when nothing was deployed on the VM before.
  *
- * @param deployed - The deploy's record, or undefined for a first deploy.
  * @param ask - What this deploy is asked to put up.
- * @param sessions - Porter's open sessions, read from it, or null.
- * @returns The changes, the restarts, the sessions a porter restart ends, and whether it asks.
+ * @param askedLimits - The berth limits requested or defaulted.
+ * @returns The first-deploy plan.
  */
-export function chrisPlan_derive(deployed: VmRecord['chris'], ask: ChrisPlanAsk, sessions: number | null): ChrisPlan {
-  const askedLimits: BerthLimits = ask.berthLimits ?? BERTH_LIMITS_DEFAULT;
-  // A first deploy builds on the machine: it asks, with what it puts up (a-change-is-a-loop, clause 4).
-  if (deployed === undefined) {
-    const changes: string[] = [`a first deploy: CUBE (${ask.profile}) with its workers, Postgres, dragonfly, nats and pfcon are put up`, `compute ${ask.compute}`];
-    if (ask.host !== null) changes.push(`CUBE at https://${ask.host}/`);
-    if (ask.porter !== null) changes.push(`porter at https://${ask.porter}/`);
-    if (ask.berths) changes.push(`a berth for each person behind porter, ${berthLimits_words(askedLimits)} each (the berth launcher, the berth image pulled)`);
-    return { changes, restarts: [], sessions: null, asks: true, first: true };
-  }
+function firstDeploy_plan(ask: ChrisPlanAsk, askedLimits: BerthLimits): ChrisPlan {
+  const changes: string[] = [`a first deploy: CUBE (${ask.profile}) with its workers, Postgres, dragonfly, nats and pfcon are put up`, `compute ${ask.compute}`];
+  if (ask.host !== null) changes.push(`CUBE at https://${ask.host}/`);
+  if (ask.porter !== null) changes.push(`porter at https://${ask.porter}/`);
+  if (ask.berths) changes.push(`a berth for each person behind porter, ${berthLimits_words(askedLimits)} each (the berth launcher, the berth image pulled)`);
+  return { changes, restarts: [], sessions: null, asks: true, first: true };
+}
+
+/**
+ * The option and limit changes a replay introduces over what was deployed.
+ *
+ * @param deployed - The deploy's record.
+ * @param ask - What this deploy is asked to put up.
+ * @param askedLimits - The berth limits requested now.
+ * @returns The change descriptions, whether the deployed record ran berths, and whether berth limits change while berths stay on.
+ */
+function chrisChanges_derive(
+  deployed: NonNullable<VmRecord['chris']>,
+  ask: ChrisPlanAsk,
+  askedLimits: BerthLimits,
+): readonly [string[], boolean, boolean] {
   const changes: string[] = [];
   const want = (word: string, kept: string | null | undefined, asked: string | null): void => {
     if ((kept ?? null) !== asked) changes.push(`${word} ${kept ?? 'none'} → ${asked ?? 'none'}`);
@@ -94,21 +104,60 @@ export function chrisPlan_derive(deployed: VmRecord['chris'], ask: ChrisPlanAsk,
   const limitsWas: BerthLimits = deployed.berthLimits ?? BERTH_LIMITS_DEFAULT;
   const limitsChange: boolean = berthsWas && ask.berths && !berthLimits_equal(limitsWas, askedLimits);
   if (limitsChange) changes.push(`berth limits ${berthLimits_words(limitsWas)} → ${berthLimits_words(askedLimits)}`);
+  return [changes, berthsWas, limitsChange];
+}
+
+/**
+ * The restart description for porter when a replay has a porter and a known image record.
+ *
+ * @param deployed - The deploy's record.
+ * @param ask - What this deploy is asked to put up.
+ * @param berthsWas - Whether the deployed record ran berths.
+ * @returns The porter restart description.
+ */
+function porterRestart_word(deployed: NonNullable<VmRecord['chris']>, ask: ChrisPlanAsk, berthsWas: boolean): string {
+  if (deployed.porter === undefined) return 'porter is put up';
+  // Every deploy with a porter builds it again from the latest release, so porter always restarts.
+  const runs: string = deployed.porterVersion !== undefined ? `; ${deployed.porterVersion} runs now` : '';
+  const berthsTurn: string = berthsWas !== ask.berths ? `; berths ${ask.berths ? 'on' : 'off'}` : '';
+  const berthsStop: string = berthsWas && !ask.berths ? ', and the running berths stop (their homes are kept)' : '';
+  return `porter (rebuilt from the latest release${runs}${berthsTurn}): its open sessions end${berthsStop}`;
+}
+
+/**
+ * The service restarts a replay causes over what was deployed.
+ *
+ * @param deployed - The deploy's record.
+ * @param ask - What this deploy is asked to put up.
+ * @param berthsWas - Whether the deployed record ran berths.
+ * @param limitsChange - Whether berth limits change while berths stay on.
+ * @returns The restart descriptions.
+ */
+function chrisRestarts_derive(deployed: NonNullable<VmRecord['chris']>, ask: ChrisPlanAsk, berthsWas: boolean, limitsChange: boolean): string[] {
   const restarts: string[] = [];
   const known: boolean = deployed.image !== undefined;
   if (!known) restarts.push(`CUBE${ask.porter !== null ? ' and porter' : ''}: their files are written again and Docker restarts what changed in them (this deploy's record keeps no versions to compare)`);
   else if (deployed.image !== CHRIS_IMAGES.cube) restarts.push(`CUBE and its workers (${deployed.image} → ${CHRIS_IMAGES.cube})`);
   else if ((deployed.host ?? null) !== ask.host || (deployed.porter ?? null) !== ask.porter) restarts.push('CUBE and its workers (their environment changes)');
-  if (known && ask.porter !== null) {
-    if (deployed.porter === undefined) restarts.push('porter is put up');
-    else {
-      // Every deploy with a porter builds it again from the latest release, so porter always restarts.
-      const runs: string = deployed.porterVersion !== undefined ? `; ${deployed.porterVersion} runs now` : '';
-      const berthsTurn: string = berthsWas !== ask.berths ? `; berths ${ask.berths ? 'on' : 'off'}` : '';
-      restarts.push(`porter (rebuilt from the latest release${runs}${berthsTurn}): its open sessions end${berthsWas && !ask.berths ? ', and the running berths stop (their homes are kept)' : ''}`);
-    }
-  }
+  if (known && ask.porter !== null) restarts.push(porterRestart_word(deployed, ask, berthsWas));
   if (limitsChange) restarts.push('the berth launcher: running berths keep their limits and sessions until their next start, which needs a fresh login');
+  return restarts;
+}
+
+/**
+ * What a deploy would do over what was deployed.
+ *
+ * @param deployed - The deploy's record, or undefined for a first deploy.
+ * @param ask - What this deploy is asked to put up.
+ * @param sessions - Porter's open sessions, read from it, or null.
+ * @returns The changes, the restarts, the sessions a porter restart ends, and whether it asks.
+ */
+export function chrisPlan_derive(deployed: VmRecord['chris'], ask: ChrisPlanAsk, sessions: number | null): ChrisPlan {
+  const askedLimits: BerthLimits = ask.berthLimits ?? BERTH_LIMITS_DEFAULT;
+  // A first deploy builds on the machine: it asks, with what it puts up (a-change-is-a-loop, clause 4).
+  if (deployed === undefined) return firstDeploy_plan(ask, askedLimits);
+  const [changes, berthsWas, limitsChange] = chrisChanges_derive(deployed, ask, askedLimits);
+  const restarts: string[] = chrisRestarts_derive(deployed, ask, berthsWas, limitsChange);
   return { changes, restarts, sessions, asks: changes.length > 0 || restarts.length > 0, first: false };
 }
 

@@ -167,14 +167,12 @@ export interface NodeCpu {
 }
 
 /**
- * Each node's allocatable cores less what its running pods request.
+ * Sums the CPU cores requested by non-terminated pods on each node.
  *
- * @param kube - The cluster.
- * @returns By node, in the cluster's order.
+ * @param pods - The pods on the cluster.
+ * @returns Requested CPU cores by node name.
  */
-export async function cpuFree_read(kube: KubeApi): Promise<NodeCpu[]> {
-  const nodes: KubeNode[] = (await kube.json_get('/api/v1/nodes') as KubeList<KubeNode>).items ?? [];
-  const pods: KubePod[] = (await kube.json_get('/api/v1/pods') as KubeList<KubePod>).items ?? [];
+function podsCpu_requested(pods: ReadonlyArray<KubePod>): Map<string, number> {
   const requested: Map<string, number> = new Map();
   for (const pod of pods) {
     if (pod.status?.phase === 'Succeeded' || pod.status?.phase === 'Failed' || pod.spec?.nodeName === undefined) continue;
@@ -183,6 +181,19 @@ export async function cpuFree_read(kube: KubeApi): Promise<NodeCpu[]> {
       if (cpu !== undefined) requested.set(pod.spec.nodeName, (requested.get(pod.spec.nodeName) ?? 0) + cpuQuantity_parse(cpu));
     }
   }
+  return requested;
+}
+
+/**
+ * Each node's allocatable cores less what its running pods request.
+ *
+ * @param kube - The cluster.
+ * @returns By node, in the cluster's order.
+ */
+export async function cpuFree_read(kube: KubeApi): Promise<NodeCpu[]> {
+  const nodes: KubeNode[] = (await kube.json_get('/api/v1/nodes') as KubeList<KubeNode>).items ?? [];
+  const pods: KubePod[] = (await kube.json_get('/api/v1/pods') as KubeList<KubePod>).items ?? [];
+  const requested: Map<string, number> = podsCpu_requested(pods);
   return nodes.map((node: KubeNode): NodeCpu => ({
     name: node.metadata.name,
     hostname: node.metadata.labels?.['kubernetes.io/hostname'] ?? node.metadata.name,

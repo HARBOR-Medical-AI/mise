@@ -95,6 +95,19 @@ export class FakeChrisVm implements VmRemote {
     if (this.lineMs > 0) await new Promise((done: (value: unknown) => void): void => { setTimeout(done, this.lineMs); });
     if (this.failing.delete(line)) return { code: 1, stdout: '', stderr: 'it failed' };
     if (line === PLUGIN_SYNC_LINE) return this.pluginSync_answer(input ?? '', watch);
+    const docker: RemoteAnswer | null = this.dockerLine_answer(line);
+    if (docker !== null) return docker;
+    if (line === CUBE_PYTHON_LINE) return this.cubePython_answer(input ?? '');
+    return this.cubeHttp_answer(line, input ?? '');
+  }
+
+  /**
+   * Answers a Docker or host inspection line on the fake VM, or null when the line is for CUBE.
+   *
+   * @param line - The shell line.
+   * @returns The answer, or null.
+   */
+  private dockerLine_answer(line: string): RemoteAnswer | null {
     if (line === 'stat -c %g /var/run/docker.sock') return { code: 0, stdout: `${this.dockerGid}\n`, stderr: '' };
     if (line.startsWith('docker run --rm --entrypoint node ')) return { code: 0, stdout: `${line.includes('/package.json') ? this.porterInstalled : this.berthImage}\n`, stderr: '' };
     if (line.startsWith('docker pull -q ')) { this.pulled.push(line.slice('docker pull -q '.length)); return { code: 0, stdout: '', stderr: '' }; }
@@ -105,58 +118,159 @@ export class FakeChrisVm implements VmRemote {
     if (line.startsWith('docker inspect -f \'{{.State.Running}}\' ')) return { code: 0, stdout: `${this.launcherUp}\n`, stderr: '' };
     if (line.startsWith('docker inspect -f ')) return { code: 0, stdout: `${this.launcherHealth}\n`, stderr: '' };
     if (line.startsWith('docker logs --tail 5 ')) return { code: 0, stdout: 'listening failed\nEACCES docker.sock\n', stderr: '' };
-    if (line.includes('docker compose up')) {
-      const env: string = this.files.get('/srv/data/chris/cube.env') ?? '';
-      const admin: string | undefined = /^CHRIS_SUPERUSER_PASSWORD=(.*)$/m.exec(env)?.[1];
-      if (admin !== undefined) this.passwords.set('chris', admin);
-      this.launcherUp = (this.files.get('/srv/data/chris/compose.yml') ?? '').includes('berth-launcher');
-      return { code: 0, stdout: '', stderr: '' };
-    }
-    if (line.includes('curl -s -K -')) {
-      const signed: string | undefined = /^user = "chris:(.*)"$/m.exec(input ?? '')?.[1];
-      if (this.passwords.has('chris') && signed !== this.passwords.get('chris')) return { code: 0, stdout: '{}\n401', stderr: '' };
-    }
-    if (line === CUBE_PYTHON_LINE && (input ?? '').includes('home/chris/feeds')) {
+    if (line.includes('docker compose up')) return this.composeUp_answer();
+    return null;
+  }
+
+  /**
+   * Answers `docker compose up` by reading `cube.env` and `compose.yml` from the fake VM's files.
+   *
+   * @returns The answer.
+   */
+  private composeUp_answer(): RemoteAnswer {
+    const env: string = this.files.get('/srv/data/chris/cube.env') ?? '';
+    const admin: string | undefined = /^CHRIS_SUPERUSER_PASSWORD=(.*)$/m.exec(env)?.[1];
+    if (admin !== undefined) this.passwords.set('chris', admin);
+    this.launcherUp = (this.files.get('/srv/data/chris/compose.yml') ?? '').includes('berth-launcher');
+    return { code: 0, stdout: '', stderr: '' };
+  }
+
+  /**
+   * Answers a Python one-liner run inside CUBE's container: the admin's home, a password change, or an account add/modify.
+   *
+   * @param input - The Python program on stdin.
+   * @returns The answer.
+   */
+  private cubePython_answer(input: string): RemoteAnswer {
+    if (input.includes('home/chris/feeds')) {
       const made: boolean = !this.adminHome;
       this.adminHome = true;
       return { code: 0, stdout: `stratus-home ${made ? 'home/chris/uploads, home/chris/feeds, home/chris/public, home/chris/shared' : 'there'}\n`, stderr: '' };
     }
-    if (line === CUBE_PYTHON_LINE) {
-      const ask = JSON.parse(Buffer.from((/b64decode\('([^']+)'\)/.exec(input ?? '') as RegExpMatchArray)[1] as string, 'base64').toString('utf-8')) as { username: string; email?: string; password?: string; groups?: string[] };
-      if ((input ?? '').includes('set_password')) {
-        if (!this.users.has(ask.username)) return { code: 0, stdout: 'stratus-user absent\n', stderr: '' };
-        this.passwords.set(ask.username, ask.password ?? '');
-        return { code: 0, stdout: 'stratus-user changed\n', stderr: '' };
-      }
-      const same: string | undefined = this.users.get(ask.username);
-      const other: string | undefined = ask.email === undefined ? undefined : [...this.users.entries()].find(([name, email]): boolean => email === ask.email && name !== ask.username)?.[0];
-      const missing: string[] = (ask.groups ?? []).filter((name: string): boolean => !this.groups.has(name));
-      // A change of an account: its email, its groups set whole with all_users kept.
-      if (ask.password === undefined) {
-        if (same === undefined) return { code: 0, stdout: 'stratus-user absent\n', stderr: '' };
-        if (other !== undefined) return { code: 0, stdout: `stratus-user email-taken ${JSON.stringify(other)}\n`, stderr: '' };
-        if (missing.length > 0) return { code: 0, stdout: `stratus-user no-group ${JSON.stringify(missing)}\n`, stderr: '' };
-        if (ask.email !== undefined) this.users.set(ask.username, ask.email);
-        if (ask.groups !== undefined) {
-          const wanted: Set<string> = new Set([...ask.groups, 'all_users']);
-          for (const [name, members] of this.groups) { if (wanted.has(name)) members.add(ask.username); else members.delete(ask.username); }
-        }
-        return { code: 0, stdout: 'stratus-user changed\n', stderr: '' };
-      }
-      if (same !== undefined) return { code: 0, stdout: `stratus-user exists ${JSON.stringify(same)}\n`, stderr: '' };
-      if (other !== undefined) return { code: 0, stdout: `stratus-user email-taken ${JSON.stringify(other)}\n`, stderr: '' };
-      if (missing.length > 0) return { code: 0, stdout: `stratus-user no-group ${JSON.stringify(missing)}\n`, stderr: '' };
-      this.users.set(ask.username, ask.email ?? '');
-      for (const name of ['all_users', ...(ask.groups ?? [])]) this.groups.get(name)?.add(ask.username);
-      this.made.push({ username: ask.username, email: ask.email ?? '', password: ask.password });
-      return { code: 0, stdout: 'stratus-user added\n', stderr: '' };
+    const ask = JSON.parse(Buffer.from((/b64decode\('([^']+)'\)/.exec(input) as RegExpMatchArray)[1] as string, 'base64').toString('utf-8')) as {
+      /** Account username. */
+      username: string;
+      /** Account email. */
+      email?: string;
+      /** Account password. */
+      password?: string;
+      /** Account groups. */
+      groups?: string[];
+    };
+    if (input.includes('set_password')) {
+      if (!this.users.has(ask.username)) return { code: 0, stdout: 'stratus-user absent\n', stderr: '' };
+      this.passwords.set(ask.username, ask.password ?? '');
+      return { code: 0, stdout: 'stratus-user changed\n', stderr: '' };
+    }
+    const same: string | undefined = this.users.get(ask.username);
+    const other: string | undefined = ask.email === undefined ? undefined : [...this.users.entries()].find(([name, email]): boolean => email === ask.email && name !== ask.username)?.[0];
+    const missing: string[] = (ask.groups ?? []).filter((name: string): boolean => !this.groups.has(name));
+    if (ask.password === undefined) return this.account_modify(ask, same, other, missing);
+    return this.account_create({ username: ask.username, email: ask.email, password: ask.password, groups: ask.groups }, same, other, missing);
+  }
+
+  /**
+   * Updates an existing CUBE account's email and group memberships, keeping `all_users`.
+   *
+   * @param ask - The requested changes.
+   * @param ask.username - The account username.
+   * @param ask.email - The requested email, when given.
+   * @param ask.groups - The requested groups, when given.
+   * @param same - The account's current email, when it exists.
+   * @param other - Another account holding the requested email, when taken.
+   * @param missing - Requested groups CUBE does not hold.
+   * @returns The answer.
+   */
+  private account_modify(
+    ask: {
+      /** Account username. */
+      username: string;
+      /** Account email. */
+      email?: string;
+      /** Account groups. */
+      groups?: string[];
+    },
+    same: string | undefined,
+    other: string | undefined,
+    missing: string[],
+  ): RemoteAnswer {
+    if (same === undefined) return { code: 0, stdout: 'stratus-user absent\n', stderr: '' };
+    if (other !== undefined) return { code: 0, stdout: `stratus-user email-taken ${JSON.stringify(other)}\n`, stderr: '' };
+    if (missing.length > 0) return { code: 0, stdout: `stratus-user no-group ${JSON.stringify(missing)}\n`, stderr: '' };
+    if (ask.email !== undefined) this.users.set(ask.username, ask.email);
+    if (ask.groups !== undefined) this.userGroups_replace(ask.username, ask.groups);
+    return { code: 0, stdout: 'stratus-user changed\n', stderr: '' };
+  }
+
+  /**
+   * Sets an account's groups whole, keeping `all_users`.
+   *
+   * @param username - The account.
+   * @param groups - The requested groups.
+   */
+  private userGroups_replace(username: string, groups: ReadonlyArray<string>): void {
+    const wanted: Set<string> = new Set([...groups, 'all_users']);
+    for (const [name, members] of this.groups) {
+      if (wanted.has(name)) members.add(username);
+      else members.delete(username);
+    }
+  }
+
+  /**
+   * Creates a new CUBE account and adds it to `all_users` and any requested groups.
+   *
+   * @param ask - The account to create.
+   * @param ask.username - The account username.
+   * @param ask.email - The requested email, when given.
+   * @param ask.password - The requested password.
+   * @param ask.groups - The requested groups, when given.
+   * @param same - The existing email when the username is already taken.
+   * @param other - Another account holding the requested email, when taken.
+   * @param missing - Requested groups CUBE does not hold.
+   * @returns The answer.
+   */
+  private account_create(
+    ask: {
+      /** Account username. */
+      username: string;
+      /** Account email. */
+      email?: string;
+      /** Account password. */
+      password: string;
+      /** Account groups. */
+      groups?: string[];
+    },
+    same: string | undefined,
+    other: string | undefined,
+    missing: string[],
+  ): RemoteAnswer {
+    if (same !== undefined) return { code: 0, stdout: `stratus-user exists ${JSON.stringify(same)}\n`, stderr: '' };
+    if (other !== undefined) return { code: 0, stdout: `stratus-user email-taken ${JSON.stringify(other)}\n`, stderr: '' };
+    if (missing.length > 0) return { code: 0, stdout: `stratus-user no-group ${JSON.stringify(missing)}\n`, stderr: '' };
+    this.users.set(ask.username, ask.email ?? '');
+    for (const name of ['all_users', ...(ask.groups ?? [])]) this.groups.get(name)?.add(ask.username);
+    this.made.push({ username: ask.username, email: ask.email ?? '', password: ask.password });
+    return { code: 0, stdout: 'stratus-user added\n', stderr: '' };
+  }
+
+  /**
+   * Answers file writes and local curl calls to CUBE's API on the fake VM.
+   *
+   * @param line - The shell line.
+   * @param input - What it was given on stdin.
+   * @returns The answer.
+   */
+  private cubeHttp_answer(line: string, input: string): RemoteAnswer {
+    if (line.includes('curl -s -K -')) {
+      const signed: string | undefined = /^user = "chris:(.*)"$/m.exec(input)?.[1];
+      if (this.passwords.has('chris') && signed !== this.passwords.get('chris')) return { code: 0, stdout: '{}\n401', stderr: '' };
     }
     const written: RegExpMatchArray | null = /cat > (\S+)\.new/.exec(line);
-    if (written !== null) this.files.set(written[1] as string, input ?? '');
+    if (written !== null) this.files.set(written[1] as string, input);
     if (line.includes('-o /dev/null')) return { code: 0, stdout: '200', stderr: '' };
     if (line.includes('computeresources/search/')) return { code: 0, stdout: `{"results":[${this.computes.map((name: string): string => `{"name":"${name}"}`).join(',')}]}\n200`, stderr: '' };
     if (line.includes('chris-admin/api/v1/computeresources/')) {
-      const quoted: string = (/json = (".*")/.exec(input ?? '') as RegExpMatchArray)[1] as string;
+      const quoted: string = (/json = (".*")/.exec(input) as RegExpMatchArray)[1] as string;
       this.computes.push((JSON.parse(JSON.parse(quoted) as string) as { name: string }).name);
       return { code: 0, stdout: '{}\n201', stderr: '' };
     }

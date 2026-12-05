@@ -165,6 +165,46 @@ async function pages_walk(api: string, first: string, auth: { user: string; pass
 }
 
 /**
+ * Extracts valid group `(id, name)` pairs from CUBE's `/groups/` list rows.
+ *
+ * @param results - The raw group rows.
+ * @returns The valid groups as `[id, name]` tuples.
+ */
+function groups_extract(results: ReadonlyArray<unknown>): Array<readonly [number, string]> {
+  const groups: Array<readonly [number, string]> = [];
+  for (const one of results) {
+    const row: Record<string, unknown> = typeof one === 'object' && one !== null ? one as Record<string, unknown> : {};
+    if (typeof row['id'] === 'number' && typeof row['name'] === 'string') groups.push([row['id'], row['name']]);
+  }
+  return groups;
+}
+
+/**
+ * Records a group's member rows into the accumulated accounts map.
+ *
+ * @param groupName - The group's name.
+ * @param results - The raw membership rows for that group.
+ * @param held - The accumulated accounts by username.
+ */
+function groupMembers_collect(
+  groupName: string,
+  results: ReadonlyArray<unknown>,
+  held: Map<string, { /** Account email. */ email: string; /** Account id. */ id: number | null; /** Group names. */ groups: string[] }>,
+): void {
+  for (const one of results) {
+    // A group's member is a membership: CUBE names the account `user_id`, `user_username`, `user_email` (6.11.0).
+    const row: Record<string, unknown> = typeof one === 'object' && one !== null ? one as Record<string, unknown> : {};
+    const username: unknown = row['user_username'] ?? row['username'];
+    if (typeof username !== 'string') continue;
+    const email: unknown = row['user_email'] ?? row['email'];
+    const id: unknown = row['user_id'];
+    const account = held.get(username) ?? { email: typeof email === 'string' ? email : '', id: typeof id === 'number' ? id : null, groups: [] };
+    account.groups.push(groupName);
+    held.set(username, account);
+  }
+}
+
+/**
  * CUBE's groups and accounts: every group, then each group's members, every
  * page; an account is any member of any group (`all_users` holds them all).
  *
@@ -176,30 +216,16 @@ async function pages_walk(api: string, first: string, auth: { user: string; pass
 async function accounts_read(api: string, auth: { user: string; password: string }, get: HttpGet): Promise<{ accounts: ChrisAccount[]; groups: string[] } | { why: string }> {
   const listed = await pages_walk(api, `${api}groups/?limit=${PAGE}`, auth, get);
   if ('why' in listed) return { why: listed.why };
-  const groups: Array<{ id: number; name: string }> = [];
-  for (const one of listed.results) {
-    const row: Record<string, unknown> = typeof one === 'object' && one !== null ? one as Record<string, unknown> : {};
-    if (typeof row['id'] === 'number' && typeof row['name'] === 'string') groups.push({ id: row['id'], name: row['name'] });
-  }
-  if (!groups.some((group): boolean => group.name === 'all_users')) return { why: 'CUBE has no all_users group' };
-  const held: Map<string, { email: string; id: number | null; groups: string[] }> = new Map();
-  for (const group of groups) {
-    const members = await pages_walk(api, `${api}groups/${group.id}/users/?limit=${PAGE}`, auth, get);
+  const groups: Array<readonly [number, string]> = groups_extract(listed.results);
+  if (!groups.some(([, name]): boolean => name === 'all_users')) return { why: 'CUBE has no all_users group' };
+  const held: Map<string, { /** Account email. */ email: string; /** Account id. */ id: number | null; /** Group names. */ groups: string[] }> = new Map();
+  for (const [groupId, groupName] of groups) {
+    const members = await pages_walk(api, `${api}groups/${groupId}/users/?limit=${PAGE}`, auth, get);
     if ('why' in members) return { why: members.why };
-    for (const one of members.results) {
-      // A group's member is a membership: CUBE names the account `user_id`, `user_username`, `user_email` (6.11.0).
-      const row: Record<string, unknown> = typeof one === 'object' && one !== null ? one as Record<string, unknown> : {};
-      const username: unknown = row['user_username'] ?? row['username'];
-      if (typeof username !== 'string') continue;
-      const email: unknown = row['user_email'] ?? row['email'];
-      const id: unknown = row['user_id'];
-      const account = held.get(username) ?? { email: typeof email === 'string' ? email : '', id: typeof id === 'number' ? id : null, groups: [] };
-      account.groups.push(group.name);
-      held.set(username, account);
-    }
+    groupMembers_collect(groupName, members.results, held);
   }
   const accounts: ChrisAccount[] = [...held.entries()].map(([username, account]): ChrisAccount => ({ username, email: account.email, id: account.id, groups: account.groups.sort() }));
-  return { accounts: accounts.sort((a: ChrisAccount, b: ChrisAccount): number => a.username.localeCompare(b.username)), groups: groups.map((group): string => group.name).sort() };
+  return { accounts: accounts.sort((a: ChrisAccount, b: ChrisAccount): number => a.username.localeCompare(b.username)), groups: groups.map(([, name]): string => name).sort() };
 }
 
 /**
@@ -239,6 +265,29 @@ async function berths_read(porter: string | undefined, version: string | null, a
 }
 
 /**
+ * Builds porter's live health summary from its `/healthz` response.
+ *
+ * @param url - Porter's `/healthz` URL.
+ * @param health - The HTTP answer from `/healthz`, or null.
+ * @returns Porter's live health summary.
+ */
+function porterHealth_build(url: string, health: Awaited<ReturnType<HttpGet>>): NonNullable<ChrisLive['porter']> {
+  const body: Record<string, unknown> = typeof health?.body === 'object' && health.body !== null ? health.body as Record<string, unknown> : {};
+  return { url, status: health?.status ?? null, sessions: typeof body['sessions'] === 'number' ? body['sessions'] : null, version: typeof body['version'] === 'string' ? body['version'] : null };
+}
+
+/**
+ * Unpacks the answer of `berths_read` into the fields of `ChrisLive`.
+ *
+ * @param read - The raw berths answer.
+ * @returns The unpacked `berths`, `berthsWhy`, and `berthsOff` fields.
+ */
+function berthsLive_unpack(read: Awaited<ReturnType<typeof berths_read>>): Pick<ChrisLive, 'berths' | 'berthsWhy' | 'berthsOff'> {
+  if ('berths' in read) return { berths: read.berths, berthsWhy: null, berthsOff: false };
+  return 'off' in read ? { berths: null, berthsWhy: null, berthsOff: true } : { berths: null, berthsWhy: read.why, berthsOff: false };
+}
+
+/**
  * Reads what runs of a VM's ChRIS.
  *
  * @param chris - The deploy's record.
@@ -255,19 +304,13 @@ export async function chrisLive_read(chris: NonNullable<VmRecord['chris']>, secr
   let porter: ChrisLive['porter'] = null;
   if (chris.porter !== undefined) {
     const url: string = `https://${chris.porter}/healthz`;
-    const health = await get(url, null);
-    const body: Record<string, unknown> = typeof health?.body === 'object' && health.body !== null ? health.body as Record<string, unknown> : {};
-    porter = { url, status: health?.status ?? null, sessions: typeof body['sessions'] === 'number' ? body['sessions'] : null, version: typeof body['version'] === 'string' ? body['version'] : null };
+    porter = porterHealth_build(url, await get(url, null));
   }
   // Porter's berths and CUBE's accounts are read together: the launcher takes a second to sample a berth.
   const berthsRead = berths_read(chris.porter, porter?.version ?? null, auth, get);
-  const berths = async (): Promise<Pick<ChrisLive, 'berths' | 'berthsWhy' | 'berthsOff'>> => {
-    const read = await berthsRead;
-    if ('berths' in read) return { berths: read.berths, berthsWhy: null, berthsOff: false };
-    return 'off' in read ? { berths: null, berthsWhy: null, berthsOff: true } : { berths: null, berthsWhy: read.why, berthsOff: false };
-  };
-  if (auth === null) return { at, cube, porter, accounts: null, accountsWhy: 'this host keeps no admin password for it', groups: null, ...await berths() };
-  if (cube.admin !== true) return { at, cube, porter, accounts: null, accountsWhy: 'the admin does not sign in', groups: null, ...await berths() };
+  if (auth === null) return { at, cube, porter, accounts: null, accountsWhy: 'this host keeps no admin password for it', groups: null, ...berthsLive_unpack(await berthsRead) };
+  if (cube.admin !== true) return { at, cube, porter, accounts: null, accountsWhy: 'the admin does not sign in', groups: null, ...berthsLive_unpack(await berthsRead) };
   const read = await accounts_read(api, auth, get);
-  return 'accounts' in read ? { at, cube, porter, accounts: read.accounts, accountsWhy: null, groups: read.groups, ...await berths() } : { at, cube, porter, accounts: null, accountsWhy: read.why, groups: null, ...await berths() };
+  const accountsPart = 'accounts' in read ? { accounts: read.accounts, accountsWhy: null, groups: read.groups } : { accounts: null, accountsWhy: read.why, groups: null };
+  return { at, cube, porter, ...accountsPart, ...berthsLive_unpack(await berthsRead) };
 }
