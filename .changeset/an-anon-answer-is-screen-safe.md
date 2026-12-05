@@ -1,7 +1,0 @@
----
-"@fnndsc/brasa": patch
----
-
-A PACS query asked with `--anon` names no patient in its rows, table, CSV, reasons or progress line.
-
-Names, record and accession numbers are stand-ins and dates fall to the month on every row, the cohort's patient rows included, and a patient's studies sit on that patient's row in the CSV and the `--table` view. The stand-ins are made from the answer as built, so a value a PACS sends under another spelling (`patient_id`), as a number, as a list or wrapped is stood in all the same, and the paths a pane acts on (`vfsPath`, the `@STD`/`@SER` targets, `folderPath`) stay real. Study and series descriptions are withheld. The question the answer names is written from what was parsed: a patient a `--patients` list replaced, or a value spelled with JSON escapes, is a stand-in too, and a patient list read from a file is shown as `@‹patient list›`. Every reason a question fails or a line is refused says the same fixed words, on the screen and in the errors a pane reads; a line that does not read is not echoed; the progress line says only that the PACS is being asked; the hint for a key a PACS ignores names the key alone; and the line that would ask again is not offered. A JSON question whose value is not a string (`{"PatientID": 1234}`) is refused before anything is asked, quoting none of it. `help query` says what `--anon` covers, what it does not (the line as typed, and what is carried on from it), and which paths stay real.
