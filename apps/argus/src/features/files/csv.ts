@@ -27,6 +27,31 @@ export interface CsvTable {
 }
 
 /**
+ * Advances one character (or a doubled quote `""`) inside a double-quoted
+ * delimited field.
+ *
+ * @param text - The file's text.
+ * @param index - The current character index.
+ * @param field - The field text accumulated so far.
+ * @returns Tuple of `[field, quoted, nextIndex]`.
+ */
+function quotedChar_step(
+  text: string,
+  index: number,
+  field: string,
+): [string, boolean, number] {
+  const char: string = text[index] as string;
+  if (char !== '"') {
+    return [field + char, true, index + 1];
+  }
+  // A doubled quote inside quotes is one quote; a single one closes.
+  if (text[index + 1] === '"') {
+    return [`${field}"`, true, index + 2];
+  }
+  return [field, false, index + 1];
+}
+
+/**
  * Splits delimited text into records of fields.
  *
  * @param text - The file's text.
@@ -43,15 +68,11 @@ export function delimited_parse(text: string, delimiter: string): string[][] {
   const field_end = (): void => { record.push(field); field = ''; sawField = true; };
   const record_end = (): void => { records.push(record); record = []; sawField = false; };
   while (index < text.length) {
-    const char: string = text[index] as string;
     if (quoted) {
-      if (char === '"') {
-        // A doubled quote inside quotes is one quote; a single one closes.
-        if (text[index + 1] === '"') { field += '"'; index += 2; continue; }
-        quoted = false; index += 1; continue;
-      }
-      field += char; index += 1; continue;
+      [field, quoted, index] = quotedChar_step(text, index, field);
+      continue;
     }
+    const char: string = text[index] as string;
     if (char === '"' && field === '') { quoted = true; index += 1; continue; }
     if (char === delimiter) { field_end(); index += 1; continue; }
     if (char === '\r' && text[index + 1] === '\n') { field_end(); record_end(); index += 2; continue; }

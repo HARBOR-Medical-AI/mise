@@ -13,6 +13,34 @@ const JSON_PRETTY_MAX_BYTES: number = 4 * 1024 * 1024;
 const JSON_TOKEN: RegExp = /("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b/g;
 
 /**
+ * Appends one matched JSON token (key, string, number, or literal) and any
+ * trailing colon to the output fragment.
+ *
+ * @param fragment - The document fragment being built.
+ * @param match - The regex match from {@link JSON_TOKEN}.
+ */
+function jsonToken_append(fragment: DocumentFragment, match: RegExpExecArray): void {
+  const span: HTMLSpanElement = document.createElement('span');
+  const [whole, string, colon, number, literal] = match;
+  if (string !== undefined) {
+    span.className = colon !== undefined ? 'json-key' : 'json-string';
+    span.textContent = string;
+    fragment.append(span);
+    if (colon !== undefined) fragment.append(colon);
+    return;
+  }
+  if (number !== undefined) {
+    span.className = 'json-number';
+    span.textContent = number;
+    fragment.append(span);
+    return;
+  }
+  span.className = 'json-literal';
+  span.textContent = literal ?? whole;
+  fragment.append(span);
+}
+
+/**
  * Lays JSON out as structure: two-space indentation, each token in a span
  * naming its kind, so the stylesheet can colour keys apart from values.
  *
@@ -33,23 +61,8 @@ export function jsonPretty_build(content: string): DocumentFragment | null {
   JSON_TOKEN.lastIndex = 0;
   for (let match: RegExpExecArray | null = JSON_TOKEN.exec(pretty); match !== null; match = JSON_TOKEN.exec(pretty)) {
     if (match.index > last) fragment.append(pretty.slice(last, match.index));
-    const span: HTMLSpanElement = document.createElement('span');
-    const [whole, string, colon, number, literal] = match;
-    if (string !== undefined) {
-      span.className = colon !== undefined ? 'json-key' : 'json-string';
-      span.textContent = string;
-      fragment.append(span);
-      if (colon !== undefined) fragment.append(colon);
-    } else if (number !== undefined) {
-      span.className = 'json-number';
-      span.textContent = number;
-      fragment.append(span);
-    } else {
-      span.className = 'json-literal';
-      span.textContent = literal ?? whole;
-      fragment.append(span);
-    }
-    last = match.index + whole.length;
+    jsonToken_append(fragment, match);
+    last = match.index + match[0].length;
   }
   if (last < pretty.length) fragment.append(pretty.slice(last));
   return fragment;

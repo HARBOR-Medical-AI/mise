@@ -171,9 +171,9 @@ export class FilesPanel {
   /** How the listing is projected: rows on the grid, cards, or previews. */
   private viewMode: FilesView = 'list';
   /** The mode-frame pill that reads (and cycles) the projection. */
-  private readonly viewPill: HTMLElement | null;
+  private viewPill: HTMLElement | null = null;
   /** The title bar's mode readout (silent at the default projection). */
-  private readonly modeSpan: HTMLElement | null;
+  private modeSpan: HTMLElement | null = null;
   /** What previews fetch through, when the surface offers it. */
   private readonly preview: PreviewProvider | null;
   /** Whether this browser is a CATALOGUE: `/bin` listed for running, in catalogue traits. */
@@ -193,41 +193,60 @@ export class FilesPanel {
   /** Where the way up is the way out: its path, and what the updir row reads there. */
   private ceiling: { path: string; word: string } | null = null;
   /** The pane's state span, kept to wear the STALE underline class (a partial listing's too) and say what a partial one could not read. */
-  private readonly stateSpan: HTMLElement | null;
+  private stateSpan: HTMLElement | null = null;
   /** Told which row was indicated, for the regard; nothing until the surface says. */
   private indicate: ((entry: FsListingEntry, path: string) => void) | null = null;
   /** What a SELECTION may be told to do; the surface declares it. */
   private selectionVerbs: ((rows: ReadonlyArray<[string, FsListingEntry]>) => ReadonlyArray<ListingAction<void>>) | null = null;
 
   /**
+   * Composes the CSS classes for a files listing row: its entry type, lead
+   * mark (`~` or `..`), and unread/denied mark.
+   *
+   * @param row - The row being built.
+   * @returns The space-separated class string.
+   */
+  private rowClass_compose(row: FileRow): string {
+    const lead: string = row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : '';
+    const denied: string = !row.updir && this.denied.has(row.path) ? ' files-denied' : '';
+    return `files-row files-type-${row.entry.type}${lead}${denied}`;
+  }
+
+  /**
+   * Stamps the row's path dataset attribute and, when the entry's contents
+   * were refused by CUBE, the explanatory tooltip.
+   *
+   * @param element - The row element.
+   * @param row - The row's data.
+   */
+  private row_decorate(element: HTMLElement, row: FileRow): void {
+    // The path is on the row so a selection can be repainted without
+    // rebuilding it, and so it survives the same rows arriving again.
+    element.dataset['path'] = row.path;
+    if (!row.updir && this.denied.has(row.path)) {
+      element.title = 'listed but not readable — CUBE refused this identity access to the contents';
+    }
+  }
+
+  /**
    * @param container - The DOM element the panel renders into.
    * @param activate - Called when the operator activates a row; the caller
    *   lowers the gesture to session commands.
    * @param preview - What previews fetch through, or null for none.
+   * @param options - Optional catalogue mode flag.
+   * @param options.catalogue - Whether the panel renders as a `/bin` catalogue.
    */
   constructor(
     container: HTMLElement,
     activate: (action: FileAction) => void,
     preview: PreviewProvider | null = null,
-    options: { catalogue?: boolean } = {},
+    options: { /** Whether the panel renders as a `/bin` catalogue. */ catalogue?: boolean } = {},
   ) {
     this.container = container;
     this.activate = activate;
     this.preview = preview;
     this.catalogue = options.catalogue === true;
-    // A catalogue's frame offers what acts on a catalogue: the stylesheet
-    // hides the place verbs (HOME, BACK, MKDIR, UPLOAD, SELECT) by this mark.
-    if (this.catalogue) container.parentElement?.classList.add('files-catalogue');
-    // The state line lives on the pane header; the mode-frame blocks live on
-    // the body. A console pane has a `.pane-files` over both; a node overlay
-    // has only its stamped body, and no state line of its own.
-    const paneRoot: HTMLElement | null = container.closest<HTMLElement>('.pane-files') ?? container.parentElement;
-    this.viewPill = container.parentElement?.querySelector<HTMLElement>('.files-view') ?? null;
-    this.modeSpan = container.closest<HTMLElement>('.pane-files')?.querySelector<HTMLElement>('.pane-mode') ?? null;
-    this.stateSpan = paneRoot?.querySelector<HTMLElement>('.pane-state') ?? null;
-    this.viewPill?.addEventListener('click', (): void => {
-      this.view_set(VIEW_CYCLE[(VIEW_CYCLE.indexOf(this.viewMode) + 1) % VIEW_CYCLE.length] ?? 'list');
-    });
+    const paneRoot: HTMLElement | null = this.headerChrome_bind(container);
     // A row's verbs, and a selection's, ride the frame's row zone, which
     // the façade mints into the body's frame. A stamped body with no
     // frame (a node's overlay) gets none, declares no verbs, keeps one click.
@@ -248,14 +267,9 @@ export class FilesPanel {
       indicated: (row: FileRow): void => this.indicate?.(row.entry, row.path),
       row: {
         className: (row: FileRow): string =>
-          `files-row files-type-${row.entry.type}${row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : ''}${!row.updir && this.denied.has(row.path) ? ' files-denied' : ''}`,
+          this.rowClass_compose(row),
         decorate: (element: HTMLElement, row: FileRow): void => {
-          // The path is on the row so a selection can be repainted without
-          // rebuilding it, and so it survives the same rows arriving again.
-          element.dataset['path'] = row.path;
-          if (!row.updir && this.denied.has(row.path)) {
-            element.title = 'listed but not readable — CUBE refused this identity access to the contents';
-          }
+          this.row_decorate(element, row);
         },
       },
       ...(!framed ? {} : {
@@ -268,6 +282,25 @@ export class FilesPanel {
       defaultSort: { key: 'name', dir: 'asc' },
     });
     this.empty_render();
+  }
+
+  /**
+   * Resolves the pane header and mode-frame elements around `container` and
+   * wires the view-mode cycle pill.
+   *
+   * @param container - The listing container element.
+   * @returns The enclosing pane root element, or null.
+   */
+  private headerChrome_bind(container: HTMLElement): HTMLElement | null {
+    if (this.catalogue) container.parentElement?.classList.add('files-catalogue');
+    const paneRoot: HTMLElement | null = container.closest<HTMLElement>('.pane-files') ?? container.parentElement;
+    this.viewPill = container.parentElement?.querySelector<HTMLElement>('.files-view') ?? null;
+    this.modeSpan = container.closest<HTMLElement>('.pane-files')?.querySelector<HTMLElement>('.pane-mode') ?? null;
+    this.stateSpan = paneRoot?.querySelector<HTMLElement>('.pane-state') ?? null;
+    this.viewPill?.addEventListener('click', (): void => {
+      this.view_set(VIEW_CYCLE[(VIEW_CYCLE.indexOf(this.viewMode) + 1) % VIEW_CYCLE.length] ?? 'list');
+    });
+    return paneRoot;
   }
 
   /**

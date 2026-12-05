@@ -61,6 +61,24 @@ type QuoteState = 'none' | 'single' | 'double';
 const CONTROL: RegExp = /[\x00-\x1f\x7f]/;
 
 /**
+ * Advances the quote state for one non-escaped character while scanning a
+ * line for unquoted shell grammar or double-quoted expansions.
+ *
+ * @param state - The current quote state.
+ * @param char - The character at the cursor.
+ * @returns The next quote state, or null when the character is forbidden in `state`.
+ */
+function quoteState_step(state: QuoteState, char: string): QuoteState | null {
+  if (state === 'double') {
+    if (EXPANSION.has(char)) return null;
+    return char === '"' ? 'none' : 'double';
+  }
+  if (SHELL_GRAMMAR.has(char)) return null;
+  if (char === "'" || char === '"') return char === "'" ? 'single' : 'double';
+  return 'none';
+}
+
+/**
  * Whether a line is plain words to the shell: read left to right, tracking
  * which quote it stands in, it holds no list operator, redirect or
  * expansion outside quotes, no expansion inside double quotes, and no quote
@@ -76,16 +94,15 @@ function line_isPlain(line: string): boolean {
     const char: string = line[at] as string;
     if (state === 'single') {
       if (char === "'") state = 'none';
-    } else if (char === '\\') {
-      at++;
-    } else if (state === 'double') {
-      if (EXPANSION.has(char)) return false;
-      if (char === '"') state = 'none';
-    } else if (SHELL_GRAMMAR.has(char)) {
-      return false;
-    } else if (char === "'" || char === '"') {
-      state = char === "'" ? 'single' : 'double';
+      continue;
     }
+    if (char === '\\') {
+      at++;
+      continue;
+    }
+    const next: QuoteState | null = quoteState_step(state, char);
+    if (next === null) return false;
+    state = next;
   }
   return state === 'none';
 }

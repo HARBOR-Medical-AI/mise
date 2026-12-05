@@ -128,6 +128,35 @@ export function runLine_flagGet(line: string, flag: string): RunFlagValue {
 }
 
 /**
+ * Writes the tokens for a flag value: nothing when removed or empty, `[flag]`
+ * when boolean true, or `[flag, quotedValue]` for text.
+ *
+ * @param flag - The flag name (`--prefix`).
+ * @param value - The flag value.
+ * @returns The tokens to splice into the command line.
+ */
+function flagTokens_write(flag: string, value: RunFlagValue): string[] {
+  if (value === null || value === '') return [];
+  if (value === true) return [flag];
+  return [flag, word_write(value)];
+}
+
+/**
+ * How many tokens a matched flag occurrence consumes at `index`: 2 when a
+ * bare `--flag` is followed by a value token, else 1.
+ *
+ * @param tokens - The command's argument tokens.
+ * @param index - The index of the matched flag token.
+ * @param flag - The flag name (`--prefix`).
+ * @returns The number of tokens consumed (1 or 2).
+ */
+function flagSpan_measure(tokens: ReadonlyArray<string>, index: number, flag: string): number {
+  if (tokens[index] !== flag) return 1;
+  const next: string | undefined = tokens[index + 1];
+  return next !== undefined && !token_isOption(next) ? 2 : 1;
+}
+
+/**
  * Writes a flag into the line: replaces it where it stands, appends it when
  * new, removes it when the value is null or empty. Every other token, hand
  * typed or not, stays exactly as it was.
@@ -142,18 +171,18 @@ export function runLine_flagSet(line: string, flag: string, value: RunFlagValue)
   const tokens: string[] = args_tokenise(parts.args);
   const kept: string[] = [];
   let placed: boolean = false;
-  const written: string[] = value === null || value === '' ? [] : value === true ? [flag] : [flag, word_write(value)];
+  const written: string[] = flagTokens_write(flag, value);
   for (let index: number = 0; index < tokens.length; index++) {
     const token: string = tokens[index] ?? '';
-    if (token === flag || token.startsWith(`${flag}=`)) {
-      if (token === flag) {
-        const next: string | undefined = tokens[index + 1];
-        if (next !== undefined && !token_isOption(next)) index++;
-      }
-      if (!placed) { kept.push(...written); placed = true; }
+    if (token !== flag && !token.startsWith(`${flag}=`)) {
+      kept.push(token);
       continue;
     }
-    kept.push(token);
+    index += flagSpan_measure(tokens, index, flag) - 1;
+    if (!placed) {
+      kept.push(...written);
+      placed = true;
+    }
   }
   if (!placed) kept.push(...written);
   const args: string = kept.length === 0 ? '' : ` ${kept.join(' ')}`;

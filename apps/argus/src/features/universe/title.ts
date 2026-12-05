@@ -41,6 +41,32 @@ export class UniverseTitle {
   private noteTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
+   * Titles the pane and sets its standing state when an entered feed is on
+   * stage.
+   *
+   * @param inside - The entered feed state.
+   */
+  private insideTitle_paint(inside: NonNullable<UniverseFace['inside']>): void {
+    const jobs: number = inside.entered.nodes.reduce((sum: number, node: SceneNode): number => sum + (node.count ?? 1), 0);
+    this.face.title.textContent = `UNIVERSE — INSIDE FEED ${String(inside.feedId)} · ${inside.title} · ${jobs.toLocaleString('en-US')} JOBS`;
+    // Whether what is drawn is current: LIVE while sampled, SETTLED once
+    // it can no longer change, STALE when the last sample failed.
+    this.state_stand(this.face.liveState === 'stale' ? 'stale' : 'live', this.face.liveState === null ? 'INSIDE' : `INSIDE · ${this.face.liveState.toUpperCase()}`);
+  }
+
+  /**
+   * Titles the pane and sets its standing state for the top-level space (whole
+   * or index warming), then updates the replay pill if a replay is active.
+   */
+  private topSpaceTitle_paint(): void {
+    const figure: string = `${String(this.face.landed.size())} FEEDS · ${String(this.face.landed.shapes())} SHAPES`;
+    const warmingSuffix: string = this.face.warming.length > 0 ? ` · ${this.face.warming}` : ' · INDEX WARMING';
+    this.face.title.textContent = this.face.whole ? `UNIVERSE — ${figure}` : `UNIVERSE — ${figure}${warmingSuffix}`;
+    this.state_stand(this.face.whole ? 'settled' : 'wait', this.face.whole ? 'WHOLE' : 'LANDING');
+    if (this.face.scene.replay_state() !== null) this.face.replay.replay_paint();
+  }
+
+  /**
    * Titles the space with what it holds and, while warming, how far the index is.
    *
    * @example
@@ -56,11 +82,7 @@ export class UniverseTitle {
       return;
     }
     if (this.face.inside !== null) {
-      const jobs: number = this.face.inside.entered.nodes.reduce((sum: number, node: SceneNode): number => sum + (node.count ?? 1), 0);
-      this.face.title.textContent = `UNIVERSE — INSIDE FEED ${this.face.inside.feedId} · ${this.face.inside.title} · ${jobs.toLocaleString('en-US')} JOBS`;
-      // Whether what is drawn is current: LIVE while sampled, SETTLED once
-      // it can no longer change, STALE when the last sample failed.
-      this.state_stand(this.face.liveState === 'stale' ? 'stale' : 'live', this.face.liveState === null ? 'INSIDE' : `INSIDE · ${this.face.liveState.toUpperCase()}`);
+      this.insideTitle_paint(this.face.inside);
       return;
     }
     if (this.face.cluster !== null) {
@@ -78,12 +100,7 @@ export class UniverseTitle {
       this.state_stand('wait', 'ASKING');
       return;
     }
-    const figure: string = `${this.face.landed.size()} FEEDS · ${this.face.landed.shapes()} SHAPES`;
-    this.face.title.textContent = this.face.whole
-      ? `UNIVERSE — ${figure}`
-      : `UNIVERSE — ${figure}${this.face.warming.length > 0 ? ` · ${this.face.warming}` : ' · INDEX WARMING'}`;
-    this.state_stand(this.face.whole ? 'settled' : 'wait', this.face.whole ? 'WHOLE' : 'LANDING');
-    if (this.face.scene.replay_state() !== null) this.face.replay.replay_paint();
+    this.topSpaceTitle_paint();
   }
 
   /**

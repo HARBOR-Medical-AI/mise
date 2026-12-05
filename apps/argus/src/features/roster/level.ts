@@ -506,6 +506,25 @@ export class Level<T> {
   }
 
   /**
+   * Whether a parent row is open: explicitly expanded, or kept open because
+   * an active filter matched a descendant row beneath it.
+   *
+   * @param row - The parent row.
+   * @param key - The parent row's key.
+   * @returns True when the row's group should open and render its children.
+   */
+  private row_isOpen(row: T, key: string): boolean {
+    if (expansion_isOpen(this.expansion, key)) return true;
+    // A filter that hides its own matches behind a fold is a filter that
+    // did not answer: a row kept only because a CHILD matched opens, so
+    // what the filter found is what the operator sees — and what a verb
+    // reading the field then acts on.
+    return this.order.filterText_get() !== ''
+      && !this.order.matches(row)
+      && (this.child?.survives(row) ?? false);
+  }
+
+  /**
    * Draws lead rows, then the kept rows in order, each open row followed
    * by its children.
    *
@@ -533,14 +552,7 @@ export class Level<T> {
       // thing that opens and closes, and a stylesheet or a scenario can
       // address "this study and its series" as one element.
       const key: string = this.declaration.key(row);
-      // A filter that hides its own matches behind a fold is a filter that
-      // did not answer: a row kept only because a CHILD matched opens, so
-      // what the filter found is what the operator sees — and what a verb
-      // reading the field then acts on.
-      const survivesByChild: boolean = this.order.filterText_get() !== ''
-        && !this.order.matches(row)
-        && (this.child?.survives(row) ?? false);
-      const open: boolean = expansion_isOpen(this.expansion, key) || survivesByChild;
+      const open: boolean = this.row_isOpen(row, key);
       const group: HTMLElement = document.createElement('div');
       const own: string | undefined = this.declaration.row?.groupClassName?.(row);
       group.className = `listing-group${open ? ' listing-open' : ''}${own === undefined || own === '' ? '' : ` ${own}`}`;
@@ -811,6 +823,47 @@ export class Level<T> {
 }
 
 /**
+ * Validates and formats one trait's track width, applying any manual column
+ * resize while keeping an expanse track's `1fr` ceiling.
+ *
+ * @param trait - The column trait declaration.
+ * @param sized - Hand-sized column widths in pixels, if any.
+ * @returns The CSS track width for `grid-template-columns`.
+ * @throws {Error} When the trait declares no width or a content-sized track.
+ */
+function traitTrack_format<T>(trait: ListingTrait<T>, sized?: ReadonlyMap<string, number>): string {
+  if (trait.width === undefined || trait.width.trim() === '') {
+    throw new Error(`listing trait '${trait.key}' declares no width`);
+  }
+  if (!track_isFixed(trait.width)) {
+    throw new Error(`listing trait '${trait.key}' declares a content-sized track '${trait.width.trim()}': a row is its own grid, so a track sized to its content sizes per row and jogs every column after it`);
+  }
+  // A column sized by hand takes its px. The expanse keeps its `1fr`, so it
+  // still takes whatever room is spare; a hand can only move its minimum,
+  // which is what it shows when the row is wider than the pane (columns.ts).
+  const px: number | undefined = sized?.get(trait.key);
+  if (px === undefined) return trait.width.trim();
+  return track_isExpanse(trait.width) ? `minmax(${String(px)}px, 1fr)` : `${String(px)}px`;
+}
+
+/**
+ * Validates and returns the CSS track width for on-row listing actions.
+ *
+ * @param actions - The action track declaration.
+ * @returns The CSS track width.
+ * @throws {Error} When actions on the row declare no width or a content-sized track.
+ */
+function actionsTrack_format<T>(actions: ListingActions<T>): string {
+  if (actions.width === undefined || actions.width.trim() === '') {
+    throw new Error('listing actions on the row declare no track; declare a width, or a row zone for the verbs to ride');
+  }
+  if (!track_isFixed(actions.width)) {
+    throw new Error(`listing actions declare a content-sized track '${actions.width.trim()}'`);
+  }
+  return actions.width.trim();
+}
+
+/**
  * Computes a level's grid template from its traits and its actions.
  *
  * @param traits - The columns.
@@ -834,32 +887,15 @@ export function listingTemplate_build<T>(
   const tracks: string[] = [];
   let cappedSeen: boolean = false;
   for (const trait of traits) {
-    if (trait.width === undefined || trait.width.trim() === '') {
-      throw new Error(`listing trait '${trait.key}' declares no width`);
-    }
-    if (!track_isFixed(trait.width)) {
-      throw new Error(`listing trait '${trait.key}' declares a content-sized track '${trait.width.trim()}': a row is its own grid, so a track sized to its content sizes per row and jogs every column after it`);
-    }
     if (trait.capped === false) {
       if (cappedSeen) throw new Error(`uncapped listing trait '${trait.key}' must lead the traits`);
     } else {
       cappedSeen = true;
     }
-    // A column sized by hand takes its px. The expanse keeps its `1fr`, so it
-    // still takes whatever room is spare; a hand can only move its minimum,
-    // which is what it shows when the row is wider than the pane (columns.ts).
-    const px: number | undefined = sized?.get(trait.key);
-    if (px === undefined) tracks.push(trait.width.trim());
-    else tracks.push(track_isExpanse(trait.width) ? `minmax(${px}px, 1fr)` : `${px}px`);
+    tracks.push(traitTrack_format(trait, sized));
   }
   if (actions !== undefined) {
-    if (actions.width === undefined || actions.width.trim() === '') {
-      throw new Error('listing actions on the row declare no track; declare a width, or a row zone for the verbs to ride');
-    }
-    if (!track_isFixed(actions.width)) {
-      throw new Error(`listing actions declare a content-sized track '${actions.width.trim()}'`);
-    }
-    tracks.push(actions.width.trim());
+    tracks.push(actionsTrack_format(actions));
   }
   return tracks.join(' ');
 }

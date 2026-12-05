@@ -15,6 +15,24 @@
  */
 import type { EngineFace } from './cornerstoneFace.js';
 
+/** A measurement annotation metadata block decoded by the SR adapter. */
+interface DecodedAnnotationMetadata {
+  /** The referenced slice image id, when present in the series. */
+  referencedImageId?: string;
+}
+
+/** A measurement annotation decoded by the SR adapter. */
+interface DecodedAnnotation {
+  /** The annotation's slice metadata. */
+  metadata: DecodedAnnotationMetadata;
+}
+
+/** A measurement entry in a decoded SR tool-state group. */
+interface DecodedMeasurement {
+  /** The measurement annotation. */
+  annotation: DecodedAnnotation;
+}
+
 /**
  * The image pane's annotations: written out as DICOM SR, read back onto their slices.
  *
@@ -58,6 +76,67 @@ export class CornerstoneAnnotations {
   }
 
   /**
+   * Collects every image id in `imageIdBySop` referenced anywhere inside a
+   * naturalized `ContentSequence` tree.
+   *
+   * @param node - A sequence array, item record, or primitive from the dataset.
+   * @param imageIdBySop - Lookup from `<SOPInstanceUID>:<frame>` to `imageId`.
+   * @param referenced - Accumulator of referenced image ids.
+   */
+  private referencedImages_collect(
+    node: unknown,
+    imageIdBySop: Readonly<Record<string, string>>,
+    referenced: Set<string>,
+  ): void {
+    if (Array.isArray(node)) {
+      for (const item of node) this.referencedImages_collect(item, imageIdBySop, referenced);
+      return;
+    }
+    if (node === null || typeof node !== 'object') return;
+    const record: Record<string, unknown> = node as Record<string, unknown>;
+    const sop: unknown = (record['ReferencedSOPSequence'] as Record<string, unknown> | undefined)?.['ReferencedSOPInstanceUID'];
+    const mapped: string | undefined = typeof sop === 'string' && Object.hasOwn(imageIdBySop, `${sop}:1`) ? imageIdBySop[`${sop}:1`] : undefined;
+    if (mapped !== undefined) referenced.add(mapped);
+    for (const value of Object.values(record)) {
+      if (typeof value === 'object') this.referencedImages_collect(value, imageIdBySop, referenced);
+    }
+  }
+
+  /**
+   * Places the decoded tool measurements onto the viewport element and returns
+   * how many landed.
+   *
+   * @param toolState - The adapter's tool state by tool type.
+   * @param tools - Cornerstone's tools library.
+   * @returns The number of measurements placed on the field.
+   */
+  private toolState_place(
+    toolState: Readonly<Record<string, ReadonlyArray<DecodedMeasurement>>>,
+    tools: NonNullable<EngineFace['libraries']>['tools'],
+  ): number {
+    const element: HTMLDivElement | undefined = this.face.field?.querySelector<HTMLDivElement>('.image-viewport') ?? undefined;
+    const held: string[] = [];
+    let placed: number = 0;
+    for (const [toolType, measurements] of Object.entries(toolState)) {
+      held.push(`${toolType}×${String(measurements.length)}`);
+      for (const measurement of measurements) {
+        if (measurement.annotation.metadata.referencedImageId === undefined) {
+          this.face.host.note(`image: a ${toolType} in the report references a slice not in this series`);
+          continue;
+        }
+        if (element !== undefined) {
+          tools.annotation.state.addAnnotation(measurement.annotation as never, element);
+          placed++;
+        }
+      }
+    }
+    if (placed === 0) {
+      this.face.host.note(`image: the report holds ${held.length === 0 ? 'no measurement group this build reads' : held.join(', ')}`);
+    }
+    return placed;
+  }
+
+  /**
    * Reads a TID 1500 report's measurements onto the field. Each referenced
    * slice is loaded first, since the adapter needs its plane; what it
    * cannot place (a tool this build lacks, a slice not in this series) it
@@ -91,34 +170,12 @@ export class CornerstoneAnnotations {
       imageIdBySop[`${sop}:undefined`] = imageId;
     }
     const referenced: Set<string> = new Set<string>();
-    const walk = (node: unknown): void => {
-      if (Array.isArray(node)) { node.forEach(walk); return; }
-      if (node === null || typeof node !== 'object') return;
-      const record: Record<string, unknown> = node as Record<string, unknown>;
-      const sop: unknown = (record['ReferencedSOPSequence'] as { ReferencedSOPInstanceUID?: string } | undefined)?.ReferencedSOPInstanceUID;
-      if (typeof sop === 'string' && imageIdBySop[`${sop}:1`] !== undefined) referenced.add(imageIdBySop[`${sop}:1`] ?? '');
-      for (const value of Object.values(record)) if (typeof value === 'object') walk(value);
-    };
-    walk(dataset['ContentSequence']);
+    this.referencedImages_collect(dataset['ContentSequence'], imageIdBySop, referenced);
     await Promise.all([...referenced].map((imageId: string): Promise<unknown> => core.imageLoader.loadAndCacheImage(imageId).catch((): null => null)));
     let placed: number = 0;
     try {
       const toolState = adaptersSR.Cornerstone3D.MeasurementReport.generateToolState(dataset, imageIdBySop, core.metaData, {}) as Record<string, Array<{ annotation: { metadata: { referencedImageId?: string } } }>>;
-      const element: HTMLDivElement | undefined = this.face.field?.querySelector<HTMLDivElement>('.image-viewport') ?? undefined;
-      const held: string[] = [];
-      for (const [toolType, measurements] of Object.entries(toolState)) {
-        held.push(`${toolType}×${measurements.length}`);
-        for (const measurement of measurements) {
-          if (measurement.annotation.metadata.referencedImageId === undefined) {
-            this.face.host.note(`image: a ${toolType} in the report references a slice not in this series`);
-            continue;
-          }
-          if (element === undefined) continue;
-          tools.annotation.state.addAnnotation(measurement.annotation as never, element);
-          placed++;
-        }
-      }
-      if (placed === 0) this.face.host.note(`image: the report holds ${held.length === 0 ? 'no measurement group this build reads' : held.join(', ')}`);
+      placed = this.toolState_place(toolState, tools);
     } catch (error: unknown) {
       this.face.host.note(`image: annotation file could not be placed: ${error instanceof Error ? error.message : String(error)}`);
     }

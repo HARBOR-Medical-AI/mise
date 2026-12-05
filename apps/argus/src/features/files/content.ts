@@ -198,6 +198,76 @@ export class FileContent {
   }
 
   /**
+   * Builds the mode-toggle pills for a text content view: RAW/PRETTY for a
+   * JSON file, and SOURCE/RENDERED for a Markdown or AsciiDoc document.
+   *
+   * @param path - The file's path.
+   * @param content - The file's text.
+   * @param structured - The pretty-printed JSON fragment, when active.
+   * @param raw - Whether RAW mode was requested.
+   * @param documentShown - Whether the path names a renderable document.
+   * @param rendered - Whether the document is shown as its rendered page.
+   * @returns The toggle buttons for the content header.
+   */
+  private contentPills_build(
+    path: string,
+    content: string,
+    structured: DocumentFragment | null,
+    raw: boolean,
+    documentShown: boolean,
+    rendered: boolean,
+  ): HTMLElement[] {
+    const pills: HTMLElement[] = [];
+    if (structured !== null || (raw && JSON_FILE_PATTERN.test(path) && jsonPretty_build(content) !== null)) {
+      const toggle: HTMLButtonElement = document.createElement('button');
+      toggle.className = 'files-close-pill';
+      toggle.textContent = structured !== null ? 'RAW' : 'PRETTY';
+      toggle.addEventListener('click', (): void => { this.face.content_show(path, content, structured !== null); });
+      pills.push(toggle);
+    }
+    if (documentShown) {
+      const toggle: HTMLButtonElement = document.createElement('button');
+      toggle.className = 'files-close-pill files-render-pill';
+      toggle.textContent = rendered ? 'SOURCE' : 'RENDERED';
+      toggle.title = rendered ? 'the document as written' : 'the document as its page';
+      toggle.addEventListener('click', (): void => { this.face.content_show(path, content, false, !rendered); });
+      pills.push(toggle);
+    }
+    return pills;
+  }
+
+  /**
+   * Loads the rendered document view or syntax-highlighted source spans into
+   * the content body once its engine resolves, if the body is still connected.
+   *
+   * @param body - The plain-text `<pre>` holding the view meanwhile.
+   * @param path - The file's path.
+   * @param content - The file's text.
+   * @param documentPage - True to render as a document page, false to highlight source.
+   */
+  private contentBody_enhance(body: HTMLPreElement, path: string, content: string, documentPage: boolean): void {
+    if (documentPage) {
+      void document_render(path, content).then((article: HTMLElement | null): void => {
+        if (article === null || !body.isConnected) return;
+        article.classList.add('files-content');
+        body.replaceWith(article);
+        more_wire(article);
+      }).catch((): void => undefined);
+      return;
+    }
+    void import('../edit/syntax.js')
+      .then((syntax) => syntax.sourceSpans_build(content, editExtension_extract(path)))
+      .then((coloured: DocumentFragment | null): void => {
+        if (coloured === null || !body.isConnected) return;
+        const chip: Element | null = body.querySelector(':scope > .more-chip');
+        body.replaceChildren(coloured);
+        if (chip !== null) body.append(chip);
+        body.classList.add('files-source');
+      })
+      .catch((): void => undefined);
+  }
+
+  /**
    * Shows a file's text. A JSON file is shown as the structure it is —
    * pretty-printed, its keys, strings, numbers and literals in their own
    * hues — with RAW for the bytes as written; one minified line of a
@@ -234,23 +304,8 @@ export class FileContent {
     const body: HTMLPreElement = document.createElement('pre');
     body.className = 'files-content';
     const structured: DocumentFragment | null = raw || !JSON_FILE_PATTERN.test(path) ? null : jsonPretty_build(content);
-    const pills: HTMLElement[] = [];
-    if (structured !== null || (raw && JSON_FILE_PATTERN.test(path) && jsonPretty_build(content) !== null)) {
-      const toggle: HTMLButtonElement = document.createElement('button');
-      toggle.className = 'files-close-pill';
-      toggle.textContent = structured !== null ? 'RAW' : 'PRETTY';
-      toggle.addEventListener('click', (): void => this.face.content_show(path, content, structured !== null));
-      pills.push(toggle);
-    }
     const documentShown: boolean = document_is(path);
-    if (documentShown) {
-      const toggle: HTMLButtonElement = document.createElement('button');
-      toggle.className = 'files-close-pill files-render-pill';
-      toggle.textContent = rendered ? 'SOURCE' : 'RENDERED';
-      toggle.title = rendered ? 'the document as written' : 'the document as its page';
-      toggle.addEventListener('click', (): void => this.face.content_show(path, content, false, !rendered));
-      pills.push(toggle);
-    }
+    const pills: HTMLElement[] = this.contentPills_build(path, content, structured, raw, documentShown, rendered);
     header.append(title, ...downloadPill_build(this.face.preview, path), ...pills, closePill);
     if (structured !== null) {
       body.classList.add('files-json');
@@ -265,25 +320,7 @@ export class FileContent {
     if (structured !== null) return;
     // Colour and render land when their engines have loaded; the plain text
     // holds the view until then, and stays if this view has moved on.
-    if (documentShown && rendered) {
-      void document_render(path, content).then((article: HTMLElement | null): void => {
-        if (article === null || !body.isConnected) return;
-        article.classList.add('files-content');
-        body.replaceWith(article);
-        more_wire(article);
-      }).catch((): void => undefined);
-      return;
-    }
-    void import('../edit/syntax.js')
-      .then(({ sourceSpans_build }) => sourceSpans_build(content, editExtension_extract(path)))
-      .then((coloured: DocumentFragment | null): void => {
-        if (coloured === null || !body.isConnected) return;
-        const chip: Element | null = body.querySelector(':scope > .more-chip');
-        body.replaceChildren(coloured);
-        if (chip !== null) body.append(chip);
-        body.classList.add('files-source');
-      })
-      .catch((): void => undefined);
+    this.contentBody_enhance(body, path, content, documentShown && rendered);
   }
 
   /**

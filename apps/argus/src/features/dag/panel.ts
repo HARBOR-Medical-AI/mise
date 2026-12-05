@@ -87,6 +87,17 @@ export interface DagViewModes {
   place?: string | null;
 }
 
+const DAG_VIEW_MODE_LINES: ReadonlyArray<readonly [keyof DagViewModes, Readonly<Record<string, string>>]> = [
+  ['layout', { ranked: 'dag layout ranked', molecule: 'dag layout molecule' }],
+  ['projection', { '2d': 'dag projection 2d', '3d': 'dag projection 3d' }],
+  ['draw', { spheres: 'dag draw spheres', stars: 'dag draw stars' }],
+  ['pulse', { 'pulse on': 'dag pulse on', 'pulse off': 'dag pulse off' }],
+  ['scale', { time: 'dag scale time', size: 'dag scale size' }],
+  ['census', { census: 'dag census on', shape: 'dag census off' }],
+  ['gravity', { 'gravity on': 'dag gravity on', 'gravity off': 'dag gravity off' }],
+  ['hue', { status: 'dag hue status', compute: 'dag hue compute' }],
+];
+
 /**
  * The console lines that put a graph back into a view, from what its mode
  * blocks read. Every mode is said, in the form that SETS it: a view is
@@ -101,14 +112,12 @@ export interface DagViewModes {
  */
 export function dagView_lines(modes: DagViewModes): string[] {
   const lines: string[] = [];
-  if (modes.layout === 'ranked' || modes.layout === 'molecule') lines.push(`dag layout ${modes.layout}`);
-  if (modes.projection === '2d' || modes.projection === '3d') lines.push(`dag projection ${modes.projection}`);
-  if (modes.draw === 'spheres' || modes.draw === 'stars') lines.push(`dag draw ${modes.draw}`);
-  if (modes.pulse === 'pulse on' || modes.pulse === 'pulse off') lines.push(`dag ${modes.pulse}`);
-  if (modes.scale === 'time' || modes.scale === 'size') lines.push(`dag scale ${modes.scale}`);
-  if (modes.census === 'census' || modes.census === 'shape') lines.push(`dag census ${modes.census === 'census' ? 'on' : 'off'}`);
-  if (modes.gravity === 'gravity on' || modes.gravity === 'gravity off') lines.push(`dag ${modes.gravity}`);
-  if (modes.hue === 'status' || modes.hue === 'compute') lines.push(`dag hue ${modes.hue}`);
+  for (const [key, map] of DAG_VIEW_MODE_LINES) {
+    const value: string | null | undefined = modes[key];
+    if (typeof value === 'string' && Object.hasOwn(map, value)) {
+      lines.push(map[value] as string);
+    }
+  }
   if (modes.place !== undefined && modes.place !== null) lines.push(`dag select ${modes.place}`);
   return lines;
 }
@@ -430,6 +439,46 @@ export class DagPanel {
   }
 
   /**
+   * Takes a `feed.list` envelope when the pane asked for one, stands on the
+   * roster, or has no graph on stage yet.
+   *
+   * @param data - The `feed.list` model payload.
+   */
+  private feedList_take(data: unknown): void {
+    // Taken when asked for, or onto a roster: another command's listing never pulls a graph off stage.
+    const asked: boolean = this.rosterPending || this.rosterShown;
+    this.rosterPending = false;
+    const roster = feedListModelSchema.safeParse(data);
+    if (roster.success && (asked || this.canvas.style.display === 'none')) {
+      this.chooser_show(roster.data.feeds);
+    }
+  }
+
+  /**
+   * Takes an error envelope that answered a pending feed request or a pending
+   * roster request.
+   *
+   * @param envelope - An error envelope crossing the session.
+   * @returns Whether the pane consumed the error.
+   */
+  private errorEnvelope_take(envelope: WireEnvelope): boolean {
+    if (this.pendingFeedId !== null && envelope.model === undefined) {
+      this.feedRequest_refuse(envelope.renderedErr ?? (envelope.rendered || ''));
+      return true;
+    }
+    if (this.rosterPending) {
+      // The roster request was refused (the warmup guard declines global
+      // queries over a half-built index). A loading row that outlives its
+      // request is a lie: show the refusal, and let the prompt context
+      // keep the warming figure honest below it.
+      this.rosterPending = false;
+      this.rosterRefusal_show(envelope);
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Observes every session envelope; a `feed.dag` model repaints the pane.
    * An explicit invocation (any feed.dag arrival not requested by the pane
    * itself) pins the feed.
@@ -442,28 +491,10 @@ export class DagPanel {
     if (this.jump.jump_take(envelope)) return;
     if (this.rosterLine.feedAsk_take(envelope)) return;
     if (envelope.model?.kind === FEED_LIST_MODEL_KIND) {
-      // Taken when asked for, or onto a roster: another command's listing never pulls a graph off stage.
-      const asked: boolean = this.rosterPending || this.rosterShown;
-      this.rosterPending = false;
-      const roster = feedListModelSchema.safeParse(envelope.model.data);
-      if (roster.success && (asked || this.canvas.style.display === 'none')) {
-        this.chooser_show(roster.data.feeds);
-      }
+      this.feedList_take(envelope.model.data);
       return;
     }
-    if (this.pendingFeedId !== null && envelope.status === 'error' && envelope.model === undefined) {
-      this.feedRequest_refuse(envelope.renderedErr ?? envelope.rendered ?? '');
-      return;
-    }
-    if (this.rosterPending && envelope.status === 'error') {
-      // The roster request was refused (the warmup guard declines global
-      // queries over a half-built index). A loading row that outlives its
-      // request is a lie: show the refusal, and let the prompt context
-      // keep the warming figure honest below it.
-      this.rosterPending = false;
-      this.rosterRefusal_show(envelope);
-      return;
-    }
+    if (envelope.status === 'error' && this.errorEnvelope_take(envelope)) return;
     if (envelope.model?.kind === DAG_MODEL_KINDS.feedIndexing) {
       this.feedIndexing_take(envelope.model.data);
       return;
@@ -490,6 +521,26 @@ export class DagPanel {
       this.pendingFeedId = indexing.data.feedId;
     }
     this.feedIndexing_show(indexing.data);
+  }
+
+  /**
+   * Finishes landing a feed's graph once its nodes are on the scene: clears
+   * any NEW mark on the feed, lands a pending node jump, and tells the frame
+   * and host.
+   *
+   * @param feedId - The feed that just arrived.
+   */
+  private feedDag_land(feedId: number): void {
+    // A feed opened is a feed seen: its NEW mark comes off.
+    if (this.lastRoster.some((feed: FeedListEntry): boolean => feed.id === feedId && feed.new === true)) this.unseen_clear([feedId]);
+    // A jump to a node lands on its feed, then on the node.
+    if (this.jump.jumpNode !== null && this.scene.selection_set(String(this.jump.jumpNode))) {
+      // `dag enter`: once the node is selected, ENTER NODE is pressed as by hand.
+      if (this.jump.node_land()) this.enter_queue();
+    }
+    // A feed entered (not a repaint of the one on stage) reads its note and tags.
+    this.feedFrame.arrived(feedId);
+    this.handlers.feed_shown?.();
   }
 
   /**
@@ -544,18 +595,7 @@ export class DagPanel {
       this.graph_show(model);
     }
     this.watch.watch_open(model.feedId);
-    // A feed opened is a feed seen: its NEW mark comes off.
-    if (this.lastRoster.some((feed: FeedListEntry): boolean => feed.id === model.feedId && feed.new === true)) this.unseen_clear([model.feedId]);
-    // A jump to a node lands on its feed, then on the node.
-    if (this.jump.jumpNode !== null) {
-      if (this.scene.selection_set(String(this.jump.jumpNode))) {
-        // `dag enter`: once the node is selected, ENTER NODE is pressed as by hand.
-        if (this.jump.node_land()) this.enter_queue();
-      }
-    }
-    // A feed entered (not a repaint of the one on stage) reads its note and tags.
-    this.feedFrame.arrived(model.feedId);
-    this.handlers.feed_shown?.();
+    this.feedDag_land(model.feedId);
   }
 
   /**
@@ -696,8 +736,13 @@ export class DagPanel {
   /** The scale pill, dimmed when the feed carries no data for its mode. */
   private scalePill: HTMLElement | null = null;
 
-  /** Renders a model into the scene under the current metric mode. */
-  private graph_show(model: FeedDagModel, wave: boolean = true): void {
+  /**
+   * Syncs the SCALE and HUE pills and the compute legend with the data the
+   * model on stage actually carries.
+   *
+   * @param model - The model on stage.
+   */
+  private graphPills_sync(model: FeedDagModel): void {
     // Honesty on the pill itself: a mode with no data behind it dims and
     // says so, instead of silently rendering an unchanged graph.
     const hasData: boolean = model.nodes.some((node: FeedDagNode): boolean => feedMetric_extract(node, this.modes.metricMode) !== undefined);
@@ -718,6 +763,16 @@ export class DagPanel {
         ? 'what colors a node: its status, or the compute resource it ran on'
         : "no compute resource reported for this feed's nodes yet";
     }
+  }
+
+  /**
+   * Renders a model into the scene under the current metric mode.
+   *
+   * @param model - The model on stage.
+   * @param wave - Whether to start a dependency pulse wave.
+   */
+  private graph_show(model: FeedDagModel, wave: boolean = true): void {
+    this.graphPills_sync(model);
     // The feed view's own reading (law a-feed-has-one-view), the descent's too.
     this.scene.graph_set({ nodes: feedGraph_build(model, { metric: this.modes.metricMode, hue: this.modes.hueMode, legend: this.hueLegend, draw: this.feedView.modes_get().draw }).nodes }, { wave });
     this.scene.size_fit();
@@ -742,33 +797,51 @@ export class DagPanel {
   private factsShown: SceneNode | null = null;
 
   /**
+   * Updates the refused roster's warming progress line from the prompt
+   * context, and re-asks for the roster once the sweep completes.
+   *
+   * @param warm - The prompt's `procWarmup` payload.
+   */
+  private rosterWarmup_observe(warm: PromptContext['procWarmup']): void {
+    if (this.rosterProgress === null || !this.rosterProgress.isConnected) return;
+    if (warm?.total !== undefined && warm.total > 0 && warm.sweeping !== false) {
+      const percent: number = Math.floor((warm.loaded / warm.total) * 100);
+      this.rosterProgress.textContent =
+        `INDEX WARMING \u2014 ${String(warm.loaded)}/${String(warm.total)} (${String(percent)}%). The roster opens when the index is whole.`;
+    }
+    if (warm === undefined || warm.sweeping === false || warm.state === 'cached') {
+      // The index came whole: ask again on the operator's behalf.
+      this.rosterProgress = null;
+      this.feedsChooser_request();
+    }
+  }
+
+  /**
+   * Updates the topology-walk progress for the feed this pane is waiting on,
+   * when the prompt context reports it.
+   *
+   * @param warm - The prompt's `procWarmup` payload.
+   */
+  private pendingWalk_observe(warm: PromptContext['procWarmup']): void {
+    const walks = warm?.feeds ?? (warm?.feed !== undefined ? [warm.feed] : []);
+    const walk = walks.find((w): boolean => w.id === this.pendingFeedId);
+    if (walk !== undefined) {
+      this.feedIndexing_show({ feedId: walk.id, loaded: walk.loaded, total: walk.total, ...(walk.failed !== undefined ? { failed: walk.failed } : {}) });
+    }
+  }
+
+  /**
    * Follows the working directory: entering a different feed's tree
    * refreshes the pane (and releases a pin on a feed left behind).
    *
    * @param context - The pushed prompt context.
    */
   public promptContext_observe(context: PromptContext): void {
-    if (this.rosterProgress !== null && this.rosterProgress.isConnected) {
-      const warm = context.procWarmup;
-      if (warm?.total !== undefined && warm.total > 0 && warm.sweeping !== false) {
-        const percent: number = Math.floor((warm.loaded / warm.total) * 100);
-        this.rosterProgress.textContent =
-          `INDEX WARMING \u2014 ${warm.loaded}/${warm.total} (${percent}%). The roster opens when the index is whole.`;
-      }
-      if (warm === undefined || warm.sweeping === false || warm.state === 'cached') {
-        // The index came whole: ask again on the operator's behalf.
-        this.rosterProgress = null;
-        this.feedsChooser_request();
-      }
-    }
+    this.rosterWarmup_observe(context.procWarmup);
     this.arrivals_observe(context.procWarmup?.arrived ?? []);
     this.rosterLine.rosterCheck_observe(context.procWarmup?.roster, context.procWarmup?.arrived ?? []);
     // A feed being indexed for this pane: the count moves with the prompt.
-    const walks = context.procWarmup?.feeds ?? (context.procWarmup?.feed !== undefined ? [context.procWarmup.feed] : []);
-    const walk = walks.find((w): boolean => w.id === this.pendingFeedId);
-    if (walk !== undefined) {
-      this.feedIndexing_show({ feedId: walk.id, loaded: walk.loaded, total: walk.total, ...(walk.failed !== undefined ? { failed: walk.failed } : {}) });
-    }
+    this.pendingWalk_observe(context.procWarmup);
     // Promptlines arrive after every command, the pane's own silent ones
     // included; only a cwd that actually MOVED is a reason to follow. A
     // pinned feed therefore survives until the operator cds somewhere else
@@ -782,27 +855,11 @@ export class DagPanel {
     // An offstage pane must not queue diagram traffic: following the cwd
     // while nobody can see the graph is pure session-queue congestion (and
     // exactly the kind of delay RUNS-02 then sits behind).
-    if (!this.canvas.isConnected) {
-      return;
-    }
-    // The roster is a place the operator chose (RUNS-02 always lands on
-    // it): while it is on stage, a cwd that happens to sit inside a feed
-    // must not paint that feed over it. Following resumes on the next move
-    // once a graph is up.
-    if (this.rosterShown || this.pendingFeedId !== null) {
-      return;
-    }
-    if (!moved) {
+    if (!this.canvas.isConnected || this.rosterShown || this.pendingFeedId !== null || !moved) {
       return;
     }
     const feedId: number | null = feedId_parse(context.cwd);
-    if (feedId === null) {
-      return;
-    }
-    if (feedId === this.shownFeedId) {
-      return;
-    }
-    if (this.pinnedFeedId !== null && feedId === this.pinnedFeedId) {
+    if (feedId === null || feedId === this.shownFeedId || (this.pinnedFeedId !== null && feedId === this.pinnedFeedId)) {
       return;
     }
     // A different feed underfoot re-follows, ending any pin.

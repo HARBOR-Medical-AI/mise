@@ -48,6 +48,16 @@ function ownGraph_is(arrangement: Arrangement): boolean {
   return arrangement === 'constellations' || arrangement === 'data' || arrangement === 'accretion';
 }
 
+/** The console readout for each universe arrangement. */
+const ARRANGEMENT_READOUTS: Readonly<Record<Arrangement, string>> = {
+  galaxy: 'the space finds its own shape: every sphere pushing, every edge holding',
+  spokes: 'each molecule a spoke round its hub',
+  clumps: 'molecules packed round their hub',
+  constellations: 'every plugin a star, placed by what runs with what; every feed pulled to the stars it ran',
+  data: 'every feed hung from what it began from: its format, its modality, its series',
+  accretion: 'the space grown in the order it was made: each feed wandering until it sticks, to its kin more readily than to strangers',
+};
+
 
 
 /** The pane's mount points inside its template. */
@@ -327,26 +337,12 @@ export class UniversePanel {
   }
 
   /**
-   * Wires the frame's pills: BACK and OPEN, projection, refresh, replay,
-   * scale, view, gravity, density, draw, captions and arrangement.
+   * Wires the mode-toggling pills of the universe frame: scale, view, gravity,
+   * density, draw, captions, and arrangement.
    *
    * @param mount - The pane's mount points.
    */
-  private frame_wire(mount: UniversePanelMount): void {
-    mount.backPill?.addEventListener('click', (): void => this.ascend());
-    mount.openPill?.addEventListener('click', (): void => {
-      if (this.inside !== null) this.handlers.feed_open?.(this.inside.feedId);
-    });
-    mount.projectionPill?.addEventListener('click', (): void => projection_press(this.pane, this.scene, this.inside?.ids ?? null, (line: string): void => this.titling.bar_note(line)));
-    mount.refreshPill?.addEventListener('click', (): void => this.request());
-    this.replay.pill_take(mount.replayPill ?? null);
-    mount.replayPill?.addEventListener('click', (): void => {
-      const state = this.scene.replay_state();
-      if (state === null) this.titling.bar_note(this.replay.replay_start(1));
-      else if (state.playing) this.scene.replay_pause();
-      else this.scene.replay_play();
-      this.replay.replay_paint();
-    });
+  private modePills_wire(mount: UniversePanelMount): void {
     mount.scalePill?.addEventListener('click', (): void => {
       this.scale = this.scale === 'jobs' ? 'feeds' : 'jobs';
       if (mount.scalePill !== null) mount.scalePill.textContent = this.scale === 'jobs' ? 'JOBS' : 'ALIKE';
@@ -354,7 +350,7 @@ export class UniversePanel {
       if (this.shown) this.paint(true, 'full');
       this.settings_save();
     });
-    mount.viewPill?.addEventListener('click', (): void => this.view_set(this.view === 'feeds' ? 'shapes' : 'feeds'));
+    mount.viewPill?.addEventListener('click', (): void => { this.view_set(this.view === 'feeds' ? 'shapes' : 'feeds'); });
     this.viewPill = mount.viewPill;
     this.gravityPill = mount.gravityPill;
     mount.gravityPill?.addEventListener('click', (): void => { this.physics_set('gravity', !this.physics.gravity); });
@@ -375,6 +371,32 @@ export class UniversePanel {
       const cycle: Arrangement[] = ['galaxy', 'spokes', 'clumps', 'constellations', 'data', 'accretion'];
       this.titling.bar_note(this.arrangement_set(cycle[(cycle.indexOf(this.arrangement) + 1) % cycle.length] as Arrangement));
     });
+  }
+
+  /**
+   * Wires the frame's pills: BACK and OPEN, projection, refresh, replay,
+   * scale, view, gravity, density, draw, captions and arrangement.
+   *
+   * @param mount - The pane's mount points.
+   */
+  private frame_wire(mount: UniversePanelMount): void {
+    mount.backPill?.addEventListener('click', (): void => { this.ascend(); });
+    mount.openPill?.addEventListener('click', (): void => {
+      if (this.inside !== null) this.handlers.feed_open?.(this.inside.feedId);
+    });
+    mount.projectionPill?.addEventListener('click', (): void => {
+      projection_press(this.pane, this.scene, this.inside?.ids ?? null, (line: string): void => { this.titling.bar_note(line); });
+    });
+    mount.refreshPill?.addEventListener('click', (): void => { this.request(); });
+    this.replay.pill_take(mount.replayPill ?? null);
+    mount.replayPill?.addEventListener('click', (): void => {
+      const state = this.scene.replay_state();
+      if (state === null) this.titling.bar_note(this.replay.replay_start(1));
+      else if (state.playing) this.scene.replay_pause();
+      else this.scene.replay_play();
+      this.replay.replay_paint();
+    });
+    this.modePills_wire(mount);
   }
 
   /**
@@ -458,31 +480,49 @@ export class UniversePanel {
     this.identity_note(context.user, context.uri);
     const landings: LandedFeed[] = context.procWarmup?.landed ?? [];
     if (landings.length > 0 && this.shown) this.landings_take(landings);
-    const warm = context.procWarmup;
+    this.warmup_observe(context.procWarmup);
+    this.wholeDelta_observe(context);
+  }
+
+  /**
+   * Updates the universe title's index-warming readout while the index sweep
+   * runs, or requests the whole space once the sweep finishes under an open pane.
+   *
+   * @param warm - The prompt's `procWarmup` payload.
+   */
+  private warmup_observe(warm: PromptContext['procWarmup']): void {
     if (warm?.total !== undefined && warm.total > 0 && warm.sweeping !== false && !this.whole) {
       const percent: number = Math.floor((warm.loaded / warm.total) * 100);
-      const warming: string = `INDEX WARMING ${warm.loaded.toLocaleString()}/${warm.total.toLocaleString()} (${percent}%)`;
+      const warming: string = `INDEX WARMING ${warm.loaded.toLocaleString()}/${warm.total.toLocaleString()} (${String(percent)}%)`;
       if (warming !== this.warming) {
         this.warming = warming;
         this.titling.title_paint();
       }
-    } else if (this.shown && !this.whole && (warm === undefined || warm.sweeping === false || warm.state === 'cached')) {
+      return;
+    }
+    if (this.shown && !this.whole && (warm === undefined || warm.sweeping === false || warm.state === 'cached')) {
       // The sweep ended under an open pane: ask once for the whole space.
       this.warming = '';
       this.request();
     }
-    if (this.shown && this.whole) {
-      const arrivalsKey: string = (warm?.arrived ?? []).join(',');
-      const feeds: number | null = context.procIndex?.feeds ?? null;
-      const moved: boolean =
-        (arrivalsKey.length > 0 && arrivalsKey !== this.arrivalsKey) ||
-        (feeds !== null && this.feedsCount !== null && feeds !== this.feedsCount);
-      this.arrivalsKey = arrivalsKey;
-      if (feeds !== null) this.feedsCount = feeds;
-      if (moved && Date.now() - this.lastReask > REASK_MS) {
-        this.lastReask = Date.now();
-        this.request();
-      }
+  }
+
+  /**
+   * Re-asks for the whole universe when the arrival list or total feed count
+   * moves after the index is whole, throttled by {@link REASK_MS}.
+   *
+   * @param context - The pushed prompt context.
+   */
+  private wholeDelta_observe(context: PromptContext): void {
+    if (!this.shown || !this.whole) return;
+    const arrivalsKey: string = (context.procWarmup?.arrived ?? []).join(',');
+    const feeds: number | null = context.procIndex?.feeds ?? null;
+    const moved: boolean = (arrivalsKey.length > 0 && arrivalsKey !== this.arrivalsKey) || (feeds !== null && this.feedsCount !== null && feeds !== this.feedsCount);
+    this.arrivalsKey = arrivalsKey;
+    if (feeds !== null) this.feedsCount = feeds;
+    if (moved && Date.now() - this.lastReask > REASK_MS) {
+      this.lastReask = Date.now();
+      this.request();
     }
   }
 
@@ -582,13 +622,7 @@ export class UniversePanel {
       if (graphChanges) this.paint(true, this.memory.positions_recalled(arrangement) === undefined ? 'full' : 'hold');
     }
     this.settings_save();
-    return arrangement === 'galaxy'
-      ? 'the space finds its own shape: every sphere pushing, every edge holding'
-      : arrangement === 'spokes' ? 'each molecule a spoke round its hub'
-      : arrangement === 'clumps' ? 'molecules packed round their hub'
-      : arrangement === 'constellations' ? 'every plugin a star, placed by what runs with what; every feed pulled to the stars it ran'
-      : arrangement === 'data' ? 'every feed hung from what it began from: its format, its modality, its series'
-      : 'the space grown in the order it was made: each feed wandering until it sticks, to its kin more readily than to strangers';
+    return ARRANGEMENT_READOUTS[arrangement];
   }
 
   /** Where this identity's frame choices are kept. */

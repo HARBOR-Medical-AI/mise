@@ -76,6 +76,35 @@ export class DagModes {
   private modesApplied: FeedModes | null = null;
 
   /**
+   * Puts on the scene the feed modes that moved since this pane last applied
+   * them (strategy, projection, draw, pulse, census, gravity).
+   *
+   * @param was - The modes as last applied, or null before the first recall.
+   * @param kept - The modes just recalled.
+   */
+  private sceneModes_sync(was: FeedModes | null, kept: FeedModes): void {
+    if (was === null || was.strategy !== kept.strategy) this.face.scene.strategy_set(kept.strategy);
+    if (was === null || was.projection !== kept.projection) this.face.scene.projection_set(kept.projection);
+    if (was === null || was.draw !== kept.draw) this.face.scene.draw_set(kept.draw);
+    if (was === null || was.pulse !== kept.pulse) this.face.scene.waveLoop_set(kept.pulse);
+    if (was === null || was.census !== kept.census) this.face.scene.census_set(kept.census);
+    if (was === null || was.gravity !== kept.gravity) this.face.scene.physics_set({ gravity: kept.gravity });
+  }
+
+  /**
+   * Whether recalling `kept` after `was` moved a mode that redraws the feed
+   * (metric, hue, or draw).
+   *
+   * @param was - The modes as last applied, or null before the first recall.
+   * @param kept - The modes just recalled.
+   * @returns True when a redrawing mode moved.
+   */
+  private feedRedraw_moved(was: FeedModes | null, kept: FeedModes): boolean {
+    if (was === null) return false;
+    return was.metric !== kept.metric || was.hue !== kept.hue || was.draw !== kept.draw;
+  }
+
+  /**
    * Takes the device's remembered feed modes and puts on the scene what
    * moved since this pane last applied them (the other door may have turned
    * one): nothing that held is re-applied, so an unchanged view never relays out.
@@ -91,16 +120,21 @@ export class DagModes {
     const kept: FeedModes = this.face.feedView.recall();
     const was: FeedModes | null = this.modesApplied;
     this.modesApplied = kept;
-    if (was === null || was.strategy !== kept.strategy) this.face.scene.strategy_set(kept.strategy);
-    if (was === null || was.projection !== kept.projection) this.face.scene.projection_set(kept.projection);
-    if (was === null || was.draw !== kept.draw) this.face.scene.draw_set(kept.draw);
-    if (was === null || was.pulse !== kept.pulse) this.face.scene.waveLoop_set(kept.pulse);
-    if (was === null || was.census !== kept.census) this.face.scene.census_set(kept.census);
-    if (was === null || was.gravity !== kept.gravity) this.face.scene.physics_set({ gravity: kept.gravity });
+    this.sceneModes_sync(was, kept);
     this.metricMode = kept.metric;
     this.hueMode = kept.hue;
     this.modes_render();
-    return was !== null && (was.metric !== kept.metric || was.hue !== kept.hue || was.draw !== kept.draw);
+    return this.feedRedraw_moved(was, kept);
+  }
+
+  /**
+   * Whether turning on the compute hue requires asking the session to re-read
+   * the shown feed's compute facts.
+   *
+   * @returns True when compute is selected on a visible feed whose compute facts are not yet known.
+   */
+  private computeReread_needed(): boolean {
+    return this.hueMode === 'compute' && !this.face.computeKnown && this.face.shownFeedId !== null && this.face.canvas.style.display !== 'none';
   }
 
   /**
@@ -138,7 +172,7 @@ export class DagModes {
         // A feed restored from an older checkpoint may predate the cache's
         // knowledge of compute: asking for the hue is the operator's consent
         // to re-read the feed's nodes once, and the legend says so meanwhile.
-        if (this.hueMode === 'compute' && !this.face.computeKnown && this.face.shownFeedId !== null && this.face.canvas.style.display !== 'none') {
+        if (this.computeReread_needed()) {
           this.computeRereading = true;
           this.face.handlers.command_run(`proc refresh ${this.face.shownFeedId}`);
           this.face.feed_refresh();
@@ -146,6 +180,31 @@ export class DagModes {
         break;
     }
     this.modes_render();
+  }
+
+  /**
+   * Builds the compute legend span that travels on the bar under COMPUTE hue:
+   * a swatch per resource, or a parenthetical note when none is reported yet.
+   *
+   * @param hasLeadingWords - Whether non-default mode words precede the legend.
+   * @returns The legend span.
+   */
+  private computeLegend_build(hasLeadingWords: boolean): HTMLSpanElement {
+    const legend: HTMLSpanElement = document.createElement('span');
+    legend.className = 'pane-legend';
+    legend.append(document.createTextNode(hasLeadingWords ? ' · COMPUTE' : 'COMPUTE'));
+    for (const [resource, hue] of this.face.hueLegend) {
+      const swatch: HTMLSpanElement = document.createElement('span');
+      swatch.className = 'legend-swatch';
+      swatch.style.backgroundColor = hue;
+      const name: HTMLSpanElement = document.createElement('span');
+      name.textContent = resource;
+      legend.append(document.createTextNode(' '), swatch, name);
+    }
+    if (this.face.hueLegend.size === 0) {
+      legend.append(document.createTextNode(this.computeRereading ? ' (re-reading the feed\u2026)' : ' (none reported)'));
+    }
+    return legend;
   }
 
   /**
@@ -170,19 +229,7 @@ export class DagModes {
     this.face.modeSpan.replaceChildren(document.createTextNode(parts.join(' · ')));
     if (this.hueMode === 'compute') {
       // The legend travels with the mode: a swatch per resource on the bar.
-      const legend: HTMLSpanElement = document.createElement('span');
-      legend.className = 'pane-legend';
-      legend.append(document.createTextNode(parts.length > 0 ? ' · COMPUTE' : 'COMPUTE'));
-      for (const [resource, hue] of this.face.hueLegend) {
-        const swatch: HTMLSpanElement = document.createElement('span');
-        swatch.className = 'legend-swatch';
-        swatch.style.backgroundColor = hue;
-        const name: HTMLSpanElement = document.createElement('span');
-        name.textContent = resource;
-        legend.append(document.createTextNode(' '), swatch, name);
-      }
-      if (this.face.hueLegend.size === 0) legend.append(document.createTextNode(this.computeRereading ? ' (re-reading the feed\u2026)' : ' (none reported)'));
-      this.face.modeSpan.appendChild(legend);
+      this.face.modeSpan.appendChild(this.computeLegend_build(parts.length > 0));
     }
   }
 
