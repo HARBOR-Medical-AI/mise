@@ -282,6 +282,47 @@ export class ThemeP10k implements PromptTheme {
   }
 }
 
+/** Feed indexing progress entry in `procWarmup`. */
+type ProcFeedProgress = NonNullable<NonNullable<PromptContext['procWarmup']>['feed']>;
+
+/**
+ * Builds one feed-indexing segment for the p10k bar.
+ *
+ * @param feed - Feed progress entry.
+ * @returns The constructed segment spec.
+ */
+function feedProgressSegment_build(feed: ProcFeedProgress): SegmentSpec {
+  const progress: string = procProgress_format(feed.loaded, feed.total);
+  const feedIdText: string = String(feed.id);
+  if (feed.failed !== undefined) {
+    return { text: `${ICON_ERROR} feed ${feedIdText}: FAILED at ${progress}`, color: PROC_STATE_SEGMENTS.failed.color };
+  }
+  return { text: `${ICON_REFRESH} feed ${feedIdText}: ${progress}`, color: PROMPT_PALETTE.TIME };
+}
+
+/**
+ * Appends `/proc` warm-up, feed indexing, roster, and arrival segments into `procSegments`.
+ *
+ * @param procWarmup - Active `/proc` warm-up state.
+ * @param procSegments - Output segment list.
+ */
+function procWarmupSegments_append(procWarmup: NonNullable<PromptContext['procWarmup']>, procSegments: SegmentSpec[]): void {
+  if (procWarmup.sweeping !== false) {
+    const progress: string = procProgress_format(procWarmup.loaded, procWarmup.total ?? 0);
+    const state: ProcPromptState = procPromptState_get(procWarmup);
+    const presentation = PROC_STATE_SEGMENTS[state];
+    procSegments.push({ text: `${presentation.icon} ${presentation.label}: ${progress}`, color: presentation.color });
+  }
+  const feeds = procWarmup.feeds ?? (procWarmup.feed ? [procWarmup.feed] : []);
+  for (const feed of feeds) procSegments.push(feedProgressSegment_build(feed));
+  if (procWarmup.roster !== undefined) {
+    procSegments.push({ text: `${ICON_REFRESH} roster: ${procWarmup.roster === 'full' ? 'full walk' : 'delta'}`, color: PROMPT_PALETTE.TIME });
+  }
+  if (procWarmup.arrived && procWarmup.arrived.length > 0) {
+    procSegments.push({ text: feedArrivals_format(procWarmup.arrived).trim(), color: PROMPT_PALETTE.TIME });
+  }
+}
+
 /**
  * The session's own movement no command announces: the /proc index's
  * warm-up, a feed's first-visit load and roster arrivals, and the steps
@@ -292,40 +333,7 @@ export class ThemeP10k implements PromptTheme {
  */
 function procSegments_build(ctx: PromptContext): SegmentSpec[] {
   const procSegments: SegmentSpec[] = [];
-  if (ctx.procWarmup) {
-    if (ctx.procWarmup.sweeping !== false) {
-      const progress: string = procProgress_format(
-        ctx.procWarmup.loaded,
-        ctx.procWarmup.total ?? 0,
-      );
-      const state: ProcPromptState = procPromptState_get(ctx.procWarmup);
-      const presentation = PROC_STATE_SEGMENTS[state];
-      procSegments.push({
-        text: `${presentation.icon} ${presentation.label}: ${progress}`,
-        color: presentation.color,
-      });
-    }
-    // A feed's first-visit load and roster arrivals: index movement no
-    // command announces, so the prompt says it.
-    for (const feed of ctx.procWarmup.feeds ?? (ctx.procWarmup.feed ? [ctx.procWarmup.feed] : [])) {
-      procSegments.push({
-        text: feed.failed !== undefined
-          ? `${ICON_ERROR} feed ${feed.id}: FAILED at ${procProgress_format(feed.loaded, feed.total)}`
-          : `${ICON_REFRESH} feed ${feed.id}: ${procProgress_format(feed.loaded, feed.total)}`,
-        color: feed.failed !== undefined ? PROC_STATE_SEGMENTS.failed.color : PROMPT_PALETTE.TIME,
-      });
-    }
-    if (ctx.procWarmup.roster !== undefined) {
-      procSegments.push({ text: `${ICON_REFRESH} roster: ${ctx.procWarmup.roster === 'full' ? 'full walk' : 'delta'}`, color: PROMPT_PALETTE.TIME });
-    }
-    if (ctx.procWarmup.arrived && ctx.procWarmup.arrived.length > 0) {
-      procSegments.push({
-        text: feedArrivals_format(ctx.procWarmup.arrived).trim(),
-        color: PROMPT_PALETTE.TIME,
-      });
-    }
-  }
-
+  if (ctx.procWarmup) procWarmupSegments_append(ctx.procWarmup, procSegments);
   // A session still warming says so: a surface can attach before the
   // daemon's warm-up ends, and its lines are answered meanwhile.
   if (ctx.warmupPending && ctx.warmupPending.length > 0) {

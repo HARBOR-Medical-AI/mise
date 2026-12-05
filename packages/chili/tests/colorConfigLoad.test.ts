@@ -36,4 +36,42 @@ describe('the published package', () => {
     const files: string[] = (packed[0]?.files ?? []).map((file: { path: string }): string => file.path);
     expect(files).toContain('config/colors.yml');
   }, 60_000);
+
+  it('fileSystemItem_colorize styles specialPaths, plugins, pipelines, jobs, fileTypes, and unknown/constructor types', () => {
+    const modUrl: string = path.join(packageRoot, 'dist', 'config', 'colorConfig.js');
+    const script: string = `
+      import { fileSystemItem_colorize } from ${JSON.stringify(modUrl)};
+      const out = [
+        fileSystemItem_colorize('bin', 'dir', '/bin'),
+        fileSystemItem_colorize('/usr', 'dir'),
+        fileSystemItem_colorize('etc', 'dir'),
+        fileSystemItem_colorize('pl-dircopy-v2.1.0', 'plugin'),
+        fileSystemItem_colorize('pl-dircopy', 'plugin'),
+        fileSystemItem_colorize('pipe-1', 'pipeline'),
+        fileSystemItem_colorize('feed_12', 'job'),
+        fileSystemItem_colorize('notes.txt', 'file'),
+        fileSystemItem_colorize('mystery', 'unknown-kind'),
+        fileSystemItem_colorize('proto', 'constructor'),
+      ];
+      console.log(JSON.stringify(out));
+    `;
+    const raw: string = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: packageRoot,
+      env: { ...process.env, FORCE_COLOR: '1' },
+      encoding: 'utf8',
+    });
+    const out = JSON.parse(raw.trim()) as string[];
+    expect(out).toEqual([
+      '\u001b[1m\u001b[35m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[35mbin\u001b[39m\u001b[22m',
+      '\u001b[1m\u001b[35m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[35m/usr\u001b[39m\u001b[22m',
+      '\u001b[1m\u001b[33m\uf07c \u001b[39m\u001b[22m\u001b[1m\u001b[33metc\u001b[39m\u001b[22m',
+      '\u001b[32m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[32m\u001b[1mpl-dircopy\u001b[22m\u001b[39m\u001b[32m\u001b[2m-v2.1.0\u001b[22m\u001b[39m',
+      '\u001b[92m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[92m\u001b[1mpl-dircopy\u001b[22m\u001b[39m',
+      '\u001b[35m\u001b[1m\uf013 \u001b[22m\u001b[39m\u001b[35m\u001b[1mpipe-1\u001b[22m\u001b[39m',
+      '\u001b[36m\u001b[1m\uf15b \u001b[22m\u001b[39m\u001b[36m\u001b[1mfeed_12\u001b[22m\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mnotes.txt\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mmystery\u001b[39m',
+      '\u001b[37m\uf15b \u001b[39m\u001b[37mproto\u001b[39m',
+    ]);
+  });
 });

@@ -82,6 +82,15 @@ describe('FeedGroupHandler.feeds_delete', () => {
     await new FeedGroupHandler().feeds_delete('id:9', {});
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('No feeds found matching'));
   });
+
+  it('deletes on confirmed prompt, converts string id, and logs error when delete fails', async () => {
+    mockSearchByTerm.mockResolvedValue([{ id: '8', name: 'chest' }]);
+    mockConfirm.mockResolvedValue(true);
+    mockDeleteById.mockResolvedValue(false);
+    await new FeedGroupHandler().feeds_delete('id:8', {});
+    expect(mockDeleteById).toHaveBeenCalledWith(8);
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to delete feed 8'));
+  });
 });
 
 describe('FeedMemberHandler.feed_create', () => {

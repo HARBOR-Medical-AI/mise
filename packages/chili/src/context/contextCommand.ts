@@ -98,6 +98,42 @@ function context_displayFull(options: ContextOptions): string {
 }
 
 /**
+ * Builds the full context table rows for `singleContext`.
+ *
+ * @param singleContext - Current single context snapshot.
+ * @returns Table rows for `screen.table_output`.
+ */
+function singleContextRows_build(singleContext: Awaited<ReturnType<typeof context_getSingle>>): ContextRow[] {
+  return [
+    { Context: "ChRIS URL", Value: singleContext.URL || "Not set" },
+    { Context: "ChRIS User", Value: singleContext.user || "Not set" },
+    { Context: "ChRIS Folder", Value: singleContext.folder || "Not set" },
+    { Context: "ChRIS Feed", Value: singleContext.feed || "Not set" },
+    { Context: "ChRIS Plugin", Value: singleContext.plugin || "Not set" },
+    { Context: "PACS Server", Value: singleContext.pacsserver || "Not set" },
+  ];
+}
+
+/** Mapping between a `context get` CLI option and its `SingleContext` field. */
+interface SingleContextFieldSpec {
+  /** CLI option flag name. */
+  flag: keyof Pick<ContextOptions, "ChRISurl" | "ChRISuser" | "ChRISfolder" | "ChRISfeed" | "ChRISplugin" | "pacsserver">;
+  /** Human-readable display label. */
+  label: string;
+  /** Property key on `SingleContext`. */
+  key: "URL" | "user" | "folder" | "feed" | "plugin" | "pacsserver";
+}
+
+const SINGLE_CONTEXT_FIELDS: ReadonlyArray<SingleContextFieldSpec> = [
+  { flag: "ChRISurl", label: "ChRIS URL", key: "URL" },
+  { flag: "ChRISuser", label: "ChRIS User", key: "user" },
+  { flag: "ChRISfolder", label: "ChRIS Folder", key: "folder" },
+  { flag: "ChRISfeed", label: "ChRIS Feed", key: "feed" },
+  { flag: "ChRISplugin", label: "ChRIS Plugin", key: "plugin" },
+  { flag: "pacsserver", label: "PACS Server", key: "pacsserver" },
+];
+
+/**
  * Retrieves and displays a single ChRIS context (current context).
  *
  * @param options - CLI options for context retrieval (e.g., --full, --ChRISurl).
@@ -107,33 +143,7 @@ async function context_displaySingle(options: ContextOptions): Promise<string> {
   const singleContext = await context_getSingle();
 
   if (options.full) {
-    const tableData: ContextRow[] = [
-      {
-        Context: "ChRIS URL",
-        Value: singleContext.URL || "Not set",
-      },
-      {
-        Context: "ChRIS User",
-        Value: singleContext.user || "Not set",
-      },
-      {
-        Context: "ChRIS Folder",
-        Value: singleContext.folder || "Not set",
-      },
-      {
-        Context: "ChRIS Feed",
-        Value: singleContext.feed || "Not set",
-      },
-      {
-        Context: "ChRIS Plugin",
-        Value: singleContext.plugin || "Not set",
-      },
-      {
-        Context: "PACS Server",
-        Value: singleContext.pacsserver || "Not set",
-      },
-    ];
-
+    const tableData: ContextRow[] = singleContextRows_build(singleContext);
     chiliLog(
       screen.table_output(tableData, {
         head: ["Context", "Value"],
@@ -147,51 +157,21 @@ async function context_displaySingle(options: ContextOptions): Promise<string> {
         },
       })
     );
-
     return ""; // screen.table directly outputs to console, so we return an empty string
-  } else {
-    const results: string[] = [];
-
-    if (options.ChRISurl) {
-      results.push(`ChRIS URL: ${singleContext.URL || "Not set"}`);
-    }
-
-    if (options.ChRISuser) {
-      results.push(
-        `ChRIS User: ${singleContext.user || "Not set"}`
-      );
-    }
-
-    if (options.ChRISfolder) {
-      results.push(
-        `ChRIS Folder: ${singleContext.folder || "Not set"}`
-      );
-    }
-
-    if (options.ChRISfeed) {
-      results.push(
-        `ChRIS Feed: ${singleContext.feed || "Not set"}`
-      );
-    }
-
-    if (options.ChRISplugin) {
-      results.push(
-        `ChRIS Plugin: ${singleContext.plugin || "Not set"}`
-      );
-    }
-
-    if (options.pacsserver) {
-      results.push(`PACS Server: ${singleContext.pacsserver || "Not set"}`);
-    }
-
-    if (results.length === 0) {
-      results.push(
-        "No specific context requested. Use --ChRISurl, --ChRISuser, --ChRISfolder, --ChRISfeed, --pacsserver, or --full"
-      );
-    }
-
-    return results.join("\n");
   }
+
+  const results: string[] = [];
+  for (const field of SINGLE_CONTEXT_FIELDS) {
+    if (options[field.flag]) {
+      results.push(`${field.label}: ${singleContext[field.key] || "Not set"}`);
+    }
+  }
+  if (results.length === 0) {
+    results.push(
+      "No specific context requested. Use --ChRISurl, --ChRISuser, --ChRISfolder, --ChRISfeed, --pacsserver, or --full"
+    );
+  }
+  return results.join("\n");
 }
 
 /**

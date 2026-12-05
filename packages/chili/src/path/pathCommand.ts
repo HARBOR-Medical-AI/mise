@@ -468,34 +468,40 @@ function scanResult_filter(scanResult: ScanRecord, options: CLIscan): ScanRecord
   return { fileInfo, totalSize: fileInfo.reduce((sum, f) => sum + f.size, 0) };
 }
 
+/**
+ * Renders a Mermaid diagram for `scanResult`, saving to `savePath` or opening in a browser.
+ *
+ * @param scanResult - Filtered scan record.
+ * @param savePath - Output file path when saving, or undefined.
+ */
+async function scanMermaid_render(scanResult: ScanRecord, savePath: string | undefined): Promise<void> {
+  const mermaidDefinition: string = mermaidDefinition_generate(scanResult);
+  if (!savePath) {
+    await mermaid_renderInBrowser(mermaidDefinition);
+    return;
+  }
+  try {
+    const outputFile: string = path.resolve(savePath);
+    const savedFilePath: string = await mermaid_renderServerSide(mermaidDefinition, outputFile);
+    chiliLog(`Mermaid diagram saved to: ${savedFilePath}`);
+  } catch (error: unknown) {
+    chiliErrLog(`Failed to save Mermaid diagram: ${error}`);
+  }
+}
+
 async function scanResult_render(scanResult: ScanRecord, options: CLIscan): Promise<void> {
   if (options.mermaid) {
-    const mermaidDefinition: string = mermaidDefinition_generate(scanResult);
-    if (options.save) {
-      try {
-        const outputFile: string = path.resolve(options.save);
-        const savedFilePath: string = await mermaid_renderServerSide(mermaidDefinition, outputFile);
-        chiliLog(`Mermaid diagram saved to: ${savedFilePath}`);
-      } catch (error: unknown) {
-        chiliErrLog(`Failed to save Mermaid diagram: ${error}`);
-      }
-    } else {
-      await mermaid_renderInBrowser(mermaidDefinition);
-    }
+    await scanMermaid_render(scanResult, options.save);
     return;
   }
   if (options.tree) {
     chiliLog(archyTree_create(scanResult.fileInfo));
     return;
   }
-  if (!options.silent) {
-    for (const file of scanResult.fileInfo) {
-      if (file.isLink && !options.follow) {
-        chiliLog(`${file.chrisPath} -> ${file.linkTarget}`);
-      } else {
-        chiliLog(`${file.chrisPath}`);
-      }
-    }
+  if (options.silent) return;
+  for (const file of scanResult.fileInfo) {
+    const line: string = file.isLink && !options.follow ? `${file.chrisPath} -> ${file.linkTarget}` : `${file.chrisPath}`;
+    chiliLog(line);
   }
 }
 

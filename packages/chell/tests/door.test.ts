@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { doorFile_write, doorDefault_write } from '../src/remote/doorFile.js';
-import { door_normalise, doorOrigin_derive, doorWire_build, door_login, doorBoot_follow, bootEvents_read, door_enter, doorCredential_missing, doorUnreached_reason, door_loginByToken, door_loginForToken, doorDevice_begin, doorDevice_wait, doorTokens_list, doorToken_revoke, doorRefusal_words, type DoorFetch } from '../src/remote/door.js';
+import { door_normalise, doorOrigin_derive, doorWire_build, door_login, doorBoot_follow, bootEvents_feed, bootEvents_read, door_enter, doorCredential_missing, doorUnreached_reason, door_loginByToken, door_loginForToken, doorDevice_begin, doorDevice_wait, doorTokens_list, doorToken_revoke, doorRefusal_words, type DoorFetch } from '../src/remote/door.js';
 
 /** A door that answers every request the same way, and remembers what it was asked. */
 function answer(status: number, body: unknown, setCookie?: string, text?: string): DoorFetch & { calls: Array<[string, RequestInit | undefined]> } {
@@ -92,6 +92,10 @@ describe('bootEvents_read', () => {
     expect(bootEvents_read(stream, (t: string): void => { seen.push(t); })).toEqual({ state: 'ready' });
     expect(seen).toEqual(['[ OK ] Connect', 'warm']);
     expect(bootEvents_read('event: failed\ndata: {"reason":"it died"}\n\n', (): void => undefined)).toEqual({ state: 'failed', reason: 'it died' });
+    expect(bootEvents_read('event: failed\ndata: {}\n\n', (): void => undefined)).toEqual({ state: 'failed', reason: 'the session did not start' });
+    expect(bootEvents_read('event: failed\ndata: null\n\n', (): void => undefined)).toEqual({ state: 'failed', reason: 'the session did not start' });
+    expect(bootEvents_read(': comment\nevent: ping\ndata: {}\n\nevent: line\n\nevent: line\ndata: {bad\n\nevent: ready\ndata: {}\n\n', (): void => undefined)).toEqual({ state: 'ready' });
+    expect(bootEvents_feed('event: line\ndata: {"text":"partial"}', (): void => undefined)).toEqual({ verdict: null, rest: 'event: line\ndata: {"text":"partial"}' });
     expect(bootEvents_read('', (): void => undefined).state).toBe('failed');
   });
 
@@ -164,6 +168,38 @@ describe('door_enter', () => {
     expect(await door_enter('https://titan/', 'chris', 'wrong', answer(401, { error: 'CUBE refused the login' }))).toBeNull();
     expect(said[0]).toContain('CUBE refused the login');
     errSpy.mockRestore();
+  });
+
+  it('refuses off a TTY when credentials are missing, and follows a starting session on password login', async () => {
+    const said: string[] = [];
+    const errSpy = jest.spyOn(console, 'error').mockImplementation((line: string): void => { said.push(String(line)); });
+    const ttyDesc = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+    try {
+      expect(await door_enter('https://titan/', undefined, undefined, answer(200, {}), { XDG_CONFIG_HOME: '/nonexistent-doors' })).toBeNull();
+      expect(said.join('\n')).toContain('no terminal to ask on');
+
+      const startingEntry = { key: '0123456789abcdef', mount: '/s/0123456789abcdef/', state: 'starting' };
+      const okBoot: DoorFetch = async (url: string): Promise<Response> => url.endsWith('/login')
+        ? new Response(JSON.stringify(startingEntry), { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'porter_session=c.s; Path=/' } })
+        : new Response('event: line\ndata: {"text":"[ OK ] Ready"}\n\nevent: ready\ndata: {}\n\n', { status: 200 });
+      expect(await door_enter('https://titan/', 'chris', 'pw', okBoot)).toMatchObject({ url: 'wss://titan/s/0123456789abcdef/' });
+
+      const failedBoot: DoorFetch = async (url: string): Promise<Response> => url.endsWith('/login')
+        ? new Response(JSON.stringify(startingEntry), { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'porter_session=c.s; Path=/' } })
+        : new Response('event: failed\ndata: {"reason":"boot failed"}\n\n', { status: 200 });
+      expect(await door_enter('https://titan/', 'chris', 'pw', failedBoot)).toBeNull();
+
+      const brokenBoot: DoorFetch = async (url: string): Promise<Response> => {
+        if (url.endsWith('/login')) return new Response(JSON.stringify(startingEntry), { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'porter_session=c.s; Path=/' } });
+        throw new Error('boot stream broke');
+      };
+      expect(await door_enter('https://titan/', 'chris', 'pw', brokenBoot)).toBeNull();
+    } finally {
+      if (ttyDesc) Object.defineProperty(process.stdin, 'isTTY', ttyDesc);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+      errSpy.mockRestore();
+    }
   });
 });
 
@@ -317,6 +353,26 @@ describe('door token edges', () => {
     const unreachable: DoorFetch = async (): Promise<Response> => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); };
     expect(await door_enter('https://titan/', undefined, undefined, unreachable, { CHELL_DOOR_TOKEN: 'pdt_env', XDG_CONFIG_HOME: '/nonexistent-doors' })).toBeNull();
     expect(errors.join('\n')).toContain('ECONNREFUSED');
+
+    const bootUnreachable: DoorFetch = async (url: string): Promise<Response> => {
+      if (url.endsWith('/login')) return new Response(JSON.stringify({ ...starting, user: '' }), { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'porter_session=c.s; Path=/' } });
+      throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNRESET' } });
+    };
+    expect(await door_enter('https://titan/', undefined, undefined, bootUnreachable, { CHELL_DOOR_TOKEN: 'pdt_env', XDG_CONFIG_HOME: '/nonexistent-doors' })).toBeNull();
+    expect(errors.join('\n')).toContain('ECONNRESET');
+
+    const home = await mkdtemp(join(tmpdir(), 'chell-door-exp-'));
+    const env = { XDG_CONFIG_HOME: home };
+    const oneDayOut = new Date(Date.now() + 36 * 3600 * 1000).toISOString();
+    const threeDaysOut = new Date(Date.now() + 80 * 3600 * 1000).toISOString();
+    doorFile_write({ door: 'https://titan/', user: 'chris', name: 'laptop', token: 'pdt_1', minted: 'a', expires: oneDayOut }, env);
+    const anonAttached = answer(200, { key: '0123456789abcdef', mount: '/s/0123456789abcdef/', state: 'attached', user: '', tokenName: 'laptop', expires: oneDayOut }, 'porter_session=c.s; Path=/');
+    expect(await door_enter('https://titan/', undefined, undefined, anonAttached, env)).toMatchObject({ identity: 'you through the door at https://titan/' });
+    expect(errors.join('\n')).toContain('expires in 1 day;');
+    doorFile_write({ door: 'https://titan/', user: 'chris', name: 'laptop', token: 'pdt_3', minted: 'a', expires: threeDaysOut }, env);
+    await door_enter('https://titan/', undefined, undefined, anonAttached, env);
+    expect(errors.join('\n')).toContain('expires in 3 days;');
+    await rm(home, { recursive: true, force: true });
     quiet.mockRestore(); errs.mockRestore();
   });
 

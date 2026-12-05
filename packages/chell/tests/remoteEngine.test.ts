@@ -1728,6 +1728,44 @@ describe('RemoteEngine live output', () => {
     expect(spy).toHaveBeenCalledTimes(2);
     expect(String(spy.mock.calls[1]?.[0])).toContain('Ignoring invalid message from calypso');
 
+    // Dispatch of promptline (absolute and relative cwd), event, closing, consoleNote, and uncorrelated error.
+    const closingCauses: string[] = [];
+    remote.close();
+    remote = await RemoteEngine.connect({
+      url: 'ws://127.0.0.1:1',
+      token: 'token',
+      onClosing: (cause: string): void => { closingCauses.push(cause); },
+    });
+    const ws2: FakeWebSocket = FakeWebSocket.instances[1];
+    const eventsSeen: Array<[string, unknown]> = [];
+    remote.sink_install({
+      data_write: (): void => undefined,
+      err_write: (): void => undefined,
+      status_write: (): void => undefined,
+      progress_write: (): void => undefined,
+      event_write: (kind: string, payload: unknown): void => { eventsSeen.push([kind, payload]); },
+    } as unknown as OutputSink);
+    const baseContext = {
+      user: 'chris',
+      uri: 'https://cube/',
+      cwd: '/home/chris',
+      pacsserver: null,
+      physicalMode: false,
+      terminalWidth: 80,
+      lastExitCode: 0,
+      lastCommandDurationMs: 0,
+      p10kSegments: { pacs: false, time: false, duration: false, status: false },
+    };
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'promptline', context: baseContext })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'promptline', context: { ...baseContext, cwd: 'relative/path' } })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'event', kind: 'custom', data: { ok: true } })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'closing', cause: 'restart' })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'consoleNote', text: 'note without newline' })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'consoleNote', text: 'note with newline\n' })));
+    ws2.emit('message', Buffer.from(JSON.stringify({ type: 'error', reason: 'uncorrelated' })));
+    expect(eventsSeen).toEqual([['custom', { ok: true }]]);
+    expect(closingCauses).toEqual(['restart']);
+
     spy.mockRestore();
   });
 });

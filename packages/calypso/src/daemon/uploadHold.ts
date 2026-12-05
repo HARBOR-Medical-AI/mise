@@ -105,6 +105,112 @@ function lengthStated_read(request: IncomingMessage): number | null | UploadRefu
 }
 
 /**
+ * Copies a fixed-length upload chunk into `whole` or returns a length-overflow refusal.
+ *
+ * @param whole - Destination buffer of stated length.
+ * @param received - Bytes already copied into `whole`.
+ * @param part - Incoming chunk.
+ * @returns An overflow refusal, or null when copied.
+ */
+function fixedChunk_append(whole: Buffer, received: number, part: Buffer): UploadRefusal | null {
+  if (received + part.length > whole.length) return { status: 400, message: 'the body is longer than its stated length' };
+  part.copy(whole, received);
+  return null;
+}
+
+/** Mutable accumulator state for an in-flight upload read. */
+interface UploadReadState {
+  /** Bytes currently reserved under `hold`. */
+  reserved: number;
+  /** Bytes received so far. */
+  received: number;
+  /** Accumulated buffer pieces for an unstated-length upload. */
+  pieces: Buffer[];
+}
+
+/**
+ * Appends a chunked upload piece into `state.pieces`, reserving twice its length under `hold` before pushing.
+ *
+ * @param state - Mutable upload read state.
+ * @param part - Incoming chunk.
+ * @param limit - Per-request byte limit.
+ * @param hold - Upload hold budget.
+ * @returns A refusal when the chunk cannot be taken, or null.
+ */
+function unstatedChunk_append(
+  state: UploadReadState,
+  part: Buffer,
+  limit: number,
+  hold: UploadHold,
+): UploadRefusal | null {
+  if (state.received + part.length > limit) {
+    return { status: 413, message: `file too large: this route takes at most ${String(limit)} bytes` };
+  }
+  // Held twice while it is joined: once in its pieces, once in the whole.
+  if (!hold.reserve(2 * part.length)) {
+    return {
+      status: 503,
+      message: `the session is holding as many uploaded bytes as it may (${String(hold.ceiling)}): try again shortly`,
+      retryAfter: UPLOAD_RETRY_SECONDS,
+    };
+  }
+  state.reserved += 2 * part.length;
+  state.pieces.push(part);
+  return null;
+}
+
+/**
+ * Normalizes a stream chunk into a `Buffer`.
+ *
+ * @param chunk - Chunk yielded by `request.iterator`.
+ * @returns The chunk as a `Buffer`.
+ */
+function chunkBuffer_coerce(chunk: unknown): Buffer {
+  return Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+}
+
+/**
+ * Maps a stream or allocation error during upload reading into an `UploadRefusal`.
+ *
+ * @param error - Thrown error.
+ * @returns The corresponding `UploadRefusal`.
+ */
+function uploadReadError_classify(error: unknown): UploadRefusal {
+  return error instanceof RangeError
+    ? { status: 503, message: 'the session could not hold the body: try again shortly', retryAfter: UPLOAD_RETRY_SECONDS }
+    : { status: 400, message: 'could not read the request body' };
+}
+
+/**
+ * Validates and reserves the `content-length` header when present.
+ *
+ * @param request - Incoming HTTP request.
+ * @param hold - Upload hold budget.
+ * @param limit - Per-request byte limit.
+ * @returns The stated length and reserved byte count, or a refusal.
+ */
+function statedReservation_open(
+  request: IncomingMessage,
+  hold: UploadHold,
+  limit: number,
+): { /** Stated content-length, or null when unstated. */ stated: number | null; /** Bytes reserved upfront. */ reserved: number } | { /** Why the upload was refused before reading. */ refusal: UploadRefusal } {
+  const stated: number | null | UploadRefusal = lengthStated_read(request);
+  if (typeof stated === 'object' && stated !== null) return { refusal: stated };
+  if (stated === null) return { stated: null, reserved: 0 };
+  if (stated > limit) return { refusal: { status: 413, message: `file too large: this route takes at most ${String(limit)} bytes` } };
+  if (!hold.reserve(stated)) {
+    return {
+      refusal: {
+        status: 503,
+        message: `the session is holding as many uploaded bytes as it may (${String(hold.ceiling)}): try again shortly`,
+        retryAfter: UPLOAD_RETRY_SECONDS,
+      },
+    };
+  }
+  return { stated, reserved: stated };
+}
+
+/**
  * Takes one upload's body under the ceiling.
  *
  * Nothing is allocated before the stated length has been checked against
@@ -119,20 +225,12 @@ function lengthStated_read(request: IncomingMessage): number | null | UploadRefu
  * @returns The body and its release, or why it was not taken.
  */
 export async function upload_take(request: IncomingMessage, hold: UploadHold, limit: number): Promise<UploadTaken | { refusal: UploadRefusal }> {
-  const tooLarge: UploadRefusal = { status: 413, message: `file too large: this route takes at most ${limit} bytes` };
-  const noRoom: UploadRefusal = { status: 503, message: `the session is holding as many uploaded bytes as it may (${hold.ceiling}): try again shortly`, retryAfter: UPLOAD_RETRY_SECONDS };
-  const stated: number | null | UploadRefusal = lengthStated_read(request);
-  if (stated !== null && typeof stated !== 'number') return { refusal: stated };
-  if (stated !== null && stated > limit) return { refusal: tooLarge };
+  const opened = statedReservation_open(request, hold, limit);
+  if ('refusal' in opened) return opened;
+  const { stated } = opened;
+  const state: UploadReadState = { reserved: opened.reserved, received: 0, pieces: [] };
+  const give = (): void => { hold.release(state.reserved); state.reserved = 0; };
 
-  let reserved: number = 0;
-  const give = (): void => { hold.release(reserved); reserved = 0; };
-  if (stated !== null) {
-    if (!hold.reserve(stated)) return { refusal: noRoom };
-    reserved = stated;
-  }
-  const pieces: Buffer[] = [];
-  let received: number = 0;
   let refusal: UploadRefusal | null = null;
   // Everything from here to the return can fail after bytes were reserved,
   // the allocations included: whatever happens, what is not handed to the
@@ -142,27 +240,19 @@ export async function upload_take(request: IncomingMessage, hold: UploadHold, li
     // Leaving the loop early must leave the request alone: a request that is
     // destroyed takes its socket with it, and the refusal could not be sent.
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-      const part: Buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-      if (whole !== null) {
-        if (received + part.length > whole.length) { refusal = { status: 400, message: 'the body is longer than its stated length' }; break; }
-        part.copy(whole, received);
-      } else {
-        if (received + part.length > limit) { refusal = tooLarge; break; }
-        // Held twice while it is joined: once in its pieces, once in the whole.
-        if (!hold.reserve(2 * part.length)) { refusal = noRoom; break; }
-        reserved += 2 * part.length;
-        pieces.push(part);
-      }
-      received += part.length;
+      const part: Buffer = chunkBuffer_coerce(chunk);
+      refusal = whole !== null
+        ? fixedChunk_append(whole, state.received, part)
+        : unstatedChunk_append(state, part, limit, hold);
+      if (refusal !== null) break;
+      state.received += part.length;
     }
-    if (refusal === null && whole !== null && received !== whole.length) {
+    if (refusal === null && whole !== null && state.received !== whole.length) {
       refusal = { status: 400, message: 'the body is shorter than its stated length' };
     }
-    if (refusal === null) return { bytes: whole ?? Buffer.concat(pieces, received), release: give };
+    if (refusal === null) return { bytes: whole ?? Buffer.concat(state.pieces, state.received), release: give };
   } catch (error: unknown) {
-    refusal = error instanceof RangeError
-      ? { status: 503, message: 'the session could not hold the body: try again shortly', retryAfter: UPLOAD_RETRY_SECONDS }
-      : { status: 400, message: 'could not read the request body' };
+    refusal = uploadReadError_classify(error);
   }
   give();
   return { refusal };

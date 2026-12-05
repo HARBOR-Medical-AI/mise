@@ -144,6 +144,30 @@ export class FileGroupHandler {
   }
 
   /**
+   * Prompts (unless `force`) and deletes a single file-group item.
+   *
+   * @param item - File record to delete.
+   * @param force - True to skip confirmation prompt.
+   */
+  private async fileItem_delete(item: Record<string, unknown>, force: boolean): Promise<void> {
+    const displayName: unknown = item.fname || item.path || item.id;
+    if (!item.id) {
+      chiliErrLog(`Cannot delete item without ID. Details: ${JSON.stringify(item)}`);
+      return;
+    }
+    chiliLog(`Preparing to delete ${this.assetName}: ID=${item.id}, Name=${displayName}`);
+    if (!force && !(await prompt_confirm(`Are you sure you want to delete ${this.assetName} ${displayName} (ID: ${item.id})?`))) {
+      return;
+    }
+    const success: boolean = await files_deleteById(item.id as number, this.assetName);
+    if (success) {
+      chiliLog(`Deleted ${this.assetName} ${item.id}`);
+    } else {
+      chiliErrLog(`Failed to delete ${this.assetName} ${item.id}`);
+    }
+  }
+
+  /**
    * Deletes files using the new command logic.
    */
   async files_delete(searchable: string, options: CLIoptions): Promise<void> {
@@ -154,27 +178,8 @@ export class FileGroupHandler {
         chiliLog(`No ${this.assetName} found matching: ${searchPart}`);
         continue;
       }
-
       for (const item of items) {
-        const displayName: unknown = item.fname || item.path || item.id;
-        if (!item.id) {
-             chiliErrLog(`Cannot delete item without ID. Details: ${JSON.stringify(item)}`);
-             continue;
-        }
-
-        chiliLog(`Preparing to delete ${this.assetName}: ID=${item.id}, Name=${displayName}`);
-
-        if (!options.force) {
-           const confirmed: boolean = await prompt_confirm(`Are you sure you want to delete ${this.assetName} ${displayName} (ID: ${item.id})?`);
-           if (!confirmed) continue;
-        }
-
-        const success: boolean = await files_deleteById(item.id as number, this.assetName);
-        if (success) {
-            chiliLog(`Deleted ${this.assetName} ${item.id}`);
-        } else {
-            chiliErrLog(`Failed to delete ${this.assetName} ${item.id}`);
-        }
+        await this.fileItem_delete(item, Boolean(options.force));
       }
     }
   }

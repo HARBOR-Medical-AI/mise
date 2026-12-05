@@ -67,6 +67,37 @@ export type MintAnswer = AdminAnswer & {
 };
 
 /**
+ * Classifies a thrown fetch error from CUBE's token endpoint into a `TokenMint` refusal.
+ *
+ * @param error - Thrown error.
+ * @param cubeUrl - CUBE API URL.
+ * @returns The classified `TokenMint` refusal.
+ */
+function mintFetchError_classify(error: unknown, cubeUrl: string): TokenMint {
+  // fetch nests the network's word under `cause`: an untrusted certificate
+  // or an unreachable host says so, as chell's login does (#965).
+  const failure: LoginFailure = loginFailure_classify(error);
+  if (failure.kind === 'tls' || failure.kind === 'network') {
+    return { token: null, why: 'unavailable', reason: loginFailure_lines(failure, cubeUrl).join(' ') };
+  }
+  return { token: null, why: 'unavailable', reason: `CUBE unreachable: ${error instanceof Error ? error.message : String(error)}` };
+}
+
+/**
+ * Classifies a non-2xx HTTP status from CUBE's token endpoint into a `TokenMint` refusal.
+ *
+ * @param status - HTTP status code.
+ * @returns The classified `TokenMint` refusal.
+ */
+function mintErrorStatus_classify(status: number): TokenMint {
+  // CUBE says 400 to a name and password it does not know, and 401 or 403 to one it will not let in: those
+  // are verdicts on the credentials. Anything else is CUBE's own trouble, and says nothing of the password.
+  const rejected: boolean = status === 400 || status === 401 || status === 403;
+  const reason: string = status === 400 || status === 401 ? 'CUBE refused the login' : `CUBE answered ${String(status)}`;
+  return { token: null, why: rejected ? 'rejected' : 'unavailable', reason };
+}
+
+/**
  * Trades a password for a CUBE token. A redirect is not followed, so the
  * password goes to the one CUBE and nowhere it points (a 307 or 308 would
  * send the body again); it counts as CUBE not answering, and its body is let
@@ -99,11 +130,7 @@ export async function cubeToken_mint(
       signal: AbortSignal.timeout(MINT_TIMEOUT_MS),
     });
   } catch (error: unknown) {
-    // fetch nests the network's word under `cause`: an untrusted certificate
-    // or an unreachable host says so, as chell's login does (#965).
-    const failure: LoginFailure = loginFailure_classify(error);
-    if (failure.kind === 'tls' || failure.kind === 'network') return { token: null, why: 'unavailable', reason: loginFailure_lines(failure, cubeUrl).join(' ') };
-    return { token: null, why: 'unavailable', reason: `CUBE unreachable: ${error instanceof Error ? error.message : String(error)}` };
+    return mintFetchError_classify(error, cubeUrl);
   }
   if (response.status >= 300 && response.status < 400) {
     await response.body?.cancel().catch((): void => undefined);
@@ -111,10 +138,7 @@ export async function cubeToken_mint(
   }
   if (!response.ok) {
     await response.body?.cancel().catch((): void => undefined);
-    // CUBE says 400 to a name and password it does not know, and 401 or 403 to one it will not let in: those
-    // are verdicts on the credentials. Anything else is CUBE's own trouble, and says nothing of the password.
-    const rejected: boolean = response.status === 400 || response.status === 401 || response.status === 403;
-    return { token: null, why: rejected ? 'rejected' : 'unavailable', reason: response.status === 400 || response.status === 401 ? 'CUBE refused the login' : `CUBE answered ${String(response.status)}` };
+    return mintErrorStatus_classify(response.status);
   }
   return mintedToken_read(response);
 }

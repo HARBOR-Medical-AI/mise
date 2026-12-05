@@ -76,6 +76,18 @@ describe('upload_take', () => {
     expect(hold.held).toBe(0);
   });
 
+  it('converts a non-Buffer Uint8Array chunk from the request iterator', async () => {
+    const hold: UploadHold = new UploadHold(50);
+    const stream = Readable.from((async function* (): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([104, 105]);
+    })(), { objectMode: true });
+    const req = Object.assign(stream, { headers: { 'content-length': '2' } }) as unknown as IncomingMessage;
+    const taken = await upload_take(req, hold, LIMIT);
+    if ('refusal' in taken) throw new Error(taken.refusal.message);
+    expect(taken.bytes.toString()).toBe('hi');
+    taken.release();
+  });
+
   it.each([
     ['not a number', 'eleven'], ['negative', '-1'], ['a fraction', '1.5'], ['empty', ''], ['beyond any integer', '9'.repeat(30)],
   ])('a stated length that is %s is refused before anything is held', async (_what: string, stated: string) => {

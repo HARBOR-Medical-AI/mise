@@ -24,6 +24,49 @@ export interface BootFlags {
 }
 
 /**
+ * Determines whether `config` represents an interactive REPL or attach session.
+ *
+ * @param config - Parsed CLI configuration.
+ * @returns True when the session is interactive.
+ */
+function interactiveSession_is(config: ChellCLIConfig): boolean {
+  if (config.mode === 'execute' || config.mode === 'script') return false;
+  return !(config.mode === 'remote' && config.commandToExecute !== undefined);
+}
+
+/**
+ * Resolves the five interactive-only boot flags without reading them when `isInteractiveSession` is false.
+ *
+ * @param isInteractiveSession - Whether the session is interactive.
+ * @param config - Parsed CLI configuration.
+ * @param isTTY - Whether stdout is a TTY.
+ * @returns The interactive-only boot flags.
+ */
+function interactiveFlags_resolve(
+  isInteractiveSession: boolean,
+  config: ChellCLIConfig,
+  isTTY: boolean,
+): Omit<BootFlags, 'isInteractiveSession' | 'useAsciiBoot'> {
+  if (!isInteractiveSession) {
+    return {
+      prefetchPlugins: false,
+      prefetchFeeds: false,
+      prefetchPublicFeeds: false,
+      prefetchJobs: false,
+      showLogo: false,
+    };
+  }
+  const prefetchFeeds: boolean = config.prefetchFeeds ?? true;
+  return {
+    prefetchPlugins: config.prefetchPlugins ?? true,
+    prefetchFeeds,
+    prefetchPublicFeeds: prefetchFeeds && (config.prefetchPublicFeeds ?? true),
+    prefetchJobs: config.prefetchJobs ?? true,
+    showLogo: isTTY && (config.showLogo ?? true),
+  };
+}
+
+/**
  * Computes the boot flags from the CLI config and TTY availability.
  *
  * Prefetch and logo flags are gated on an interactive session; ASCII boot is
@@ -34,18 +77,12 @@ export interface BootFlags {
  * @returns The resolved boot flags.
  */
 export function bootFlags_compute(config: ChellCLIConfig, isTTY: boolean): BootFlags {
-  const isRemoteOneShot: boolean = config.mode === 'remote' && config.commandToExecute !== undefined;
-  const isInteractiveSession: boolean = config.mode !== 'execute' && config.mode !== 'script' && !isRemoteOneShot;
+  const isInteractiveSession: boolean = interactiveSession_is(config);
   const useAsciiBoot: boolean = (config.asciiBoot ?? false) || !isTTY;
-  const prefetchFeeds: boolean = isInteractiveSession && (config.prefetchFeeds ?? true);
   return {
     isInteractiveSession,
     useAsciiBoot,
-    prefetchPlugins: isInteractiveSession && (config.prefetchPlugins ?? true),
-    prefetchFeeds,
-    prefetchPublicFeeds: isInteractiveSession && prefetchFeeds && (config.prefetchPublicFeeds ?? true),
-    prefetchJobs: isInteractiveSession && (config.prefetchJobs ?? true),
-    showLogo: isInteractiveSession && isTTY && (config.showLogo ?? true),
+    ...interactiveFlags_resolve(isInteractiveSession, config, isTTY),
   };
 }
 

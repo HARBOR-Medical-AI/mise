@@ -116,55 +116,69 @@ export async function files_list(options: LsOptions, pathStr: string = ""): Prom
 }
 
 /**
+ * Enriches `item` with the feed's name when `feedId` resolves.
+ *
+ * @param item - Directory listing item.
+ * @param feedId - Numeric feed ID.
+ */
+async function feedTitle_enrich(item: ListingItem, feedId: number): Promise<void> {
+  try {
+    const feedData: FilteredResourceData | null = await feeds_list({ id: feedId, limit: 1 });
+    const feed: Record<string, unknown> | undefined = feedData?.tableData?.[0];
+    if (feed && typeof feed['name'] === 'string') {
+      item.title = feed['name'];
+    }
+  } catch {
+    // Deliberate absorption: titles are cosmetic enrichment of a listing
+    // that already rendered; a lookup failure degrades to the raw name.
+  }
+}
+
+/**
+ * Enriches `item` with the plugin instance's `<plugin_name> v<plugin_version>` title when `pluginInstanceId` resolves.
+ *
+ * @param item - Directory listing item.
+ * @param pluginInstanceId - Numeric plugin instance ID.
+ */
+async function pluginInstanceTitle_enrich(item: ListingItem, pluginInstanceId: number): Promise<void> {
+  try {
+    const instanceData: FilteredResourceData | null = await pluginInstances_list({ id: pluginInstanceId, limit: 1 });
+    const instance: Record<string, unknown> | undefined = instanceData?.tableData?.[0];
+    if (!instance) return;
+    const pluginName: string = typeof instance['plugin_name'] === 'string' ? instance['plugin_name'] : '';
+    const pluginVersion: string = typeof instance['plugin_version'] === 'string' ? instance['plugin_version'] : '';
+    item.title = pluginVersion ? `${pluginName} v${pluginVersion}` : pluginName;
+  } catch {
+    // Deliberate absorption: same cosmetic-enrichment rationale as the
+    // feed-title lookup above.
+  }
+}
+
+/**
+ * Enriches a single directory `item` with its feed or plugin-instance title.
+ *
+ * @param item - Listing item to inspect.
+ */
+async function listingItem_enrichTitle(item: ListingItem): Promise<void> {
+  if (item.type !== 'dir') return;
+  const feedMatch: RegExpMatchArray | null = item.name.match(/^feed_(\d+)$/);
+  if (feedMatch) {
+    await feedTitle_enrich(item, parseInt(feedMatch[1], 10));
+    return;
+  }
+  const pluginMatch: RegExpMatchArray | null = item.name.match(/^(pl-.+)_(\d+)$/);
+  if (pluginMatch) {
+    await pluginInstanceTitle_enrich(item, parseInt(pluginMatch[2], 10));
+  }
+}
+
+/**
  * Enriches listing items with titles for feeds and plugin instances.
  * Detects patterns: feed_XXXX and pl-<name>_XXXX
  *
  * @param items - Array of listing items to enrich.
  */
 async function listingItems_enrichTitles(items: ListingItem[]): Promise<void> {
-  const enrichPromises: Promise<void>[] = items.map(async (item: ListingItem): Promise<void> => {
-    if (item.type !== 'dir') return; // Only process directories
-
-    // Pattern 1: feed_XXXX
-    const feedMatch: RegExpMatchArray | null = item.name.match(/^feed_(\d+)$/);
-    if (feedMatch) {
-      const feedId: number = parseInt(feedMatch[1], 10);
-      try {
-        const feedData: FilteredResourceData | null = await feeds_list({ id: feedId, limit: 1 });
-        if (feedData && feedData.tableData && feedData.tableData.length > 0) {
-          const feed: Record<string, unknown> = feedData.tableData[0];
-          if (feed && typeof feed['name'] === 'string') {
-            item.title = feed['name'];
-          }
-        }
-      } catch (e: unknown) {
-        // Deliberate absorption: titles are cosmetic enrichment of a listing
-        // that already rendered; a lookup failure degrades to the raw name.
-      }
-      return;
-    }
-
-    // Pattern 2: pl-<name>_XXXX
-    const pluginMatch: RegExpMatchArray | null = item.name.match(/^(pl-.+)_(\d+)$/);
-    if (pluginMatch) {
-      const pluginInstanceId: number = parseInt(pluginMatch[2], 10);
-      try {
-        const instanceData: FilteredResourceData | null = await pluginInstances_list({ id: pluginInstanceId, limit: 1 });
-        if (instanceData && instanceData.tableData && instanceData.tableData.length > 0) {
-          const instance: Record<string, unknown> = instanceData.tableData[0];
-          if (instance) {
-            const pluginName: string = typeof instance['plugin_name'] === 'string' ? instance['plugin_name'] : '';
-            const pluginVersion: string = typeof instance['plugin_version'] === 'string' ? instance['plugin_version'] : '';
-            item.title = pluginVersion ? `${pluginName} v${pluginVersion}` : pluginName;
-          }
-        }
-      } catch (e: unknown) {
-        // Deliberate absorption: same cosmetic-enrichment rationale as the
-        // feed-title lookup above.
-      }
-      return;
-    }
-  });
-
+  const enrichPromises: Promise<void>[] = items.map(listingItem_enrichTitle);
   await Promise.all(enrichPromises);
 }

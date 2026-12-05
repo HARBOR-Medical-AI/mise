@@ -152,6 +152,110 @@ export function trustedProxies_read(configured: string | undefined): string[] {
   return named;
 }
 
+/** Resolved signing secret and whether it was generated for this run. */
+interface ResolvedSecret {
+  /** Cookie signing secret. */
+  secret: string;
+  /** True when the secret was generated at startup. */
+  secretGenerated: boolean;
+}
+
+/**
+ * Validates and normalizes `PORTER_CUBE_URL`.
+ *
+ * @param raw - Raw `PORTER_CUBE_URL` value.
+ * @returns Normalized CUBE URL with trailing slash.
+ * @throws {Error} When missing or not a valid URL.
+ */
+function cubeUrl_resolve(raw: string | undefined): string {
+  if (raw === undefined || raw.length === 0) {
+    throw new Error('PORTER_CUBE_URL is required: the one CUBE this door serves, e.g. https://cube.example.org/api/v1/');
+  }
+  try {
+    new URL(raw);
+  } catch {
+    throw new Error(`PORTER_CUBE_URL is not a URL: ${raw}`);
+  }
+  return raw.endsWith('/') ? raw : `${raw}/`;
+}
+
+/**
+ * Parses a positive finite span from an environment variable or its default.
+ *
+ * @param raw - Raw env value.
+ * @param fallback - Default value when `raw` is unset.
+ * @param name - Variable name for error reporting.
+ * @param unit - Unit name for error reporting.
+ * @returns The parsed positive number.
+ * @throws {Error} When not a positive finite number.
+ */
+function positiveSpan_parse(raw: string | undefined, fallback: number, name: string, unit: string): number {
+  const text: string = raw ?? String(fallback);
+  const value: number = Number(text);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} is not a span of ${unit}: ${text}`);
+  }
+  return value;
+}
+
+/**
+ * Parses and validates `PORTER_PORT`.
+ *
+ * @param raw - Raw `PORTER_PORT` value.
+ * @returns Validated port number.
+ * @throws {Error} When not a valid TCP port.
+ */
+function port_parse(raw: string | undefined): number {
+  const portText: string = raw ?? String(PORTER_DEFAULT_PORT);
+  const port: number = Number(portText);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`PORTER_PORT is not a port: ${portText}`);
+  }
+  return port;
+}
+
+/**
+ * Validates that `PORTER_SECRET`, when provided, is at least 20 characters long.
+ *
+ * @param raw - Raw `PORTER_SECRET` value.
+ * @throws {Error} When `raw` is shorter than 20 characters.
+ */
+function secret_validate(raw: string | undefined): void {
+  if (raw !== undefined && raw.length < 20) {
+    throw new Error('PORTER_SECRET is too short: give at least 20 characters, or none to have one made up per start');
+  }
+}
+
+/**
+ * Resolves the cookie signing secret from validated `PORTER_SECRET` or generates one.
+ *
+ * @param raw - Validated `PORTER_SECRET` value.
+ * @returns The resolved secret and whether it was generated.
+ */
+function secret_resolve(raw: string | undefined): ResolvedSecret {
+  if (raw !== undefined && raw.length >= 20) return { secret: raw, secretGenerated: false };
+  return { secret: randomBytes(32).toString('hex'), secretGenerated: true };
+}
+
+/**
+ * Resolves the berth mode (`local` or `launcher`) from the environment.
+ *
+ * @param env - Process environment.
+ * @returns The resolved berth configuration.
+ * @throws {Error} When `PORTER_BERTHS` or launcher settings are invalid.
+ */
+function berthsConfig_resolve(env: PorterEnv): PorterConfig['berths'] {
+  const berthsMode: string = env.PORTER_BERTHS ?? 'local';
+  if (berthsMode !== 'local' && berthsMode !== 'launcher') throw new Error(`PORTER_BERTHS is local or launcher, not ${berthsMode}`);
+  if (berthsMode === 'local') return { mode: 'local' };
+  const listen: string | undefined = env.PORTER_LAUNCHER;
+  const secretFile: string | undefined = env.PORTER_LAUNCHER_SECRET_FILE;
+  if (!listen || !secretFile) {
+    throw new Error('PORTER_BERTHS=launcher needs PORTER_LAUNCHER (the launcher\'s socket, or 127.0.0.1:<port>) and PORTER_LAUNCHER_SECRET_FILE');
+  }
+  return { mode: 'launcher', listen, secretFile };
+}
+
 /**
  * Resolves the porter's configuration from the environment.
  *
@@ -162,64 +266,35 @@ export function trustedProxies_read(configured: string | undefined): string[] {
  *   or not a URL, or the port is not a number.
  */
 export function porterConfig_resolve(env: PorterEnv, locateChell: () => string = chellEntry_locate): PorterConfig {
-  const cubeUrl: string | undefined = env.PORTER_CUBE_URL;
-  if (cubeUrl === undefined || cubeUrl.length === 0) {
-    throw new Error('PORTER_CUBE_URL is required: the one CUBE this door serves, e.g. https://cube.example.org/api/v1/');
-  }
-  try {
-    new URL(cubeUrl);
-  } catch {
-    throw new Error(`PORTER_CUBE_URL is not a URL: ${cubeUrl}`);
-  }
-  const portText: string = env.PORTER_PORT ?? String(PORTER_DEFAULT_PORT);
-  const port: number = Number(portText);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`PORTER_PORT is not a port: ${portText}`);
-  }
-  const hoursText: string = env.PORTER_COOKIE_HOURS ?? String(PORTER_DEFAULT_COOKIE_HOURS);
-  const cookieHours: number = Number(hoursText);
-  if (!Number.isFinite(cookieHours) || cookieHours <= 0) {
-    throw new Error(`PORTER_COOKIE_HOURS is not a span of hours: ${hoursText}`);
-  }
-  const idleText: string = env.PORTER_IDLE_HOURS ?? String(PORTER_DEFAULT_IDLE_HOURS);
-  const idleHours: number = Number(idleText);
-  if (!Number.isFinite(idleHours) || idleHours <= 0) {
-    throw new Error(`PORTER_IDLE_HOURS is not a span of hours: ${idleText}`);
-  }
-  const daysText: string = env.PORTER_TOKEN_DAYS ?? String(PORTER_DEFAULT_TOKEN_DAYS);
-  const tokenDays: number = Number(daysText);
-  if (!Number.isFinite(tokenDays) || tokenDays <= 0) {
-    throw new Error(`PORTER_TOKEN_DAYS is not a span of days: ${daysText}`);
-  }
+  const cubeUrl: string = cubeUrl_resolve(env.PORTER_CUBE_URL);
+  const port: number = port_parse(env.PORTER_PORT);
+  const cookieHours: number = positiveSpan_parse(env.PORTER_COOKIE_HOURS, PORTER_DEFAULT_COOKIE_HOURS, 'PORTER_COOKIE_HOURS', 'hours');
+  const idleHours: number = positiveSpan_parse(env.PORTER_IDLE_HOURS, PORTER_DEFAULT_IDLE_HOURS, 'PORTER_IDLE_HOURS', 'hours');
+  const tokenDays: number = positiveSpan_parse(env.PORTER_TOKEN_DAYS, PORTER_DEFAULT_TOKEN_DAYS, 'PORTER_TOKEN_DAYS', 'days');
   const stateDir: string = porterStateRoot_resolve(env);
-  // A secret nobody set is made up here: the door still works, but every
-  // browser is asked again when this porter restarts. Said out loud at start.
-  const secretGiven: boolean = env.PORTER_SECRET !== undefined && env.PORTER_SECRET.length >= 20;
-  if (env.PORTER_SECRET !== undefined && !secretGiven) {
-    throw new Error('PORTER_SECRET is too short: give at least 20 characters, or none to have one made up per start');
-  }
-  // Berths are a deployment's choice, off unless it says: a porter on a workstation starts sessions beside itself.
-  const berthsMode: string = env.PORTER_BERTHS ?? 'local';
-  if (berthsMode !== 'local' && berthsMode !== 'launcher') throw new Error(`PORTER_BERTHS is local or launcher, not ${berthsMode}`);
-  if (berthsMode === 'launcher' && (env.PORTER_LAUNCHER === undefined || env.PORTER_LAUNCHER === '' || env.PORTER_LAUNCHER_SECRET_FILE === undefined || env.PORTER_LAUNCHER_SECRET_FILE === '')) {
-    throw new Error('PORTER_BERTHS=launcher needs PORTER_LAUNCHER (the launcher\'s socket, or 127.0.0.1:<port>) and PORTER_LAUNCHER_SECRET_FILE');
-  }
+  secret_validate(env.PORTER_SECRET);
+  const berths: PorterConfig['berths'] = berthsConfig_resolve(env);
+  const host: string = env.PORTER_HOST ?? '127.0.0.1';
+  const origins: DoorOrigins = doorOrigins_resolve(env.PORTER_PUBLIC_ORIGIN, port);
+  const trustedProxies: string[] = trustedProxies_read(env.PORTER_TRUSTED_PROXIES);
+  const chellEntry: string = env.PORTER_CHELL ?? locateChell();
+  const { secret, secretGenerated } = secret_resolve(env.PORTER_SECRET);
   return {
-    cubeUrl: cubeUrl.endsWith('/') ? cubeUrl : `${cubeUrl}/`,
+    cubeUrl,
     stateDir,
-    host: env.PORTER_HOST ?? '127.0.0.1',
+    host,
     port,
-    origins: doorOrigins_resolve(env.PORTER_PUBLIC_ORIGIN, port),
-    trustedProxies: trustedProxies_read(env.PORTER_TRUSTED_PROXIES),
-    chellEntry: env.PORTER_CHELL ?? locateChell(),
-    secret: secretGiven ? (env.PORTER_SECRET as string) : randomBytes(32).toString('hex'),
-    secretGenerated: !secretGiven,
+    origins,
+    trustedProxies,
+    chellEntry,
+    secret,
+    secretGenerated,
     cookieHours,
     idleHours,
     tokenDays,
     // Beside the session directories, which the adopt scan skips as a file.
     tokensFile: porterTokensFile_resolve(env),
-    soundsDir: env.PORTER_SOUNDS_DIR !== undefined && env.PORTER_SOUNDS_DIR.length > 0 ? env.PORTER_SOUNDS_DIR : null,
-    berths: berthsMode === 'launcher' ? { mode: 'launcher', listen: env.PORTER_LAUNCHER as string, secretFile: env.PORTER_LAUNCHER_SECRET_FILE as string } : { mode: 'local' },
+    soundsDir: env.PORTER_SOUNDS_DIR ? env.PORTER_SOUNDS_DIR : null,
+    berths,
   };
 }

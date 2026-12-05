@@ -100,8 +100,171 @@ function word_quote(value: string, typed: string): string {
   return /['"\\]/.test(typed) ? arg_quote(value) : word_write(value);
 }
 
+/** A span of the input line to replace with its redacted text. */
+interface RedactSwap {
+  /** Start character offset. */
+  start: number;
+  /** End character offset. */
+  end: number;
+  /** Replacement text. */
+  text: string;
+}
+
 /**
- * A line as the history keeps it: every secret's place marked, the whole
+ * Tests whether `value` is an ambiguous combined short flag containing `p` or `c` (other than `-pVALUE`).
+ *
+ * @param first - True when `value` is the command verb.
+ * @param passwordVerb - True when the command verb accepts `-p`.
+ * @param value - Word text.
+ * @returns True when the flag is an ambiguous combined short flag.
+ */
+function ambiguousShortFlag_is(first: boolean, passwordVerb: boolean, value: string): boolean {
+  return !first && passwordVerb && !value.startsWith('--') && value.length > 2 && /^-[A-Za-z]*[pc]/.test(value);
+}
+
+/**
+ * Tests whether `value` is `-c` or `--command` (standalone or `=`) on a `chell` invocation.
+ *
+ * @param verb - Current command verb.
+ * @param value - Word text.
+ * @returns True when the word is a `chell` command carrier flag.
+ */
+function chellCommandOption_is(verb: string, value: string): boolean {
+  if (verb !== 'chell') return false;
+  return COMMAND_OPTIONS.includes(value) || COMMAND_OPTIONS.some((option: string): boolean => value.startsWith(`${option}=`));
+}
+
+/**
+ * Redacts an inline secret option (`--password=x`, `-pVALUE`) if `piece` carries one.
+ *
+ * @param piece - Scanned word piece.
+ * @param first - True when `piece` is the command verb.
+ * @param passwordVerb - True when the command verb accepts `-p`.
+ * @param secrets - Secret option names for `verb`.
+ * @returns The replacement swap, or null.
+ */
+function inlineSecret_swap(piece: LinePiece, first: boolean, passwordVerb: boolean, secrets: ReadonlyArray<string>): RedactSwap | null {
+  const inline: string | undefined = secrets.find((option: string): boolean => piece.value.startsWith(`${option}=`));
+  if (inline !== undefined) return { start: piece.start, end: piece.end, text: `${inline}=${REDACTED_WORD}` };
+  // Commander takes a short option's value attached to it: `-pVALUE` is `-p VALUE`.
+  if (!first && passwordVerb && /^-p./.test(piece.value)) return { start: piece.start, end: piece.end, text: `-p${REDACTED_WORD}` };
+  return null;
+}
+
+/**
+ * Evaluates a `chell -c "<line>"` option and returns whether to refuse the outer line, any swap, and whether `next` was consumed.
+ *
+ * @param piece - Current flag or `flag=value` piece.
+ * @param next - Following piece on the line.
+ * @returns Evaluation outcome for the carrier option.
+ */
+function chellCommandCarrier_evaluate(
+  piece: LinePiece,
+  next: LinePiece | undefined,
+): { /** True when the inner line must not be kept. */ refuse: boolean; /** Redaction swap, if any. */ swap: RedactSwap | null; /** True when `next` was consumed. */ consumeNext: boolean } {
+  const attached: string | undefined = COMMAND_OPTIONS.find((option: string): boolean => piece.value.startsWith(`${option}=`));
+  const carrier: LinePiece | undefined = attached !== undefined ? piece : (next?.kind === 'word' ? next : undefined);
+  if (carrier === undefined) return { refuse: false, swap: null, consumeNext: false };
+  const inner: string = attached !== undefined ? piece.value.slice(attached.length + 1) : carrier.value;
+  const innerKept: string | null = historyLine_redact(inner);
+  if (innerKept === null) return { refuse: true, swap: null, consumeNext: false };
+  const prefix: string = attached !== undefined ? `${attached}=` : '';
+  const swap: RedactSwap | null = innerKept !== inner
+    ? { start: carrier.start, end: carrier.end, text: `${prefix}'${innerKept.replace(/'/g, `'\\''`)}'` }
+    : null;
+  return { refuse: false, swap, consumeNext: attached === undefined };
+}
+
+/**
+ * Redacts credentials embedded in a URL or `token=` query parameter within `piece`.
+ *
+ * @param piece - Scanned word piece.
+ * @param first - True when `piece` is the command verb.
+ * @param passwordVerb - True when the command verb accepts bare `user:pw@host`.
+ * @param line - Full input line.
+ * @returns The replacement swap, or null.
+ */
+function addressSecret_swap(piece: LinePiece, first: boolean, passwordVerb: boolean, line: string): RedactSwap | null {
+  const address: RegExpExecArray | null = first
+    ? null
+    : SCHEME_FIRST.exec(piece.value) ?? USER_FIRST.exec(piece.value) ?? (passwordVerb ? BARE.exec(piece.value) : null);
+  let kept: string = address !== null ? `${address[1]}:${REDACTED}@${address[3]}` : piece.value;
+  kept = kept.replace(/((?:^|[?&])token=)[^&]+/g, (_whole: string, lead: string): string => `${lead}${REDACTED}`);
+  return kept !== piece.value ? { start: piece.start, end: piece.end, text: word_quote(kept, line.slice(piece.start, piece.end)) } : null;
+}
+
+/**
+ * Applies `swaps` in reverse order to `line`.
+ *
+ * @param line - Original input line.
+ * @param swaps - Replacements in ascending offset order.
+ * @returns The redacted line.
+ */
+function swaps_apply(line: string, swaps: RedactSwap[]): string {
+  let out: string = line;
+  for (const swap of swaps.reverse()) out = `${out.slice(0, swap.start)}${swap.text}${out.slice(swap.end)}`;
+  return out;
+}
+
+/**
+ * Advances the current command verb when `piece` starts or resets a command segment.
+ *
+ * @param verb - Current verb or null at segment start.
+ * @param piece - Current scanned piece.
+ * @returns Updated verb and whether `piece` was the verb word.
+ */
+function segmentVerb_advance(verb: string | null, piece: LinePiece): { /** Active verb or null. */ verb: string | null; /** True when `piece` is the verb word. */ first: boolean } {
+  if (piece.kind === 'op') return { verb: null, first: false };
+  if (verb !== null) return { verb, first: false };
+  if (piece.value === '!') return { verb: null, first: false };
+  return { verb: piece.value.replace(/^!/, '').split('/').pop() ?? '', first: true };
+}
+
+/** Outcome of evaluating one word piece in `historyLine_redact`. */
+interface PieceRedactStep {
+  /** True when the entire line must be refused. */
+  refuse: boolean;
+  /** Redaction swap for this piece or its consumed argument, if any. */
+  swap: RedactSwap | null;
+  /** True when `next` was consumed as the option's argument. */
+  consumeNext: boolean;
+}
+
+/**
+ * Evaluates a single piece inside an active command segment.
+ *
+ * @param verb - Active command verb.
+ * @param first - True when `piece` is the verb word.
+ * @param piece - Current scanned piece.
+ * @param next - Following scanned piece.
+ * @param line - Full input line.
+ * @returns The redaction outcome and whether `next` was consumed.
+ */
+function commandPiece_evaluate(
+  verb: string,
+  first: boolean,
+  piece: LinePiece,
+  next: LinePiece | undefined,
+  line: string,
+): PieceRedactStep {
+  const passwordVerb: boolean = PASSWORD_VERBS.includes(verb);
+  const secrets: ReadonlyArray<string> = secretOptions_list(verb);
+  if (secrets.includes(piece.value)) {
+    const swap: RedactSwap | null = next?.kind === 'word' ? { start: next.start, end: next.end, text: REDACTED_WORD } : null;
+    return { refuse: false, swap, consumeNext: swap !== null };
+  }
+  const inlineSwap: RedactSwap | null = inlineSecret_swap(piece, first, passwordVerb, secrets);
+  if (inlineSwap !== null) return { refuse: false, swap: inlineSwap, consumeNext: false };
+  if (ambiguousShortFlag_is(first, passwordVerb, piece.value)) return { refuse: true, swap: null, consumeNext: false };
+  if (chellCommandOption_is(verb, piece.value)) {
+    return chellCommandCarrier_evaluate(piece, next);
+  }
+  return { refuse: false, swap: addressSecret_swap(piece, first, passwordVerb, line), consumeNext: false };
+}
+
+/**
+ * Returns the line as the history keeps it: every password and every token
+ * replaced by `'***'`, or null when the line cannot be shown to have its
  * secret gone, whatever quoting it was typed in.
  *
  * The line is read as shell words, so a secret is the whole word after its
@@ -141,62 +304,19 @@ export function historyLine_redact(line: string): string | null {
   const pieces: LinePiece[] | null = line_scan(line);
   // A line that cannot be read into words cannot be shown to hold no secret: it is not kept.
   if (pieces === null) return null;
-  /** Replacements, each a span of the line and what stands there instead. */
-  const swaps: Array<{ start: number; end: number; text: string }> = [];
+  const swaps: RedactSwap[] = [];
   let verb: string | null = null;
   for (let at: number = 0; at < pieces.length; at++) {
     const piece: LinePiece = pieces[at] as LinePiece;
-    if (piece.kind === 'op') { verb = null; continue; }
-    // The host-shell mark may stand alone before its command (`! chell …`): the verb is the word after it.
-    if (verb === null && piece.value === '!') continue;
-    const first: boolean = verb === null;
-    if (verb === null) verb = (piece.value.replace(/^!/, '').split('/').pop() ?? '');
-    const passwordVerb: boolean = PASSWORD_VERBS.includes(verb);
-    const next: LinePiece | undefined = pieces[at + 1];
-    const secrets: ReadonlyArray<string> = secretOptions_list(verb);
-    const takesNext: boolean = secrets.includes(piece.value);
-    if (takesNext) {
-      if (next !== undefined && next.kind === 'word') { swaps.push({ start: next.start, end: next.end, text: REDACTED_WORD }); at++; }
-      continue;
-    }
-    const inline: string | undefined = secrets.find((option: string): boolean => piece.value.startsWith(`${option}=`));
-    if (inline !== undefined) {
-      swaps.push({ start: piece.start, end: piece.end, text: `${inline}=${REDACTED_WORD}` });
-      continue;
-    }
-    // Commander takes a short option's value attached to it: `-pVALUE` is `-p VALUE`.
-    if (!first && passwordVerb && /^-p./.test(piece.value)) {
-      swaps.push({ start: piece.start, end: piece.end, text: `-p${REDACTED_WORD}` });
-      continue;
-    }
-    // Any other run of single-dash letters on such a command that holds a `p` or a `c` may carry a
-    // password, or a whole line with one in it, attached or as its next word (`-ep x`, `-cLINE`). Which
-    // letter takes what is the command's to say, not this reader's to guess: the entry is not kept.
-    // The run is read off the front of the word, whatever follows it: `-c` with its line attached begins `-c `.
-    if (!first && passwordVerb && !piece.value.startsWith('--') && piece.value.length > 2 && /^-[A-Za-z]*[pc]/.test(piece.value)) return null;
-    // `chell -c "<line>"` carries a whole line of this shell's own: it is kept as that line would be, or the
-    // entry is not kept at all when that line would not be.
-    if (verb === 'chell' && (COMMAND_OPTIONS.includes(piece.value) || COMMAND_OPTIONS.some((option: string): boolean => piece.value.startsWith(`${option}=`)))) {
-      const attached: string | undefined = COMMAND_OPTIONS.find((option: string): boolean => piece.value.startsWith(`${option}=`));
-      const carrier: LinePiece | undefined = attached !== undefined ? piece : (next !== undefined && next.kind === 'word' ? next : undefined);
-      if (carrier === undefined) continue;
-      const inner: string = attached !== undefined ? piece.value.slice(attached.length + 1) : carrier.value;
-      const innerKept: string | null = historyLine_redact(inner);
-      if (innerKept === null) return null;
-      if (innerKept !== inner) swaps.push({ start: carrier.start, end: carrier.end, text: `${attached !== undefined ? `${attached}=` : ''}'${innerKept.replace(/'/g, `'\\''`)}'` });
-      if (attached === undefined) at++;
-      continue;
-    }
-    // An address is no verb, but a `token=` is a token wherever it stands: an unquoted address is cut at its
-    // `&` like any line, and what follows the cut heads a command of its own.
-    const address: RegExpExecArray | null = first ? null : SCHEME_FIRST.exec(piece.value) ?? USER_FIRST.exec(piece.value) ?? (passwordVerb ? BARE.exec(piece.value) : null);
-    let kept: string = address !== null ? `${address[1]}:${REDACTED}@${address[3]}` : piece.value;
-    kept = kept.replace(/((?:^|[?&])token=)[^&]+/g, (_whole: string, lead: string): string => `${lead}${REDACTED}`);
-    if (kept !== piece.value) swaps.push({ start: piece.start, end: piece.end, text: word_quote(kept, line.slice(piece.start, piece.end)) });
+    const step = segmentVerb_advance(verb, piece);
+    verb = step.verb;
+    if (verb === null) continue;
+    const evaluated: PieceRedactStep = commandPiece_evaluate(verb, step.first, piece, pieces[at + 1], line);
+    if (evaluated.refuse) return null;
+    if (evaluated.swap !== null) swaps.push(evaluated.swap);
+    if (evaluated.consumeNext) at++;
   }
-  let out: string = line;
-  for (const swap of swaps.reverse()) out = `${out.slice(0, swap.start)}${swap.text}${out.slice(swap.end)}`;
-  return out;
+  return swaps_apply(line, swaps);
 }
 
 /**
@@ -253,6 +373,31 @@ async function ownFolder_secure(folder: string): Promise<void> {
 }
 
 /**
+ * Wraps a non-privacy error with `messagePrefix` into a `HistoryPrivacyError`.
+ *
+ * @param error - Thrown error.
+ * @param messagePrefix - Prefix describing the failed operation.
+ * @returns A `HistoryPrivacyError` instance.
+ */
+function historyPrivacyError_wrap(error: unknown, messagePrefix: string): HistoryPrivacyError {
+  if (error instanceof HistoryPrivacyError) return error;
+  return new HistoryPrivacyError(`${messagePrefix}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+/**
+ * Verifies that `stat` is a regular file owned by the current user.
+ *
+ * @param stat - File stats from the open handle.
+ * @param file - History file path.
+ * @throws {HistoryPrivacyError} When not a regular file owned by the current user.
+ */
+function regularFileOwnership_verify(stat: fs.Stats, file: string): void {
+  if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+    throw new HistoryPrivacyError(`${file} is not a file of this user's own`);
+  }
+}
+
+/**
  * Opens the history file and shows, through that open file, that it is a
  * regular file of this user's that nobody else can read, making it so
  * first if it was looser. A link is not followed, and the open does not
@@ -270,14 +415,12 @@ async function history_open(place: HistoryPlace, flags: number): Promise<fs.prom
     if (place.ownFolder) await ownFolder_secure(path.dirname(place.file));
     handle = await fs.promises.open(place.file, flags | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, HISTORY_FILE_MODE);
   } catch (error: unknown) {
-    throw error instanceof HistoryPrivacyError ? error : new HistoryPrivacyError(`${place.file} could not be opened privately: ${error instanceof Error ? error.message : String(error)}`);
+    throw historyPrivacyError_wrap(error, `${place.file} could not be opened privately`);
   }
   try {
     let stat: fs.Stats = await handle.stat();
     // What it is and whose, before its mode is touched.
-    if (!stat.isFile() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
-      throw new HistoryPrivacyError(`${place.file} is not a file of this user's own`);
-    }
+    regularFileOwnership_verify(stat, place.file);
     if ((stat.mode & OTHERS_MASK) !== 0) {
       await handle.chmod(HISTORY_FILE_MODE);
       stat = await handle.stat();
@@ -286,7 +429,7 @@ async function history_open(place: HistoryPlace, flags: number): Promise<fs.prom
     return handle;
   } catch (error: unknown) {
     await handle.close();
-    throw error instanceof HistoryPrivacyError ? error : new HistoryPrivacyError(`${place.file} could not be made private: ${error instanceof Error ? error.message : String(error)}`);
+    throw historyPrivacyError_wrap(error, `${place.file} could not be made private`);
   }
 }
 

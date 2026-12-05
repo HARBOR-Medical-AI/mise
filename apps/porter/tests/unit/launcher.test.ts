@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 import { berthKey_compute, identity_normalise } from '@fnndsc/calypso/berth';
 import { berthCapacity_derive, profileFloor_get } from '@fnndsc/menu';
 import type { DockerAnswer, DockerApi, ExecAnswer, LogFollow, LogLineSink } from '../../src/launcher/docker.js';
@@ -1394,5 +1394,155 @@ describe('a door that starts berths and the cloud session', () => {
   it('says it cannot start one, so the switch refuses before the cookie moves', () => {
     const host: LauncherHost = new LauncherHost({ listen: '127.0.0.1:1', secret: 'unused' }, async (): Promise<number> => 7);
     expect(host.stratus_refusal()).toMatch(/a cloud session is not offered/);
+  });
+
+  it('launcherServer_create refuses malformed start/stop bodies and reports unexpected errors as 500', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'launcher-srv-'));
+    const sock = join(dir, 'srv.sock');
+    const logs: string[] = [];
+    let failMode: 'none' | 'error' | 'string' | 'null-url' = 'none';
+    const stubLauncher = {
+      start: async () => {
+        if (failMode === 'error') throw new Error('engine exploded');
+        if (failMode === 'string') throw 'raw failure';
+        return { identity: ANA, user: 'ana', state: 'running' as const, url: failMode === 'null-url' ? null : 'ws://127.0.0.1:1', token: 't', container: 'c', cohort: 'none' as const };
+      },
+      stop: async () => true,
+      status: async () => [],
+      capacity_get: async () => 2,
+      access_read: async () => [],
+    } as unknown as BerthLauncher;
+    const srv = launcherServer_create(stubLauncher, SECRET, (l: string): void => { logs.push(l); });
+    await new Promise<void>((resolve) => { srv.listen(sock, resolve); });
+    try {
+      const reach = { listen: sock, secret: SECRET };
+      expect((await launcher_call(reach, 'POST', '/berths/start', { user: '' })).status).toBe(400);
+      expect((await launcher_call(reach, 'POST', '/berths/stop', { user: '' })).status).toBe(400);
+      failMode = 'null-url';
+      expect((await launcher_call(reach, 'POST', '/berths/start', { user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't' })).status).toBe(200);
+      expect(logs).toContain('ana: berth running at ? (cohort none)');
+      failMode = 'error';
+      const err500 = await launcher_call(reach, 'POST', '/berths/start', { user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't' });
+      expect(err500).toEqual({ status: 500, body: { error: 'engine exploded' } });
+      failMode = 'string';
+      const str500 = await launcher_call(reach, 'POST', '/berths/start', { user: 'ana', uid: 7, gid: 7, cubeUrl: CUBE, token: 't' });
+      expect(str500).toEqual({ status: 500, body: { error: 'raw failure' } });
+    } finally {
+      await new Promise<void>((resolve) => { srv.close(() => resolve()); });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('launcher_start validates environment and starts on unix socket or loopback', async () => {
+    const { fileURLToPath } = await import('node:url');
+    const { chmodSync, existsSync } = await import('node:fs');
+    const { spawnSync } = await import('node:child_process');
+    const MAIN_SRC: string = fileURLToPath(new URL('../../src/launcher/main.ts', import.meta.url));
+    const MAIN_DIST: string = fileURLToPath(new URL('../../dist/launcher/main.js', import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), 'lmain-'));
+    const secretFile = join(dir, 'secret');
+    writeFileSync(secretFile, SECRET, { mode: 0o600 });
+    chmodSync(secretFile, 0o600);
+    const policyFile = join(dir, 'policy.json');
+    writeFileSync(policyFile, JSON.stringify({ cpus: 2, memoryGib: 4, pids: 128, holds: 1 }));
+
+    const spawnMain = (env: NodeJS.ProcessEnv): { status: number | null; stdout: string; stderr: string } => {
+      const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const k of Object.keys(cleanEnv)) if (k.startsWith('BERTH_')) delete cleanEnv[k];
+      const r = spawnSync(process.execPath, [MAIN_DIST], {
+        env: { ...cleanEnv, ...env },
+        encoding: 'utf8',
+      });
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+
+    const runMain = async (env: NodeJS.ProcessEnv, stopAfterStart: boolean = true): Promise<{ logs: string[]; errs: string[]; exitCode: number | null }> => {
+      const savedArgv = process.argv;
+      const savedEnv = { ...process.env };
+      const sigintBefore = process.listeners('SIGINT');
+      const sigtermBefore = process.listeners('SIGTERM');
+      const logs: string[] = [];
+      const errs: string[] = [];
+      let exitCode: number | null = null;
+      const logSpy = jest.spyOn(console, 'log').mockImplementation((l?: unknown): void => { logs.push(String(l)); });
+      const errSpy = jest.spyOn(console, 'error').mockImplementation((l?: unknown): void => { errs.push(String(l)); });
+      const exitSpy = jest.spyOn(process, 'exit').mockImplementation(((code?: string | number | null): never => {
+        exitCode = typeof code === 'number' ? code : 0;
+        return undefined as never;
+      }) as typeof process.exit);
+      process.argv = ['node', MAIN_SRC];
+      for (const k of Object.keys(process.env)) if (k.startsWith('BERTH_')) delete process.env[k];
+      Object.assign(process.env, env);
+      try {
+        jest.resetModules();
+        jest.unstable_mockModule('../../src/launcher/docker.js', () => ({
+          DockerLogLines,
+          dockerStream_demux,
+          DockerSocket: class {
+            async call(method: string, path: string): Promise<DockerAnswer> {
+              if (method === 'GET' && path === '/info') return { status: 200, body: { NCPU: 8, MemTotal: 16 * 1024 ** 3 } };
+              if (method === 'GET' && path.startsWith('/containers/json')) return { status: 200, body: [] };
+              if (method === 'GET' && path === '/networks') return { status: 200, body: [] };
+              return { status: 200, body: {} };
+            }
+          },
+        }));
+        await import('../../src/launcher/main.js');
+        await new Promise((r) => setTimeout(r, 40));
+        if (stopAfterStart && exitCode === null) {
+          const added = process.listeners('SIGTERM').find((l) => !sigtermBefore.includes(l));
+          added?.('SIGTERM');
+        }
+      } finally {
+        process.argv = savedArgv;
+        for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+        Object.assign(process.env, savedEnv);
+        for (const l of process.listeners('SIGINT')) if (!sigintBefore.includes(l)) process.removeListener('SIGINT', l);
+        for (const l of process.listeners('SIGTERM')) if (!sigtermBefore.includes(l)) process.removeListener('SIGTERM', l);
+        logSpy.mockRestore();
+        errSpy.mockRestore();
+        exitSpy.mockRestore();
+      }
+      return { logs, errs, exitCode };
+    };
+
+    try {
+      const noSecret = spawnMain({ BERTH_LAUNCHER_LISTEN: join(dir, 's.sock') });
+      expect(noSecret.status).toBe(1);
+      expect(noSecret.stderr).toContain('secret file is required');
+
+      const noListen = spawnMain({ BERTH_LAUNCHER_SECRET_FILE: secretFile });
+      expect(noListen.status).toBe(1);
+      expect(noListen.stderr).toContain('BERTH_LAUNCHER_LISTEN is required');
+
+      const tooLong = spawnMain({ BERTH_LAUNCHER_SECRET_FILE: secretFile, BERTH_LAUNCHER_LISTEN: join(dir, 'a'.repeat(110)) });
+      expect(tooLong.status).toBe(1);
+      expect(tooLong.stderr).toContain('longer than 100 bytes');
+
+      const staleSock = join(dir, 'run.sock');
+      writeFileSync(staleSock, 'stale');
+      expect(existsSync(staleSock)).toBe(true);
+      const startedSock = await runMain({
+        BERTH_LAUNCHER_SECRET_FILE: secretFile,
+        BERTH_LAUNCHER_LISTEN: staleSock,
+        BERTH_POLICY_FILE: policyFile,
+        BERTH_PORTER_CONTAINER: 'porter-c',
+        BERTH_PROFILE: 'minimal',
+        BERTH_CUBE_HOST: 'cube.local',
+      });
+      expect(startedSock.exitCode).toBe(0);
+      expect(startedSock.logs.join('\n')).toContain('BERTH LAUNCHER on');
+      expect(startedSock.logs.join('\n')).toContain('(porter-c)');
+      expect(startedSock.logs.join('\n')).toContain('at most 1');
+
+      const startedTcp = await runMain({
+        BERTH_LAUNCHER_SECRET_FILE: secretFile,
+        BERTH_LAUNCHER_LISTEN: '127.0.0.1:0',
+      });
+      expect(startedTcp.exitCode).toBe(0);
+      expect(startedTcp.logs.join('\n')).toContain('(on the host)');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

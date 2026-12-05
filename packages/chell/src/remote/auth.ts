@@ -80,6 +80,45 @@ const AUTH_USAGE: string = [
 ].join('\n');
 
 /**
+ * Maps a value-taking flag to its `AuthAsk` key.
+ *
+ * @param word - The CLI flag token.
+ * @returns The matching `AuthAsk` property key, if any.
+ */
+function authValueFlag_key(word: string): 'door' | 'name' | 'user' | 'password' | undefined {
+  if (word === '--door') return 'door';
+  if (word === '--name') return 'name';
+  if (word === '-u' || word === '--user') return 'user';
+  if (word === '-p' || word === '--password') return 'password';
+  return undefined;
+}
+
+const AUTH_BOOL_FLAGS: ReadonlyMap<string, 'withPassword' | 'withToken' | 'insecureDoor' | 'makeDefault'> = new Map([
+  ['--with-password', 'withPassword'],
+  ['--with-token', 'withToken'],
+  ['--insecure-door', 'insecureDoor'],
+  ['--default', 'makeDefault'],
+]);
+
+const AUTH_VERBS: ReadonlySet<string> = new Set(['login', 'status', 'logout', 'token', 'tokens']);
+
+/**
+ * Validates post-parse flag combinations on `ask`.
+ *
+ * @param ask - Partially validated `AuthAsk`.
+ * @returns The validated `AuthAsk` or a refusal.
+ */
+function authAsk_validate(ask: AuthAsk): AuthAsk | { /** Refusal message. */ refusal: string } {
+  if (ask.withPassword && ask.withToken) {
+    return { refusal: 'auth login: --with-password and --with-token are two ways in; pick one' };
+  }
+  if (ask.verb === 'token' && ask.name === undefined) {
+    return { refusal: 'auth token: --name <name> is required; the name is what the token is for (e.g. "cron on titan")' };
+  }
+  return ask;
+}
+
+/**
  * Reads the words after `auth`.
  *
  * @param words - `process.argv` after `auth`.
@@ -88,37 +127,26 @@ const AUTH_USAGE: string = [
 export function authArgs_parse(words: ReadonlyArray<string>): AuthAsk | { refusal: string } {
   const [verb, ...rest] = words;
   if (verb === undefined || verb === '--help' || verb === '-h') return { refusal: AUTH_USAGE };
-  if (!['login', 'status', 'logout', 'token', 'tokens'].includes(verb)) return { refusal: `auth: unknown verb '${verb}'\n${AUTH_USAGE}` };
+  if (!AUTH_VERBS.has(verb)) return { refusal: `auth: unknown verb '${verb}'\n${AUTH_USAGE}` };
   const ask: AuthAsk = { verb: verb as AuthVerb };
   for (let i = 0; i < rest.length; i++) {
     const word: string = rest[i] as string;
-    const next = (): string | { refusal: string } => {
+    const valueKey = authValueFlag_key(word);
+    if (valueKey !== undefined) {
       const value: string | undefined = rest[i + 1];
       if (value === undefined || value.startsWith('-')) return { refusal: `auth ${verb}: ${word} wants a value` };
+      ask[valueKey] = value;
       i += 1;
-      return value;
-    };
-    const take = (key: 'door' | 'name' | 'user' | 'password'): { refusal: string } | null => {
-      const value = next();
-      if (typeof value !== 'string') return value;
-      ask[key] = value;
-      return null;
-    };
-    let refusal: { refusal: string } | null = null;
-    if (word === '--door') refusal = take('door');
-    else if (word === '--name') refusal = take('name');
-    else if (word === '-u' || word === '--user') refusal = take('user');
-    else if (word === '-p' || word === '--password') refusal = take('password');
-    else if (word === '--with-password') ask.withPassword = true;
-    else if (word === '--with-token') ask.withToken = true;
-    else if (word === '--insecure-door') ask.insecureDoor = true;
-    else if (word === '--default') ask.makeDefault = true;
-    else return { refusal: `auth ${verb}: unknown word '${word}'\n${AUTH_USAGE}` };
-    if (refusal !== null) return refusal;
+      continue;
+    }
+    const boolKey = AUTH_BOOL_FLAGS.get(word);
+    if (boolKey !== undefined) {
+      ask[boolKey] = true;
+      continue;
+    }
+    return { refusal: `auth ${verb}: unknown word '${word}'\n${AUTH_USAGE}` };
   }
-  if (ask.withPassword && ask.withToken) return { refusal: 'auth login: --with-password and --with-token are two ways in; pick one' };
-  if (ask.verb === 'token' && ask.name === undefined) return { refusal: 'auth token: --name <name> is required; the name is what the token is for (e.g. "cron on titan")' };
-  return ask;
+  return authAsk_validate(ask);
 }
 
 /** What the verbs need from the world, replaceable in a test. */
@@ -215,34 +243,71 @@ function tokenName_default(user: string, world: AuthWorld): string {
   return `${user}@${world.hostname()}`;
 }
 
+/**
+ * Runs the selected login flow (`token`, `password`, or `browser`) against `door`.
+ *
+ * @param way - Chosen login method.
+ * @param ask - Parsed `auth login` ask.
+ * @param door - Normalized door URL.
+ * @param world - Auth world dependencies.
+ * @returns The minted token grant, or null on failure.
+ */
+async function loginGrant_acquire(
+  way: 'browser' | 'password' | 'token',
+  ask: AuthAsk,
+  door: string,
+  world: AuthWorld,
+): Promise<DoorTokenGrant | null> {
+  if (way === 'token') return byToken_login(door, world);
+  if (way === 'password') return byPassword_login(ask, door, world, ask.name);
+  return byBrowser_login(door, world);
+}
+
+/**
+ * Persists the minted door token file, updates the default door if requested, and announces the result.
+ *
+ * @param grant - Minted token grant.
+ * @param ask - Parsed `auth login` ask.
+ * @param door - Normalized door URL.
+ * @param world - Auth world dependencies.
+ */
+function loginGrant_persistAndAnnounce(grant: DoorTokenGrant, ask: AuthAsk, door: string, world: AuthWorld): void {
+  const insecure: boolean = ask.insecureDoor === true && !door_carriesTokens(door);
+  const file: DoorFile = {
+    door,
+    user: grant.user,
+    name: grant.name,
+    token: grant.token,
+    minted: new Date(world.now()).toISOString(),
+    expires: grant.expires,
+    ...(insecure ? { insecure: true } : {}),
+  };
+  const path: string = doorFile_write(file, world.env);
+  const wasDefault: string | null = doorDefaultOwn_read(world.env);
+  const setAsDefault: boolean = wasDefault === null || ask.makeDefault === true;
+  if (setAsDefault) doorDefault_write(door, world.env);
+  const daysLeftText: string = String(days_until(grant.expires, world.now()));
+  world.say(chalk.green(`[+] Logged in at ${door} as ${grant.user}; token "${grant.name}" dies ${grant.expires.slice(0, 10)} (${daysLeftText} days).`));
+  const defaultNote: string = setAsDefault ? '; this door is now the default: chell and chell -c go through it with no flags' : '';
+  world.say(chalk.gray(`    kept in ${path} (0600)${defaultNote}`));
+  if (wasDefault !== null && !setAsDefault && wasDefault !== door) {
+    world.say(chalk.yellow(`    your default door stays ${wasDefault}: chell and chell -c still go there. Add --default to this login to switch, or use this door directly: chell --remote --door ${door} -c '…'`));
+  }
+}
+
 async function login_run(ask: AuthAsk, door: string, world: AuthWorld): Promise<number> {
   if (!tokenTransport_check(door, ask, world)) return 1;
-  let grant: DoorTokenGrant | null;
   const way: 'browser' | 'password' | 'token' | null = await way_choose(ask, world);
   if (way === null) return 1;
+  let grant: DoorTokenGrant | null;
   try {
-    if (way === 'token') grant = await byToken_login(door, world);
-    else if (way === 'password') grant = await byPassword_login(ask, door, world, ask.name);
-    else grant = await byBrowser_login(door, world);
+    grant = await loginGrant_acquire(way, ask, door, world);
   } catch (error: unknown) {
     world.warn(chalk.red(`[!] The door at ${door} could not be reached: ${doorUnreached_reason(error)}`));
     return 1;
   }
   if (grant === null) return 1;
-  // `--insecure-door` is kept with the door, so the token it was said for
-  // is usable after the login, not only during it.
-  const insecure: boolean = ask.insecureDoor === true && !door_carriesTokens(door);
-  const file: DoorFile = { door, user: grant.user, name: grant.name, token: grant.token, minted: new Date(world.now()).toISOString(), expires: grant.expires, ...(insecure ? { insecure: true } : {}) };
-  const path: string = doorFile_write(file, world.env);
-  const wasDefault: string | null = doorDefaultOwn_read(world.env);
-  if (wasDefault === null || ask.makeDefault === true) doorDefault_write(door, world.env);
-  world.say(chalk.green(`[+] Logged in at ${door} as ${grant.user}; token "${grant.name}" dies ${grant.expires.slice(0, 10)} (${days_until(grant.expires, world.now())} days).`));
-  world.say(chalk.gray(`    kept in ${path} (0600)${(wasDefault === null || ask.makeDefault === true) ? '; this door is now the default: chell and chell -c go through it with no flags' : ''}`));
-  // A login that leaves another door the default says so: `chell -c` goes
-  // through the default, and a silent no here read as "this one is used".
-  if (wasDefault !== null && ask.makeDefault !== true && wasDefault !== door) {
-    world.say(chalk.yellow(`    your default door stays ${wasDefault}: chell and chell -c still go there. Add --default to this login to switch, or use this door directly: chell --remote --door ${door} -c '…'`));
-  }
+  loginGrant_persistAndAnnounce(grant, ask, door, world);
   return 0;
 }
 

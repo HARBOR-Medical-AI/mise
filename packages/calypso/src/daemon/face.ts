@@ -335,6 +335,27 @@ function writes_restore(): void {
 }
 
 /**
+ * Advances `current.tick` and `current.frameIndex` for the next painted frame.
+ *
+ * @param current - Active face state.
+ * @param telemetry - Latest daemon telemetry snapshot.
+ */
+function frameState_advance(current: NonNullable<typeof state>, telemetry: FaceTelemetry | null): void {
+  if (telemetry !== null && telemetry.sessions !== current.lastSessions) {
+    current.flareUntil = Date.now() + FLARE_MS;
+    current.lastSessions = telemetry.sessions;
+  }
+  const quickened: boolean = (telemetry?.busy ?? false) || Date.now() < current.flareUntil;
+  current.tick += 1;
+  if (current.phase === 'boot') {
+    // Booting is frenetic: the pulse races while the machine comes up.
+    current.frameIndex += 2;
+  } else if (quickened || current.tick % AMBIENT_STRIDE === 0) {
+    current.frameIndex += 1;
+  }
+}
+
+/**
  * Paints one frame: home the cursor, draw every composed line with a
  * clear-to-end, then clear everything below. No full-screen erase per frame,
  * so the repaint never flickers.
@@ -342,20 +363,7 @@ function writes_restore(): void {
 function frame_paint(): void {
   if (state === null) return;
   const telemetry: FaceTelemetry | null = state.options.telemetry_get?.() ?? null;
-
-  if (telemetry !== null && telemetry.sessions !== state.lastSessions) {
-    state.flareUntil = Date.now() + FLARE_MS;
-    state.lastSessions = telemetry.sessions;
-  }
-  const quickened: boolean = (telemetry?.busy ?? false) || Date.now() < state.flareUntil;
-  state.tick += 1;
-  if (state.phase === 'boot') {
-    // Booting is frenetic: the pulse races while the machine comes up.
-    state.frameIndex += 2;
-  } else if (quickened || state.tick % AMBIENT_STRIDE === 0) {
-    state.frameIndex += 1;
-  }
-
+  frameState_advance(state, telemetry);
   const lines: string[] = face_frameCompose({
     rows: process.stdout.rows || 24,
     columns: process.stdout.columns || 80,

@@ -322,6 +322,21 @@ describe('face runtime', () => {
     expect(busyFrames).toBeGreaterThan(0);
   });
 
+  it('flares when session count changes, falls back on 0x0 terminal dimensions, and paints hostControl', () => {
+    let sessions: number = 0;
+    Object.defineProperty(process.stdout, 'rows', { value: 0, configurable: true });
+    Object.defineProperty(process.stdout, 'columns', { value: 0, configurable: true });
+    face_start({
+      info: [],
+      hostControl: { tiers: 'shell', exposedOn: '0.0.0.0' },
+      telemetry_get: (): FaceTelemetry => ({ sessions, busy: false, jobs: 0, feeds: 0 }),
+    });
+    sessions = 1;
+    jest.advanceTimersByTime(200);
+    expect(written.join('')).toContain('HOST CONTROL: SHELL');
+    expect(written.join('')).toContain('HOST CONTROL EXPOSED ON 0.0.0.0');
+  });
+
   it('stops cleanly: buffer left, raw mode off, writes restored', () => {
     face_start({ info: [] });
     face_stop();

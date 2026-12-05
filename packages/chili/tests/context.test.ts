@@ -137,4 +137,59 @@ describe('context command', () => {
     expect(output).toContain('Not set');
     logSpy.mockRestore();
   });
+
+  it('displays individual context fields, fallback Hint when no flags given, and Not set when empty', async () => {
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+    Object.assign(chrisContext.singleContext, { pacsserver: 'PACS1' });
+
+    const p1 = new Command();
+    await contextCommand_setup(p1);
+    await p1.parseAsync([
+      'node', 'chili', 'context', 'get',
+      '--ChRISurl', '--ChRISuser', '--ChRISfolder', '--ChRISfeed', '--ChRISplugin', '--pacsserver',
+    ]);
+    const out1: string = logSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(out1).toContain('ChRIS URL: http://localhost:8000/api/v1/');
+    expect(out1).toContain('ChRIS User: testuser');
+    expect(out1).toContain('ChRIS Folder: /home/testuser/feeds');
+    expect(out1).toContain('ChRIS Feed: 1');
+    expect(out1).toContain('ChRIS Plugin: pl-dircopy');
+    expect(out1).toContain('PACS Server: PACS1');
+
+    logSpy.mockClear();
+    const p2 = new Command();
+    await contextCommand_setup(p2);
+    await p2.parseAsync(['node', 'chili', 'context', 'get']);
+    expect(logSpy.mock.calls.map((c) => c.join(' ')).join('\n')).toContain('No specific context requested');
+
+    const saved = { ...chrisContext.singleContext };
+    Object.assign(chrisContext.singleContext, { URL: '', user: '', folder: '', feed: '', plugin: '', pacsserver: '' });
+    try {
+      logSpy.mockClear();
+      const p3 = new Command();
+      await contextCommand_setup(p3);
+      await p3.parseAsync([
+        'node', 'chili', 'context', 'get',
+        '--ChRISurl', '--ChRISuser', '--ChRISfolder', '--ChRISfeed', '--ChRISplugin', '--pacsserver',
+      ]);
+      const out3: string = logSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(out3).toContain('ChRIS URL: Not set');
+      expect(out3).toContain('ChRIS User: Not set');
+      expect(out3).toContain('ChRIS Folder: Not set');
+      expect(out3).toContain('ChRIS Feed: Not set');
+      expect(out3).toContain('ChRIS Plugin: Not set');
+      expect(out3).toContain('PACS Server: Not set');
+
+      const { screen } = require('../src/screen/screen.js');
+      const tableSpy = jest.spyOn(screen, 'table_output').mockImplementation(() => 'empty table');
+      const p4 = new Command();
+      await contextCommand_setup(p4);
+      await p4.parseAsync(['node', 'chili', 'context', 'get', '--full']);
+      expect(tableSpy).toHaveBeenCalled();
+      tableSpy.mockRestore();
+    } finally {
+      Object.assign(chrisContext.singleContext, saved);
+      logSpy.mockRestore();
+    }
+  });
 });

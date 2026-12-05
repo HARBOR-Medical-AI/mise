@@ -59,8 +59,15 @@ describe('authArgs_parse', () => {
   it('reads each verb and its words, and refuses by name', () => {
     expect(authArgs_parse(['login'])).toEqual({ verb: 'login' });
     expect(authArgs_parse(['login', '--door', 'https://t/', '--with-token', '--default', '--insecure-door'])).toEqual({ verb: 'login', door: 'https://t/', withToken: true, makeDefault: true, insecureDoor: true });
+    expect(authArgs_parse(['login', '--name', 'n', '-u', 'chris', '-p', 'pw', '--with-password'])).toEqual({ verb: 'login', name: 'n', user: 'chris', password: 'pw', withPassword: true });
+    expect(authArgs_parse(['login', '--user', 'chris', '--password', 'pw'])).toEqual({ verb: 'login', user: 'chris', password: 'pw' });
+    expect(authArgs_parse(['login', '--with-password', '--with-token'])).toMatchObject({ refusal: expect.stringContaining('two ways in') });
+    expect(authArgs_parse(['token'])).toMatchObject({ refusal: expect.stringContaining('--name <name> is required') });
     expect(authArgs_parse(['logout', '--door'])).toMatchObject({ refusal: expect.stringContaining('--door wants a value') });
     expect(authArgs_parse(['tokens', '--bogus'])).toMatchObject({ refusal: expect.stringContaining("unknown word '--bogus'") });
+    expect(authArgs_parse(['constructor'])).toMatchObject({ refusal: expect.stringContaining("unknown verb 'constructor'") });
+    expect(authArgs_parse(['--help'])).toMatchObject({ refusal: expect.stringContaining('chell auth login') });
+    expect(authArgs_parse(['-h'])).toMatchObject({ refusal: expect.stringContaining('chell auth login') });
     expect(authArgs_parse([])).toMatchObject({ refusal: expect.stringContaining('chell auth login') });
   });
 });

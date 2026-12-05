@@ -120,6 +120,19 @@ export class HostPtyRelay {
   }
 
   /**
+   * Returns the held PTY for `ptyId` if it belongs to `attached`.
+   *
+   * @param attached - Surface that sent the message.
+   * @param ptyId - PTY correlation id.
+   * @returns The held PTY, or undefined when absent or owned by another surface.
+   */
+  private ownedPty_get(attached: Surface, ptyId: string | undefined): HeldPty | undefined {
+    if (ptyId === undefined) return undefined;
+    const held: HeldPty | undefined = this.ptys.get(ptyId);
+    return held !== undefined && held.surface === attached ? held : undefined;
+  }
+
+  /**
    * Takes a surface's `hostPty*` message: its keys, its refusal, its size. A message about a pty that is not the
    * surface's own does nothing.
    *
@@ -134,25 +147,26 @@ export class HostPtyRelay {
    */
   public message_take(attached: Surface, message: ClientMessage): boolean {
     if (message.type === 'hostPtyInput') {
-      const held: HeldPty | undefined = this.ptys.get(message.ptyId);
-      if (held !== undefined && held.surface === attached) held.run.write(message.data);
-    } else if (message.type === 'hostPtyRefuse') {
+      this.ownedPty_get(attached, message.ptyId)?.run.write(message.data);
+      return true;
+    }
+    if (message.type === 'hostPtyRefuse') {
       // The surface would not hand its terminal over: its line did not ask for this program. It is stopped, and
       // the line settles on its exit.
-      const held: HeldPty | undefined = this.ptys.get(message.ptyId);
-      if (held !== undefined && held.surface === attached) {
+      const held: HeldPty | undefined = this.ownedPty_get(attached, message.ptyId);
+      if (held !== undefined) {
         this.log(`[!] host pty refused by its surface: ${message.reason}`);
         held.run.stop();
       }
-    } else if (message.type === 'hostPtyResize') {
+      return true;
+    }
+    if (message.type === 'hostPtyResize') {
       // The size a later `!` starts at, and the running one's, when it is this surface's.
       if (attached.capabilities.tty !== undefined) attached.capabilities.tty = { ...attached.capabilities.tty, cols: message.cols, rows: message.rows };
-      const held: HeldPty | undefined = message.ptyId === undefined ? undefined : this.ptys.get(message.ptyId);
-      if (held !== undefined && held.surface === attached) held.run.resize(message.cols, message.rows);
-    } else {
-      return false;
+      this.ownedPty_get(attached, message.ptyId)?.run.resize(message.cols, message.rows);
+      return true;
     }
-    return true;
+    return false;
   }
 
   /**
