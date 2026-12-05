@@ -78,6 +78,20 @@ export async function cfsPaths_complete(partial: string): Promise<string[]> {
 }
 
 /**
+ * Resolves a folder to its canonical store path when the backend's link resolver is available.
+ *
+ * @param folder - The folder path.
+ * @returns The resolved store path, or `folder` when link resolution is unavailable.
+ */
+async function folderStore_resolve(folder: string): Promise<string> {
+  try {
+    return await storePath_resolve(folder);
+  } catch {
+    return folder;
+  }
+}
+
+/**
  * Reads a folder to complete in, keeping a whole listing unless a change
  * to the folder landed while it was read.
  *
@@ -89,7 +103,7 @@ async function folderItems_read(folder: string, listCache: ListingCache): Promis
   try {
     // The session's filesystem answers every path: the backend's mounts and fallback, and the core's.
     const since: number | undefined = listCache.stamp_take?.();
-    const resolvedFolder: string = await storePath_resolve(folder);
+    const resolvedFolder: string = await folderStore_resolve(folder);
     const listed: Result<FolderListing> = await folderListing_read(folder);
     if (!listed.ok) return [];
     const items: ListingItem[] = listed.value.items;

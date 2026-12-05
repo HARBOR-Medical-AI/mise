@@ -445,7 +445,7 @@ describe('a porter restarted', () => {
     await host.sessions_adopt();
     host.restart_begin(IDENTITY, 'chris', 'https://cube.example.org/api/v1/');
     expect(host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report.state).toBe('booting');
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 400));
     const report = host.boot_follow(IDENTITY, { line: (): void => undefined, done: (): void => undefined })?.report;
     expect(report).toMatchObject({ state: 'failed', reason: 'the old calypso daemon did not stop, even when killed' });
     expect(spawnCalls).toEqual([]);

@@ -143,7 +143,7 @@ async function upload_run(localPath: string, remotePath: string, jobsGiven: numb
     if (summary.failedCount === 0) {
       rendered += `${chalk.green(`✓ Successfully uploaded ${summary.transferredCount} file(s)${destinationSuffix}`)}\n`;
     } else {
-      rendered += `${chalk.yellow(`⚠ Uploaded ${summary.transferredCount} file(s)${destinationSuffix}, ${summary.failedCount} failed`)}\n`;
+      rendered += `${chalk.yellow(`⚠ Uploaded ${summary.transferredCount} file(s), ${summary.failedCount} failed${destinationSuffix}`)}\n`;
     }
     rendered += `${chalk.gray(`  Total: ${bytes_format(summary.transferSize)} in ${summary.duration.toFixed(1)}s (${bytes_format(summary.speed)}/s)`)}\n`;
     rendered += transferLeftovers_render(summary.failedPaths, summary.cancelledCount, 'uploaded');
