@@ -80,7 +80,7 @@ The figure is the whole of it: three machines, two networks. Your machine holds 
 ┄┄┄┄  the same package, linked into a program of your own: its own engine, its own process
 ```
 
-Three facts the figure carries. A terminal and a browser are two views of one session: `cd` in one and the other has moved. A program of your own does not call the bastion; it links one layer into its own process and gets its own engine, and only a surface on the wire shares a session. The bastion is a real Linux host: `!` in the console runs on it, under the host-control tier the session was started with, which is what makes it a place to develop. In a Trusted Domain that host is a container on the cluster, one per cohort.
+Three facts the figure carries. A terminal and a browser are two views of one session: `cd` in one and the other has moved. A program of your own does not call the bastion; it links one layer into its own process and gets its own engine, and only a surface on the wire shares a session. The bastion is a real Linux host: `!` in the console runs on it, under the host-control tier the session was started with, which is what makes it a place to develop. On a spoke (`PORTER_BERTHS=launcher`, **[docs/berths.adoc](docs/berths.adoc)**), `porter` starts each person's session in a **berth** — their own `mise-berth` container with persistent `/home/<user>`, `/anchors`, and `/outgoing` volumes and `--host-control=shell` inside the container, so `!` runs in the person's berth and never on the host running `porter` or CUBE.
 
 The names in parentheses (gdm, tmux, bash) are the comparison and nothing more; the full Linux reading is **[docs/linux-metaphor.adoc](docs/linux-metaphor.adoc)**, and the figures with the server opened (CUBE on OpenShift on a cloud substrate) are **[docs/architecture/overview.adoc](docs/architecture/overview.adoc)**.
 
@@ -171,11 +171,12 @@ The token is in that URL, so the link is the whole credential; treat it as a pas
 ```bash
 PORTER_CUBE_URL=https://cube.example.org/api/v1/ porter
 chell --remote --door http://127.0.0.1:4180/     # a terminal through the same door, same session
+chell auth login --door https://porter.example.org/  # save a 30-day door token (device code); then `chell` or `chell -c`
 ```
 
-The porter listens on loopback. To serve other machines put TLS in front of it: the cookie is the credential. Settings, the systemd unit and the Caddyfile, and the reasoning are in **[apps/porter/docs/porter.adoc](apps/porter/docs/porter.adoc)**.
+By default (`PORTER_BERTHS=local`), `porter` spawns sessions beside itself as local child processes with `CALYPSO_HOST_CONTROL` withheld so door sessions cannot touch the host's shell or disk; with `PORTER_BERTHS=launcher`, `porter` asks `berth-launcher` to start each person's session in an isolated `mise-berth` container where `--host-control=shell` lets `!` run inside their berth (**[docs/berths.adoc](docs/berths.adoc)**). To serve other machines put TLS in front of `porter`: the cookie is the credential. Settings, the systemd unit and the Caddyfile, and the reasoning are in **[apps/porter/docs/porter.adoc](apps/porter/docs/porter.adoc)**.
 
-**The cloud.** The same login reaches the second backend: `:stratus oci` at the `argus` console switches to a `stratus` session over an Oracle Cloud tenancy, where a Trusted Domain is a folder under `/net/oci` and `domain` verbs build it. In the figure the driver block is then the cloud's and the cube is a tenancy; nothing else changes. **[docs/stratus.adoc](docs/stratus.adoc)**.
+**The cloud.** On a local/Hub `porter`, the same login reaches the second backend: `:stratus oci` at the `argus` console switches to a `stratus` session over an Oracle Cloud tenancy, where networks, VMs, ChRIS instances, and OpenShift Trusted Domain clusters live under `/net/oci/<tenancy>/` and `net`, `vm`, `chris`, and `cluster` verbs build and manage them. In the figure the driver block is then the cloud's and the cube is a tenancy; nothing else changes. **[docs/stratus.adoc](docs/stratus.adoc)**.
 
 ---
 
@@ -217,7 +218,9 @@ mise/
 │   └── trek/     bsd-trek         BSD trek(6), ported line for line; plays in chell and argus
 ├── apps/
 │   ├── argus/    @fnndsc/argus    the web surface, served by calypso
-│   └── porter/   @fnndsc/porter   the login page and session host
+│   └── porter/   @fnndsc/porter   the login page, session host, and berth-launcher
+├── images/
+│   └── mise-berth/                one ChRIS user's working container (calypso, chell, Python imaging stack, tools)
 ├── docs/                          architecture, design and the guides
 ├── .changeset/                    pending changes, one per PR
 └── .github/workflows/             ci.yml · release.yml · docs.yml · binaries.yml · e2e.yml · berth-image.yml
@@ -225,7 +228,7 @@ mise/
 
 **Develop.** `make prep`, edit, `npm run build -w @fnndsc/<package>`, `make run`; the layers above pick the change up through the workspace link. The dev loop, the branch-to-main flow through `make`, the style guide each package enforces and the test layers are in **[docs/gettingStarted.adoc](docs/gettingStarted.adoc)**.
 
-**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it and starts FNNDSC/chrisproject.org's publisher (`publish-mise.yml`), which runs `changeset publish`: the changed packages go to npm in topological order, each at its own version (`@fnndsc/chell@5.20.13` on npm). The publish pushes no Git tag; the only release tags in the repository are the hand-pushed `chell-v*` ones that attach binaries.
+**Release.** Every PR records what changed with `npx changeset`. On merge to `main` CI opens a Version Packages PR; `make publish` merges it and starts FNNDSC/chrisproject.org's publisher (`publish-mise.yml`), which runs `changeset publish`: the changed packages go to npm in topological order, each at its own version (`@fnndsc/chell@5.21.0` on npm). `make deploy` runs `make publish`, verifies every tarball on npm, builds `ghcr.io/harbor-medical-ai/mise-berth:latest` (`berth-image.yml`), and updates the hosts (`scripts/deploy.sh`). The publish pushes no Git tag; the only release tags in the repository are the hand-pushed `chell-v*` ones that attach binaries.
 
 ---
 

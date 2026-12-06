@@ -19,13 +19,12 @@ of *keying* berths by identity and *resolving* them behind one interface.
 
 The design is deliberately staged in two tiers that share one seam:
 
-* *Tier 1 (shipped).* Local, identity-keyed berths. No new
+* *Tier 1.* Local, identity-keyed berths. No new
   package, no new network surface, no new auth — edits to calypso's discovery and
-  chell's remote client. It shipped with full value for the
-  many-identities-on-one-box job.
-* *Tier 2 (future, gated on the web surface).* A reachable *porter* — a new
-  package: a server/dispatch front that many clients on many machines attach to,
-  with auth at the door. Not built now; noted so tier 1 leaves the door open.
+  chell's remote client.
+* *Tier 2 (`@fnndsc/porter`).* A reachable *porter* (link:../apps/porter/docs/porter.adoc[porter.adoc]) — a
+  server/dispatch front that many clients on many machines attach to,
+  with auth at the door, spawning either local per-identity child processes (`ProcessHost`) or per-user containers (`LauncherHost`, link:berths.adoc[berths.adoc]).
 
 The one thing tier 1 had to get right so tier 2 needs no rework was the *berth
 resolver seam*.
@@ -289,9 +288,9 @@ A `!` under the `shell` tier has a terminal when the surface that typed it is on
 
 Without the `files` tier, `upload` refuses under a calypso session (calypso host's disk is nobody's), as `download` has always refused to write there. Every surface is told: the attach ack carries `hostControl`, calypso's face shows `HOST CONTROL: SHELL FILES PIPES`, the prompt wears an amber `HOST` segment, argus lights an amber HOST lamp, and a remote shell prints a banner on attach.
 
-The guard: on loopback the policy adds nothing an attacker did not have (the port is reachable only from the host, the attach file is mode 0600). On a non-loopback `CALYPSO_BIND` the attach token — a bearer secret in a URL — becomes a shell on the host for anyone holding it, so that combination refuses at launch unless `--expose-host-control` is typed as well, and then the boot log and the face say `HOST CONTROL EXPOSED ON <bind>` in the alert color, every launch.
+The guard: on loopback the policy adds nothing an attacker did not have (the port is reachable only from the host, the attach file is mode 0600). On a non-loopback `CALYPSO_BIND` the attach token — a bearer secret in a URL — becomes a shell on the host for anyone holding it, so that combination refuses at launch unless `--expose-host-control` is typed as well, and then the boot log and the face say `HOST CONTROL EXPOSED ON <bind>` in the alert color, every launch. When `porter` starts a session beside itself (`ProcessHost`, `PORTER_BERTHS` unset), `sessionEnv_build` withholds `CALYPSO_HOST_CONTROL` so no door session inherits a shell on porter's host account; when `porter` starts a session in a berth container (`LauncherHost`, `PORTER_BERTHS=launcher`, link:berths.adoc[berths.adoc]), the container entrypoint runs `chell --daemon --host-control=shell --expose-host-control` inside the user's isolated `mise-berth` container, so `!` runs in the berth and never on the host.
 
-== Tier 2: the porter (future, gated on the web surface)
+== Tier 2: the porter (`@fnndsc/porter`)
 
 When a browser surface must attach — it cannot spawn a local engine — a reachable
 front is required. `porter` is a thin new package: a registry + a spawner + an auth
