@@ -449,6 +449,12 @@ ci-dispatch:
 # workflow in a repository that keeps the name-based subject, and every
 # package names it as its trusted publisher. It checks out main and runs
 # `changeset publish`; versions already on npm are skipped.
+# If a package fails with ENEEDAUTH (`oidc/token/exchange ... 404 package not found`),
+# its Trusted Publisher on `https://www.npmjs.com/package/@fnndsc/<pkg>/access` has
+# expired: delete the expired entry, add a new GitHub Actions publisher
+# (`FNNDSC` / `chrisproject.org` / `publish-mise.yml`, environment blank), select
+# "Require two-factor authentication and disallow bypass 2fa tokens (recommended)",
+# and re-run `make release-dispatch`.
 PUBLISHER_REPO ?= FNNDSC/chrisproject.org
 PUBLISHER_WORKFLOW ?= publish-mise.yml
 
