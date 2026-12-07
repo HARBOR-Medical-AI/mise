@@ -428,6 +428,7 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
     status = answered.status;
   });
 
+  const drained: StackMessage[] = errorStack.checkpoint_drain(checkpoint);
   const failed: boolean = exitCode_read() !== 0 || drained.some((m: StackMessage): boolean => m.type === 'error');
   if (failed) {
     status = 'error';
