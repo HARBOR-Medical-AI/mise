@@ -1,7 +1,7 @@
-# Active project handoff: stratus, its VM screens, and berths
+# Active project handoff: a Trusted Domain on Oracle (OpenShift + ChRIS), stratus, and berths
 
 - Last updated: 2026-12-07
-- Read first in a new session. Then `docs/berths.adoc` and, for anything on the VM screens, the top of the Status table in `apps/argus/docs/aegis.adoc`.
+- Read first in a new session. For the Trusted Domain campaign, then read D18 (and D13, D14, D16) in `docs/stratus.adoc`; for berths, `docs/berths.adoc`; for any screen, the top of the Status table in `apps/argus/docs/aegis.adoc`.
 
 This file is the handoff between sessions and between models. It says where the work stands and what to do next, with the facts a fresh context needs. The designs live elsewhere: [stratus.adoc](stratus.adoc) (the substrate, its verbs, profiles, ChRIS on any host), [berths.adoc](berths.adoc) (per-person containers), [dev-bastion.adoc](dev-bastion.adoc) (the cohort loop and the stand-in spoke), [bastion.adoc](bastion.adoc) (the Hub and spoke hosts).
 
@@ -21,19 +21,35 @@ This file is the handoff between sessions and between models. It says where the 
 - Daemon readiness & log streaming: `calypso` writes its berth file right after connecting to CUBE and listing `/bin`, while feeds, `/PUBLIC`, `/SHARED`, groups, and the PACS query index warm behind the prompt (`warmupPending`); the launcher streams boot lines (`?follow=lines`, tokens redacted) and waits while the berth log moves (90 s silence / 240 s ceiling).
 - Stages 4–5 (`packages/brasa/src/builtins/berth/`, `apps/porter/src/launcher/launcher.ts`): each person has two volumes (`<prefix>-<key>-home` at `/home/<user>` and `<prefix>-<key>-work` mounted by subpath at `/anchors` and `/outgoing`). `berth anchor <path> [name] [--refresh] [--yes]`, `berth close [--name …] [--infeed <anchor>] [--newfeed] [--force]`, `berth drop <name>`, and `berth clear` are shipped.
 
-**Security & Modularity Audit Sprint (completed 2026-12-05, PR #1542–#1620):**
-- Completed all security tracks (`B1`–`B4`, `D`, `K`, `E`, `T`), dead-code removal (`rm-1`–`rm-4`), modularity decomposition (`M-1`–`M-5`, ratcheted by `scripts/check-code-size.mjs`), and surface error-boundary consolidation (`S-e`, `S-r`). Round 3 (Codex, `agy`, Claude; `~/Projects/mise-audit/round3/summary.md`) graded it `A-`.
+**The audit campaign is closed (2026-12-07, the operator's word).** The sprint (#1542–#1620) hardened fond's host writers, salsa's file verbs, porter's grants and the berth container, and those held in the round 4 audit (`~/Projects/mise-audit/claude/audit-round4.md`: about 125 findings in what the sprint did not walk, graded B / B+). #1622 closed about 20 and is live on all three hosts without a reviewer pass. What carries over is issue #1625, six items of ordinary work (passwords in `record` manifests, the berth wire's name, `exit` ending the daemon, a rejection policy for porter and calypso, removing `chefs rm` / `chefs mv` and the chili `delete` verbs, `fastify`). Everything else is residual in #1562 (two comments of 2026-12-07). No round 5, no re-grading, no reviewer campaign unless the operator asks.
 
-**Round 4 audit (2026-12-07, `~/Projects/mise-audit/claude/audit-round4.md`): the `A-` did not survive.** Eleven fresh auditors on `main` at `42958598` graded it `B / B+` overall: about 125 findings (6 S1, about 45 S2, 45 S3, 30 S4), with partial coverage (its last section lists what was not read). The sprint's hardened boundaries held; the findings are in what it did not walk.
-- **#1622 (merged and published 2026-12-07, no reviewer pass)** touched about 20 of them: `?ws=` honoured only under `__ARGUS_DEV__`; the dormant snapshot in `sessionStorage` without its thumbnail, and LOG OUT clearing `argus.*`; the cluster teardown's volume sweep only in the cluster's own compartment; `publish`, `vp-approve` and `deploy.sh` taking only this repository's Version Packages PR; `chefs rm` / `chefs mv` naming the link; a `delete` whose search parses to no filter refused; a failing command's status carried through `>`, `>>` and `|`; an unresolved reference refused before a redirect truncates; calypso socket and host-pipe `error` listeners; `exitOverride` on three chili commands; catches on porter's detached promises; a 10 s / 1 MiB bound on the launcher's `docker exec`; `pacsRetrieve_delete`'s address.
-- **Still open from the six S1s**: no `connect-src` policy on the ARGUS page; the unmasked PACS query line and the series' `patient` field are still persisted, saved desktops (`argus.desktop.*`) are still in origin-wide `localStorage` with no identity in the key, and a snapshot's `view` lines still run unvalidated; `chefs rm`, `chefs mv` and the chili group `delete` verbs were patched where the audit said remove (no test on the link path, and `files_mv` now names a link given as its destination; the refusal still exits 0).
-- **Still open, by the audit's themes**: A, the three execution owners in brasa core remain, with the redirect target as the raw rest of the line, a redirect after a pipe, verbs that answer ok for nothing done, chili's delegate carrying no status, and chell's four exit-code findings; B, `exit` still calls `process.exit` in `dispatch.ts`, no `unhandledRejection` policy in porter or calypso, a failing host pipe segment reads as success; C (berth wire named by user name, elevation borrowed by terminal id, `/login?code=`, `store --store <url>`, RUN line quoting, a document's remote images), D (secrets), E (stratus state and revocation), F (PACS and cohort, but for `pacsRetrieve_delete`) and G untouched; so are the S3/S4 list, the duplicate-truth sweep, and `fastify` 5.12.5 / `fast-uri` from `npm audit`.
+## The campaign: a Trusted Domain on Oracle
+
+A Trusted Domain is an OpenShift cluster with ChRIS deployed in it. The goal is to make one on OCI from stratus, end to end, with a controller screen as good as the VM's.
+
+**What is built and proven live** (`packages/stratus/src/{cluster,installer,kube,cloud/oci}`):
+- `cluster new`, `plan`, `build`, `verify`, `teardown`, `protect` on OCI: Oracle's `create-cluster` stack through Resource Manager, OpenShift through Red Hat's Assisted Installer. The build is 15 steps (`BUILD_STEPS` in `cluster/steps.ts`): `compartment`, `preflight`, `cluster`, `iso`, `infra-plan`, `infra-apply`, `dns`, `manifests`, `hosts`, `run`, `postinstall`, `verify`, then `chris-deploy`, `chris-seed`, `smoke` (`kube/chris.ts`: Helm installs `fnndsc/chris`).
+- `quay` was built whole by stratus on 2026-10-23 and torn down on 2026-10-25 (two passes; #1271 fixed the order hosts, infra-env, cluster). Its record is still in `~/.local/state/stratus/clusters/quay`. It is the only cluster stratus has built end to end, and that was six weeks and two refactoring passes (M-5, S-e) ago.
+- `harbor` (`harbor.oci.chrisproject.org`, 3 control-plane nodes of 8 OCPU / 24 GiB, no workers, about $0.71/h at list) was built by harbor-oci and adopted on 2026-10-22: `cluster build harbor` is refused by name, `cluster verify harbor` passed ten of ten then. Its script is `~/src/infra/chrisproject/harbor.mise`. Whether it is up and healthy today has not been read.
+
+**What is missing:**
+- `chris deploy <cluster>`. ChRIS reaches a cluster only as the last three build steps, so an adopted cluster (harbor) can get no ChRIS, and a cluster has no CHRIS seat. `chris deploy` the line targets a VM or Docker host today.
+- The controller. `apps/argus/src/features/controller/` (door `app/tdController.ts`) never had the design pass the VM controller got in #1412–#1426; it shares no code with `features/vm/` and still wears the look the operator rejected on 2026-11-02. Only mechanical refactors have touched it since.
+- porter and berths in a cluster: issue #1098 (a pod per session, a controller whose role can only create berth pods), not started.
+- The handoff from a built Trusted Domain to its own session, and the brand on it.
+
+**The design is settled and nothing of it is built**: D18 in `docs/stratus.adoc` (2026-11-18). One controller for a foundation; a machine and a cluster are its declarations. Cluster gutter SPEC · OPENSHIFT · SERVICES · CHRIS · TEARDOWN; one run box with five phases (PREPARE, ASKS, MACHINES, INSTALL, VERIFY) over the 15 steps; one `chris deploy <target>` and one shared CHRIS seat; "TRUSTED DOMAIN" only as a reached condition. Its stages, in order:
+1. Lift the VM controller into a shared controller plus a VM declaration, one PR per lifted piece, nothing seen to change. Gate: pixel-identical shots of every VM seat and state on the fake cloud (clocks masked), VM smoke and unit tests unchanged, a read-only walk on the real tenancy.
+2. Kernel: `chris deploy <cluster>`, `cluster build` ending at `verify`, the shared status header in `@fnndsc/menu` (a breaking change, a minor bump), proven on the fake cloud.
+3. The OpenShift declaration and the OPENSHIFT seat (read-only, one VERIFY control), on the fake cloud.
+4. Live: a read-only walk on harbor is the merge gate; then one fresh cluster built, ChRIS deployed, torn down, once, on the operator's word and day. No `chris deploy harbor` before that has passed.
+5. The script screen rebuilt from the shared pieces.
 
 ## Next action
 
-1. The round 4 audit's open findings, in its suggested order (the S1 remainders, liveness, line-layer status with one execution owner, browser storage scoping, secrets and the berth wire name, then the PACS retrieve watcher and stratus's multi-host secret ordering as designs). #1622's fixes have had no reviewer pass.
-2. Berth Stage 6 (`HOST ACCESS` controls in ARGUS `ITS USERS`: start, stop, remove a person's home, asked first) and open items in `berths.adoc` §open (2 h idle stop for berth containers, live token refresh into running berths, per-berth disk quota).
-3. Foundation controller (`foundation-controller-design.md`): unify VM + OpenShift cluster screens under one controller (`5` seats, `5` build phases, one `chris deploy <target>`).
+1. Read the truth before building: with a private stratus over copies of the records (recipe below, reads only), `cluster status harbor` and `cluster verify harbor`, and a `cluster build` of a scratch cluster on the fake cloud (`--fake`) to see that the 15 steps still run after the refactors. Report what is found before proposing work.
+2. Stage 1 of D18, discussed with the operator first. Every screen decision is a dated AEGIS row in the same PR.
+3. Later, not this campaign unless asked: issue #1625; Berth Stage 6 (`HOST ACCESS` controls in ARGUS `ITS USERS`) and `berths.adoc` §open.
 
 ## How to work here (token economy — read this)
 
