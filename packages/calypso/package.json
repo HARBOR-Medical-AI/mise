@@ -1,6 +1,6 @@
 {
   "name": "@fnndsc/calypso",
-  "version": "0.30.0",
+  "version": "0.30.1",
   "description": "CALYPSO: the ChRIS session daemon — hosts a brasa engine for attached surfaces over a WebSocket",
   "repository": {
     "type": "git",
@@ -59,8 +59,8 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "@fnndsc/brasa": "^0.58.0",
-    "@fnndsc/cumin": "^3.31.0",
+    "@fnndsc/brasa": "^0.58.1",
+    "@fnndsc/cumin": "^3.31.1",
     "@fnndsc/fond": "^0.7.0",
     "chalk": "^4.1.2",
     "ws": "^8.18.0",
