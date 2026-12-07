@@ -456,6 +456,7 @@ function listing_is(model: CommandEnvelope['model']): model is NonNullable<Comma
  * @param segment - The pipeline segment text.
  * @param currentInput - The bytes coming from the previous segment.
  * @param currentModel - The model coming from the previous segment.
+ * @param priorStatus - The accumulated pipeline status.
  * @returns The captured output of the builtin segment.
  */
 async function pipeBuiltin_step(
