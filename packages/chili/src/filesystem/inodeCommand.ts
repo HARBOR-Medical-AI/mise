@@ -23,12 +23,12 @@ export async function inodeCommand_setup(program: Command): Promise<void> {
 
       if (subcommand === "files") {
         const fileGroupHandler: FileGroupHandler = FileGroupHandler.handler_create("files", path);
-        const filesProgram: Command = new Command();
+        const filesProgram: Command = new Command().exitOverride();
         fileGroupHandler.fileGroupCommand_setup(filesProgram);
         await filesProgram.parseAsync(args);
       } else if (subcommand === "file") {
         const fileMemberHandler: FileMemberHandler = await FileMemberHandler.handler_create(path);
-        const fileProgram: Command = new Command();
+        const fileProgram: Command = new Command().exitOverride();
         fileMemberHandler.fileMemberCommand_setup(fileProgram);
         await fileProgram.parseAsync(args);
       } else {

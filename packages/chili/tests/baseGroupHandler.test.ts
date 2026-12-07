@@ -152,6 +152,14 @@ describe('IDs_getFromSearch + delete_handle', () => {
     await handler.delete_handle({ force: true });
     expect(asset.resourceItem_delete).toHaveBeenCalledWith(5);
   });
+
+  it('delete_handle refuses a bare search string that parses to zero key:value filters', async () => {
+    const { handler, asset } = makeHandler();
+    await handler.delete_handle({ search: '77', force: true });
+    expect(asset.resources_listAndFilterByOptions).not.toHaveBeenCalled();
+    expect(asset.resourceItem_delete).not.toHaveBeenCalled();
+    expect(errSpy).toHaveBeenCalledWith(expect.stringContaining('zero key:value filters'));
+  });
 });
 
 describe('resources_delete', () => {

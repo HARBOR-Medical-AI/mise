@@ -83,6 +83,46 @@ async function physicalPath_resolveOrFallback(logicalPath: string, errorMessage:
 }
 
 /**
+ * Options for resolving a ChRIS filesystem path.
+ *
+ * @example
+ * ```ts
+ * const opts: PathResolveOptions = { entry: true };
+ * ```
+ */
+export interface PathResolveOptions {
+  /** Explicit base directory. */
+  path?: string;
+  /** Explicit filename. */
+  name?: string;
+  /** Resolve the parent directory only, keeping the final entry unfollowed. */
+  entry?: boolean;
+}
+
+/**
+ * Resolves the parent of `fileIdentifier` and joins its basename without following the entry link.
+ *
+ * @param fileIdentifier - Target path or name.
+ * @param options - Path resolution options.
+ * @returns The resolved entry path.
+ *
+ * @example
+ * ```ts
+ * const p = await entryPath_resolve('link', { entry: true });
+ * ```
+ */
+async function entryPath_resolve(fileIdentifier: string, options: PathResolveOptions): Promise<string> {
+  const rawBase: string = options.path ? options.path : ((await chrisContext.current_get(Context.ChRISfolder)) || '/');
+  const baseDir: string = leadingSlash_ensure(rawBase);
+  const fullLogical: string = (fileIdentifier.startsWith('/') ? fileIdentifier : path.posix.join(baseDir, options.name || fileIdentifier)).replace(/\/+/g, '/');
+  const trimmed: string = fullLogical.length > 1 && fullLogical.endsWith('/') ? fullLogical.slice(0, -1) : fullLogical;
+  if (trimmed === '/') return '/';
+  const parentLogical: string = path.posix.dirname(trimmed);
+  const parentPhysical: string = await physicalPath_resolveOrFallback(parentLogical, `Failed to resolve logical path '${parentLogical}' to physical location`);
+  return path.posix.join(parentPhysical, path.posix.basename(trimmed));
+}
+
+/**
  * Resolves a ChRIS filesystem path based on various inputs.
  *
  * This function builds the logical path from inputs, then converts it to
@@ -94,8 +134,11 @@ async function physicalPath_resolveOrFallback(logicalPath: string, errorMessage:
  */
 export async function path_resolveChrisFs(
   fileIdentifier: string | undefined,
-  options: { path?: string; name?: string }
+  options: PathResolveOptions
 ): Promise<string> {
+  if (options.entry === true && fileIdentifier) {
+    return entryPath_resolve(fileIdentifier, options);
+  }
   if (fileIdentifier && fileIdentifier.startsWith('/')) {
     const logicalPath: string = fileIdentifier.replace(/\/\//g, '/');
     return physicalPath_resolveOrFallback(logicalPath, `Failed to resolve logical path '${logicalPath}' to physical location`);

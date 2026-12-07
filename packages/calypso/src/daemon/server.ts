@@ -534,6 +534,9 @@ export class CalypsoDaemon {
     socket.on('close', () => {
       this.surface_detach(surface, viewer);
     });
+    socket.on('error', () => {
+      this.surface_detach(surface, viewer);
+    });
   }
 
   /**

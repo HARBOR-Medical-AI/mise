@@ -48,12 +48,15 @@ export function pageMount_derive(pathname: string): string {
  * page's own origin and mount, on the socket scheme the page's implies.
  *
  * @param location - The page's location.
+ * @param dev - Whether the `?ws=` dev override is enabled.
  * @returns The WebSocket URL to attach to.
  */
-export function wireUrl_resolve(location: PageLocation): string {
-  const override: string | null = new URLSearchParams(location.search).get('ws');
-  if (override !== null && override.length > 0) {
-    return override;
+export function wireUrl_resolve(location: PageLocation, dev: boolean = typeof __ARGUS_DEV__ !== 'undefined' && __ARGUS_DEV__): string {
+  if (dev) {
+    const override: string | null = new URLSearchParams(location.search).get('ws');
+    if (override !== null && override.length > 0) {
+      return override;
+    }
   }
   const scheme: string = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${location.host}${pageMount_derive(location.pathname)}`;

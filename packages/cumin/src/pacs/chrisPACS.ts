@@ -16,6 +16,7 @@ import {
   listData_get,
   itemData_get,
   items_get,
+  apiRoot_read,
   client_authGet,
   pacsRetrieve_deleteByUrl,
   type Client,
@@ -613,13 +614,16 @@ export async function pacsRetrieve_delete(
 
     // Note: This is a simplified implementation
     // In a production system, you'd want to verify the retrieve exists first
-    const baseUrl: string = client_authGet(client)?.cubeUrl || "";
+    const baseUrl: string = client_authGet(client)?.cubeUrl || apiRoot_read(client)?.href || "";
     if (!baseUrl) {
       errorStack.stack_push("error", "Could not determine CUBE URL for delete operation.");
       return Err();
     }
 
-    const retrieveUrl: string = `${baseUrl}api/v1/pacsfiles/retrieves/${retrieveId}/`;
+    const retrievePath: string = `pacsfiles/retrieves/${String(retrieveId)}/`;
+    const retrieveUrl: string = baseUrl.endsWith("/api/v1/")
+      ? `${baseUrl}${retrievePath}`
+      : `${baseUrl}api/v1/${retrievePath}`;
     await pacsRetrieve_deleteByUrl(retrieveUrl, client_authGet(client));
     return Ok(undefined);
   } catch (error: unknown) {

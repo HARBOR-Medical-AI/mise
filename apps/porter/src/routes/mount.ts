@@ -227,6 +227,10 @@ async function mount_relay(door: DoorContext, request: FastifyRequest, reply: Fa
           options.log?.(`${entry.user}'s session: ${said}: ${request.method} ${target}`);
           void reply.code(502).send({ error: said });
         }
+      }).catch((): void => {
+        const said: string = relayFailure_describe(error.error);
+        options.log?.(`${entry.user}'s session: ${said}: ${request.method} ${target}`);
+        void reply.code(502).send({ error: said });
       });
     },
   });
@@ -347,7 +351,7 @@ export function wireUpgrade_relay(door: DoorContext, request: IncomingMessage, s
   upstream.on('error', (): void => {
     socket.destroy();
     // The surface reconnects on its own; let it find the live berth.
-    void door.entry_recover(entry);
+    void door.entry_recover(entry).catch((): void => undefined);
   });
   upstream.once('close', (): void => { wire_release(); socket.destroy(); });
   socket.on('error', (): void => { upstream.destroy(); });

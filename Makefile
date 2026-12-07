@@ -370,7 +370,8 @@ merge: base-check
 # checks that were never going to start. Both spellings are selected here,
 # since a run held before it starts reports status=waiting instead.
 vp-approve:
-	@for id in $$(gh api "repos/{owner}/{repo}/actions/runs?branch=changeset-release/main&per_page=20" --jq '.workflow_runs[] | select(.conclusion == "action_required" or .status == "waiting") | .id'); do \
+	@repo=$$(gh repo view --json nameWithOwner --jq .nameWithOwner); \
+	for id in $$(gh api "repos/{owner}/{repo}/actions/runs?branch=changeset-release/main&per_page=20" --jq ".workflow_runs[] | select(.head_repository.full_name == \"$$repo\" and (.conclusion == \"action_required\" or .status == \"waiting\")) | .id"); do \
 		echo "Approving CI run $$id..."; \
 		gh api -X POST "repos/{owner}/{repo}/actions/runs/$$id/approve" >/dev/null; \
 	done
@@ -383,7 +384,7 @@ vp-approve:
 # irreversible, outward-facing act, which is why it is its own target and
 # never chained onto `merge`.
 publish: vp-approve
-	@pr=$$(gh pr list --head changeset-release/main --state open --json number --jq '.[0].number'); \
+	@pr=$$(gh pr list --head changeset-release/main --state open --json number,isCrossRepository --jq '$(PR_OWN) | .[0].number'); \
 	if [ -z "$$pr" ]; then echo "No open Version Packages PR (nothing to publish)."; exit 1; fi; \
 	echo "Version Packages PR #$$pr — waiting for required checks..."; \
 	until gh pr checks $$pr --required 2>/dev/null | grep -q .; do $(MAKE) --no-print-directory vp-approve; sleep 15; done; \
