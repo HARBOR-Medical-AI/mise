@@ -373,6 +373,16 @@ export class BaseGroupHandler {
    * @param options - CLI options including search terms and force flag.
    */
   async delete_handle(options: CLIoptions): Promise<void> {
+    if (typeof options.search === "string") {
+      const parsed: ListOptions = options_convertToParams(options);
+      const filterKeys: string[] = Object.keys(parsed).filter(
+        (key: string): boolean => key !== "limit" && key !== "offset" && key !== "fields" && parsed[key] !== undefined
+      );
+      if (filterKeys.length === 0) {
+        chiliErrLog(`Refusing to delete ${this.assetName}: search '${options.search}' parsed to zero key:value filters.`);
+        return;
+      }
+    }
     let nIDs: number[] | null;
     nIDs = await this.IDs_getFromSearch(options);
     if (!nIDs) {
@@ -395,6 +405,7 @@ export class BaseGroupHandler {
     actionHandler: (options: CLIoptions) => Promise<void>
   ): Command {
     return new Command("list")
+      .exitOverride()
       .description(`list ${this.assetName}`)
       .option("-p, --page <size>", "Page size (default 20)")
       .option(

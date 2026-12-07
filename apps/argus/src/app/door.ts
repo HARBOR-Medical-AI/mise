@@ -18,6 +18,17 @@ export function doorPill_wire(pill: HTMLElement | null = document.getElementById
   if (pill === null || !door_isPresent(window.location.search)) return;
   pill.hidden = false;
   pill.addEventListener('click', (): void => {
+    try {
+      window.sessionStorage.clear();
+      const keys: string[] = [];
+      for (let i: number = 0; i < window.localStorage.length; i++) {
+        const key: string | null = window.localStorage.key(i);
+        if (key !== null && key.startsWith('argus.')) keys.push(key);
+      }
+      for (const key of keys) window.localStorage.removeItem(key);
+    } catch {
+      // Blocked storage: proceed with logout.
+    }
     const logout: string = doorUrl_build(window.location.pathname, 'logout');
     const login: string = doorUrl_build(window.location.pathname, 'login');
     void fetch(logout, { method: 'POST', headers: { accept: 'application/json' } })

@@ -30,7 +30,7 @@ say() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] FAIL: %s\n' "$*" >&2; exit 1; }
 
 if [ -z "$SKIP_PUBLISH" ]; then
-  pr=$(gh pr list --head changeset-release/main --state open --json number --jq '.[0].number')
+  pr=$(gh pr list --head changeset-release/main --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].number')
   [ -n "$pr" ] || die "no open Version Packages PR: nothing to publish (merge the change first, or SKIP_PUBLISH=1 to install what npm has)"
   say "Version Packages PR #$pr: nudging its CI, then publishing"
   gh pr close "$pr" >/dev/null 2>&1 || true; sleep 5; gh pr reopen "$pr" >/dev/null 2>&1 || true; sleep 30

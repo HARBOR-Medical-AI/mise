@@ -87,7 +87,7 @@ function rmResult_derive(removed: RemovalOutcome, resolvedPath: string, options:
  */
 export async function files_rm(targetPath: string, options: RmOptions = {}): Promise<RmResult> {
   try {
-    const resolvedPath: string = await path_resolveChrisFs(targetPath, {});
+    const resolvedPath: string = await path_resolveChrisFs(targetPath, { entry: true });
     const removed: RemovalOutcome = await path_remove(resolvedPath, options.recursive === true ? 'any' : 'entry');
     return rmResult_derive(removed, resolvedPath, options);
   } catch (error: unknown) {

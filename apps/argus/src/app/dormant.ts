@@ -202,11 +202,16 @@ export class DormantRegistry {
     return oldest?.id;
   }
 
-  /** Writes the set to the store, swallowing a storage that refuses. */
+  /** Writes the set to the store (without persisting canvas thumbnails), swallowing a storage that refuses. */
   private persist(): void {
     if (this.store === undefined) return;
     try {
-      this.store.setItem(STORE_KEY, JSON.stringify([...this.groups.values()]));
+      const stripped: GroupSnapshot[] = [...this.groups.values()].map((entry: GroupSnapshot): GroupSnapshot => {
+        const copy: GroupSnapshot = { ...entry };
+        delete copy.thumbnail;
+        return copy;
+      });
+      this.store.setItem(STORE_KEY, JSON.stringify(stripped));
     } catch {
       // A private window, blocked or full storage: the set stays in memory.
     }
@@ -229,10 +234,10 @@ export class DormantRegistry {
   }
 }
 
-/** localStorage wrapped as a KeyStore, or undefined where it is unavailable. */
+/** sessionStorage wrapped as a KeyStore, or undefined where it is unavailable. */
 export function localKeyStore(): KeyStore | undefined {
   try {
-    const probe: Storage | undefined = globalThis.localStorage;
+    const probe: Storage | undefined = globalThis.sessionStorage;
     if (probe === undefined) return undefined;
     // Touch it: a private window throws on access, not just on write.
     probe.getItem(STORE_KEY);

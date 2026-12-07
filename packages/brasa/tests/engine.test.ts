@@ -532,6 +532,23 @@ describe('output redirection', () => {
     expect(output.errText_get()).not.toBe('');
     expect(envelopes).toEqual([{ status: 'error', rendered: '' }]);
   });
+
+  it('propagates a failing command status through > and | so && does not run', async () => {
+    mockLs.mockImplementationOnce(async () => ({ status: 'error', rendered: '' }));
+    const redirected = await line_execute('ls > out.txt && whoami');
+    expect(redirected).toEqual([{ status: 'error', rendered: '' }]);
+    expect(mockWhoami).not.toHaveBeenCalled();
+
+    mockLs.mockImplementationOnce(async () => ({ status: 'error', rendered: '' }));
+    const piped = await line_execute('ls | whoami && ls');
+    expect(piped).toEqual([{ status: 'error', rendered: '' }]);
+  });
+
+  it('refuses an unresolved reference under > without truncating the target file', async () => {
+    const envelopes = await line_execute('whoami ${NO_SUCH_VAR} > out.txt');
+    expect(envelopes).toEqual([{ status: 'error', rendered: '' }]);
+    expect(mockWriteFile).not.toHaveBeenCalled();
+  });
 });
 
 describe('line_execute — control flow', () => {

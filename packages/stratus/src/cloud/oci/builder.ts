@@ -497,7 +497,11 @@ export class OciBuilder implements CloudBuilder {
       // after it was read): what is left in the cluster's compartment carrying
       // the attribution tag namespace is the cluster's, the compartment being
       // the cluster's own.
-      const left = (await api.volumes_list(request.compartmentId)).filter((volume): boolean => !request.volumeIds.includes(volume.id) && Object.keys(volume.tags).some((key: string): boolean => key.startsWith(`${TAG_NAMESPACE}.`)));
+      const compartment = await api.compartment_describe(request.compartmentId);
+      const isOwnCompartment: boolean = compartment.name === request.cluster && compartment.parentName === CLUSTERS_COMPARTMENT;
+      const left = isOwnCompartment
+        ? (await api.volumes_list(request.compartmentId)).filter((volume): boolean => !request.volumeIds.includes(volume.id) && Object.keys(volume.tags).some((key: string): boolean => key.startsWith(`${TAG_NAMESPACE}.`)))
+        : [];
       for (const volume of left) {
         await api.volume_delete(volume.id);
         call.log(`volume ${volume.name} (${volume.id}) removed: left in the compartment with the attribution tag`);

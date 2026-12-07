@@ -31,8 +31,9 @@ describe('wireUrl_resolve', () => {
   it('follows the page behind a door: its scheme, its host, its mount', () => {
     expect(wireUrl_resolve(behindDoor)).toBe('wss://titan.tch.harvard.edu/s/chris@cube/');
   });
-  it('still honours a ?ws= override for the dev server', () => {
-    expect(wireUrl_resolve({ ...atRoot, search: '?ws=ws://127.0.0.1:9999' })).toBe('ws://127.0.0.1:9999');
+  it('honours a ?ws= override only when the dev flag is true', () => {
+    expect(wireUrl_resolve({ ...atRoot, search: '?ws=ws://127.0.0.1:9999' }, true)).toBe('ws://127.0.0.1:9999');
+    expect(wireUrl_resolve({ ...atRoot, search: '?ws=ws://127.0.0.1:9999' }, false)).toBe('ws://127.0.0.1:41785/');
   });
 });
 

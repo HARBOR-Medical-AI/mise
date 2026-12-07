@@ -255,12 +255,29 @@ export class DockerSocket implements DockerApi {
         headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Connection: 'Upgrade', Upgrade: 'tcp' },
       });
       const chunks: Buffer[] = [];
+      let totalBytes: number = 0;
+      const maxBytes: number = 1024 * 1024;
+      const timer: NodeJS.Timeout = setTimeout((): void => {
+        req.destroy(new Error('docker exec timed out'));
+      }, 10_000);
+      timer.unref();
+      const settle_resolve = (): void => { clearTimeout(timer); resolve(Buffer.concat(chunks)); };
+      const settle_reject = (err: Error): void => { clearTimeout(timer); reject(err); };
+      const chunk_push = (chunk: Buffer, destroy: () => void): void => {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          destroy();
+          settle_reject(new Error('docker exec output exceeded limit'));
+          return;
+        }
+        chunks.push(chunk);
+      };
       const stream_read = (socket: Socket, head: Buffer): void => {
-        if (head.length > 0) chunks.push(head);
-        socket.on('data', (chunk: Buffer): void => { chunks.push(chunk); });
-        socket.on('end', (): void => { resolve(Buffer.concat(chunks)); });
-        socket.on('close', (): void => { resolve(Buffer.concat(chunks)); });
-        socket.on('error', reject);
+        if (head.length > 0) chunk_push(head, (): void => { socket.destroy(); });
+        socket.on('data', (chunk: Buffer): void => { chunk_push(chunk, (): void => { socket.destroy(); }); });
+        socket.on('end', settle_resolve);
+        socket.on('close', settle_resolve);
+        socket.on('error', settle_reject);
         // The input, then its end: the command reads to EOF.
         if (stdin !== null) socket.write(stdin);
         socket.end();
@@ -268,10 +285,10 @@ export class DockerSocket implements DockerApi {
       req.on('upgrade', (_res: IncomingMessage, socket: Socket, head: Buffer): void => { stream_read(socket, head); });
       // An engine that answers without upgrading sends the stream as the body.
       req.on('response', (res: IncomingMessage): void => {
-        res.on('data', (chunk: Buffer): void => { chunks.push(chunk); });
-        res.on('end', (): void => { resolve(Buffer.concat(chunks)); });
+        res.on('data', (chunk: Buffer): void => { chunk_push(chunk, (): void => { res.destroy(); }); });
+        res.on('end', settle_resolve);
       });
-      req.on('error', reject);
+      req.on('error', settle_reject);
       req.write(payload);
       req.end();
     });

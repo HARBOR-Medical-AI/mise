@@ -73,7 +73,9 @@ async function bootStream_answer(door: DoorContext, request: FastifyRequest, rep
   followed = host.boot_follow(identity, {
     line: (line: BootLine): void => { event_send('line', line); },
     done: (state: 'ready' | 'failed', reason?: string): void => {
-      void registry.settle(identity, host).then((): void => { stream_finish(state, reason ?? null); });
+      void registry.settle(identity, host)
+        .catch((): void => undefined)
+        .then((): void => { stream_finish(state, reason ?? null); });
     },
   });
   if (followed === null) {

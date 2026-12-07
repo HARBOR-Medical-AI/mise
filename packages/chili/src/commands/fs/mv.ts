@@ -44,8 +44,8 @@ export interface MvOptions {
  * ```
  */
 export async function files_mv(src: string, dest: string): Promise<boolean> {
-  const srcPath: string = await path_resolveChrisFs(src, {});
-  const destPath: string = await path_resolveChrisFs(dest, {});
+  const srcPath: string = await path_resolveChrisFs(src, { entry: true });
+  const destPath: string = await path_resolveChrisFs(dest, { entry: !dest.endsWith("/") });
   const intoFolder: boolean = dest.endsWith("/") && !destPath.endsWith("/");
   return await salsa_files_move(srcPath, intoFolder ? `${destPath}/` : destPath);
 }

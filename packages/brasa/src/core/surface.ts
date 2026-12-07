@@ -185,7 +185,7 @@ export function capability_require(
   capability: keyof SurfaceCapabilities,
   message: string,
 ): void {
-  if (!activeSurface.capabilities[capability]) {
+  if (!surface_get().capabilities[capability]) {
     throw new CapabilityError(capability, message);
   }
 }

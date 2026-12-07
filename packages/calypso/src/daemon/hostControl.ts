@@ -455,6 +455,7 @@ export function hostPipe_run(command: string, input: Buffer, signal?: AbortSigna
     child.stdout?.on('data', (chunk: Buffer): void => { chunks.push(chunk); });
     child.once('error', (error: Error): void => { signal?.removeEventListener('abort', stop); reject(error); });
     child.once('close', (): void => { signal?.removeEventListener('abort', stop); resolve(Buffer.concat(chunks)); });
+    child.stdin?.on('error', (): void => undefined);
     child.stdin?.end(input);
   });
 }

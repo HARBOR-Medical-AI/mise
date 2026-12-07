@@ -234,7 +234,10 @@ export async function redirect_execute(redirectInfo: RedirectInfo): Promise<Comm
     exitCode_set(1);
     return { status: 'error', rendered: '' };
   }
-  const { buffer, model } = await chellCommand_executeAndCapture(redirectInfo.command);
+  const { buffer, model, status, refused: cmdRefused } = await chellCommand_executeAndCapture(redirectInfo.command);
+  if (cmdRefused === true) {
+    return { status: 'error', rendered: '' };
+  }
   // The rows went to a file, but the command still answered with them: an
   // index after `ls > listing.txt` counts them as it would after `ls`.
   if (model !== undefined) {
@@ -250,6 +253,10 @@ export async function redirect_execute(redirectInfo: RedirectInfo): Promise<Comm
     writeFileSync(targetResult.value, buffer);
   } else {
     appendFileSync(targetResult.value, buffer);
+  }
+  if (status === 'error') {
+    exitCode_set(1);
+    return { status: 'error', rendered: '' };
   }
   return { status: 'ok', rendered: '' };
 }
@@ -335,6 +342,10 @@ interface CapturedOutput {
   text: string;
   buffer: Buffer;
   model?: CommandEnvelope['model'];
+  /** Outcome status of the captured command. */
+  status?: 'ok' | 'error';
+  /** True when the command was refused before running (e.g. unresolved reference). */
+  refused?: boolean;
 }
 
 /**
@@ -347,11 +358,11 @@ interface CapturedOutput {
  */
 async function chellCommand_executeAndCapture(commandLine: string): Promise<CapturedOutput> {
   const trimmedLine: string = commandLine.trim();
-  if (!trimmedLine) return { text: '', buffer: Buffer.alloc(0) };
+  if (!trimmedLine) return { text: '', buffer: Buffer.alloc(0), status: 'ok' };
 
   const tokenized: ShellWord[] = shellWords_tokenize(trimmedLine);
   if (tokenized.length === 0) {
-    return { text: '', buffer: Buffer.alloc(0) };
+    return { text: '', buffer: Buffer.alloc(0), status: 'ok' };
   }
   const referenced: Result<ShellWord[]> = await commandLine_referencesExpand(tokenized);
   if (!referenced.ok) {
@@ -359,7 +370,9 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
     const message: string = lastError === undefined
       ? 'unresolved reference'
       : error_stripDebugPrefix(lastError.message);
-    return { text: chalk.red(`${message}\n`), buffer: Buffer.from('') };
+    sink_get().err_write(`${chalk.red(message)}\n`);
+    exitCode_set(1);
+    return { text: '', buffer: Buffer.from(''), status: 'error', refused: true };
   }
   const words: ShellWord[] = referenced.value;
   const [commandWord, ...argumentWords]: ShellWord[] = words;
@@ -378,6 +391,9 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
   // bytes kept byte-for-byte). The err channel passes through to stderr live.
   const pipeSink: PipeCaptureSink = new PipeCaptureSink(sink_get());
   let model: CommandEnvelope['model'];
+  let status: 'ok' | 'error' = 'ok';
+  const checkpoint: number = errorStack.checkpoint_mark();
+  exitCode_set(0);
   await sinkScope_run(pipeSink, async (): Promise<void> => {
     const helpEnvelope: CommandEnvelope | null = await helpEnvelope_maybe(command, args);
     if (helpEnvelope) return;
@@ -388,6 +404,7 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
       if (envelope) {
         envelope_deliver(envelope);
         model = envelope.model;
+        status = envelope.status;
       }
       return;
     }
@@ -396,6 +413,7 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
     if (claimed) {
       envelope_deliver(claimed);
       model = claimed.model;
+      status = claimed.status;
       return;
     }
 
@@ -407,10 +425,19 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
 
     const answered: CommandEnvelope = await unknownCommand_handle(command, args, true);
     model = answered.model;
+    status = answered.status;
   });
 
+  const drained: StackMessage[] = errorStack.checkpoint_drain(checkpoint);
+  const failed: boolean = exitCode_read() !== 0 || drained.some((m: StackMessage): boolean => m.type === 'error');
+  if (failed) {
+    status = 'error';
+  }
+  if (status === 'error') {
+    exitCode_set(1);
+  }
   const buffer: Buffer = pipeSink.buffer_get();
-  return { text: buffer.toString('utf-8'), buffer, ...(model !== undefined ? { model } : {}) };
+  return { text: buffer.toString('utf-8'), buffer, status, ...(model !== undefined ? { model } : {}) };
 }
 
 /**
@@ -421,6 +448,29 @@ async function chellCommand_executeAndCapture(commandLine: string): Promise<Capt
  */
 function listing_is(model: CommandEnvelope['model']): model is NonNullable<CommandEnvelope['model']> {
   return model !== undefined && answerRows_derive(model.kind, model.data) !== null;
+}
+
+/**
+ * Runs one builtin segment inside a pipeline with scoped stdin and listing state.
+ *
+ * @param segment - The pipeline segment text.
+ * @param currentInput - The bytes coming from the previous segment.
+ * @param currentModel - The model coming from the previous segment.
+ * @param priorStatus - The accumulated pipeline status.
+ * @returns The captured output of the builtin segment.
+ */
+async function pipeBuiltin_step(
+  segment: string,
+  currentInput: Buffer,
+  currentModel: CommandEnvelope['model'],
+  priorStatus: 'ok' | 'error',
+): Promise<CapturedOutput> {
+  const scopedListing: ListingModel | null = listing_is(currentModel) ? currentModel as ListingModel : null;
+  const out: CapturedOutput = await stdinScope_run(currentInput.toString('utf-8'), async (): Promise<CapturedOutput> =>
+    await listingInScope_run(scopedListing, async (): Promise<CapturedOutput> =>
+      await chellCommand_executeAndCapture(segment)));
+  if (priorStatus === 'error') out.status = 'error';
+  return out;
 }
 
 /**
@@ -456,6 +506,7 @@ export async function pipe_execute(segments: string[]): Promise<CommandEnvelope>
   // gets the text alone, and what comes after it has no listing.
   let currentInput: Buffer = first.buffer;
   let currentModel: CommandEnvelope['model'] = first.model;
+  let pipeStatus: 'ok' | 'error' = first.status === 'error' ? 'error' : 'ok';
   // The last listing the chain produced becomes the held one, so its
   // handles are what `@SER3` names after the line.
   let lastListing: CommandEnvelope['model'] = listing_is(first.model) ? first.model : undefined;
@@ -463,13 +514,10 @@ export async function pipe_execute(segments: string[]): Promise<CommandEnvelope>
     const segment: string = segments[i];
     const word: string = pipeSegment_word(segment);
     if (word !== '' && builtinCommand_has(word)) {
-      // The segment reads its input from slots of its own, so a line that
-      // runs beside this one never takes this pipe's text or listing (#1273).
-      const captured: CapturedOutput = await stdinScope_run(currentInput.toString('utf-8'), async (): Promise<CapturedOutput> =>
-        await listingInScope_run(listing_is(currentModel) ? currentModel as ListingModel : null, async (): Promise<CapturedOutput> =>
-          await chellCommand_executeAndCapture(segment)));
+      const captured: CapturedOutput = await pipeBuiltin_step(segment, currentInput, currentModel, pipeStatus);
       currentInput = captured.buffer;
       currentModel = captured.model;
+      pipeStatus = captured.status as 'ok' | 'error';
       if (listing_is(captured.model)) lastListing = captured.model;
       continue;
     }
@@ -484,7 +532,7 @@ export async function pipe_execute(segments: string[]): Promise<CommandEnvelope>
   // Output final result
   sink_get().data_write(currentInput);
   // The chain's final listing reaches the surface too, so its pills follow.
-  return { status: 'ok', rendered: currentInput.toString('utf-8'), ...(currentModel !== undefined ? { model: currentModel } : {}) };
+  return { status: pipeStatus, rendered: currentInput.toString('utf-8'), ...(currentModel !== undefined ? { model: currentModel } : {}) };
 }
 
 /**
