@@ -31,6 +31,7 @@ export const mockIO = {
   holder_isGone: jest.fn(),
   folder_openFresh: jest.fn(),
   folder_openById: jest.fn(),
+  feedFolder_refusal: jest.fn(),
 };
 
 /** The memo's context for one of a folder's listings. */

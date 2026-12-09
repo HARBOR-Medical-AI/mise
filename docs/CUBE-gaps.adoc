@@ -338,6 +338,32 @@ The present behaviour is the worst of the two: it offers the file, then refuses 
 
 None of that narrows the gap. It only stops the client from lying about it.
 
+[[confirmed-gap-shared-feed-folder-refused]]
+== Confirmed gap: a feed shared without its folder, and a refused folder searched as absent
+
+Upstream: not yet filed. Measured 2026-12-08 against a production CUBE (ekanite), as the identity the feed is shared with.
+
+=== Operator requirement
+
+A feed shared with an identity is opened by that identity: its graph, its nodes and the files each node made. When CUBE will not hand over the files, the operator is told so, and told who can change it.
+
+=== Observed behaviour
+
+Feed 2384, owned by another user, is shared with the operator: `GET /api/v1/2384/` answers 200 and its `userpermissions` list names the operator. Its plugin instances answer 200, so the graph draws and every node lists. The feed's folder does not: `GET /api/v1/filebrowser/794091/` (the feed's `folder` link) and the folder of every node in it answer *403 Forbidden*, "You do not have permission to perform this action.", for the folder, its children, its files and its link files alike.
+
+It is one feed, not a policy. Of the 93 feeds that owner has shared with the operator, 92 have folders the operator may read; only 2384 refuses. Sharing a feed normally grants its folder with it; here the feed permission stands and the folder permission behind it does not.
+
+Asked by path, CUBE hides the refusal: `GET /api/v1/filebrowser/search/?path=home/<owner>/feeds/feed_2384` and every path under it answer 200 with nothing in them, exactly as for a path where no folder is. Only the folder's own address says 403, and a client asking by path has no folder id to ask with.
+
+=== What CUBE could offer
+
+* *Keep the two permissions one.* A feed share that grants the feed and not the folder holding its files should not be a state CUBE can be left in; re-sharing the feed repairs it today, by hand, once someone knows to.
+* *Say a refusal where it is one.* A path search over a folder the identity may not read could answer 403, or carry the refused folder as such, rather than the empty answer it gives for nothing there.
+
+=== Client policy until then
+
+When a path under `/home/<owner>/feeds/feed_<id>` lists as absent, the native mount asks two more questions before saying so: the feed itself (shown to this identity, or this is no share), then the folder the feed names, at CUBE's own address for it. A 403 there is said as POSIX says it, `Permission denied`, with the feed, its owner, the refused folder's id, and that the owner can share it again. Anything else stays "No such file or directory". ARGUS shows a place that would not list in the pane's field, ACCESS DENIED for a permission refusal and COULD NOT LIST otherwise, with the session's words whole: a node's overlay has no state line of its own and its field already holds the node's rows, so the bar alone was silence there.
+
 [[confirmed-gap-pacs-query-collection]]
 == Confirmed gap: the PACS query collection cannot be searched by its query, and every row carries its result
 

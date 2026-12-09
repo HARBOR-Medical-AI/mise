@@ -9,8 +9,8 @@
  *
  * Key components:
  * - HolderClient: the acts of `./holderIO.js`, a folder found fresh at a
- *   path or made there (`./holderFolder.js`) and an upload
- *   (`./holderUpload.js`), bound to one client.
+ *   path or made there (`./holderFolder.js`), a feed's refused folder
+ *   (`./holderShare.js`) and an upload (`./holderUpload.js`), bound to one client.
  *
  * Typical usage:
  * ```ts
@@ -39,6 +39,7 @@ import {
   type DeleteAnswer,
 } from "./holderIO.js";
 import type { StoreHolder } from "./holderRequest.js";
+import { feedFolder_refusal, type FeedShareRefusal } from "./holderShare.js";
 import { file_uploadReceipted, type UploadReceipt } from "./holderUpload.js";
 import type { Client } from "../chrisapi/adapter.js";
 import { errorStack } from "../error/errorStack.js";
@@ -256,6 +257,23 @@ export class HolderClient {
    */
   async folder_openFresh(folderPath: string): Promise<FolderOpening> {
     return folder_openFresh(this.client, folderPath);
+  }
+
+  /**
+   * {@link feedFolder_refusal}, on this client: whether a path that would
+   * not list is under a feed CUBE shows this identity and whose folder it
+   * refuses.
+   *
+   * @param target - The path that would not list.
+   * @returns As {@link feedFolder_refusal}.
+   *
+   * @example
+   * ```ts
+   * const refused: FeedShareRefusal | null = await acts.feedFolder_refusal('/home/ada/feeds/feed_7/pl-dircopy_9/data');
+   * ```
+   */
+  async feedFolder_refusal(target: string): Promise<FeedShareRefusal | null> {
+    return feedFolder_refusal(this.client, target);
   }
 
   /**

@@ -8,7 +8,7 @@
 
 import path from "path";
 
-import { Result, Ok, Err, errorStack, chrisIO, type FolderOpening, type FreshFolder, type HolderClient } from "@fnndsc/cumin";
+import { Result, Ok, Err, errorStack, chrisIO, type FolderOpening, type FreshFolder, type HolderClient, feedShareRefusal_say, type FeedShareRefusal } from "@fnndsc/cumin";
 import {
   vfs_ok,
   vfs_fail,
@@ -521,8 +521,24 @@ async function folderUnlisted_settle(target: string, options?: ListingSort): Pro
   const answer: PathAnswer = await pathHolders_answer(target, bound.value);
   if (answer.kind === 'error') return Err();
   const folder: boolean = (answer.kind === 'held' && answer.holder.kind === 'dir') || (answer.kind === 'ambiguous' && answer.holders.some((holder: PathHolderRecord): boolean => holder.kind === 'dir'));
-  const why: string = answer.kind === 'absent' ? 'No such file or directory'
+  const why: string = answer.kind === 'absent' ? await absence_explain(target, bound.value)
     : folder ? 'its parent lists a folder there, and CUBE would not open it' : 'Not a directory';
   errorStack.stack_push('error', `Cannot list ${target}: ${why}`);
   return Err();
+}
+
+/**
+ * Why a path CUBE shows nothing at is empty-handed: under a feed CUBE shows
+ * this identity but whose folder it refuses (a share that granted the feed
+ * and not its files), it is a refusal, said as one; anything else is
+ * absent. CUBE's folder search hides a refused folder, so only the feed's
+ * own folder address tells the two apart, and it is asked only here.
+ *
+ * @param target - The path that would not list.
+ * @param client - The session's client, the one the listing was asked on.
+ * @returns The words.
+ */
+async function absence_explain(target: string, client: HolderClient): Promise<string> {
+  const refused: FeedShareRefusal | null = await client.feedFolder_refusal(target);
+  return refused === null ? 'No such file or directory' : feedShareRefusal_say(refused);
 }

@@ -282,12 +282,12 @@ function rootedListing_run(context: BrowserContext, _id: string, panel: FilesPan
       if (path !== '~' && panel.path_current() !== path.replace(/\/+$/, '')) {
         const refused = outcome.envelopes.find((envelope): boolean => envelope.status === 'error');
         const reason: string = refused !== undefined ? refusalWords_extract(refused) : 'the session answered no listing';
-        panel.listing_fail(reason);
+        panel.listing_fail(reason, path);
         context.terminal.line_note(`files: ${path}: ${reason}`);
       }
     }, (error: unknown): void => {
       const reason: string = error instanceof Error ? error.message : String(error);
-      panel.listing_fail(reason);
+      panel.listing_fail(reason, path);
       context.terminal.line_note(`files: ${path}: ${reason}`);
     });
 }

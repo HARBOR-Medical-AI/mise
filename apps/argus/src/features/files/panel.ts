@@ -337,17 +337,22 @@ export class FilesPanel {
    */
   /**
    * Says a listing this pane asked for did not come: the bar reads COULD
-   * NOT LIST and why, so a pane opened on a place (a link's landing, a
-   * dive) never stands blank and silent.
+   * NOT LIST and why, and the field shows the refusal in the session's
+   * full words (ACCESS DENIED for a permission refusal), so a pane opened
+   * on a place (a link's landing, a dive) never stands blank and silent.
+   * The field carries it because a node's overlay has no bar of its own
+   * and its field already holds the node's rows: the bar alone said
+   * nothing there. CLOSE returns to the listing; the row asked for is
+   * marked refused in it.
    *
    * @param reason - Why, in the session's words.
+   * @param path - The place that would not list.
    */
-  public listing_fail(reason: string): void {
+  public listing_fail(reason: string, path: string): void {
     const words: string = reason.trim().split('\n')[0]?.slice(0, 120) ?? '';
     barState_set(this.stateSpan, 'refused', `COULD NOT LIST${words === '' ? '' : ` · ${words.toUpperCase()}`}`);
-    // A pane with nothing on it says why in its field too, not "awaiting".
-    const hint: HTMLElement | null = this.lastListings.length === 0 ? this.container.querySelector<HTMLElement>('.files-empty') : null;
-    if (hint !== null) hint.textContent = `COULD NOT LIST — ${words}`;
+    const denied: boolean = /Permission denied/.test(reason);
+    this.content.contentRefused_show(path, reason.trim() === '' ? 'the session answered no listing' : reason.trim(), denied ? 'ACCESS DENIED' : 'COULD NOT LIST');
   }
 
   public envelope_observe(envelope: WireEnvelope): void {

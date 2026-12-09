@@ -90,6 +90,7 @@ export function stage_reset(): void {
   mockIO.current_is.mockResolvedValue(true);
   mockIO.folder_openFresh.mockImplementation(cube.fresh_open);
   mockIO.folder_openById.mockImplementation(cube.byId_open);
+  mockIO.feedFolder_refusal.mockResolvedValue(null);
   // A folder made is there after: CUBE has a context for it from then on.
   mockIO.folder_create.mockImplementation(async (where: string) => {
     cube.missing = cube.missing.filter((folder: string): boolean => folder !== where);
