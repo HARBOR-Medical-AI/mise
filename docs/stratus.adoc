@@ -542,6 +542,38 @@ Settled with the operator 2026-11-18. The VM controller was redone from the oper
 . *Live.* A read-only walk of harbor, every seat opened and VERIFY pressed, is the gate for the screens. The whole journey (NEW CLUSTER, its build, ChRIS deployed, torn down) is walked once on a cluster made for it, on the operator's word and day. `chris deploy` is not run on harbor before that walk has passed.
 . *The script screen,* from the shared pieces.
 
+[[d18-split]]
+*Amended 2026-12-09, with the operator: a foundation and the ChRIS on it are two experiences.* D18 kept ChRIS as a seat of the foundation's controller, one seat shared by both kinds. But ChRIS already reaches targets no controller here builds (a declared host and `local`, <<foundations>>), and the kernel keeps a ChRIS as a part of its VM: its record and secrets in the VM's vault secret (`mise-vm-<name>`), its verbs aimed with `--on <vm>`, and on a cluster as the build's last three steps. So a ChRIS is a thing of its own, with a name and a target, and the foundation is what it stands on.
+
+*The foundation controller* has SPEC, OPENSHIFT (a cluster's own), SERVICES and TEARDOWN. CHRIS is not one of its seats; a foundation that carries a ChRIS names it and opens its controller.
+
+*The ChRIS controller* is keyed by the ChRIS's name (`store`, `blt`) and is one for every target. It holds what D18's CHRIS seat held (CUBE and the door read live, the profile, each setting with what runs, one change block, the accounts, the plugins) and its target, chosen from the foundations that stand and fit: VMs and clusters this stratus built or adopted, declared hosts, and `local`.
+
+*Three kinds of foundation:* a machine, a cluster, and a host on the metal (a declared host or `local`). A host has no build and no levers: declaring it checks at first contact that ssh answers, that the user has sudo or Docker's group, and that Docker and compose are there, then reads its facts. Its teardown removes the ChRIS on it, never the host. The key a declared host is reached with is as good as root there, so it is kept as the cloud's keys are (<<bastion.adoc#posture,bastion.adoc>>).
+
+*The target contract* is all the ChRIS layer reads of a foundation:
+
+[cols="1,3"]
+|===
+| Room | A machine's or host's size, a cluster's free room; checked against the profile's floor.
+| Address | Its address and DNS name; a name gets a certificate, no name answers over plain HTTP on the address.
+| Way in | Ports on a machine or host, a Route on a cluster.
+| Runtime | Compose or Kubernetes, named by runtime and never by kind, so a single-node OpenShift on the metal takes the chart's path.
+| Berths | Whether it can carry them: a Compose runtime can; a cluster can once a berth is a pod (#1098).
+| Owned | Whether stratus made it, and so whether a teardown may remove it.
+| Cost | What it bills, read as `vm cost` and `spend` read it.
+|===
+
+*The kernel.* A ChRIS's record and secrets are keyed by its name (`mise-chris-<name>` in the vault) with its target; the store's are read from `mise-vm-store` until they are written under its own name. The ChRIS verbs take the ChRIS's name where they took `--on <vm>`. Every foundation knows which ChRIS stand on it, so its teardown names them before it asks. Scripts do not change: a `.mise` script composes foundation lines and ChRIS lines, as `store.mise` does.
+
+*Order,* replacing D18's:
+
+. *The kernel:* the ChRIS record by name, the target contract, a foundation's list of the ChRIS on it, `chris deploy <cluster>` with `cluster build` ending at `verify`, and the shared status header; proven on the fake cloud and replayed on the store with nothing changed.
+. *The ChRIS controller,* proven on the store and on a cluster on the fake cloud.
+. *The foundation controller* lifted from the VM controller without its CHRIS seat; the gate is D18's, every VM seat photographed before and after and nothing seen to change but CHRIS gone.
+. *A cluster's declaration and the OPENSHIFT seat;* then D18's live walks and the script screen.
+. *Declared hosts and `local`* (#1423) on the same contract.
+
 [[order]]
 == Order of work
 

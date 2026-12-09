@@ -36,6 +36,8 @@ So the target is a Trusted Domain (an OpenShift cluster with ChRIS in it) on OCI
 4. *Orthanc's shape*: `~/src/orthanc-fnndsc` (compose, `orthanc.json` with a `CHRISLOCAL` modality) and `~/src/pl-orthanc_push`; how it is reached from outside the cluster (DICOM port 4242 is not HTTP, so a Route will not carry it).
 5. *Order against D18*: the BLT needs `chris deploy <cluster>` (D18 stage 2), which needs stage 1 (the controller lift) only for its screen. Decide whether the kernel goes first.
 
+**Settled 2026-12-09:** a foundation and the ChRIS on it are two experiences (D18's amendment, `stratus.adoc` §d18-split): the foundation controller loses its CHRIS seat; one ChRIS controller keyed by the ChRIS's name picks its target (machine, cluster, or a host on the metal) through a target contract; the kernel goes first. This answers question 5 for the BLT: `blt` is a ChRIS whose target is a cluster, and its path (record by name, `chris deploy <cluster>`) does not wait on the VM controller's lift. Questions 1 to 4 are still open.
+
 The Trusted Domain facts below stand.
 
 **What is built and proven live** (`packages/stratus/src/{cluster,installer,kube,cloud/oci}`):
