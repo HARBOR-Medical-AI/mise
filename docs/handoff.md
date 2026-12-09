@@ -1,13 +1,13 @@
-# Active project handoff: a Trusted Domain on Oracle (OpenShift + ChRIS), stratus, and berths
+# Active project handoff: the BLT on Oracle (OpenShift + ChRIS + Orthanc), stratus, and berths
 
-- Last updated: 2026-12-07
-- Read first in a new session. For the Trusted Domain campaign, then read D18 (and D13, D14, D16) in `docs/stratus.adoc`; for berths, `docs/berths.adoc`; for any screen, the top of the Status table in `apps/argus/docs/aegis.adoc`.
+- Last updated: 2026-12-09
+- Read first in a new session. For this campaign, then read D18 (and D13, D14, D16) and *ChRIS profiles* in `docs/stratus.adoc`; for berths, `docs/berths.adoc`; for any screen, the top of the Status table in `apps/argus/docs/aegis.adoc`.
 
 This file is the handoff between sessions and between models. It says where the work stands and what to do next, with the facts a fresh context needs. The designs live elsewhere: [stratus.adoc](stratus.adoc) (the substrate, its verbs, profiles, ChRIS on any host), [berths.adoc](berths.adoc) (per-person containers), [dev-bastion.adoc](dev-bastion.adoc) (the cohort loop and the stand-in spoke), [bastion.adoc](bastion.adoc) (the Hub and spoke hosts).
 
-## The truth, 2026-12-07
+## The truth, 2026-12-09
 
-**Live.** `pangea`, `titan`, and the OCI `store` VM (`cube.chrisproject.org` / `porter.chrisproject.org`) run the 2026-12-07 release (`e286e3c0`, #1622 and #1623; versions read from each `package.json` and from npm): `porter 0.14.1`, `argus 0.59.4`, `brasa 0.58.1`, `chell 5.21.0`, `calypso 0.30.1`, `stratus 0.21.1`, `cumin 3.31.1`, `salsa 4.6.0`, `chili 3.10.1`, `fond 0.7.0`, `menu 0.42.0`, `orrery 0.7.1`, `bsd-trek 0.4.2`, and `ghcr.io/harbor-medical-ai/mise-berth:latest` (built on `e286e3c0`). pangea and titan were installed at 16:45Z; the store was replayed at 19:03Z to 19:07Z from a private stratus over `~/.local/state/stratus` (the published stratus under a pty, `--host-control=shell,tasks`, own `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`; `--plan` first, then the line without it and `y` to its one question). Write this line from `package.json`, never from memory: the 2026-12-05 one named six versions that never existed.
+**Live.** `pangea`, `titan`, and the OCI `store` VM (`cube.chrisproject.org` / `porter.chrisproject.org`) run the 2026-12-09 release (`6d1ab4d1`, #1628 and #1629: a shared feed whose folder CUBE refuses now says *Permission denied* and who can fix it, in the shell and as ACCESS DENIED in ARGUS): `porter 0.14.1`, `argus 0.59.5`, `brasa 0.58.1`, `chell 5.21.0`, `calypso 0.30.1`, `stratus 0.21.1`, `cumin 3.32.0`, `salsa 4.6.1`, `chili 3.10.1`, `fond 0.7.0`, `menu 0.42.0`, `orrery 0.7.1`, `bsd-trek 0.4.2`, and `ghcr.io/harbor-medical-ai/mise-berth:latest` (run 48217999897). The store was replayed at 03:10Z to 03:13Z from a private stratus over `~/.local/state/stratus` (the published stratus under a pty, `--host-control=shell,tasks`, own `TMPDIR`, `XDG_RUNTIME_DIR`, `XDG_CACHE_HOME`; `--plan` first, then the line without it and `y` to its one question). Write this line from `package.json`, never from memory: the 2026-12-05 one named six versions that never existed.
 
 **Berths and host access (`!<cmd>`) across the three live hosts:**
 - **`pangea`** (`http://pangea:4180`, fronting `PORTER_CUBE_URL=http://ekanite.tch.harvard.edu:32223/api/v1/`): user systemd unit `~/.config/systemd/user/porter.service` + `~/.config/porter.env` running the published tree in `~/.local/share/porter-published`. `PORTER_BERTHS` is unset (`ProcessHost` in `apps/porter/src/host/processHost.ts`): each identity gets `0700` directories under `/home/rudolph/.local/state/porter/<key>/` (`/home/rudolph/.local/state` must stay `0755`, not group-writable, for `place_check`). `sessionEnv_build` (`apps/porter/src/host/sessionEnv.ts`) strips `CALYPSO_HOST_CONTROL` even though `~/.config/porter.env` lists it, so door sessions run with `--host-control` off (`!<cmd>` is refused in ARGUS, and relays to the client terminal in `chell --door`). To run with `shell,files,pipes` on `pangea`, point `PORTER_CHELL` in `~/.config/porter.env` at a 2-line `.mjs` wrapper that pushes `--host-control=shell,files,pipes`, or run `chell rudolph@http://ekanite.tch.harvard.edu:32223/api/v1/ --daemon --host-control=shell,files,pipes` directly.
@@ -23,9 +23,20 @@ This file is the handoff between sessions and between models. It says where the 
 
 **The audit campaign is closed (2026-12-07, the operator's word).** The sprint (#1542–#1620) hardened fond's host writers, salsa's file verbs, porter's grants and the berth container, and those held in the round 4 audit (`~/Projects/mise-audit/claude/audit-round4.md`: about 125 findings in what the sprint did not walk, graded B / B+). #1622 closed about 20 and is live on all three hosts without a reviewer pass. What carries over is issue #1625, six items of ordinary work (passwords in `record` manifests, the berth wire's name, `exit` ending the daemon, a rejection policy for porter and calypso, removing `chefs rm` / `chefs mv` and the chili `delete` verbs, `fastify`). Everything else is residual in #1562 (two comments of 2026-12-07). No round 5, no re-grading, no reviewer campaign unless the operator asks.
 
-## The campaign: a Trusted Domain on Oracle
+## The campaign: the BLT on Oracle (opened 2026-12-09)
 
-A Trusted Domain is an OpenShift cluster with ChRIS deployed in it. The goal is to make one on OCI from stratus, end to end, with a controller screen as good as the VM's.
+The operator's words: *stratus OpenShift + ChRIS on Oracle, and Orthanc: replicating the BLT we used to have on MOC, on Oracle with OpenShift. Do we need Authentik or is porter now sufficient? Reduce the smorgasbord of microservices. Then the blt-orthanc etc.*
+
+So the target is a Trusted Domain (an OpenShift cluster with ChRIS in it) on OCI, built by stratus, that carries what the BLT on MOC/NERC carried, Orthanc first, with as few services as will do. `blt.chrisproject.org` is still a GoDaddy CNAME to NERC's `router-default.apps.shift.nerc.mghpcc.org.` (docs/howto-store-vm.adoc); the earlier plan in stratus.adoc (§order) put the BLT on a `complete`-profile **VM** with 1 TiB of data, and this campaign moves it to OpenShift: a decision to record in stratus.adoc.
+
+**Questions to settle first, by grilling, one at a time, before any code:**
+1. *What the BLT on MOC was*: its services, who used it, what of it is still running on NERC. Ask the operator; facts from the old deployment only where they can be read (the Helm values in `~/src/miniChRIS-OKD/chris/values-okd.yaml` and the `fnndsc/chris` chart are the nearest written record here).
+2. *Authentik or porter.* Read before arguing: porter's door (`apps/porter/src/`, door tokens epic #925: `chell auth login` device code against CUBE) authenticates **against CUBE's own accounts**; it is a door, not an identity provider. Authentik today supplies SSO into CUBE and **owns CUBE's groups, rewritten at every login** (memory: cube-groups-from-authentik). Dropping Authentik means naming who owns accounts and groups instead (CUBE local accounts, or an OIDC provider the cluster already has, e.g. OpenShift's own OAuth). The `complete` profile already plans variants (`complete-keycloak`, `complete-ldap`), so an IdP is a profile suffix, never the base.
+3. *The service list*: `complete` = `minimal` (CUBE, workers, Postgres, dragonfly, nats, pfcon) + Orthanc, pfdcm, oxidicom. No ChRIS UI ever (the UI is porter and ARGUS). Which of these the BLT needs, and which the cluster gives for free (routes, storage, auth).
+4. *Orthanc's shape*: `~/src/orthanc-fnndsc` (compose, `orthanc.json` with a `CHRISLOCAL` modality) and `~/src/pl-orthanc_push`; how it is reached from outside the cluster (DICOM port 4242 is not HTTP, so a Route will not carry it).
+5. *Order against D18*: the BLT needs `chris deploy <cluster>` (D18 stage 2), which needs stage 1 (the controller lift) only for its screen. Decide whether the kernel goes first.
+
+The Trusted Domain facts below stand.
 
 **What is built and proven live** (`packages/stratus/src/{cluster,installer,kube,cloud/oci}`):
 - `cluster new`, `plan`, `build`, `verify`, `teardown`, `protect` on OCI: Oracle's `create-cluster` stack through Resource Manager, OpenShift through Red Hat's Assisted Installer. The build is 15 steps (`BUILD_STEPS` in `cluster/steps.ts`): `compartment`, `preflight`, `cluster`, `iso`, `infra-plan`, `infra-apply`, `dns`, `manifests`, `hosts`, `run`, `postinstall`, `verify`, then `chris-deploy`, `chris-seed`, `smoke` (`kube/chris.ts`: Helm installs `fnndsc/chris`).
@@ -47,6 +58,7 @@ A Trusted Domain is an OpenShift cluster with ChRIS deployed in it. The goal is 
 
 ## Next action
 
+0. Grill the operator on the five questions above, one at a time, each with a recommendation; record each settled answer in `docs/stratus.adoc` (a new D-number for the BLT) in a docs PR.
 1. Read the truth before building: with a private stratus over copies of the records (recipe below, reads only), `cluster status harbor` and `cluster verify harbor`, and a `cluster build` of a scratch cluster on the fake cloud (`--fake`) to see that the 15 steps still run after the refactors. Report what is found before proposing work.
 2. Stage 1 of D18, discussed with the operator first. Every screen decision is a dated AEGIS row in the same PR.
 3. Later, not this campaign unless asked: issue #1625; Berth Stage 6 (`HOST ACCESS` controls in ARGUS `ITS USERS`) and `berths.adoc` §open.
