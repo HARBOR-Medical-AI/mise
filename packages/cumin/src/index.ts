@@ -39,6 +39,7 @@ export * from "./io/chrisIO";
 export { itemHref_matches, itemHref_refusal, itemUrl_build, type ActGuard, type DeleteAnswer, type StoreHolder, type StoreKind } from "./io/holderIO";
 export { HolderClient } from "./io/holderClient";
 export { type FolderAsset, type FolderOpening, type FolderPosted, type FreshFolder } from "./io/holderFolder";
+export { feedShareRefusal_say, type FeedPath, type FeedShareRefusal } from "./io/holderShare";
 export * from "./io/streamWatch";
 export * from "./io/transferPool";
 export * from "./net/requestLedger";

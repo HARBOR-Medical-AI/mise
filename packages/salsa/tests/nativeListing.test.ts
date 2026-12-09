@@ -120,6 +120,21 @@ describe('what a folder\'s listing does say', () => {
     expect(stack_says('Cannot list /home/ada/gone: No such file or directory')).toBe(true);
   });
 
+  it('nothing there under a feed shown whose folder CUBE refuses is "Permission denied", and says who can mend it', async () => {
+    cube_serve({}, ['/home/ada/feeds/feed_7/pl-dircopy_9/data']);
+    mockIO.feedFolder_refusal.mockResolvedValue({ feedId: 7, feedName: 'study', owner: 'ada', folderId: 70 });
+    expect(await provider.list('/home/ada/feeds/feed_7/pl-dircopy_9/data')).toEqual({ ok: false });
+    expect(mockIO.feedFolder_refusal).toHaveBeenCalledWith('/home/ada/feeds/feed_7/pl-dircopy_9/data');
+    expect(stack_says('Cannot list /home/ada/feeds/feed_7/pl-dircopy_9/data: Permission denied: feed_7 "study" is shared with you by ada, but CUBE refuses its folder (filebrowser 70); ada can share it again')).toBe(true);
+    expect(stack_says('No such file or directory')).toBe(false);
+  });
+
+  it('a folder found is never asked why it is absent', async () => {
+    cube_serve({ 'files /home/ada/feeds/feed_7/x': { pages: [[{ id: 31, fname: 'home/ada/feeds/feed_7/x/a.txt' }]] } });
+    expect(names_list(await provider.list('/home/ada/feeds/feed_7/x'))).toEqual(['a.txt']);
+    expect(mockIO.feedFolder_refusal).not.toHaveBeenCalled();
+  });
+
   it('a file is "Not a directory"', async () => {
     cube_serve({ 'files /home/ada': { pages: [[{ id: 31, fname: 'home/ada/a.txt' }]] } }, ['/home/ada/a.txt']);
     expect(await provider.list('/home/ada/a.txt')).toEqual({ ok: false });

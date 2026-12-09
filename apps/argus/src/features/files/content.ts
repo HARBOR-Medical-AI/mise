@@ -332,15 +332,20 @@ export class FileContent {
    * the session's own words, and the row is remembered as unreadable so
    * the listing carries the same news when it returns.
    *
+   * A folder that would not list is shown the same way, under its own
+   * lede: a listing refused inside a node's overlay has no bar of its own
+   * to say so on, and the field already holds the node's rows.
+   *
    * @param path - The file's path, shown as the view's header.
    * @param reason - What the session said when it refused.
+   * @param lede - The headline: `READ REFUSED` for a file's bytes, `ACCESS DENIED` or `COULD NOT LIST` for a folder.
    *
    * @example
    * ```ts
    * this.content.contentRefused_show(...args);
    * ```
    */
-  public contentRefused_show(path: string, reason: string): void {
+  public contentRefused_show(path: string, reason: string, lede: string = 'READ REFUSED'): void {
     this.face.diagram_declare(false);
     this.face.denied.add(path);
     this.face.contentShown = true;
@@ -359,13 +364,13 @@ export class FileContent {
 
     const body: HTMLElement = document.createElement('div');
     body.className = 'files-refused';
-    const lede: HTMLElement = document.createElement('p');
-    lede.className = 'files-refused-lede';
-    lede.textContent = 'READ REFUSED';
+    const headline: HTMLElement = document.createElement('p');
+    headline.className = 'files-refused-lede';
+    headline.textContent = lede;
     const said: HTMLElement = document.createElement('pre');
     said.className = 'files-refused-said';
     said.textContent = reason;
-    body.append(lede, said);
+    body.append(headline, said);
 
     this.face.container.append(header, body);
   }
