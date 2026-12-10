@@ -149,6 +149,23 @@ describe('cluster status', () => {
     expect(ansi_strip((await cluster_run(context_make(['harbor'], quiet), [])).rendered)).toContain('compartment  nothing live (us-ashburn-1)');
   });
 
+  it('reads a kept cluster GONE when its record says it stands and the tenancy holds nothing of it (#1632), writing nothing', async () => {
+    const quiet = new (class extends FakeDriver {
+      override async resources_search(): Promise<ResourceCounts> { return { instances: 0, buckets: 1, dns: 1 }; }
+    })(fakeCloud_sample());
+    const context = context_make(['harbor'], quiet);
+    const answer = await cluster_run(context, []);
+    expect(ansi_strip(answer.rendered)).toContain('gone         no machine, volume or network of it is live in the tenancy: this record missed its teardown');
+    expect(answer.model).toMatchObject({ data: { clusters: [{ name: 'harbor', condition: 'GONE', billing: false, lastDone: '10-run' }] } });
+    // The record still reads as it was: the read wrote nothing.
+    expect(builtCluster_read(builtClusters_make(['harbor']), 'harbor')?.state?.['gone']).toBeUndefined();
+    // Not counted, or something of it live: the record's word stands.
+    const counted = await cluster_run(context_make(['harbor']), []);
+    expect(counted.model).toMatchObject({ data: { clusters: [{ name: 'harbor', billing: true }] } });
+    expect(ansi_strip(counted.rendered)).not.toContain('missed its teardown');
+    expect(ansi_strip((await cluster_run(context_make(['harbor'], undefined, null), [])).rendered)).not.toContain('missed its teardown');
+  });
+
   it('says when the daemon has no clusters, refuses an unknown one by name, and a verb not yet written', async () => {
     const none = await cluster_run(context_make([]), []);
     expect(none.rendered).toBe('no clusters here or in the tenancy: cluster new <name> makes one\n');

@@ -190,6 +190,31 @@ function clusterOrigin_line(cluster: ShownCluster): string {
   return `${tag}  ${cluster.root}`;
 }
 
+/** What a cluster's teardown removes: a bucket or the DNS zone left in its compartment is not the cluster. */
+const CLUSTER_OWN_KINDS: ReadonlyArray<keyof ResourceCounts> = ['instances', 'networks', 'subnets', 'securitygroups', 'loadbalancers', 'volumes'];
+
+/**
+ * Whether a kept cluster's record missed its teardown: the record says its
+ * machines were made and stand, the tenancy was counted, and nothing of it is
+ * live there (#1632): no machine, volume, load balancer or network of it (a
+ * teardown leaves a bucket and the DNS zone, and its record still says gone).
+ * A host can keep more than one record set (a porter
+ * door's stratus session, a daemon started by hand), and a teardown writes
+ * only the set it ran from; another host's record misses it the same way.
+ *
+ * @param summary - The cluster's summary, as its record reads.
+ * @param counts - Its compartment's live resources, or null when not counted.
+ * @returns True when the record stands for a cluster the tenancy no longer holds.
+ * @example
+ * recordStale_is({ ...summary, origin: 'built', billing: true, condition: 'UP' }, {}); // true
+ */
+export function recordStale_is(summary: ClusterSummary, counts: ResourceCounts | null): boolean {
+  if (counts === null || summary.origin === 'found' || summary.billing !== true) return false;
+  // A cluster in flight, or one this record already knows gone, is said as it is.
+  if (summary.condition === 'GONE' || summary.condition === 'TEARING DOWN' || summary.condition === 'BUILDING') return false;
+  return CLUSTER_OWN_KINDS.every((kind: keyof ResourceCounts): boolean => (counts[kind] ?? 0) === 0);
+}
+
 export async function clusterStatus_read(context: ClusterCommandContext, cluster: ShownCluster): Promise<{ lines: string[]; summary: ClusterSummary }> {
   const width: number = Math.max(0, ...cluster.steps.map((step: StepState): number => step.folder.length));
   const found = cluster.found;
@@ -213,7 +238,10 @@ export async function clusterStatus_read(context: ClusterCommandContext, cluster
     resourcesAt: compartment.counts === null ? null : countedAt,
     cost: cost.spend === null ? null : { hourly: cost.spend.hourly, soFar: cost.spend.soFar, currency: cost.spend.currency },
   };
-  return { lines, summary };
+  // What the tenancy holds outweighs a record that missed a teardown: the read says so and writes nothing.
+  if (!recordStale_is(summary, compartment.counts)) return { lines, summary };
+  lines.push(`gone         no machine, volume or network of it is live in the tenancy: this record missed its teardown (torn down from another session or host)`);
+  return { lines, summary: { ...summary, condition: 'GONE', billing: false } };
 }
 
 /**
