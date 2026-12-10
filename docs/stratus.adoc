@@ -573,10 +573,11 @@ Settled with the operator 2026-11-18. The VM controller was redone from the oper
 *Order,* replacing D18's:
 
 . *The kernel:* the ChRIS record by name, the target contract, a foundation's list of the ChRIS on it, `chris deploy <cluster>` with `cluster build` ending at `verify`, and the shared status header; proven on the fake cloud and replayed on the store with nothing changed.
-. *The ChRIS controller,* proven on the store and on a cluster on the fake cloud.
+. *`chris deploy local`* (#1423; moved here 2026-12-10, with the operator): the cheapest proof of the target contract, a ChRIS on the session's own machine in minutes with no cloud, and the dev loop for every stage after it; then miniChRIS-docker as a thin wrapper over it, keeping the interface its consumers' CI uses, so a laptop, the store and a cluster share one definition.
+. *The ChRIS controller,* proven on the store, on `local` and on a cluster on the fake cloud.
 . *The foundation controller* lifted from the VM controller without its CHRIS seat; the gate is D18's, every VM seat photographed before and after and nothing seen to change but CHRIS gone.
 . *A cluster's declaration and the OPENSHIFT seat;* then D18's live walks and the script screen.
-. *Declared hosts and `local`* (#1423) on the same contract.
+. *Declared hosts* (#1423) on the same contract: `local` reached over ssh, with the key kept as the cloud's are.
 
 [[order]]
 == Order of work
