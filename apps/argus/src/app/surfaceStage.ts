@@ -539,7 +539,7 @@ export function surfaceLauncher_wire(s: Pick<SurfaceState, 'backend' | 'capacity
       // CLOUD runs the console's own line, so the door asks the same question pressed or typed.
       cloud_enter: door_isPresent(window.location.search) ? (): void => { element_require('gutter-console').click(); s.terminal.line_run('stratus oci'); } : null,
     }) }),
-    // OPENSHIFT and CAPACITY: the stratus composition's tiles (compositions/stratus/tiles.ts).
+    // CHRIS, FOUNDATIONS, SCRIPTS and CAPACITY: the stratus composition's tiles (compositions/stratus/tiles.ts).
     ...(s.backend !== 'stratus' ? {} : { contribution: stratusTiles_make({
       ask: (line: string): Promise<ExecuteOutcome> => s.client.line_execute(line, { silent: true, observe: false }),
       cluster_open: (name: string): void => { void s.tdController.open(name); },

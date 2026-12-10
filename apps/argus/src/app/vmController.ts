@@ -1,6 +1,6 @@
 /**
  * @file The VM controller, as the host wires it: `vm` or `vm <name>` in a
- * stratus session, or a row on the VIRTUAL MACHINES tile, takes the display
+ * stratus session, or a row on the FOUNDATIONS or CHRIS tile, takes the display
  * as the VM controller (features/vm/screen.ts); LEAVE or Esc gives it back
  * (docs/stratus.adoc, D17 revised). Shaped as the script screen's host.
  */
