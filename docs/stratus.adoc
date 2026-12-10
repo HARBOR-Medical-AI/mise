@@ -564,6 +564,8 @@ Settled with the operator 2026-11-18. The VM controller was redone from the oper
 | Cost | What it bills, read as `vm cost` and `spend` read it.
 |===
 
+*Orthanc's way in is HTTPS only* (settled 2026-12-10, with the operator). On every foundation of the `complete` profile, studies reach Orthanc from outside over HTTPS through porter, the door that also carries Explorer 2 and OHIF to browsers: Orthanc's own REST upload (`POST /instances`, what `pl-orthanc_push` sends through `orthanc-api-client`) or DICOMweb STOW-RS, authenticated by a door token. No DICOM port is opened to the internet; classic DICOM runs only inside the foundation, Orthanc to oxidicom into CUBE (`modalities send` to oxidicom's AE title). A sender that can speak only C-STORE (a modality pushing straight in) is a later variant with a network balancer on 4242 open to its addresses alone, never the base. `pl-orthanc_push` speaks Basic auth with a password today; behind porter it presents a door token instead, which also takes the password out of the pipelines that carry it as a parameter.
+
 *The kernel.* A ChRIS's record and secrets are keyed by its name (`mise-chris-<name>` in the vault) with its target; the store's are read from `mise-vm-store` until they are written under its own name. The ChRIS verbs take the ChRIS's name where they took `--on <vm>`. Every foundation knows which ChRIS stand on it, so its teardown names them before it asks. Scripts do not change: a `.mise` script composes foundation lines and ChRIS lines, as `store.mise` does.
 
 *Order,* replacing D18's:
