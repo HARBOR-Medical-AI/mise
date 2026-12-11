@@ -86,6 +86,8 @@ export interface ClusterRecord {
   kept?: string[];
   /** When `kept` was last set. */
   keptAt?: string;
+  /** The time of the kept parts the tenancy's vault last held, as last read; absent when it holds none. */
+  keptHeld?: string;
 }
 
 /** One teardown step's history: `skipped` when there was nothing of it to remove. */

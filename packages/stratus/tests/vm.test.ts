@@ -601,8 +601,10 @@ describe('vm, over the fake cloud', () => {
     await vm_run(context, ['status']);
     expect(await lines.get('vm')?.read(['vm', 'teardown', 'store'])).toMatchObject({ state: 'done', detail: expect.stringMatching(/^its machine is gone \(read from the tenancy \d\d:\d\d UTC\)$/) });
     expect(await lines.get('vm')?.read(['vm', 'teardown', 'store', '--all'])).toMatchObject({ state: 'ready', detail: expect.stringContaining('its machine is gone; its data stands') });
-    const row = ((await vm_run(context, ['status'])).model as { data: { vms: Array<{ name: string; teardown?: { steps: Array<{ name: string; state: string }> } | null }> } }).data.vms.find((one) => one.name === 'store');
+    const row = ((await vm_run(context, ['status'])).model as { data: { vms: Array<{ name: string; retired?: boolean; teardown?: { steps: Array<{ name: string; state: string }> } | null }> } }).data.vms.find((one) => one.name === 'store');
     expect(row?.teardown?.steps.map((one) => `${one.name}:${one.state}`)).toEqual(['machine:done', 'data:kept']);
+    // What the teardown keeps by its own default is kept on purpose: the machine with only its data left is retired.
+    expect(row?.retired).toBe(true);
     expect(plain((await vm_run(context, ['store'])).rendered)).toContain('store  data kept');
     surface.answers = ['y'];
     await vm_run(context, ['build', 'store']);
@@ -615,6 +617,7 @@ describe('vm, over the fake cloud', () => {
     expect(world.removed.slice(-2)).toEqual(['stack fake-stack-vmMachine-store', 'stack fake-stack-vmData-store']);
     expect(store.record_read('store')?.teardown?.steps['data']?.state).toBe('done');
     expect(store.record_read('store')).toMatchObject({ gone: expect.any(String) });
+    expect(((await vm_run(context, ['status'])).model as { data: { vms: Array<{ name: string; retired?: boolean }> } }).data.vms.find((one) => one.name === 'store')?.retired).toBe(true);
     expect(store.record_read('store')?.image).toBeUndefined();
     expect(store.spec_read('store')).toMatchObject({ spec: expect.any(Object) });
   });

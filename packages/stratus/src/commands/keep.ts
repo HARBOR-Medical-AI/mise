@@ -7,8 +7,10 @@
  * bucket kept for its contents. Kept on purpose, they do not hold the cluster
  * out of retirement: a cluster GONE with nothing left but what is kept is
  * retired, listed apart as history; one with more left reads its leftovers.
- * The line writes this host's record of the cluster and nothing in the
- * tenancy. Bare, it says what is kept.
+ * The tenancy keeps the word beside the cluster's lock (`cluster/keep.ts`), so
+ * every host reads the same: a MANAGE session writes it there, a session below
+ * the tasks tier keeps it on this host only and says so. Bare, it says what is
+ * kept and where.
  *
  * Key components:
  * - KEEPABLE_KINDS: what a teardown can leave on purpose.
@@ -19,12 +21,14 @@
  * const answer: CommandEnvelope = await clusterKeep_run(context, 'harbor', ['dns', 'buckets']);
  * ```
  *
- * Dependencies: the session's cluster records (`cluster/state.ts`).
+ * Dependencies: the session's cluster records (`cluster/state.ts`), the tenancy's vault (`cluster/keep.ts`).
  */
 import { envelope_error, envelope_ok, type CommandEnvelope } from '@fnndsc/menu';
 
 import type { BuildCommandContext } from './build.js';
+import { clusterKeep_persist } from './protect.js';
 import type { ResourceKind } from '../cloud/driver.js';
+import { clusterLock_refresh } from '../cluster/keep.js';
 import type { ClusterRecord } from '../cluster/state.js';
 
 /** The kinds a teardown can leave on purpose: what its compartment can still hold after it. */
@@ -40,15 +44,17 @@ export const KEEPABLE_KINDS: ReadonlyArray<ResourceKind> = ['dns', 'buckets', 'n
  * @example
  * await clusterKeep_run(context, 'harbor', ['dns', 'buckets']);
  */
-export function clusterKeep_run(context: BuildCommandContext, name: string, kinds: ReadonlyArray<string> | undefined): Promise<CommandEnvelope> {
-  const record: ClusterRecord | null = context.store.record_read(name);
-  if (record === null) return Promise.resolve(envelope_error('', undefined, `cluster keep: ${name}: no such cluster kept here\n`));
+export async function clusterKeep_run(context: BuildCommandContext, name: string, kinds: ReadonlyArray<string> | undefined): Promise<CommandEnvelope> {
+  if (context.store.record_read(name) === null) return envelope_error('', undefined, `cluster keep: ${name}: no such cluster kept here\n`);
   if (kinds === undefined || kinds.length === 0) {
+    const record: ClusterRecord = await clusterLock_refresh(context.builder, context.store, name);
     const kept: string[] = record.kept ?? [];
-    return Promise.resolve(envelope_ok(`${name}: ${kept.length === 0 ? 'nothing kept on purpose' : `kept on purpose: ${kept.join(', ')}`}\n`));
+    const where: string = record.keptAt === undefined ? '' : record.keptHeld === record.keptAt ? ' (kept in the tenancy)' : ' (this host only)';
+    return envelope_ok(`${name}: ${kept.length === 0 ? 'nothing kept on purpose' : `kept on purpose: ${kept.join(', ')}`}${where}\n`);
   }
-  if (kinds.includes('none') && kinds.length > 1) return Promise.resolve(envelope_error('', undefined, `cluster keep: none stands alone: it keeps nothing\n`));
+  if (kinds.includes('none') && kinds.length > 1) return envelope_error('', undefined, `cluster keep: none stands alone: it keeps nothing\n`);
   const next: string[] = kinds.includes('none') ? [] : [...new Set(kinds)];
   context.store.record_update(name, (current: ClusterRecord): void => { current.kept = next; current.keptAt = new Date().toISOString(); });
-  return Promise.resolve(envelope_ok(`${name}: ${next.length === 0 ? 'nothing kept on purpose' : `kept on purpose: ${next.join(', ')}`} (this host's record; the tenancy is not touched)\n`));
+  const said: string = `${name}: ${next.length === 0 ? 'nothing kept on purpose' : `kept on purpose: ${next.join(', ')}`}\n`;
+  return envelope_ok(`${said}${await clusterKeep_persist(context, name, 'what is kept', `cluster keep ${name} ${kinds.join(' ')}`)}`);
 }

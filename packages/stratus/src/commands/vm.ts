@@ -345,6 +345,8 @@ function vmRowKept_make(context: VmCommandContext, name: string): VmStatusRow {
   return {
     name,
     state: vmState_word(record),
+    // What a teardown keeps by its own default is kept on purpose: a VM with only that left is history.
+    retired: vmState_word(record) === 'gone' || vmState_word(record) === 'data kept',
     region: record.region,
     spec: read !== null && 'spec' in read ? read.spec : null,
     address: dataOutputs['public_ip'] ?? null,
