@@ -316,7 +316,7 @@
   },
   "packages/stratus": {
     "@typescript-eslint/explicit-function-return-type": 52,
-    "@typescript-eslint/naming-convention": 473,
+    "@typescript-eslint/naming-convention": 470,
     "@typescript-eslint/no-base-to-string": 5,
     "@typescript-eslint/no-confusing-void-expression": 26,
     "@typescript-eslint/no-dynamic-delete": 2,

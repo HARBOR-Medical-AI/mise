@@ -199,3 +199,28 @@ export class Clients {
     return this.client_resolve('search', region, (provider) => new resourcesearch.ResourceSearchClient({ authenticationDetailsProvider: provider }));
   }
 }
+
+/**
+ * Makes a region's calls once and keeps them. Every SDK client starts a circuit
+ * breaker whose statistics timer runs until the client is closed; a set of calls
+ * made anew per command leaves its clients' timers ticking for the daemon's life,
+ * until they hold its one thread.
+ *
+ * @param make - Makes the calls for a region.
+ * @returns The calls for a region, made on its first ask.
+ *
+ * @example
+ * ```ts
+ * const api: (region: string) => OciBuildApi = perRegion_once((region: string) => ociBuildApi_make({ region }));
+ * ```
+ */
+export function perRegion_once<T>(make: (region: string) => T): (region: string) => T {
+  const made: Map<string, T> = new Map();
+  return (region: string): T => {
+    const found: T | undefined = made.get(region);
+    if (found !== undefined) return found;
+    const fresh: T = make(region);
+    made.set(region, fresh);
+    return fresh;
+  };
+}

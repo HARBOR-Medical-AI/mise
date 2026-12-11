@@ -31,6 +31,7 @@ import { FakeDriver, fakeCloud_foundAdd, fakeCloud_sample } from './cloud/fake/d
 import { ociApi_make } from './cloud/oci/api.js';
 import { ociBuildApi_make } from './cloud/oci/buildApi.js';
 import { OciBuilder } from './cloud/oci/builder.js';
+import { perRegion_once } from './cloud/oci/clients.js';
 import { OciDriver } from './cloud/oci/driver.js';
 import { ociKeepApi_make } from './cloud/oci/keepApi.js';
 import { rmApi_make } from './cloud/oci/rmApi.js';
@@ -75,9 +76,9 @@ function oci_buildParts(driver: CloudDriver, args: StratusArgs): Pick<StratusBac
   resolver.setServers(['8.8.8.8']);
   return {
     builder: new OciBuilder({
-      rm: (region: string) => rmApi_make({ configFile: args.configFile, profile: args.profile, region }),
-      api: (region: string) => ociBuildApi_make({ configFile: args.configFile, profile: args.profile, region }),
-      keep: (region: string) => ociKeepApi_make({ configFile: args.configFile, profile: args.profile, region }),
+      rm: perRegion_once((region: string) => rmApi_make({ configFile: args.configFile, profile: args.profile, region })),
+      api: perRegion_once((region: string) => ociBuildApi_make({ configFile: args.configFile, profile: args.profile, region })),
+      keep: perRegion_once((region: string) => ociKeepApi_make({ configFile: args.configFile, profile: args.profile, region })),
       driver,
       sshPublicKey,
       nameservers_resolve: (zone: string): Promise<string[]> => resolver.resolveNs(zone),
