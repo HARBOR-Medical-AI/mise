@@ -12,7 +12,7 @@ import type { ClusterStore } from '../src/cluster/state.js';
 import { ClusterTree } from '../src/vfs/clusters.js';
 import { TenancyProvider } from '../src/vfs/tenancy.js';
 import { FakeDriver, fakeCloud_sample } from '../src/cloud/fake/driver.js';
-import { clusterStatus_read, stratusCommands_make } from '../src/commands/cluster.js';
+import { clusterRetirement_read, clusterStatus_read, stratusCommands_make } from '../src/commands/cluster.js';
 import type { ShownCluster } from '../src/cluster/view.js';
 import type { CloudDriver, ResourceCounts } from '../src/cloud/driver.js';
 import { builtClusters_make } from './support/builtCluster.js';
@@ -166,6 +166,32 @@ describe('cluster status', () => {
     expect(ansi_strip((await cluster_run(context_make(['harbor'], undefined, null), [])).rendered)).not.toContain('missed its teardown');
   });
 
+  it('reads a cluster GONE with parts left as its leftovers, and retired once what is left is kept on purpose (cluster keep), writing only this host\'s record', async () => {
+    const quiet = new (class extends FakeDriver {
+      override async resources_search(): Promise<ResourceCounts> { return { instances: 0, buckets: 1, dns: 1 }; }
+    })(fakeCloud_sample());
+    // A session that builds: keep writes the record the status reads.
+    const store: ClusterStore = builtClusters_make(['harbor']);
+    const clusters = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => NOW, store });
+    const context = { ...context_make(['harbor'], quiet), clusters, build: { clusters, store, driver: quiet, region: (): string => 'us-ashburn-1', builder: null } as never };
+    const before = await cluster_run(context, []);
+    expect(before.model).toMatchObject({ data: { clusters: [{ name: 'harbor', condition: 'GONE', leftovers: { buckets: 1, dns: 1 }, retired: false }] } });
+    expect(ansi_strip(before.rendered)).toContain('leftovers    1 buckets, 1 dns still in its compartment');
+    expect(ansi_strip((await cluster_run(context, ['keep', 'harbor'])).rendered)).toBe('harbor: nothing kept on purpose\n');
+    expect(ansi_strip((await cluster_run(context, ['keep', 'harbor', 'dns'])).rendered)).toContain('kept on purpose: dns');
+    expect((await cluster_run(context, [])).model).toMatchObject({ data: { clusters: [{ name: 'harbor', kept: ['dns'], leftovers: { buckets: 1 }, retired: false }] } });
+    await cluster_run(context, ['keep', 'harbor', 'dns', 'buckets']);
+    const after = await cluster_run(context, []);
+    expect(after.model).toMatchObject({ data: { clusters: [{ name: 'harbor', kept: ['dns', 'buckets'], leftovers: {}, retired: true }] } });
+    expect(ansi_strip(after.rendered)).toContain('retired      nothing of it is left in the tenancy but what is kept on purpose (dns, buckets)');
+    expect((await cluster_run(context, ['keep', 'harbor', 'none', 'dns'])).renderedErr).toBe('cluster keep: none stands alone: it keeps nothing\n');
+    await cluster_run(context, ['keep', 'harbor', 'none']);
+    expect((await cluster_run(context, [])).model).toMatchObject({ data: { clusters: [{ name: 'harbor', retired: false }] } });
+    // A cluster that stands is never retired, whatever is kept.
+    expect(clusterRetirement_read({ name: 'x', path: '', cluster: null, lastDone: null, steps: [], resources: null, condition: 'UP' }, { buckets: 1 }, ['buckets'])).toEqual({ kept: ['buckets'] });
+    expect(clusterRetirement_read({ name: 'x', path: '', cluster: null, lastDone: null, steps: [], resources: null, condition: 'GONE' }, null, [])).toEqual({ leftovers: null, retired: false });
+  });
+
   it('says when the daemon has no clusters, refuses an unknown one by name, and a verb not yet written', async () => {
     const none = await cluster_run(context_make([]), []);
     expect(none.rendered).toBe('no clusters here or in the tenancy: cluster new <name> makes one\n');
@@ -181,7 +207,7 @@ describe('cluster status', () => {
     const foundBare: ShownCluster = { name: 'fbare', root: '/r/fbare', spec: null, settings: {}, state: null, secrets: [], cluster: null, origin: 'found', steps: [], found: { condition: 'PARTLY BUILT', stack: null, compartmentId: null, baseDomain: null, spec: null, stackResources: null, resources: null } };
     expect(ansi_strip((await clusterStatus_read({ ...emptyContext, clusters: customTree }, foundBare)).lines.join('\n'))).toContain('found        no stack; not adopted: cluster adopt fbare keeps it here');
     expect((await cluster_run(context, ['harbor', 'x'])).renderedErr).toContain("cluster: unexpected operand 'x'");
-    expect((await cluster_run(context, ['rename'])).renderedErr).toBe('cluster: rename: not a verb this session has yet (cluster status, new, size, plan, build, adopt, verify, protect, teardown)\n');
+    expect((await cluster_run(context, ['rename'])).renderedErr).toBe('cluster: rename: not a verb this session has yet (cluster status, new, size, plan, build, adopt, verify, protect, teardown, keep)\n');
   });
 
   it('is one of the backend\'s two commands, with its help in the Resources category', async () => {

@@ -145,6 +145,12 @@ export const clusterSummarySchema = z.object({
   verify: z.object({ at: z.string().nullable(), checks: z.array(verifyCheckSchema) }).nullable().optional(),
   /** The question the engine has put and waits on, or null. */
   asking: z.string().nullable().optional(),
+  /** The kinds of resource kept on purpose in its compartment after its teardown (`cluster keep`), which do not hold it out of retirement; absent from an older daemon. */
+  kept: z.array(z.string()).optional(),
+  /** For a cluster GONE: what is still live in its compartment and not kept on purpose, by kind; null when not counted; absent while it stands. */
+  leftovers: z.record(z.string(), z.number()).nullable().optional(),
+  /** Whether it is retired: GONE, and nothing left of it but what is kept on purpose. A retired cluster is history, listed apart; absent from an older daemon. */
+  retired: z.boolean().optional(),
 });
 
 /** What `cluster status` answers. */
