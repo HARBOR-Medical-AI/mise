@@ -26,7 +26,7 @@ import type { PaneAskRequest } from '../features/ask/paneAsk.js';
 import { editAsk_render, editLine_compose } from '../features/edit/line.js';
 import { refusalWords_extract } from '../features/files/answer.js';
 import { browserDownload_save, downloadId_make, type DownloadOutcome } from '../features/files/download.js';
-import { extension_isImage, type FileAction, type FsListingEntry, type GlimpseNode, type PreviewProvider } from '../features/files/entries.js';
+import { entry_isFolder, extension_isImage, type FileAction, type FsListingEntry, type GlimpseNode, type PreviewProvider } from '../features/files/entries.js';
 import { FilesPanel } from '../features/files/panel.js';
 import { transfer_watch, type TransferRow } from '../features/files/transfer.js';
 import type { GatherSeries } from '../features/gather/panel.js';
@@ -419,7 +419,7 @@ function filesBody_make(hooks: BrowserHooks): HTMLElement {
 function rowVerbs_make(context: BrowserContext, hooks: BrowserHooks, downloadPress: (id: string, path: string, directory: boolean) => void, id: string, entry: FsListingEntry, path: string): ReadonlyArray<ListingAction<FsListingEntry>> {
   const { panels } = context;
   const quoted: string = path_quote(path);
-  const directory: boolean = entry.type === 'dir' || entry.type === 'vfs' || entry.type === 'job';
+  const directory: boolean = entry_isFolder(entry);
   // Which verbs a row is offered is the roster's to say (features/roster/verbs.ts); what each one does is this pane's.
   const feed: number | null = feedOf_path(path);
   const facts: FileRowFacts = {
@@ -528,7 +528,7 @@ function selectionVerbs_make(context: BrowserContext, hooks: BrowserHooks, id: s
  */
 function row_indicate(context: BrowserContext, indicated: IndicatedRows, panel: FilesPanel, id: string, entry: FsListingEntry, path: string): void {
   const { subjects } = context;
-  indicated.set(id, { path, directory: entry.type === 'dir' || entry.type === 'vfs' || entry.type === 'job' });
+  indicated.set(id, { path, directory: entry_isFolder(entry) });
   // Indicating IS the regard: a viewer in the group renders what the
   // operator pointed at, without their having to open it first.
   subjects.regard_write(id, { address: path, modelKind: 'fs.file' });

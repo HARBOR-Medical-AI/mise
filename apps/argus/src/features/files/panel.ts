@@ -28,7 +28,7 @@ import type { WireEnvelope } from '@fnndsc/menu';
 import { listing_isAnswered, refusalWords_extract } from './answer.js';
 import { FileCards } from './cards.js';
 import { FileContent } from './content.js';
-import { type FsListingEntry, type FsListing, type FileRow, BIN_PATH, RECENT_PATH, type FilesView, VIEW_CYCLE, type PreviewProvider, type FileAction, actionKind_derive, listings_validate, path_join, parentPath_derive } from './entries.js';
+import { type FsListingEntry, type FsListing, type FileRow, BIN_PATH, RECENT_PATH, type FilesView, VIEW_CYCLE, type PreviewProvider, type FileAction, actionKind_derive, entryLook_derive, listings_validate, path_join, parentPath_derive } from './entries.js';
 import type { FilesFace } from './face.js';
 import { FileTraits } from './traits.js';
 import { linkLine_build, linkLine_copy, linkLine_set } from '../../app/link.js';
@@ -207,7 +207,7 @@ export class FilesPanel {
    * @returns The space-separated class string.
    */
   private rowClass_compose(row: FileRow): string {
-    return `files-row files-type-${row.entry.type}${row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : ''}${!row.updir && this.denied.has(row.path) ? ' files-denied' : ''}`;
+    return `files-row files-type-${entryLook_derive(row.entry)}${row.home === true ? ' files-lead-home' : row.updir ? ' files-lead-up' : ''}${!row.updir && this.denied.has(row.path) ? ' files-denied' : ''}`;
   }
 
   /**

@@ -298,7 +298,7 @@ describe('VFS.list rendering and refresh', () => {
       expect(mockCacheSet).toHaveBeenCalledWith('/home/chris', [item('new')]);
       expect(events).toEqual([{
         kind: 'envelope',
-        envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: '/home/chris', items: [item('new')], fresh: true }] } },
+        envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: '/home/chris', items: [{ ...item('new'), container: true }], fresh: true }] } },
       }]);
     } finally {
       stop();
