@@ -37,6 +37,11 @@ describe('the dashboard tiles', () => {
     expect(keys(await dashboardTiles_build(hooks(30, contribution(10)))())).toEqual(['files', 'analyses', 'pacs', 'panes', 'universe', 'help', 'notes', 'console']);
   });
 
+  it('place a composition\'s before-FILES tiles ahead of FILES in order, the first in the wide seat, whatever home weighs', async () => {
+    const contribution = async (): Promise<TileContribution> => ({ beforeFiles: [tile('domains'), tile('scripts')], afterFiles: [tile('capacity')], afterPanes: [] });
+    expect(keys(await dashboardTiles_build(hooks(30, contribution))())).toEqual(['domains', 'scripts', 'files', 'capacity', 'panes', 'help', 'notes', 'console']);
+  });
+
   it('reads home by shape: a malformed entry is left out, a model of the wrong shape is no listing, never a throw', async () => {
     const answer = (data: unknown) => async (): Promise<ExecuteOutcome> => ({ envelopes: [{ status: 'ok', rendered: '', model: { kind: 'fs.listing', data } }] } as unknown as ExecuteOutcome);
     const figure = async (data: unknown): Promise<string | undefined> => (await dashboardTiles_build({ ...hooks(0), ask: answer(data) })()).find((t) => t.key === 'files')?.figures[0]?.text;

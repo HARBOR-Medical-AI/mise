@@ -37,12 +37,14 @@ export interface DashboardHooks {
 }
 
 /**
- * What a composition adds to the dashboard: a lead tile that takes the wide
- * seat when it has more to say than home (its weight against home's
- * entries), and tiles placed after FILES and after PANES.
+ * What a composition adds to the dashboard: tiles placed before FILES, a lead
+ * tile that takes the wide seat when it has more to say than home (its weight
+ * against home's entries), and tiles placed after FILES and after PANES.
  */
 export interface TileContribution {
   lead?: { tile: LauncherTile; weight: number };
+  /** Tiles that always come before FILES, in order, the first in the wide seat: a composition whose work is not its home leads with it. A lead is then placed after FILES. */
+  beforeFiles?: LauncherTile[];
   /** What the frame's own tiles say under this composition, by tile key (FILES: what its home holds). */
   about?: Readonly<Record<string, TileAbout>>;
   afterFiles: LauncherTile[];
@@ -154,6 +156,8 @@ export function dashboardTiles_build(hooks: DashboardHooks): () => Promise<Reado
     // The block with the most to say takes the wide seat.
     const lead: LauncherTile[] = contribution.lead === undefined ? [] : [contribution.lead.tile];
     const tail: LauncherTile[] = [...contribution.afterFiles, panes, ...contribution.afterPanes, help, whatsNew, console_];
+    const head: LauncherTile[] = contribution.beforeFiles ?? [];
+    if (head.length > 0) return [...head, files, ...lead, ...tail];
     return contribution.lead !== undefined && contribution.lead.weight >= entryCount
       ? [...lead, files, ...tail]
       : [files, ...lead, ...tail];
