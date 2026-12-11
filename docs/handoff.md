@@ -1,6 +1,6 @@
 # Active project handoff: the BLT on Oracle (OpenShift + ChRIS + Orthanc), stratus, and berths
 
-- Last updated: 2026-12-09
+- Last updated: 2026-12-11
 - Read first in a new session. For this campaign, then read D18 (and D13, D14, D16) and *ChRIS profiles* in `docs/stratus.adoc`; for berths, `docs/berths.adoc`; for any screen, the top of the Status table in `apps/argus/docs/aegis.adoc`.
 
 This file is the handoff between sessions and between models. It says where the work stands and what to do next, with the facts a fresh context needs. The designs live elsewhere: [stratus.adoc](stratus.adoc) (the substrate, its verbs, profiles, ChRIS on any host), [berths.adoc](berths.adoc) (per-person containers), [dev-bastion.adoc](dev-bastion.adoc) (the cohort loop and the stand-in spoke), [bastion.adoc](bastion.adoc) (the Hub and spoke hosts).
@@ -56,16 +56,16 @@ The Trusted Domain facts below stand.
 - porter and berths in a cluster: issue #1098 (a pod per session, a controller whose role can only create berth pods), not started.
 - The handoff from a built Trusted Domain to its own session, and the brand on it.
 
-**The design is settled and nothing of it is built**: D18 in `docs/stratus.adoc` (2026-11-18). One controller for a foundation; a machine and a cluster are its declarations. Cluster gutter SPEC · OPENSHIFT · SERVICES · CHRIS · TEARDOWN; one run box with five phases (PREPARE, ASKS, MACHINES, INSTALL, VERIFY) over the 15 steps; one `chris deploy <target>` and one shared CHRIS seat; "TRUSTED DOMAIN" only as a reached condition. Its stages, in order:
+**The design is settled and nothing of it is built**: D18 in `docs/stratus.adoc` (2026-11-18). One controller for a foundation; a machine and a cluster are its declarations. Cluster gutter SPEC · OPENSHIFT · SERVICES · CHRIS · TEARDOWN; one run box with five phases (PREPARE, ASKS, MACHINES, INSTALL, VERIFY) over the 15 steps; one `chris deploy <target>` and one shared CHRIS seat. The Trusted Domain, a ChRIS with what it stands on, is the operator's unit (settled 2026-12-11, `stratus.adoc` §td-unit). Its stages, in order:
 1. Lift the VM controller into a shared controller plus a VM declaration, one PR per lifted piece, nothing seen to change. Gate: pixel-identical shots of every VM seat and state on the fake cloud (clocks masked), VM smoke and unit tests unchanged, a read-only walk on the real tenancy.
 2. Kernel: `chris deploy <cluster>`, `cluster build` ending at `verify`, the shared status header in `@fnndsc/menu` (a breaking change, a minor bump), proven on the fake cloud.
 3. The OpenShift declaration and the OPENSHIFT seat (read-only, one VERIFY control), on the fake cloud.
-4. Live: a read-only walk on harbor is the merge gate; then one fresh cluster built, ChRIS deployed, torn down, once, on the operator's word and day. No `chris deploy harbor` before that has passed. harbor is gone (above), so the read-only gate has no cluster to walk: what it walks instead is the operator's call, not yet made.
+4. Live: settled 2026-12-11 (`stratus.adoc` §td-unit): shared pieces are walked read-only on the store; a cluster's own are proven on the fake cloud until `chris deploy <cluster>` runs there, then one fresh cluster is built, its ChRIS deployed, walked and torn down, once, on the operator's word and day.
 5. The script screen rebuilt from the shared pieces.
 
 ## Next action
 
-1. Settle with the operator what follows from harbor being gone: what stage 4's read-only gate walks, and whether `harbor.mise` and the stale record in `~/.local/state/stratus/clusters/harbor` stay. The read of the truth is done (2026-12-07, above); since #1633 `cluster status` reads such a record GONE when the tenancy holds nothing of it. The grill the earlier step 0 asked for is settled (above).
+1. The kernel (stratus.adoc §d18-split, order step 1): the ChRIS record by name and the target contract, planned with the operator before any code. What harbor's removal settled is in §td-unit (2026-12-11): the live gates, `harbor.mise` retired (HARBOR-Medical-AI/infra, held for the operator's word), the record kept and read GONE.
 2. Stage 1 of D18, discussed with the operator first. Every screen decision is a dated AEGIS row in the same PR.
 3. Later, not this campaign unless asked: issue #1625; Berth Stage 6 (`HOST ACCESS` controls in ARGUS `ITS USERS`) and `berths.adoc` §open.
 
