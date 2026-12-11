@@ -17,7 +17,7 @@ import { ambient_publish, ambient_hasListeners } from '../../core/ambient.js';
 import { backendInstalled_get, type Backend, type KeptListing, type ListingCache } from '../../core/backend.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
 import { listingCache_get, listingCache_holds, vfsDispatcher_get } from '../../core/filesystem.js';
-import { itemType_isContainer, listingLook_get } from '../../core/itemKinds.js';
+import { itemType_isContainer, listingItems_mark, listingLook_get } from '../../core/itemKinds.js';
 import { storePath_resolve } from '../../core/paths.js';
 import { session } from '../../session/index.js';
 import { spinner } from '../spinner.js';
@@ -86,7 +86,7 @@ export class VFS {
       if (!folderListing_keep(listingCache_get(), effectivePath, items, since, resolvedPath)) return;
       ambient_publish({
         kind: 'envelope',
-        envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items, fresh: true }] } },
+        envelope: { status: 'ok', rendered: '', model: { kind: 'fs.listing', data: [{ path: effectivePath, items: listingItems_mark(items), fresh: true }] } },
       });
     };
     const work_mark: Backend['work_run'] = backendInstalled_get()?.work_run;

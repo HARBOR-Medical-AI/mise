@@ -28,6 +28,7 @@ import { ansi_strip, type ListingItem, type CommandEnvelope } from '@fnndsc/menu
 import { exitCode_set } from '../../core/handlerRun.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { error_stripDebugPrefix } from '../../core/errorText.js';
+import { listingItems_mark } from '../../core/itemKinds.js';
 
 /** Valid sort fields for ls. */
 type LsSortField = 'name' | 'size' | 'date' | 'owner';
@@ -217,7 +218,7 @@ function blockOutcome_append(
   // The entries for the model: the listing vfs.list just rendered, the
   // rows a partial read kept among them and what it could not read.
   if (listing !== undefined) {
-    drawn.listings.push({ path: listing.path, items: listing.items, fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
+    drawn.listings.push({ path: listing.path, items: listingItems_mark(listing.items), fresh: listing.fresh, ...(listing.unread === undefined ? {} : { unread: error_stripDebugPrefix(listing.unread) }) });
   }
 }
 

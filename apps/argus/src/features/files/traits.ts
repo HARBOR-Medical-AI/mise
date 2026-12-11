@@ -13,7 +13,7 @@
  *
  * @module
  */
-import { executableVersion_parse, type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, actionKind_derive } from './entries.js';
+import { executableVersion_parse, type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, actionKind_derive, entryLook_derive, entry_isFolder } from './entries.js';
 import type { FilesFace } from './face.js';
 import { size_format } from '../dag/roster.js';
 import type { ListingTrait } from '../roster/row.js';
@@ -60,7 +60,7 @@ export class FileTraits {
         width: '2.4em',
         cell: (row: FileRow): HTMLElement => {
           const cell: HTMLSpanElement = document.createElement('span');
-          const kind: FsListingEntry['type'] = row.updir ? 'dir' : row.entry.type;
+          const kind: FsListingEntry['type'] = row.updir ? 'dir' : entryLook_derive(row.entry);
           const opens: boolean = row.updir || actionKind_derive(row.entry) !== null;
           cell.className = `files-control files-glyph files-glyph-${kind}${opens ? ' files-capsule' : ''}`;
           cell.textContent = row.home === true ? HOME_GLYPH : !row.updir && this.face.denied.has(row.path) ? '⃠' : TYPE_GLYPHS[kind];
@@ -115,7 +115,7 @@ export class FileTraits {
         label: 'SIZE',
         className: 'files-size',
         width: '6em',
-        cell: (row: FileRow): string => (row.updir || row.entry.type === 'dir' ? '' : size_format(row.entry.size, { bare: true })),
+        cell: (row: FileRow): string => (row.updir || entry_isFolder(row.entry) ? '' : size_format(row.entry.size, { bare: true })),
         compare: (row: FileRow): number => row.entry.size,
       },
       {

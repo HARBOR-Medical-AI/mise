@@ -41,6 +41,8 @@ export const listingItemSchema = z
     id: z.number().optional(),
     /** A running entry's status. */
     status: z.string().optional(),
+    /** Whether the entry holds other items, as the serving backend's look says: set by the engine on a listing it hands a surface, so a backend's own folder kinds open as folders. */
+    container: z.boolean().optional(),
   })
   .passthrough();
 
@@ -57,5 +59,7 @@ export interface ListingItem {
   tags?: string[];
   id?: number;
   status?: string;
+  /** Whether the entry holds other items, as the serving backend's look says. */
+  container?: boolean;
   [key: string]: unknown;
 }

@@ -13,7 +13,7 @@
  *
  * @module
  */
-import { type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, TEXT_EXTENSIONS, PREVIEW_TEXT_MAX_BYTES, PREVIEW_HEAD_BYTES, PREVIEW_IMAGE_MAX_BYTES, PREVIEW_CACHE_MAX, extension_isImage, extension_parse, text_isBinary, type PreviewProvider, type GlimpseNode, GLIMPSE_NODE_MAX, graphSvg_build, type FileAction, actionKind_derive, path_join } from './entries.js';
+import { type FsListingEntry, type FileRow, HOME_GLYPH, TYPE_GLYPHS, TEXT_EXTENSIONS, PREVIEW_TEXT_MAX_BYTES, PREVIEW_HEAD_BYTES, PREVIEW_IMAGE_MAX_BYTES, PREVIEW_CACHE_MAX, extension_isImage, extension_parse, text_isBinary, type PreviewProvider, type GlimpseNode, GLIMPSE_NODE_MAX, graphSvg_build, type FileAction, actionKind_derive, entryLook_derive, entry_isFolder, path_join } from './entries.js';
 import type { FilesFace } from './face.js';
 import { size_format } from '../dag/roster.js';
 import { DICOM_FILE_PATTERN, SERIES_FOLDER_PATTERN } from '../image/engine.js';
@@ -95,7 +95,7 @@ export class FileCards {
    */
   private card_build(parentPath: string, item: FsListingEntry, withPreview: boolean = false): HTMLElement {
     const card: HTMLElement = document.createElement('article');
-    card.className = `files-card files-type-${item.type}`;
+    card.className = `files-card files-type-${entryLook_derive(item)}`;
     if (withPreview) card.appendChild(this.thumb_build(path_join(parentPath, item.name), item));
     const head: HTMLElement = document.createElement('div');
     head.className = 'files-card-head';
@@ -104,7 +104,7 @@ export class FileCards {
     badge.textContent = item.type.toUpperCase();
     const size: HTMLSpanElement = document.createElement('span');
     size.className = 'files-card-size';
-    size.textContent = item.type === 'dir' || item.size === 0 ? '' : size_format(item.size, { bare: true });
+    size.textContent = entry_isFolder(item) || item.size === 0 ? '' : size_format(item.size, { bare: true });
     head.append(badge, size);
     const title: HTMLElement = document.createElement('div');
     title.className = 'files-card-title';
@@ -245,7 +245,7 @@ export class FileCards {
   private thumb_build(path: string, item: FsListingEntry): HTMLElement {
     const thumb: HTMLElement = document.createElement('div');
     thumb.className = 'files-card-thumb';
-    const glyph = (): void => { thumb.textContent = TYPE_GLYPHS[item.type]; };
+    const glyph = (): void => { thumb.textContent = TYPE_GLYPHS[entryLook_derive(item)]; };
     // A DICOM series (a folder named as oxidicom names one) or one of its
     // files shows a modality glyph, never a thumbnail: a thumbnail would
     // cost a fetch and a decode per card, and the glyph says what a card
