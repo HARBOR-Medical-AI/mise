@@ -2,14 +2,13 @@
  * @jest-environment jsdom
  */
 /**
- * @file The stratus composition's tiles: CHRIS, the lead, from the records of
- * the foundations each ChRIS stands on; FOUNDATIONS, the clusters from
+ * @file The stratus composition's tiles: TRUSTED DOMAINS, the clusters from
  * `cluster status` and the machines from `vm status` as one listing, a cluster
- * gone wrong in red; SCRIPTS; and CAPACITY from `capacity`, teaching the line
- * that names a family when there is none.
+ * gone wrong in red, then SCRIPTS, both before FILES; and CAPACITY from
+ * `capacity` after it, teaching the line that names a family when there is none.
  */
 import { describe, it, expect, jest } from '@jest/globals';
-import { chrisRow_text, limitShort_format, money_text, stratusTiles_make, vmScript_find, zoneShort_format, type StratusTileHooks } from '../../src/compositions/stratus/tiles.js';
+import { limitShort_format, money_text, stratusTiles_make, vmScript_find, zoneShort_format, type StratusTileHooks } from '../../src/compositions/stratus/tiles.js';
 import type { ExecuteOutcome } from '../../src/calypso/client.js';
 import type { VmStatusRow } from '@fnndsc/menu';
 import { vmCondition_derive, vmScript_synthesize } from '../../src/features/vm/model.js';
@@ -60,7 +59,7 @@ const VM_COST = { vms: [
 ] };
 
 describe('the stratus tiles', () => {
-  it('FOUNDATIONS follows FILES: the clusters, then each VM kept here with its state, the ChRIS on it or its size, and what they bill together; a row opens its controller, MACHINES and CLUSTERS the VM and TD controllers', async () => {
+  it('TRUSTED DOMAINS leads, before FILES: the clusters, then each VM kept here with its state, the ChRIS on it or its size, and what they bill together; a row opens its controller, MACHINES and CLUSTERS the VM and TD controllers', async () => {
     const seen: string[] = [];
     const named: string[][] = [];
     const answers: Record<string, unknown> = {
@@ -70,8 +69,8 @@ describe('the stratus tiles', () => {
       'play /scripts/chrisproject/store.mise --status': { manifest: 'store', lines: [{ number: 1, text: 'net new n --cidr 10.0.0.0/16', state: 'done', detail: '' }, { number: 2, text: 'vm new store --net n --vcpu 2 --memory 8 --disk 50 --data 50 --os ubuntu-26.04', state: 'done', detail: '' }, { number: 3, text: 'vm build store', state: 'done', detail: '' }] },
     };
     const tiles = await stratusTiles_make(hooks_make(answers, seen, named))();
-    const foundations = tiles.afterFiles[0]!;
-    expect(foundations.name).toBe('FOUNDATIONS');
+    const foundations = tiles.beforeFiles![0]!;
+    expect(foundations.name).toBe('TRUSTED DOMAINS');
     // The bill counts what stands in the cloud: the clusters and the built store, not the declared blt.
     expect(foundations.figures.map((f) => [f.text, f.errored ?? false])).toEqual([['2 MACHINES', false], ['2 CLUSTERS', false], ['1 NEEDS A LOOK', true], ['$0.67/H', false]]);
     expect(foundations.rows.map((r) => [r.text, r.errored])).toEqual([
@@ -91,16 +90,16 @@ describe('the stratus tiles', () => {
     expect(vmScript_find([{ path: '/s/a.mise', source: 's', standing: '', running: null, lines: ['vm new storex --net n'] }], 'store')).toBeNull();
     // With no VM answer the tile still stands, with the clusters alone.
     const none = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY }, []))();
-    expect(none.afterFiles[0]!.figures.map((f) => f.text)).toEqual(['0 MACHINES', '2 CLUSTERS', '1 NEEDS A LOOK', '$0.62/H']);
+    expect(none.beforeFiles![0]!.figures.map((f) => f.text)).toEqual(['0 MACHINES', '2 CLUSTERS', '1 NEEDS A LOOK', '$0.62/H']);
   });
 
-  it('FOUNDATIONS lists a VM the tenancy runs that this session keeps no record of, as found, with what the cloud says it is doing', async () => {
+  it('TRUSTED DOMAINS lists a VM the tenancy runs that this session keeps no record of, as found, with what the cloud says it is doing', async () => {
     const found = { vms: [{
       name: 'store', state: 'found', region: 'us-ashburn-1', spec: null, address: '129.158.63.113', inside: '10.20.0.234', protected: false, built: null, chris: null,
       found: { state: 'running', instanceId: 'ocid1.instance.store', shape: 'VM.Standard.E5.Flex', vcpus: 2, memoryGib: 8, tagged: true },
     }] };
     const tiles = await stratusTiles_make(hooks_make({ 'cluster status': { clusters: [] }, capacity: CAPACITY, 'vm status': found, 'vm cost': { vms: [] } }, []))();
-    const foundations = tiles.afterFiles[0]!;
+    const foundations = tiles.beforeFiles![0]!;
     expect(foundations.figures.map((f) => f.text)).toEqual(['1 MACHINE', '0 CLUSTERS']);
     expect(foundations.rows.map((r) => r.text)).toEqual(['store  MACHINE  FOUND · RUNNING  129.158.63.113']);
     expect(vmCondition_derive(found.vms[0] as VmStatusRow, false)).toBe('FOUND · RUNNING');
@@ -117,7 +116,7 @@ describe('the stratus tiles', () => {
       'play /scripts/chrisproject/store.mise --status': { manifest: 'store', lines: [{ number: 1, text: 'net new n --cidr 10.0.0.0/16', state: 'done', detail: '' }, { number: 2, text: 'vm build s', state: 'changed', detail: '' }] },
     };
     const tiles = await stratusTiles_make(hooks_make(answers, seen))();
-    const scripts = tiles.afterFiles[1]!;
+    const scripts = tiles.beforeFiles![1]!;
     expect(scripts.name).toBe('SCRIPTS');
     expect(scripts.figures.map((f) => f.text)).toEqual(['2 SCRIPTS', 'CHANGED UNDER A BUILD']);
     expect(scripts.rows.map((r) => [r.text, r.errored])).toEqual([['store  CHRISPROJECT  1 DONE · 1 CHANGED', true], ['try  MINE  NOT READ', false]]);
@@ -129,13 +128,13 @@ describe('the stratus tiles', () => {
       ...answers,
       'play /scripts/chrisproject/store.mise --status': { manifest: 'store', lines: [{ number: 1, text: 'net new n --cidr 10.0.0.0/16', state: 'done', detail: '' }, { number: 2, text: 'vm build s', state: 'ready', detail: '', running: '/proc/steps/vm-s-apply-machine' }] },
     }, []))();
-    expect(building.afterFiles[1]!.figures.map((f) => f.text)).toEqual(['2 SCRIPTS', 'A STEP RUNS']);
-    expect(building.afterFiles[1]!.rows[0]!.text).toBe('store  CHRISPROJECT  RUNNING · VM BUILD');
+    expect(building.beforeFiles![1]!.figures.map((f) => f.text)).toEqual(['2 SCRIPTS', 'A STEP RUNS']);
+    expect(building.beforeFiles![1]!.rows[0]!.text).toBe('store  CHRISPROJECT  RUNNING · VM BUILD');
     // With no library answer the tile still stands, empty.
     const none = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY }, []))();
-    expect(none.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
+    expect(none.beforeFiles![1]!.figures).toEqual([{ text: 'NONE' }]);
     const malformed = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY, 'ls /scripts': [{}] }, []))();
-    expect(malformed.afterFiles[1]!.figures).toEqual([{ text: 'NONE' }]);
+    expect(malformed.beforeFiles![1]!.figures).toEqual([{ text: 'NONE' }]);
     // When steps_build throws on the first script of two, the per-script recovery keeps its texts and reads the second.
     const twoScripts: Record<string, unknown> = {
       'cluster status': CLUSTERS, capacity: CAPACITY, 'vm status': VM_STATUS, 'vm cost': VM_COST,
@@ -149,7 +148,7 @@ describe('the stratus tiles', () => {
     });
     const recovered = await stratusTiles_make(hooks_make(twoScripts, []))();
     atSpy.mockRestore();
-    expect(recovered.afterFiles[1]!.rows.map((r) => [r.text, r.errored])).toEqual([
+    expect(recovered.beforeFiles![1]!.rows.map((r) => [r.text, r.errored])).toEqual([
       ['first  MINE  NOT READ', false],
       ['second  MINE  1 DONE', false],
     ]);
@@ -161,41 +160,18 @@ describe('the stratus tiles', () => {
       { name: 'quay', path: '/net/oci/t/clusters/quay', cluster: null, lastDone: null, steps: [], resources: null, origin: 'found', condition: 'GONE' },
     ] };
     const tiles = await stratusTiles_make(hooks_make({ 'cluster status': found, capacity: CAPACITY }, [], []))();
-    expect(tiles.afterFiles[0]!.rows.map((r) => r.text)).toEqual(['harbor  CLUSTER  UP · NOT ADOPTED  harbor.oci.example.org', 'quay  CLUSTER  GONE']);
-    expect(tiles.afterFiles[0]!.figures.map((f) => f.text)).toEqual(['0 MACHINES', '1 CLUSTER', '1 GONE']);
+    expect(tiles.beforeFiles![0]!.rows.map((r) => r.text)).toEqual(['harbor  CLUSTER  UP · NOT ADOPTED  harbor.oci.example.org', 'quay  CLUSTER  GONE']);
+    expect(tiles.beforeFiles![0]!.figures.map((f) => f.text)).toEqual(['0 MACHINES', '1 CLUSTER', '1 GONE']);
   });
 
-  it('lead with CHRIS: each ChRIS a foundation carries, its profile, kind, state and address, red where its step went wrong; a row opens its foundation\'s controller, the tile asks every ChRIS', async () => {
-    const seen: string[] = [];
+  it('order the home: TRUSTED DOMAINS then SCRIPTS before FILES, CAPACITY after it, and no lead to move them', async () => {
     const named: string[][] = [];
-    const clusters = { clusters: [
-      ...CLUSTERS.clusters,
-      { name: 'td', path: '/net/oci/t/clusters/td', cluster: 'td.oci.example.org', lastDone: '15-smoke', steps: [{ folder: '13-chris-deploy', name: 'chris-deploy', state: 'done' }, { folder: '15-smoke', name: 'smoke', state: 'done' }], resources: null },
-      { name: 'try', path: '/net/oci/t/clusters/try', cluster: null, lastDone: null, steps: [{ folder: '13-chris-deploy', name: 'chris-deploy', state: 'failed' }], resources: null },
-      { name: 'old', path: '/net/oci/t/clusters/old', cluster: null, lastDone: null, steps: [{ folder: '13-chris-deploy', name: 'chris-deploy', state: 'done' }], resources: null, condition: 'GONE' },
-      { name: 'new', path: '/net/oci/t/clusters/new', cluster: null, lastDone: null, steps: [{ folder: '13-chris-deploy', name: 'chris-deploy', state: 'not done' }], resources: null },
-    ] };
-    const tagged = { ...VM_STATUS.vms[1]!, name: 'elsewhere', state: 'found', spec: null, found: { state: 'running', instanceId: 'i', shape: null, vcpus: null, memoryGib: null, tagged: true, chris: { url: 'https://cube.example.org/api/v1/', porter: 'porter.example.org' } } };
-    const tiles = await stratusTiles_make(hooks_make({ 'cluster status': clusters, capacity: CAPACITY, 'vm status': { vms: [...VM_STATUS.vms, tagged] }, 'vm cost': VM_COST }, seen, named))();
+    const tiles = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY, 'vm status': VM_STATUS, 'vm cost': VM_COST }, [], named))();
+    expect(tiles.beforeFiles!.map((tile) => tile.name)).toEqual(['TRUSTED DOMAINS', 'SCRIPTS']);
+    expect(tiles.afterFiles.map((tile) => tile.name)).toEqual(['CAPACITY']);
+    expect(tiles.lead).toBeUndefined();
     // The paint tells the language the clusters, so `cluster harbor` opens the controller before it has read them.
-    expect(named.filter((names: string[]): boolean => names[0] !== 'vm')).toEqual([['harbor', 'lab', 'td', 'try', 'old', 'new']]);
-    const chris = tiles.lead!.tile;
-    expect(tiles.lead!.weight).toBe(4);
-    expect(chris.name).toBe('CHRIS');
-    expect(chris.figures.map((f) => [f.text, f.errored ?? false])).toEqual([['4 CHRIS', false], ['1 NEEDS A LOOK', true]]);
-    // A cluster gone, or whose build has not reached its ChRIS, carries none; a declared machine carries none.
-    expect(chris.rows.map((r) => [r.text, r.errored])).toEqual([
-      ['td  CLUSTER  DEPLOYED', false],
-      ['try  CLUSTER  FAILED', true],
-      ['store  MINIMAL  MACHINE  DEPLOYED  cube.chrisproject.org', false],
-      ['elsewhere  MACHINE  FOUND  porter.example.org', false],
-    ]);
-    chris.rows[0]!.open!();
-    chris.rows[2]!.open!();
-    chris.enter();
-    expect(seen).toEqual(['cluster td', 'vm store', 'run chris status']);
-    // A ChRIS named apart from its foundation names both.
-    expect(chrisRow_text({ name: 'blt', profile: 'complete', kind: 'CLUSTER', where: 'td', state: 'DEPLOYED', address: null, wrong: false })).toBe('blt  COMPLETE  CLUSTER td  DEPLOYED');
+    expect(named.filter((names: string[]): boolean => names[0] !== 'vm')).toEqual([['harbor', 'lab']]);
     expect(money_text(1, 'EUR')).toBe('EUR 1.00');
     expect(tiles.about?.['files']?.text).toContain('the clusters this session knows');
   });
@@ -203,7 +179,7 @@ describe('the stratus tiles', () => {
   it('place CAPACITY after FILES: per zone, free of permitted, red where nothing is free', async () => {
     const seen: string[] = [];
     const tiles = await stratusTiles_make(hooks_make({ 'cluster status': CLUSTERS, capacity: CAPACITY }, seen))();
-    const capacity = tiles.afterFiles[2]!;
+    const capacity = tiles.afterFiles[0]!;
     expect(capacity.figures).toEqual([{ text: 'US-ASHBURN-1' }]);
     expect(capacity.rows.map((r) => [r.text, r.errored])).toEqual([
       ['E5  US-ASHBURN-AD-1  core  4625 / 4629 FREE', false],
@@ -216,19 +192,19 @@ describe('the stratus tiles', () => {
     expect(seen).toEqual(['capacity:E5', 'capacity:']);
   });
 
-  it('say NONE with no clusters, and open the pane with nothing read', async () => {
+  it('count none with no clusters, and open the pane with nothing read', async () => {
     const seen: string[] = [];
     const tiles = await stratusTiles_make(hooks_make({ 'cluster status': { clusters: [] } }, seen))();
-    expect(tiles.lead!.tile.figures).toEqual([{ text: 'NONE' }]);
-    const capacity = tiles.afterFiles[2]!;
+    expect(tiles.beforeFiles![0]!.figures.map((f) => f.text)).toEqual(['0 MACHINES', '0 CLUSTERS']);
+    const capacity = tiles.afterFiles[0]!;
     expect(capacity.figures).toEqual([{ text: 'NOT READ' }]);
     capacity.rows[0]!.open!();
     expect(seen).toEqual(['capacity:']);
     const refused = await stratusTiles_make(hooks_make({}, []))();
-    expect(refused.lead!.weight).toBe(0);
+    expect(refused.beforeFiles![0]!.rows).toEqual([]);
   });
 
-  it('paints FOUNDATIONS without waiting on a slow capacity, and paints again when it lands', async () => {
+  it('paints TRUSTED DOMAINS without waiting on a slow capacity, and paints again when it lands', async () => {
     const seen: string[] = [];
     let capacity_answer: (answer: ExecuteOutcome) => void = (): void => {};
     const slow: Promise<ExecuteOutcome> = new Promise<ExecuteOutcome>((resolve: (answer: ExecuteOutcome) => void): void => { capacity_answer = resolve; });
@@ -242,8 +218,8 @@ describe('the stratus tiles', () => {
     };
     const source = stratusTiles_make(hooks);
     const first = await source();
-    expect(first.afterFiles[0]!.figures[1]?.text).toBe('2 CLUSTERS');
-    expect(first.afterFiles[2]!.figures).toEqual([{ text: 'READING' }]);
+    expect(first.beforeFiles![0]!.figures[1]?.text).toBe('2 CLUSTERS');
+    expect(first.afterFiles[0]!.figures).toEqual([{ text: 'READING' }]);
     expect(seen).toEqual([]);
     // A second paint while the first capacity is on its way asks for no second one.
     await source();
@@ -254,7 +230,7 @@ describe('the stratus tiles', () => {
     // The repaint's ask answers at once, and the tile reads the region.
     const painted = await source();
     expect(asked.filter((line: string): boolean => line === 'capacity')).toHaveLength(2);
-    expect(painted.afterFiles[2]!.figures).toEqual([{ text: 'US-ASHBURN-1' }]);
+    expect(painted.afterFiles[0]!.figures).toEqual([{ text: 'US-ASHBURN-1' }]);
   });
 
   it('shortens zones and limits to what a tile has room for', () => {

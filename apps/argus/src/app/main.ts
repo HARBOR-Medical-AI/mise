@@ -83,7 +83,7 @@ function surface_wire(token: string, held: AttachedSession, backend: string): Su
   s.backend = backend;
   // The functions the surface declared are hoisted, as they always were.
   // `cluster` in a stratus session takes the screen as the controller, given back on LEAVE (app/tdController.ts).
-  // The clusters each read finds (the controller's, or the FOUNDATIONS tile's paint) are claimed, so `cluster <name>` opens on one; the daemon is told the claims again.
+  // The clusters each read finds (the controller's, or the TRUSTED DOMAINS tile's paint) are claimed, so `cluster <name>` opens on one; the daemon is told the claims again.
   s.clusterNames_seen = function clusterNames_seen(names: string[]): void {
     if (clusterClaims_set(names)) s.context.client.claims_send(claims_list());
   };

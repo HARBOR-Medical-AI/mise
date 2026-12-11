@@ -33,11 +33,8 @@ export const TILE_ABOUT: Readonly<Record<string, TileAbout>> = {
     tail: 'Replay its history, or fly in to any one analysis to see its steps.',
   },
   // The stratus composition's (compositions/stratus/tiles.ts); approved by the operator 2026-10-22.
-  chris: {
-    text: 'Every ChRIS this session knows: the ChRIS deployed on each virtual machine, one found on a machine by its tag, and each OpenShift cluster whose build reached its ChRIS. Each shows its profile (minimal or complete), the kind of foundation it stands on, how it stands and its address. A row opens the controller of the foundation it stands on; the tile asks every ChRIS on a machine how it is (chris status), in the console.',
-  },
-  foundations: {
-    text: 'What your ChRIS stand on, and what bills: the OpenShift clusters in this tenancy (found by their tag) and the virtual machines it runs or this host keeps, as one listing. Each row names its kind, then its condition or last finished step, the ChRIS on it or its address, and what it costs an hour at list price; one with a step gone wrong shows in red, and a cluster torn down reads GONE until what is left of it is removed. A row opens that foundation\'s controller; MACHINES and CLUSTERS open the VM and the TD controller, and the tile opens the VM controller on a new machine.',
+  domains: {
+    text: 'Every Trusted Domain this session knows, a ChRIS with what it stands on: the OpenShift clusters in this tenancy (found by their tag) and the virtual machines it runs or this host keeps, as one listing. Each row names its kind, then its condition or last finished step, the ChRIS on it or its address, and what it costs an hour at list price; one with a step gone wrong shows in red, and a cluster torn down reads GONE until what is left of it is removed. A row opens its controller; MACHINES and CLUSTERS open the VM and the TD controller, and the tile opens the VM controller on a new machine.',
   },
   scripts: {
     text: 'The library of scripts: each .mise file in a git source mounted at /scripts/, with where its lines stand (done, ready, changed, not yet) as play --status reads them from this host\'s records. Opening the tile opens the library on the script screen; a row opens that script, its lines as the rail, each a form over its line with RUN.',
