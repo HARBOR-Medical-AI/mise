@@ -3528,8 +3528,8 @@ try {
     const capacity = tiles.named.find((t) => t.name === 'CAPACITY');
     check('under stratus the dashboard leads with TRUSTED DOMAINS, then SCRIPTS, then FILES, then CAPACITY, and has no CHRIS tile',
       JSON.stringify(names.slice(0, 4)) === JSON.stringify(['TRUSTED DOMAINS', 'SCRIPTS', 'FILES', 'CAPACITY']) && !names.includes('CHRIS') && !names.includes('FOUNDATIONS'), JSON.stringify(names));
-    check('TRUSTED DOMAINS counts machines and clusters; CAPACITY names a region or teaches the line',
-      domains !== undefined && /MACHINE/.test(domains.figures[0] ?? '') && /CLUSTER/.test(domains.figures[1] ?? '') && capacity !== undefined && capacity.rows > 0, JSON.stringify({ domains, capacity }));
+    check('TRUSTED DOMAINS counts the Trusted Domains; CAPACITY names a region or teaches the line',
+      domains !== undefined && /^\d+ TRUSTED DOMAINS?$/.test(domains.figures[0] ?? '') && capacity !== undefined && capacity.rows > 0, JSON.stringify({ domains, capacity }));
   } else {
     check('under any other composition neither TRUSTED DOMAINS, SCRIPTS nor CAPACITY stands', !names.includes('TRUSTED DOMAINS') && !names.includes('SCRIPTS') && !names.includes('CAPACITY'), JSON.stringify(names));
   }
@@ -3575,7 +3575,7 @@ try {
     await settle(() => document.body.dataset.takeover === 'vm' || /needs a display/.test(console_text()), 40);
     if (document.body.dataset.takeover !== 'vm') return { composition: 'stratus', opened: false, narrow: innerWidth < 1250, said: (console_text().match(/vm: the controller needs[^\\n]*/) ?? [''])[0] };
     await settle(() => ['new', 'machines'].includes(window.__argusVm?.view()), 40);
-    if (window.__argusVm?.view() === 'machines') { pill('+ NEW MACHINE')?.click(); await settle(() => window.__argusVm?.view() === 'new', 40); }
+    if (window.__argusVm?.view() === 'machines') { pill('+ NEW TRUSTED DOMAIN')?.click(); await settle(() => window.__argusVm?.view() === 'new', 40); }
     // + NEW: the levers and the price before anything is sent.
     const name = 'smoke' + String(Date.now() % 100000);
     const field = document.querySelector('#vm-new-name'); field.value = name; field.dispatchEvent(new Event('input'));

@@ -19,7 +19,7 @@
  * Built on the script screen's bodies, which are the same forms over the
  * same lines; this file holds what differs.
  */
-import { type ChrisStatusRow, type PromptKind, type VmStatusRow, type VmStepEvent, chrisStatusModelSchema, STRATUS_CHRIS_STATUS_MODEL_KIND, STRATUS_VM_STATUS_MODEL_KIND, vmStatusModelSchema, path_write, STRATUS_PROMPT_PURPOSES, VM_NAME } from '@fnndsc/menu';
+import { type ChrisStatusRow, type ClusterSummary, clustersModelSchema, STRATUS_CLUSTERS_MODEL_KIND, type PromptKind, type VmStatusRow, type VmStepEvent, chrisStatusModelSchema, STRATUS_CHRIS_STATUS_MODEL_KIND, STRATUS_VM_STATUS_MODEL_KIND, vmStatusModelSchema, path_write, STRATUS_PROMPT_PURPOSES, VM_NAME } from '@fnndsc/menu';
 
 import { VmAccounts } from './accounts.js';
 import { VmBuild } from './build.js';
@@ -127,11 +127,15 @@ export class VmScreen extends ScriptScreen {
       get vmSeat(): VmFace['vmSeat'] { return screen.vmSeat; },
       vm_open: (name: string): Promise<void> => screen.vm_open(name),
       get vms(): VmFace['vms'] { return screen.vms; },
+      get clusters(): VmFace['clusters'] { return screen.clusters; },
+      cluster_open: (name: string): void => { screen.cluster_open(name); },
     };
   }
 
   /** The VMs the host keeps, as `vm status` reads them. */
   private vms: VmStatusRow[] = [];
+  /** The clusters `cluster status` read: Trusted Domains on OpenShift, listed beside the machines. */
+  private clusters: ClusterSummary[] = [];
   /** The VM shown; `''` for one not yet named. */
   private vm: string = '';
   /** Whether the script shown is not on the host yet (synthesized from the record, or composed here). */
@@ -141,7 +145,11 @@ export class VmScreen extends ScriptScreen {
   /** Whether the operator stopped following a task: then the screen does not follow it again by itself. */
   private followDeclined: boolean = false;
 
-  constructor(hooks: ScriptHooks) {
+  /**
+   * @param hooks - What the screen reaches of the session.
+   * @param clusterOpen - Opens the cluster controller on a cluster; absent, a cluster row opens nothing.
+   */
+  constructor(hooks: ScriptHooks, private readonly clusterOpen: ((name: string) => void) | null = null) {
     super(hooks, {
       id: 'vm-controller',
       className: 'td-controller script-screen vm-controller',
@@ -321,8 +329,9 @@ export class VmScreen extends ScriptScreen {
     this.pricing.step_forget();
     this.steps = this.steps_derive(this.lines);
     // The door shows what is there first, as a folder does; + NEW is beside it. With nothing there, the new one.
-    this.view = this.vms.length > 0 ? MACHINES_KEY : NEW_KEY;
+    this.view = this.domains_any() ? MACHINES_KEY : NEW_KEY;
     this.draw();
+    void this.clusters_read();
     void this.pricing.limits_need();
     void this.standing_read();
   }
@@ -441,6 +450,50 @@ export class VmScreen extends ScriptScreen {
     }
   }
 
+  /** How many times the clusters have been asked for: an answer is taken only if it is to the latest ask. */
+  private clustersAsked: number = 0;
+
+  /**
+   * `cluster status`, for the Trusted Domains listing: asked beside the machines and never waited on, since
+   * the tenancy can take seconds to answer it; the listing shows the machines first and the clusters when they land.
+   */
+  private async clusters_read(): Promise<void> {
+    const mine: number = ++this.clustersAsked;
+    try {
+      const answer: QuietAnswer = await this.hooks.ask('cluster status');
+      const model = this.model_take(answer, STRATUS_CLUSTERS_MODEL_KIND, (data: unknown) => clustersModelSchema.safeParse(data));
+      if (model === null || mine !== this.clustersAsked) return;
+      this.clusters = model.clusters;
+    } catch (error: unknown) {
+      this.log_add(`cluster status: ${error instanceof Error ? error.message : String(error)}`, 'note');
+      return;
+    }
+    if (this.vm !== '') return;
+    // With no machine, the door opened on NEW; the clusters landing make it the listing, unless a new one is being typed.
+    if (this.view === NEW_KEY && this.vms.length === 0 && this.clusters.length > 0 && !this.edited) this.view = MACHINES_KEY;
+    this.draw();
+  }
+
+  /**
+   * Opens the cluster controller on a cluster: this controller is left first, so one takes the display at a time.
+   *
+   * @param name - The cluster.
+   */
+  private cluster_open(name: string): void {
+    if (this.clusterOpen === null) return;
+    this.hooks.leave();
+    this.clusterOpen(name);
+  }
+
+  /**
+   * Whether the door has a Trusted Domain to list.
+   *
+   * @returns True when a machine or a cluster is read.
+   */
+  private domains_any(): boolean {
+    return this.vms.length > 0 || this.clusters.length > 0;
+  }
+
   private vmRow_get(): VmStatusRow | null {
     return this.vms.find((row: VmStatusRow): boolean => row.name === this.vm) ?? null;
   }
@@ -547,7 +600,7 @@ export class VmScreen extends ScriptScreen {
 
   /** The stage strip names the machine; before it is named, the new one. */
   protected override stageTitle_get(): string {
-    if (this.vm === '') return this.view === MACHINES_KEY ? 'THE MACHINES' : 'A NEW MACHINE';
+    if (this.vm === '') return this.view === MACHINES_KEY ? 'THE TRUSTED DOMAINS' : 'A NEW TRUSTED DOMAIN';
     return this.vm.toUpperCase();
   }
 
@@ -683,7 +736,7 @@ export class VmScreen extends ScriptScreen {
       .map((step: ScriptStep): TakeoverView => ({ key: step.key, label: step.label }));
     if (this.vm === '') {
       views.unshift({ key: NEW_KEY, label: 'NEW · SPEC' });
-      if (this.vms.length > 0) views.unshift({ key: MACHINES_KEY, label: 'MACHINES' });
+      if (this.domains_any()) views.unshift({ key: MACHINES_KEY, label: 'TRUSTED DOMAINS' });
     }
     const shown: string[] = [...this.frame.views.keys()];
     if (shown.length !== views.length || views.some((view: TakeoverView, index: number): boolean => shown[index] !== view.key)) {
@@ -745,13 +798,13 @@ export class VmScreen extends ScriptScreen {
    */
   private conditionSection_make(row: VmStatusRow | null): HTMLElement {
     const listing: boolean = this.vm === '' && this.view === MACHINES_KEY;
-    const standing: number = this.vms.filter((one: VmStatusRow): boolean => one.state !== 'gone').length;
+    const standing: number = this.vms.filter((one: VmStatusRow): boolean => one.state !== 'gone').length + this.clusters.filter((one: ClusterSummary): boolean => one.condition !== 'GONE').length;
     const condition: HTMLElement = el('section', 'tdc-head-condition');
     const pill: HTMLElement = el('div', 'tdc-condition');
     const word: string = listing ? String(standing) : vmCondition_derive(row, this.busy !== null || this.build.run?.outcome === null);
-    pill.dataset['condition'] = listing ? 'MACHINES' : word;
+    pill.dataset['condition'] = listing ? 'DOMAINS' : word;
     if (word.length > 9) pill.classList.add('tdc-condition-long');
-    const labelText: string = listing ? `MACHINE${standing === 1 ? '' : 'S'} IN THE TENANCY` : this.vm === '' ? 'A NEW MACHINE' : this.vm.toUpperCase();
+    const labelText: string = listing ? `TRUSTED DOMAIN${standing === 1 ? '' : 'S'} IN THE TENANCY` : this.vm === '' ? 'A NEW TRUSTED DOMAIN' : this.vm.toUpperCase();
     pill.append(el('span', 'tdc-condition-label', labelText), el('span', 'tdc-condition-name', word));
     const mode: HTMLElement | null = modePill_make(this.hooks.manage_is());
     condition.append(pill, ...(mode === null ? [] : [mode]));

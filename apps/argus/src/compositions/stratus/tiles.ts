@@ -241,7 +241,7 @@ function cluster_isWrong(cluster: ClusterSummary): boolean {
 }
 
 /**
- * One cluster as a TRUSTED DOMAINS row: its name, CLUSTER, its condition or last
+ * One cluster as a TRUSTED DOMAINS row: its name, OPENSHIFT, its condition or last
  * step, its rate and its address; red where a step went wrong; opening the TD
  * controller on it (docs/stratus.adoc, D13).
  *
@@ -257,14 +257,14 @@ function clusterRow_make(hooks: StratusTileHooks, cluster: ClusterSummary): Laun
   // The rate before the cluster's long name, so a narrow tile cuts the name, not the money.
   const rate: string = cluster.cost !== undefined && cluster.cost !== null ? `  ${money_text(cluster.cost.hourly, cluster.cost.currency)}/h` : '';
   return {
-    text: `${cluster.name}  CLUSTER  ${condition}${rate}  ${cluster.cluster ?? ''}`.trimEnd(),
+    text: `${cluster.name}  OPENSHIFT  ${condition}${rate}  ${cluster.cluster ?? ''}`.trimEnd(),
     errored: cluster_isWrong(cluster),
     open: hooks.cluster_open.bind(null, cluster.name),
   };
 }
 
 /**
- * One VM as a TRUSTED DOMAINS row: its name, MACHINE, its state, the ChRIS on it
+ * One VM as a TRUSTED DOMAINS row: its name, VM, its state, the ChRIS on it
  * or its address or size, and its rate; opening the VM controller on it
  * (docs/stratus.adoc, D17 revised).
  *
@@ -278,7 +278,7 @@ function vmRow_make(hooks: StratusTileHooks, vm: VmSeen): LauncherRow {
   // A VM the tenancy runs that this session keeps no record of says so, and what the cloud says it is doing.
   const state: string = vm.row.state === 'found' ? `FOUND · ${(vm.row.found?.state ?? 'unknown').toUpperCase()}` : vm.row.state.toUpperCase();
   return {
-    text: `${vm.row.name}  MACHINE  ${state}  ${where}${rate}`.trimEnd(),
+    text: `${vm.row.name}  VM  ${state}  ${where}${rate}`.trimEnd(),
     errored: false,
     open: hooks.vm_open.bind(null, vm.row.name),
   };
@@ -306,10 +306,9 @@ function foundationsHourly_figures(clusters: ReadonlyArray<ClusterSummary>, vms:
  * TRUSTED DOMAINS: every Trusted Domain this session knows and what bills, the
  * clusters and the machines as one listing. The operator's unit is the Trusted
  * Domain, a ChRIS with what it stands on, so the home names them so and leads
- * with them (docs/stratus.adoc, the D18 amendment). MACHINES
- * and CLUSTERS are the doors to the VM and the TD controller; a row opens its
- * own foundation's controller; the tile opens the VM controller on a new
- * machine.
+ * with them (docs/stratus.adoc, the D18 amendment). Each row names the kind
+ * it stands on (VM, OPENSHIFT) and opens its own controller; the count and the
+ * tile open the controller on every Trusted Domain, where a new one is begun.
  *
  * @param hooks - What the tiles reach.
  * @param clusters - The clusters `cluster status` read.
@@ -320,12 +319,12 @@ function trustedDomainsTile_make(hooks: StratusTileHooks, clusters: ClusterSumma
   const wrongCount: number = clusters.filter(cluster_isWrong).length;
   // One with nothing left of it but its tag is counted apart: it is not a cluster anyone can use.
   const goneCount: number = clusters.filter((cluster: ClusterSummary): boolean => cluster.condition === 'GONE').length;
-  const standing: number = clusters.length - goneCount;
+  // A Trusted Domain counted is one that stands: a machine not gone, a cluster not GONE.
+  const standing: number = clusters.length - goneCount + vms.filter((vm: VmSeen): boolean => vm.row.state !== 'gone').length;
   return {
     key: 'domains', name: 'TRUSTED DOMAINS', hue: '--october-sunset', numeral: '',
     figures: [
-      { text: `${String(vms.length)} MACHINE${vms.length === 1 ? '' : 'S'}`, open: hooks.vm_open.bind(null, '') },
-      { text: `${String(standing)} CLUSTER${standing === 1 ? '' : 'S'}`, open: hooks.cluster_open.bind(null, '') },
+      { text: `${String(standing)} TRUSTED DOMAIN${standing === 1 ? '' : 'S'}`, open: hooks.vm_open.bind(null, '') },
       ...(goneCount > 0 ? [{ text: `${goneCount} GONE` }] : []),
       ...(wrongCount > 0 ? [{ text: `${wrongCount} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
       ...foundationsHourly_figures(clusters, vms),
@@ -334,7 +333,7 @@ function trustedDomainsTile_make(hooks: StratusTileHooks, clusters: ClusterSumma
       ...clusters.map((cluster: ClusterSummary): LauncherRow => clusterRow_make(hooks, cluster)),
       ...vms.map((vm: VmSeen): LauncherRow => vmRow_make(hooks, vm)),
     ].slice(0, 6),
-    verb: 'OPEN THE VM CONTROLLER',
+    verb: 'OPEN THE CONTROLLER',
     about: TILE_ABOUT['domains'],
     enter: hooks.vm_open.bind(null, ''),
   };

@@ -43,6 +43,7 @@ export { askOwner_find } from './lineRun.js';
  *
  * @param context - The client and the door's answer, read when needed.
  * @param names_seen - Told the VMs each open finds, so the language can claim `vm <name>`.
+ * @param clusterOpen - Opens the cluster controller, for a cluster row of the Trusted Domains listing.
  * @returns The controller's verbs.
  *
  * @example
@@ -50,7 +51,7 @@ export { askOwner_find } from './lineRun.js';
  * const vmController: VmControllerModule = vmController_wire(context, (names: string[]): void => vmNames_seen(names));
  * ```
  */
-export function vmController_wire(context: ScreenHostContext, names_seen: (names: string[]) => void): VmControllerModule {
+export function vmController_wire(context: ScreenHostContext, names_seen: (names: string[]) => void, clusterOpen: ((name: string) => void) | null = null): VmControllerModule {
   const host: ScreenHost<VmScreen> = new ScreenHost<VmScreen>(context, 'vm');
   (window as unknown as { __argusVm?: unknown }).__argusVm = {
     view: (): string | null => host.screen?.view_get() ?? null,
@@ -77,7 +78,7 @@ export function vmController_wire(context: ScreenHostContext, names_seen: (names
       return `vm: the controller is up${name === '' ? ', on a new machine' : `, on ${name}`}`;
     }
     host.titleBefore = document.title;
-    const opened: VmScreen = new VmScreen(host.hooks_make());
+    const opened: VmScreen = new VmScreen(host.hooks_make(), clusterOpen);
     host.screen_mount(opened, 'vm');
     void opened.vm_open(name).then((): void => {
       // The machines this open found are told first, whether or not the screen still stands.
