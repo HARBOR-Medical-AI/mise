@@ -10,6 +10,8 @@
 import path from 'path';
 import type { ListingItem } from '@fnndsc/menu';
 
+import { itemType_isContainer } from '../../core/itemKinds.js';
+
 /**
  * Splits an (already tilde-expanded) partial path into the directory to list
  * and the basename prefix to match against.
@@ -42,7 +44,7 @@ export function completions_build(items: ListingItem[], prefix: string, partial:
     .map((hit: ListingItem) => {
       const remainingSegment: string = hit.name.substring(prefix.length);
       let completion: string = partial + remainingSegment;
-      if (hit.type === 'dir' || hit.type === 'vfs' || hit.type === 'link') {
+      if (itemType_isContainer(hit.type) || hit.type === 'link') {
         completion += '/';
       }
       return completion;

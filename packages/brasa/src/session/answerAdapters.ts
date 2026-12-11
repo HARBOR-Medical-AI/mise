@@ -12,6 +12,7 @@ import path from 'path';
 import { patientAddress_format, type PacsQueryModel, type PacsSeries, type PacsStudy } from '@fnndsc/menu';
 
 import { AnswerRow, answerAdapter_register, answerFilter_register } from './answer.js';
+import { itemType_isContainer } from '../core/itemKinds.js';
 import { answerOperands_register } from '../core/variables.js';
 
 /** One target's listing, as `fs.listing` carries it. */
@@ -71,7 +72,7 @@ function fsListingRows_read(data: unknown): AnswerRow[] | null {
     if (listing === null || typeof listing !== 'object' || !Array.isArray(listing.items)) continue;
     for (const item of listing.items) {
       rows.push({
-        kind: item.type === 'dir' ? 'DIR' : 'FIL',
+        kind: itemType_isContainer(item.type ?? '') ? 'DIR' : 'FIL',
         values: [path.posix.join(listing.path, item.name)],
         label: item.name,
         text: item.name,
@@ -271,7 +272,7 @@ function gatherCohortRows_read(data: unknown): AnswerRow[] | null {
 function fsListing_filter(data: unknown, keep: ReadonlySet<string>): unknown {
   return (Array.isArray(data) ? (data as FsListing[]) : []).map((listing: FsListing) => ({
     ...listing,
-    items: listing.items.filter((item) => keep.has(`${item.type === 'dir' ? 'DIR' : 'FIL'}:${path.posix.join(listing.path, item.name)}`)),
+    items: listing.items.filter((item) => keep.has(`${itemType_isContainer(item.type ?? '') ? 'DIR' : 'FIL'}:${path.posix.join(listing.path, item.name)}`)),
   }));
 }
 

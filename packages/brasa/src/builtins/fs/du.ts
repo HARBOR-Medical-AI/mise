@@ -29,6 +29,7 @@ import { bytes_format } from '@fnndsc/chili/commands/fs/upload.js';
 import { type ListingItem, type CommandEnvelope } from '@fnndsc/menu';
 import type { Result } from '@fnndsc/fond';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
+import { itemType_isContainer } from '../../core/itemKinds.js';
 
 /**
  * Parsed flags controlling `du` output.
@@ -128,7 +129,7 @@ async function targetStat_resolve(targetPath: string): Promise<TargetStat | stri
     const result: Result<ListingItem[]> = await vfs.data_get(targetPath, { directory: true });
     if (result.ok && result.value.length > 0) {
       const item: ListingItem = result.value[0];
-      if (item.type === 'dir' || item.type === 'vfs') {
+      if (itemType_isContainer(item.type)) {
         return { isDirectory: true, fileSize: 0 };
       }
       return { isDirectory: false, fileSize: item.size || 0 };

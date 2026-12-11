@@ -40,14 +40,15 @@ import { CommandEnvelope, envelope_ok, envelope_error } from '@fnndsc/menu';
 import { path_resolve } from '../utils.js';
 import { command_declare, type CommandArguments, type CommandGrammar } from '../../core/commandDeclaration.js';
 import { duration_parse } from '../../lib/duration.js';
-
-export { duration_parse };
 import { vfs } from '../../lib/vfs/vfs.js';
 import type { ListingItem } from '@fnndsc/menu';
 import { backendInstalled_get, type ExpectAsk, type ExpectReading, type ExpectSubject } from '../../core/backend.js';
 import { commandCancellation_enable, commandCancellation_signalGet } from '../../core/cancellation.js';
 import type { Result } from '@fnndsc/fond';
 import { exitCode_set } from '../../core/handlerRun.js';
+import { itemType_isContainer } from '../../core/itemKinds.js';
+
+export { duration_parse };
 
 /** The model kind under which a checked claim travels to a surface. */
 export const EXPECT_MODEL_KIND: string = 'expect.result';
@@ -178,7 +179,7 @@ export async function folder_walkDeep(root: string, depth: number): Promise<Arra
     if (!listed.ok) continue;
     for (const item of listed.value) {
       found.push({ folder: here.path, item });
-      if (item.type === 'dir' && here.level < depth) {
+      if (itemType_isContainer(item.type) && here.level < depth) {
         queue.push({ path: `${here.path.replace(/\/$/, '')}/${item.name}`, level: here.level + 1 });
       }
     }
@@ -222,7 +223,7 @@ async function path_read(ask: ExpectAsk): Promise<ExpectReading> {
     const walked: Array<{ folder: string; item: ListingItem }> = await folder_walkDeep(resolved, DEEP_MAX);
     const files: ListingItem[] = walked
       .map((entry): ListingItem => entry.item)
-      .filter((item: ListingItem): boolean => item.type !== 'dir');
+      .filter((item: ListingItem): boolean => !itemType_isContainer(item.type));
     if (ask.matching === undefined) return { got: `${files.length}` };
     const deepPattern: RegExp = glob_convertToRegExp(ask.matching);
     return { got: `${files.filter((item: ListingItem): boolean => deepPattern.test(item.name)).length}` };

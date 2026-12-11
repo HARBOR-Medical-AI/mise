@@ -15,6 +15,7 @@ import type { SubjectBus } from '../../app/subjects.js';
 import type { LayoutManager } from '../../app/layout.js';
 import type { Desktop } from '../../app/desktop.js';
 import type { ArgusTerminal } from '../../console/terminal.js';
+import { entry_isFolder } from '../../features/files/entries.js';
 import { ImagePanel, type SeriesChoice } from '../../features/image/panel.js';
 import { TagsPanel } from '../../features/tags/panel.js';
 import { DICOM_FILE_PATTERN, VOLUME_FILE_PATTERN } from '../../features/image/engine.js';
@@ -178,7 +179,7 @@ async function subfolders_ask(ctx: ChrisDicomContext, path: string, signal?: Abo
       const listing = ((Array.isArray(data) ? data[0] : data) ?? {}) as { path?: string; items?: Array<{ name: string; type: string }> };
       const base: string = (listing.path ?? path).replace(/\/$/, '');
       return (listing.items ?? [])
-        .filter((entry): boolean => entry.type === 'dir')
+        .filter((entry): boolean => entry_isFolder(entry))
         .map((entry): string => `${base}/${entry.name}`);
     }
   } catch {
