@@ -6,6 +6,7 @@
  *
  * Key components:
  * - Clients: the clients, by service and region.
+ * - regionApi_memoize: a region's API made once and kept, so its clients' timers do not pile up.
  *
  * Typical usage:
  * ```ts
@@ -201,20 +202,22 @@ export class Clients {
 }
 
 /**
- * Makes a region's calls once and keeps them. Every SDK client starts a circuit
- * breaker whose statistics timer runs until the client is closed; a set of calls
- * made anew per command leaves its clients' timers ticking for the daemon's life,
- * until they hold its one thread.
+ * Wraps an API factory so each region's API is made on its first ask and the
+ * same API is handed back after. The factory's API holds SDK clients, and every
+ * SDK client starts a circuit breaker with two interval timers that run until
+ * the client is closed. Nothing closes them, so a factory called per command
+ * leaves its clients' timers running for the daemon's life, and over hours they
+ * take its one thread. Made once per region, the timers stay bounded.
  *
- * @param make - Makes the calls for a region.
- * @returns The calls for a region, made on its first ask.
+ * @param make - Makes the API for a region.
+ * @returns The API for a region, made on its first ask and kept.
  *
  * @example
  * ```ts
- * const api: (region: string) => OciBuildApi = perRegion_once((region: string) => ociBuildApi_make({ region }));
+ * const api: (region: string) => OciBuildApi = regionApi_memoize((region: string) => ociBuildApi_make({ region }));
  * ```
  */
-export function perRegion_once<T>(make: (region: string) => T): (region: string) => T {
+export function regionApi_memoize<T>(make: (region: string) => T): (region: string) => T {
   const made: Map<string, T> = new Map();
   return (region: string): T => {
     const found: T | undefined = made.get(region);
