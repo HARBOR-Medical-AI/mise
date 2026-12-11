@@ -1,10 +1,11 @@
 /**
- * @file The stratus composition's dashboard tiles: OPENSHIFT (each
- * cluster, its last step, a step gone wrong in red; a row opens the TD
- * controller on it), SCRIPTS (each script in the library with where its
- * lines stand; a row opens the script screen on it, D17) and CAPACITY (what
- * the region has free for the shape families the clusters' specs name)
- * (docs/stratus.adoc, D11).
+ * @file The stratus composition's dashboard tiles: CHRIS (every ChRIS this
+ * session knows, the lead; a row opens its foundation's controller),
+ * FOUNDATIONS (the clusters and machines as one listing, a step gone wrong in
+ * red; a row opens its controller), SCRIPTS (each script in the library with
+ * where its lines stand; a row opens the script screen on it, D17) and
+ * CAPACITY (what the region has free for the shape families the clusters'
+ * specs name) (docs/stratus.adoc, D11 and the D18 amendment).
  *
  * Each is asked of the session at paint time, from the commands a terminal
  * runs too: `cluster status`, `ls /scripts` with `play --status`, and
@@ -21,7 +22,7 @@ import type { TileContribution } from '../../app/dashboardTiles.js';
 import { answerModel_extract } from '../../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../../calypso/client.js';
 import { TILE_ABOUT } from '../../features/launcher/about.js';
-import type { LauncherRow, LauncherTile } from '../../features/launcher/panel.js';
+import type { LauncherFigure, LauncherRow, LauncherTile } from '../../features/launcher/panel.js';
 import { counts_words, lines_build, runningStep_find, scriptName_derive, states_count, steps_build, rates_sum } from '../../features/script/model.js';
 
 /** What the stratus tiles reach. */
@@ -124,7 +125,7 @@ interface ScriptSeen {
   readonly lines: ReadonlyArray<string>;
 }
 
-/** One VM as the tile reads it: `vm status` with `vm cost` beside it. */
+/** One VM as the tiles read it: `vm status` with `vm cost` beside it. */
 interface VmSeen {
   readonly row: VmStatusRow;
   readonly rate: VmCostRate | null;
@@ -230,78 +231,235 @@ async function scripts_read(ask: (line: string) => Promise<ExecuteOutcome>): Pro
 }
 
 /**
- * OPENSHIFT: the clusters, how many stand, gone, need a look, and what they cost an hour; a row opens the TD controller on its cluster.
+ * Whether a cluster has a step gone wrong.
+ *
+ * @param cluster - The cluster.
+ * @returns True when a step expired, failed or erred.
+ */
+function cluster_isWrong(cluster: ClusterSummary): boolean {
+  return cluster.steps.some((step): boolean => WRONG_STATES.includes(step.state));
+}
+
+/**
+ * One cluster as a FOUNDATIONS row: its name, CLUSTER, its condition or last
+ * step, its rate and its address; red where a step went wrong; opening the TD
+ * controller on it (docs/stratus.adoc, D13).
  *
  * @param hooks - What the tiles reach.
- * @param clusters - The clusters `cluster status` read.
- * @returns The tile.
+ * @param cluster - The cluster `cluster status` read.
+ * @returns The row.
  */
-function clustersTile_make(hooks: StratusTileHooks, clusters: ClusterSummary[]): LauncherTile {
-  const wrong = (cluster: ClusterSummary): boolean => cluster.steps.some((step): boolean => WRONG_STATES.includes(step.state));
-  const wrongCount: number = clusters.filter(wrong).length;
-  // What the clusters cost an hour together, at list price, when the daemon priced them.
-  const priced: ClusterSummary[] = clusters.filter((cluster: ClusterSummary): boolean => cluster.cost !== undefined && cluster.cost !== null);
-  const hourly: number = priced.reduce((sum: number, cluster: ClusterSummary): number => sum + (cluster.cost?.hourly ?? 0), 0);
-  // One with nothing left of it but its tag is counted apart: it is not a cluster anyone can use.
-  const goneCount: number = clusters.filter((cluster: ClusterSummary): boolean => cluster.condition === 'GONE').length;
-  const standing: number = clusters.length - goneCount;
+function clusterRow_make(hooks: StratusTileHooks, cluster: ClusterSummary): LauncherRow {
+  const condition: string = cluster.condition === 'GONE' ? 'GONE'
+    : cluster.condition === 'TEARING DOWN' || cluster.condition === 'PARTLY TORN' ? cluster.condition
+    : cluster.origin === 'found' ? `${cluster.condition ?? 'FOUND'} · NOT ADOPTED`
+    : cluster.lastDone ?? 'NOTHING DONE';
+  // The rate before the cluster's long name, so a narrow tile cuts the name, not the money.
+  const rate: string = cluster.cost !== undefined && cluster.cost !== null ? `  ${money_text(cluster.cost.hourly, cluster.cost.currency)}/h` : '';
   return {
-    key: 'clusters', name: 'OPENSHIFT', hue: '--october-sunset', numeral: '',
-    figures: [
-      { text: standing === 0 ? 'NONE' : `${standing} CLUSTER${standing === 1 ? '' : 'S'}` },
-      ...(goneCount > 0 ? [{ text: `${goneCount} GONE` }] : []),
-      ...(wrongCount > 0 ? [{ text: `${wrongCount} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
-      ...(priced.length > 0 ? [{ text: `${money_text(hourly, priced[0]?.cost?.currency ?? 'USD')}/H` }] : []),
-    ],
-    rows: clusters.slice(0, 6).map((cluster: ClusterSummary): LauncherRow => ({
-      // The rate before the cluster's long name, so a narrow tile cuts the name, not the money.
-      text: `${cluster.name}  ${cluster.condition === 'GONE' ? 'GONE' : cluster.condition === 'TEARING DOWN' || cluster.condition === 'PARTLY TORN' ? cluster.condition : cluster.origin === 'found' ? `${cluster.condition ?? 'FOUND'} · NOT ADOPTED` : cluster.lastDone ?? 'NOTHING DONE'}${cluster.cost !== undefined && cluster.cost !== null ? `  ${money_text(cluster.cost.hourly, cluster.cost.currency)}/h` : ''}  ${cluster.cluster ?? ''}`.trimEnd(),
-      errored: wrong(cluster),
-      // A row is that cluster's line: the TD controller opens on it (docs/stratus.adoc, D13).
-      open: (): void => hooks.cluster_open(cluster.name),
-    })),
-    verb: 'OPEN THE CONTROLLER',
-    about: TILE_ABOUT['clusters'],
-    // The tile is the TD controller's door: `cluster`, on the cluster the controller chooses (docs/stratus.adoc, D13).
-    enter: (): void => hooks.cluster_open(''),
+    text: `${cluster.name}  CLUSTER  ${condition}${rate}  ${cluster.cluster ?? ''}`.trimEnd(),
+    errored: cluster_isWrong(cluster),
+    open: hooks.cluster_open.bind(null, cluster.name),
   };
 }
 
 /**
- * VIRTUAL MACHINES: the VMs `vm status` lists, how many built, what they bill; a row opens the VM controller on its machine.
+ * One VM as a FOUNDATIONS row: its name, MACHINE, its state, the ChRIS on it
+ * or its address or size, and its rate; opening the VM controller on it
+ * (docs/stratus.adoc, D17 revised).
  *
  * @param hooks - What the tiles reach.
+ * @param vm - The VM read, with its rate.
+ * @returns The row.
+ */
+function vmRow_make(hooks: StratusTileHooks, vm: VmSeen): LauncherRow {
+  const where: string = vm.row.chris?.host ?? vm.row.address ?? (vm.row.spec === null ? '' : `${String(vm.row.spec.vcpu)} vCPU · ${String(vm.row.spec.memory)} GiB`);
+  const rate: string = vm.rate === null ? '' : `  ${money_text(vm.rate.machineHour + vm.rate.dataHour, vm.rate.currency)}/h`;
+  // A VM the tenancy runs that this session keeps no record of says so, and what the cloud says it is doing.
+  const state: string = vm.row.state === 'found' ? `FOUND · ${(vm.row.found?.state ?? 'unknown').toUpperCase()}` : vm.row.state.toUpperCase();
+  return {
+    text: `${vm.row.name}  MACHINE  ${state}  ${where}${rate}`.trimEnd(),
+    errored: false,
+    open: hooks.vm_open.bind(null, vm.row.name),
+  };
+}
+
+/**
+ * What the foundations bill an hour together, at list price, as figures: one
+ * per currency, so two currencies are never added.
+ *
+ * @param clusters - The clusters read.
+ * @param vms - The VMs read, each with its rate.
+ * @returns The figures, none when nothing was priced.
+ */
+function foundationsHourly_figures(clusters: ReadonlyArray<ClusterSummary>, vms: ReadonlyArray<VmSeen>): LauncherFigure[] {
+  const hourly: Map<string, number> = new Map<string, number>();
+  for (const cluster of clusters) if (cluster.cost !== undefined && cluster.cost !== null) hourly.set(cluster.cost.currency, (hourly.get(cluster.cost.currency) ?? 0) + cluster.cost.hourly);
+  // A VM declared or gone bills nothing: what stands in the cloud is what bills.
+  const billed: VmSeen[] = vms.filter((vm: VmSeen): boolean => vm.rate !== null && vm.row.state !== 'gone' && vm.row.state !== 'declared');
+  const vmHourly: VmCostRate | null = rates_sum(billed.map((vm: VmSeen): VmCostRate | null => vm.rate));
+  if (vmHourly !== null) hourly.set(vmHourly.currency, (hourly.get(vmHourly.currency) ?? 0) + vmHourly.machineHour + vmHourly.dataHour);
+  return [...hourly.entries()].map(([currency, amount]: [string, number]): LauncherFigure => ({ text: `${money_text(amount, currency)}/H` }));
+}
+
+/**
+ * FOUNDATIONS: what the ChRIS stand on and what bills, the clusters and the
+ * machines as one listing (docs/stratus.adoc, the D18 amendment). MACHINES
+ * and CLUSTERS are the doors to the VM and the TD controller; a row opens its
+ * own foundation's controller; the tile opens the VM controller on a new
+ * machine.
+ *
+ * @param hooks - What the tiles reach.
+ * @param clusters - The clusters `cluster status` read.
  * @param vms - The VMs read, each with its rate.
  * @returns The tile.
  */
-function vmsTile_make(hooks: StratusTileHooks, vms: VmSeen[]): LauncherTile {
-  // VIRTUAL MACHINES: what `vm status` lists (the VMs the tenancy runs, and those this session keeps), each with the ChRIS on it or its address and what it bills; a row opens the
-  // script that declares the VM, its VM BUILD seat the way in (docs/stratus.adoc, D16 and D17).
-  const billed: VmSeen[] = vms.filter((vm: VmSeen): boolean => vm.rate !== null && vm.row.state !== 'gone' && vm.row.state !== 'declared');
-  const vmHourly: VmCostRate | null = rates_sum(billed.map((vm: VmSeen): VmCostRate | null => vm.rate));
+function foundationsTile_make(hooks: StratusTileHooks, clusters: ClusterSummary[], vms: VmSeen[]): LauncherTile {
+  const wrongCount: number = clusters.filter(cluster_isWrong).length;
+  // One with nothing left of it but its tag is counted apart: it is not a cluster anyone can use.
+  const goneCount: number = clusters.filter((cluster: ClusterSummary): boolean => cluster.condition === 'GONE').length;
+  const standing: number = clusters.length - goneCount;
   return {
-    key: 'vms', name: 'VIRTUAL MACHINES', hue: '--daybreak', numeral: '',
+    key: 'foundations', name: 'FOUNDATIONS', hue: '--october-sunset', numeral: '',
     figures: [
-      { text: vms.length === 0 ? 'NONE' : `${vms.length} VM${vms.length === 1 ? '' : 'S'}` },
-      ...(vms.some((vm: VmSeen): boolean => vm.row.state === 'built') ? [{ text: `${vms.filter((vm: VmSeen): boolean => vm.row.state === 'built').length} BUILT` }] : []),
-      ...(vmHourly !== null ? [{ text: `${money_text(vmHourly.machineHour + vmHourly.dataHour, vmHourly.currency)}/H` }] : []),
+      { text: `${String(vms.length)} MACHINE${vms.length === 1 ? '' : 'S'}`, open: hooks.vm_open.bind(null, '') },
+      { text: `${String(standing)} CLUSTER${standing === 1 ? '' : 'S'}`, open: hooks.cluster_open.bind(null, '') },
+      ...(goneCount > 0 ? [{ text: `${goneCount} GONE` }] : []),
+      ...(wrongCount > 0 ? [{ text: `${wrongCount} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
+      ...foundationsHourly_figures(clusters, vms),
     ],
-    rows: vms.slice(0, 6).map((vm: VmSeen): LauncherRow => {
-      const where: string = vm.row.chris?.host ?? vm.row.address ?? (vm.row.spec === null ? '' : `${vm.row.spec.vcpu} vCPU · ${vm.row.spec.memory} GiB`);
-      const rate: string = vm.rate === null ? '' : `  ${money_text(vm.rate.machineHour + vm.rate.dataHour, vm.rate.currency)}/h`;
-      // A VM the tenancy runs that this session keeps no record of says so, and what the cloud says it is doing.
-      const state: string = vm.row.state === 'found' ? `FOUND · ${(vm.row.found?.state ?? 'unknown').toUpperCase()}` : vm.row.state.toUpperCase();
-      return {
-        text: `${vm.row.name}  ${state}  ${where}${rate}`.trimEnd(),
-        errored: false,
-        // A row is its machine's line: the VM controller opens on it (docs/stratus.adoc, D17 revised).
-        open: (): void => hooks.vm_open(vm.row.name),
-      };
-    }),
+    rows: [
+      ...clusters.map((cluster: ClusterSummary): LauncherRow => clusterRow_make(hooks, cluster)),
+      ...vms.map((vm: VmSeen): LauncherRow => vmRow_make(hooks, vm)),
+    ].slice(0, 6),
     verb: 'OPEN THE VM CONTROLLER',
-    about: TILE_ABOUT['vms'],
-    // The tile is the controller's door: `vm`, on a new machine.
-    enter: (): void => hooks.vm_open(''),
+    about: TILE_ABOUT['foundations'],
+    enter: hooks.vm_open.bind(null, ''),
+  };
+}
+
+/**
+ * One ChRIS as the CHRIS tile reads it, from the records of the foundation it stands on.
+ *
+ * @example
+ * const store: ChrisSeen = { name: 'store', profile: 'minimal', kind: 'MACHINE', where: 'store', state: 'DEPLOYED', address: 'cube.chrisproject.org', wrong: false };
+ */
+export interface ChrisSeen {
+  /** Its name: today its foundation's, until the kernel gives a ChRIS a record of its own. */
+  readonly name: string;
+  /** `minimal` or `complete`, or null where the foundation does not say. */
+  readonly profile: string | null;
+  /** The kind of foundation it stands on. */
+  readonly kind: 'MACHINE' | 'CLUSTER';
+  /** The foundation it stands on. */
+  readonly where: string;
+  /** How it stands, in a word or two. */
+  readonly state: string;
+  /** Its address, or null where the foundation does not say. */
+  readonly address: string | null;
+  /** Whether something on it went wrong. */
+  readonly wrong: boolean;
+}
+
+/**
+ * The ChRIS step of a cluster's build.
+ *
+ * @param cluster - The cluster.
+ * @returns The step, or undefined before the build has one.
+ */
+function chrisStep_find(cluster: ClusterSummary): ClusterSummary['steps'][number] | undefined {
+  return cluster.steps.find((step): boolean => step.name === 'chris-deploy' || /^\d+-chris-deploy$/.test(step.folder));
+}
+
+/**
+ * The ChRIS a cluster carries: one whose build reached its ChRIS step, unless
+ * nothing is left of the cluster.
+ *
+ * @param cluster - The cluster `cluster status` read.
+ * @returns The ChRIS, or null.
+ */
+function clusterChris_derive(cluster: ClusterSummary): ChrisSeen | null {
+  const step: ClusterSummary['steps'][number] | undefined = chrisStep_find(cluster);
+  if (step === undefined || step.state === 'not done' || step.state === 'unknown' || cluster.condition === 'GONE') return null;
+  const wrong: boolean = WRONG_STATES.includes(step.state);
+  const state: string = step.state === 'done' ? 'DEPLOYED' : step.state === 'running' ? 'DEPLOYING' : step.state.toUpperCase();
+  return { name: cluster.name, profile: null, kind: 'CLUSTER', where: cluster.name, state, address: null, wrong };
+}
+
+/**
+ * The ChRIS a VM carries: the one deployed on a machine this session keeps,
+ * or one found by its tag on a machine it keeps no record of.
+ *
+ * @param vm - The VM read.
+ * @returns The ChRIS, or null.
+ */
+function vmChris_derive(vm: VmSeen): ChrisSeen | null {
+  const row: VmStatusRow = vm.row;
+  if (row.state === 'gone') return null;
+  if (row.chris !== null) {
+    // The ChRIS runs while its machine does; a machine torn down with its data kept keeps its ChRIS's data, not the ChRIS.
+    const state: string = row.state === 'built' ? 'DEPLOYED' : `MACHINE ${row.state.toUpperCase()}`;
+    return { name: row.name, profile: row.chris.profile, kind: 'MACHINE', where: row.name, state, address: row.chris.host ?? row.chris.url, wrong: false };
+  }
+  const found: NonNullable<VmStatusRow['found']>['chris'] = row.found?.chris;
+  if (found === undefined || found === null) return null;
+  return { name: row.name, profile: null, kind: 'MACHINE', where: row.name, state: 'FOUND', address: found.porter ?? found.url, wrong: false };
+}
+
+/**
+ * Every ChRIS this session knows, read from the records of the foundations
+ * they stand on: the clusters' first, then the machines'.
+ *
+ * @param clusters - The clusters `cluster status` read.
+ * @param vms - The VMs read.
+ * @returns The ChRIS.
+ */
+function chrisSeen_derive(clusters: ReadonlyArray<ClusterSummary>, vms: ReadonlyArray<VmSeen>): ChrisSeen[] {
+  const seen: Array<ChrisSeen | null> = [...clusters.map(clusterChris_derive), ...vms.map(vmChris_derive)];
+  return seen.filter((chris: ChrisSeen | null): chris is ChrisSeen => chris !== null);
+}
+
+/**
+ * One ChRIS as a row: its name, profile, the kind of foundation (and which,
+ * when it is not named after it), how it stands and its address.
+ *
+ * @param chris - The ChRIS.
+ * @returns The row's text.
+ * @example
+ * chrisRow_text({ name: 'blt', profile: 'complete', kind: 'CLUSTER', where: 'td', state: 'DEPLOYED', address: null, wrong: false });
+ * // 'blt  COMPLETE  CLUSTER td  DEPLOYED'
+ */
+export function chrisRow_text(chris: ChrisSeen): string {
+  const on: string = chris.where === chris.name ? chris.kind : `${chris.kind} ${chris.where}`;
+  return [chris.name, chris.profile?.toUpperCase() ?? '', on, chris.state, chris.address ?? ''].filter((part: string): boolean => part !== '').join('  ');
+}
+
+/**
+ * CHRIS: every ChRIS this session knows, the home's lead (docs/stratus.adoc,
+ * the D18 amendment: a person comes for a ChRIS, which needs a foundation). A
+ * row opens the controller of the foundation it stands on; the tile asks every
+ * ChRIS on a machine how it is, in the console.
+ *
+ * @param hooks - What the tiles reach.
+ * @param chris - The ChRIS read.
+ * @returns The tile.
+ */
+function chrisTile_make(hooks: StratusTileHooks, chris: ReadonlyArray<ChrisSeen>): LauncherTile {
+  const wrongCount: number = chris.filter((each: ChrisSeen): boolean => each.wrong).length;
+  return {
+    key: 'chris', name: 'CHRIS', hue: '--daybreak', numeral: '',
+    figures: [
+      { text: chris.length === 0 ? 'NONE' : `${String(chris.length)} CHRIS` },
+      ...(wrongCount > 0 ? [{ text: `${String(wrongCount)} NEED${wrongCount === 1 ? 'S' : ''} A LOOK`, errored: true }] : []),
+    ],
+    rows: chris.slice(0, 6).map((each: ChrisSeen): LauncherRow => ({
+      text: chrisRow_text(each),
+      errored: each.wrong,
+      open: (each.kind === 'CLUSTER' ? hooks.cluster_open : hooks.vm_open).bind(null, each.where),
+    })),
+    verb: 'ASK EVERY CHRIS',
+    about: TILE_ABOUT['chris'],
+    enter: hooks.line_run.bind(null, 'chris status'),
   };
 }
 
@@ -398,13 +556,14 @@ export function stratusTiles_make(hooks: StratusTileHooks): () => Promise<TileCo
     const clusters: ClusterSummary[] = clustersModel?.clusters ?? [];
     if (clustersModel !== null) hooks.names_seen?.(clusters.map((cluster: ClusterSummary): string => cluster.name));
     hooks.vmNames_seen?.(vms.map((vm: VmSeen): string => vm.row.name));
-    const clustersTile: LauncherTile = clustersTile_make(hooks, clusters);
-    const vmsTile: LauncherTile = vmsTile_make(hooks, vms);
+    const chris: ChrisSeen[] = chrisSeen_derive(clusters, vms);
+    const chrisTile: LauncherTile = chrisTile_make(hooks, chris);
+    const foundationsTile: LauncherTile = foundationsTile_make(hooks, clusters, vms);
     const scriptsTile: LauncherTile = scriptsTile_make(hooks, scripts);
     const capacityTile: LauncherTile = capacityTile_make(hooks, capacityAnswer, capacityReading);
     return {
-      lead: { tile: clustersTile, weight: clusters.length },
-      afterFiles: [vmsTile, scriptsTile, capacityTile],
+      lead: { tile: chrisTile, weight: chris.length },
+      afterFiles: [foundationsTile, scriptsTile, capacityTile],
       afterPanes: [],
       about: { files: { text: 'Your home: the clusters this session knows, each a folder of its spec, settings, state and steps.' } },
     };

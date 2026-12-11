@@ -3496,9 +3496,9 @@ try {
       alone.marks.runs && alone.marks.pacs && alone.marks.index && alone.tiles.includes('ANALYSES'), JSON.stringify(alone));
   } else {
     // The frame's five tiles stand in order; a composition of its own
-    // (stratus: OPENSHIFT, CAPACITY) adds tiles of its own among them.
+    // (stratus: CHRIS, FOUNDATIONS, SCRIPTS, CAPACITY) adds tiles of its own among them.
     const frameTiles = ['FILES', 'PANES', 'KEYS', "WHAT'S NEW", 'CONSOLE'];
-    const ownTiles = alone.composition === 'stratus' ? ['OPENSHIFT', 'VIRTUAL MACHINES', 'SCRIPTS', 'CAPACITY'] : [];
+    const ownTiles = alone.composition === 'stratus' ? ['CHRIS', 'FOUNDATIONS', 'SCRIPTS', 'CAPACITY'] : [];
     check('a session with no ChRIS composition has the frame\'s five tiles and its own, no RUNS, PACS, GATHER or index instrument',
       JSON.stringify(alone.tiles.filter((name) => !ownTiles.includes(name))) === JSON.stringify(frameTiles) && !alone.marks.runs && !alone.marks.pacs && !alone.marks.gather && !alone.marks.index, JSON.stringify(alone));
     check('a frame-alone session keeps its header brand and console drawer on stage at the dashboard',
@@ -3508,9 +3508,10 @@ try {
   }
 
   if (await stage('stratus-tiles')) {
-  // The stratus composition's tiles (compositions/stratus/tiles.ts): OPENSHIFT
-  // leads with the clusters `cluster status` names, SCRIPTS follows FILES with
-  // the library's scripts, CAPACITY follows it with what `capacity` reads.
+  // The stratus composition's tiles (compositions/stratus/tiles.ts): CHRIS
+  // leads with every ChRIS the foundations carry, FOUNDATIONS follows FILES
+  // with the clusters and machines as one listing, then SCRIPTS with the
+  // library's scripts, then CAPACITY with what `capacity` reads.
   // Under any other composition none of them stands.
   const tiles = await evalIn(`
     await console_idle();
@@ -3523,15 +3524,16 @@ try {
     return { composition: document.body.dataset.composition ?? null, named };`);
   const names = tiles.named.map((t) => t.name);
   if (tiles.composition === 'stratus') {
-    const clusters = tiles.named.find((t) => t.name === 'OPENSHIFT');
+    const chris = tiles.named.find((t) => t.name === 'CHRIS');
+    const foundations = tiles.named.find((t) => t.name === 'FOUNDATIONS');
     const capacity = tiles.named.find((t) => t.name === 'CAPACITY');
-    // OPENSHIFT leads when it has clusters to lead with; with none (the fake, fresh) FILES leads and OPENSHIFT follows it.
-    check('under stratus the dashboard has OPENSHIFT at its head and puts VIRTUAL MACHINES, SCRIPTS, then CAPACITY, after FILES',
-      names.indexOf('OPENSHIFT') <= 1 && names.indexOf('VIRTUAL MACHINES') === names.indexOf('FILES') + 1 && names.indexOf('SCRIPTS') === names.indexOf('VIRTUAL MACHINES') + 1 && names.indexOf('CAPACITY') === names.indexOf('SCRIPTS') + 1, JSON.stringify(names));
-    check('OPENSHIFT counts its clusters and lists a row for each; CAPACITY names a region or teaches the line',
-      clusters !== undefined && /CLUSTER|NONE/.test(clusters.figures[0] ?? '') && capacity !== undefined && capacity.rows > 0, JSON.stringify({ clusters, capacity }));
+    // CHRIS leads when it has ChRIS to lead with; with none (the fake, fresh) FILES leads and CHRIS follows it; FOUNDATIONS comes after both.
+    check('under stratus the dashboard has CHRIS at its head and puts FOUNDATIONS, SCRIPTS, then CAPACITY, after FILES',
+      names.indexOf('CHRIS') <= 1 && names.indexOf('FOUNDATIONS') === Math.max(names.indexOf('FILES'), names.indexOf('CHRIS')) + 1 && names.indexOf('SCRIPTS') === names.indexOf('FOUNDATIONS') + 1 && names.indexOf('CAPACITY') === names.indexOf('SCRIPTS') + 1, JSON.stringify(names));
+    check('CHRIS counts its ChRIS; FOUNDATIONS counts machines and clusters; CAPACITY names a region or teaches the line',
+      chris !== undefined && /CHRIS|NONE/.test(chris.figures[0] ?? '') && foundations !== undefined && /MACHINE/.test(foundations.figures[0] ?? '') && /CLUSTER/.test(foundations.figures[1] ?? '') && capacity !== undefined && capacity.rows > 0, JSON.stringify({ chris, foundations, capacity }));
   } else {
-    check('under any other composition neither OPENSHIFT, SCRIPTS nor CAPACITY stands', !names.includes('OPENSHIFT') && !names.includes('SCRIPTS') && !names.includes('CAPACITY'), JSON.stringify(names));
+    check('under any other composition neither CHRIS, FOUNDATIONS, SCRIPTS nor CAPACITY stands', !names.includes('CHRIS') && !names.includes('FOUNDATIONS') && !names.includes('SCRIPTS') && !names.includes('CAPACITY'), JSON.stringify(names));
   }
   }
 
