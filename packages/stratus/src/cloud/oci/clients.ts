@@ -6,6 +6,7 @@
  *
  * Key components:
  * - Clients: the clients, by service and region.
+ * - regionApi_memoize: a region's API made once and kept, so its clients' timers do not pile up.
  *
  * Typical usage:
  * ```ts
@@ -198,4 +199,31 @@ export class Clients {
   search_get(region: string): resourcesearch.ResourceSearchClient {
     return this.client_resolve('search', region, (provider) => new resourcesearch.ResourceSearchClient({ authenticationDetailsProvider: provider }));
   }
+}
+
+/**
+ * Wraps an API factory so each region's API is made on its first ask and the
+ * same API is handed back after. The factory's API holds SDK clients, and every
+ * SDK client starts a circuit breaker with two interval timers that run until
+ * the client is closed. Nothing closes them, so a factory called per command
+ * leaves its clients' timers running for the daemon's life, and over hours they
+ * take its one thread. Made once per region, the timers stay bounded.
+ *
+ * @param make - Makes the API for a region.
+ * @returns The API for a region, made on its first ask and kept.
+ *
+ * @example
+ * ```ts
+ * const api: (region: string) => OciBuildApi = regionApi_memoize((region: string) => ociBuildApi_make({ region }));
+ * ```
+ */
+export function regionApi_memoize<T>(make: (region: string) => T): (region: string) => T {
+  const made: Map<string, T> = new Map();
+  return (region: string): T => {
+    const found: T | undefined = made.get(region);
+    if (found !== undefined) return found;
+    const fresh: T = make(region);
+    made.set(region, fresh);
+    return fresh;
+  };
 }
