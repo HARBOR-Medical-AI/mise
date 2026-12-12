@@ -340,9 +340,9 @@
     "jsdoc/require-jsdoc": 1571,
     "jsdoc/require-param": 210,
     "jsdoc/require-returns": 83,
-    "jsdoc/require-throws": 2,
-    "jsdoc/require-throws-type": 31,
-    "local/file-overview-sections": 271
+    "jsdoc/require-throws": 1,
+    "jsdoc/require-throws-type": 30,
+    "local/file-overview-sections": 266
   },
   "packages/trek": {
     "@typescript-eslint/naming-convention": 233,
