@@ -106,6 +106,26 @@ describe('building a cluster over the fakes', () => {
     expect(plain((await cluster_run(there, ['protect', 'trial'])).rendered)).toMatch(/^trial: protected \(teardown refused\) \(kept in the tenancy, set /);
   });
 
+  it('keeps what a teardown left on purpose in the tenancy, beside the lock: named on one host, every host reads it', async () => {
+    const world: FakeBuildWorld = new FakeBuildWorld(0);
+    const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
+    const here: ClusterCommandContext = { ...context, build: { ...context.build!, builder } };
+    const otherStore: ClusterStore = new ClusterStore(join(root, 'clusters-there'));
+    const otherTree: ClusterTree = new ClusterTree({ owner: (): string => 'rudolph', now: (): Date => new Date('2026-10-22T12:00:00Z'), store: otherStore });
+    const there: ClusterCommandContext = { ...context, clusters: otherTree, build: { ...context.build!, clusters: otherTree, store: otherStore, builder } };
+    record_new('trial');
+    otherStore.create({ name: 'trial', created: '2026-10-22T00:00:00.000Z', region: 'us-ashburn-1', baseDomain: 'fake.example', steps: {}, ids: { stackRef: 'stack-1' } }, SPEC_DEFAULT);
+    expect(plain((await cluster_run(here, ['keep', 'trial', 'dns', 'buckets'])).rendered)).toBe('trial: kept on purpose: dns, buckets\nkept in the tenancy: every session reads what is kept\n');
+    expect(JSON.parse(world.kept.get('mise-cluster-trial') as string)).toMatchObject({ cluster: 'trial', kept: { kinds: ['dns', 'buckets'], at: expect.any(String) } });
+    // The other host held nothing of it: its status reads the vault's word into its record.
+    await cluster_run(there, ['status', 'trial']);
+    expect(otherStore.record_read('trial')?.kept).toEqual(['dns', 'buckets']);
+    expect(plain((await cluster_run(there, ['keep', 'trial'])).rendered)).toBe('trial: kept on purpose: dns, buckets (kept in the tenancy)\n');
+    // Below the tasks tier the word stays on this host, and says so.
+    surface_set(new GrantedSurface(false));
+    expect(plain((await cluster_run(there, ['keep', 'trial', 'dns'])).rendered)).toBe('trial: kept on purpose: dns\nkept on this host only: a session with the tasks tier keeps what is kept in the tenancy (cluster keep trial dns again)\n');
+  });
+
   it('moves the folder clusters were kept in as domains, once, and never over one already there', () => {
     const base: string = mkdtempSync(join(tmpdir(), 'stratus-settle-'));
     try {

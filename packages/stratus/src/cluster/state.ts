@@ -82,6 +82,12 @@ export interface ClusterRecord {
   protectedAt?: string;
   /** The time of the lock the tenancy's vault last held, as last read. */
   lockKept?: string;
+  /** The kinds of resource left in its compartment on purpose after its teardown (`cluster keep`): a DNS zone the next cluster takes, a bucket kept for its contents. */
+  kept?: string[];
+  /** When `kept` was last set. */
+  keptAt?: string;
+  /** The time of the kept parts the tenancy's vault last held, as last read; absent when it holds none. */
+  keptHeld?: string;
 }
 
 /** One teardown step's history: `skipped` when there was nothing of it to remove. */

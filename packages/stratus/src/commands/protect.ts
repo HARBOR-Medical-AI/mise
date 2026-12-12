@@ -38,24 +38,29 @@ export async function clusterProtect_run(context: BuildCommandContext, name: str
   const said: string = setting === 'on'
     ? `${name}: protected; teardown is refused\n`
     : `${chalk.yellow(name)}: no longer protected; cluster teardown ${name} will ask for its name\n`;
-  return envelope_ok(`${said}${await lock_keep(context, name)}`);
+  return envelope_ok(`${said}${await clusterKeep_persist(context, name, 'this lock', 'cluster protect')}`);
 }
 
 /**
- * Keeps the lock in the tenancy from a MANAGE session; below the tasks tier
+ * Keeps what the record says of a cluster beyond its stacks (its lock, what is
+ * kept on purpose) in the tenancy from a MANAGE session; below the tasks tier
  * it stays on this host and the line says so.
  *
  * @param context - The session.
- * @param name - The cluster whose lock was just set.
- * @returns A line saying where the lock is kept.
+ * @param name - The cluster whose record was just set.
+ * @param what - What was set, in words (`the lock`, `what is kept`).
+ * @param again - The line that keeps it in the tenancy once the tier is granted.
+ * @returns A line saying where it is kept.
+ * @example
+ * const where: string = await clusterKeep_persist(context, 'harbor', 'what is kept', 'cluster keep harbor dns');
  */
-async function lock_keep(context: BuildCommandContext, name: string): Promise<string> {
+export async function clusterKeep_persist(context: BuildCommandContext, name: string, what: string, again: string): Promise<string> {
   if (!tasks_granted() || context.builder?.keep_write === undefined) {
-    return `${chalk.yellow('kept on this host only: a session with the tasks tier keeps the lock in the tenancy (cluster protect again)')}\n`;
+    return `${chalk.yellow(`kept on this host only: a session with the tasks tier keeps ${what} in the tenancy (${again} again)`)}\n`;
   }
   try {
     await clusterLock_write(context.builder, context.store, name, { log: (): void => undefined, signal: new AbortController().signal });
-    return `${chalk.gray('kept in the tenancy: every session reads this lock')}\n`;
+    return `${chalk.gray(`kept in the tenancy: every session reads ${what}`)}\n`;
   } catch (error: unknown) {
     return `${chalk.yellow(`kept on this host only: the tenancy did not take it (${error instanceof Error ? error.message : String(error)})`)}\n`;
   }

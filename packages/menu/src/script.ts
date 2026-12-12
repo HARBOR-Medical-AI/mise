@@ -445,6 +445,8 @@ export const vmStatusRowSchema = z.object({
   }).nullable().optional(),
   /** When this host's cache of it was read from the tenancy (built by a session that left no record here), or null; absent from an older daemon. */
   takenFrom: z.string().nullable().optional(),
+  /** Whether it is retired: torn down, nothing of it left but what its teardown keeps by default (its data and address, `data kept`) or nothing at all (`gone`). Listed apart, as history; absent from an older daemon. */
+  retired: z.boolean().optional(),
   /** Whether the tenancy keeps no SSH key for it and this host holds none either: it is read and torn down, never reached; absent from an older daemon. */
   keyless: z.boolean().optional(),
   /** What the tenancy runs of it, read from the cloud on the last listing (never the declaration), with when; null when nothing runs; absent from an older daemon. */

@@ -1,10 +1,12 @@
 /**
  * @file What the tenancy keeps of a cluster beyond its stacks: its lock
- * (PROTECT), with when it was set, as one secret in the tenancy's vault,
+ * (PROTECT), with when it was set, and what its teardown left on purpose
+ * (`cluster keep`), as one secret in the tenancy's vault,
  * `mise-cluster-<name>` (AEGIS's a-change-is-a-loop, clause 1; the operator,
- * 2026-11-05). A lock set on one host holds on every host; of two the newer
- * is the lock (`kept/lock.ts`). Written when a MANAGE session sets the lock,
- * read on each status and before a teardown acts.
+ * 2026-11-05 and 2026-12-11: the cloud is the truth, a host keeps a cache).
+ * Set on one host, each holds on every host; of two the newer is kept.
+ * Written when a MANAGE session sets either, read on each status and before a
+ * teardown acts.
  *
  * @module
  */
@@ -19,10 +21,39 @@ import { json_read } from '../read.js';
 export interface ClusterKept {
   readonly cluster: string;
   readonly lock?: KeptLock;
+  /** What its teardown left on purpose, by kind, with when that was said. */
+  readonly kept?: KeptParts;
 }
 
-/** A cluster's keep as the vault holds it, read back by its shape: whose it is, and its lock. */
-const clusterKeptSchema = z.looseObject({ cluster: z.string(), lock: keptLockSchema.optional() });
+/**
+ * What a teardown left on purpose, as the vault holds it.
+ *
+ * @example
+ * const parts: KeptParts = { kinds: ['dns', 'buckets'], at: '2026-12-11T20:00:00.000Z' };
+ */
+export interface KeptParts {
+  /** The kinds kept. */
+  readonly kinds: ReadonlyArray<string>;
+  /** When they were named. */
+  readonly at: string;
+}
+
+/** A cluster's keep as the vault holds it, read back by its shape: whose it is, its lock, and what is kept on purpose. */
+const clusterKeptSchema = z.looseObject({ cluster: z.string(), lock: keptLockSchema.optional(), kept: z.object({ kinds: z.array(z.string()), at: z.string() }).optional() });
+
+/**
+ * The newer of the record's and the vault's word on what is kept on purpose.
+ *
+ * @param record - This host's record.
+ * @param vault - The vault's, or undefined when it keeps none.
+ * @returns The newer, or undefined when neither says.
+ */
+function keptParts_newer(record: ClusterRecord, vault: KeptParts | undefined): KeptParts | undefined {
+  const own: KeptParts | undefined = record.keptAt === undefined ? undefined : { kinds: record.kept ?? [], at: record.keptAt };
+  if (own === undefined) return vault;
+  if (vault === undefined) return own;
+  return vault.at > own.at ? vault : own;
+}
 
 /**
  * The secret's name in the tenancy's vault.
@@ -61,7 +92,12 @@ export async function clusterKept_read(builder: CloudBuilder, name: string, regi
  */
 export function clusterLock_adopt(store: ClusterStore, name: string, kept: ClusterKept | null): void {
   if (store.record_read(name) === null) return;
-  store.record_update(name, (current: ClusterRecord): void => { lock_adopt(current, kept?.lock, true); });
+  store.record_update(name, (current: ClusterRecord): void => {
+    lock_adopt(current, kept?.lock, true);
+    const parts: KeptParts | undefined = keptParts_newer(current, kept?.kept);
+    if (parts !== undefined) { current.kept = [...parts.kinds]; current.keptAt = parts.at; }
+    current.keptHeld = kept?.kept?.at;
+  });
 }
 
 /**
@@ -79,7 +115,8 @@ export async function clusterLock_write(builder: CloudBuilder, store: ClusterSto
   const record: ClusterRecord = store.record_read(name) as ClusterRecord;
   const vault: ClusterKept | null = await clusterKept_read(builder, name, record.region);
   const lock: KeptLock = lock_newer(lock_read(record, true), vault?.lock) as KeptLock;
-  const kept: ClusterKept = { cluster: name, lock };
+  const parts: KeptParts | undefined = keptParts_newer(record, vault?.kept);
+  const kept: ClusterKept = { cluster: name, lock, ...(parts === undefined ? {} : { kept: parts }) };
   await builder.keep_write({ region: record.region, name: clusterKeepName_derive(name), content: JSON.stringify(kept) }, call);
   clusterLock_adopt(store, name, kept);
 }
