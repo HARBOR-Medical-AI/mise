@@ -1,5 +1,16 @@
 # @fnndsc/porter
 
+## 0.14.3
+
+### Patch Changes
+
+- Updated dependencies [1c4b6a5]
+  - @fnndsc/stratus@0.23.0
+  - @fnndsc/menu@0.44.0
+  - @fnndsc/calypso@0.30.3
+  - @fnndsc/chell@5.21.2
+  - @fnndsc/cumin@3.32.2
+
 ## 0.14.2
 
 ### Patch Changes
