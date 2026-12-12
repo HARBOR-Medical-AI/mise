@@ -1,0 +1,331 @@
+/**
+ * @file A ChRIS on a cluster (docs/stratus.adoc, d18-split): what
+ * `chris deploy <name> --on <cluster>` would do, worked out before it acts,
+ * and its run, one task (`/proc/steps/chris-<name>-deploy`) of three phases,
+ * deploy, seed and smoke, each recorded in the ChRIS's own record, so a run
+ * that fails resumes at the phase that failed.
+ *
+ * The cluster lends the run its kubeconfig and its address; everything the
+ * ChRIS makes is its own: the admin's password the chart made (read from the
+ * chart's secret once the deploy is done), the test user's, the router's CA
+ * and the smoke journey's virtualenv, under the ChRIS's folder. When the
+ * cloud keeps secrets, the record and its secrets go to the tenancy's vault
+ * (`mise-chris-<name>`) after each phase.
+ *
+ * Key components:
+ * - clusterChrisCall_make: what a phase is handed, from the cluster and the ChRIS.
+ * - clusterChrisPlan_derive: what a deploy would do, before it acts.
+ * - chrisClusterRun_make: the task, phase by phase.
+ *
+ * Typical usage:
+ * ```ts
+ * await job_runFollowed(CHRIS_JOBS.deploy('blt'), 'deploy ChRIS blt on harbor', chrisClusterRun_make('blt', deps));
+ * ```
+ *
+ * Dependencies: the cluster's store (kubeconfig, spec, address), the ChRIS's
+ * store, ChRIS's work on a cluster (`kube/chris.ts`) and the tenancy's vault.
+ */
+import { join } from 'node:path';
+
+import type { JobContext, JobRun } from '@fnndsc/brasa/core';
+
+import { chrisKept_write } from './keep.js';
+import type { ChrisPlan } from './plan.js';
+import { CHRIS_PHASES, chrisPhaseNext_find, type ChrisPhase, type ChrisRecord, type ChrisStore } from './store.js';
+import type { BuildCall, CloudBuilder } from '../cloud/builder.js';
+import type { ClusterSpec } from '../cluster/spec.js';
+import type { ClusterRecord, ClusterStore, StepRecord } from '../cluster/state.js';
+import type { VerifyReach } from '../commands/verify.js';
+import { CHRIS_RELEASE, CHRIS_WAITS, chrisWork_cluster, hostRun_spawn, type ChrisCall, type ChrisWaits, type ChrisWork, type HostRun } from '../kube/chris.js';
+
+/** The admin's password the chart made, under the ChRIS's `auth/`. */
+export const CHRIS_ADMIN_FILE: string = 'admin-password';
+
+/**
+ * What a ChRIS on a cluster runs over.
+ *
+ * @example
+ * ```ts
+ * const deps: ClusterChrisDeps = { clusters, chris, builder, reach, work: fakeChrisWork };
+ * ```
+ */
+export interface ClusterChrisDeps {
+  /** The clusters this daemon built: the kubeconfig, the spec, the address. */
+  readonly clusters: ClusterStore;
+  /** The ChRIS this daemon deployed. */
+  readonly chris: ChrisStore;
+  /** The cloud, for the tenancy's vault; null when it keeps nothing. */
+  readonly builder: CloudBuilder | null;
+  /** How the cluster is reached. */
+  readonly reach: VerifyReach;
+  /** ChRIS on the cluster; the real cluster's unless a test or the fake world hands its own. */
+  readonly work?: ChrisWork;
+  /** How `helm` and `uv` run on the host. */
+  readonly host?: HostRun;
+  /** How long the deploy's waits are; `harbor-oci`'s when absent. */
+  readonly waits?: ChrisWaits;
+}
+
+/**
+ * CUBE's public host on a cluster: its apps domain's `cube`.
+ *
+ * @param cluster - The cluster's record.
+ * @returns `cube.apps.<cluster>.<baseDomain>`.
+ *
+ * @example
+ * ```ts
+ * clusterCubeHost_derive(record); // 'cube.apps.harbor.oci.chrisproject.org'
+ * ```
+ */
+export function clusterCubeHost_derive(cluster: Pick<ClusterRecord, 'name' | 'baseDomain'>): string {
+  return `cube.apps.${cluster.name}.${cluster.baseDomain}`;
+}
+
+/**
+ * What a ChRIS phase is handed on a cluster: the cluster's kubeconfig and
+ * address, the ChRIS's own folder and secrets. A secret the ChRIS does not
+ * hold yet is read from the cluster's, where a build that deployed ChRIS
+ * itself kept it, so a ChRIS taken over from such a build keeps its test user.
+ *
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster it stands on.
+ * @param call - The phase's log and stop.
+ * @returns The call.
+ * @throws {Error} When the cluster keeps no kubeconfig or its spec does not read.
+ *
+ * @example
+ * ```ts
+ * const call: ChrisCall = clusterChrisCall_make(deps, 'blt', 'harbor', { log, signal });
+ * ```
+ */
+export function clusterChrisCall_make(deps: ClusterChrisDeps, name: string, cluster: string, call: BuildCall): ChrisCall {
+  const record: ClusterRecord | null = deps.clusters.record_read(cluster);
+  const spec: ClusterSpec | null = deps.clusters.spec_read(cluster)?.spec ?? null;
+  const kubeconfig: string | null = deps.clusters.secret_read(cluster, 'kubeconfig');
+  if (record === null || spec === null) throw new Error(`${cluster}: no such cluster, or its spec does not read`);
+  if (kubeconfig === null) throw new Error(`${cluster}: no kubeconfig kept: its build has not run`);
+  return {
+    kube: deps.reach.kube_make(kubeconfig),
+    host: deps.host ?? hostRun_spawn,
+    kubeconfigPath: join(deps.clusters.folder_derive(cluster), 'auth', 'kubeconfig'),
+    folder: deps.chris.folder_derive(name),
+    cubeHost: clusterCubeHost_derive(record),
+    spec,
+    release: CHRIS_RELEASE,
+    waits: deps.waits ?? CHRIS_WAITS,
+    secret_read: (file: string): string | null => deps.chris.secret_read(name, file) ?? deps.clusters.secret_read(cluster, file),
+    secret_write: (file: string, text: string): void => { deps.chris.secret_write(name, file, text); },
+    secret_path: (file: string): string => chrisSecret_path(deps, name, cluster, file),
+    log: call.log,
+    signal: call.signal,
+  };
+}
+
+/**
+ * A secret's path on the host for a program that reads it there: the
+ * ChRIS's, taken from the cluster's when only the cluster holds it.
+ *
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster.
+ * @param file - The secret's file.
+ * @returns The path under the ChRIS's `auth/`.
+ */
+function chrisSecret_path(deps: ClusterChrisDeps, name: string, cluster: string, file: string): string {
+  if (deps.chris.secret_read(name, file) === null) {
+    const held: string | null = deps.clusters.secret_read(cluster, file);
+    if (held !== null) deps.chris.secret_write(name, file, held);
+  }
+  return deps.chris.secret_path(name, file);
+}
+
+/**
+ * What a cluster deploy is asked to put up.
+ *
+ * @example
+ * ```ts
+ * const ask: ClusterChrisAsk = { profile: 'minimal', cluster: 'harbor', cubeHost: 'cube.apps.harbor.example.org' };
+ * ```
+ */
+export interface ClusterChrisAsk {
+  /** The profile asked for. */
+  readonly profile: string;
+  /** The cluster it goes on. */
+  readonly cluster: string;
+  /** CUBE's public host there. */
+  readonly cubeHost: string;
+}
+
+/**
+ * What a deploy on a cluster would do over what was deployed: a first deploy
+ * asks with what it puts up; a replay asks only when the profile or the chart
+ * changes, which restarts CUBE; a replay that changes nothing resumes where
+ * the last run stopped, unasked.
+ *
+ * @param deployed - The ChRIS's record, or null for one never deployed.
+ * @param ask - What this deploy is asked to put up.
+ * @returns The plan.
+ *
+ * @example
+ * ```ts
+ * const plan: ChrisPlan = clusterChrisPlan_derive(store.record_read('blt'), { profile: 'minimal', cluster: 'harbor', cubeHost });
+ * ```
+ */
+export function clusterChrisPlan_derive(deployed: ChrisRecord | null, ask: ClusterChrisAsk): ChrisPlan {
+  const chart: string = CHRIS_RELEASE.chartVersion;
+  if (deployed?.deployed === undefined) {
+    const changes: string[] = [
+      `a first deploy on ${ask.cluster}: the fnndsc/chris chart ${chart} (CUBE with its workers, Postgres, RabbitMQ, NATS and pfcon in project ${CHRIS_RELEASE.namespace}), seeded with the test user ${CHRIS_RELEASE.testUser} and the smoke plugins, then the smoke journey`,
+      `CUBE at https://${ask.cubeHost}/`,
+    ];
+    return { changes, restarts: [], sessions: null, asks: true, first: true };
+  }
+  const changes: string[] = deployed.profile !== ask.profile ? [`profile ${deployed.profile} → ${ask.profile}`] : [];
+  const restarts: string[] = deployed.chart !== undefined && deployed.chart !== chart ? [`CUBE and its workers (fnndsc/chris ${deployed.chart} → ${chart})`] : [];
+  return { changes, restarts, sessions: null, asks: changes.length > 0 || restarts.length > 0, first: false };
+}
+
+/**
+ * Records a phase's state in the ChRIS's record.
+ *
+ * @param store - The ChRIS kept.
+ * @param name - The ChRIS.
+ * @param phase - The phase.
+ * @param change - What changed.
+ */
+function phase_record(store: ChrisStore, name: string, phase: ChrisPhase, change: StepRecord): void {
+  store.record_update(name, (record: ChrisRecord): void => { record.phases[phase] = { ...record.phases[phase], ...change }; });
+}
+
+/**
+ * Every phase set back to not done, so the next run deploys, seeds and smokes again.
+ *
+ * @param store - The ChRIS kept.
+ * @param name - The ChRIS.
+ */
+export function chrisPhases_reset(store: ChrisStore, name: string): void {
+  store.record_update(name, (record: ChrisRecord): void => {
+    for (const phase of CHRIS_PHASES) record.phases[phase] = { state: 'not done' };
+  });
+}
+
+/**
+ * The deploy phase: the chart, then the admin's password it made, kept with
+ * the ChRIS and never logged, and the address the record carries.
+ *
+ * @param work - ChRIS on the cluster.
+ * @param call - The phase's call.
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @returns The phase's note.
+ */
+async function deployPhase_run(work: ChrisWork, call: ChrisCall, deps: ClusterChrisDeps, name: string): Promise<string> {
+  const note: string = await work.deploy(call);
+  deps.chris.secret_write(name, CHRIS_ADMIN_FILE, `${(await work.adminPassword_read(call)).trim()}\n`);
+  deps.chris.record_update(name, (record: ChrisRecord): void => {
+    record.url = `https://${call.cubeHost}/api/v1/`;
+    record.deployed = new Date().toISOString();
+    record.chart = call.release.chartVersion;
+  });
+  call.log(`the admin's password is kept with the ChRIS (auth/${CHRIS_ADMIN_FILE})`);
+  return note;
+}
+
+/**
+ * One phase's work.
+ *
+ * @param phase - The phase.
+ * @param work - ChRIS on the cluster.
+ * @param call - The phase's call.
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @returns The phase's note.
+ */
+async function phaseWork_run(phase: ChrisPhase, work: ChrisWork, call: ChrisCall, deps: ClusterChrisDeps, name: string): Promise<string> {
+  switch (phase) {
+    case 'deploy': return await deployPhase_run(work, call, deps, name);
+    case 'seed': return await work.seed(call);
+    case 'smoke': return await work.smoke(call);
+  }
+}
+
+/**
+ * Keeps the ChRIS in the tenancy's vault when the cloud keeps secrets; a
+ * vault that does not answer is said in the log and stops nothing.
+ *
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster, whose region the vault is in.
+ * @param context - The task.
+ */
+async function chrisKeep_try(deps: ClusterChrisDeps, name: string, cluster: string, context: JobContext): Promise<void> {
+  const region: string | undefined = deps.clusters.record_read(cluster)?.region;
+  if (deps.builder === null || region === undefined) return;
+  const log = (line: string): void => { context.log_write(line); };
+  try {
+    await chrisKept_write(deps.builder, deps.chris, name, region, { log, signal: context.signal });
+  } catch (error: unknown) {
+    context.log_write(`not kept in the tenancy: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * Runs one phase, recording it as it starts and ends.
+ *
+ * @param deps - What the run runs over.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster it stands on.
+ * @param phase - The phase.
+ * @param context - The task.
+ * @returns True when the run goes on to the next phase.
+ * @throws {Error} When the phase fails, prefixed with its name.
+ */
+async function phase_run(deps: ClusterChrisDeps, name: string, cluster: string, phase: ChrisPhase, context: JobContext): Promise<boolean> {
+  context.data_set('step', phase);
+  phase_record(deps.chris, name, phase, { state: 'running', started: new Date().toISOString() });
+  context.log_write(`${phase}: started`);
+  const log = (line: string): void => { context.log_write(`${phase}: ${line}`); };
+  let note: string;
+  try {
+    const call: ChrisCall = clusterChrisCall_make(deps, name, cluster, { log, signal: context.signal });
+    note = await phaseWork_run(phase, deps.work ?? chrisWork_cluster, call, deps, name);
+  } catch (error: unknown) {
+    const reason: string = error instanceof Error ? error.message : String(error);
+    phase_record(deps.chris, name, phase, { state: 'failed', ended: new Date().toISOString(), note: reason });
+    throw new Error(`${phase}: ${reason}`);
+  }
+  if (context.signal.aborted) {
+    phase_record(deps.chris, name, phase, { state: 'not done', note: 'stopped when asked' });
+    return false;
+  }
+  phase_record(deps.chris, name, phase, { state: 'done', ended: new Date().toISOString(), note });
+  context.log_write(`${phase}: done · ${note}`);
+  await chrisKeep_try(deps, name, cluster, context);
+  return true;
+}
+
+/**
+ * The run that deploys a ChRIS on its cluster from its first phase not done.
+ *
+ * @param name - The ChRIS; its record must exist and name a cluster.
+ * @param deps - What the run runs over.
+ * @returns The task's work.
+ *
+ * @example
+ * ```ts
+ * await job_runFollowed(CHRIS_JOBS.deploy('blt'), 'deploy ChRIS blt on harbor', chrisClusterRun_make('blt', deps));
+ * ```
+ */
+export function chrisClusterRun_make(name: string, deps: ClusterChrisDeps): JobRun {
+  return async (context: JobContext): Promise<void> => {
+    for (;;) {
+      if (context.signal.aborted) return;
+      const record: ChrisRecord | null = deps.chris.record_read(name);
+      if (record === null || record.target.kind !== 'cluster') throw new Error(`${name}: no ChRIS on a cluster of that name`);
+      const phase: ChrisPhase | null = chrisPhaseNext_find(record);
+      if (phase === null) { context.log_write('every phase is done'); return; }
+      if (!await phase_run(deps, name, record.target.name, phase, context)) return;
+    }
+  };
+}

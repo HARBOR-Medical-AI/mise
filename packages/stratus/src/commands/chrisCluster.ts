@@ -1,0 +1,286 @@
+/**
+ * @file `chris deploy <name> --on <cluster>`: a ChRIS of its own name put on
+ * a built cluster (docs/stratus.adoc, d18-split), with the plan, `--plan`,
+ * question and tier a VM's deploy has. The operand names the ChRIS; `--on`
+ * the cluster. Without `--on`, an operand that names no VM but a cluster (or
+ * a ChRIS already on one) deploys there, the ChRIS taking the cluster's name.
+ *
+ * The run is one task, `chris-<name>-deploy`, of three phases (deploy, seed,
+ * smoke); a first deploy asks, a replay that changes nothing resumes where
+ * the last run stopped unasked, and one with every phase done says so and
+ * runs nothing.
+ *
+ * Key components:
+ * - chrisClusterDeploy_try: the line, when it aims at a cluster.
+ * - ClusterChrisContext: the clusters and ChRIS the session keeps, and how a cluster is reached.
+ *
+ * Typical usage:
+ * ```ts
+ * return await chrisClusterDeploy_try(context, name, options, planOnly) ?? await chrisDeploy_run(context, name, options, planOnly);
+ * ```
+ *
+ * Dependencies: the cluster's and the ChRIS's stores, the core's runner and
+ * questions, and the run in `chris/clusterRun.ts`.
+ */
+import { repl_confirm } from '@fnndsc/brasa/core';
+import { envelope_error, envelope_ok, LINE_DECLINED_MODEL_KIND, STRATUS_CHRIS_PLAN_MODEL_KIND, STRATUS_PROMPT_PURPOSES, VM_NAME, type CommandEnvelope } from '@fnndsc/menu';
+import chalk from 'chalk';
+
+import { job_runFollowed } from './build.js';
+import { chrisClusterRun_make, chrisPhases_reset, clusterChrisPlan_derive, clusterCubeHost_derive, type ClusterChrisDeps } from '../chris/clusterRun.js';
+import { CHRIS_JOBS } from '../chris/deploy.js';
+import { chrisPlan_words, type ChrisPlan } from '../chris/plan.js';
+import { CHRIS_PROFILES } from '../chris/profiles.js';
+import { CHRIS_PHASES, chrisOn_list, chrisPhaseNext_find, type ChrisPhase, type ChrisRecord, type ChrisStore } from '../chris/store.js';
+import type { CloudBuilder } from '../cloud/builder.js';
+import type { ClusterRecord, ClusterStore } from '../cluster/state.js';
+import type { BuildDeps } from '../cluster/steps.js';
+import { tierRefusal_get } from '../tier.js';
+import type { VmStore } from '../vm/state.js';
+
+/**
+ * What a ChRIS on a cluster reads of the session.
+ *
+ * @example
+ * ```ts
+ * const held: ClusterChrisContext = { clusters, chris: chrisStore_beside(clusters.root), deps };
+ * ```
+ */
+export interface ClusterChrisContext {
+  /** The clusters this daemon built. */
+  readonly clusters: ClusterStore;
+  /** The ChRIS this daemon deployed, by name. */
+  readonly chris: ChrisStore;
+  /** The cluster build's deps: how a cluster is reached and ChRIS put on it; null when this cloud builds none. */
+  readonly deps: BuildDeps | null;
+}
+
+/**
+ * What the cluster deploy reads of `chris`'s context.
+ *
+ * @example
+ * ```ts
+ * const context: ChrisClusterCommandContext = { vms, builder, clusters: held };
+ * ```
+ */
+export interface ChrisClusterCommandContext {
+  /** The VMs, whose names a ChRIS on a cluster does not take. */
+  readonly vms: VmStore;
+  /** The cloud, for the tenancy's vault; null when it builds nothing. */
+  readonly builder: CloudBuilder | null;
+  /** The clusters and ChRIS kept; absent, no cluster is reached. */
+  readonly clusters?: ClusterChrisContext;
+}
+
+/** The options a VM's deploy has and a cluster's does not: the chart sets CUBE's address, its compute and its admin. */
+const VM_ONLY_FLAGS: ReadonlyArray<string> = ['--compute', '--host', '--porter', '--berths', '--berth-cpus', '--berth-memory', '--admin-password-file'];
+
+/** A checked cluster deploy: what it runs over, and what it puts up. */
+interface ClusterDeployChecked {
+  /** What the run runs over. */
+  readonly deps: ClusterChrisDeps;
+  /** The profile asked for. */
+  readonly profile: string;
+  /** CUBE's public host on the cluster. */
+  readonly cubeHost: string;
+}
+
+/** A refusal, as the checks hand it back. */
+interface Refused {
+  /** The refusal's envelope. */
+  readonly envelope: CommandEnvelope;
+}
+
+/** A line's checked options. */
+interface CheckedOptions {
+  /** The profile asked for. */
+  readonly profile: string;
+}
+
+/** A checked cluster. */
+interface CheckedCluster {
+  /** Its record. */
+  readonly record: ClusterRecord;
+}
+
+/**
+ * A refusal, in `chris deploy`'s words.
+ *
+ * @param why - Why.
+ * @returns The refusal.
+ */
+function refusal_make(why: string): Refused {
+  return { envelope: envelope_error('', undefined, `chris deploy: ${why}\n`) };
+}
+
+/**
+ * The cluster a deploy line aims at, or null for a VM's deploy: `--on`, else
+ * the cluster the operand names, else the one a ChRIS of that name stands on,
+ * when no VM has the operand's name.
+ *
+ * @param context - The session.
+ * @param name - The operand.
+ * @param on - `--on`, when given.
+ * @returns The cluster, or null.
+ */
+function clusterTarget_pick(context: ChrisClusterCommandContext, name: string, on: string | undefined): string | null {
+  if (on !== undefined) return on;
+  if (context.clusters === undefined || context.vms.record_read(name) !== null) return null;
+  if (context.clusters.clusters.record_read(name) !== null) return name;
+  const kept: ChrisRecord | null = context.clusters.chris.record_read(name);
+  return kept?.target.kind === 'cluster' ? kept.target.name : null;
+}
+
+/**
+ * Checks the line's name and options for a cluster: a ChRIS's name, no VM's options, a profile.
+ *
+ * @param name - The ChRIS.
+ * @param options - The options given, by flag.
+ * @returns The profile, or the refusal.
+ */
+function clusterOptions_check(name: string, options: ReadonlyMap<string, string>): CheckedOptions | Refused {
+  if (!VM_NAME.test(name)) return refusal_make(`${name}: a ChRIS's name is 1 to 32 lowercase letters, digits or -, beginning with a letter`);
+  const flag: string | undefined = VM_ONLY_FLAGS.find((one: string): boolean => options.has(one));
+  if (flag !== undefined) return refusal_make(`${flag}: a VM's setting; on a cluster the chart sets CUBE's address, its compute and its admin`);
+  const profile: string | undefined = options.get('--profile');
+  if (profile === undefined || !Object.hasOwn(CHRIS_PROFILES, profile)) return refusal_make(`--profile ${profile ?? '<profile>'}: one of ${Object.keys(CHRIS_PROFILES).join(', ')}`);
+  return { profile };
+}
+
+/**
+ * Checks the cluster stands built and verified, and the name is free for a ChRIS on it.
+ *
+ * @param context - The session.
+ * @param held - The clusters and ChRIS kept.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster.
+ * @returns The cluster's record, or the refusal.
+ */
+function clusterTarget_check(context: ChrisClusterCommandContext, held: ClusterChrisContext, name: string, cluster: string): CheckedCluster | Refused {
+  const record: ClusterRecord | null = held.clusters.record_read(cluster);
+  if (record === null) return refusal_make(`--on ${cluster}: no such cluster (cluster new ${cluster} declares one)`);
+  if (record.gone !== undefined) return refusal_make(`${cluster} was torn down: there is nothing to put ChRIS on`);
+  // A record holds only the steps that ran: verify is there once it ran, done once it passed.
+  if (!('verify' in record.steps) || record.steps['verify'].state !== 'done') return refusal_make(`${cluster} is not built: its verify has not passed (cluster build ${cluster})`);
+  const other: ChrisRecord | undefined = chrisOn_list(held.chris, { kind: 'cluster', name: cluster }).find((one: ChrisRecord): boolean => one.name !== name);
+  if (other !== undefined) return refusal_make(`${cluster} carries the ChRIS ${other.name} already, and a cluster carries one ChRIS`);
+  const kept: ChrisRecord | null = held.chris.record_read(name);
+  if (kept !== null && (kept.target.kind !== 'cluster' || kept.target.name !== cluster)) return refusal_make(`${name} stands on the ${kept.target.kind} ${kept.target.name}, not on ${cluster}`);
+  if (context.vms.record_read(name)?.chris !== undefined) return refusal_make(`${name} is the ChRIS on the VM ${name}; a ChRIS on ${cluster} needs a name of its own`);
+  return { record };
+}
+
+/**
+ * Checks a cluster deploy before its plan: the session reaches clusters, the
+ * line fits a cluster, the cluster is built and verified.
+ *
+ * @param context - The session.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster.
+ * @param options - The options given, by flag.
+ * @returns What it runs over and puts up, or the refusal.
+ */
+function clusterDeploy_check(context: ChrisClusterCommandContext, name: string, cluster: string, options: ReadonlyMap<string, string>): ClusterDeployChecked | Refused {
+  const held: ClusterChrisContext | undefined = context.clusters;
+  const reach = held?.deps?.reach;
+  if (held === undefined || held.deps === null || reach === undefined) return refusal_make(`--on ${cluster}: this session reaches no cluster`);
+  const line = clusterOptions_check(name, options);
+  if ('envelope' in line) return line;
+  const target = clusterTarget_check(context, held, name, cluster);
+  if ('envelope' in target) return target;
+  const deps: ClusterChrisDeps = {
+    clusters: held.clusters, chris: held.chris, builder: context.builder, reach,
+    ...(held.deps.chris !== undefined ? { work: held.deps.chris } : {}),
+    ...(held.deps.host !== undefined ? { host: held.deps.host } : {}),
+    ...(held.deps.chrisWaits !== undefined ? { waits: held.deps.chrisWaits } : {}),
+  };
+  return { deps, profile: line.profile, cubeHost: clusterCubeHost_derive(target.record) };
+}
+
+/**
+ * The plan in words, with where a replay resumes.
+ *
+ * @param line - The line, `chris deploy <name> --on <cluster>`.
+ * @param plan - The plan.
+ * @param next - The first phase not done, or null.
+ * @returns One line.
+ */
+function clusterPlan_words(line: string, plan: ChrisPlan, next: ChrisPhase | null): string {
+  const words: string = chrisPlan_words(line.replace(/^chris deploy /, ''), plan);
+  if (plan.first) return words;
+  if (plan.asks) return `${words}; ${CHRIS_PHASES.join(', ')} run again`;
+  return next === null ? words : `${words}; resumes at ${next}`;
+}
+
+/**
+ * Writes the ChRIS's record before its run: made on a first deploy, its
+ * profile set on every one, its phases set back when the replay changes what runs.
+ *
+ * @param store - The ChRIS kept.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster.
+ * @param profile - The profile asked for.
+ * @param plan - The plan accepted.
+ */
+function chrisRecord_prepare(store: ChrisStore, name: string, cluster: string, profile: string, plan: ChrisPlan): void {
+  if (store.record_read(name) === null) {
+    store.create({ name, created: new Date().toISOString(), target: { kind: 'cluster', name: cluster }, profile, url: null, phases: {} });
+    return;
+  }
+  store.record_update(name, (record: ChrisRecord): void => { record.profile = profile; });
+  if (!plan.first && plan.asks) chrisPhases_reset(store, name);
+}
+
+/**
+ * Runs the deploy's task and says how it ended.
+ *
+ * @param checked - What it runs over and puts up.
+ * @param name - The ChRIS.
+ * @param cluster - The cluster.
+ * @param line - The line, for a resume.
+ * @returns The envelope.
+ */
+async function clusterDeploy_follow(checked: ClusterDeployChecked, name: string, cluster: string, line: string): Promise<CommandEnvelope> {
+  const ran = await job_runFollowed(CHRIS_JOBS.deploy(name), `deploy ChRIS ${name} on ${cluster}`, chrisClusterRun_make(name, checked.deps));
+  const done: ChrisRecord | null = checked.deps.chris.record_read(name);
+  if ('error' in ran) {
+    const at: ChrisPhase | null = done === null ? null : chrisPhaseNext_find(done);
+    return envelope_error('', undefined, `chris deploy: ${ran.error}${at !== null ? ` (${line} resumes at ${at})` : ''}\n`);
+  }
+  return envelope_ok(`${name}: ChRIS ${checked.profile} on ${cluster} at ${done?.url ?? '?'}; ${CHRIS_PHASES.join(', ')} done; the admin is chris (its password, the chart's, is kept with the ChRIS, never shown)\n`);
+}
+
+/**
+ * `chris deploy <name> --on <cluster>`, when the line aims at a cluster.
+ *
+ * @param context - The session.
+ * @param name - The operand: the ChRIS's name.
+ * @param options - The options given, by flag (`--on` among them).
+ * @param planOnly - `--plan`: say what the deploy would do and do nothing.
+ * @returns The envelope, or null when the line is a VM's deploy.
+ *
+ * @example
+ * ```ts
+ * const answered = await chrisClusterDeploy_try(context, 'blt', new Map([['--on', 'harbor'], ['--profile', 'minimal']]), false);
+ * ```
+ */
+export async function chrisClusterDeploy_try(context: ChrisClusterCommandContext, name: string, options: ReadonlyMap<string, string>, planOnly: boolean): Promise<CommandEnvelope | null> {
+  const cluster: string | null = clusterTarget_pick(context, name, options.get('--on'));
+  if (cluster === null) return null;
+  const checked = clusterDeploy_check(context, name, cluster, options);
+  if ('envelope' in checked) return checked.envelope;
+  const line: string = `chris deploy ${name} --on ${cluster}`;
+  const kept: ChrisRecord | null = checked.deps.chris.record_read(name);
+  const plan: ChrisPlan = clusterChrisPlan_derive(kept, { profile: checked.profile, cluster, cubeHost: checked.cubeHost });
+  const next: ChrisPhase | null = kept === null ? CHRIS_PHASES[0] : chrisPhaseNext_find(kept);
+  const words: string = clusterPlan_words(line, plan, next);
+  if (planOnly) return envelope_ok(`${words}\n`, { kind: STRATUS_CHRIS_PLAN_MODEL_KIND, data: { vm: name, target: { kind: 'cluster', name: cluster }, ...plan } });
+  if (!plan.asks && next === null) return envelope_ok(`${line}: as deployed, ${CHRIS_PHASES.join(', ')} done; nothing changed\n`);
+  const refused: CommandEnvelope | null = tierRefusal_get('chris deploy');
+  if (refused !== null) return refused;
+  if (plan.asks && !(await repl_confirm(`${words}. A NO changes nothing. Continue? [y/N]`, { purpose: STRATUS_PROMPT_PURPOSES.chrisDeploy, subject: { chris: name, cluster } }))) {
+    return envelope_ok(`${chalk.gray(`stopped before the deploy; nothing changed (${line} plans and asks again)`)}\n`, { kind: LINE_DECLINED_MODEL_KIND, data: { line, kept: 'nothing made or changed' } });
+  }
+  chrisRecord_prepare(checked.deps.chris, name, cluster, checked.profile, plan);
+  return await clusterDeploy_follow(checked, name, cluster, line);
+}

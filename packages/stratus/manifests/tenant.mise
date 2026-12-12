@@ -1,5 +1,6 @@
 # A tenant: a Trusted Domain built from its written spec to a verified
-# cluster with ChRIS on it, smoked (docs/stratus.adoc, D14).
+# cluster, then a ChRIS of the cluster's name put on it and smoked
+# (docs/stratus.adoc, D14 and d18-split).
 #
 # The size is the spec's, written before this plays by `cluster new` (or the
 # controller's SIZE and COMMIT, which send that line and then this play).
@@ -11,17 +12,21 @@
 # build is done; `play ~/tenant.mise --param NAME=…` again goes on from the
 # first step not done.
 @name         tenant
-@description  Build a Trusted Domain from its spec through ChRIS's smoke journey, and answer its status.
+@description  Build a Trusted Domain from its spec, put ChRIS on it through its smoke journey, and answer its status.
 @param        NAME
 @answers      TENANT
 
 # Only a cluster built here is built on; an adopted one is planned against.
 expect cluster ${NAME} class eq built
 cluster build ${NAME}
-expect cluster ${NAME} step smoke eq done
+expect cluster ${NAME} step verify eq done
 
 # The build's verify step ran the ten checks against the cluster through its
 # kubeconfig, which stays on the host, until the new cluster settled.
 expect cluster ${NAME} verify eq 10
+
+# ChRIS on it is a thing of its own, named as the cluster is: deploy, seed and
+# smoke, one task that resumes at the phase that failed.
+chris deploy ${NAME} --on ${NAME} --profile minimal
 
 TENANT=$(cluster ${NAME})

@@ -45,6 +45,7 @@ import type { ChrisCommandContext } from './commands/chris.js';
 import { clientCidr_read } from './net/address.js';
 import { stratusKinds_make } from './commands/declared.js';
 import { CHRIS_PROFILES } from './chris/profiles.js';
+import { chrisStore_beside } from './chris/store.js';
 import { keptFolders_settle, type KeptFolders, type NamedRecord, type SettleReport } from './kept/specStore.js';
 
 /** How the backend is made. */
@@ -253,6 +254,8 @@ function commandContext_make(
     vm: { store: vms, nets, driver: options.driver, builder, region, ...(options.chrisReach?.remote_open !== undefined ? { remote_open: options.chrisReach.remote_open } : {}) },
     chris: {
       vms, nets, builder,
+      // The ChRIS kept by name stand beside the clusters (`stratus/chris` by `stratus/clusters`).
+      clusters: { clusters: store, chris: chrisStore_beside(store.root), deps },
       ...(options.chrisReach ?? { resolve: publicAddresses_resolve, nameservers_get: publicNameservers_get, registrar: goDaddy_make(), status_get: urlStatus_get, http_get: httpGet_default }),
     },
     scripts: { library },

@@ -1,7 +1,18 @@
 /**
- * @file ChRIS on a cluster: the build's `chris-deploy`, `chris-seed`
- * and `smoke` steps (docs/stratus.adoc, D14), as `harbor-oci` proved them
- * on harbor, over the Kubernetes API where it used `oc`.
+ * @file ChRIS on a cluster: the deploy, seed and smoke phases of `chris
+ * deploy <name> --on <cluster>` (docs/stratus.adoc, D14 and d18-split), as
+ * `harbor-oci` proved them on harbor, over the Kubernetes API where it used `oc`.
+ *
+ * Key components:
+ * - ChrisCall: what a phase is handed.
+ * - ChrisWork, chrisWork_cluster: the three phases and the admin's password, on a real cluster.
+ *
+ * Typical usage:
+ * ```ts
+ * const note: string = await chrisWork_cluster.deploy(call);
+ * ```
+ *
+ * Dependencies: the cluster's Kubernetes API, and `helm` and `uv` on the host.
  *
  * Two things run on the host, as they did for `harbor-oci`: `helm`, which
  * renders and installs the fnndsc/chris chart, and `uv`, which installs
@@ -131,11 +142,20 @@ export interface ChrisCall {
   readonly signal: AbortSignal;
 }
 
-/** The three ChRIS steps; the fake world answers them too. */
+/**
+ * The three ChRIS phases, and the admin's password the chart made; the fake world answers them too.
+ *
+ * @example
+ * ```ts
+ * const work: ChrisWork = deps.chris ?? chrisWork_cluster;
+ * ```
+ */
 export interface ChrisWork {
   deploy(call: ChrisCall): Promise<string>;
   seed(call: ChrisCall): Promise<string>;
   smoke(call: ChrisCall): Promise<string>;
+  /** The chart's superuser password, read from its secret after a deploy; never logged. */
+  adminPassword_read(call: ChrisCall): Promise<string>;
 }
 
 /**
@@ -647,7 +667,7 @@ export const chrisWork_cluster: ChrisWork = {
   },
 
   async smoke(call: ChrisCall): Promise<string> {
-    if (call.secret_read(TEST_PASSWORD_FILE) === null) throw new Error('no test user yet: chris-seed has not been done');
+    if (call.secret_read(TEST_PASSWORD_FILE) === null) throw new Error('no test user yet: seed has not been done');
     const venv: string = join(call.folder, 'smoke-venv');
     const python: string = join(venv, 'bin', 'python');
     const stamp: string = join(venv, '.stratus-source');
@@ -678,5 +698,9 @@ export const chrisWork_cluster: ChrisWork = {
     if (result.code === 1) throw new Error(`the smoke journey found ChRIS broken: ${last}`);
     if (result.code !== 0) throw new Error(`the smoke journey could not start (exit ${result.code}): ${(result.stderr.trim().split('\n').pop() ?? last)}`);
     return `the smoke journey passes as ${call.release.testUser}${last !== '' ? ` · ${last}` : ''}`;
+  },
+
+  async adminPassword_read(call: ChrisCall): Promise<string> {
+    return secretValue_read(call.kube, call.release.namespace, `${call.release.release}-chris-backend`, 'CHRIS_SUPERUSER_PASSWORD');
   },
 };

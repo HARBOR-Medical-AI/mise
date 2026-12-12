@@ -113,7 +113,7 @@ export function fakeVerifyReach(nodes_of: (kubeconfig: string) => FakeNode[]): V
 
 /**
  * ChRIS in the fake world: each step says what the real one would have done
- * and keeps what the next reads, so a fake build runs through `smoke`.
+ * and keeps what the next reads, so a fake deploy runs through its smoke.
  */
 export const fakeChrisWork: ChrisWork = {
   async deploy(call: ChrisCall): Promise<string> {
@@ -125,7 +125,10 @@ export const fakeChrisWork: ChrisWork = {
     return `test user ${call.release.testUser} (fake)`;
   },
   async smoke(call: ChrisCall): Promise<string> {
-    if (call.secret_read(TEST_PASSWORD_FILE) === null) throw new Error('no test user yet: chris-seed has not been done');
+    if (call.secret_read(TEST_PASSWORD_FILE) === null) throw new Error('no test user yet: seed has not been done');
     return `the smoke journey passes as ${call.release.testUser} (fake)`;
+  },
+  adminPassword_read(): Promise<string> {
+    return Promise.resolve('fake-admin-password');
   },
 };

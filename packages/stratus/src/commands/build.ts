@@ -396,7 +396,7 @@ async function makes_question(context: BuildCommandContext, name: string, record
 
 /**
  * The question before a build resumes once billing was accepted: the steps
- * left, the rate it bills on at, the account a seed makes, and what a step
+ * left, the rate it bills on at, and what a step
  * stopped part way may have left running in the cloud.
  *
  * @param context - The session.
@@ -414,8 +414,7 @@ async function resume_question(context: BuildCommandContext, name: string, recor
   const stopped: string = record.steps[next]?.started !== undefined
     ? ` ${next} was stopped part way: a cloud job it started may have run on; the step reads back what stands and makes only what is missing.`
     : '';
-  const account: string = left.includes('chris-seed') ? ' chris-seed makes the test user on its ChRIS.' : '';
-  return `cluster build ${name}: resumes at ${next}, ${left.length} step${left.length === 1 ? '' : 's'} left (${left.join(', ')}); what stands bills on at ${rate}.${stopped}${account} A NO changes nothing. Continue? [y/N]`;
+  return `cluster build ${name}: resumes at ${next}, ${left.length} step${left.length === 1 ? '' : 's'} left (${left.join(', ')}); what stands bills on at ${rate}.${stopped} A NO changes nothing. Continue? [y/N]`;
 }
 
 /**

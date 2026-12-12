@@ -1,0 +1,226 @@
+/**
+ * @file A ChRIS on a cluster, by its own name (docs/stratus.adoc,
+ * d18-split): `chris deploy <name> --on <cluster>` over a cluster built on
+ * the fake cloud, its three phases in one task, its record and secrets kept
+ * under its name on the host and in the tenancy's vault, a replay that asks
+ * nothing, a failure that resumes at its phase, the refusals, `--plan`, and
+ * the cluster's status naming the ChRIS on it.
+ */
+import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BufferSink, HeadlessSurface, JobRunner, runner_install, sink_set, surface_set, type PromptRequest } from '@fnndsc/brasa/core';
+import { ansi_strip, STRATUS_CHRIS_PLAN_MODEL_KIND, type ChrisPlanModel } from '@fnndsc/menu';
+import { FakeBuildWorld, FakeCloudBuilder, FakeInstaller } from '../src/cloud/fake/builder.js';
+import { CHRIS_ADMIN_FILE } from '../src/chris/clusterRun.js';
+import { chrisKeepName_derive, chrisKept_merge, type ChrisKept } from '../src/chris/keep.js';
+import { ChrisStore, chrisRoot_derive, chrisStore_beside, type ChrisRecord } from '../src/chris/store.js';
+import { CHRIS_JOBS } from '../src/chris/deploy.js';
+import { clusterSummary_read } from '../src/cluster/readout.js';
+import type { ClusterRecord, ClusterStore } from '../src/cluster/state.js';
+import { STEPS_SOURCE, type BuildDeps } from '../src/cluster/steps.js';
+import { builtCluster_read, type ShownCluster } from '../src/cluster/view.js';
+import type { ChrisCommandContext } from '../src/commands/chris.js';
+import { fakeChrisWork, fakeVerifyReach } from '../src/kube/fakeKube.js';
+import type { ChrisCall, ChrisWork } from '../src/kube/chris.js';
+import { NetStore } from '../src/net/state.js';
+import { VmStore } from '../src/vm/state.js';
+import { builtClusters_make } from './support/builtCluster.js';
+import { chris_run } from './support/commandRun.js';
+
+const plain = (text: string | undefined): string => ansi_strip(text ?? '');
+
+/** The fake world's ChRIS, counting each phase and failing the seed as many times as told. */
+class CountedWork implements ChrisWork {
+  calls: string[] = [];
+  seedFailures: number = 0;
+  async deploy(call: ChrisCall): Promise<string> { this.calls.push('deploy'); return fakeChrisWork.deploy(call); }
+  async seed(call: ChrisCall): Promise<string> {
+    this.calls.push('seed');
+    if (this.seedFailures > 0) { this.seedFailures--; throw new Error('chrisomatic could not reach CUBE'); }
+    return fakeChrisWork.seed(call);
+  }
+  async smoke(call: ChrisCall): Promise<string> { this.calls.push('smoke'); return fakeChrisWork.smoke(call); }
+  async adminPassword_read(call: ChrisCall): Promise<string> { return fakeChrisWork.adminPassword_read(call); }
+}
+
+describe('chris deploy <name> --on <cluster>', () => {
+  let root: string;
+  let clusters: ClusterStore;
+  let chris: ChrisStore;
+  let world: FakeBuildWorld;
+  let work: CountedWork;
+  let runner: JobRunner;
+  let context: ChrisCommandContext;
+  let surface: HeadlessSurface & { answers: string[]; asked: string[] };
+
+  /** The cluster's build passed verify. */
+  const verified = (name: string = 'harbor'): void => {
+    clusters.record_update(name, (record: ClusterRecord): void => { record.steps['verify'] = { state: 'done', note: '10 of 10 pass' }; });
+  };
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'stratus-chris-cluster-'));
+    clusters = builtClusters_make(['harbor', 'quay']);
+    chris = chrisStore_beside(clusters.root);
+    world = new FakeBuildWorld(0);
+    work = new CountedWork();
+    const builder: FakeCloudBuilder = new FakeCloudBuilder(world);
+    const deps: BuildDeps = { store: clusters, builder, installer: new FakeInstaller(world), zones: 3, version: '4.22', pollMs: 0, hostsWaitMs: 0, installWaitMs: 0, reach: fakeVerifyReach(() => []), chris: work };
+    context = {
+      vms: new VmStore(join(root, 'vms')), nets: new NetStore(join(root, 'nets')), builder,
+      resolve: async (): Promise<string[]> => [], nameservers_get: async (): Promise<string[]> => [], registrar: null, status_get: async (): Promise<number | null> => 200,
+      clusters: { clusters, chris, deps },
+    };
+    surface = Object.assign(new HeadlessSurface(), { answers: [] as string[], asked: [] as string[] });
+    (surface.capabilities as { tasks?: boolean }).tasks = true;
+    surface.prompt = async (request: PromptRequest): Promise<string> => { surface.asked.push(request.message); return surface.answers.shift() ?? ''; };
+    surface_set(surface);
+    runner = new JobRunner(join(root, 'jobs'), [{ id: STEPS_SOURCE, label: 'steps' }]);
+    runner_install(runner);
+    sink_set(new BufferSink());
+  });
+
+  afterEach(() => {
+    runner_install(null);
+    surface_set(new HeadlessSurface());
+    rmSync(root, { recursive: true, force: true });
+    rmSync(join(clusters.root, '..'), { recursive: true, force: true });
+  });
+
+  it('keeps ChRIS by name beside the clusters', () => {
+    expect(chrisRoot_derive({ XDG_STATE_HOME: '/s' })).toBe('/s/stratus/chris');
+    expect(chris.root).toBe(join(clusters.root, '..', 'chris'));
+  });
+
+  it('deploys, seeds and smokes on a built cluster as one task, asked once, the record and its secrets kept by name here and in the tenancy', async () => {
+    verified();
+    surface.answers = ['y'];
+    const answer = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(answer.renderedErr ?? '').toBe('');
+    expect(plain(answer.rendered)).toContain('blt: ChRIS minimal on harbor at https://cube.apps.harbor.oci.chrisproject.org/api/v1/; deploy, seed, smoke done');
+    expect(surface.asked).toHaveLength(1);
+    expect(surface.asked[0]).toMatch(/^chris deploy blt --on harbor: a first deploy on harbor: the fnndsc\/chris chart 1\.0\.8 .*CUBE at https:\/\/cube\.apps\.harbor\.oci\.chrisproject\.org\/\. A NO changes nothing\. Continue\? \[y\/N\]$/);
+    expect(work.calls).toEqual(['deploy', 'seed', 'smoke']);
+    const record: ChrisRecord = chris.record_read('blt') as ChrisRecord;
+    expect(record).toMatchObject({ name: 'blt', target: { kind: 'cluster', name: 'harbor' }, profile: 'minimal', url: 'https://cube.apps.harbor.oci.chrisproject.org/api/v1/', chart: '1.0.8', deployed: expect.any(String) });
+    expect(record.phases).toMatchObject({ deploy: { state: 'done' }, seed: { state: 'done', note: 'test user smoke (fake)' }, smoke: { state: 'done', note: 'the smoke journey passes as smoke (fake)' } });
+    // The admin's password the chart made is the ChRIS's, owner-only, and never said.
+    expect(chris.secret_read('blt', CHRIS_ADMIN_FILE)).toBe('fake-admin-password\n');
+    expect(statSync(chris.secret_path('blt', CHRIS_ADMIN_FILE)).mode & 0o777).toBe(0o600);
+    expect(chris.secret_read('blt', 'chris-test-password')).toBe('fake\n');
+    expect(plain(answer.rendered)).not.toContain('fake-admin-password');
+    const log: string = runner.log_read(STEPS_SOURCE, CHRIS_JOBS.deploy('blt'));
+    expect(log).toContain('deploy: started');
+    expect(log).toContain('deploy: release chris: fnndsc/chris 1.0.8 (fake)');
+    expect(log).toContain('seed: done · test user smoke (fake)');
+    expect(log).toContain('smoke: done · the smoke journey passes as smoke (fake)');
+    expect(log).not.toContain('fake-admin-password');
+    expect(runner.job_get(STEPS_SOURCE, CHRIS_JOBS.deploy('blt'))?.data['step']).toBe('smoke');
+    // The tenancy keeps the record and its secrets under the ChRIS's name.
+    const kept: ChrisKept = JSON.parse(world.kept.get(chrisKeepName_derive('blt')) as string) as ChrisKept;
+    expect(kept.chris).toBe('blt');
+    expect(kept.record.phases['smoke']?.state).toBe('done');
+    expect(kept.secrets[CHRIS_ADMIN_FILE]).toBe('fake-admin-password\n');
+    // The cluster names the ChRIS on it, and is SERVING by that ChRIS's smoke, not by a step of its build.
+    const summary = clusterSummary_read(clusters, '/net/oci/fnndsc/clusters', builtCluster_read(clusters, 'harbor') as ShownCluster);
+    expect(summary.chris).toEqual([expect.objectContaining({ name: 'blt', url: 'https://cube.apps.harbor.oci.chrisproject.org/api/v1/', condition: 'SERVING' })]);
+    expect(summary.chris?.[0]?.phases.map((phase) => [phase.name, phase.state])).toEqual([['deploy', 'done'], ['seed', 'done'], ['smoke', 'done']]);
+    expect(summary.steps.map((step) => step.name)).not.toContain('smoke');
+  });
+
+  it('says a replay with nothing changed and asks nothing, runs nothing', async () => {
+    verified();
+    surface.answers = ['y'];
+    await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    const asked: number = surface.asked.length;
+    const again = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(plain(again.rendered)).toBe('chris deploy blt --on harbor: as deployed, deploy, seed, smoke done; nothing changed\n');
+    expect(surface.asked).toHaveLength(asked);
+    expect(work.calls).toEqual(['deploy', 'seed', 'smoke']);
+    // The ChRIS's name finds its cluster on a replay without --on.
+    expect(plain((await chris_run(context, ['deploy', 'blt', '--profile', 'minimal'])).rendered)).toBe('chris deploy blt --on harbor: as deployed, deploy, seed, smoke done; nothing changed\n');
+  });
+
+  it('fails at seed and resumes there, unasked, never deploying again', async () => {
+    verified();
+    work.seedFailures = 1;
+    surface.answers = ['y'];
+    const failed = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(failed.renderedErr).toBe('chris deploy: chris-blt-deploy: failed: seed: chrisomatic could not reach CUBE (chris deploy blt --on harbor resumes at seed)\n');
+    expect(chris.record_read('blt')?.phases).toMatchObject({ deploy: { state: 'done' }, seed: { state: 'failed', note: 'chrisomatic could not reach CUBE' } });
+    expect(clusterSummary_read(clusters, '/c', builtCluster_read(clusters, 'harbor') as ShownCluster)).toMatchObject({ chris: [{ name: 'blt', condition: 'FAILED' }] });
+    const planned = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal', '--plan']);
+    expect(plain(planned.rendered)).toBe('chris deploy blt --on harbor: as deployed; nothing restarts; resumes at seed\n');
+    const asked: number = surface.asked.length;
+    const resumed = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(resumed.renderedErr ?? '').toBe('');
+    expect(surface.asked).toHaveLength(asked);
+    expect(work.calls).toEqual(['deploy', 'seed', 'seed', 'smoke']);
+    expect(chris.record_read('blt')?.phases['smoke']?.state).toBe('done');
+  });
+
+  it('asks again and runs every phase when the profile changes', async () => {
+    verified();
+    surface.answers = ['y'];
+    await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    chris.record_update('blt', (record: ChrisRecord): void => { record.profile = 'older'; });
+    surface.answers = ['n'];
+    const declined = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(surface.asked.at(-1)).toBe('chris deploy blt --on harbor: profile older → minimal; nothing restarts; deploy, seed, smoke run again. A NO changes nothing. Continue? [y/N]');
+    expect(declined.model).toMatchObject({ kind: 'line.declined', data: { line: 'chris deploy blt --on harbor' } });
+    expect(chris.record_read('blt')?.profile).toBe('older');
+    surface.answers = ['y'];
+    await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect(work.calls).toEqual(['deploy', 'seed', 'smoke', 'deploy', 'seed', 'smoke']);
+    expect(chris.record_read('blt')?.profile).toBe('minimal');
+  });
+
+  it('says with --plan what a first deploy would do, asking and making nothing', async () => {
+    verified();
+    const planned = await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal', '--plan']);
+    expect(planned.model?.kind).toBe(STRATUS_CHRIS_PLAN_MODEL_KIND);
+    expect(planned.model?.data as ChrisPlanModel).toMatchObject({ vm: 'blt', target: { kind: 'cluster', name: 'harbor' }, first: true, asks: true, restarts: [] });
+    expect(plain(planned.rendered)).toMatch(/^chris deploy blt --on harbor: a first deploy on harbor: /);
+    expect(surface.asked).toEqual([]);
+    expect(chris.record_read('blt')).toBeNull();
+    expect(work.calls).toEqual([]);
+  });
+
+  it('takes the cluster\'s name when the operand names a cluster and no VM', async () => {
+    verified();
+    surface.answers = ['y'];
+    await chris_run(context, ['deploy', 'harbor', '--profile', 'minimal']);
+    expect(chris.record_read('harbor')?.target).toEqual({ kind: 'cluster', name: 'harbor' });
+    // An operand naming neither is a VM's deploy, refused as it always was.
+    expect((await chris_run(context, ['deploy', 'nowhere', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: nowhere: no such VM (vm new declares one)\n');
+  });
+
+  it('refuses in a plain sentence a cluster not built, not there, a second ChRIS, a VM\'s option, or a READ session', async () => {
+    expect((await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: harbor is not built: its verify has not passed (cluster build harbor)\n');
+    expect((await chris_run(context, ['deploy', 'blt', '--on', 'nope', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: --on nope: no such cluster (cluster new nope declares one)\n');
+    verified();
+    expect((await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--host', 'cube.example.org', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: --host: a VM\'s setting; on a cluster the chart sets CUBE\'s address, its compute and its admin\n');
+    expect((await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'huge'])).renderedErr).toBe('chris deploy: --profile huge: one of minimal\n');
+    expect((await chris_run(context, ['deploy', 'Blt', '--on', 'harbor', '--profile', 'minimal'])).renderedErr).toContain('chris deploy: Blt: a ChRIS\'s name is');
+    surface.answers = ['y'];
+    await chris_run(context, ['deploy', 'blt', '--on', 'harbor', '--profile', 'minimal']);
+    expect((await chris_run(context, ['deploy', 'other', '--on', 'harbor', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: harbor carries the ChRIS blt already, and a cluster carries one ChRIS\n');
+    verified('quay');
+    expect((await chris_run(context, ['deploy', 'blt', '--on', 'quay', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: blt stands on the cluster harbor, not on quay\n');
+    (surface.capabilities as { tasks?: boolean }).tasks = false;
+    expect((await chris_run(context, ['deploy', 'tld', '--on', 'quay', '--profile', 'minimal'])).renderedErr).toContain('entered as READ');
+    expect(chris.record_read('tld')).toBeNull();
+    expect((await chris_run({ ...context, clusters: undefined } as unknown as ChrisCommandContext, ['deploy', 'tld', '--on', 'quay', '--profile', 'minimal'])).renderedErr).toBe('chris deploy: --on quay: this session reaches no cluster\n');
+  });
+
+  it('merges the tenancy\'s keep with this host\'s: the newer deploy\'s record, every secret either holds', () => {
+    const record = (deployed: string): ChrisRecord => ({ name: 'blt', created: '2026-12-01T00:00:00.000Z', target: { kind: 'cluster', name: 'harbor' }, profile: 'minimal', url: null, deployed, phases: {} });
+    const vault: ChrisKept = { chris: 'blt', record: record('2026-12-02T00:00:00.000Z'), secrets: { 'admin-password': 'vault\n', 'router-ca.crt': 'ca' } };
+    const here: ChrisKept = { chris: 'blt', record: record('2026-12-01T00:00:00.000Z'), secrets: { 'admin-password': 'here\n' } };
+    expect(chrisKept_merge(vault, here)).toEqual({ chris: 'blt', record: vault.record, secrets: { 'admin-password': 'vault\n', 'router-ca.crt': 'ca' } });
+    expect(chrisKept_merge(null, here)).toEqual(here);
+    expect(chrisKept_merge(vault, { ...here, record: record('2026-12-03T00:00:00.000Z') }).secrets['admin-password']).toBe('here\n');
+  });
+});
