@@ -1,5 +1,17 @@
 # @fnndsc/brasa
 
+## 0.58.2
+
+### Patch Changes
+
+- 4e0ed6d: A stratus folder is a folder to every tool: its handle reads DIR, not FIL, and Tab completes it with a slash. du, expect and the file verbs walk into it too. Each asks the backend's look instead of comparing a type to dir by hand.
+- 65a708f: A stratus folder (a region, a limit, a shape, a compartment) opens and selects in the files pane like any folder. The engine marks each listed item with whether its backend says it holds other items, and ARGUS reads that mark instead of its own list of folder types.
+- Updated dependencies [65a708f]
+- Updated dependencies [a962fb5]
+  - @fnndsc/menu@0.43.0
+  - @fnndsc/chili@3.10.2
+  - @fnndsc/cumin@3.32.1
+
 ## 0.58.1
 
 ### Patch Changes

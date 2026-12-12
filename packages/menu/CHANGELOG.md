@@ -1,5 +1,15 @@
 # @fnndsc/menu
 
+## 0.43.0
+
+### Minor Changes
+
+- a962fb5: A torn-down cluster with nothing left but what is kept on purpose reads retired; one with more left reads its leftovers. `cluster keep <name> dns buckets` names what is kept, in the tenancy beside the cluster's lock so every host reads it. A VM whose teardown kept only its data reads retired too.
+
+### Patch Changes
+
+- 65a708f: A stratus folder (a region, a limit, a shape, a compartment) opens and selects in the files pane like any folder. The engine marks each listed item with whether its backend says it holds other items, and ARGUS reads that mark instead of its own list of folder types.
+
 ## 0.42.0
 
 ### Minor Changes
