@@ -1,5 +1,21 @@
 # @fnndsc/argus
 
+## 0.60.0
+
+### Minor Changes
+
+- d39938b: A stratus home leads with its ChRIS and lists the clusters and machines they stand on as one FOUNDATIONS tile. CHRIS has a row per ChRIS the session knows: the ChRIS deployed on each kept VM (profile, address), one found on a VM by its tag, and each cluster whose build reached its ChRIS step (DEPLOYED, DEPLOYING, or the failed state in red). A row opens the controller of its foundation, and the tile runs `chris status` in the console. FOUNDATIONS replaces the OPENSHIFT and VIRTUAL MACHINES tiles: each row names its kind (CLUSTER or MACHINE), the figures MACHINES and CLUSTERS open the VM and TD controllers, and the bill is summed per currency across both. ChRIS are still read from their foundations' records until the kernel gives a ChRIS a record of its own.
+- 0081f93: The stratus home leads with TRUSTED DOMAINS, then SCRIPTS, then FILES. FOUNDATIONS is renamed TRUSTED DOMAINS, the CHRIS tile is gone, and a composition can place tiles before FILES whatever its home holds.
+- 178d181: The controller lists every Trusted Domain with what it stands on (VM or OPENSHIFT), clusters beside machines. The tile counts Trusted Domains and reads OPEN THE CONTROLLER, and + NEW TRUSTED DOMAIN begins one.
+
+### Patch Changes
+
+- 4e0ed6d: A stratus folder is a folder to every tool: its handle reads DIR, not FIL, and Tab completes it with a slash. du, expect and the file verbs walk into it too. Each asks the backend's look instead of comparing a type to dir by hand.
+- 65a708f: A stratus folder (a region, a limit, a shape, a compartment) opens and selects in the files pane like any folder. The engine marks each listed item with whether its backend says it holds other items, and ARGUS reads that mark instead of its own list of folder types.
+- Updated dependencies [65a708f]
+- Updated dependencies [a962fb5]
+  - @fnndsc/menu@0.43.0
+
 ## 0.59.5
 
 ### Patch Changes

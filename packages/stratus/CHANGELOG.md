@@ -1,5 +1,22 @@
 # @fnndsc/stratus
 
+## 0.22.0
+
+### Minor Changes
+
+- a962fb5: A torn-down cluster with nothing left but what is kept on purpose reads retired; one with more left reads its leftovers. `cluster keep <name> dns buckets` names what is kept, in the tenancy beside the cluster's lock so every host reads it. A VM whose teardown kept only its data reads retired too.
+
+### Patch Changes
+
+- d2ac85f: A stratus daemon no longer grinds to a halt after hours of use, leaving its home blank. The build, Resource Manager and vault calls are made once per region instead of per command, so their SDK clients' circuit-breaker timers no longer pile up until they hold the daemon's one thread.
+- 1aa7a42: A cluster whose record here missed its teardown now reads GONE in `cluster status`, not built. One host can keep more than one stratus record set (a porter door's stratus session and a daemon started by hand), and a teardown writes only the set it ran from, so the other went on reporting every build step done for a cluster the tenancy no longer holds (#1632). When the compartment is counted and nothing of the cluster is live while its record says its machines stand, the summary's condition is GONE with billing off, and a `gone` line says the record missed its teardown. The read writes nothing to the record.
+- Updated dependencies [4e0ed6d]
+- Updated dependencies [65a708f]
+- Updated dependencies [a962fb5]
+  - @fnndsc/brasa@0.58.2
+  - @fnndsc/menu@0.43.0
+  - @fnndsc/calypso@0.30.2
+
 ## 0.21.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @fnndsc/chili
 
+## 3.10.2
+
+### Patch Changes
+
+- Updated dependencies [65a708f]
+- Updated dependencies [a962fb5]
+  - @fnndsc/menu@0.43.0
+  - @fnndsc/cumin@3.32.1
+
 ## 3.10.1
 
 ### Patch Changes
