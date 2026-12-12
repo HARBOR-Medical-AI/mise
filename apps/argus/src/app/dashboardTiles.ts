@@ -11,6 +11,7 @@ import type { GroupSnapshot } from './dormant.js';
 import { answerListings_extract, type Listed } from '../calypso/answerModel.js';
 import type { ExecuteOutcome } from '../calypso/client.js';
 import { DRAWER_CHORDS, VERB_LINES, type DrawerChord } from '../console/argusLang.js';
+import { entry_isFolder } from '../features/files/entries.js';
 import { TILE_ABOUT, type TileAbout } from '../features/launcher/about.js';
 import type { LauncherRow, LauncherTile } from '../features/launcher/panel.js';
 
@@ -70,7 +71,7 @@ interface FilesTileResult {
 function filesTile_make(hooks: DashboardHooks, first: Listed | undefined, about: TileAbout | undefined): FilesTileResult {
   const entries: Listed['items'] = first?.items ?? [];
   const homePath: string = first?.path ?? '~';
-  const folders: Listed['items'] = entries.filter((entry): boolean => entry.type === 'dir');
+  const folders: Listed['items'] = entries.filter((entry): boolean => entry_isFolder(entry));
   const tile: LauncherTile = {
     key: 'files', name: 'FILES', hue: '--harvestgold', numeral: '2',
     figures: [{ text: `${entries.length} ENTRIES` }],

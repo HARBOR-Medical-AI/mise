@@ -6,6 +6,8 @@
  */
 import { vfs_ok, vfs_fail, vfs_failFromStack, errorStack, type Result, type VFSDispatcher, type VFSItem, type VfsOutcome } from '@fnndsc/fond';
 
+import { itemType_isContainer } from '../../core/itemKinds.js';
+
 /**
  * What holds a path, as its parent lists it.
  *
@@ -32,7 +34,7 @@ export async function pathEntry_find(dispatcher: VFSDispatcher, targetPath: stri
  * @returns True for a folder.
  */
 export function entry_isFolder(entry: VFSItem | null): boolean {
-  return entry !== null && (entry.type === 'dir' || entry.type === 'vfs');
+  return entry !== null && itemType_isContainer(entry.type);
 }
 
 /**
