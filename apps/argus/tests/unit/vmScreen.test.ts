@@ -72,6 +72,7 @@ function answer_make(line: string, mine: string[]): QuietAnswer {
     return envelope({ kind: 'manifest.status', data: { manifest: 'store', lines } });
   }
   if (line === 'vm limits') return envelope({ kind: 'stratus.vm.limits', data: LIMITS });
+  if (line === 'cluster status' && CLUSTERS_ANSWER !== null) return envelope({ kind: 'stratus.clusters', data: CLUSTERS_ANSWER });
   if (line === 'chris status store') return envelope({ kind: 'stratus.chris.status', data: { chris: [{ vm: 'store', profile: 'minimal', compute: 'NERC', url: 'https://cube.chrisproject.org/api/v1/', host: 'cube.chrisproject.org', porter: 'porter.chrisproject.org', deployed: '2026-11-05T04:04:12.000Z', image: 'ghcr.io/fnndsc/cube:6.11.0', porterVersion: '0.9.10', berths: true, berthLimits: { cpus: 2, memoryGib: 4 },
     live: { at: '2026-11-05T06:00:00.000Z', cube: { url: 'https://cube.chrisproject.org/api/v1/', status: 200, admin: true }, porter: { url: 'https://porter.chrisproject.org/healthz', status: 200, sessions: 2, version: '0.9.10' }, accounts: ACCOUNTS, accountsWhy: null, groups: ['all_users', 'pacs_users'], ...BERTHS } }] } });
   if (line.startsWith('chris deploy store') && line.endsWith('--plan')) return envelope({ kind: 'stratus.chris.plan', data: { vm: 'store', changes: line.includes('cube2') ? ['host cube.chrisproject.org → cube2.chrisproject.org'] : [], restarts: ['porter (0.9.10 → 0.9.11): its open sessions end'], sessions: 2, asks: true } });
@@ -79,6 +80,9 @@ function answer_make(line: string, mine: string[]): QuietAnswer {
   if (line.startsWith('vm cost')) return envelope({ kind: 'stratus.vm.cost', data: { vms: [{ name: 'store', declared: true, spec: SPEC, cost: { machineHour: 0.052, dataHour: 0.003, currency: 'USD' }, changes: [], before: null }] } });
   return { envelopes: [{ rendered: '', status: 'ok' }] };
 }
+
+/** While set, `cluster status` answers these clusters; unset, it answers no model. */
+let CLUSTERS_ANSWER: unknown = null;
 
 /** While set, a `--plan` ask is not answered until it resolves. */
 let planGate: Promise<void> | null = null;
@@ -475,13 +479,41 @@ describe('the VM controller', () => {
     screen.root.remove();
   });
 
+  it('lists every Trusted Domain: the machines as VM, the clusters as OPENSHIFT once cluster status lands, a cluster row opening the cluster controller', async () => {
+    CLUSTERS_ANSWER = { clusters: [
+      { name: 'td', path: '/net/oci/t/clusters/td', cluster: 'td.oci.example.org', lastDone: '15-smoke', steps: [{ folder: '13-chris-deploy', name: 'chris-deploy', state: 'done' }], resources: null, condition: 'UP', cost: { hourly: 0.7, soFar: 1, currency: 'USD' }, billing: true },
+      { name: 'old', path: '/net/oci/t/clusters/old', cluster: null, lastDone: null, steps: [], resources: null, condition: 'GONE' },
+    ] };
+    const opened: string[] = [];
+    try {
+      const { screen, sent } = screen_make([], (hooks: ScriptHooks): VmScreen => new VmScreen(hooks, (name: string): void => { opened.push(name); }));
+      await screen.vm_open('');
+      await settle();
+      const rows: string[] = [...screen.root.querySelectorAll('.vm-row')].map((row) => row.textContent ?? '');
+      expect(rows.filter((row: string): boolean => row.includes('OPENSHIFT'))).toHaveLength(2);
+      expect(rows.find((row: string): boolean => row.includes('td.oci.example.org'))).toContain('DEPLOYED');
+      expect(rows.find((row: string): boolean => row.includes('cube.chrisproject.org'))).toContain('VM');
+      // Standing: three machines not gone and one cluster not GONE.
+      expect(screen.root.querySelector('.tdc-condition-label')?.textContent).toBe('TRUSTED DOMAINS IN THE TENANCY');
+      expect(screen.root.querySelector('.ss-stage-title, .takeover-stage-title')?.textContent ?? 'THE TRUSTED DOMAINS').toContain('TRUSTED DOMAINS');
+      ([...screen.root.querySelectorAll<HTMLElement>('.vm-row')].find((row) => (row.textContent ?? '').includes('td.oci.example.org')))?.click();
+      await settle();
+      expect(sent).toContain('<leave>');
+      expect(opened).toEqual(['td']);
+      screen.dispose();
+      screen.root.remove();
+    } finally {
+      CLUSTERS_ANSWER = null;
+    }
+  });
+
   it('a new machine: sized and priced before anything is sent, then BUILD, its one commit, writes its script, declares it and builds it; then it is a machine of the gutter', async () => {
     const { screen, sent, asked } = screen_make();
     await screen.vm_open('');
     await settle();
-    // The door lists what is there, as a folder does; + NEW MACHINE opens the new one.
+    // The door lists what is there, as a folder does; + NEW TRUSTED DOMAIN opens the new one.
     expect(screen.view_get()).toBe('machines');
-    expect([...screen.root.querySelectorAll('.takeover-gutter button')].map((seat) => seat.textContent?.trim())).toEqual(['MACHINES', 'NEW · SPEC', 'LEAVE']);
+    expect([...screen.root.querySelectorAll('.takeover-gutter button')].map((seat) => seat.textContent?.trim())).toEqual(['TRUSTED DOMAINS', 'NEW · SPEC', 'LEAVE']);
     // The machines are an ARGUS listing: a row a machine, its columns read from the tenancy; no legend beside it.
     const listed: string[] = [...screen.root.querySelectorAll('.vm-row')].map((row) => row.textContent ?? '');
     expect(listed).toHaveLength(3);
@@ -491,8 +523,8 @@ describe('the VM controller', () => {
     expect(listed[2]).toContain('129.158.63.113');
     expect(listed[2]).toContain('web.example.org');
     expect(screen.root.querySelector('.tdc-body')?.textContent).not.toContain('WHAT A ROW OPENS');
-    expect(screen.root.querySelector('.tdc-condition-label')?.textContent).toBe('MACHINES IN THE TENANCY');
-    button_named(screen.root, '+ NEW MACHINE')?.click();
+    expect(screen.root.querySelector('.tdc-condition-label')?.textContent).toBe('TRUSTED DOMAINS IN THE TENANCY');
+    button_named(screen.root, '+ NEW TRUSTED DOMAIN')?.click();
     await settle();
     expect(screen.view_get()).toBe('new');
     expect(screen.root.querySelector('.tdc-condition-name')?.textContent).toBe('NEW');

@@ -894,7 +894,7 @@ describe('VM owners and screen branch pins', () => {
     (screen as unknown as { view: string }).view = 'machines';
     (screen as unknown as { hooks: ScriptHooks }).hooks.manage_is = (): boolean | null => null;
     internal.header_draw();
-    expect(screen.root.querySelector('.tdc-condition-label')?.textContent).toBe('MACHINE IN THE TENANCY');
+    expect(screen.root.querySelector('.tdc-condition-label')?.textContent).toBe('TRUSTED DOMAIN IN THE TENANCY');
 
     internal.vm = 'store';
     (screen as unknown as { build: { run: unknown } }).build.run = null;
